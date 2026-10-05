@@ -235,6 +235,20 @@ jobs:
             fi
 
             base_ref=$(jq -r '.baseRefName' <<<"$pr")
+            # A cut only ever targets the default branch; retargeted, its CI
+            # would run another branch's workflow definitions.
+            if [ "$base_ref" != "$default_branch" ]; then
+              echo "::error::#$n targets $base_ref, not $default_branch."
+              if [ -n "$ours_id" ]; then
+                if dismiss "Withdrawn: this PR no longer targets $default_branch, and only a cut into $default_branch is approved automatically."; then
+                  echo "#$n: dismissed review $ours_id"
+                else
+                  echo "::error::#$n: COULD NOT dismiss review $ours_id."
+                  failed=1
+                fi
+              fi
+              continue
+            fi
             git fetch --quiet origin "$base_ref" "$head_sha" || {
               echo "::error::#$n: could not fetch $base_ref / $head_sha."
               failed=1; continue
@@ -246,8 +260,9 @@ jobs:
 
             # Distinguish "ran and said no" (exit 1) from "could not run"
             # (exit 2 or a crash): only the first is a verdict.
+            rc=0
             verdict=$(python3 scripts/ci/verify_release_cut.py \
-                        --base "$base_sha" --head "$head_sha" 2>&1); rc=$?
+                        --base "$base_sha" --head "$head_sha" 2>&1) || rc=$?
             if [ "$rc" -gt 1 ]; then
               echo "::error::#$n: the verifier could not run (exit $rc):"
               printf '%s\n' "$verdict"
@@ -268,13 +283,9 @@ jobs:
             fi
             echo "#$n: $verdict"
 
-            # NOT `continue` — the queue attempt below has to run on every
-            # poll where the content verifies. Approving and queueing are two
-            # steps, and the queue one fails while required checks are still
-            # running: a poll that approved a fresh cut, failed to queue it,
-            # and then skipped on later polls because its own approval was
-            # already there would leave the cut open forever, blocking every
-            # following cut. Retrying is what makes it eventually land.
+            # NOT `continue` — starting the parked run below has to be retried
+            # on every poll where the content verifies, including the ones
+            # where our approval already stands.
             if [ -n "$ours_id" ]; then
               echo "#$n: approval already stands at the verified commit $head_sha"
             else
@@ -302,20 +313,34 @@ jobs:
             echo "#$n: approved at $head_sha"
             fi
 
-            # Queue it rather than arming auto-merge. Auto-merge is a standing
-            # instruction to merge whenever the gates pass, which a later
-            # force-push inherits along with the approval; a queue entry is
-            # pinned to THIS commit, so a branch that moves is dropped from the
-            # queue instead of riding a check it never had.
+            # The other half of the same click: GitHub parks the
+            # `pull_request` run of a BOT-opened PR in `action_required`, so
+            # on a cut `test` and `docker-build` — the two required checks —
+            # never report, and the queue refuses it however well approved it
+            # is. Starting them is not a second trust decision: they belong to
+            # the commit the verifier just accepted, whose diff is a version
+            # bump and changelog.d/ deletions and so cannot touch `.github/`.
             #
-            # A failure here is a warning, never fatal, and never terminal:
-            # the usual cause is that required checks are still running, and
-            # the next poll simply tries again.
-            if gh pr merge "$n" --repo "$REPO" --merge >/dev/null 2>&1; then
-              echo "#$n: queued at $head_sha"
-            else
-              echo "#$n: not queued yet (checks likely still running) — will retry next poll"
+            # An integration token gets 403 here; a user PAT, which this is,
+            # does not. Failing leaves the PR more locked rather than less, so
+            # it warns and the next poll retries.
+            #
+            # Queueing the cut stays with a person: this identity is
+            # deliberately not granted the Contents write a queue entry needs.
+            # Only this PR's own runs: same event, branch and repository, never
+            # another run that merely shares the commit.
+            if ! parked=$(gh api "repos/$REPO/actions/runs?head_sha=$head_sha&event=pull_request&branch=$head_ref&per_page=100" \
+                            --jq ".workflow_runs[] | select(.conclusion == \"action_required\" and .head_repository.full_name == \"$REPO\") | .id"); then
+              echo "#$n: could not list workflow runs at $head_sha — will retry next poll"
+              parked=""
             fi
+            for run_id in $parked; do
+              if gh api -X POST "repos/$REPO/actions/runs/$run_id/approve" >/dev/null 2>&1; then
+                echo "#$n: started run $run_id, which was parked for approval at $head_sha"
+              else
+                echo "#$n: could not start parked run $run_id — will retry next poll"
+              fi
+            done
           done < <(printf '%s\n' "$prs")
 
           [ "$failed" -eq 0 ] || {

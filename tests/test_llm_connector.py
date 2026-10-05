@@ -11,6 +11,7 @@ Covers:
 
 import json
 import logging
+from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
 import anthropic
@@ -23,7 +24,9 @@ from connectors.llm.exceptions import (
     LLMFormatError,
     LLMRateLimitError,
     LLMRefusalError,
+    LLMTimeoutError,
     LLMUnsupportedError,
+    LLMUpstreamError,
 )
 from connectors.llm.factory import DEFAULT_MODEL, create_extractor
 from connectors.llm.openai_compat import (
@@ -236,7 +239,7 @@ class TestStrictJsonSchema:
 class TestAnthropicExtractor:
     """Tests for connectors.llm.anthropic_provider.AnthropicExtractor."""
 
-    SCHEMA = {"type": "object", "properties": {"items": {"type": "array"}}}
+    SCHEMA: ClassVar[dict] = {"type": "object", "properties": {"items": {"type": "array"}}}
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
     def test_extract_json_success(self, mock_client_cls):
@@ -390,6 +393,25 @@ class TestAnthropicExtractor:
             ext.extract_json("test", 1024, self.SCHEMA, "test_schema")
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_deeply_nested_json_raises_format_error_not_bare_recursion_error(self, mock_client_cls):
+        """A model's own text is untrusted — whoever writes the prompt
+        steers it (prompt injection) — and CPython's C JSON scanner raises
+        a bare RecursionError on deep nesting, which the existing
+        `except json.JSONDecodeError` does not catch. Also not retried:
+        `LLMFormatError` is absent from this extractor's own backoff set
+        `(LLMRateLimitError, LLMTimeoutError)`, and the one message-matched
+        exception to that (truncation) does not match this message either."""
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.messages.create.return_value = _anthropic_response("[" * 100_000)
+
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        with pytest.raises(LLMFormatError, match="Failed to parse"):
+            ext.extract_json("test", 1024, self.SCHEMA, "test_schema")
+
+        assert mock_client.messages.create.call_count == 1, "a pathological response is not retried"
+
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
     def test_empty_content_raises_refusal(self, mock_client_cls):
         """Empty content list with end_turn raises LLMRefusalError."""
         mock_client = MagicMock()
@@ -425,6 +447,119 @@ class TestAnthropicExtractor:
         mock_sleep.assert_any_call(2)
         mock_sleep.assert_any_call(4)
 
+    # -----------------------------------------------------------------
+    # timeout_s: per-call wall-clock budget (TEAG-36 / #2543)
+    # -----------------------------------------------------------------
+
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_timeout_s_is_forwarded_per_request(self, mock_client_cls):
+        """timeout_s becomes a per-attempt with_options(timeout=..., max_retries=0)
+        call — never the caller's raw budget itself, since some of it is
+        already spent by the time the request goes out."""
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.with_options.return_value = mock_client
+
+        payload = {"items": []}
+        mock_client.messages.create.return_value = _anthropic_response(json.dumps(payload))
+
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        result = ext.extract_json("test", 1024, self.SCHEMA, "test_schema", timeout_s=30.0)
+
+        assert result == payload
+        mock_client.with_options.assert_called_once()
+        kwargs = mock_client.with_options.call_args.kwargs
+        assert kwargs["max_retries"] == 0
+        assert 0 < kwargs["timeout"] <= 30.0
+
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_no_timeout_s_with_options_never_called(self, mock_client_cls):
+        """The default (no timeout_s) path is byte-for-byte the old
+        behavior: with_options must never be reached, so an existing
+        MagicMock-based test asserting on `messages.create` alone stays
+        valid."""
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+
+        payload = {"items": []}
+        mock_client.messages.create.return_value = _anthropic_response(json.dumps(payload))
+
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        result = ext.extract_json("test", 1024, self.SCHEMA, "test_schema")
+
+        assert result == payload
+        mock_client.with_options.assert_not_called()
+
+    @patch("connectors.llm.anthropic_provider.time.sleep")
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_deadline_stops_retry_backoff(self, mock_client_cls, mock_sleep):
+        """A transient error would normally sleep (INITIAL_BACKOFF_SECONDS=2s)
+        and retry — but with a budget far smaller than that backoff, the
+        retry loop must raise immediately instead of sleeping past the
+        caller's deadline."""
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.with_options.return_value = mock_client
+        mock_client.messages.create.side_effect = anthropic.APITimeoutError(request=MagicMock())
+
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        with pytest.raises(LLMTimeoutError):
+            # Comfortably long enough for attempt 1 itself (a mocked, local
+            # call) to start and fail, but far shorter than the 2s initial
+            # backoff — so the sleep-check refuses to sleep past it.
+            ext.extract_json("test", 1024, self.SCHEMA, "test_schema", timeout_s=0.2)
+
+        assert mock_client.messages.create.call_count == 1
+        mock_sleep.assert_not_called()
+
+    @patch("connectors.llm.anthropic_provider.time.sleep")
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_remaining_budget_shrinks_strictly_across_attempts(self, mock_client_cls, mock_sleep):
+        """Each retry gets what is LEFT of the whole-call budget, not a
+        fresh copy of it — the with_options(timeout=...) kwarg must shrink
+        attempt over attempt as real wall-clock time passes between them."""
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.with_options.return_value = mock_client
+
+        payload = {"items": []}
+        mock_client.messages.create.side_effect = [
+            anthropic.APITimeoutError(request=MagicMock()),
+            anthropic.APITimeoutError(request=MagicMock()),
+            _anthropic_response(json.dumps(payload)),
+        ]
+
+        # A generous budget: only `time.sleep` is mocked, so real wall-clock
+        # time (however small) elapses between the three attempts.
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        result = ext.extract_json("test", 1024, self.SCHEMA, "test_schema", timeout_s=100.0)
+
+        assert result == payload
+        timeouts = [c.kwargs["timeout"] for c in mock_client.with_options.call_args_list]
+        assert len(timeouts) == 3
+        assert timeouts[0] > timeouts[1] > timeouts[2]
+
+    @patch("connectors.llm.anthropic_provider.time.sleep")
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_5xx_maps_to_upstream_transient_error(self, mock_client_cls, mock_sleep):
+        """A provider 5xx must never escape as a raw, unclassified SDK
+        exception — it is transient (subclasses LLMTimeoutError) so the
+        worker's own transient-failure set keeps matching it, and the
+        existing retry loop retries it exactly like any other timeout."""
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.messages.create.side_effect = anthropic.InternalServerError(
+            message="internal error",
+            response=MagicMock(status_code=500),
+            body=None,
+        )
+
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        with pytest.raises(LLMUpstreamError):
+            ext.extract_json("test", 1024, self.SCHEMA, "test_schema")
+        assert mock_client.messages.create.call_count == 3  # MAX_RETRIES
+        assert issubclass(LLMUpstreamError, LLMTimeoutError)
+
 
 # ===================================================================
 # OpenAICompatExtractor tests
@@ -434,7 +569,7 @@ class TestAnthropicExtractor:
 class TestOpenAICompatExtractor:
     """Tests for connectors.llm.openai_compat.OpenAICompatExtractor."""
 
-    SCHEMA = {"type": "object", "properties": {"items": {"type": "array"}}}
+    SCHEMA: ClassVar[dict] = {"type": "object", "properties": {"items": {"type": "array"}}}
     BASE_URL = "https://api.example.com/v1"
 
     @patch("connectors.llm.openai_compat.openai.OpenAI")
@@ -645,6 +780,30 @@ class TestOpenAICompatExtractor:
             ext.extract_json("Extract", 1024, self.SCHEMA, "test")
 
     @patch("connectors.llm.openai_compat.openai.OpenAI")
+    def test_deeply_nested_json_raises_format_error_not_bare_recursion_error(self, mock_client_cls):
+        """Same failure as anthropic_provider's sibling test, at this
+        provider's own `json.loads(content)` call site: a model's own text
+        is untrusted (prompt injection), and CPython's C JSON scanner raises
+        a bare RecursionError on deep nesting that the existing
+        `except json.JSONDecodeError` does not catch. Not retried either —
+        `LLMFormatError` is absent from `(LLMRateLimitError, LLMTimeoutError)`,
+        the only exception types this extractor's own loop backs off on."""
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.chat.completions.create.return_value = _openai_response("[" * 100_000)
+
+        ext = OpenAICompatExtractor(
+            api_key="sk-test",
+            base_url=self.BASE_URL,
+            model="gpt-4o",
+            structured_output="strict",
+        )
+        with pytest.raises(LLMFormatError, match="Failed to parse"):
+            ext.extract_json("Extract", 1024, self.SCHEMA, "test")
+
+        assert mock_client.chat.completions.create.call_count == 1, "a pathological response is not retried"
+
+    @patch("connectors.llm.openai_compat.openai.OpenAI")
     def test_empty_content_raises_refusal(self, mock_client_cls):
         """Empty content raises LLMRefusalError."""
         mock_client = MagicMock()
@@ -708,6 +867,137 @@ class TestOpenAICompatExtractor:
         )
         with pytest.raises(LLMFormatError, match="Bad request"):
             ext.extract_json("Extract", 1024, self.SCHEMA, "test")
+
+    # -----------------------------------------------------------------
+    # timeout_s: per-call wall-clock budget (TEAG-36 / #2543)
+    # -----------------------------------------------------------------
+
+    @patch("connectors.llm.openai_compat.openai.OpenAI")
+    def test_timeout_s_is_forwarded_per_request(self, mock_client_cls):
+        """timeout_s becomes a per-attempt with_options(timeout=..., max_retries=0)
+        call — never the caller's raw budget itself, since some of it is
+        already spent by the time the request goes out."""
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.with_options.return_value = mock_client
+
+        payload = {"items": []}
+        mock_client.chat.completions.create.return_value = _openai_response(json.dumps(payload))
+
+        ext = OpenAICompatExtractor(
+            api_key="sk-test",
+            base_url=self.BASE_URL,
+            model="gpt-4o",
+            structured_output="strict",
+        )
+        result = ext.extract_json("Extract", 1024, self.SCHEMA, "test", timeout_s=30.0)
+
+        assert result == payload
+        mock_client.with_options.assert_called_once()
+        kwargs = mock_client.with_options.call_args.kwargs
+        assert kwargs["max_retries"] == 0
+        assert 0 < kwargs["timeout"] <= 30.0
+
+    @patch("connectors.llm.openai_compat.openai.OpenAI")
+    def test_no_timeout_s_with_options_never_called(self, mock_client_cls):
+        """The default (no timeout_s) path is byte-for-byte the old
+        behavior: with_options must never be reached."""
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+
+        payload = {"items": []}
+        mock_client.chat.completions.create.return_value = _openai_response(json.dumps(payload))
+
+        ext = OpenAICompatExtractor(
+            api_key="sk-test",
+            base_url=self.BASE_URL,
+            model="gpt-4o",
+            structured_output="strict",
+        )
+        result = ext.extract_json("Extract", 1024, self.SCHEMA, "test")
+
+        assert result == payload
+        mock_client.with_options.assert_not_called()
+
+    @patch("connectors.llm.openai_compat.time.sleep")
+    @patch("connectors.llm.openai_compat.openai.OpenAI")
+    def test_deadline_stops_retry_backoff(self, mock_client_cls, mock_sleep):
+        """A transient error would normally sleep (INITIAL_BACKOFF_SECONDS=2s)
+        and retry — but with a budget far smaller than that backoff, the
+        retry loop must raise immediately instead of sleeping past the
+        caller's deadline."""
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.with_options.return_value = mock_client
+        mock_client.chat.completions.create.side_effect = openai.APITimeoutError(request=MagicMock())
+
+        ext = OpenAICompatExtractor(
+            api_key="sk-test",
+            base_url=self.BASE_URL,
+            model="gpt-4o",
+            structured_output="strict",
+        )
+        with pytest.raises(LLMTimeoutError):
+            ext.extract_json("Extract", 1024, self.SCHEMA, "test", timeout_s=0.2)
+
+        assert mock_client.chat.completions.create.call_count == 1
+        mock_sleep.assert_not_called()
+
+    @patch("connectors.llm.openai_compat.time.sleep")
+    @patch("connectors.llm.openai_compat.openai.OpenAI")
+    def test_remaining_budget_shrinks_strictly_across_attempts(self, mock_client_cls, mock_sleep):
+        """Each retry gets what is LEFT of the whole-call budget, not a
+        fresh copy of it — the with_options(timeout=...) kwarg must shrink
+        attempt over attempt as real wall-clock time passes between them."""
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.with_options.return_value = mock_client
+
+        payload = {"items": []}
+        mock_client.chat.completions.create.side_effect = [
+            openai.APITimeoutError(request=MagicMock()),
+            openai.APITimeoutError(request=MagicMock()),
+            _openai_response(json.dumps(payload)),
+        ]
+
+        ext = OpenAICompatExtractor(
+            api_key="sk-test",
+            base_url=self.BASE_URL,
+            model="gpt-4o",
+            structured_output="strict",
+        )
+        result = ext.extract_json("Extract", 1024, self.SCHEMA, "test", timeout_s=100.0)
+
+        assert result == payload
+        timeouts = [c.kwargs["timeout"] for c in mock_client.with_options.call_args_list]
+        assert len(timeouts) == 3
+        assert timeouts[0] > timeouts[1] > timeouts[2]
+
+    @patch("connectors.llm.openai_compat.time.sleep")
+    @patch("connectors.llm.openai_compat.openai.OpenAI")
+    def test_5xx_maps_to_upstream_transient_error(self, mock_client_cls, mock_sleep):
+        """A provider 5xx must never escape as a raw, unclassified SDK
+        exception — it is transient (subclasses LLMTimeoutError) so the
+        worker's own transient-failure set keeps matching it, and the
+        existing retry loop retries it exactly like any other timeout."""
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.chat.completions.create.side_effect = openai.InternalServerError(
+            message="internal error",
+            response=MagicMock(status_code=500),
+            body=None,
+        )
+
+        ext = OpenAICompatExtractor(
+            api_key="sk-test",
+            base_url=self.BASE_URL,
+            model="gpt-4o",
+            structured_output="strict",
+        )
+        with pytest.raises(LLMUpstreamError):
+            ext.extract_json("Extract", 1024, self.SCHEMA, "test")
+        assert mock_client.chat.completions.create.call_count == 3  # MAX_RETRIES
+        assert issubclass(LLMUpstreamError, LLMTimeoutError)
 
 
 # ===================================================================
@@ -774,6 +1064,43 @@ class TestExtractJsonFromText:
         """Malformed JSON in braces raises LLMFormatError."""
         with pytest.raises(LLMFormatError):
             _extract_json_from_text("{not: valid json}")
+
+    # -----------------------------------------------------------------
+    # Pathological nesting: the model's own text is untrusted, and
+    # whoever writes the prompt steers it (prompt injection). CPython's
+    # C JSON scanner raises a bare RecursionError on deep nesting, which
+    # `except json.JSONDecodeError` does not catch — each of the three
+    # call sites below is exercised on its OWN path, not just the first.
+    # -----------------------------------------------------------------
+
+    def test_deeply_nested_array_raises_format_error(self):
+        """Direct-parse site: a bare array nests validly at every level,
+        so the decoder recurses instead of hitting a syntax error."""
+        with pytest.raises(LLMFormatError, match="Could not extract valid JSON"):
+            _extract_json_from_text("[" * 100_000)
+
+    def test_deeply_nested_fenced_json_raises_format_error(self):
+        """Markdown-fence site: the whole text fails the direct parse fast
+        (it starts with a backtick, not a JSON token), so this reaches the
+        fence-extraction try/except specifically."""
+        with pytest.raises(LLMFormatError, match="Could not extract valid JSON"):
+            _extract_json_from_text("```json\n" + "[" * 100_000 + "\n```")
+
+    def test_deeply_nested_brace_fallback_raises_format_error(self):
+        """Brace-fallback site: a non-JSON prefix fails the direct parse
+        fast and there is no markdown fence, so only the first-brace/
+        last-brace slice — itself deeply nested — reaches this try/except."""
+        text = "prefix " + ('{"a":' * 50_000) + "0}"
+        with pytest.raises(LLMFormatError, match="Could not extract valid JSON"):
+            _extract_json_from_text(text)
+
+    def test_oversized_integer_literal_raises_format_error(self):
+        """CPython 3.11+ caps int-from-string conversion at
+        sys.get_int_max_str_digits() digits (default 4300); past it,
+        int() raises a bare ValueError that `except json.JSONDecodeError`
+        does not catch either — a different escape from the same call."""
+        with pytest.raises(LLMFormatError, match="Could not extract valid JSON"):
+            _extract_json_from_text("9" * 5000)
 
 
 # ===================================================================
@@ -1283,7 +1610,7 @@ class TestCollectorHelpers:
         result = _process_catalog_response(items, {"items": {}})
 
         assert len(result) == 1
-        item_id = list(result.keys())[0]
+        item_id = next(iter(result.keys()))
         assert item_id.startswith("km_")
         item = result[item_id]
         assert item["title"] == "New Knowledge"
@@ -1597,6 +1924,35 @@ class TestVertexProvider:
         assert out == {"answer": 42}
         assert mock_client.messages.create.call_args.kwargs["model"] == "claude-haiku-4-5@20251001"
 
+    @patch("connectors.llm.vertex_provider.anthropic.AnthropicVertex")
+    def test_vertex_forwards_timeout_s(self, mock_vertex_cls):
+        """Vertex inherits extract_json wholesale from AnthropicExtractor —
+        timeout_s must flow through the same with_options(...) path with no
+        code of its own."""
+        from connectors.llm.factory import create_vertex_extractor
+
+        mock_client = MagicMock()
+        mock_vertex_cls.return_value = mock_client
+        mock_client.with_options.return_value = mock_client
+        resp = MagicMock()
+        resp.stop_reason = "end_turn"
+        resp.content = [MagicMock(text='{"answer": 42}')]
+        mock_client.messages.create.return_value = resp
+
+        ext = create_vertex_extractor("claude-haiku-4-5-20251001", {"vertex": {"project_id": "p", "region": "global"}})
+        out = ext.extract_json(
+            prompt="q",
+            max_tokens=64,
+            json_schema={"type": "object", "properties": {"answer": {"type": "integer"}}},
+            schema_name="t",
+            timeout_s=30.0,
+        )
+        assert out == {"answer": 42}
+        mock_client.with_options.assert_called_once()
+        kwargs = mock_client.with_options.call_args.kwargs
+        assert kwargs["max_retries"] == 0
+        assert 0 < kwargs["timeout"] <= 30.0
+
     def test_vertex_permission_denied_maps_to_auth_error(self):
         """403 (API not enabled / missing aiplatform permission) is an
         auth-shaped, non-retryable failure."""
@@ -1625,6 +1981,21 @@ class TestVertexProvider:
         client.messages.create.side_effect = DefaultCredentialsError("no ADC")
         ext._client = client
         with pytest.raises(LLMAuthError, match="GOOGLE_APPLICATION_CREDENTIALS"):
+            ext.extract_json(prompt="q", max_tokens=8, json_schema={"type": "object"}, schema_name="t")
+
+    def test_vertex_inherits_the_deep_nesting_fix(self):
+        """VertexExtractor does not override `_attempt_extraction`'s JSON-
+        parsing tail — it inherits AnthropicExtractor's wholesale — so the
+        fix for a bare RecursionError escaping `json.loads` must carry over
+        without a Vertex-specific change."""
+        from connectors.llm.vertex_provider import VertexExtractor
+
+        ext = VertexExtractor.__new__(VertexExtractor)
+        ext._model = "m"
+        client = MagicMock()
+        client.messages.create.return_value = _anthropic_response("[" * 100_000)
+        ext._client = client
+        with pytest.raises(LLMFormatError, match="Failed to parse"):
             ext.extract_json(prompt="q", max_tokens=8, json_schema={"type": "object"}, schema_name="t")
 
     @patch("connectors.llm.vertex_provider.anthropic.AnthropicVertex")

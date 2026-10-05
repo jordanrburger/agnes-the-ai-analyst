@@ -38,16 +38,21 @@ from app.auth.access import is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.jwt import create_access_token
 from app.auth_context import AuthContext, build_auth_context
+from app.chat.agent_display import initials as agent_initials
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
+from src.knowledge_directive_scan import scan_for_agent_directives
 from src.object_store import object_store
 from src.repositories import (
     RequiresPostgresBackend,
     access_token_repo,
     agent_artifacts_repo,
+    agent_credentials_repo,
+    agent_execution_profiles_repo,
     agent_memories_repo,
     agent_runs_repo,
     agent_schedules_repo,
+    agent_triggers_repo,
     agent_webhooks_repo,
     agents_repo,
     audit_repo,
@@ -140,6 +145,7 @@ class CreateAgentRequest(BaseModel):
     greeting: str | None = None
     knowledge: list[str] | None = None
     plugins: list[str] | None = None
+    connections: list[str] | None = None
     surfaces: dict[str, bool] | None = None
     #: 'draft' | 'ready'. Omitted keeps the pre-existing v1 default
     #: ('ready') — a v1 client that never mentions status is unaffected.
@@ -171,6 +177,7 @@ class UpdateAgentRequest(BaseModel):
     greeting: str | None = None
     knowledge: list[str] | None = None
     plugins: list[str] | None = None
+    connections: list[str] | None = None
     surfaces: dict[str, bool] | None = None
     status: str | None = None
 
@@ -211,6 +218,74 @@ def _err(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message})
 
 
+def _schedule_counts(owner_user_id: str) -> dict[str, int]:
+    """Schedules per agent for the caller's OWN agents, in one read — a
+    listing that counted per row would be the same N+1 the scope and binding
+    reads above avoid. A shared agent's schedules are its owner's business and
+    are not counted here. Fails soft: a card without the figure beats no card."""
+    from src.repositories import agent_schedules_repo
+
+    counts: dict[str, int] = {}
+    try:
+        for row in agent_schedules_repo().list_for_owner(owner_user_id):
+            counts[str(row.get("agent_id") or "")] = counts.get(str(row.get("agent_id") or ""), 0) + 1
+    except Exception:
+        logger.warning("agents: counting schedules for %s failed", owner_user_id, exc_info=True)
+    return counts
+
+
+def _schedule_count(agent_id: str) -> int:
+    """One agent's schedule count, for the single-row routes."""
+    from src.repositories import agent_schedules_repo
+
+    if not agent_id:
+        return 0
+    try:
+        return int(agent_schedules_repo().count_for_agent(agent_id))
+    except Exception:  # noqa: BLE001 - a card without the figure beats no card
+        return 0
+
+
+def _all_prompt_bindings() -> dict[str, str]:
+    """``{agent_id: git_path}`` for every git-bound agent, in ONE query.
+
+    The list endpoint serialises every row, so without this each row would
+    cost its own binding lookup. Same shape of fix as its batched
+    ``scope_rows``. Degrades to "nothing is bound" on a DuckDB instance,
+    which is the truth there.
+    """
+    from src.repositories import RequiresPostgresBackend, agent_prompt_bindings_repo
+
+    try:
+        rows = agent_prompt_bindings_repo().list_bound()
+    except RequiresPostgresBackend:
+        return {}
+    return {r["agent_id"]: r["git_path"] for r in rows}
+
+
+def _prompt_binding_git_path(agent_id: str) -> str | None:
+    """Repo path this agent's prompt is bound to, or None when unbound.
+
+    Swallows ``RequiresPostgresBackend``: a DuckDB-backed instance has no
+    bindings at all, so nothing is ever locked there.
+    """
+    from src.repositories import RequiresPostgresBackend, agent_prompt_bindings_repo
+
+    # ONLY RequiresPostgresBackend is swallowed: a DuckDB instance has no
+    # bindings table, so "unbound" is the truth there. Any other repository
+    # error is NOT evidence the agent is unbound — swallowing it would let a
+    # transient Postgres failure disable this ownership guard and allow the
+    # owner to overwrite a repo-owned prompt's stored fallback. A lock fails
+    # CLOSED: the error propagates and the update aborts before it writes.
+    try:
+        meta = agent_prompt_bindings_repo().get(agent_id)
+    except RequiresPostgresBackend:
+        return None
+    if (meta.get("source_mode") or "editor") != "git":
+        return None
+    return meta.get("git_path")
+
+
 def _audit(actor: str, action: str, target: str, params: dict | None = None) -> None:
     try:
         audit_repo().log(user_id=actor, action=action, resource=f"agent:{target}", params=params)
@@ -246,13 +321,27 @@ def _policied_tables_disclosure(knowledge: list[str], owner_user_id: str | None)
     return policy_disclosure_for_knowledge(knowledge, {"id": owner["id"], "email": owner.get("email")})
 
 
+def _serialized_connections(agent_id: str, scope_rows: list[dict[str, Any]] | None) -> list[str]:
+    from app.api.agents_builder_shared import _connection_ids
+
+    if scope_rows is None:
+        try:
+            scope_rows = agents_repo().get_scope(agent_id)
+        except Exception as e:
+            logger.warning("agents: could not read connections for %s: %s", agent_id, e)
+            return []
+    return _connection_ids(scope_rows)
+
+
 def _serialize(
     row: dict[str, Any],
     *,
     scope_rows: list[dict[str, Any]] | None = None,
+    prompt_bindings: dict[str, str] | None = None,
     uid: str | None = None,
     owner_names: dict[str, dict[str, Any]] | None = None,
     auth: AuthContext | None = None,
+    schedule_counts: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Wire shape for one agent row.
 
@@ -288,6 +377,33 @@ def _serialize(
         if out.get(key) is not None:
             out[key] = str(out[key])
     out["instructions"] = out.get("system_prompt") or ""
+    # The card's "· N schedules". The list endpoint hands in one batched
+    # count for the whole page (`schedule_counts`); a single-row read counts
+    # its one agent, so a card re-rendered from `GET /agents/{id}` after a
+    # save does not lose the figure the listing gave it.
+    agent_key = str(out.get("id") or "")
+    if schedule_counts is not None:
+        out["schedule_count"] = schedule_counts.get(agent_key, 0)
+    else:
+        out["schedule_count"] = _schedule_count(agent_key)
+    # Binding state so the builder can render the prompt read-only with a
+    # pointer to the repo file, instead of offering an editable textarea
+    # whose save would 409 (2026-09-21 git-bound-agent-prompts design).
+    # `prompt_bindings`, like `scope_rows`, lets the list endpoint supply one
+    # batched read — this serializer runs per row there, and a per-row binding
+    # lookup would be exactly the N+1 the note above warns about.
+    if prompt_bindings is not None:
+        bound_git_path = prompt_bindings.get(agent_key)
+    else:
+        bound_git_path = _prompt_binding_git_path(agent_key)
+    out["prompt_binding"] = {"source_mode": "git", "git_path": bound_git_path} if bound_git_path else None
+
+    # The monogram this agent wears wherever it appears — the chat list, the
+    # rail, the activity table and (since the QA pass) its own card. Derived
+    # here rather than in the browser so the rule has ONE implementation: an
+    # agent reading as "DH" in one place and something else in another is two
+    # agents as far as anyone looking at it is concerned.
+    out["initials"] = agent_initials(row.get("name") or "")
     knowledge, plugins = _hydrate_builder_axes(
         row["id"],
         _decode(row.get("knowledge"), []),
@@ -296,6 +412,7 @@ def _serialize(
     )
     out["knowledge"] = knowledge
     out["plugins"] = plugins
+    out["connections"] = _serialized_connections(row["id"], scope_rows)
     out["surfaces"] = _decode(row.get("surfaces"), {})
     # Design doc §12 disclosure — computed from the HYDRATED `knowledge`
     # above (not the raw JSON column), so a governance-scoped agent whose
@@ -329,6 +446,23 @@ def _serialize(
             info = owner_names.get(owner_id)
             if info:
                 out["owner_name"] = info.get("name") or info.get("email")
+            # TEAG-220: `(owner_user_id, slug)` is the only unique key on
+            # `agents.slug` (`AgentsRepository.get_by_slug`), so the real
+            # slug is meaningless outside its owner's namespace — a grantee
+            # who calls a runtime route (`/api/v1/agents/{slug}/...`) with it
+            # 404s. `get_runnable_by_slug` already falls back to treating a
+            # non-owner's `slug` argument as the target's id; report that id
+            # here under the same `slug` field so a caller who round-trips
+            # this listing into `agent_ask`/`/responses` actually resolves.
+            # EXCEPT the admin-manageable system-agent carve-out
+            # (`may_manage_agent`, e.g. `memory-curator`): that profile is
+            # config-only (no chat runtime ever spawns from it), and the
+            # admin UI/API address it by its well-known slug, not an id — the
+            # substitution would break that management path for no runtime
+            # benefit, since this row is never resolved through
+            # `get_runnable_by_slug` in the first place.
+            if not may_manage_agent(row, uid=uid, is_admin=is_user_admin(uid)):
+                out["slug"] = out["id"]
     if uid is not None and auth is not None:
         # Additive projection (spec §5.7) — one function computes what the
         # web page's own `agentCard`/`agentCounts`/`ownedByHtml` JS derives
@@ -350,6 +484,15 @@ def _validate_new_slug(slug: str) -> None:
         )
     if slug in _RESERVED_SLUGS:
         raise _err(400, "slug_reserved", f"slug '{slug}' is reserved for the seeded default agent")
+    from app.api.agents_builder_shared import _looks_like_agent_id
+
+    if _looks_like_agent_id(slug):
+        # TEAG-220 (Devin review on PR #2865): agent ids are always
+        # `str(uuid.uuid4())`, and `get_runnable_by_slug` checks the caller's
+        # own slug namespace before falling back to an id lookup — an owned
+        # slug shaped like some OTHER agent's id would silently run this
+        # agent instead of the one a caller meant to address by that id.
+        raise _err(400, "invalid_slug", "slug cannot look like a UUID — that shape is reserved for agent ids")
 
 
 def _validate_mode_values(updates: dict[str, Any]) -> None:
@@ -497,6 +640,10 @@ async def create_agent(
     system_prompt_given = payload.system_prompt if payload.system_prompt is not None else payload.instructions
     system_prompt = _field("instructions", system_prompt_given, "") or None
 
+    from app.api.agents_builder_shared import _validated_connections
+
+    _validated_connections(payload.connections, user["id"])
+
     agent_id = str(uuid.uuid4())
     try:
         # API-created agents default all four scope modes to 'selected'
@@ -541,7 +688,9 @@ async def create_agent(
     # no existing `agent_scope` rows to replace.
     from app.api.agents_builder_shared import _sync_builder_scope
 
-    _sync_builder_scope(agent_id, payload.knowledge or [], payload.plugins or [], user["id"])
+    _sync_builder_scope(
+        agent_id, payload.knowledge or [], payload.plugins or [], user["id"], connections=payload.connections
+    )
 
     row = repo.get_by_id(agent_id)
     _audit(user["id"], "agent.create", agent_id, {"slug": slug})
@@ -598,6 +747,11 @@ async def list_agents(
     # would turn this listing into an N+1 (mirrors the retired `/agents`
     # builder router's own batched read, Devin Review on #1520).
     scope_by_agent = repo.get_scope_for_agents([r["id"] for r in rows]) if rows else {}
+    # Same reason, one line down: ONE binding read for the whole listing
+    # rather than one per row (2026-09-21 git-bound-agent-prompts design).
+    bindings_by_agent = _all_prompt_bindings() if rows else {}
+    # ONE schedule count for the whole page, same reason.
+    schedules_by_agent = _schedule_counts(uid) if rows else {}
     # ONE owner-name read for every shared row (`_serialize` would otherwise
     # resolve each foreign owner one query at a time — same N+1 shape as the
     # scope read above).
@@ -612,7 +766,15 @@ async def list_agents(
     auth = build_auth_context(user)
     return {
         "data": [
-            _serialize(r, scope_rows=scope_by_agent.get(r["id"], []), uid=uid, owner_names=owner_names, auth=auth)
+            _serialize(
+                r,
+                scope_rows=scope_by_agent.get(r["id"], []),
+                prompt_bindings=bindings_by_agent,
+                uid=uid,
+                owner_names=owner_names,
+                auth=auth,
+                schedule_counts=schedules_by_agent,
+            )
             for r in rows
         ],
         "has_more": False,
@@ -656,9 +818,31 @@ async def update_agent(
     # same payload wins); `knowledge`/`plugins`/`surfaces` are opaque JSON
     # text on the row, encoded here exactly like the retired `/agents`
     # builder router encoded them.
-    updates: dict[str, Any] = {k: v for k, v in supplied.items() if k != "instructions"}
+    updates: dict[str, Any] = {k: v for k, v in supplied.items() if k not in ("instructions", "connections")}
     if "instructions" in supplied and "system_prompt" not in updates:
         updates["system_prompt"] = supplied["instructions"]
+
+    # A git-bound prompt is owned by the template repo (2026-09-21
+    # git-bound-agent-prompts design). Checked AFTER the `instructions` alias
+    # is folded in, so both spellings of the field are covered by one guard.
+    # Only the prompt is locked — every other field stays editable.
+    # Compared against the CURRENT stored value, not merely present in the
+    # payload: the /agents builder serialises every editable field on every
+    # save (`agentPayload`), so a presence check would 409 an owner who only
+    # changed the tone. A no-op round-trip of the unchanged prompt is not an
+    # edit, and skipping the lookup for it also keeps the common save cheap.
+    prompt_changed = "system_prompt" in updates and (updates["system_prompt"] or "") != (
+        before.get("system_prompt") or ""
+    )
+    if prompt_changed:
+        bound_path = _prompt_binding_git_path(agent_id)
+        if bound_path:
+            raise _err(
+                409,
+                "source_owned",
+                f"this agent's prompt is bound to {bound_path} in the template repo; "
+                "edit it there, or ask an admin to unbind it",
+            )
     for key in ("knowledge", "plugins", "surfaces"):
         if key in updates:
             updates[key] = json.dumps(updates[key])
@@ -677,7 +861,7 @@ async def update_agent(
     # DID set explicitly in this same request (`setdefault` no-ops) is left
     # alone — explicit is intentional, `_validate_mode_values` below still
     # gates it and the widen-to-'all' guard below still applies to it.
-    rescope = "knowledge" in supplied or "plugins" in supplied
+    rescope = "knowledge" in supplied or "plugins" in supplied or "connections" in supplied
     if rescope:
         for field in _SELECTED_MODE_FIELDS:
             updates.setdefault(field, "selected")
@@ -740,9 +924,35 @@ async def update_agent(
     if new_slug:
         updates["slug"] = new_slug
 
+    if "connections" in supplied:
+        from app.api.agents_builder_shared import _validated_connections
+
+        _validated_connections(supplied["connections"], user["id"])
+
     if updates:
         agents_repo().update(agent_id, **updates)
         _audit(user["id"], "agent.update", agent_id, {"fields": sorted(updates)})
+
+        # KNOWN, ACCEPTED RACE: the lock above and this write are separate
+        # transactions, and a bind lands in a DIFFERENT table
+        # (`instance_templates`), so an admin binding in that window lets this
+        # prompt edit through onto a now-bound agent.
+        #
+        # A compensating re-check used to sit here, reverting the prompt and
+        # raising 409. It was removed because it was worse than the race: the
+        # raise returned BEFORE `_sync_builder_scope` below, so a save that
+        # also changed knowledge/plugins committed the JSON columns while the
+        # enforced `agent_scope` rows stayed old — reads and enforcement
+        # disagreeing, which is a real correctness problem rather than a
+        # cosmetic one. It also made a 409 mean "partially applied".
+        #
+        # What the race actually costs: `agents.system_prompt` is the
+        # FALLBACK while bound, never the effective prompt (that is the repo
+        # file), so behaviour is correct throughout. The stale value only
+        # surfaces on a later unbind — and what it holds is the owner's own
+        # most recent edit, which is a defensible thing to return to.
+        # Serialising two rare admin actions, or unwinding a partial write,
+        # is not worth paying for that.
 
     # SAME scope-write path as the /agents builder (Task C1.1): a
     # knowledge/plugins PUT replaces the builder-owned `agent_scope` rows
@@ -764,6 +974,7 @@ async def update_agent(
             supplied.get("knowledge", held_knowledge),
             supplied.get("plugins", held_plugins),
             user["id"],
+            connections=supplied.get("connections"),
         )
 
     return _serialize(agents_repo().get_by_id(agent_id), uid=user["id"], auth=build_auth_context(user, conn=conn))  # type: ignore[arg-type]
@@ -799,7 +1010,66 @@ async def delete_agent(
         resource_grants_repo().delete_by_resource(ResourceType.AGENT.value, agent_id)
     except Exception:
         logger.warning("agents_admin: grant cleanup failed for %s", agent_id, exc_info=True)
+    # The builder conversations about this draft. Their marker keeps them out
+    # of the chat rail on the promise that the builder hands them back — a
+    # promise a deleted draft's builder cannot keep, which would leave the
+    # transcripts reachable from nowhere. Released and archived instead.
+    # Best-effort for the same reason as the grants above: a failure here must
+    # not undo a delete that has already committed.
+    try:
+        from src.repositories import chat_session_repo
+
+        chat_session_repo().release_profile_subject(agent_id)
+    except Exception:
+        logger.warning("agents_admin: builder-session release failed for %s", agent_id, exc_info=True)
     _audit(user["id"], "agent.delete", agent_id)
+
+
+def _unbind_agent_prompt(agent_id: str) -> None:
+    """Drop a deleted agent's prompt binding ROW.
+
+    ``instance_templates.key`` has no foreign key to ``agents``, so nothing
+    reaps this row on its own. ``delete`` rather than ``unbind``: unbinding
+    would leave an editor-mode row behind for an agent that no longer exists,
+    which is the orphan this is supposed to prevent. An orphan is inert —
+    only a live agent's render path resolves a binding — so this stays
+    best-effort like the rest of the cascade.
+    """
+    from src.repositories import RequiresPostgresBackend, agent_prompt_bindings_repo
+
+    try:
+        agent_prompt_bindings_repo().delete(agent_id)
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("agent %s: prompt-binding cleanup failed", agent_id)
+
+
+def _clear_artifact_chat_pins(agent_id: str) -> None:
+    """Unpin a deleted agent from every artifact whose ``chat_agent_id`` names
+    it (Ask Agnes, spec §5.2: "cleared automatically if the agent is
+    deleted"). ``artifacts.chat_agent_id`` carries no FK — agents are soft-
+    deleted — so nothing else ever clears it, and a stale pin would make the
+    companion refuse every session on that artifact for an agent nobody can
+    see any more.
+
+    Best-effort in BOTH directions, unlike the row cascades above: the
+    artifacts tables are Postgres-only (typed ``RequiresPostgresBackend`` on a
+    DuckDB instance, where nothing was ever pinned), and a real failure is
+    logged rather than raised — the pin is a display/behaviour preference,
+    not the agent's own data, and the delete above has already committed.
+    """
+    from src.repositories import artifacts_repo
+
+    try:
+        cleared = artifacts_repo().clear_chat_agent(agent_id)
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.warning("agent.delete cascade: artifact chat-agent unpin failed for %s", agent_id, exc_info=True)
+        return
+    if cleared:
+        logger.info("agent.delete cascade: unpinned agent %s from %d artifact(s)", agent_id, cleared)
 
 
 def _cascade_delete_agent_resources(agent_id: str) -> None:
@@ -818,6 +1088,7 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     statements on the same connection/transaction discipline as the rest of
     this route.
     """
+    _unbind_agent_prompt(agent_id)
     webhook_count = len(agent_webhooks_repo().list_for_agent(agent_id))
     if webhook_count:
         agent_webhooks_repo().delete_for_agent(agent_id)
@@ -863,6 +1134,50 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     except RequiresPostgresBackend:
         logger.info(
             "agent.delete cascade: agent_runs is Postgres-only; nothing to delete for agent %s",
+            agent_id,
+        )
+
+    # Unattended tool approvals die with the agent (§B, 2026-09-23 autonomous
+    # coding agents). The FK cascade never fires — the agent row is soft-
+    # deleted — so this is explicit. Same one-condition tolerance as
+    # `agent_runs` above: Postgres-only, nothing to delete on DuckDB.
+    from src.repositories import agent_tool_approvals_repo
+
+    try:
+        agent_tool_approvals_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
+
+    # Inbound triggers die with the agent too: a live fire URL on a deleted
+    # agent is an entry point nobody can see any more. Same one-condition
+    # tolerance as agent_runs above — Postgres-only table.
+    try:
+        agent_triggers_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
+
+    _clear_artifact_chat_pins(agent_id)
+
+    # The execution profile (0151_agent_execution_profiles) dies with the
+    # agent too. Its FK cascades only on a HARD delete and agents are
+    # soft-deleted, so this is what actually removes it. Same narrow
+    # RequiresPostgresBackend tolerance as agent_runs above: the table is
+    # Postgres-only and never held anything on a DuckDB instance.
+    try:
+        agent_execution_profiles_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
+
+    # The agent's own credentials (agent credential vault, 0148). The FK's
+    # ON DELETE CASCADE only fires on a hard delete, and agents are soft-
+    # deleted — so without this a deleted agent's tokens would sit encrypted
+    # at rest forever. Same Postgres-only tolerance as agent_runs above, and
+    # for the same reason a real failure propagates.
+    try:
+        agent_credentials_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        logger.info(
+            "agent.delete cascade: agent_credentials is Postgres-only; nothing to delete for agent %s",
             agent_id,
         )
 
@@ -1105,6 +1420,10 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
         "created_at": str(row["created_at"]) if row.get("created_at") is not None else None,
         "activated_at": str(row["activated_at"]) if row.get("activated_at") is not None else None,
         "archived_at": str(row["archived_at"]) if row.get("archived_at") is not None else None,
+        "origin": row.get("origin"),
+        "reason": row.get("reason"),
+        "replaces_id": row.get("replaces_id"),
+        "flags": [finding.to_dict() for finding in scan_for_agent_directives(row["content"])],
     }
     # Only meaningful for active rows — pending/archived memories never
     # materialize into a spawn regardless of budget, so the key is omitted
@@ -1154,7 +1473,7 @@ async def update_agent_memory(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     _load_agent(agent_id, user, conn, require_owner=True)
-    _load_agent_memory(agent_id, memory_id)
+    target = _load_agent_memory(agent_id, memory_id)
 
     if payload.action not in _MEMORY_ACTIONS:
         raise _err(
@@ -1164,11 +1483,14 @@ async def update_agent_memory(
         )
 
     repo = agent_memories_repo()
+    audit_params: dict[str, Any] = {"agent_id": agent_id}
     if payload.action == "approve":
         repo.approve(memory_id)
+        if target.get("replaces_id"):
+            audit_params["replaces_id"] = target["replaces_id"]
     else:
         repo.archive(memory_id)
-    _audit(user["id"], f"agent.memory.{payload.action}", memory_id, {"agent_id": agent_id})
+    _audit(user["id"], f"agent.memory.{payload.action}", memory_id, audit_params)
 
     updated = repo.get(memory_id)
     assert updated is not None  # just mutated above, same transaction/connection

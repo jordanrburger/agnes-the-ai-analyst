@@ -21,12 +21,27 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 from app.auth_context import AuthContext
 from app.cursor import decode_key_cursor, encode_key_cursor
 from app.web import vocabulary
 
 logger = logging.getLogger(__name__)
+
+
+def builtin_marketplace_label() -> str:
+    """What a member reads for the marketplace bundled with every instance,
+    wherever marketplaces are named beside the ones an admin registered.
+
+    Named after THIS instance ("From <instance name>"), never after the
+    product: a white-labelled instance is the only name its members know, and
+    `get_instance_name` already falls back to the brand when the name was left
+    at the shipped placeholder. Read per call, so a rename applies at once.
+    """
+    from app.instance_config import get_instance_name
+
+    return f"From {get_instance_name()}"
 
 
 # Artifact type facets for the /artefacts toolbar filter. A single-file
@@ -287,13 +302,13 @@ def _library_type_map(user: dict) -> list[dict]:
     caller's main inventory page.
     """
     try:
-        from app.instance_config import feature_enabled
+        from app.instance_config import feature_enabled_with_legacy
 
-        if not feature_enabled("facts", "enabled", env_var="AGNES_FACTS_ENABLED", default=False):
+        if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
             return []
-        from src.repositories import facts_repo
+        from src.repositories import graph_repo
 
-        counts = facts_repo().count_visible_facts_by_type(user)
+        counts = graph_repo().count_visible_nodes_by_type(user)
     except Exception:
         logger.debug("library: type map unavailable", exc_info=True)
         return []
@@ -310,6 +325,55 @@ def library_file_href(slug: str, file_id: str) -> str:
     off this, so the path can never drift between the two call sites.
     """
     return f"/library/{slug}/f/{file_id}"
+
+
+_CONNECTION_STATE_LABELS = {
+    "expired": "Sign-in expired",
+    "sign_in_needed": "Sign in needed",
+}
+
+
+def _mcp_source_row(source: dict, state: str | None) -> dict:
+    tools = source["tools"]
+    per_user = source["scope"] == "per_user"
+    allowed = sum(1 for tool in tools if tool["allowed"])
+    count = f"{allowed} tool{'' if allowed == 1 else 's'}"
+    status_label = _CONNECTION_STATE_LABELS.get(state or "", "") if per_user else ""
+    created = source.get("created_at")
+    row = _library_row_base(
+        item_id=source["id"],
+        kind="mcp_source",
+        title=source["name"],
+        description=f"{count} · {'You sign in yourself' if per_user else 'Shared connection'}",
+        href=f"/connections/{quote(str(source['id']), safe='')}",
+        glyph="connection",
+        type_key="mcp_source",
+        type_label="Connection",
+        origin="granted",
+        origin_label="Shared with you",
+        added_iso=created.isoformat() if hasattr(created, "isoformat") else None,
+        owner_label="Your workspace",
+        ownership="shared_with_me",
+        visibility="shared",
+        visibility_label="Shared with you",
+        meta_text=f"{count} · {status_label}" if status_label else count,
+        share_type=None,
+        extra_search=" ".join(tool["name"] for tool in tools),
+        requirement="required",
+        owner_key="workspace",
+    )
+    row["stack_state"] = "in_stack"
+    row["stack_pill"] = _AGENT_HAS
+    row["stack_locked"] = True
+    row["stack_title"] = _GRANTED_STACK_TOOLTIP
+    row["trust_level"] = "org"
+    row["connection"] = {
+        "scope": source["scope"],
+        "state": state if per_user else None,
+        "connect_path": "/me/connections" if per_user else None,
+    }
+    row["status_label"] = status_label
+    return row
 
 
 def _library_child_row(
@@ -409,6 +473,7 @@ _SECTION_ORDER = [
     "plugin",
     "skill",
     "agent",
+    "mcp_source",
     "recipe",
     # Loose files + collections-as-folders.
     "files",
@@ -418,12 +483,6 @@ _SECTION_ORDER = [
     "data_app",
     "memory_domain",
 ]
-#: Which TAB a section belongs to. The Library answers two questions that
-#: a single flat list served badly: "what does this organization know"
-#: (documents, governed data, memory, recipes, and the apps built on that
-#: data — everything you read, query or open) and "what can my agent do"
-#: (the three kinds that actually change an agent's behaviour). Anything
-#: unlisted falls to Knowledge, which is the browse half.
 _TAB_KNOWLEDGE = "knowledge"
 _TAB_CAPABILITIES = "capabilities"
 _SECTION_TAB = {
@@ -435,6 +494,7 @@ _SECTION_TAB = {
     "plugin": _TAB_CAPABILITIES,
     "skill": _TAB_CAPABILITIES,
     "agent": _TAB_CAPABILITIES,
+    "mcp_source": _TAB_CAPABILITIES,
 }
 #: Data apps used to land INSIDE the Files band (``_SECTION_OF``). They
 #: have their own band now: an app is not an artifact the caller uploaded,
@@ -455,6 +515,7 @@ _SECTION_LABELS = {
     "skill": "Skills",
     "plugin": "Plugins",
     "agent": "Agent templates",
+    "mcp_source": "Connections",
     "recipe": "Recipes",
     "data_package": "Data packages",
     # The name this surface carries everywhere — the /semantic-layer page's
@@ -480,6 +541,7 @@ _SECTION_HINTS = {
     # every agent gains the specialist, and you can start an agent of your
     # own from it (the row's second action).
     "agent": "Reusable role definitions. Install one and your agents gain a ready-made specialist — or start an agent of your own from it.",
+    "mcp_source": "External systems your agents can use.",
     "recipe": "Prepared analyses you can run.",
     "data_package": "Governed data you can query.",
     "data_app": "Hosted apps running next to your data.",
@@ -509,6 +571,7 @@ _SECTION_KINDS = {
     # Colour stays the agent hue; the GLYPH is the template's own — the
     # band lists role definitions, not the running agents /agents holds.
     "agent": ("agent", "agent_template"),
+    "mcp_source": ("plugin", "connection"),
     "recipe": ("recipe", "recipes"),
     "data_package": ("data", "data"),
     "data_app": ("app", "app"),
@@ -598,6 +661,7 @@ LIBRARY_DISPATCH: dict[str, dict] = {
         "remove": ("DELETE", "/api/stack/artefacts/{id}"),
     },
     "data_app": {"service": "data_apps", "add": None, "remove": None},
+    "mcp_source": {"service": "mcp", "add": None, "remove": None},
     "recipe": {
         "service": "recipes",
         "add": ("POST", "/api/stack/subscribe"),
@@ -750,6 +814,17 @@ class LibraryQuery:
 
     tab: str | None = None
     section: str | None = None
+    #: A NAMED-BROWSE-DESTINATION narrowing (`app/web/browse_destinations.py`)
+    #: — the set of section keys this page is allowed to hold at all, applied
+    #: to `library_sections`/`library_tabs` (what the web route renders), not
+    #: only to the API's per-request `tabs[].sections[]`. Empty means no
+    #: narrowing — every section the caller is authorized to see, exactly
+    #: today's behavior. Distinct from `section` (singular): that one selects
+    #: ONE section within an unnarrowed page (a detail page's "back" link,
+    #: `?section=` on `/library`); this one changes what the PAGE ITSELF is
+    #: (a destination's own URL holds only its own kinds). Validated against
+    #: `_SECTION_ORDER`, same as `section`.
+    sections: tuple[str, ...] = ()
     query: str = ""
     filters: tuple[str, ...] = ()
     sort: str | None = None
@@ -1027,6 +1102,52 @@ def _granted_store_entity_ids(auth: AuthContext) -> frozenset[str]:
     return granted_store_entity_ids(auth.account_id)
 
 
+def usage_text(active: int, calls: int, installed: int) -> str:
+    """The one-line usage summary a Marketplace card and its table cell print —
+    the same three numbers, in the same order, as the detail page's telemetry
+    chip ("N active · N calls · N installed", last 30 days)."""
+    if not (active or calls or installed):
+        return "No usage yet"
+    return f"{active} active · {calls} call{'s' if calls != 1 else ''} · {installed} installed"
+
+
+def _attach_marketplace_usage(items: list[dict]) -> None:
+    """Give every skill/plugin/agent-template row its 30-day usage.
+
+    Two bulk reads per source at most — the same `invocation_stats` rollup and
+    curated stack counts `GET /api/marketplace/items` already renders its cards
+    from — so the cost is fixed per page, never per row. A source with no row
+    on the page is not read at all. A failed read leaves the rows without a
+    usage line rather than printing zeros that would claim "nobody uses this".
+    """
+    keyed = [row for row in items if row.get("_usage_key")]
+    sources = {row["_usage_key"][0] for row in keyed}
+    stats: dict[str, dict] = {}
+    curated_counts: dict = {}
+    try:
+        from src.repositories import reports_repo
+
+        for source in sources:
+            stats[source] = reports_repo().invocation_stats(source)
+        if "curated" in sources:
+            from app.api.marketplace import _load_curated_stack_counts
+
+            curated_counts = _load_curated_stack_counts()
+    except Exception as e:
+        logger.warning("/library: could not load marketplace usage: %s", e)
+        for row in keyed:
+            row.pop("_usage_key", None)
+        return
+    for row in keyed:
+        source, name, extra = row.pop("_usage_key")
+        stat = stats.get(source, {}).get(name, {}) if name else {}
+        installed = extra if source == "flea" else int(curated_counts.get(extra, 0))
+        active = int(stat.get("distinct_users_30d") or 0)
+        calls = int(stat.get("invocations_30d") or 0)
+        row["usage"] = {"active_30d": active, "calls_30d": calls, "installed": installed}
+        row["usage_text"] = usage_text(active, calls, installed)
+
+
 def _all_store_entities(entity_type: str, uid: str, granted_ids: frozenset[str] = frozenset()) -> list[dict]:
     """EVERY store entity of `entity_type` this caller may see.
 
@@ -1126,6 +1247,8 @@ def _validate_query(query: LibraryQuery) -> None:
     it."""
     _validate_tab(query.tab)
     _validate_section(query.section)
+    for section in query.sections:
+        _validate_section(section)
     for token in query.filters:
         _validate_filter_token(token)
     _validate_sort(query.sort)
@@ -1133,7 +1256,7 @@ def _validate_query(query: LibraryQuery) -> None:
 
 def _build_wire(c: dict) -> dict:
     """The spec 5.1 row, and nothing else — see `LibraryRowModel`."""
-    return {
+    wire = {
         "key": c["key"],
         "kind": c["_wire_kind"],
         "id": c["id"],
@@ -1145,6 +1268,9 @@ def _build_wire(c: dict) -> dict:
         "access": c["access"],
         "detail_path": c["detail_path"],
     }
+    if c.get("connection") is not None:
+        wire["connection"] = c["connection"]
+    return wire
 
 
 def _resume_index(
@@ -1246,6 +1372,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     from app.instance_config import get_data_apps_config
     from app.resource_types import ResourceType
     from app.services.artefact_access import (
+        VISIBILITY_LABELS,
         build_artefact_access_context,
         collection_visibility,
     )
@@ -1269,7 +1396,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         memory_domains_repo,
         metric_repo,
         resource_grants_repo,
-        store_entities_repo,
         user_stack_subscriptions_repo,
         user_store_installs_repo,
         users_repo,
@@ -1290,9 +1416,10 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         Review on #2529, round 13).
         """
         return not query.only_key or query.section in section_keys
+
     # `auth.user` is passed straight through to every RBAC/visibility helper
     # below (`get_accessible_tables`, `readable_semantic_model_rows`,
-    # `count_visible_facts_for_collections`) rather than downgraded to a
+    # `count_visible_nodes_for_collections`) rather than downgraded to a
     # bare `{"id", "email"}` dict — `src/rbac.py` and its callers already
     # handle a restricted `Principal` (`AgentPrincipal`, ...) natively via
     # its own `intersection`, and downgrading it here would route an
@@ -1411,7 +1538,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # plus a full owned-collections scan), so the page cost grew with the
     # number of collections the caller can see. The batch resolves that set
     # once — visibility still decided inside the repo, never here.
-    _fact_counts: dict = {}
+    _node_counts: dict = {}
     if facts_repo_ is not None:
         # Admin god-mode widens this to EVERY collection (not just owned or
         # granted) so an admin-visible-only card's "N facts" is the real
@@ -1422,7 +1549,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         ]
         try:
             if caller_is_admin:
-                # `count_visible_facts_for_collections` is a Python-level batch
+                # `count_visible_nodes_for_collections` is a Python-level batch
                 # over an exact, per-caller visibility CTE — but that CTE is
                 # still ONE STATEMENT PER COLLECTION (its own docstring says
                 # so), and on an admin Library that sees every collection
@@ -1433,9 +1560,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 # — which `caller_is_admin` stands in for without importing the
                 # repo's private RBAC resolver here.
                 approx = facts_repo_.approximate_counts_for_collections(_visible_ids)
-                _fact_counts = {cid: counts.get("facts", 0) for cid, counts in approx.items()}
+                _node_counts = {cid: counts.get("facts", 0) for cid, counts in approx.items()}
             else:
-                _fact_counts = facts_repo_.count_visible_facts_for_collections(auth.user, _visible_ids)
+                _node_counts = facts_repo_.count_visible_nodes_for_collections(auth.user, _visible_ids)
         except Exception as e:
             logger.warning("/library: fact counts failed: %s", e)
     # `file_count` per collection, in ONE query — replaces the per-collection
@@ -1523,7 +1650,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                         "file_type": f0.get("file_type"),
                         "size_bytes": f0.get("size_bytes"),
                     }
-            fact_count = _fact_counts.get(col["id"], 0)
+            fact_count = _node_counts.get(col["id"], 0)
             c = _catalog_card_upload(
                 {
                     "id": col["id"],
@@ -1717,6 +1844,25 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         logger.warning("/library: could not resolve granted store entities: %s", e)
         _granted_entity_ids = frozenset()
 
+    # Per-entity sharing state, tallied in ONE pass — same shape as
+    # `file_shared_groups` above. `resource_grants` is the live truth of who a
+    # store entity is shared with (`PUT /api/sharing/store_entity/{id}` writes
+    # it and never touches `visibility_status`, which answers a different
+    # question: "was this approved by review"). Deriving the badge from
+    # `visibility_status` alone meant a shared-but-unapproved entry read
+    # "Private" again the moment the page reloaded (TEAG-128), even though the
+    # sharing endpoint itself answered correctly.
+    # Gated like every other sweep read: a single-row lookup on another
+    # section must not pay for every store-entity grant in the instance.
+    store_shared_groups: dict[str, set[str]] = {}
+    if _sweep_needed("skill", "plugin", "agent"):
+        try:
+            for g in resource_grants_repo().list_all(resource_type=ResourceType.STORE_ENTITY.value):
+                key = EVERYONE_TARGET_ID if reaches_everyone(g, _carrier) else g["group_id"]
+                store_shared_groups.setdefault(g["resource_id"], set()).add(key)
+        except Exception as e:
+            logger.warning("/library: could not resolve store-entity grants: %s", e)
+
     for _etype, _type_label in (("skill", "Skill"), ("plugin", "Plugin"), ("agent", "Agent template")):
         if not _sweep_needed(_etype):
             continue
@@ -1733,22 +1879,59 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             version = s.get("version") or ""
             meta_bits = [b for b in (s.get("category") or "", f"v{version}" if version else "") if b]
             created = s.get("created_at")
+            _shared_groups = store_shared_groups.get(s["id"])
             if owned:
                 # The caller's own entry reports its real store state, which is
                 # the honest answer for an unpublished one ("In review",
-                # "Private") as well as a published one ("Everyone").
+                # "Private") as well as a published one ("Everyone") — UNLESS
+                # a grant has already published it more narrowly than that:
+                # `PUT /api/sharing/store_entity/{id}` writes `resource_grants`
+                # and deliberately never touches `visibility_status` (a
+                # separate question — review approval, not sharing), so a
+                # `pending`/`hidden` row that also carries a grant used to
+                # read "In review"/"Private" again on every reload even though
+                # the sharing endpoint itself answered correctly (TEAG-128).
+                # The grant is who can see this NOW, so it wins over the
+                # review-state default.
                 #
-                # These rows are read-only in the Library (there is no
-                # access-change endpoint for a store entity yet — see the TODO
-                # on the badge in library.html), and they are exactly why
-                # "cannot change" must NOT be labelled "Shared with you": this
-                # entry is the caller's OWN, so that phrase would be false, and
-                # it would erase "In review" — the one state whose whole value
-                # is being visible at a glance.
-                visibility, visibility_label = _SKILL_VISIBILITY.get(status, ("private", "Private"))
+                # What an owner cannot change here is the ACCESS TIER (there is
+                # no private→everyone endpoint for a store entity yet — #1133,
+                # see the TODO on the badge in library.html); sharing to groups
+                # is the badge's live control on exactly these rows. Either way
+                # the row must NOT be labelled "Shared with you": this entry is
+                # the caller's OWN, so that phrase would be false, and it would
+                # erase "In review" — the one state whose whole value is being
+                # visible at a glance.
+                if status != "approved" and _shared_groups:
+                    visibility = "workspace" if EVERYONE_TARGET_ID in _shared_groups else "shared"
+                    visibility_label = VISIBILITY_LABELS[visibility]
+                else:
+                    visibility, visibility_label = _SKILL_VISIBILITY.get(status, ("private", "Private"))
                 owner_label, owner_key = "You", "me"
-                ownership = "shared_by_me" if visibility == "workspace" else "mine"
+                ownership = "shared_by_me" if visibility in ("workspace", "shared") else "mine"
                 origin, origin_label = "built", "Built here"
+            elif status != "approved":
+                # Present only through a grant (628f8c45d): a private entry
+                # someone else shared with this caller's group, or with
+                # Everyone. `visibility_status` still reads "hidden"/"pending"
+                # here — it is the GRANT, not the review state, that let this
+                # caller see the row at all, so the grant decides the badge
+                # rather than the "Someone else's approved entry" default
+                # below (which would have printed "Everyone" for a one-group
+                # grant too).
+                if _shared_groups and EVERYONE_TARGET_ID in _shared_groups:
+                    visibility, visibility_label = "workspace", "Everyone"
+                    origin, origin_label = "shared", "Shared with everyone"
+                else:
+                    # Same vocabulary as every other group-scoped grant on
+                    # this page (e.g. `_add_access_granted_row`) — "Shared
+                    # with you" is the recipient's phrasing of `shared`, where
+                    # the owner's own row instead reads "Specific groups".
+                    visibility, visibility_label = "shared", "Shared with you"
+                    origin, origin_label = "shared", "Shared with you"
+                owner_label = owner_name.get(s.get("owner_user_id"), "Someone")
+                owner_key = s.get("owner_user_id") or ""
+                ownership = "shared_with_me"
             else:
                 # Someone else's approved entry: shared with everyone here.
                 # The label says the SCOPE ("Everyone"), not how the caller came
@@ -1817,6 +2000,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 items[-1]["trust_level"] = "verified"
             else:
                 items[-1]["trust_level"] = "unverified"
+            # Usage is keyed by the invocation name the telemetry rollup
+            # records; the install counter lives on the entity itself.
+            items[-1]["_usage_key"] = ("flea", s.get("synthetic_name") or "", int(s.get("install_count") or 0))
             # Stack membership: the install row, addable and removable by the
             # caller either way — including on their own entity.
             _inst = installed_store.get(s["id"])
@@ -2069,6 +2255,13 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     from app.instance_config import get_stack_auto_membership
 
     _auto_membership = get_stack_auto_membership()
+    # Under `named_browse_destinations` memory rows render on /memory, not in
+    # the Library — so a `?source=library` drill-down would send the reader
+    # "Back to library", a page that no longer lists memory. Tag them with
+    # the destination they are drawn on instead.
+    from app.instance_config import get_named_browse_destinations_enabled
+
+    _memory_source = "memory" if get_named_browse_destinations_enabled() else "library"
     for rt, type_key, type_label, glyph in (
         (ResourceType.DATA_PACKAGE, "data_package", "Data package", "data"),
         (ResourceType.MEMORY_DOMAIN, "memory_domain", "Memory", "memory"),
@@ -2084,7 +2277,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                     # ?source=library so the drill-down's back link returns
                     # HERE instead of to the memory listing the caller never
                     # visited (also feeds the memory_domain.view event).
-                    href = f"/memory/d/{slug}?source=library" if slug else f"/corporate-memory#{e.id}"
+                    href = f"/memory/d/{slug}?source={_memory_source}" if slug else f"/corporate-memory#{e.id}"
                     if dom_counts is None:
                         # Counts unknown — render the row WITHOUT them rather
                         # than treating the failure as emptiness and hiding
@@ -2177,7 +2370,32 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     try:
         from app.api.store import ORGANIZATION_PUBLISHER_LABEL
 
-        for g in granted_plugins(uid) if _sweep_needed("plugin") else ():
+        _granted_plugins = granted_plugins(uid) if _sweep_needed("plugin") else []
+        # Which registered marketplace each plugin came from, by its display
+        # name — the Marketplace facet's value. An organization that keeps one
+        # marketplace per business domain filters by domain through it. Read
+        # only when a plugin row exists; a missing registry row falls back to
+        # the id rather than dropping the plugin out of the facet.
+        #
+        # The marketplace bundled with every instance is not a team or a
+        # domain, and its admin-facing name read like one beside them, so a
+        # member sees it as `builtin_marketplace_label()` and it sorts last.
+        _marketplace_names: dict = {}
+        _builtin_marketplaces: set = set()
+        if _granted_plugins:
+            try:
+                from src.repositories import marketplace_registry_repo
+
+                for m in marketplace_registry_repo().list_all():
+                    if m.get("is_builtin"):
+                        _builtin_marketplaces.add(m["id"])
+                        _marketplace_names[m["id"]] = builtin_marketplace_label()
+                    else:
+                        _marketplace_names[m["id"]] = m.get("name") or m["id"]
+            except Exception as e:
+                logger.warning("/library: could not read marketplace names: %s", e)
+
+        for g in _granted_plugins:
             pl = g.row
             mid, pname = pl.get("marketplace_id"), pl.get("name")
             _add_shared_row(
@@ -2191,7 +2409,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 origin="granted",
                 origin_label="Shared with you",
                 added=None,
-                meta_text=pl.get("category") or "",
+                # The card's meta line names the marketplace ("Plugin ·
+                # Marketing"): where an item comes from is what the reader
+                # browses by, and the category it used to print here is now
+                # the row's tag pill, so it would have read twice.
+                meta_text=_marketplace_names.get(mid) or mid or "",
                 # A curated plugin is served off an admin-registered
                 # marketplace: the organization stands behind it, exactly as
                 # `/api/marketplace/items` reports it (`publisher_kind=
@@ -2205,8 +2427,18 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 # The tier is real for plugins too, so the Optional/Required
                 # facet slices them the way it slices data packages.
                 requirement=("required" if g.requirement == "required" else "optional"),
+                # The category is a Tag here exactly as it is on a store
+                # entity's row — `marketplace-metadata.json` promises it as a
+                # filter, and without this a curated plugin was the one kind
+                # the Tags facet could never match.
+                tags=[pl["category"]] if pl.get("category") else [],
             )
             row = items[-1]
+            row["marketplace_key"] = mid or ""
+            row["marketplace_label"] = _marketplace_names.get(mid) or mid or ""
+            row["marketplace_builtin"] = mid in _builtin_marketplaces
+            if row["marketplace_label"]:
+                row["search"] = f"{row['search']} {row['marketplace_label'].lower()}"
             # Same three fields the store-entity rows carry, so the trust
             # marker macro reads one vocabulary across every Library row.
             # A curated plugin has no per-item verification state — the
@@ -2215,6 +2447,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             row["publisher_kind"] = "organization"
             row["verified"] = False
             row["trust_level"] = "org"
+            row["_usage_key"] = ("curated", pname or "", (mid, pname))
             # Same endpoint both ways: POST subscribes, DELETE unsubscribes
             # (`curated_install` / `curated_uninstall`). The Library's toggle
             # is kind-agnostic — it POSTs/DELETEs whatever the row names.
@@ -2300,6 +2533,12 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             items[-1]["stack_removable"] = True
             items[-1]["stack_endpoint"] = f"/api/store/entities/{inst['id']}/install"
             items[-1]["stack_title"] = _AGENT_HAS_TOOLTIP
+            # Same usage as a swept template: an installed one is still used.
+            items[-1]["_usage_key"] = (
+                "flea",
+                inst.get("synthetic_name") or "",
+                int(inst.get("install_count") or 0),
+            )
     except Exception as e:
         _lost("agent templates", e)
 
@@ -2313,6 +2552,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # the rail chrome they are the ONLY way to the apps inventory (/apps 302s
     # to that section — see data_apps_list_page), so removing them strands
     # the surface.
+    _attach_marketplace_usage(items)
+
     if _data_apps_nav_enabled() and _sweep_needed("data_app"):
         from app.api.data_apps import _serialize as _da_serialize
         from src.repositories import data_apps_repo
@@ -2426,6 +2667,18 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 )
         except Exception as e:
             _lost("apps", e)
+
+    if _sweep_needed("mcp_source"):
+        try:
+            from app.api import mcp_passthrough
+            from app.services.per_user_connections import connection_state_by_source
+
+            _sources = mcp_passthrough.visible_passthrough_sources(auth.user)
+            _states = connection_state_by_source(auth.user) if any(s["scope"] == "per_user" for s in _sources) else {}
+            for _source in _sources:
+                items.append(_mcp_source_row(_source, _states.get(_source["id"])))
+        except Exception as e:
+            _lost("connections", e)
 
     # ── The semantic layer — a STRIP above the inventory, not a section ───
     # Three placements, and each move was the page learning what the object
@@ -2596,47 +2849,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # one count this function still needs for its own `counts.in_stack`.
     library_in_stack_count = sum(1 for c in items if c.get("stack_state") == "in_stack")
 
-    # ── Grouping: one collapsible section per type ─────────────────────────
-    # Section order is deliberate, and reads outward from what an agent is built
-    # on: the governed DATA first, then the capabilities that act on it
-    # (plugins, then the skills they bundle, then the agents and recipes made
-    # from both), then the caller's own files, and curated Memory last. The
-    # sections render folded, so this order is what the caller actually reads on
-    # arrival — a list of what the Library holds — which is why the shared,
-    # organization-wide inventory leads and personal uploads sit below it.
-    # Unlisted types fall to the end, alphabetically.
-    _SECTION_ORDER = [
-        "data_package",
-        "plugin",
-        "skill",
-        "agent",
-        "recipe",
-        # Loose files + collections-as-folders.
-        "files",
-        # Apps read AFTER the caller's own files — the same reading order they
-        # had as a trailing block inside the Artifacts band, now carried by the
-        # section order instead of by row order within one band.
-        "data_app",
-        "memory_domain",
-    ]
-    #: Which TAB a section belongs to. The Library answers two questions that
-    #: a single flat list served badly: "what does this organization know"
-    #: (documents, governed data, memory, recipes, and the apps built on that
-    #: data — everything you read, query or open) and "what can my agent do"
-    #: (the three kinds that actually change an agent's behaviour). Anything
-    #: unlisted falls to Knowledge, which is the browse half.
-    _TAB_KNOWLEDGE = "knowledge"
-    _TAB_CAPABILITIES = "capabilities"
-    _SECTION_TAB = {
-        "data_package": _TAB_KNOWLEDGE,
-        "data_app": _TAB_KNOWLEDGE,
-        "recipe": _TAB_KNOWLEDGE,
-        "files": _TAB_KNOWLEDGE,
-        "memory_domain": _TAB_KNOWLEDGE,
-        "plugin": _TAB_CAPABILITIES,
-        "skill": _TAB_CAPABILITIES,
-        "agent": _TAB_CAPABILITIES,
-    }
     #: Data apps used to land INSIDE the Files band (``_SECTION_OF``). They
     #: have their own band now: an app is not an artifact the caller uploaded,
     #: and the Files hint had to claim it was one. Their rows keep
@@ -2649,7 +2861,18 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         # is what makes tab switching share one code path with search, the
         # facets and the empty-section hiding instead of growing a second one.
         c["tab"] = _SECTION_TAB.get(c["type_key"], _TAB_KNOWLEDGE)
-        grouped.setdefault(c["type_key"], []).append(c)
+        # `query.sections` is the NAMED-BROWSE-DESTINATION narrowing — which
+        # sections this PAGE holds at all (empty = every section, today's
+        # behavior). Applied here, at the one place a row joins `grouped`
+        # (the source `library_sections`/`library_tabs`/
+        # `library_grantable_exists` are all built from), so a destination
+        # page's bands, tab counts and "is there anything grantable" aggregate
+        # all agree on the same narrowed set without a second filter anywhere
+        # downstream. Distinct from `query.section` (singular), which narrows
+        # the API's per-request `tabs[].sections[]` instead (see `_by_section`
+        # below) and never touches this dict.
+        if not query.sections or c["type_key"] in query.sections:
+            grouped.setdefault(c["type_key"], []).append(c)
         # ── Structured blocks (additive; spec 5.1) ──────────────────────
         # The template keeps reading the flat keys above unchanged; these are
         # NEW keys alongside them so an API/CLI caller gets one honest shape
@@ -2675,96 +2898,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             return (0, _SECTION_ORDER.index(type_key), "")
         except ValueError:
             return (1, 0, type_key)
-
-    # Section headings name the CATEGORY, so they're plural regardless of how
-    # many rows are in them ("Skills", not "Skill"). Spelled out rather than
-    # suffixing "s" because several are irregular (PDFs, Memory, Data files).
-    _SECTION_LABELS = {
-        # Documents, images and every other format share one section, with
-        # collections nested inside it as folders — and hosted data apps as a
-        # trailing block (_SECTION_OF): everything the caller or their agent
-        # made, hence the umbrella name.
-        "files": "Artifacts",
-        "skill": "Skills",
-        "plugin": "Plugins",
-        "agent": "Agent templates",
-        "recipe": "Recipes",
-        "data_package": "Data packages",
-        # The name this surface carries everywhere — the /semantic-layer page's
-        # own title, the nav label, this section (#1844). "Definitions" was the
-        # footer aside's name and is retired with it: it named the CONTENTS
-        # (metrics, terms) while the section holds the documents those are
-        # projected from.
-        "data_app": "Apps",
-        "memory_domain": "Memory",
-    }
-    #: One line per group, in the header beside the label — the same slot My
-    #: Stack uses to say why a group exists ("Optional resources you added.").
-    #: Now that the groups are bands inside ONE list rather than separate
-    #: tables, the label alone no longer has a heading's worth of space around
-    #: it to explain itself. Kept to a short clause; a group with no hint simply
-    #: renders none.
-    _SECTION_HINTS = {
-        "files": "Files you upload and the outputs your agent generates.",
-        "skill": "Skills built here.",
-        "plugin": "Bundles of skills and commands.",
-        # NOT "assistants": these are definitions, and the thing they define
-        # is not running. Says both jobs, because installing one does both —
-        # every agent gains the specialist, and you can start an agent of your
-        # own from it (the row's second action).
-        "agent": "Reusable role definitions. Install one and your agents gain a ready-made specialist — or start an agent of your own from it.",
-        "recipe": "Prepared analyses you can run.",
-        "data_package": "Governed data you can query.",
-        "data_app": "Hosted apps running next to your data.",
-        "memory_domain": "Curated organizational knowledge.",
-    }
-    #: Marker for a kind that will land INSIDE an existing section rather than
-    #: getting its own. Rendered by `group_toggle`, so the table and the grid
-    #: pick it up from one place.
-    #: "<kind> coming soon" badges, keyed by the section the kind will ship
-    #: INTO. Empty because the one entry it carried — "Data apps coming soon",
-    #: on the Files band — has shipped: apps now list inside that band,
-    #: and leaving the badge would have the same page list your apps and tell
-    #: you they do not exist yet (Devin Review on this PR). The mechanism stays
-    #: for the next kind; the badge is meant to delete itself when the kind
-    #: lands, which is what this is.
-    _SECTION_SOON: dict[str, str] = {}
-    _SECTION_SOON_TIP: dict[str, str] = {}
-    #: Each section wears the SAME accent its members' detail pages wear, so a
-    #: type is recognizable by colour before the label is read. Values are the
-    #: `--ds-kind-*` vocabulary the detail hero resolves through
-    #: (macros/_detail.html sets `--kind: var(--ds-kind-{kind})`), paired with
-    #: that kind's canonical glyph for the section heading.
-    _SECTION_KINDS = {
-        "files": ("library", "library"),
-        "skill": ("skill", "skill"),
-        "plugin": ("plugin", "plugins"),
-        # Colour stays the agent hue; the GLYPH is the template's own — the
-        # band lists role definitions, not the running agents /agents holds.
-        "agent": ("agent", "agent_template"),
-        "recipe": ("recipe", "recipes"),
-        "data_package": ("data", "data"),
-        "data_app": ("app", "app"),
-        "memory_domain": ("memory", "memory"),
-    }
-
-    def _section_rows(key: str, rows: list) -> list:
-        """Row order inside one section.
-
-        Files is the only mixed section: collections (folders) and loose files
-        share it, so the folders come FIRST as their own block — the reader sees
-        the containers before the loose contents, and the drop targets are all
-        in one place. Everything else keeps the global recency order.
-
-        Data apps had a third block here while they lived inside this band;
-        they have their own section now, so folders-then-loose is the whole
-        rule.
-        """
-        if key != "files":
-            return rows
-        folders = [r for r in rows if r.get("is_folder")]
-        loose = [r for r in rows if not r.get("is_folder")]
-        return folders + loose
 
     library_sections = []
     for key, rows in sorted(grouped.items(), key=lambda kv: _section_rank(kv[0])):
@@ -2800,21 +2933,25 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             }
         )
 
-    #: The tab bar itself — one entry per tab, in reading order, each with the
-    #: number of top-level rows behind it (a folder counts once, matching the
-    #: section counts). A tab with nothing in it still renders: the pair is the
-    #: page's structure, and hiding one would make the remaining tab look like
-    #: a stray control. The labels are the two questions the page answers.
-    _TAB_LABELS = [(_TAB_KNOWLEDGE, "Knowledge"), (_TAB_CAPABILITIES, "Capabilities")]
     _tab_counts: dict[str, int] = {_TAB_KNOWLEDGE: 0, _TAB_CAPABILITIES: 0}
     for _sec in library_sections:
         _tab_counts[_sec["tab"]] = _tab_counts.get(_sec["tab"], 0) + _sec["count"]
     library_tabs = [{"key": k, "label": lbl, "count": _tab_counts.get(k, 0)} for k, lbl in _TAB_LABELS]
 
+    #: A destination's narrowing also scopes THIS aggregate — without it, a
+    #: caller on `/memory` with no memory domains granted would read "nothing
+    #: has been shared with you yet" off an unrelated data package or plugin
+    #: existing elsewhere in the (unnarrowed) Library, which is not a true
+    #: statement about the page they are looking at.
+    def _sec_in_scope(key: str) -> bool:
+        return not query.sections or key in query.sections
+
     library_grantable_exists = False
     if not library_sections:
-        library_grantable_exists = bool(pkg_slugs) or bool(dom_counts)
-        if not library_grantable_exists:
+        library_grantable_exists = (_sec_in_scope("data_package") and bool(pkg_slugs)) or (
+            _sec_in_scope("memory_domain") and bool(dom_counts)
+        )
+        if not library_grantable_exists and _sec_in_scope("plugin"):
             try:
                 from src.repositories import marketplace_plugins_repo
 
@@ -2901,7 +3038,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         page_slice = flat_ordered[_offset : _offset + _limit]
         _last = _offset + len(page_slice) - 1
         next_cursor = (
-            encode_key_cursor((_scope, *(str(part) for part in flat_coords[_last]))) if _last + 1 < len(flat_ordered) else None
+            encode_key_cursor((_scope, *(str(part) for part in flat_coords[_last])))
+            if _last + 1 < len(flat_ordered)
+            else None
         )
     else:
         page_slice = flat_ordered[_offset:] if _offset else flat_ordered

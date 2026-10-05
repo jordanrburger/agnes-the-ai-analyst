@@ -4,9 +4,9 @@
    Recipes all render through this one macro so the look stays identical
    everywhere. Styles: static/css/catalog_card.css (.cc-* prefix).
 
-   A matching JS twin — renderCatalogCard() in catalog_unified.html —
-   emits the SAME DOM for the client-hydrated kinds (plugins, recipes).
-   Keep the two in lockstep.
+   The JS twin that emitted the same DOM for client-hydrated kinds was
+   retired with the browse shells that loaded it; kind_glyph() below is
+   still live, and its client-side transcription is static/js/kind_glyph.js.
 
    `c` contract (all keys optional unless noted):
      kind        'data'|'plugins'|'memory'|'recipes'  (required)
@@ -62,6 +62,8 @@
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="3" stroke="currentColor" stroke-width="1.7"/><path d="M5 6v6c0 1.66 3.13 3 7 3s7-1.34 7-3V6" stroke="currentColor" stroke-width="1.7"/><path d="M5 12v6c0 1.66 3.13 3 7 3s7-1.34 7-3v-6" stroke="currentColor" stroke-width="1.7"/></svg>
   {%- elif kind == 'plugins' -%}
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M10 4a2 2 0 1 1 4 0v2h3a1 1 0 0 1 1 1v3h2a2 2 0 1 1 0 4h-2v3a1 1 0 0 1-1 1h-3v-2a2 2 0 1 0-4 0v2H7a1 1 0 0 1-1-1v-3H4a2 2 0 1 1 0-4h2V7a1 1 0 0 1 1-1h3V4Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+  {%- elif kind == 'connection' -%}
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
   {%- elif kind == 'memory' -%}
     {# A remembered fact, drawn as a card with a bookmark ribbon: something
        written down and kept. Deliberately NOT the two-lobed brain it used to

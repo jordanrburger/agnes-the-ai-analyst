@@ -46,6 +46,8 @@ def _validate_color(value: Optional[str]) -> Optional[str]:
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
+from app.services.data_packages_overview import DataPackagesOverview, build_data_packages_overview
+from app.services.package_overview import PackageOverview, build_package_overview
 from src.repositories import (
     audit_repo,
     data_packages_repo,
@@ -476,6 +478,48 @@ async def create_data_package(
     return {"id": pkg_id}
 
 
+@router.get("/overview", response_model=DataPackagesOverview)
+def get_data_packages_overview(
+    user: dict = Depends(require_admin),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Typed read model for the admin index — every Data Package and Memory
+    Domain with its sharing, plus the distributable tables no package carries.
+    The exact computation /admin/data-packages renders, as JSON.
+
+    Declared ahead of ``GET /{pkg_id}`` so the literal segment is never read
+    as a package id.
+    """
+    return build_data_packages_overview(conn, user)
+
+
+@router.get("/{pkg_id}/overview", response_model=PackageOverview)
+def get_data_package_overview(
+    pkg_id: str,
+    from_: Optional[str] = Query(default=None, alias="from"),
+    user_: Optional[str] = Query(default=None, alias="user"),
+    group: Optional[str] = Query(default=None),
+    user: dict = Depends(require_admin),
+):
+    """Typed read model for ONE package — the exact computation
+    /admin/data-packages/{pkg_id} renders, as JSON.
+
+    Declared ahead of ``GET /{pkg_id}`` so the more specific path always
+    wins; FastAPI's own routing already only matches a single unslashed
+    segment against ``{pkg_id}``, but a suffix route stays above its
+    single-segment sibling as the readable, order-independent choice.
+    """
+    overview = build_package_overview(
+        pkg_id,
+        came_from=from_,
+        preview_user=user_ if from_ == "simulate" else None,
+        group_id=group if from_ == "access" else None,
+    )
+    if overview is None:
+        raise HTTPException(status_code=404, detail="data_package_not_found")
+    return overview
+
+
 @router.get("/{pkg_id}")
 async def get_data_package(
     pkg_id: str,
@@ -693,6 +737,9 @@ async def add_tool_to_package(
     tool = tool_repo.get(payload.tool_id)
     if not tool:
         raise HTTPException(status_code=404, detail="tool_not_found")
+    from app.api.mcp_policy import refuse_purchased_access_source
+
+    refuse_purchased_access_source(tool.get("source_id"), user_id=user.get("id"), surface="data_package_tool")
     added = repo.add_tool(pkg_id, payload.tool_id)
     if added:
         _audit(

@@ -21,7 +21,7 @@ forever = off** — the sweep changes nothing until an admin explicitly sets
 ``retention.<trail>_days`` in ``instance.yaml``.
 
 ``usage_events`` already had its own opt-in retention knob
-(``USAGE_EVENTS_RETENTION_DAYS`` / ``POST /api/admin/usage/prune``) before
+(``USAGE_EVENTS_RETENTION_DAYS`` / ``POST /api/admin/telemetry/prune``) before
 this change; it keeps that standalone job (not folded into the
 ``retention-prune`` sweep, to avoid double-pruning the same table twice a
 day) but now also honors ``retention.usage_events_days`` in
@@ -120,6 +120,26 @@ def _prune_llm_calls(days: int, repo: Optional[Any] = None) -> int:
     return repo.prune_older_than(days)
 
 
+def _prune_web_journeys(days: int, repo: Optional[Any] = None) -> int:
+    if repo is None:
+        from src.repositories import RequiresPostgresBackend, web_journeys_repo
+
+        try:
+            repo = web_journeys_repo()
+        except RequiresPostgresBackend:
+            return 0  # web_journey_samples is Postgres-only; nothing to prune on DuckDB
+    return repo.prune_older_than(days)
+
+
+def _prune_session_transcripts(days: int, repo: Optional[Any] = None) -> Any:
+    from src.session_purge import purge_expired_transcripts
+
+    report = purge_expired_transcripts(days)
+    if report.failed:
+        return {"pruned": report.transcript_files, "failed": report.failed}
+    return report.transcript_files
+
+
 # ``{trail: prune_fn(days, repo=None) -> deleted_count}``. ``audit_log`` is
 # deliberately NOT here — it keeps its own standalone job/endpoint
 # (``prune_audit_log`` above); folding it in would change nothing
@@ -132,6 +152,8 @@ _TRAIL_PRUNERS: Dict[str, Callable[..., int]] = {
     "agent_scope_snapshots": _prune_agent_scope_snapshots,
     "llm_calls": _prune_llm_calls,
     "chat_feedback": _prune_chat_feedback,
+    "web_journeys": _prune_web_journeys,
+    "session_transcripts": _prune_session_transcripts,
 }
 
 
@@ -140,8 +162,9 @@ def prune_trail(trail: str, *, retention_days: int, repo: Optional[Any] = None) 
 
     Mirrors :func:`prune_audit_log`'s contract: ``retention_days <= 0``
     short-circuits to a no-op — the registered prune callable (and any
-    injected ``repo``) is never touched — and the return shape is always
-    ``{"pruned": int, "skipped": bool}``.
+    injected ``repo``) is never touched — and the return shape is
+    ``{"pruned": int, "skipped": bool}``, plus ``"failed": [store, ...]``
+    from a trail that could not purge everything it found.
 
     Raises ``ValueError`` for a trail name not in :data:`_TRAIL_PRUNERS`
     (a programming error, not an operator-facing condition — callers pass
@@ -153,14 +176,15 @@ def prune_trail(trail: str, *, retention_days: int, repo: Optional[Any] = None) 
     if retention_days <= 0:
         return {"pruned": 0, "skipped": True}
 
-    pruned = _TRAIL_PRUNERS[trail](retention_days, repo)
+    outcome = _TRAIL_PRUNERS[trail](retention_days, repo)
+    result = dict(outcome) if isinstance(outcome, dict) else {"pruned": outcome}
     logger.info(
         "retention-prune: removed %d %s row(s) older than %d days",
-        pruned,
+        result["pruned"],
         trail,
         retention_days,
     )
-    return {"pruned": pruned, "skipped": False}
+    return {**result, "skipped": False}
 
 
 def run_retention_sweep(retention_days: Dict[str, int]) -> Dict[str, Dict[str, Any]]:

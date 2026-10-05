@@ -14,7 +14,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import pytest
 
 from app.chat.config import ChatConfig
@@ -22,7 +21,7 @@ from app.chat.manager import ChatManager, LiveSession, SinkEntry
 from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 
 class FakeSink:
@@ -38,8 +37,7 @@ class FakeSink:
 
 
 def _make_repo(tmp_path: Path) -> ChatRepository:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     return ChatRepository(conn)
 
 
@@ -385,3 +383,113 @@ def test_ws_join_route_closes_4503_on_coordination_unavailable(co_ws_app, monkey
         with client.websocket_connect(f"/api/chat/sessions/{co_id}/join?ticket=anything") as ws:
             ws.receive_json()
     assert excinfo.value.code == 4503
+
+
+def _joiner_ws(client, co_id, collab_tk):
+    r = client.post(f"/api/chat/{co_id}/join-ticket", headers={"Authorization": f"Bearer {collab_tk}"})
+    assert r.status_code == 200, r.text
+    return r.json()["ws"]
+
+
+@pytest.fixture
+def fake_manager_on_state(co_ws_app):
+    """`ws_join` reads `ws.app.state.chat_manager`, which only the ASGI
+    lifespan sets; this fixture's TestClient never runs it. A manager with
+    just the methods the route touches (seat/unseat a sink, the turn-buffer
+    seq for the gap replay, the send itself) is enough to drive the message
+    loop. Starlette's `State` will not cooperate with monkeypatch, hence the
+    manual restore."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    client = co_ws_app[0]
+    state = client.app.state
+    had = "chat_manager" in state._state
+    previous = state._state.get("chat_manager")
+
+    def _install(send_user_message):
+        fake = SimpleNamespace(
+            add_sink=AsyncMock(),
+            detach_sink=AsyncMock(),
+            turn_buffer_min_seq=lambda _chat_id: None,
+            send_user_message=send_user_message,
+        )
+        state.chat_manager = fake
+        return fake
+
+    yield _install
+    if had:
+        state.chat_manager = previous
+    else:
+        del state.chat_manager
+
+
+def test_a_co_drivers_failed_send_is_answered_on_the_same_socket(co_ws_app, fake_manager_on_state):
+    """Devin Review on #2701: the owner's `ws_stream` answered a failed send
+    with `delivery_failed`; the co-driver's `/join` loop still let the
+    exception close the socket. Both loops now share `_deliver_user_msg`."""
+    client, co_id, owner_tk, collab_tk, stranger_tk = co_ws_app
+
+    async def _boom(*args, **kwargs):
+        raise RuntimeError("boom: the co-driver's row never made it")
+
+    fake_manager_on_state(_boom)
+
+    with client.websocket_connect(_joiner_ws(client, co_id, collab_tk)) as ws:
+        ws.send_json({"type": "user_msg", "text": "hi from the co-driver", "client_msg_id": "co-1"})
+        frame = ws.receive_json()
+        while frame.get("type") != "error":
+            frame = ws.receive_json()
+        assert frame["kind"] == "delivery_failed"
+        assert frame["persisted"] is False
+        assert frame["client_msg_id"] == "co-1"
+        assert "boom" not in frame["message"]
+        ws.send_json({"type": "user_msg", "text": "still here?", "client_msg_id": "co-2"})
+        frame = ws.receive_json()
+        while frame.get("type") != "error":
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "co-2"
+
+
+def test_a_co_drivers_socket_closes_4512_on_the_drain(co_ws_app, fake_manager_on_state):
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.chat.manager import ChatShuttingDown
+
+    client, co_id, owner_tk, collab_tk, stranger_tk = co_ws_app
+
+    async def _shutting_down(*args, **kwargs):
+        raise ChatShuttingDown("draining")
+
+    fake_manager_on_state(_shutting_down)
+
+    with pytest.raises(WebSocketDisconnect) as excinfo:
+        with client.websocket_connect(_joiner_ws(client, co_id, collab_tk)) as ws:
+            ws.send_json({"type": "user_msg", "text": "hi", "client_msg_id": "co-3"})
+            while True:
+                ws.receive_json()
+    assert excinfo.value.code == 4512
+
+
+def test_ws_join_route_closes_4409_on_a_companion_refusal(co_ws_app, fake_manager_on_state):
+    """The join route seats through the same spawn/resume tree as attach;
+    a companion refusal there closes with the dedicated 4409 (after the
+    ``companion_access`` frame), never the generic 1011."""
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.chat.artifact_companion import CompanionRefused
+
+    client, co_id, owner_tk, collab_tk, stranger_tk = co_ws_app
+
+    async def _refused(*args, **kwargs):
+        raise CompanionRefused("artifact_not_found", 404)
+
+    fake = fake_manager_on_state(send_user_message=_refused)
+    fake.add_sink = _refused
+    ws_url = _joiner_ws(client, co_id, collab_tk)
+    with pytest.raises(WebSocketDisconnect) as excinfo:
+        with client.websocket_connect(ws_url) as ws:
+            frame = ws.receive_json()
+            assert frame["type"] == "error" and frame["kind"] == "companion_access"
+            ws.receive_json()
+    assert excinfo.value.code == 4409

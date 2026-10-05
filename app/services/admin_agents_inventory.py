@@ -26,9 +26,50 @@ Nothing here writes. The two admin actions live in `app/api/admin_agents.py`.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Literal
+
+from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
+
+
+class AdminAgentReach(BaseModel):
+    kind: Literal["all", "narrowed"]
+    knowledge: int
+    plugins: int
+
+
+class AdminAgentShare(BaseModel):
+    group_id: str | None = None
+    group: str | None = None
+    requirement: str
+
+
+class AdminAgentRow(BaseModel):
+    id: str
+    name: str
+    slug: str | None = None
+    role: str
+    status: str
+    is_default: bool
+    owner_id: str | None = None
+    owner_email: str | None = None
+    owner_name: str | None = None
+    owner_state: Literal["unknown", "missing", "system", "active", "deactivated"]
+    reach: AdminAgentReach
+    shares: list[AdminAgentShare]
+    shares_known: bool
+    live_tokens: int
+    tokens_known: bool
+    updated_at: str | None = None
+
+
+class AdminAgentsInventory(BaseModel):
+    rows: list[AdminAgentRow]
+    total: int
+    leaver_count: int
+    leaver_tokens: int
+    owners: int
 
 
 def _token_is_live(token: Dict[str, Any]) -> bool:
@@ -76,11 +117,12 @@ def reach_of(agent: Dict[str, Any]) -> Dict[str, Any]:
     )
     knowledge = agent.get("knowledge") or []
     plugins = agent.get("plugins") or []
+    connections = agent.get("connections") or []
     narrowed = any(m != "all" for m in modes)
     return {
         "kind": "narrowed" if narrowed else "all",
         "knowledge": len(knowledge),
-        "plugins": len(plugins),
+        "plugins": len(plugins) + len(connections),
     }
 
 
@@ -96,7 +138,7 @@ def build_inventory() -> Dict[str, Any]:
     side reads (tokens, grants) degrades THAT column to "unknown" rather than
     taking the page down — the list of agents is the fact the admin came for.
     """
-    from app.api.agents_admin import _serialize
+    from app.api.agents_builder_shared import _connection_ids, _decode, _hydrate_builder_axes
     from src.service_accounts import is_system_identity
     from src.repositories import agents_repo, resource_grants_repo, user_groups_repo, users_repo
 
@@ -139,9 +181,12 @@ def build_inventory() -> Dict[str, Any]:
 
     rows: List[Dict[str, Any]] = []
     for raw in raw_rows:
-        # uid=None: no policy disclosure and no per-row owner lookup — the
-        # owner is joined below from the single users read.
-        agent = _serialize(raw, scope_rows=scope_by_agent.get(raw["id"], []), uid=None)
+        knowledge, plugins = _hydrate_builder_axes(
+            raw["id"],
+            _decode(raw.get("knowledge"), []),
+            _decode(raw.get("plugins"), []),
+            scope_rows=scope_by_agent.get(raw["id"], []),
+        )
         owner = users_by_id.get(str(raw.get("owner_user_id") or ""))
         owner_active = bool(owner.get("active", True)) if owner else False
         # A synthetic system account (`app/auth/system_users.py`, e.g. the
@@ -154,8 +199,8 @@ def build_inventory() -> Dict[str, Any]:
                 "id": raw["id"],
                 "name": raw.get("name") or raw["id"],
                 "slug": raw.get("slug"),
-                "role": agent.get("role") or "",
-                "status": agent.get("status") or "draft",
+                "role": raw.get("role") or "",
+                "status": raw.get("status") or "draft",
                 "is_default": bool(raw.get("is_default")),
                 "owner_id": raw.get("owner_user_id"),
                 "owner_email": (owner or {}).get("email"),
@@ -176,12 +221,19 @@ def build_inventory() -> Dict[str, Any]:
                     if owner_active
                     else "deactivated"
                 ),
-                "reach": reach_of(agent),
+                "reach": reach_of(
+                    {
+                        **raw,
+                        "knowledge": knowledge,
+                        "plugins": plugins,
+                        "connections": _connection_ids(scope_by_agent.get(raw["id"], [])),
+                    }
+                ),
                 "shares": shares,
                 "shares_known": grants_known,
                 "live_tokens": live_tokens.get(raw["id"], 0),
                 "tokens_known": tokens_known,
-                "updated_at": agent.get("updated_at"),
+                "updated_at": str(raw["updated_at"]) if raw.get("updated_at") is not None else None,
             }
         )
 

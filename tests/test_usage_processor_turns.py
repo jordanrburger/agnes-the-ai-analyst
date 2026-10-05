@@ -23,7 +23,6 @@ from pathlib import Path
 
 import pytest
 
-
 # ---------------------------------------------------------------------------
 # Fixtures / helpers
 # ---------------------------------------------------------------------------
@@ -87,6 +86,131 @@ def _two_turn_session() -> list[dict]:
                 "cache_creation_input_tokens": 8,
             },
         ),
+    ]
+
+
+_SPLIT_USAGE = {
+    "input_tokens": 3,
+    "output_tokens": 400,
+    "cache_read_input_tokens": 9000,
+    "cache_creation_input_tokens": 120,
+}
+
+
+def _message_line(
+    uuid: str,
+    parent: str | None,
+    block: dict,
+    *,
+    ts: str,
+    message_id: str | None,
+    usage: dict | None = None,
+    model: str = "claude-opus-5",
+) -> dict:
+    msg: dict = {"role": "assistant", "model": model, "content": [block], "usage": dict(usage or _SPLIT_USAGE)}
+    if message_id is not None:
+        msg["id"] = message_id
+    return {
+        "type": "assistant",
+        "uuid": uuid,
+        "parentUuid": parent,
+        "sessionId": "sess-1",
+        "timestamp": ts,
+        "message": msg,
+    }
+
+
+def _split_message_session() -> list[dict]:
+    return [
+        {
+            "type": "user",
+            "uuid": "u-1",
+            "parentUuid": None,
+            "sessionId": "sess-1",
+            "timestamp": "2026-10-02T10:00:00.000Z",
+            "message": {"role": "user", "content": "hello"},
+        },
+        _message_line(
+            "a-1-thinking",
+            "u-1",
+            {"type": "thinking", "thinking": "hm"},
+            ts="2026-10-02T10:00:05.000Z",
+            message_id="msg_1",
+        ),
+        _message_line(
+            "a-1-text",
+            "a-1-thinking",
+            {"type": "text", "text": "let me look"},
+            ts="2026-10-02T10:00:06.000Z",
+            message_id="msg_1",
+        ),
+        _message_line(
+            "a-1-tool",
+            "a-1-text",
+            {"type": "tool_use", "id": "tu_1", "name": "Bash", "input": {"command": "ls"}},
+            ts="2026-10-02T10:00:07.000Z",
+            message_id="msg_1",
+        ),
+        {
+            "type": "user",
+            "uuid": "u-2",
+            "parentUuid": "a-1-tool",
+            "sessionId": "sess-1",
+            "timestamp": "2026-10-02T10:00:08.000Z",
+            "message": {
+                "role": "user",
+                "content": [{"type": "tool_result", "tool_use_id": "tu_1", "content": "ok"}],
+            },
+        },
+        _message_line(
+            "a-2",
+            "u-2",
+            {"type": "text", "text": "done"},
+            ts="2026-10-02T10:00:15.000Z",
+            message_id="msg_2",
+            model="claude-haiku-4",
+            usage={
+                "input_tokens": 5,
+                "output_tokens": 6,
+                "cache_read_input_tokens": 7,
+                "cache_creation_input_tokens": 8,
+            },
+        ),
+    ]
+
+
+_SPLIT_SESSION_TOTALS = {
+    "input_tokens": 8,
+    "output_tokens": 406,
+    "cache_read_tokens": 9007,
+    "cache_creation_tokens": 128,
+}
+
+
+def _lines_without_message_ids() -> list[dict]:
+    return [
+        _message_line("a-1", None, {"type": "text", "text": "x"}, ts="2026-10-02T10:00:05.000Z", message_id=None),
+        _message_line("a-2", "a-1", {"type": "text", "text": "y"}, ts="2026-10-02T10:00:06.000Z", message_id=None),
+    ]
+
+
+def _interleaved_split_messages() -> list[dict]:
+    block = {"type": "text", "text": "x"}
+    return [
+        _message_line("a-1", None, block, ts="2026-10-02T10:00:01.000Z", message_id="msg_1"),
+        _message_line("b-1", "a-1", block, ts="2026-10-02T10:00:02.000Z", message_id="msg_2"),
+        _message_line("a-2", "a-1", block, ts="2026-10-02T10:00:03.000Z", message_id="msg_1"),
+        _message_line("b-2", "b-1", block, ts="2026-10-02T10:00:04.000Z", message_id="msg_2"),
+        _message_line("c-1", "b-2", block, ts="2026-10-02T10:00:05.000Z", message_id=None),
+    ]
+
+
+def _first_line_of_a_message_without_a_uuid() -> list[dict]:
+    block = {"type": "text", "text": "x"}
+    return [
+        _message_line("", None, block, ts="2026-10-02T10:00:01.000Z", message_id="msg_1"),
+        _message_line("a-2", "a-0", block, ts="2026-10-02T10:00:02.000Z", message_id="msg_1"),
+        _message_line("a-3", "a-2", block, ts="2026-10-02T10:00:03.000Z", message_id="msg_1"),
     ]
 
 
@@ -215,9 +339,161 @@ class TestIterTurnUsage:
         assert turn["occurred_at"] is None
 
 
+class TestAMessageWrittenOverSeveralLinesCountsOnce:
+    def test_a_message_split_over_three_lines_is_one_turn(self):
+        from services.session_processors.usage_lib import iter_turn_usage
+
+        turns = list(iter_turn_usage(_split_message_session()))
+
+        assert [t["turn_uuid"] for t in turns] == ["a-1-thinking", "a-2"]
+        assert turns[0] == {
+            "turn_uuid": "a-1-thinking",
+            "parent_uuid": "u-1",
+            "model": "claude-opus-5",
+            "input_tokens": 3,
+            "output_tokens": 400,
+            "cache_read_tokens": 9000,
+            "cache_creation_tokens": 120,
+            "occurred_at": turns[0]["occurred_at"],
+        }
+        assert turns[0]["occurred_at"].isoformat() == "2026-10-02T10:00:05+00:00"
+
+    def test_the_session_summary_counts_a_split_message_once(self):
+        from services.session_processors.usage_lib import compute_summary
+
+        summary = compute_summary(_split_message_session(), [])
+
+        assert {column: summary[column] for column in _SPLIT_SESSION_TOTALS} == _SPLIT_SESSION_TOTALS
+
+    def test_the_turn_key_does_not_move_when_the_rest_of_the_message_arrives(self):
+        from services.session_processors.usage_lib import iter_turn_usage
+
+        events = _split_message_session()
+        uploaded_mid_message = list(iter_turn_usage(events[:2]))
+        uploaded_complete = list(iter_turn_usage(events))
+
+        assert [t["turn_uuid"] for t in uploaded_mid_message] == ["a-1-thinking"]
+        assert uploaded_complete[0] == uploaded_mid_message[0]
+
+    def test_lines_without_a_message_id_are_each_their_own_message(self):
+        from services.session_processors.usage_lib import compute_summary, iter_turn_usage
+
+        events = _lines_without_message_ids()
+
+        assert [t["turn_uuid"] for t in iter_turn_usage(events)] == ["a-1", "a-2"]
+        assert compute_summary(events, [])["output_tokens"] == 800
+
+    def test_a_message_id_that_is_not_a_string_is_treated_as_missing(self):
+        from services.session_processors.usage_lib import iter_turn_usage
+
+        events = _lines_without_message_ids()
+        for event in events:
+            event["message"]["id"] = ["not", "a", "string"]
+
+        assert [t["turn_uuid"] for t in iter_turn_usage(events)] == ["a-1", "a-2"]
+
+    @pytest.mark.parametrize(
+        "session",
+        [
+            _two_turn_session,
+            _split_message_session,
+            _lines_without_message_ids,
+            _interleaved_split_messages,
+            _first_line_of_a_message_without_a_uuid,
+        ],
+    )
+    def test_summary_turn_rows_and_transcript_header_report_the_same_tokens(self, session):
+        from app.api.admin_sessions import _sum_usage_from_turns
+        from services.session_processors.usage_lib import compute_summary, iter_turn_usage
+
+        events = session()
+        summary = compute_summary(events, [])
+        turn_rows = list(iter_turn_usage(events))
+        header = _sum_usage_from_turns(events)
+
+        for column, header_key in (
+            ("input_tokens", "input"),
+            ("output_tokens", "output"),
+            ("cache_read_tokens", "cache_read"),
+            ("cache_creation_tokens", "cache_creation"),
+        ):
+            assert summary[column] == sum(t[column] for t in turn_rows) == header[header_key], column
+
+    def test_a_split_message_is_one_assistant_message(self):
+        from services.session_processors.usage_lib import compute_summary
+
+        assert compute_summary(_split_message_session(), [])["assistant_messages"] == 2
+        assert compute_summary(_lines_without_message_ids(), [])["assistant_messages"] == 2
+        assert compute_summary(_interleaved_split_messages(), [])["assistant_messages"] == 3
+
+    def test_an_assistant_message_without_usage_is_still_counted_once(self):
+        from services.session_processors.usage_lib import compute_summary
+
+        events = _split_message_session()
+        for event in events:
+            (event.get("message") or {}).pop("usage", None)
+
+        assert compute_summary(events, [])["assistant_messages"] == 2
+
+    def test_the_primary_model_is_the_one_with_the_most_messages_not_the_most_lines(self):
+        from services.session_processors.usage_lib import compute_summary
+
+        block = {"type": "text", "text": "x"}
+        events = [
+            _message_line("a-1", None, block, ts="2026-10-02T10:00:01.000Z", message_id="msg_1", model="claude-opus-5"),
+            _message_line(
+                "a-2", "a-1", block, ts="2026-10-02T10:00:02.000Z", message_id="msg_1", model="claude-opus-5"
+            ),
+            _message_line(
+                "a-3", "a-2", block, ts="2026-10-02T10:00:03.000Z", message_id="msg_1", model="claude-opus-5"
+            ),
+            _message_line(
+                "b-1", "a-3", block, ts="2026-10-02T10:00:04.000Z", message_id="msg_2", model="claude-haiku-4"
+            ),
+            _message_line(
+                "c-1", "b-1", block, ts="2026-10-02T10:00:05.000Z", message_id="msg_3", model="claude-haiku-4"
+            ),
+        ]
+
+        summary = compute_summary(events, [])
+
+        assert summary["primary_model"] == "claude-haiku-4"
+        assert summary["assistant_messages"] == 3
+
+    def test_a_message_whose_first_line_has_no_uuid_is_keyed_by_its_first_line_that_has_one(self):
+        from services.session_processors.usage_lib import iter_turn_usage
+
+        (turn,) = list(iter_turn_usage(_first_line_of_a_message_without_a_uuid()))
+
+        assert turn["turn_uuid"] == "a-2"
+        assert turn["parent_uuid"] == "a-0"
+        assert turn["occurred_at"].isoformat() == "2026-10-02T10:00:02+00:00"
+        assert turn["output_tokens"] == 400
+
+    def test_interleaved_messages_are_each_counted_once(self):
+        from services.session_processors.usage_lib import compute_summary, iter_turn_usage
+
+        events = _interleaved_split_messages()
+
+        assert [t["turn_uuid"] for t in iter_turn_usage(events)] == ["a-1", "b-1", "c-1"]
+        assert compute_summary(events, [])["output_tokens"] == 1200
+
+
 # ---------------------------------------------------------------------------
 # 2. The processor on a DuckDB app-state instance
 # ---------------------------------------------------------------------------
+
+
+def test_duckdb_summary_counts_a_split_message_once(duckdb_instance, tmp_path):
+    from services.session_processors.usage import UsageProcessor
+
+    path = write_session(tmp_path / "user_sessions" / "u1", "split.jsonl", _split_message_session())
+    UsageProcessor().process_session(path, "alice@example.com", "u1/split.jsonl", duckdb_instance, user_id="u1")
+
+    row = _summary(duckdb_instance, "u1/split.jsonl")
+    assert {column: row[column] for column in _SPLIT_SESSION_TOTALS} == _SPLIT_SESSION_TOTALS
+    assert row["assistant_messages"] == 2
+    assert row["processor_version"] >= 12
 
 
 def test_duckdb_backend_still_summarizes_without_emitting_turns(duckdb_instance, tmp_path):

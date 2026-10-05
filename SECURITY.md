@@ -22,9 +22,9 @@ detail to reproduce. We aim to acknowledge within a few business days.
 
 ## Supported versions
 
-Agnes is pre-1.0 and released continuously. Security fixes land on `main` and
+Agnes is released continuously. Security fixes land on `main` and
 ship in the next release (the `:stable` image tag and the corresponding
-`v0.X.Y` tag); older releases do not receive backports. Self-hosted operators
+`vX.Y.Z` tag); older releases do not receive backports. Self-hosted operators
 should track `:stable`.
 
 ## Scope
@@ -145,10 +145,13 @@ ALL`, `no-new-privileges`, resource limits, no Docker socket inside —
 `app/chat/docker_provider.py`); under the default `kai-agent` provider, the
 embedded engine's own remote execution sandbox. The in-sandbox
 `pre_tool_use.py` hook is **advisory only** (fail-open, Bash-only, agent-
-rewritable). Under the `docker` provider its `ask` and `deny` verdicts are at
-least acted on — the runner re-runs it from an SDK `PreToolUse` hook and
-suspends the call for a human decision, and the same gate confirms mutating
-MCP tool calls (see "The agent's tool calls are confirmed, with limits") — but
+rewritable). Its `deny` and `ask` verdicts are acted on by every Claude Code
+that loads the workspace's `settings.json`: a denied command is refused and an
+`ask` becomes a permission request. Under the `docker` provider the runner also
+re-runs it from an SDK `PreToolUse` hook and suspends the call for a human
+decision, and the same gate confirms mutating MCP tool calls (see "The agent's
+tool calls are confirmed, with limits"); under `kai-agent` the permission
+request goes to the engine, whose own policy answers it — but
 the enforcing egress layers sit outside the sandbox's reach —
 the docker provider's `chat.docker_egress_mode` (`none` joins an internal
 network with no route off the host; `allowlist` adds the egress-proxy
@@ -222,21 +225,24 @@ it — but within it, it acts as the user.
 Inside the sandbox the agent runs with `permission_mode="bypassPermissions"` and
 the full tool set (`app/chat/runner.py`). A subset of its calls does take a
 human-in-the-loop confirmation: under the `docker` provider an in-process
-`PreToolUse` gate suspends the call and raises an approval card for a Bash
+`PreToolUse` gate sees every tool call and routes it through one table
+(`_BUILTIN_GATES`), suspending the call and raising an approval card for a Bash
 command the workspace hook flags `ask` (recursive deletes, force pushes,
-`agnes admin …` and `agnes app …` mutations) and for any MCP tool not on the
-runner's read-only allowlist; under the `kai-agent` provider the engine raises
-its own approval events onto the same card. Everything else runs unasked, and
-there is still no allow/deny tool list. The other in-turn limits are a per-turn
-tool-call budget and an idle watchdog.
+`agnes admin …` and `agnes app …` mutations), for any MCP tool not on the
+runner's read-only allowlist, for `ExitPlanMode` — always, so an agent cannot
+approve its own plan — and for any builtin the table does not classify; under
+the `kai-agent` provider the engine raises its own approval events onto the same
+card. Everything else runs unasked, and there is still no allow/deny tool list.
+The other in-turn limits are a per-turn tool-call budget and an idle watchdog.
 
 Three scoping caveats, all deliberate:
 
 - **The gate is only as armed as the SDK allows.** Where the installed
   `claude-agent-sdk` supports no `PreToolUse` hook at all, nothing is
-  registered and every tool call — Bash and MCP — runs unasked; the runner logs
-  it loudly. Where the SDK's `HookMatcher` takes no `timeout`, the gate cannot
-  block safely and instead DENIES what it would have asked about.
+  registered and every tool call runs unasked; the runner logs it loudly. Where
+  the SDK's `HookMatcher` takes no `timeout`, the gate cannot block safely and
+  instead DENIES what it would have asked about — and refuses `EnterPlanMode`
+  outright, so the agent is not trapped in a mode whose exit is denied.
 - **It gates tool calls, not outcomes.** The same mutation reached another way
   — `curl` at the in-sandbox relay with the session's scoped ticket — never
   passes the gate. The server's own RBAC still applies; the confirmation does
@@ -296,8 +302,10 @@ authority. The feature is **off by default**.
 
 ### Audit is not tamper-evident
 
-`audit_log` is a plain table: no hash chain, no signatures, no append-only
-constraint, and no retention/pruning job. Audit writes are best-effort — a failure
+`audit_log` is a plain table: no hash chain, no signatures, and no append-only
+constraint; retention is a daily scheduler job (`audit-prune`,
+`audit.retention_days`, default 365) that deletes old rows, not an integrity
+control. Audit writes are best-effort — a failure
 is swallowed rather than blocking the audited action. Agent tool-call arguments
 are hashed, not stored. Vault *reads* are not audited.
 
@@ -315,8 +323,9 @@ until it expires (default 15 minutes).
 
 ### Supply chain
 
-Dependencies are declared as ranges; the published image resolves them at build
-time rather than installing from the lockfile. There is **no image signing, no
+Dependencies are declared as ranges in `pyproject.toml` and pinned in `uv.lock`;
+the published image installs from the lockfile (`scripts/ci/install-from-lock.sh`),
+so what CI tested is what ships. There is **no image signing, no
 provenance attestation, and no SBOM**; operators verify by image digest. The
 release pipeline runs a smoke test with automatic rollback, but that is a
 correctness gate, not an integrity one.

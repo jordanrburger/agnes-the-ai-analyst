@@ -42,6 +42,7 @@ from app.secrets import persist_overlay_token
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.initial_workspace import (
     TemplateValidationError,
+    blob_sha,
     build_zip,
     delete_template_dir,
     list_template_files,
@@ -584,27 +585,7 @@ def _do_sync(conn: duckdb.DuckDBPyConnection, user_id: Optional[str]) -> dict:
     # admin UI red-banners this block when `ok=false`.
     render_dry_run = _compute_render_dry_run()
 
-    # Slice 2 (#622): surface (never silently) which bound prompts the new
-    # commit moved. Git-mode prompts re-read the repo file live, so what they
-    # SERVE is never stale — but their stored base_sha baseline drifts, and the
-    # operator wants to know the bound file moved under them. Best-effort; a
-    # probe failure must never block the sync.
-    diverged_prompts: list[str] = []
-    try:
-        from src.initial_workspace import blob_sha
-        from src.repositories import claude_md_template_repo, welcome_template_repo
-
-        for kind, repo in (
-            ("install", welcome_template_repo()),
-            ("workspace", claude_md_template_repo()),
-        ):
-            m = repo.get_meta()
-            gp = m.get("git_path")
-            if m.get("source_mode") == "git" and gp:
-                if blob_sha(gp) != m.get("base_sha"):
-                    diverged_prompts.append(kind)
-    except Exception:
-        logger.exception("initial-workspace: divergence probe after sync failed")
+    diverged_prompts = _compute_diverged_prompts()
 
     _audit(
         conn,
@@ -747,7 +728,7 @@ def _compute_render_dry_run() -> dict:
         summary["connectors"] = [e.slug for e in manifest]
 
         # Body probe — load_manifest() reads only the frontmatter, so an
-        # entry whose SKILL.md body `agnes connectors show <slug>` can't
+        # entry whose SKILL.md body `agnes tools show <slug>` can't
         # resolve still parses. The install prompt renders tiles either
         # way (bodies are fetched on demand, not inlined); this is where
         # the gap surfaces to the operator. A missing REQUIRED body is an
@@ -761,13 +742,13 @@ def _compute_render_dry_run() -> dict:
                     summary["errors"].append(
                         f"required connector {entry.slug}: SKILL.md body "
                         "missing from the synced seed — the mandatory "
-                        "install step's `agnes connectors show` will fail"
+                        "install step's `agnes tools show` will fail"
                     )
                     summary["ok"] = False
                 else:
                     summary["warnings"].append(
                         f"connector {entry.slug}: SKILL.md body missing "
-                        "from the synced seed — `agnes connectors show "
+                        "from the synced seed — `agnes tools show "
                         f"{entry.slug}` will fail until the seed is fixed"
                     )
 
@@ -1026,3 +1007,50 @@ async def analyst_applied(
         },
     )
     return {"status": "ok"}
+
+
+def _bound_agent_prompts() -> list[dict]:
+    """Indirection point for tests; also keeps the repo import local."""
+    from src.repositories import agent_prompt_bindings_repo
+
+    return agent_prompt_bindings_repo().list_bound()
+
+
+def _compute_diverged_prompts() -> list[str]:
+    """Which bound prompts the incoming commit moved (#622 Slice 2, extended
+    2026-09-21 to agent prompts).
+
+    Git-mode prompts re-read the repo file live, so what they SERVE is never
+    stale — but their stored base_sha baseline drifts, and the operator wants
+    to know the bound file moved under them.
+
+    Best-effort in TWO independent blocks: enumerating agent bindings is a
+    database query where the two fixed repo reads were not, so a bindings
+    outage must not cost the operator the fixed-prompt report — nor block the
+    sync, which is what the callers rely on.
+    """
+    from src.repositories import claude_md_template_repo, welcome_template_repo
+
+    diverged: list[str] = []
+
+    try:
+        for kind, repo in (
+            ("install", welcome_template_repo()),
+            ("workspace", claude_md_template_repo()),
+        ):
+            m = repo.get_meta()
+            gp = m.get("git_path")
+            if m.get("source_mode") == "git" and gp:
+                if blob_sha(gp) != m.get("base_sha"):
+                    diverged.append(kind)
+    except Exception:
+        logger.exception("initial-workspace: divergence probe (managed prompts) failed")
+
+    try:
+        for row in _bound_agent_prompts():
+            if blob_sha(row["git_path"]) != row.get("base_sha"):
+                diverged.append(f"agent:{row['agent_id']}")
+    except Exception:
+        logger.exception("initial-workspace: divergence probe (agent prompts) failed")
+
+    return diverged

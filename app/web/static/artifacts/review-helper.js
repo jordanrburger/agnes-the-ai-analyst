@@ -1,0 +1,487 @@
+/* The annotation layer inside the review frame (spec §8.4).
+ *
+ * WHERE THIS RUNS. Appended by the reader router to the document served at
+ * `/p/{share_id}/review/frame`, which the review page embeds in
+ * `<iframe sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox">`.
+ * No `allow-same-origin`, so this code runs in an OPAQUE origin: it cannot
+ * read the review page's DOM, its cookies, its storage or the reader session
+ * the page holds. Its only channel out is `postMessage`, and the only thing it
+ * can put on that channel is a proposed quote from the document it is already in.
+ *
+ * WHAT THE PARENT MUST ASSUME. Everything here is untrusted: this file ships
+ * with Agnes, but the document it is appended to is author-controlled and may
+ * override `document.createTreeWalker`, `getSelection`, `parent` or anything
+ * else before this runs. So the parent schema-validates every message, never
+ * renders a byte of it as HTML, and — the part that actually matters — the
+ * SERVER re-verifies that `selector.exact` occurs in the referenced version's
+ * text before a thread is created (`ArtifactsService.create_comment`). A
+ * malicious author script can at worst propose a wrong quote from its own
+ * document; it cannot post a comment, read the reader session, or reach the
+ * parent.
+ *
+ * `data-origin` is why the target origin is not `"*"`: the parent's origin is
+ * the artifacts host, the router knows it, and naming it means a nested
+ * embedding cannot receive selections meant for the review page. When the
+ * attribute is absent the script stays silent rather than broadcasting.
+ *
+ * Messages out: `pub-ready`, `pub-select` ({exact, prefix, suffix}),
+ * `pub-open` (a highlight was clicked), `pub-anchored` (which thread ids
+ * actually matched this rendering), `pub-scroll` (offset, so the parent can
+ * tell whether swapping in a new version would yank the reader).
+ * Messages in: `pub-anchors` (the quotes to highlight).
+ */
+(function () {
+  "use strict";
+
+  var script = document.currentScript;
+  var ORIGIN = script ? String(script.getAttribute("data-origin") || "") : "";
+  if (!ORIGIN) { return; }
+
+  var MAX_EXACT = 2000;
+  var CTX = 32;
+  var ATTR = "data-pub-tid";
+  var SCROLL_THROTTLE_MS = 200;
+  var SELECTION_DEBOUNCE_MS = 350;
+
+  var style = document.createElement("style");
+  style.textContent =
+    "mark[" + ATTR + "]{background:rgba(250,204,21,.35);color:inherit;" +
+    "outline:2px solid rgba(245,158,11,1);outline-offset:1px;border-radius:2px;" +
+    "cursor:pointer}" +
+    "mark[" + ATTR + "]:hover{background:rgba(250,204,21,.62)}" +
+    "mark[" + ATTR + "].pub-revealed{background:rgba(250,204,21,.85);" +
+    "outline-width:3px;transition:background .3s}";
+  (document.head || document.documentElement).appendChild(style);
+
+  function post(message) {
+    try { parent.postMessage(message, ORIGIN); } catch (err) { /* detached */ }
+  }
+
+  /* The rendered document as one string, plus the text nodes that built it.
+     Recomputed on demand: wrapping a quote in <mark> keeps the text identical
+     but rearranges the nodes. */
+  function flatten() {
+    var root = document.body || document.documentElement;
+    var parts = [];
+    var text = "";
+    if (!root) { return { text: text, parts: parts }; }
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    var node;
+    while ((node = walker.nextNode())) {
+      var tag = node.parentNode ? node.parentNode.nodeName : "";
+      if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT") { continue; }
+      var value = node.nodeValue || "";
+      if (!value) { continue; }
+      parts.push({ node: node, start: text.length, end: text.length + value.length });
+      text += value;
+    }
+    return { text: text, parts: parts };
+  }
+
+  function offsetOf(flat, container, offset) {
+    for (var i = 0; i < flat.parts.length; i++) {
+      if (flat.parts[i].node === container) { return flat.parts[i].start + offset; }
+    }
+    if (!container || container.nodeType === 3) { return -1; }
+    try {
+      var boundary = document.createRange();
+      boundary.setStart(container, offset);
+      boundary.collapse(true);
+      for (var j = 0; j < flat.parts.length; j++) {
+        if (boundary.comparePoint(flat.parts[j].node, 0) > 0) { return flat.parts[j].start; }
+      }
+      return flat.text.length;
+    } catch (err) {
+      return -1;
+    }
+  }
+
+  function locateLoose(text, needle) {
+    var squashed = "";
+    var map = [];
+    for (var i = 0; i < text.length; i++) {
+      var ch = text.charAt(i);
+      if (/\s/.test(ch)) { continue; }
+      var lowered = ch.toLowerCase();
+      for (var k = 0; k < lowered.length; k++) {
+        squashed += lowered.charAt(k);
+        map.push(i);
+      }
+    }
+    var target = needle.replace(/\s+/g, "").toLowerCase();
+    if (!target) { return null; }
+    var at = squashed.indexOf(target);
+    if (at < 0) { return null; }
+    return { start: map[at], end: map[at + target.length - 1] + 1 };
+  }
+
+  /* Longest common run of two strings, from the start or from the end. */
+  function overlap(a, b, fromEnd) {
+    var limit = Math.min(a.length, b.length);
+    var i = 0;
+    while (i < limit) {
+      var ca = fromEnd ? a.charAt(a.length - 1 - i) : a.charAt(i);
+      var cb = fromEnd ? b.charAt(b.length - 1 - i) : b.charAt(i);
+      if (ca !== cb) { break; }
+      i += 1;
+    }
+    return i;
+  }
+
+  /* Offset of the best occurrence of spec.exact, or -1. Ties between repeated
+     quotes are broken by how much of the recorded prefix/suffix matches.
+
+     This is the preferred path: a quote captured from a real browser selection
+     is a slice of the very string searched here, so it always lands exactly. */
+  function locateExact(text, spec) {
+    var exact = String(spec.exact || "");
+    if (!exact) { return -1; }
+    var best = -1;
+    var bestScore = -1;
+    var from = 0;
+    for (;;) {
+      var at = text.indexOf(exact, from);
+      if (at < 0) { break; }
+      var before = text.slice(Math.max(0, at - CTX), at);
+      var after = text.slice(at + exact.length, at + exact.length + CTX);
+      var score = overlap(before, String(spec.prefix || ""), true) +
+        overlap(after, String(spec.suffix || ""), false);
+      if (score > bestScore) { bestScore = score; best = at; }
+      from = at + 1;
+    }
+    return best;
+  }
+
+  /* Every run of whitespace — spaces, tabs, newlines and the non-breaking
+     space   — counts as one ASCII space. The flattened document keeps the
+     source HTML's own line breaks and indentation inside a paragraph, so a
+     quote written by an agent through the API ("... 11% of signups") never
+     matches the raw text ("... 11%\n      of signups") without this. */
+  var WS = /[\s ]/;
+
+  function collapseText(value) {
+    return String(value === undefined || value === null ? "" : value)
+      .replace(/[\s ]+/g, " ");
+  }
+
+  /* The whitespace-collapsed projection of `text`, plus the index map back to
+     raw offsets: normalized character i came from the raw span
+     [starts[i], ends[i]). A normalized match [i, j) is therefore the raw span
+     [starts[i], ends[j - 1]) — which is generally *not* i + needle.length
+     characters long. */
+  function collapseFlat(text) {
+    var out = "";
+    var starts = [];
+    var ends = [];
+    var len = text.length;
+    var i = 0;
+    while (i < len) {
+      var ch = text.charAt(i);
+      if (WS.test(ch)) {
+        var run = i;
+        while (i < len && WS.test(text.charAt(i))) { i += 1; }
+        out += " ";
+        starts.push(run);
+        ends.push(i);
+        continue;
+      }
+      out += ch;
+      starts.push(i);
+      ends.push(i + 1);
+      i += 1;
+    }
+    return { text: out, starts: starts, ends: ends };
+  }
+
+  /* Fallback for quotes whose whitespace does not match the document's:
+     same prefix/suffix scoring, run over the normalized projection, with the
+     winning normalized span mapped back to raw offsets. Returns null when the
+     quote is empty once trimmed, when it is longer than we ever anchor, or
+     when nothing matches — never a guess. */
+  function locateNormalized(text, spec) {
+    var needle = collapseText(spec.exact).replace(/^ +/, "").replace(/ +$/, "");
+    if (!needle || needle.length > MAX_EXACT) { return null; }
+    var flat = collapseFlat(text);
+    var hay = flat.text;
+    var prefix = collapseText(spec.prefix);
+    var suffix = collapseText(spec.suffix);
+    var best = -1;
+    var bestScore = -1;
+    var from = 0;
+    for (;;) {
+      var at = hay.indexOf(needle, from);
+      if (at < 0) { break; }
+      var before = hay.slice(Math.max(0, at - CTX), at);
+      var after = hay.slice(at + needle.length, at + needle.length + CTX);
+      var score = overlap(before, prefix, true) + overlap(after, suffix, false);
+      if (score > bestScore) { bestScore = score; best = at; }
+      from = at + 1;
+    }
+    if (best < 0) { return null; }
+    var last = best + needle.length - 1;
+    if (best >= flat.starts.length || last < 0 || last >= flat.ends.length) {
+      return null;
+    }
+    return { start: flat.starts[best], end: flat.ends[last] };
+  }
+
+  /* The raw [start, end) span of the best occurrence of spec.exact, or null.
+     An exact match always wins, at the same offset it has always had; the
+     whitespace-tolerant pass only runs when the exact scan finds nothing. */
+  function locate(text, spec) {
+    var exact = String(spec.exact || "");
+    if (!exact) { return null; }
+    var at = locateExact(text, spec);
+    if (at >= 0) { return { start: at, end: at + exact.length }; }
+    try {
+      return locateNormalized(text, spec);
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function rangeFor(flat, start, end) {
+    var range = document.createRange();
+    var started = false;
+    for (var i = 0; i < flat.parts.length; i++) {
+      var part = flat.parts[i];
+      if (!started && start >= part.start && start < part.end) {
+        range.setStart(part.node, start - part.start);
+        started = true;
+      }
+      if (started && end > part.start && end <= part.end) {
+        range.setEnd(part.node, end - part.start);
+        return range;
+      }
+    }
+    return null;
+  }
+
+  function clearMarks() {
+    var marks = document.querySelectorAll("mark[" + ATTR + "]");
+    for (var i = 0; i < marks.length; i++) {
+      var mark = marks[i];
+      var parent = mark.parentNode;
+      if (!parent) { continue; }
+      while (mark.firstChild) { parent.insertBefore(mark.firstChild, mark); }
+      parent.removeChild(mark);
+      if (parent.normalize) { parent.normalize(); }
+    }
+  }
+
+  function wrap(range, tid) {
+    var mark = document.createElement("mark");
+    mark.setAttribute(ATTR, tid);
+    try {
+      range.surroundContents(mark);
+      return true;
+    } catch (err) {
+      /* The quote crosses element boundaries; rebuild it instead. */
+    }
+    try {
+      mark.appendChild(range.extractContents());
+      range.insertNode(mark);
+      return true;
+    } catch (err2) {
+      return false;
+    }
+  }
+
+  /* Highlight every quote we can still find. A quote that no longer matches
+     this rendering is skipped silently; the parent learns which ones anchored
+     from the pub-anchored reply and labels the rest "detached" rather than
+     dropping the thread. */
+  function applyAnchors(list) {
+    clearMarks();
+    var done = [];
+    for (var i = 0; i < list.length; i++) {
+      var spec = list[i];
+      if (!spec || !spec.tid || !spec.exact) { continue; }
+      var flat = flatten();
+      var span = locate(flat.text, spec);
+      if (!span || span.end <= span.start) { continue; }
+      var range = rangeFor(flat, span.start, span.end);
+      if (!range) { continue; }
+      if (wrap(range, String(spec.tid))) { done.push(String(spec.tid)); }
+    }
+    post({ type: "pub-anchored", tids: done });
+  }
+
+  function readQuote() {
+    var selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+      return null;
+    }
+    var range = selection.getRangeAt(0);
+    var flat = flatten();
+    var start = offsetOf(flat, range.startContainer, range.startOffset);
+    var end = offsetOf(flat, range.endContainer, range.endOffset);
+    var exact;
+    if (start >= 0 && end > start) {
+      exact = flat.text.slice(start, end);
+    } else {
+      exact = String(selection.toString());
+      start = flat.text.indexOf(exact);
+      end = start < 0 ? -1 : start + exact.length;
+      if (start < 0) {
+        var loose = locateLoose(flat.text, exact);
+        if (loose) {
+          start = loose.start;
+          end = loose.end;
+          exact = flat.text.slice(start, end);
+        }
+      }
+    }
+    if (start >= 0 && end > start) {
+      var lead = exact.length - exact.replace(/^\s+/, "").length;
+      var trail = exact.length - exact.replace(/\s+$/, "").length;
+      if (lead + trail < exact.length) {
+        start += lead;
+        end -= trail;
+        exact = exact.slice(lead, exact.length - trail);
+      }
+    }
+    if (!exact || !exact.replace(/\s+/g, "")) { return null; }
+    if (exact.length > MAX_EXACT) {
+      exact = exact.slice(0, MAX_EXACT);
+      end = start + exact.length;
+    }
+    var prefix = "";
+    var suffix = "";
+    if (start >= 0) {
+      prefix = flat.text.slice(Math.max(0, start - CTX), start);
+      suffix = flat.text.slice(end, end + CTX);
+    }
+    return { type: "pub-select", exact: exact, prefix: prefix, suffix: suffix };
+  }
+
+  var reported = false;
+
+  document.addEventListener("mouseup", function () {
+    window.setTimeout(function () {
+      var quote = readQuote();
+      if (!quote) { return; }
+      reported = true;
+      post(quote);
+    }, 0);
+  });
+
+  var selectionTimer = null;
+  document.addEventListener("selectionchange", function () {
+    if (selectionTimer !== null) { window.clearTimeout(selectionTimer); }
+    selectionTimer = window.setTimeout(function () {
+      selectionTimer = null;
+      var quote = readQuote();
+      if (quote) {
+        reported = true;
+        quote.pending = true;
+        post(quote);
+      } else if (reported) {
+        reported = false;
+        post({ type: "pub-select-clear" });
+      }
+    }, SELECTION_DEBOUNCE_MS);
+  });
+
+  /* Links open in a new tab. A link that navigated this frame would load a
+     page that refuses to be framed (every reader-host document but this one,
+     and the main Agnes site, send `frame-ancestors 'none'`), so the reader
+     saw "refused to connect"; `_top`/`_parent` are blocked outright by the
+     sandbox. The review page's iframe lets a popup escape the sandbox, so
+     the new tab is an ordinary one. A same-document fragment link still
+     scrolls in place, and anything that is not http(s) is left alone. */
+  function linkOf(node) {
+    while (node && node !== document) {
+      /* SVG anchors report a lower-case `nodeName`. */
+      var name = node.nodeType === 1 ? String(node.nodeName).toLowerCase() : "";
+      if ((name === "a" || name === "area") &&
+          (node.hasAttribute("href") || node.hasAttribute("xlink:href"))) {
+        return node;
+      }
+      node = node.parentNode;
+    }
+    return null;
+  }
+
+  function opensInNewTab(link) {
+    var raw = String(link.getAttribute("href") || link.getAttribute("xlink:href") || "");
+    if (!raw || raw.charAt(0) === "#" || link.hasAttribute("download")) { return false; }
+    /* Resolved here rather than read from `link.href`, which is an
+       SVGAnimatedString on an SVG anchor. */
+    var url;
+    try { url = String(new URL(raw, document.baseURI)); } catch (err) { return false; }
+    if (url.indexOf("https:") !== 0 && url.indexOf("http:") !== 0) { return false; }
+    var here = String(document.URL || "").split("#")[0];
+    return !(url.split("#")[0] === here && url.indexOf("#") >= 0);
+  }
+
+  document.addEventListener("click", function (event) {
+    /* The link first: a link inside a highlighted quote both opens its
+       thread and follows — in a new tab, never inside this frame. */
+    var link = linkOf(event.target);
+    if (link && opensInNewTab(link)) {
+      link.setAttribute("target", "_blank");
+      link.setAttribute("rel", "noopener noreferrer");
+    }
+    var node = event.target;
+    while (node && node !== document) {
+      if (node.nodeType === 1 && node.hasAttribute && node.hasAttribute(ATTR)) {
+        post({ type: "pub-open", tid: node.getAttribute(ATTR) });
+        return;
+      }
+      node = node.parentNode;
+    }
+  });
+
+  /* Scroll position, throttled. The parent has no other way to learn it (no
+     allow-same-origin), and it needs it for exactly one decision: whether
+     swapping a newly published version in under the reader would yank them.
+     A document that overrides scrolling simply reports nothing and the parent
+     falls back to asking with a banner. */
+  var scrollTimer = null;
+  function reportScroll() {
+    scrollTimer = null;
+    var y = 0;
+    try {
+      y = window.pageYOffset || (document.documentElement || {}).scrollTop || 0;
+    } catch (err) { y = 0; }
+    post({ type: "pub-scroll", y: Number(y) || 0 });
+  }
+  window.addEventListener("scroll", function () {
+    if (scrollTimer !== null) { return; }
+    scrollTimer = window.setTimeout(reportScroll, SCROLL_THROTTLE_MS);
+  }, true);
+
+  window.addEventListener("message", function (event) {
+    /* The parent is the only sender that can reach this frame, and the frame
+       has no children of its own; the payload is still shape-checked because
+       an author script could postMessage to its own window. `pub-anchors`
+       only ever causes a highlight in this document, so a forged one costs
+       nothing — unlike the reverse direction, which the parent validates. */
+    var data = event.data;
+    if (!data || typeof data !== "object") { return; }
+    if (data.type === "pub-anchors") { applyAnchors(data.anchors || []); }
+    if (data.type === "pub-reveal" && typeof data.tid === "string") { reveal(data.tid); }
+  });
+
+  var revealTimer = null;
+  function reveal(tid) {
+    var marks = document.querySelectorAll("mark[" + ATTR + "]");
+    var hits = [];
+    for (var i = 0; i < marks.length; i++) {
+      marks[i].classList.remove("pub-revealed");
+      if (marks[i].getAttribute(ATTR) === tid) { hits.push(marks[i]); }
+    }
+    if (!hits.length) { return; }
+    if (hits[0].scrollIntoView) { hits[0].scrollIntoView({ block: "center", behavior: "smooth" }); }
+    hits.forEach(function (mark) { mark.classList.add("pub-revealed"); });
+    if (revealTimer !== null) { window.clearTimeout(revealTimer); }
+    revealTimer = window.setTimeout(function () {
+      revealTimer = null;
+      hits.forEach(function (mark) { mark.classList.remove("pub-revealed"); });
+    }, 1600);
+  }
+
+  post({ type: "pub-ready" });
+  reportScroll();
+})();

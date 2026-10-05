@@ -482,6 +482,17 @@ def _feedback_entry(row: Mapping[str, Any], scrub: Callable[[Any], Any]) -> dict
         "verdict": row.get("verdict"),
         "comment": scrub(row.get("comment")),
         "created_at": _iso(row.get("created_at")),
+        # `updated_at`, not just `created_at`: a verdict FLIP rewrites the
+        # former and leaves the latter alone, so `created_at` cannot say
+        # which of two snapshots of the same feedback row is newer. Session
+        # analysis orders competing verdicts by exactly this value.
+        "updated_at": _iso(row.get("updated_at")),
+        # `'user'` (a person's thumb) or `'external_outcome'` (what became of
+        # an agent run's work, e.g. its pull request merged — migration 0152).
+        # Session analysis reconciles the two on different rungs, so a
+        # consumer must be able to tell them apart. A row read before the
+        # column existed is a thumb.
+        "source": row.get("source") or "user",
     }
 
 

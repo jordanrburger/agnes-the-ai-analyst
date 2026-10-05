@@ -223,6 +223,16 @@ class TestBundledFallback:
         assert "runs against your local synced copy" not in md
         assert "`agnes pull` — download the newly-subscribed tables" not in md
 
+    def test_bounds_open_periods_to_today(self):
+        """TEAG-221: the same open-period date-bound rule the server-rendered
+        template and the persona rails carry (`src/claude_md.py`,
+        `app/chat/agent_profile.py`) — this static fallback cannot branch, so
+        it states the rule unconditionally, right after the business-metric
+        lookup it sits beside in every other carrier."""
+        md = BUNDLED_FALLBACK.read_text(encoding="utf-8")
+        assert "bound the upper end of the date range to today's actual date" in md
+        assert "assumption:" in md
+
 
 class TestAdminAuthorityIsResolvedNotGuessed:
     """P1/P2 — the sandbox prompt must never tell a real admin they are not one.

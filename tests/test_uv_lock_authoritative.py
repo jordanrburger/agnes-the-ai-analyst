@@ -65,7 +65,7 @@ class TestOneInstallPath:
             f"workflows re-resolving pyproject ranges instead of installing from the lock: {offenders}"
         )
         users = [w.name for w in WORKFLOWS if "scripts/ci/install-from-lock.sh" in _read(w)]
-        assert {"ci.yml", "keboola-deploy.yml", "update-test-durations.yml", "e2e-docker.yml"} <= set(users), users
+        assert {"ci.yml", "update-test-durations.yml", "e2e-docker.yml"} <= set(users), users
 
     def test_the_e2e_venv_jobs_install_from_the_lock_too(self):
         """They run pytest from a Python 3.11 venv; without INSTALL_PYTHON they

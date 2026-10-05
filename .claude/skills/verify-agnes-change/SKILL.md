@@ -70,13 +70,19 @@ instead of running all of them:
 
 These guards are ratchets. When one fails on a *pre-existing* entry rather than
 your change, do not widen its allow-list to make it quiet — that converts a
-guard into decoration. Confirm on a clean tree (`git stash`) and note it.
+guard into decoration. Confirm on a clean tree (a detached worktree at
+`origin/main` — never a bare `git stash`, the stash stack is shared across
+worktrees) and note it.
 
 ## Gate 3 — the tests for the behavior you changed
 
-A worktree the Claude Code harness creates under `.claude/worktrees/` has no
-`.venv` (only `scripts/dev/worktree-spawn.sh` symlinks one). Create it with the
-Setup commands in `CLAUDE.md` before running a lane. The post-edit quality hook
+A worktree the Claude Code harness creates under `.claude/worktrees/` gets the
+main checkout's `.venv` symlinked by the `SessionStart` hook
+(`scripts/dev/worktree-link-shared.sh`). If it is still missing — the main
+checkout has no `.venv` either, or the worktree predates the hook — run that
+script on the worktree, or create the venv with the Setup commands in
+`CLAUDE.md`, before running a lane. A stub `.venv` with no `bin/` (left by an
+earlier `uv run`) blocks the link: `rm -rf .venv` in the worktree first. The post-edit quality hook
 runs `ruff --fix` and format over the whole edited file, so check `git diff` for
 changes you did not make before committing.
 
@@ -105,8 +111,9 @@ summary. Quote that line, not just "green": a lane passing is a different claim
 from the suite passing, and the difference is the whole point of the gate.
 
 Failures in code you touched: fix before pushing. Failures unrelated to your
-diff: confirm with `git stash` that they reproduce on a clean branch, note them
-in the PR body, do not block on them.
+diff: confirm they reproduce on a clean branch (a detached worktree at
+`origin/main`, never a bare `git stash`), note them in the PR body, do not
+block on them.
 
 **Run the full suite locally only when** you touched a merge magnet
 (`src/db.py`, `src/repositories/__init__.py`, `tests/conftest.py`,

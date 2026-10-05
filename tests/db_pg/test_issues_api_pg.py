@@ -192,6 +192,158 @@ def test_queue_filters_on_status_and_refuses_unknown_status(state_backend, seede
     assert bad_status.status_code == 400 and bad_status.json()["detail"]["error"] == "invalid_status"
 
 
+def test_queue_response_model_serializes_the_full_row(state_backend, seeded_app_both):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    c, tok, adm = (
+        seeded_app_both["client"],
+        _auth(seeded_app_both["analyst_token"]),
+        _auth(seeded_app_both["admin_token"]),
+    )
+
+    created = c.post(
+        "/api/issues",
+        json={"title": "Response model row", "body": "detail", "kind": "bug"},
+        headers=tok,
+    ).json()
+    c.post(f"/api/issues/{created['id']}/comments", json={"body": "a reply"}, headers=tok)
+
+    resp = c.get("/api/admin/issues?status=all", headers=adm)
+    assert resp.status_code == 200, resp.text
+    row = next(r for r in resp.json()["data"] if r["id"] == created["id"])
+    assert isinstance(resp.json()["categorizes"], bool)
+
+    for field in (
+        "id",
+        "number",
+        "title",
+        "body",
+        "kind",
+        "status",
+        "created_by",
+        "created_by_email",
+        "source_surface",
+        "page_url",
+        "context_json",
+        "screenshot_path",
+        "created_at",
+        "updated_at",
+        "last_activity_at",
+        "resolved_at",
+        "resolved_by",
+        "resolution_note",
+        "webhook_delivered_at",
+        "external_key",
+        "external_filed_at",
+        "external_error",
+        "external_category",
+        "external_updated_at",
+        "next_attempt_at",
+        "external_attempts",
+        "screenshot_expected",
+        "removed_attachment_ids",
+        "comment_count",
+    ):
+        assert field in row, f"IssueQueueRow dropped {field!r} from the response"
+
+    assert row["title"] == "Response model row"
+    assert row["body"] == "detail"
+    assert row["status"] == "open"
+    assert row["comment_count"] == 1
+    assert row["external_key"] is None
+    assert isinstance(row["context_json"], dict)
+
+
+def test_mine_response_model_matches_the_repo_row(state_backend, seeded_app_both):
+    """``/api/issues/mine`` gained ``response_model=IssueQueueEnvelope`` — pin
+    that the typed row still carries every field the untyped dict did, by
+    diffing it against ``IssueQueueRow`` applied directly to the repo's own
+    row for the same report."""
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    import json
+
+    from app.api.issues import IssueQueueRow
+    from src.repositories import issue_reports_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+
+    created = c.post(
+        "/api/issues",
+        json={"title": "Typed mine row", "body": "detail", "kind": "bug"},
+        headers=tok,
+    ).json()
+    c.post(f"/api/issues/{created['id']}/comments", json={"body": "a reply"}, headers=tok)
+
+    resp = c.get("/api/issues/mine?status=all", headers=tok)
+    assert resp.status_code == 200, resp.text
+    envelope = resp.json()
+    assert isinstance(envelope["categorizes"], bool)
+    typed_row = next(r for r in envelope["data"] if r["id"] == created["id"])
+
+    raw_row = next(r for r in issue_reports_repo().list_for_user("analyst1", status=None) if r["id"] == created["id"])
+    assert set(typed_row) == set(raw_row)
+    expected = json.loads(IssueQueueRow(**raw_row).model_dump_json())
+    assert typed_row == expected
+
+
+def test_awaiting_customer_is_filterable_and_does_not_fall_out_of_the_open_view(state_backend, seeded_app_both):
+    """`awaiting_customer` is the state that asks the REPORTER to act, so the
+    view they actually look at must show it.
+
+    The filter is exact equality, so `status=open` alone would drop a report
+    the tracker parked on its reporter out of the default list and tell them
+    nothing. `active` is the token the Open tab and the CLI defaults send: not
+    a stored value, just "not resolved". The exact-equality tokens still work,
+    including on the new status.
+    """
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from datetime import UTC, datetime
+
+    from src.repositories import issue_reports_repo
+
+    c, tok, adm = (
+        seeded_app_both["client"],
+        _auth(seeded_app_both["analyst_token"]),
+        _auth(seeded_app_both["admin_token"]),
+    )
+
+    c.post("/api/issues", json={"title": "still open"}, headers=tok)
+    parked = c.post("/api/issues", json={"title": "parked on the reporter"}, headers=tok).json()
+    done = c.post("/api/issues", json={"title": "done"}, headers=tok).json()
+
+    c.post(f"/api/admin/issues/{done['id']}/resolve", json={}, headers=adm)
+    issue_reports_repo().apply_external_change(
+        parked["id"],
+        status="awaiting_customer",
+        external_category="Technical issues",
+        external_updated_at=datetime.now(UTC),
+        comments=[],
+        external_key="SUP-901",
+    )
+
+    def titles(url: str, headers: dict) -> set[str]:
+        return {row["title"] for row in c.get(url, headers=headers).json()["data"]}
+
+    assert titles("/api/issues/mine?status=active", tok) == {"still open", "parked on the reporter"}
+    assert titles("/api/issues/mine?status=open", tok) == {"still open"}
+    assert titles("/api/issues/mine?status=awaiting_customer", tok) == {"parked on the reporter"}
+    assert titles("/api/issues/mine?status=all", tok) == {"still open", "parked on the reporter", "done"}
+
+    # `_count` runs the same clause as `_list`, and only `truncated.total` ever
+    # surfaces its answer: `_envelope` sets `count` to `len(rows)`
+    # unconditionally, so comparing those two can never fail. A limit below the
+    # row count is what makes the count observable at all.
+    narrowed = c.get("/api/issues/mine?status=active&limit=1", headers=tok).json()
+    assert len(narrowed["data"]) == 1
+    assert narrowed["truncated"] == {"limit": 1, "total": 2}
+
+    # And the admin queue narrows the same way, on the other column spelling.
+    assert titles("/api/admin/issues?status=active", adm) >= {"still open", "parked on the reporter"}
+    assert "done" not in titles("/api/admin/issues?status=active", adm)
+
+
 def test_webhook_is_posted_in_the_background_and_marked(state_backend, seeded_app_both, monkeypatch):
     if state_backend != "pg":
         pytest.skip("PG-only feature")

@@ -38,6 +38,61 @@ Most knobs resolve in this order — **first non-empty wins**:
 > shadows. Pin via env **or** manage via YAML, not both. (This is exactly why
 > the Terraform `home_route` knob below writes its env line *only* when set to a
 > non-empty value — see [Infra patterns](#infra-patterns-and-knob-reachability).)
+> The UI warns you only for the fields listed under
+> [Locked fields](#locked-fields). For every other env-pinned knob — the
+> feature switches included — the save succeeds and changes nothing; the
+> *Feature flags* table then shows the switch's source as `env`. The one
+> exception is `data_source.type`, where the saved value outranks `DATA_SOURCE`
+> (see the ownership map below), so the save does take effect.
+
+### Locked fields
+
+A locked field is rendered read-only with the name of the variable that pins
+it, and a save that touches it — even with the same value — is refused with
+`409 field_locked_by_deployment`. Only these fields
+are locked:
+
+| Field | Locked by | Notes |
+|---|---|---|
+| `auth.keboola.stack_url`, `auth.keboola.oauth_host`, `data_source.keboola.stack_url`, `data_source.databricks.host`, `support.intake_url`, `observability.otlp.endpoint` | `AGNES_CONFIG_ENDPOINT_LOCKS` | credential endpoints; see below |
+| `support.intake_url`, `support.cutover_at`, `support.retry_interval` | the matching `AGNES_SUPPORT_*` variable, when non-blank | |
+| `extraction.facts.cache_user_turn` | `AGNES_EXTRACTION_FACTS_CACHE_USER_TURN`, when set (blank included) | also overrides a per-connection value |
+| `artifacts.summaries.llm_enabled` (`PUT /api/admin/artifacts/summaries`) | `AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED`, when set (blank included) | |
+
+A field marked `editable: false` in the *Feature flags* table (a lock icon
+with a reason) is a different thing: the key is not offered by the UI at all,
+whatever the environment holds.
+
+**Credential-endpoint pins.** `AGNES_CONFIG_ENDPOINT_LOCKS` pins the host a
+server-held credential (Keboola Storage token, OAuth client secret, Databricks
+token, support intake secret, OTLP collector headers) is sent to, so an admin cannot redirect a
+credential they never see in clear. It is off by default. Format: a
+comma-separated list of `<dotted.key.path>=<value>`, for example
+`data_source.keboola.stack_url=https://connection.example.com`. A pinned value:
+
+- replaces whatever `instance.yaml` holds for that field, for every reader —
+  a stale overlay value is ignored with a one-time warning;
+- is enforced where the credential is used: the Keboola and Databricks
+  clients refuse any other host, including one stored in a
+  `source_connections` row written before the pin, and the connection
+  registry refuses to store an off-pin row;
+- is refused as a change by `/admin/server-config` and by the `/configure`
+  wizard;
+- for `observability.otlp.endpoint` only, may be a private network address
+  (RFC 1918 or IPv6 unique-local), and plain `http` to one — the trace
+  collector inside the VPC (`docs/observability.md` → "OpenTelemetry
+  export").
+
+Only the six paths above can be pinned; any other entry is dropped with a
+warning naming it. An entry given twice with **different** values is
+withdrawn, and the field becomes editable again with a warning — the values
+are compared as written, so `https://connection.example.com` and
+`https://connection.example.com/` count as different. On a
+Terraform-provisioned VM the variable is assembled from two module inputs:
+`pin_keboola_endpoints = true` pins the three Keboola paths to
+`keboola_stack_url`, and `config_endpoint_locks` appends free-form entries.
+Do not name a Keboola path in `config_endpoint_locks` while
+`pin_keboola_endpoints` is on.
 
 A few structural knobs (lists/objects that don't round-trip through env vars —
 `theme`, `custom_scripts`, …) are **YAML-only**; their rows show
@@ -151,19 +206,22 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Deployment display name (page titles, email subjects) | — | `instance.name` | `AI Harness`, or the instance brand if `instance.brand` is customized (#2596) | `get_instance_name()` |
 | Header subtitle | — | `instance.subtitle` | `""` | `get_instance_subtitle()` |
 | Operator credit in the page footer, rendered as "Deployed by {value}". Unset = the footer omits the line entirely (the product name + build on the left always render) | `AGNES_INSTANCE_COPYRIGHT` | `instance.copyright` | `""` (no attribution) | `get_instance_copyright()` |
-| The organization's own privacy policy URL. When set, the public, unauthenticated `/privacy` route redirects there instead of rendering the built-in page — Agnes is self-hosted, so the operator running the instance is the data controller, not the vendor | `AGNES_PRIVACY_POLICY_URL` | `instance.privacy_policy_url` | unset (built-in page renders) | `get_privacy_policy_url()` |
+| The organization's own privacy policy URL. When set, the public, unauthenticated `/privacy` route redirects there instead of rendering the built-in page — Agnes is self-hosted, so the operator running the instance is the data controller, not the vendor. An `http(s)` URL or a relative link; any other scheme (`javascript:`, `mailto:`, ...) is refused | `AGNES_PRIVACY_POLICY_URL` | `instance.privacy_policy_url` | unset (built-in page renders) | `get_privacy_policy_url()` |
 | Product brand string (hero copy, CTAs, setup script) | `AGNES_INSTANCE_BRAND` | `instance.brand` | `Agnes` | `get_instance_brand()` |
 | Short brand for mid-sentence body copy; when it differs from the full brand, the `/home` hero appends "Call me {short}." | `AGNES_INSTANCE_BRAND_SHORT` | `instance.brand_short` | derived (= `instance.brand`) | `get_instance_brand_short()` |
 | Inline `<svg>` logo for the header brand slot | `AGNES_INSTANCE_LOGO_SVG` | `instance.logo_svg` | `""` (text brand) | `get_instance_logo_svg()` |
-| Inline `<svg>` brand MARK for slots a lockup doesn't fit (rail collapsed to 56px) | `AGNES_INSTANCE_LOGO_MARK_SVG` | `instance.logo_mark_svg` | `""` (initial derived from the brand) | `get_instance_logo_mark_svg()` |
+| Inline `<svg>` brand MARK for slots a lockup doesn't fit (rail collapsed to 56px, the chat landing hero). Gradients and filters referenced by `url(#id)` are fine: each render site suffixes the referenced ids, so the copies on one page never resolve to each other | `AGNES_INSTANCE_LOGO_MARK_SVG` | `instance.logo_mark_svg` | `""` (initial derived from the brand) | `get_instance_logo_mark_svg()` |
 | Favicon href (`<link rel="icon">`). A `data:` URI or absolute URL is used as-is; anything else is resolved as a static asset under `app/web/static/` (same cache-busting `static_url()` every other asset gets) | `AGNES_INSTANCE_FAVICON` | `instance.favicon` | `img/agnes-orb.png` (resolved via `static_url()`) | `get_instance_favicon()` |
 | Experience preset — retired (Wave 0, 2026-08) and no longer offered anywhere: the resolver returns `redesign` unconditionally, the switch-registry entry and the `/admin/server-config` field are gone, and a configured key/env is ignored (a value other than `redesign` also logs a one-time startup warning). Still supplies the DEFAULTS of `instance.theme` and `features.stack_auto_membership`; per-knob settings win | `AGNES_INSTANCE_EXPERIENCE` (ignored) | `instance.experience` (ignored) | `redesign` (always) | `get_experience()` |
 | UI theme/palette (`blue`/`navy`/`dark`/`auto`/`paper`) — still a live, independent axis; an explicit choice always wins | `AGNES_INSTANCE_THEME` | `instance.theme` | `paper` (explicit `blue`/`navy`/`dark`/`auto` still wins) | `get_instance_theme()` |
 | Chrome layout — retired (Wave 0, 2026-08): the rail chrome (fixed left sidebar) is the only chrome; `topnav` no longer exists. A configured value is tolerated but inert — ignored (a value other than `rail` also logs a one-time startup warning) | `AGNES_UI_LAYOUT` (ignored) | `instance.ui_layout` (ignored) | `rail` (always) | `get_ui_layout()` |
 | Nav-chrome variant (`rail`/`topbar`) — a separate, live axis from the retired `ui_layout` above; setting this never reopens `ui_layout`. An unrecognised value falls back to the default | `AGNES_NAV_STYLE` | `instance.nav_style` | `rail` | `get_nav_style()` |
+| Brand file — a JSON brand (`app/brand_assets/brand.schema.json`) that recolors the chrome and supplies the default nav style from its `shell`. Explicit `theme:` keys and `instance.nav_style` win over it; unset means the bundled look exactly as before. Relative paths resolve against `CONFIG_DIR`. See [`branding.md`](branding.md) | `AGNES_BRAND_FILE` | `instance.brand_file` | unset (bundled `app/brand_assets/agnes-paper.json`, which emits no overrides) | `app.branding.get_brand()` |
 | Draw the Marketplace, Data Packages and Memory rows as their own rail entries beside Library. `false` (default): the three sections stay reachable at `/library?scope=available`, `?section=data_package` and `?section=memory_domain`, and the Library row highlights for all three instead of lighting nothing | `AGNES_RAIL_LIBRARY_BANDS` | `library.rail_bands` | `false` | `get_rail_library_bands_enabled()` |
+| Named browse destinations instead of a single Library: the rail draws Marketplace, Data Packages, Memory and Activity center as their own pages instead of Library bands / a hidden profile-menu page. `false` (default): the rail and `/library` render exactly as they do today. Wins over `rail_library_bands` when both are on | `AGNES_NAMED_BROWSE_DESTINATIONS` | `instance.named_browse_destinations` | `false` | `get_named_browse_destinations_enabled()` |
+| Opt-in leaderboard on the Activity center (`/me/activity`): ranks people by active days over the chosen period with per-team participation. Names colleagues, so `false` (default) renders no such section at all; the personal activity strip is unaffected. Never shows anyone's prompt text | `AGNES_ACTIVITY_LEADERBOARD` | `instance.activity_leaderboard` | `false` | `switch_value("activity_leaderboard")` |
 | Stack membership mode (auto-membership vs. the classic subscribe model); an explicit `false` still wins over the default | `AGNES_STACK_AUTO_MEMBERSHIP` | `features.stack_auto_membership` | `true` (explicit `false` still wins) | `get_stack_auto_membership()` |
-| Analyst workspace folder name (`~/<name>`) | `AGNES_WORKSPACE_DIR_NAME` | `instance.workspace_dir` | derived from brand (non-alphanumerics stripped) | `get_workspace_dir_name()` |
+| Analyst workspace folder name (`~/<name>`; ASCII letters, digits, `.`, `_` and `-` only, at most 64 — the install guide prints it unquoted in shell commands, so anything else is not used) | `AGNES_WORKSPACE_DIR_NAME` | `instance.workspace_dir` | derived from brand (non-alphanumerics stripped) | `get_workspace_dir_name()` |
 | The one word an analyst types to open that workspace — what `agnes init` installs as a launcher and what the install guide tells them to type. Derived, not configurable: the folder name stripped to lowercase alphanumerics, plus an `ai` suffix when the word would shadow a shell built-in or the `agnes`/`claude` binaries. Shared with the CLI via `src/launcher_word.py` | — (derived) | — (derived) | derived from the workspace folder name | `get_workspace_launcher_word()` |
 | Operator-injected HTML/JS blocks (analytics, widgets) | — | `instance.custom_scripts` | `[]` | `get_custom_scripts()` |
 | Hide individual `/login` feature cards (keys: `data`, `marketplace`, `mcp`, `memory`, `anywhere`; list or comma-string) | `AGNES_INSTANCE_HIDE_LOGIN_FEATURES` | `instance.hide_login_features` | `""` (nothing hidden) | `get_hidden_login_features()` |
@@ -172,8 +230,9 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Expose the maintained-digests admin PAGE (`/admin/knowledge-digests`) and its nav row. Deliberately narrow: `/api/admin/knowledge-digests/*`, `agnes admin digest`, the digest scheduler job and `agnes pull`'s digest delivery are untouched, so an instance keeps running digests headlessly while the page is hidden | `AGNES_KNOWLEDGE_DIGESTS_ENABLED` | `features.knowledge_digests_enabled` | `false` | `get_knowledge_digests_ui_enabled()` |
 | Expose the paste-a-SKILL.md publish page (`/admin/contribute-skill`), the landing target for an external "Load skill to Agnes" button. Both POST handlers carry the gate, so a stale external button gets a redirect home rather than a silent publish; the Library's skill builder is the supported path | `AGNES_CONTRIBUTE_SKILL_ENABLED` | `features.contribute_skill_enabled` | `false` | `get_contribute_skill_enabled()` |
 | Expose the Moderation & Trust hub (`/admin/store`) and its nav + palette entries. Its three zones each have a nearer door — Submissions is its own nav row, curation is `/admin/marketplaces`, verification has `store.verification_enabled` — so the page was a landing spot for links already in the column. UI only: the store APIs and `/api/admin/share-requests*` keep serving | `AGNES_STORE_MODERATION_ENABLED` | `features.store_moderation_enabled` | `false` | `get_store_moderation_enabled()` |
-| Expose the unattended ANALYST onboarding layer: the four guided coach-mark tours (the welcome walkthrough on `/chat`, the `/agents` and Connect cards, the skill-builder mark) and the analyst checklist card in the rail foot, with its popover, its replay control and the profile menu's "Start over onboarding" entry. **On by default** — a kill switch for a surface every instance already has, so an upgrade changes nothing. The ADMIN setup chain is a separate card and stays. UI only: `/api/chat/journey` keeps serving and keeps recording steps, so re-enabling resumes every user where they were. The chat's greeting and the empty-Stack data-package recommendation are outside the switch | `AGNES_ONBOARDING_ENABLED` | `features.onboarding_enabled` | `true` | `get_onboarding_enabled()` |
+| Expose the unattended ANALYST onboarding layer: the three guided coach-mark tours (the welcome walkthrough on `/chat`, the `/agents` and Connect cards) and the analyst checklist card in the rail foot, with its popover, its replay control and the profile menu's "Start over onboarding" entry. **On by default** — a kill switch for a surface every instance already has, so an upgrade changes nothing. The ADMIN setup chain is a separate card and stays. UI only: `/api/chat/journey` keeps serving and keeps recording steps, so re-enabling resumes every user where they were. The chat's greeting and the empty-Stack data-package recommendation are outside the switch | `AGNES_ONBOARDING_ENABLED` | `features.onboarding_enabled` | `true` | `get_onboarding_enabled()` |
 | Expose agent profiles (`/agents` builder, `/api/v1/agents*` management + runtime API, `agnes agent`/`agnes chat` CLI). `false` hides the nav/palette entries, redirects `/agents` home, and 403s the API with `agent_profiles_disabled`; internal mechanisms (default-agent seeding, chat attribution, broker agent policy) keep running and data survives re-enabling. Deliberately not writable via the `/admin/server-config` editor — set the env var (or hand-edit the static `instance.yaml`) and restart | `AGNES_AGENT_PROFILES_ENABLED` | `agent_profiles.enabled` | `true` | `get_agent_profiles_enabled()` |
+| Answer the public inbound agent-trigger endpoint (`POST /api/v1/triggers/{trigger_id}/fire`), which starts an unattended agent run from a signed webhook without any session credential. **Off by default** for that reason; while off every fire URL answers `404`, and owners can still create and manage triggers. Needs the Postgres app-state backend and `AGNES_VAULT_KEY`. See [`agents.md`](agents.md) → *Inbound triggers* | `AGNES_AGENT_INBOUND_TRIGGERS_ENABLED` | `agents.inbound_triggers.enabled` | `false` | `get_agent_inbound_triggers_enabled()` |
 | Expose the user-facing MCP connector surface (`/me/ai-connector`, `/mcp-connect`, and the MCP tab of `/how-it-works#connect`, plus their nav/palette entries). `false` hides all of them — for a VPN/intranet-only instance whose cloud-side MCP clients can never reach the endpoint. UI only: the MCP protocol endpoints (`/api/mcp/http`, `/api/mcp/sse`) keep serving in-network clients regardless. See [`DEPLOYMENT.md`](DEPLOYMENT.md) | `AGNES_MCP_CONNECTOR_UI_ENABLED` | `mcp.connector_ui_enabled` | `true` | `get_mcp_connector_ui_enabled()` |
 | Colour/font override block. Recolors both the legacy `--*` variable family AND, for known keys (`primary`, `background`, `surface`, `border`, `text_primary`, `text_secondary`, `success`, `warning`, `error`), the matching design-system `--ds-*` token — so it rebrands the "paper"/"navy"/"dark" surfaces too, not just the pre-redesign chrome. See `THEME_CSS_VAR_MAP` in `app/instance_config.py` for the full key-by-key mapping | — | `theme` | `{}` | `get_theme()` / `get_theme_css_overrides()` |
 
@@ -182,9 +241,9 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Knob | Env override | `instance.yaml` path | Default | Resolver |
 |------|--------------|----------------------|---------|----------|
 | Landing route after auth (`/home` vs `/dashboard`) | `AGNES_HOME_ROUTE` | `instance.home_route` | `/dashboard` | `get_home_route()` |
-| Offer the org-verification axis on the store/marketplace (Verify / Request changes / Request verification + the Verified marker). Off means the whole vocabulary is hidden — publisher attribution still carries accountability — and every user-authored item stays at Community with no admin action able to move it. | `AGNES_STORE_VERIFICATION_ENABLED` | `store.verification_enabled` | `true` | `get_store_verification_enabled()` |
+| Offer the org-verification axis on the store/marketplace (Verify / Request changes / Request verification + the Verified marker). Off means the whole vocabulary is hidden — publisher attribution still carries accountability — and every user-authored item stays at Community with no admin action able to move it. | — | `store.verification_enabled` | `false` | `get_store_verification_enabled()` |
 | Require an MCP source's `url` to be https to a public, resolvable address. Off by default, which is **not** unguarded: link-local/metadata, multicast and reserved addresses, and cleartext http to a public address, are refused either way. What the default permits is a source on an internal address — an organization's own tool server, a developer's localhost — because those are ordinary deployments. Turn on for instances that only ever talk to third-party MCP services; it makes an intranet source unconfigurable. | `AGNES_MCP_SOURCE_URL_STRICT` | `mcp.source_url_strict` | `false` | `get_mcp_source_url_strict()` |
-| Enforce the DNS-free half of the MCP source url policy at the two credentialed forward seams too (#1216), not only when a source is configured. Off by default — an already-enabled legacy source keeps forwarding exactly as it does today. Before turning this on, review the `url_policy_verdict` column on the admin MCP source list for any `would_refuse` row and fix its url first — this switch converts each one into a refused call with no other warning. | `AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE` | `mcp.source_url_runtime_enforce` | `false` | `get_mcp_source_url_runtime_enforce()` |
+| Enforce the DNS-free half of the MCP source url policy every time an http/sse MCP source is dialed with a credential (tool calls, scheduled materialize, admin introspection, an analyst's connection test), not only when a source is configured (#1216). On by default. A source listed as `would_refuse` in the `url_policy_verdict` column of the admin MCP source list fails at call time and is logged as a WARNING at startup; fix its url. Private, loopback and hostname urls are not affected. Turning this off restores the unenforced behaviour. | `AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE` | `mcp.source_url_runtime_enforce` | `true` | `get_mcp_source_url_runtime_enforce()` |
 | Show the "turn on auto-accept mode" install block | `AGNES_HOME_SHOW_AUTOMODE` | `instance.home.show_automode` | `true` | `get_home_automode_visibility()` |
 | Show the homepage status frame (sync/sessions/tokens) | `AGNES_HOME_SHOW_STATUS_FRAME` | `instance.home.show_status_frame` | `true` | `get_home_status_frame_visibility()` |
 | Operator-authored Overview HTML on `/home` | `AGNES_INSTANCE_OVERVIEW` | `instance.overview` | `""` (hidden) | `get_instance_overview()` |
@@ -204,7 +263,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Knob | Env override | `instance.yaml` path | Default | Resolver |
 |------|--------------|----------------------|---------|----------|
 | Data source type (`keboola`/`bigquery`/`local`) — the one knob in this table where the overlay wins over env, not the reverse (D1 residual, 2026-08) | `DATA_SOURCE` (fallback only, consulted when `data_source.type` is unset) | `data_source.type` | `local` | `get_data_source_type()` |
-| Public base URL (used by Slack bot to mint **absolute** `/slack/bind` magic-link + `/chat` deep links — request-less code paths can't synthesize a base URL otherwise) | `PUBLIC_URL` | `server.public_url` | unset (links degrade to root-relative) | `get_public_url()` |
+| Public base URL (used by Slack bot to mint **absolute** `/slack/bind` magic-link + `/chat` deep links — request-less code paths can't synthesize a base URL otherwise) | `PUBLIC_URL` | `server.public_url` | `AGNES_BASE_URL`, then `SERVER_URL`, each only as an absolute `http(s)://` URL (a bare `host:port` is skipped); unset when none applies (links degrade to root-relative) | `get_public_url()` |
 | Inbound Slack transport (`http`/`socket`) | `SLACK_TRANSPORT` | `chat.slack.transport` | `http` | `get_slack_transport()` |
 | Chat LLM platform (`anthropic`/`vertex`) — vertex runs Claude through Google Vertex AI with Google ADC signing at the broker; see [`cloud-chat.md`](cloud-chat.md#llm-provider-google-vertex-ai) | — | `chat.llm.provider` | `anthropic` | `load_chat_config()` |
 | Vertex GCP project for chat (required when `chat.llm.provider: vertex`; pinned server-side by the broker) | — | `chat.llm.vertex.project_id` | unset | `load_chat_config()` |
@@ -290,7 +349,9 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | `agent_scope_snapshots` retention (days, `0` = keep forever) | `retention.agent_scope_snapshots_days` | `0` | `get_agent_scope_snapshots_retention_days()` |
 | `llm_calls` retention (days, `0` = keep forever) | `retention.llm_calls_days` | `0` | `get_llm_calls_retention_days()` |
 | `chat_message_feedback` retention (days, `0` = keep forever) | `retention.chat_feedback_days` | `0` | `get_chat_feedback_retention_days()` |
-| `usage_events` retention (days, `0` = keep forever) — `USAGE_EVENTS_RETENTION_DAYS` env var wins when set; pruned by its own `POST /api/admin/usage/prune` job, not the sweep | `retention.usage_events_days` | `0` | `get_usage_events_retention_days()` |
+| `usage_events` retention (days, `0` = keep forever) — `USAGE_EVENTS_RETENTION_DAYS` env var wins when set; pruned by its own `POST /api/admin/telemetry/prune` job, not the sweep (on the DuckDB app-state backend at most 50,000 rows per run) | `retention.usage_events_days` | `0` | `get_usage_events_retention_days()` |
+| `web_journey_samples` retention (days, `0` = keep forever) — the one trail here defaulting ON, since its rows carry no content and no user id (#2951) | `retention.web_journeys_days` | `90` | `get_web_journey_retention_days()` |
+| Session transcript retention (days since last activity, `0` = keep forever) — uploaded Claude Code sessions and exported chat transcripts, each removed with the rows derived from it; see `docs/observability.md` | `retention.session_transcripts_days` | `0` | `get_session_transcripts_retention_days()` |
 
 ### Conversation corpus export (push sink)
 
@@ -311,6 +372,17 @@ optionally narrows which chat surfaces are included (empty = every
 surface). Same `observability.content_export` policy gate as the pull
 endpoint — refuses with no outbound request at all, and never advances the
 watermark, when that policy is off or excludes workload `chat`.
+
+### Agent execution policy
+
+Operator bounds on per-agent execution profiles (sandbox template, egress
+hosts, max turns, tool timeout, per-run USD budget). An owner's
+`PUT /api/v1/agents/{agent_id}/execution-profile` is refused `422` above a
+ceiling or outside an allowlist. See [`agents.md`](agents.md).
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Allowed sandbox templates, egress host globs, and the `max_turns_ceiling` / `tool_timeout_s_ceiling` / `run_budget_usd_ceiling` bounds | `agents.execution` | `{}` (no templates or extra egress allowed; ceilings 200 turns / 3600 s / 50 USD) | `get_agent_execution_config()` |
 
 ### Session analysis (conversation facet extraction)
 
@@ -337,6 +409,29 @@ The published image installs it. On a build that does not, that one field is
 always `"und"` and every other facet is unaffected — the import is lazy and
 its absence is a clean fallback, not an error.
 
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Topic-clustering config block (`None` = off) | `session_analysis.clustering.enabled` | `false` | `get_session_analysis_clustering_config()` |
+
+Nested under, and a separate gate from, `session_analysis.enabled` above —
+an instance running facets on the default image needs to be able to leave
+clustering off without that reading as a misconfiguration. Also requires the
+`agnes[embeddings]` extra (the published `-rich` image); on any other image
+every clustering read and job reports a clean "requires `agnes[embeddings]`"
+reason rather than an error. `target_topic_size` (default `200`, clamped
+`20`-`5000`) and `max_topics` (default `500`, clamped `2`-`2000`) size `k`;
+`min_topic_size` (default `5`, clamped `2`-`100`) collapses smaller clusters
+into the reserved miscellaneous topic; `min_conversations` (default `100`,
+clamped `10`-`100000`) is the floor below which a fit refuses rather than
+emitting a degenerate result; `refit_interval_days` (default `7`, clamped
+`1`-`365`) and `refit_drift_threshold` (default `0.20`, clamped
+`0.01`-`1.0`) each independently trigger a refit; `random_seed` (default
+`42`, clamped `0`-`2147483647`) is passed to `MiniBatchKMeans` for
+reproducibility; `max_embed_per_run` (default `2000`, clamped `1`-`50000`)
+bounds one assign tick's embedding work. See
+[`session-analysis.md`](session-analysis.md#clustering-leaf-topics) for the
+full reference.
+
 ---
 
 ## Annotated `instance.yaml` examples
@@ -348,7 +443,7 @@ The main configuration file lives at `config/instance.yaml`. See
 
 ```yaml
 instance:
-  name: "AI Harness"        # UI title, email subjects (get_instance_name)
+  name: "Acme Analytics"     # UI title, email subjects (get_instance_name)
   subtitle: "Acme Corp"          # Header subtitle (get_instance_subtitle)
   copyright: "Acme Corp"         # Footer credit, "Deployed by …" (get_instance_copyright)
   brand: "Acme Analyst"          # Product brand string (get_instance_brand)
@@ -478,12 +573,15 @@ values. Never commit `.env`.
 | `GOOGLE_APPLICATION_CREDENTIALS` | Path to a GCP service-account JSON — one way to provide Application Default Credentials for the Vertex LLM provider (the others: gcloud user ADC, or a GCE/GKE attached service account) |
 | `ANTHROPIC_VERTEX_PROJECT_ID` | GCP project hosting Claude on Vertex AI — env fallback for `ai.vertex.project_id` (server-side utility calls). Chat uses `chat.llm.vertex.project_id` in `instance.yaml` |
 | `CLOUD_ML_REGION` | Vertex AI region (`global`, `us-east5`, `europe-west1`, …) — env fallback for `ai.vertex.region`; defaults to `global` |
-| `JIRA_DOMAIN` | Jira Cloud site domain (e.g. `acme.atlassian.net`) |
-| `JIRA_EMAIL` | Jira account email paired with `JIRA_API_TOKEN` |
-| `JIRA_WEBHOOK_SECRET` | For Jira webhook integration |
-| `JIRA_API_TOKEN` | For Jira REST API access |
-| `JIRA_REFRESH_FIELDS` | Custom fields to refresh onto tickets — `field_id` or `field_id:column`, comma-separated. Discover with `python -m connectors.jira.scripts.verify_sla_access --list-fields` |
-| `JIRA_CLOUD_ID` | Only for a scoped API token (gateway URL) |
+| `JIRA_DOMAIN` | Legacy fallback for `jira.domain` in `instance.yaml` (read only while that is empty) |
+| `JIRA_EMAIL` | Legacy fallback for `jira.email` |
+| `JIRA_WEBHOOK_SECRET` | Legacy fallback for the `jira/webhook_secret` vault secret (`agnes admin jira-secret set webhook_secret`) |
+| `JIRA_API_TOKEN` | Legacy fallback for the `jira/api_token` vault secret (`agnes admin jira-secret set api_token`) |
+| `JIRA_REFRESH_FIELDS` | Legacy fallback for `jira.refresh_fields` |
+| `JIRA_ORG_DETAIL_FIELDS` | Legacy fallback for `jira.org_detail_fields` |
+| `JIRA_PROJECT` | Legacy fallback for `jira.project` |
+| `JIRA_PARQUET_DIR` | Legacy override of where the SLA poll and the consistency check read and write Jira parquets; unset, they use the served `${DATA_DIR}/extracts/jira/data` |
+| `JIRA_CLOUD_ID` | Legacy fallback for `jira.cloud_id` |
 | `DESKTOP_JWT_SECRET` | HS256 secret the notifications WebSocket (`/api/notifications/ws`) validates client tokens against. Unset = every connection fails auth (fail-closed). No in-repo flow mints these tokens yet — see issue #412. |
 | `CONFIG_DIR` | Override config directory path |
 | `AGNES_BUILDER_STUB` | `1` makes the conversational builders (Library items, agents, data packages, MCP sources, linked apps) answer with a scripted stand-in instead of calling the model — for UI work with no credential configured. Every turn reports which engine answered it and the page shows a standing notice, so a stubbed builder never passes for a real one. `TESTING=1` forces it (a test must not reach the network); otherwise it is opt-in, and deliberately NOT implied by `LOCAL_DEV_MODE` — that would leave no way to run a local instance with auth AND a real turn |

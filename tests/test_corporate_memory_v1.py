@@ -505,9 +505,13 @@ class TestSessionParsing:
 
         turns = parse_session(SESSIONS_DIR / "correction_churn_metric.jsonl")
         assert len(turns) == 4
-        assert turns[0]["role"] == "assistant"
-        assert turns[1]["role"] == "user"
-        assert "wrong" in turns[1]["content"].lower()
+        # The fixtures carry the shape production writes — role and content
+        # live under ``message``, never at the top level. See
+        # tests/test_verification_detector_turn_parsing.py for why that
+        # distinction is load-bearing.
+        assert turns[0]["message"]["role"] == "assistant"
+        assert turns[1]["message"]["role"] == "user"
+        assert "wrong" in turns[1]["message"]["content"].lower()
 
     def test_parse_empty_file(self, tmp_path):
         from services.session_pipeline.lib import parse_jsonl as parse_session
@@ -1597,9 +1601,17 @@ class TestDetectorWiresContradictionDetection:
         from services.session_pipeline.lib import compute_file_hash
         from src.repositories.session_processor_state import SessionProcessorStateRepository
 
+        from services.session_processors.verification import VERIFICATION_PROCESSOR_VERSION
+
         state_repo = SessionProcessorStateRepository(conn)
         h = compute_file_hash(session_dir / "s.jsonl")
-        assert state_repo.is_processed("verification", "alice/s.jsonl", h) is True
+        # The processor declares a version, so the state row stores it
+        # alongside the content hash — ask with the same version the runner
+        # wrote, or a versioned row reads as unprocessed.
+        assert (
+            state_repo.is_processed("verification", "alice/s.jsonl", h, version=VERIFICATION_PROCESSOR_VERSION)
+            is True
+        )
         conn.close()
 
 
@@ -1662,7 +1674,7 @@ class TestVerificationProcessorTimeBudget:
             "verifications": [
                 {
                     "detection_type": "correction",
-                    "title": f"Fact {i}",
+                    "title": f"Node {i}",
                     "content": f"Content {i}",
                     "user_quote": f"quote {i}",
                     "domain": "finance",
@@ -1696,7 +1708,7 @@ class TestVerificationProcessorTimeBudget:
         # rather than raising before doing any work.
         items = repo.list_items(source_type="user_verification")
         assert len(items) == 1
-        assert items[0]["title"] == "Fact 0"
+        assert items[0]["title"] == "Node 0"
 
         # The runner must see this as "not processed" so the session stays
         # eligible for pickup on the next scheduler tick — no state row.
@@ -1717,7 +1729,7 @@ class TestVerificationProcessorTimeBudget:
             "verifications": [
                 {
                     "detection_type": "correction",
-                    "title": f"Fact {i}",
+                    "title": f"Node {i}",
                     "content": f"Content {i}",
                     "user_quote": f"quote {i}",
                     "domain": "finance",
@@ -1764,7 +1776,7 @@ class TestVerificationProcessorTimeBudget:
             "verifications": [
                 {
                     "detection_type": "correction",
-                    "title": "Fact 0",
+                    "title": "Node 0",
                     "content": "Content 0",
                     "user_quote": "quote 0",
                     "domain": "finance",
@@ -1772,7 +1784,7 @@ class TestVerificationProcessorTimeBudget:
                 },
                 {
                     "detection_type": "correction",
-                    "title": "Fact 1",
+                    "title": "Node 1",
                     "content": "Content 1",
                     "user_quote": "quote 1",
                     "domain": "finance",
@@ -1800,7 +1812,7 @@ class TestVerificationProcessorTimeBudget:
         with pytest.raises(verification_module.TimeBudgetExceeded):
             processor.process_session(session_path, "alice", "alice/s.jsonl", conn)
 
-        item0_id = _generate_id("Fact 0", "Content 0")
+        item0_id = _generate_id("Node 0", "Content 0")
         assert len(repo.list_evidence(item0_id)) == 1
 
         # Second tick (retry): budget doesn't blow this time, both items are
@@ -1810,7 +1822,7 @@ class TestVerificationProcessorTimeBudget:
         result = processor.process_session(session_path, "alice", "alice/s.jsonl", conn)
 
         assert len(repo.list_evidence(item0_id)) == 1
-        item1_id = _generate_id("Fact 1", "Content 1")
+        item1_id = _generate_id("Node 1", "Content 1")
         assert len(repo.list_evidence(item1_id)) == 1
         assert result.items_count == 1
         conn.close()

@@ -54,19 +54,19 @@ def test_library_page_renders_with_collections(seeded_app):
 
 def test_library_has_no_agent_affordance(seeded_app):
     """Agents are NOT a Library kind — they have their own home at /agents, so
-    the Library header offers no "Build an agent" entry and lists no agent rows.
-    (Supersedes an earlier deep-link-into-the-builder assertion.)
-
-    An agent TEMPLATE is a Library kind (store ``type='agent'``, renamed in
-    AGT-4) and its menu entry reads "Build an agent template" — which shares a
-    prefix with the thing this guards against, so the match is on the closing
-    tag rather than the prefix.
+    the Library lists no agent rows. The create menu DOES deep-link there
+    (TCRD-281: the audit found the builder unreachable from the product), via
+    a "Build an agent" entry distinct from the "Build an agent template"
+    Library kind (store ``type='agent'``, renamed in AGT-4) — the two labels
+    share a prefix, so the row match is on the closing tag rather than the
+    prefix.
     """
     c = seeded_app["client"]
     r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
-    assert ">Build an agent<" not in r.text
+    assert ">Build an agent<" in r.text
     assert ">Build an agent template<" in r.text
+    assert 'href="/agents?new=1"' in r.text
     assert 'data-kind="agent"' not in r.text
 
 
@@ -1120,7 +1120,7 @@ def test_data_app_detail_shows_no_error_row_when_healthy(seeded_app, monkeypatch
 # The type map is NOT on this page. It counts what extraction pulled OUT of
 # documents — a setup question, asked by whoever configured the crawl — and it
 # now lives on /admin/ontology, beside the controls that fix a bad number. Its
-# new contract needs a graph, so it needs Postgres: tests/db_pg/test_facts_ui.py.
+# new contract needs a graph, so it needs Postgres: tests/db_pg/test_graph_ui.py.
 # ---------------------------------------------------------------------------
 
 

@@ -7,9 +7,9 @@ from unittest.mock import patch
 import httpx
 import jwt as pyjwt
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -578,7 +578,7 @@ def test_connectors_list_renders_the_typed_message_on_a_mocked_401(monkeypatch):
         raise CredentialExpired()
 
     monkeypatch.setattr("cli.commands.connectors.api_get_json", _raise)
-    result = runner.invoke(app, ["connectors", "list"])
+    result = runner.invoke(app, ["tools", "list"])
     assert result.exit_code == 1
     assert "Your credential expired. Run: agnes auth login" in result.output
 

@@ -341,7 +341,7 @@ def test_stub_does_not_squat_the_real_engine_service_name():
     the default endpoint still resolves to the real engine's name.
     """
     compose = Path("docker-compose.yml").read_text(encoding="utf-8")
-    services = set(re.findall(r"^  ([a-z0-9-]+):$", compose, re.M))
+    services = set(re.findall(r"^  ([a-z0-9-]+):$", compose, re.MULTILINE))
     assert "kai-agent-stub" in services, "expected the local-dev stub service"
     assert "kai-agent" not in services, (
         "docker-compose.yml defines a service named `kai-agent`, which is the real "
@@ -433,3 +433,98 @@ def test_text_parts_are_distinct_across_tool_boundaries(stub_env):
     ids = [e["id"] for e in stub_api.SCENARIOS["interleav"] if e.get("type") == "text-delta"]
     assert len(set(ids)) >= 3, f"expected a new text part after each tool call, got {ids}"
     assert None not in ids, "every text delta must carry a resolved part id"
+
+
+async def _turn_answering_questions(stub_api, text: str, answers: dict) -> list[dict]:
+    """Like ``_turn`` but answers every question card the way the web client
+    does — a ``question_answer`` frame keyed by the card's request_id."""
+    provider = _provider(stub_api)
+    handle = await provider.spawn(
+        workdir=Path("/tmp"),
+        env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@example.com"},
+        argv=[],
+    )
+    handle.stdin.write((json.dumps({"type": "user_msg", "text": text}) + "\n").encode())
+    await handle.stdin.drain()
+    frames: list[dict] = []
+
+    async def _read() -> None:
+        while True:
+            line = await handle.stdout.readline()
+            if not line:
+                return
+            frame = json.loads(line)
+            frames.append(frame)
+            if frame.get("type") == "question_request":
+                handle.stdin.write(
+                    (
+                        json.dumps({"type": "question_answer", "request_id": frame["request_id"], "answers": answers})
+                        + "\n"
+                    ).encode()
+                )
+                await handle.stdin.drain()
+            if frame.get("type") == "done":
+                return
+
+    await asyncio.wait_for(_read(), 15.0)
+    # `question_resolved` is emitted once the provider's answer POST has
+    # RETURNED, and the stub resumes its stream the moment the POST arrives —
+    # so with no step delay the turn's `done` can land before the resolution
+    # frame does. That ordering is the provider's (the page clears the card
+    # itself on answer); the test only needs to see the frame, so read on
+    # briefly past `done` rather than stop at it.
+    if not any(f.get("type") == "question_resolved" for f in frames):
+        try:
+            while True:
+                line = await asyncio.wait_for(handle.stdout.readline(), 3.0)
+                if not line:
+                    break
+                frame = json.loads(line)
+                frames.append(frame)
+                if frame.get("type") == "question_resolved":
+                    break
+        except TimeoutError:
+            pass
+    return frames
+
+
+def test_askuser_scenario_raises_a_question_card_and_resumes_on_the_answer(stub_env):
+    """The engine parks AskUserQuestion on the approval channel; the provider
+    must turn it into a question card (never an approval card) and carry on
+    once the answer arrives — the #2151 contract, now reproducible locally."""
+    frames = asyncio.run(_turn_answering_questions(stub_env, "askuser", {"Who will use this agent?": "Finance team"}))
+    types = [f["type"] for f in frames]
+    assert "question_request" in types, types
+    q = next(f for f in frames if f["type"] == "question_request")
+    assert q["questions"][0]["question"] == "Who will use this agent?"
+    assert q["questions"][0]["options"][0]["label"] == "Finance team"
+    assert "question_resolved" in types
+    assert types.index("question_resolved") > types.index("question_request")
+    # The turn RESUMED after the answer and finished normally. `done` is not
+    # necessarily last (see _turn_answering_questions), so look at what
+    # precedes it rather than at the tail.
+    done_at = types.index("done")
+    assert types[done_at - 1] == "assistant_message", types
+    assert "tool_result" in types[types.index("question_request") :], "the tool's own result must follow the answer"
+    assert "approval_request" not in types, "a question must never render as an approval card"
+
+
+def test_builder_scenario_ends_with_the_patch_trailer(stub_env):
+    frames = asyncio.run(_turn(stub_env, "builder"))
+    content = next(f for f in frames if f["type"] == "assistant_message")["content"]
+    assert "```builder_patch" in content
+    assert content.index("```builder_patch") < content.index("```next_actions"), (
+        "patch BEFORE next_actions, as the profile contract asks"
+    )
+    assert json.loads(content.split("```builder_patch\n", 1)[1].split("```", 1)[0])["name"] == "Finance helper"
+
+
+def test_propose_scenario_streams_two_tool_calls_with_a_patch_argument(stub_env):
+    """The builder's primary channel: the page reads its patch off the
+    `tool_call` frame's args, so the frame must carry them, in order."""
+    frames = asyncio.run(_turn(stub_env, "propose"))
+    calls = [f for f in frames if f["type"] == "tool_call"]
+    assert [c["tool"] for c in calls] == ["MCP_HOST_AGENT_BUILDER_PROPOSE"] * 2
+    assert calls[0]["args"]["patch"]["name"] == "Finance helper"
+    assert "instructions" in calls[1]["args"]["patch"]
+    assert [f["type"] for f in frames][-2:] == ["assistant_message", "done"]

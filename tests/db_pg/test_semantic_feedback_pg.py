@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _SUBMIT = "/api/semantic-feedback"
@@ -32,13 +34,12 @@ def _auth(token: str) -> dict:
 
 @pytest.fixture
 def repo(pg_engine):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     from src.repositories.semantic_feedback_pg import SemanticFeedbackPgRepository
 
@@ -272,8 +273,8 @@ class TestTheCli:
     Filing is `agnes semantic-model feedback submit` (any signed-in caller);
     the queue is `agnes admin semantic feedback list|resolve` (#1707 Block 6 —
     placement follows authority, and both call `require_admin` endpoints). The
-    old spellings still run as hidden aliases; that delegation is covered in
-    `tests/test_cli_semantic_consolidation.py`, not duplicated here."""
+    old spellings were hidden aliases for one release and are gone (pinned in
+    `tests/test_cli_semantic_consolidation.py`)."""
 
     def test_submit_then_list_round_trips(self, state_backend, cli_client_both):
         if state_backend != "pg":

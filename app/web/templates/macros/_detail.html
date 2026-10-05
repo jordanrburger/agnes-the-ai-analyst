@@ -82,6 +82,7 @@
 {%- elif name == 'key' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.5 12.5L20 3M16 7l3 3" stroke-linecap="round" stroke-linejoin="round"/></svg>
 {%- elif name == 'dots' -%}<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="5" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="19" r="1.7" fill="currentColor"/></svg>
 {%- elif name == 'user' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0" stroke-linecap="round"/></svg>
+{%- elif name == 'network' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="2.6"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="18" r="2"/><path d="M10 10.2L6.4 7.4M14 10.2l3.6-2.8M10.3 13.9L7.3 17.3M13.8 13.9l2.8 2.6"/></svg>
 {%- elif name == 'share' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="18" cy="6" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="18" r="2.6"/><path d="M8.4 10.8l7.2-3.6M8.4 13.2l7.2 3.6"/></svg>
 {%- elif name == 'stack' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l8 4.5-8 4.5-8-4.5L12 3Z" stroke-linejoin="round"/><path d="M4 12l8 4.5 8-4.5M4 16.5 12 21l8-4.5" stroke-linejoin="round"/></svg>
 {%- elif name == 'history' -%}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1M3.5 5v4h4" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 8v4.4l2.8 1.6" stroke-linecap="round"/></svg>
@@ -309,9 +310,18 @@
    actually fills. They used to hand-write `<section class="ds-card
    detail-section">` for exactly that reason, which is how those pages came
    to carry sections the shared scaffold did not know about. #}
-{% macro section_open(title, icon='info', id=None, hidden=False) %}
-<section class="ds-card detail-section"{% if id %} id="{{ id }}"{% endif %}{% if hidden %} hidden{% endif %}>
-  {% if title %}<h2 class="detail-section__title">{{ ico(icon) }}{{ title }}</h2>{% endif %}
+{# `collapse` (opt-in): a stable per-PANEL key (not per entity) that makes
+   the whole title row a disclosure button — chevron, `aria-expanded`, and a
+   one-line `status` ("14 · head v14") that stays visible while collapsed.
+   `collapsed` is the server-side default; `js/detail_sections.js` (which a
+   page using this must load) toggles it and remembers the viewer's choice
+   per key in localStorage. No body wrapper: a collapsed section hides every
+   child but its title, so `section_close()` is unchanged. #}
+{% macro section_open(title, icon='info', id=None, hidden=False, collapse=None, status='', collapsed=False) %}
+<section class="ds-card detail-section{% if collapse %} detail-section--collapsible{% if collapsed %} is-collapsed{% endif %}{% endif %}"{% if id %} id="{{ id }}"{% endif %}{% if hidden %} hidden{% endif %}{% if collapse %} data-collapse-key="{{ collapse }}" data-collapse-default="{{ 'closed' if collapsed else 'open' }}"{% endif %}>
+  {% if title and collapse %}
+  <h2 class="detail-section__title detail-section__title--toggle"><button type="button" class="detail-section__toggle" aria-expanded="{{ 'false' if collapsed else 'true' }}" data-section-toggle>{{ ico(icon) }}<span class="detail-section__label">{{ title }}</span><span class="detail-section__status" data-section-status>{{ status }}</span><span class="detail-section__chevron">{{ ico('back') }}</span></button></h2>
+  {% elif title %}<h2 class="detail-section__title">{{ ico(icon) }}{{ title }}</h2>{% endif %}
 {% endmacro %}
 
 {% macro section_close() %}
@@ -548,6 +558,23 @@
    (`#anchor_id`) so paging one section does not jump the reader back to the
    top of a long page — the OTHER section-scroll bug the bare `?facts_page=`
    links had alongside dropping every other param. #}
+{# ── "Show more" pager — the client-side sibling of `pager` below, for a
+   list short enough to ship whole but too long to show whole (a version
+   history, a guest list). The caller renders every row and marks the ones
+   past the first page `hidden data-paged-out`; this draws "Show N more ·
+   Show all (N)" after the list, and js/detail_sections.js reveals rows (a
+   list a script fills gets the identical markup from
+   `AgnesDetailSections.paginate`). Nothing renders when nothing is hidden. #}
+{% macro more_pager(list_id, total, shown, size=10) %}
+{%- if total > shown -%}
+<div class="detail-pager detail-pager--more" role="group" aria-label="More rows" data-pager-for="{{ list_id }}" data-page-size="{{ size }}">
+  <span class="detail-pager__status" data-pager-status>Showing {{ shown }} of {{ total }}</span>
+  <button type="button" class="detail-pager__btn" data-pager-more>Show {{ [size, total - shown] | min }} more</button>
+  <button type="button" class="detail-pager__btn" data-pager-all>Show all ({{ total }})</button>
+</div>
+{%- endif -%}
+{% endmacro %}
+
 {% macro pager(current, total_pages, total_items, page_param, qs, anchor_id=None, item_noun='item') %}
 {% if total_pages > 1 %}
 {% set _frag = ('#' ~ anchor_id) if anchor_id else '' %}
@@ -1237,10 +1264,11 @@
      the standard design-system colours. Ask Agnes keeps its assistant-green
      fill, which already reads on a light surface. */
   .detail-hero--compact .detail-hero__actions .btn-primary {
-    background: var(--ds-primary); color: var(--ds-text-inverse); border-color: var(--ds-primary);
+    background: var(--ds-primary); color: var(--ds-primary-ink); border-color: var(--ds-primary);
   }
   .detail-hero--compact .detail-hero__actions .btn-primary:hover {
-    background: var(--ds-primary-dark); color: var(--ds-text-inverse); border-color: var(--ds-primary-dark);
+    background: var(--ds-primary-hover, var(--ds-primary-dark)); color: var(--ds-primary-ink);
+    border-color: var(--ds-primary-hover, var(--ds-primary-dark));
   }
   .detail-hero--compact .detail-hero__actions .btn-secondary,
   .detail-hero--compact .detail-hero__actions .btn-danger {
@@ -1258,6 +1286,39 @@
     color: var(--ds-text-primary); text-transform: none;
   }
   .detail-section__title svg { width: 18px; height: 18px; color: var(--kind); flex-shrink: 0; }
+  /* Collapsible section (`section_open(collapse=…)`): the whole title row is
+     the button; the button inherits the heading's type so each theme's title
+     scale still applies. Collapsed = the title row alone, on one line. */
+  .detail-section--collapsible { scroll-margin-top: 16px; }
+  .detail-section__title--toggle { display: block; }
+  .detail-section__toggle {
+    display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0;
+    margin: 0; padding: 0; border: 0; background: none; cursor: pointer; text-align: left;
+    font: inherit; letter-spacing: inherit; color: inherit;
+  }
+  .detail-section__toggle:focus { outline: none; }
+  .detail-section__toggle:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); border-radius: 6px; }
+  .detail-section__label { flex: 0 1 auto; min-width: 0; }
+  .detail-section__status {
+    flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--ds-text-muted);
+  }
+  .detail-section__status:not(:empty)::before { content: "·"; margin-right: 7px; }
+  .detail-section__toggle .detail-section__chevron { display: inline-flex; margin-left: auto; color: var(--ds-text-muted); }
+  /* Specific enough to beat each theme's `… .detail-section__title svg`
+     (which colours the section glyph with the resource accent). */
+  .detail-section__title .detail-section__toggle .detail-section__chevron svg {
+    width: 16px; height: 16px; color: inherit; transform: rotate(-90deg);
+    transition: transform var(--ds-motion-fast) var(--ds-ease-standard);
+  }
+  .detail-section.is-collapsed .detail-section__chevron svg { transform: rotate(180deg); }
+  .detail-section__toggle:hover .detail-section__label { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+  /* Collapsed: the title row alone, tighter. Specific enough to beat the
+     paper panels' own title margin and section padding. */
+  .detail-section.is-collapsed > .detail-section__title.detail-section__title--toggle { margin-bottom: 0; }
+  .ds-card.detail-section.detail-section--collapsible.is-collapsed { padding-top: 15px; padding-bottom: 15px; }
+  .detail-section.is-collapsed > :not(.detail-section__title) { display: none !important; }
+  @media (prefers-reduced-motion: reduce) { .detail-section__title .detail-section__toggle .detail-section__chevron svg { transition: none; } }
   .detail-prose { color: var(--ds-text-secondary); font-size: 14px; line-height: 1.65; white-space: pre-wrap; }
   /* `pre-wrap` exists for USER-entered copy (a package's long description,
      where the author's line breaks are meaning). Authored template copy is
@@ -1444,6 +1505,10 @@
     cursor: default; pointer-events: none;
   }
   .detail-pager__status { flex: none; white-space: nowrap; }
+  /* The show-more variant is buttons, not links. */
+  .detail-pager--more { flex-wrap: wrap; }
+  .detail-pager--more .detail-pager__btn { font: inherit; font-weight: 600; cursor: pointer; }
+  .detail-pager--more .detail-pager__btn:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 
   .detail-timeline { margin: 0; padding: 0 0 0 20px; list-style: none; border-left: 1px solid var(--ds-border); }
   .detail-timeline__item { position: relative; padding-bottom: 18px; }

@@ -179,6 +179,12 @@ class GatewayConfig:
     envd_port: int
     warm_pool: int
     spare_max_age_s: float
+    #: ``KAI_SANDBOX_IMAGES`` — template name -> image (agent execution
+    #: profiles). Empty = every ``templateID`` is a label, as before.
+    images: dict[str, str] = field(default_factory=dict)
+    #: ``KAI_SANDBOX_DEFAULT_TEMPLATE`` — the label the engine sends for the
+    #: default image (its ``SANDBOX_KEBOOLA_TEMPLATE``). Default ``kai``.
+    default_template: str = "kai"
 
     @property
     def api_key_valid(self) -> bool:
@@ -206,8 +212,32 @@ def _env_float(name: str, default: float, *, minimum: float, maximum: float | No
     return value
 
 
+def _env_images() -> dict[str, str]:
+    """``KAI_SANDBOX_IMAGES`` as ``{template: image}``.
+
+    Malformed JSON, a non-object, or non-string entries are dropped with a
+    warning rather than failing every create: the map only ever NARROWS what
+    a create may ask for, so ignoring a broken one degrades to the pre-map
+    behaviour (one image, template as a label), never to something wider.
+    """
+    raw = os.environ.get("KAI_SANDBOX_IMAGES", "").strip()
+    if not raw:
+        return {}
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        logger.warning("KAI_SANDBOX_IMAGES is not valid JSON; ignoring it")
+        return {}
+    if not isinstance(value, dict):
+        logger.warning("KAI_SANDBOX_IMAGES must be a JSON object of template name -> image; ignoring it")
+        return {}
+    return {str(k): v.strip() for k, v in value.items() if isinstance(v, str) and v.strip()}
+
+
 def _cfg() -> GatewayConfig:
     return GatewayConfig(
+        images=_env_images(),
+        default_template=os.environ.get("KAI_SANDBOX_DEFAULT_TEMPLATE", "").strip() or "kai",
         api_key=os.environ.get("KAI_SANDBOX_GATEWAY_KEY", "").strip(),
         image=os.environ.get("KAI_SANDBOX_IMAGE", "").strip(),
         network=os.environ.get("KAI_SANDBOX_NETWORK", "").strip() or "agnes-kai-sandbox",
@@ -859,11 +889,33 @@ async def _await_ready(rec: Sandbox, cfg: GatewayConfig, timeout_s: float) -> bo
 # ---------------------------------------------------------------------------
 
 
-def _run_container(cfg: GatewayConfig, sandbox_id: str, creds: Credentials, *, spare: bool = False):
+def _resolve_image(cfg: GatewayConfig, template_id: str) -> str:
+    """The image a create for ``template_id`` runs.
+
+    Without ``KAI_SANDBOX_IMAGES`` every ``templateID`` is a label and the
+    answer is ``KAI_SANDBOX_IMAGE`` — the behaviour before per-agent
+    templates existed, kept so no deployment changes by upgrading. With the
+    map it is an allowlist: a mapped template runs its image, a default
+    label (``""``, ``kai-sandbox``, ``KAI_SANDBOX_DEFAULT_TEMPLATE``) runs the
+    default image, and anything else is refused ``400`` — serving the default
+    sandbox to a chat that asked for a different one would look applied and
+    not be.
+    """
+    if template_id in cfg.images:
+        return cfg.images[template_id]
+    if not cfg.images or template_id in ("", DEFAULT_TEMPLATE_ID, cfg.default_template):
+        return cfg.image
+    raise _ApiError(400, f"unknown templateID {template_id!r}; this gateway serves only its KAI_SANDBOX_IMAGES entries")
+
+
+def _run_container(
+    cfg: GatewayConfig, sandbox_id: str, creds: Credentials, *, spare: bool = False, image: str | None = None
+):
     """Start one sandbox container. A spare differs in its NAME and nothing
     else — same image, same credentials, same limits, same labels including
     ``ID_LABEL`` — because a rename is the only part of this a running
-    container can be made to change later."""
+    container can be made to change later. ``image`` (a create for a mapped
+    template) overrides ``KAI_SANDBOX_IMAGE``; spares never pass it."""
     client = _docker()
     nets = [n for n in client.networks.list(names=[cfg.network]) if getattr(n, "name", None) == cfg.network]
     if not nets:
@@ -873,7 +925,7 @@ def _run_container(cfg: GatewayConfig, sandbox_id: str, creds: Credentials, *, s
         raise _ApiError(503, f"sandbox network {cfg.network!r} does not exist; define it in docker-compose.yml")
     name = _spare_name(sandbox_id) if spare else CONTAINER_NAME_PREFIX + sandbox_id
     container = client.containers.run(
-        cfg.image,
+        image or cfg.image,
         name=name,
         detach=True,
         # tini as PID 1 reaps what the agent's shells orphan; the image's own
@@ -1419,9 +1471,15 @@ async def create_sandbox(request: Request, x_api_key: str | None = Header(defaul
     template_id = str(body.get("templateID") or "")
     if not cfg.image:
         raise _ApiError(503, "gateway has no KAI_SANDBOX_IMAGE configured")
+    # Refused BEFORE anything starts: an unknown template must not cost a
+    # container (or a spare) on its way to a 400.
+    image = _resolve_image(cfg, template_id)
+    is_default_image = image == cfg.image
 
     started = time.monotonic()
-    rec = await _adopt_spare(cfg) if cfg.warm_pool > 0 else None
+    # Spares are containers of the DEFAULT image, so only a default-image
+    # create may adopt one; a mapped template always cold-starts its own.
+    rec = await _adopt_spare(cfg) if cfg.warm_pool > 0 and is_default_image else None
     warm = rec is not None
     if rec is not None:
         rec.metadata = metadata
@@ -1430,7 +1488,9 @@ async def create_sandbox(request: Request, x_api_key: str | None = Header(defaul
     else:
         sandbox_id = _new_sandbox_id()
         creds = mint_credentials()
-        container = await asyncio.to_thread(_run_container, cfg, sandbox_id, creds)
+        container = await asyncio.to_thread(
+            _run_container, cfg, sandbox_id, creds, image=None if is_default_image else image
+        )
         rec = Sandbox(
             id=sandbox_id,
             container_id=str(container.id),

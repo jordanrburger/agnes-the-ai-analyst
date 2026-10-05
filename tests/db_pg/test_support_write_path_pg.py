@@ -59,7 +59,7 @@ def sends(monkeypatch):
         seen["file"].append(dict(row))
         return sender.SendResult(external_id="SUP-7")
 
-    def _c(comment):
+    def _c(comment, **_kw):
         seen["comment"].append(dict(comment))
         return sender.SendResult(external_id="120388")
 
@@ -179,15 +179,19 @@ def test_a_reporters_comment_is_mirrored(state_backend, seeded_app_both, configu
     assert _repo().list_comments(row["id"])[0]["external_comment_id"] == "120388"
 
 
-def test_an_admins_reply_is_not_mirrored(state_backend, seeded_app_both, configured, sends):
-    """Outbound attribution is built from the reporter, so an admin's words
-    would go out under the reporter's name."""
+def test_an_admins_reply_is_mirrored_too(state_backend, seeded_app_both, configured, sends):
+    """It was not, until 2026-09-22: outbound attribution was built from the
+    reporter, so an admin's words would have gone out under their name. The
+    author is on the contract now, and the route schedules the send for either
+    author because those are the sender's rules to apply, not this route's to
+    duplicate."""
     _pg_only(state_backend)
     c = seeded_app_both["client"]
     row = _file(c, seeded_app_both["analyst_token"])
-    _comment(c, row["id"], seeded_app_both["admin_token"], "on it")
+    cm = _comment(c, row["id"], seeded_app_both["admin_token"], "on it")
 
-    assert sends["comment"] == []
+    assert [x["id"] for x in sends["comment"]] == [cm["id"]]
+    assert [x["author_kind"] for x in sends["comment"]] == ["admin"]
 
 
 def test_a_comment_on_an_unfiled_report_is_left_for_the_worker(state_backend, seeded_app_both, configured, monkeypatch):
@@ -198,7 +202,9 @@ def test_a_comment_on_an_unfiled_report_is_left_for_the_worker(state_backend, se
 
     comments: list = []
     monkeypatch.setattr(sender, "post_file", lambda row: sender.SendResult())  # filing keeps failing
-    monkeypatch.setattr(sender, "post_comment", lambda c: comments.append(c) or sender.SendResult(external_id="x"))
+    monkeypatch.setattr(
+        sender, "post_comment", lambda c, **_kw: comments.append(c) or sender.SendResult(external_id="x")
+    )
 
     c = seeded_app_both["client"]
     row = _file(c, seeded_app_both["analyst_token"])
@@ -215,7 +221,7 @@ def test_a_raising_sender_leaves_the_comment_queued(state_backend, seeded_app_bo
     import app.services.support_sender as sender
 
     monkeypatch.setattr(sender, "post_file", lambda row: sender.SendResult(external_id="SUP-7"))
-    monkeypatch.setattr(sender, "post_comment", lambda c: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(sender, "post_comment", lambda c, **_kw: (_ for _ in ()).throw(RuntimeError("boom")))
 
     c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
     row = _file(c, token)
@@ -281,13 +287,15 @@ def test_a_second_comment_does_not_overtake_an_unsent_first(state_backend, seede
     sent: list = []
     monkeypatch.setattr(sender, "post_file", lambda row: sender.SendResult(external_id="SUP-7"))
     # The first comment's send fails transiently, so it stays unsent.
-    monkeypatch.setattr(sender, "post_comment", lambda c: sender.SendResult())
+    monkeypatch.setattr(sender, "post_comment", lambda c, **_kw: sender.SendResult())
 
     c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
     row = _file(c, token)
     first = _comment(c, row["id"], token, "first")
 
-    monkeypatch.setattr(sender, "post_comment", lambda cm: sent.append(cm["id"]) or sender.SendResult(external_id="x"))
+    monkeypatch.setattr(
+        sender, "post_comment", lambda cm, **_kw: sent.append(cm["id"]) or sender.SendResult(external_id="x")
+    )
     _comment(c, row["id"], token, "second")
 
     assert sent == [], "the second must not reach support before the first"

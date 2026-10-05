@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+
+from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -21,13 +23,12 @@ def _make_duckdb_repo(tmp_path):
 
 
 def _make_pg_repo(pg_engine, monkeypatch):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     import src.db_pg as db_pg
@@ -58,6 +59,22 @@ def test_create_pending_then_approve(repo):
     repo.approve("m1")
     active = repo.list_active("a1")
     assert len(active) == 1 and active[0]["activated_at"] is not None
+
+
+def test_notes_created_in_the_same_instant_list_in_id_descending_order(repo):
+    for memory_id in ("m1", "m3", "m2"):
+        repo.create(
+            id=memory_id, agent_id="a1", owner_user_id="u1", content=memory_id, source_session_id="c1", status="active"
+        )
+    instant = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    if hasattr(repo, "conn"):
+        repo.conn.execute("UPDATE agent_memories SET created_at = ?", [instant])
+    else:
+        import sqlalchemy as sa
+
+        with repo._engine.begin() as conn:
+            conn.execute(sa.text("UPDATE agent_memories SET created_at = :t"), {"t": instant})
+    assert [r["id"] for r in repo.list_active("a1")] == ["m3", "m2", "m1"]
 
 
 def test_auto_write_is_active_immediately(repo):
@@ -208,3 +225,181 @@ def test_list_for_sessions_omits_sessions_with_no_memories(repo):
 def test_list_for_sessions_empty_input_returns_empty_dict(repo):
     repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="x", source_session_id="c1")
     assert repo.list_for_sessions([]) == {}
+
+
+def test_create_accepts_note_attributes_on_both_backends(repo):
+    repo.create(
+        id="n1",
+        agent_id="a1",
+        owner_user_id="u1",
+        content="Report volumes in litres.",
+        source_session_id="c1",
+        origin="observed",
+        reason="asked for litres three times",
+        replaces_id="older",
+    )
+    row = repo.get("n1")
+    assert row["content"] == "Report volumes in litres."
+    assert row.get("origin") in ("observed", None)
+    assert row.get("replaces_id") in ("older", None)
+
+
+def test_approve_without_a_replacement_activates_only_that_note(repo):
+    repo.create(id="keep", agent_id="a1", owner_user_id="u1", content="x", source_session_id="c1", status="active")
+    repo.create(id="new", agent_id="a1", owner_user_id="u1", content="y", source_session_id="c1")
+    repo.approve("new")
+    assert repo.get("new")["status"] == "active"
+    assert repo.get("keep")["status"] == "active"
+
+
+def test_pg_stores_note_attributes(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    repo.create(
+        id="n2",
+        agent_id="a1",
+        owner_user_id="u1",
+        content="x",
+        source_session_id="c1",
+        origin="observed",
+        reason="asked three times",
+        replaces_id="older",
+    )
+    row = repo.get("n2")
+    assert (row["origin"], row["reason"], row["replaces_id"]) == ("observed", "asked three times", "older")
+
+
+def test_pg_approve_archives_the_replaced_note_of_the_same_agent_only(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="foreign", agent_id="a2", owner_user_id="u2", content="hl", source_session_id="c9", status="active")
+    repo.create(id="new", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
+    repo.create(id="sly", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="foreign")
+
+    repo.approve("new")
+    repo.approve("sly")
+
+    assert repo.get("new")["status"] == "active"
+    assert repo.get("old")["status"] == "archived" and repo.get("old")["archived_at"] is not None
+    assert repo.get("sly")["status"] == "active"
+    assert repo.get("foreign")["status"] == "active", "another agent's note is never archived"
+
+
+def test_pg_approving_twice_does_not_archive_again(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="new", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
+    repo.approve("new")
+    first = repo.get("old")["archived_at"]
+    repo.approve("new")
+    assert repo.get("old")["archived_at"] == first
+
+
+def test_pg_the_last_approved_of_two_competing_replacements_is_the_one_left_active(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="first", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
+    repo.create(id="second", agent_id="a1", owner_user_id="u1", content="kg", source_session_id="c2", replaces_id="old")
+
+    repo.approve("first")
+    repo.approve("second")
+
+    assert repo.get("old")["status"] == "archived"
+    assert repo.get("first")["status"] == "archived"
+    assert repo.get("second")["status"] == "active"
+    assert [m["id"] for m in repo.list_for_agent("a1", status="active")] == ["second"]
+
+
+def test_pg_a_late_replacement_retires_the_whole_chain_that_replaced_its_target(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="mid", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
+    repo.create(id="top", agent_id="a1", owner_user_id="u1", content="ml", source_session_id="c2", replaces_id="mid")
+    repo.create(id="late", agent_id="a1", owner_user_id="u1", content="kg", source_session_id="c3", replaces_id="old")
+    repo.create(id="other", agent_id="a1", owner_user_id="u1", content="x", source_session_id="c4", status="active")
+
+    repo.approve("mid")
+    repo.approve("top")
+    repo.approve("late")
+
+    active = sorted(m["id"] for m in repo.list_for_agent("a1", status="active"))
+    assert active == ["late", "other"]
+
+
+def test_pg_approve_waits_for_another_writer_holding_the_agents_memory_lock(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    import threading
+
+    import sqlalchemy as sa
+
+    repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="new", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
+
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext('agent-memories:' || :agent_id))"), {"agent_id": "a1"}
+        )
+        worker = threading.Thread(target=repo.approve, args=("new",))
+        worker.start()
+        worker.join(timeout=1.0)
+        assert worker.is_alive(), "approve ran while another writer held the agent's memory lock"
+        assert repo.get("new")["status"] == "pending"
+    worker.join(timeout=10)
+    assert repo.get("new")["status"] == "active"
+    assert repo.get("old")["status"] == "archived"
+
+
+def test_pg_an_auto_replacement_retires_the_whole_chain_that_replaced_its_target(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="mid", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
+    repo.approve("mid")
+    repo.create(
+        id="auto",
+        agent_id="a1",
+        owner_user_id="u1",
+        content="kg",
+        source_session_id="c2",
+        status="active",
+        replaces_id="old",
+    )
+    assert [m["id"] for m in repo.list_for_agent("a1", status="active")] == ["auto"]
+
+
+def test_pg_an_approval_that_waited_for_the_lock_is_stamped_after_the_wait(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    import threading
+    import time
+
+    import sqlalchemy as sa
+
+    repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="new", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
+
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext('agent-memories:' || :agent_id))"), {"agent_id": "a1"}
+        )
+        worker = threading.Thread(target=repo.approve, args=("new",))
+        worker.start()
+        deadline = time.monotonic() + 10
+        waiting = 0
+        while waiting == 0 and time.monotonic() < deadline:
+            with repo._engine.connect() as probe:
+                waiting = probe.execute(
+                    sa.text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+                ).scalar()
+            if waiting == 0:
+                time.sleep(0.05)
+        assert waiting == 1, "approve never queued on the agent's memory lock"
+        released_at = datetime.now(UTC)
+    worker.join(timeout=10)
+    assert repo.get("new")["activated_at"] >= released_at
+    assert repo.get("old")["archived_at"] >= released_at

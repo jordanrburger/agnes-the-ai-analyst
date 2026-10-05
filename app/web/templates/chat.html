@@ -16,19 +16,26 @@
 
 {% block title %}Chat — {{ config.INSTANCE_NAME or (instance_brand or 'Agnes') }}{% endblock %}
 
-{% block body_attrs %}class="chat-page-body" data-user-email="{{ current_user.email }}" data-initial-session="{{ initial_session_id or '' }}"{% endblock %}
+{% block body_attrs %}class="chat-page-body" data-user-email="{{ current_user.email }}" data-initial-session="{{ initial_session_id or '' }}" data-stream-block-sealing="{{ '0' if chat_stream_block_sealing is defined and not chat_stream_block_sealing else '1' }}" data-web-journey-metrics="{{ '1' if web_journey_metrics is defined and web_journey_metrics else '0' }}" data-artifact-reader-origin="{{ artifact_reader_origin or '' }}"{% endblock %}
 
 {% block head_extra %}
+  {# Shared markdown typography (.msg-body) — before chat.css, whose later
+     rules of equal specificity are meant to win. #}
+  <link rel="stylesheet" href="{{ static_url('css/markdown.css') }}" />
   <link rel="stylesheet" href="{{ static_url('css/chat.css') }}" />
   {# Pre-conversation dashboard styles (.rdb-* — greeting, activity panels,
      task starters). #}
   <link rel="stylesheet" href="{{ static_url('css/chat_dashboard.css') }}" />
+  <link rel="stylesheet" href="{{ static_url('css/suggested_questions.css') }}" />
   <link rel="stylesheet" href="{{ static_url('vendor/highlight.min.css') }}" />
   {# The shared file-preview modal (.fp-*) — the same surface the Library
      uses, reused by the session-files drawer so a deck the agent just built
      can be read without downloading it first. #}
   <link rel="stylesheet" href="{{ static_url('css/file_preview.css') }}" />
   <script src="{{ static_url('vendor/marked.min.js') }}"></script>
+  {# The one markdown sanitizer (AgnesMarkdown) — classic, after marked and
+     before chat.js, which is a module and so runs after every classic script. #}
+  <script src="{{ static_url('js/components/markdown_safe.js') }}"></script>
   <script src="{{ static_url('vendor/highlight.min.js') }}"></script>
   {# The anti-FOUC pre-paint for the chat sidebar's mini state was here. It
      stamped `data-chat-sidebar="mini"` on <html> before first render, and
@@ -108,11 +115,14 @@
        as markdown. #}
     <header id="chat-thread-header" class="cloud-chat-thread-header" hidden>
       <h2 id="chat-thread-title" class="cloud-chat-thread-title">Untitled chat</h2>
-      {# WHO this conversation runs as, for the life of the thread. Empty and
-         hidden for the default agent: the plain chat is the unmarked case, and
-         badging every conversation with the brand name teaches the reader to
-         stop reading the badge — which is exactly what happened to the muted
-         label this replaces, down under the send button where nobody looked.
+      {# WHO this conversation runs as, for the life of the thread. EVERY
+         conversation says so, including one on the default agent — which was
+         not always true here: the default was left unmarked on the reasoning
+         that badging the ordinary case is how a badge stops being read. Sound,
+         and it produced a product where most conversations had no visible
+         author at all. The answer was not to make the common case louder but
+         to give it its own register: a neutral glyph and the instance's name,
+         against the agent accent and a monogram for one you built.
 
          Populated by chat.js (_syncAgentIdentity) from the agent bound at
          session creation; textContent, because the name is user-authored. #}
@@ -153,6 +163,77 @@
     </header>
 
     <div id="chat-status" class="cloud-chat-status" aria-live="polite"></div>
+
+    {# What this conversation is ABOUT — "Discussing: <title> (vN)" above an
+       artifact-discuss session opened from an artifact reader's "Discuss in
+       Agnes" (and again when it is reopened). Filled by chat.js
+       (_syncSubjectLine) from the session's `subject`; the title is
+       author-written, so it is set with textContent only. Hidden for every
+       other conversation. #}
+    <p id="chat-subject" class="cloud-chat-subject" hidden>
+      <span class="cloud-chat-subject-label">Discussing:</span>
+      <a id="chat-subject-link" class="cloud-chat-subject-link" target="_blank" rel="noopener"></a>
+      <span id="chat-subject-version" class="cloud-chat-subject-version"></span>
+      {# "· incorporating comment “<label>”" while the composer holds a
+         fold request (#2983) — the reader's orientation only; the label is
+         commenter text, set with textContent by chat.js and never part of
+         the request itself. Empty otherwise. #}
+      <span id="chat-subject-comment" class="cloud-chat-subject-comment"></span>
+      <button type="button" id="chat-subject-dock" class="cloud-chat-artifact-dock-btn" hidden>Show beside chat</button>
+      <button type="button" id="chat-subject-new" class="cloud-chat-artifact-dock-btn" hidden>New conversation</button>
+    </p>
+    <p id="chat-legacy-companion" class="cloud-chat-subject" hidden>
+      <button type="button" id="chat-subject-legacy" class="cloud-chat-artifact-dock-btn" title="An older Ask {{ instance_brand_short or 'Agnes' }} conversation: copy it into a new chat" hidden>Continue in a new chat</button>
+    </p>
+    {# Suggested questions (issue #2983) — the artifact Editor's chips under
+       the "Discussing" line of an EMPTY Discuss conversation, from the
+       session's `subject.suggested_questions`. Built by
+       js/suggested_questions.js (textContent only); a click puts the
+       question in the composer for the reader to send; cleared once the
+       conversation has a turn or the subject is reset (chat.js
+       _syncArtifactStarterChips). Its OWN id and class: `#chat-suggested` /
+       `.cloud-chat-suggested` are the dashboard's starter block below, and a
+       second element with that id hid the dashboard's starters on every
+       visit (getElementById returned this empty one first). #}
+    <div id="chat-artifact-questions" class="sq-chips cloud-chat-artifact-questions" hidden aria-label="Questions to start with"></div>
+
+    {# "Artifacts in this conversation" (#2983): every artifact the
+       conversation touched, once, with what happened to it — the server's
+       list (derived from the session's own tool calls, never the model's
+       text), drawn by _syncArtifactsStrip in chat.js. Titles are
+       author-written and set with textContent only. Hidden until the
+       conversation touches an artifact. #}
+    <div id="chat-artifacts" class="cloud-chat-artifacts" hidden>
+      <span class="cloud-chat-artifacts-label" title="What the agent read, commented on or published, from this conversation's most recent 500 messages (the server's ARTIFACTS_WINDOW).">Artifacts in this conversation:</span>
+      <span id="chat-artifacts-list" class="cloud-chat-artifacts-list"></span>
+      <button type="button" id="chat-artifacts-more" class="cloud-chat-artifacts-more" aria-expanded="false" hidden></button>
+    </div>
+
+    <aside id="chat-artifact-dock" class="cloud-chat-artifact-dock" hidden
+           role="complementary" aria-labelledby="chat-artifact-dock-title">
+      <header class="cloud-chat-artifact-dock-head">
+        <h2 id="chat-artifact-dock-title" class="cloud-chat-artifact-dock-title">Artifact</h2>
+        <button type="button" id="chat-artifact-dock-close"
+                class="cloud-chat-files-drawer-close" aria-label="Hide the artifact"
+                data-tip="Hide">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+               stroke-linecap="round" aria-hidden="true" width="14" height="14">
+            <path d="M4 4l8 8"/>
+            <path d="M12 4l-8 8"/>
+          </svg>
+        </button>
+      </header>
+      <fieldset id="chat-artifact-dock-mode" class="cloud-chat-artifact-dock-mode">
+        <legend>Select:</legend>
+        <label><input type="radio" name="chat-artifact-dock-mode" value="off"> Off</label>
+        <label><input type="radio" name="chat-artifact-dock-mode" value="text" checked> Text</label>
+        <label title="Click an element or a chart"><input type="radio" name="chat-artifact-dock-mode" value="pick"> Pick</label>
+        <label title="Drag a box around part of the document"><input type="radio" name="chat-artifact-dock-mode" value="region"> Region</label>
+      </fieldset>
+      <p id="chat-artifact-dock-status" class="cloud-chat-artifact-dock-status" role="status" hidden></p>
+      <iframe id="chat-artifact-dock-frame" class="cloud-chat-artifact-dock-frame"
+              title="Docked artifact" sandbox="allow-scripts" referrerpolicy="no-referrer" hidden></iframe>
+    </aside>
 
     {# Empty-state capability panel. JS hides this as soon as the first
        user message is sent or a previous session is opened from the
@@ -319,7 +400,7 @@
            be our gradient tinting their brand. #}
         {% if config.LOGO_SVG and config.LOGO_MARK_SVG %}
         <span class="cld-orb is-brand" aria-hidden="true">
-          <span class="cld-brand-mark">{{ config.LOGO_MARK_SVG | safe }}</span>
+          <span class="cld-brand-mark">{{ config.LOGO_MARK_SVG | svg_scope('chat-hero') }}</span>
         </span>
         {% elif config.LOGO_SVG %}
         <span class="cld-orb is-brand" aria-hidden="true">
@@ -570,6 +651,20 @@
          never innerHTML). #}
       <div id="chat-attachments" class="cloud-chat-attachments" hidden
            aria-live="polite" aria-label="Attachments"></div>
+      {# Artifacts staged for the NEXT message ("+ → Artifact", #2983 PR D):
+         the same strip geometry as the attachments above; chips are built by
+         chat_artifact_picker.js with createElement + textContent (titles are
+         author-written strings, never innerHTML). #}
+      <div id="chat-artifact-chips" class="cloud-chat-attachments" hidden
+           aria-live="polite" aria-label="Attached artifacts"></div>
+      <div id="chat-artifact-selection" class="cloud-chat-artifact-selection" hidden aria-live="polite">
+        <span id="chat-artifact-selection-label" class="cloud-chat-artifact-selection-label">Selected</span>
+        <span id="chat-artifact-selection-text" class="cloud-chat-artifact-selection-text"></span>
+        <button type="button" id="chat-artifact-selection-more" class="btn btn-secondary btn-sm" aria-expanded="false" hidden>Show all</button>
+        <button type="button" id="chat-artifact-selection-clear" class="btn btn-secondary btn-sm" aria-label="Remove the selection">&times;</button>
+        <pre id="chat-artifact-selection-full" class="cloud-chat-artifact-selection-full" hidden></pre>
+        <div id="chat-artifact-selection-images" class="cloud-chat-artifact-selection-images" hidden></div>
+      </div>
       {# Agnes-branded placeholder + an inner .cloud-chat-composer wrapper
          so the green pill can live INSIDE the form while the form itself
          acts as the hero box's middle row in the dashboard empty state
@@ -607,7 +702,27 @@
               data-upload-action="media">
             <span class="cloud-chat-plus-menu-item-text">
               <span class="cloud-chat-plus-menu-item-label">Image / Document</span>
-              <span class="cloud-chat-plus-menu-item-hint">PDF, image, text &mdash; or just paste or drag one into the box</span>
+              <span class="cloud-chat-plus-menu-item-hint">{{ upload_hint }} &mdash; or just paste or drag one into the box</span>
+            </span>
+          </li>
+          {# Ask Agnes in Artifacts (#2983 PR D): attach a published artifact
+             the reader can read to their NEXT message. Staged as a chip
+             (#chat-artifact-chips) and sent as `artifacts` on the user_msg
+             frame; the server resolves it as the sender. #}
+          {% if can_artifacts %}
+          <li class="cloud-chat-plus-menu-item" role="menuitem" tabindex="0"
+              data-upload-action="artifact">
+            <span class="cloud-chat-plus-menu-item-text">
+              <span class="cloud-chat-plus-menu-item-label">Artifact</span>
+              <span class="cloud-chat-plus-menu-item-hint">Attach a document you can read &mdash; {{ instance_brand_short or 'Agnes' }} reads it with your next message</span>
+            </span>
+          </li>
+          {% endif %}
+          <li class="cloud-chat-plus-menu-item" role="menuitem" tabindex="0"
+              data-upload-action="existing">
+            <span class="cloud-chat-plus-menu-item-text">
+              <span class="cloud-chat-plus-menu-item-label">Previous upload</span>
+              <span class="cloud-chat-plus-menu-item-hint">Reuse a file from one of your other conversations</span>
             </span>
           </li>
         </ul>
@@ -817,6 +932,10 @@
           Optionally register the file as a queryable table (workspace-local, no admin required).
           Max 20 MB.
         </p>
+        <p class="cloud-chat-upload-scope-note">
+          This file is only available in this conversation. To reuse a file you already
+          uploaded elsewhere, pick it from your previous uploads instead of uploading it again.
+        </p>
         <div id="chat-data-drop" class="cloud-chat-drop-zone" role="button" tabindex="0"
              aria-label="Drop a CSV, Parquet, or Excel file here, or click to browse">
           <span class="cloud-chat-drop-zone-icon" aria-hidden="true">&#x1F4C2;</span>
@@ -930,8 +1049,10 @@
           <button type="button" class="cloud-chat-upload-close" data-close-upload aria-label="Close">&#x2715;</button>
         </div>
         <p class="cloud-chat-upload-desc">
-          PDF, images (PNG/JPEG/WebP/SVG/GIF), or plain text files land in your workspace
-          so {{ instance_brand_short or 'Agnes' }} can read them in the next session. Max 20 MB.
+          Land in your workspace so {{ instance_brand_short or 'Agnes' }} can read them in this conversation. Max 20 MB.
+        </p>
+        <p class="cloud-chat-upload-scope-note">
+          This file is only available in this conversation.
         </p>
         <div id="chat-media-drop" class="cloud-chat-drop-zone" role="button" tabindex="0"
              aria-label="Drop an image or document here, or click to browse">
@@ -945,6 +1066,66 @@
         <div class="cloud-chat-upload-actions">
           <button type="button" class="btn btn-secondary" data-close-upload>Cancel</button>
           <button type="button" id="chat-media-submit" class="btn btn-primary" disabled>Upload</button>
+        </div>
+      </div>
+    </div>
+
+    {# Dialog 4: Attach an existing upload from another chat (TEAG-212).
+       An upload is scoped to the chat it landed in; this is the explicit,
+       user-driven way to reuse one elsewhere instead of it happening
+       automatically. #}
+    <div id="chat-upload-existing-overlay" class="cloud-chat-upload-overlay" hidden
+         role="dialog" aria-modal="true" aria-labelledby="chat-upload-existing-title">
+      <div class="cloud-chat-upload-panel">
+        <div class="cloud-chat-upload-panel-head">
+          <h2 id="chat-upload-existing-title" class="cloud-chat-upload-panel-title">Choose from previous uploads</h2>
+          <button type="button" class="cloud-chat-upload-close" data-close-upload aria-label="Close">&#x2715;</button>
+        </div>
+        <p class="cloud-chat-upload-desc">
+          Files you've uploaded in your other conversations. Picking one makes it
+          available here too &mdash; it stays available in the conversation it
+          came from as well.
+        </p>
+        <div id="chat-existing-status" class="cloud-chat-upload-desc" hidden>Loading&hellip;</div>
+        <div id="chat-existing-empty" class="cloud-chat-upload-desc" hidden>
+          No uploads from other conversations yet. Use "Data file" or "Image / Document" above instead.
+        </div>
+        <ul id="chat-existing-list" class="cloud-chat-existing-uploads-list"></ul>
+        <div id="chat-existing-error" class="cloud-chat-upload-error" hidden></div>
+        <div class="cloud-chat-upload-actions">
+          <button type="button" class="btn btn-secondary" data-close-upload>Close</button>
+        </div>
+      </div>
+    </div>
+
+    {# Dialog 5: Attach an artifact (Ask Agnes in Artifacts, #2983 PR D).
+       A searchable picker over the artifacts the reader can read (the same
+       list as /artifacts); the search box also takes a pasted artifact link.
+       Picking stages a chip above the composer — nothing is read or charged
+       until the message is sent, and the server resolves every reference as
+       the sender then. #}
+    <div id="chat-artifact-overlay" class="cloud-chat-upload-overlay" hidden
+         role="dialog" aria-modal="true" aria-labelledby="chat-artifact-title">
+      <div class="cloud-chat-upload-panel">
+        <div class="cloud-chat-upload-panel-head">
+          <h2 id="chat-artifact-title" class="cloud-chat-upload-panel-title">Attach an artifact</h2>
+          <button type="button" class="cloud-chat-upload-close" data-close-upload aria-label="Close">&#x2715;</button>
+        </div>
+        <p class="cloud-chat-upload-desc">
+          {{ instance_brand_short or 'Agnes' }} reads the document with your next message. Up to five per message.
+        </p>
+        <label class="cloud-chat-artifact-search-label" for="chat-artifact-search">Search by title or owner, or paste an artifact link</label>
+        <input type="search" id="chat-artifact-search" class="cloud-chat-artifact-search"
+               autocomplete="off" placeholder="Search artifacts or paste a link">
+        <div id="chat-artifact-status" class="cloud-chat-upload-desc" hidden>Loading&hellip;</div>
+        <div id="chat-artifact-empty" class="cloud-chat-upload-desc" hidden>
+          No artifacts you can read match. Paste a link to one you were given instead.
+        </div>
+        <ul id="chat-artifact-list" class="cloud-chat-existing-uploads-list"></ul>
+        <div id="chat-artifact-error" class="cloud-chat-upload-error" hidden></div>
+        <div class="cloud-chat-upload-actions">
+          <button type="button" id="chat-artifact-paste-submit" class="btn btn-secondary" hidden>Attach the pasted link</button>
+          <button type="button" class="btn btn-secondary" data-close-upload>Close</button>
         </div>
       </div>
     </div>
@@ -1015,6 +1196,10 @@
        margin-top:auto, muted 12.5px type) on the element. See _footer.html. #}
     {% with footer_class = 'cloud-chat-empty-foot' %}{% include '_footer.html' %}{% endwith %}
   </section>
+
+  {# Deck preview widget island (ADR-FE-7). Hidden until chat.js opens a
+     deck; hidden elements take no grid track. #}
+  <div data-agnes-island="deck-preview" data-agnes-spa-portal class="tailwindcss-preflight" hidden></div>
 </div>
 {% endblock %}
 
@@ -1041,8 +1226,29 @@
      also loaded by _app_rail.html; the component self-guards against running
      twice. Classic + defer so it is defined before chat.js builds any row. #}
   <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
+<script src="{{ static_url('js/components/agent_mark.js') }}" defer></script>
+  <script src="{{ static_url('js/components/approval_preview.js') }}" defer></script>
   {# window.openFilePreview — classic + defer so it is defined before the
      session-files drawer wires a row's Preview action. #}
   <script src="{{ static_url('js/file_preview.js') }}" defer></script>
+  {# Instance's configurable product brand, for chat_errors.js — a plain
+     static JS file has no server templating, so this global is the only way
+     it can say anything other than the literal "Agnes" (white-label leak,
+     TEAG-215 follow-up). Runs before chat.js's module import graph, which is
+     what matters: a module script always defers to after parsing, same as
+     `defer`, so document order here is enough. #}
+  <script>window.AGNES_BRAND_SHORT = {{ (instance_brand_short or 'Agnes') | tojson }};</script>
+  {# window.GroundedSelection — a user row copied from an artifact companion
+     carries the server's grounded selection block; chat.js shows it as the
+     quote chip + the question. Classic script, defined before the module. #}
+  <script src="{{ static_url('js/grounded_selection.js') }}"></script>
+  <script src="{{ static_url('js/chat_artifact_picker.js') }}"></script>
+  <script src="{{ static_url('js/artifact_selection_panel.js') }}"></script>
+  <script src="{{ static_url('js/artifact_dock.js') }}"></script>
+
+  {# Suggested-question chips for a Discuss conversation (issue #2983); a classic
+     script, before chat.js, which reads window.suggestedQuestionChips. #}
+  <script src="{{ static_url('js/suggested_questions.js') }}" defer></script>
   <script type="module" src="{{ static_url('js/chat.js') }}"></script>
+  {{ spa_island_tags('src/islands/deck-preview/main.tsx') }}
 {% endblock %}

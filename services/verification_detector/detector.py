@@ -22,6 +22,7 @@ import logging
 
 from connectors.llm import StructuredExtractor
 from connectors.llm.exceptions import LLMError
+from services.session_pipeline.lib import conversation_turns
 
 from .prompts import DEFAULT_DETECTION_POLICY, render_verification_prompt
 from .schemas import VERIFICATION_SCHEMA
@@ -57,7 +58,17 @@ def _generate_id(title: str, content: str) -> str:
 
 
 def _format_turns(turns: list[dict]) -> str:
-    """Format conversation turns as a parseable, prompt-injection-hardened block.
+    """Format normalized conversation turns as a parseable,
+    prompt-injection-hardened block.
+
+    Takes what :func:`services.session_pipeline.lib.conversation_turns`
+    returns — ``{"role", "text"}`` — NOT raw jsonl records. Reading raw
+    records here is the bug this signature exists to prevent: from #72 until
+    #2694 this function read ``turn["role"]`` / ``turn["content"]`` off the
+    top level of each record, where no producer in this repo puts them, so
+    every real transcript rendered as N copies of
+    ``<turn role="unknown"></turn>`` and the detector analysed a blank
+    conversation for five months.
 
     Session transcripts are heavily user-influenced (anything the analyst typed
     lands here). Each turn is wrapped in `<turn role="…">` tags with `</turn>`
@@ -69,7 +80,7 @@ def _format_turns(turns: list[dict]) -> str:
     lines: list[str] = []
     for turn in turns:
         role = turn.get("role", "unknown")
-        content = (turn.get("content") or "").replace("</turn>", "&lt;/turn&gt;")
+        content = (turn.get("text") or "").replace("</turn>", "&lt;/turn&gt;")
         lines.append(f'<turn role="{role}">{content}</turn>')
     return "\n".join(lines)
 
@@ -81,15 +92,31 @@ def extract_verifications(
     turns: list[dict],
     max_turns: int = MAX_TURNS_PER_SESSION,
 ) -> list[dict]:
-    """Send conversation turns to LLM for verification detection."""
+    """Send conversation turns to LLM for verification detection.
+
+    *turns* is a list of RAW jsonl records as :func:`parse_jsonl` returns
+    them; the conversation is normalized out of them here.
+    """
     if not turns:
         return []
 
-    # Truncate to last N turns if too long
-    if len(turns) > max_turns:
-        turns = turns[-max_turns:]
+    # Bookkeeping records (attachment, custom-title, queue-operation, …) are
+    # most of a real session file. Drop them BEFORE truncating: slicing raw
+    # records would spend the window on rows the model never sees and could
+    # push the whole conversation out of it.
+    conversation = conversation_turns(turns)
+    if not conversation:
+        # Nothing was said. Don't pay for an LLM call to be told so — the
+        # pre-#2694 behavior was to send a transcript of empty turns and be
+        # billed for every session, every tick.
+        logger.debug("No conversational turns in session %s — skipping LLM call", session_id)
+        return []
 
-    conversation_text = _format_turns(turns)
+    # Truncate to last N turns if too long
+    if len(conversation) > max_turns:
+        conversation = conversation[-max_turns:]
+
+    conversation_text = _format_turns(conversation)
     policy_text = _load_active_policy()
     prompt = render_verification_prompt(username, session_id, conversation_text, policy_text)
 

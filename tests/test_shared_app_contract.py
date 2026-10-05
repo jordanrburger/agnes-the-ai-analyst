@@ -38,14 +38,18 @@ ALLOWED: dict[tuple[str, str], str] = {
         "need their own StreamableHTTPSessionManager, which may be entered once "
         "per app instance"
     ),
-    ("db_pg/conftest.py", "seeded_app_both"): (
-        "parametrized over the DuckDB/Postgres state backend; the app must be "
-        "built after the backend env is set for that param"
+    ("db_pg/conftest.py", "seeded_app_both_fresh"): (
+        "the backend-parametrized escape hatch, same reason as seeded_app_fresh: "
+        "tests that run the ASGI lifespan need their own app"
     ),
     ("db_pg/test_agent_ask_run_bridge_pg.py", "pg_bridge_env"): (
+        "Postgres-backed: AGNES_DB_URL must be set before the app is built. "
+        "Its alembic run IS hoisted — it takes the module-scoped pg_engine_with_schema"
+    ),
+    ("db_pg/test_agent_triggers_pg.py", "trig_env"): (
         "Postgres-backed: AGNES_DB_URL must be set before the app is built, "
-        "same reason as seeded_app_both above. Its alembic run IS hoisted — "
-        "it takes the module-scoped pg_engine_with_schema"
+        "same reason as pg_bridge_env above; alembic is hoisted to the "
+        "module-scoped pg_engine_with_schema"
     ),
 }
 

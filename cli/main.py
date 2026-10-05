@@ -7,6 +7,75 @@ import sys
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 
+from cli.profile import InvalidProfileName, set_explicit_profile, strip_profile_argv
+
+try:
+    sys.argv, _explicit_profile = strip_profile_argv(sys.argv)
+except InvalidProfileName as _invalid:
+    sys.stderr.write(f"error: {_invalid.user_message}\n")
+    sys.exit(2)
+set_explicit_profile(_explicit_profile)
+
+
+def _prefer_http_proxy_over_unusable_socks() -> None:
+    import importlib.util
+    import os
+
+    if importlib.util.find_spec("socksio") is not None:
+        return
+    http_proxy_set = any(os.environ.get(name) for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"))
+    if not http_proxy_set:
+        return
+    for name in ("ALL_PROXY", "all_proxy"):
+        if os.environ.get(name, "").lower().startswith("socks"):
+            del os.environ[name]
+
+
+def _fast_path_allowed() -> bool:
+    if sys.platform != "win32":
+        return True
+    try:
+        from cli.lib.server_features import MCP_FAST_START_WINDOWS, cached_server_features
+
+        return MCP_FAST_START_WINDOWS in cached_server_features()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _profile_ready() -> bool:
+    from cli.profile import WorkspaceProfileMismatch, active_profile, profile_exists
+
+    try:
+        return profile_exists(active_profile())
+    except (ValueError, OSError, WorkspaceProfileMismatch):
+        return False
+
+
+def _stdio_server_fast_path() -> bool:
+    if sys.argv[1:] not in (["mcp"], ["mcp", "serve"]):
+        return False
+    if not _profile_ready():
+        return False
+    import os
+
+    if os.path.basename(sys.argv[0]) not in ("agnes", "agnes.exe", "main.py", "__main__.py"):
+        return False
+    if not _fast_path_allowed():
+        return False
+    try:
+        from cli.mcp.server import run
+    except ImportError:
+        return False
+    _prefer_http_proxy_over_unusable_socks()
+    run()
+    return True
+
+
+if _stdio_server_fast_path():
+    sys.exit(0)
+
+_prefer_http_proxy_over_unusable_socks()
+
 import typer
 
 # Force UTF-8 on Windows stdout/stderr at import time. The default Windows
@@ -26,21 +95,26 @@ if sys.platform == "win32":
 
 from cli.commands.admin import admin_app
 from cli.commands.agent import agent_app
+from cli.commands.artifact import artifact_app
 from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
 from cli.commands.catalog import catalog_app
+from cli.commands.changelog import changelog_app
 from cli.commands.chat import chat_app
 from cli.commands.collections import collections_app
 from cli.commands.config import config_app
 from cli.commands.connectors import connectors_app
 from cli.commands.data_apps import data_apps_app
 from cli.commands.describe import describe
+from cli.commands.content_system import content_system_app
+from cli.commands.design_system import design_system_app
 from cli.commands.diagnose import diagnose_app
 from cli.commands.disk_info import disk_info_app
 from cli.commands.docs import docs_app
 from cli.commands.doctor import doctor_app
 from cli.commands.explore import explore_app
-from cli.commands.facts import facts_app
+from cli.commands.graph import graph_app
+from cli.commands.hook import hook_app
 from cli.commands.global_scope import global_app
 from cli.commands.glossary import glossary_app
 from cli.commands.init import init_app
@@ -52,6 +126,7 @@ from cli.commands.mcp import mcp_app
 from cli.commands.my_stack import my_stack_app
 from cli.commands.onboard import onboard_app
 from cli.commands.onboarded import onboarded_app
+from cli.commands.profile import profile_app
 from cli.commands.pull import pull_app
 from cli.commands.push import push_app
 from cli.commands.query import query_command
@@ -61,7 +136,6 @@ from cli.commands.schema import schema_app
 from cli.commands.search import search_app
 from cli.commands.self_upgrade import self_upgrade_app
 from cli.commands.semantic_model import semantic_model_app
-from cli.commands.server import server_app
 from cli.commands.setup import setup_app
 from cli.commands.skills import skills_app
 from cli.commands.snapshot import snapshot_app
@@ -71,6 +145,7 @@ from cli.commands.statusline import statusline_app
 from cli.commands.store import store_app
 from cli.commands.update import update_app
 from cli.commands.update_workspace import update_workspace_app
+from cli.commands.wallet import wallet_app
 from cli.commands.watch import watch_command
 
 
@@ -88,6 +163,56 @@ def _cli_version() -> str:
         return "unknown"
 
 
+def _profile_option_callback(value: str | None) -> str | None:
+    if value is not None:
+        try:
+            set_explicit_profile(value)
+        except InvalidProfileName as exc:
+            typer.echo(f"error: {exc.user_message}", err=True)
+            raise typer.Exit(2) from exc
+    return value
+
+
+_PROFILE_CREATING_COMMANDS = frozenset({"init", "onboard", "config", "setup"})
+_PROFILE_CREATING_AUTH_COMMANDS = frozenset({"login", "import-token"})
+
+
+def _creates_profile() -> bool:
+    words = [arg for arg in _argv_without_profile() if not arg.startswith("-")]
+    if not words:
+        return False
+    if words[0] == "auth":
+        return len(words) > 1 and words[1] in _PROFILE_CREATING_AUTH_COMMANDS
+    return words[0] in _PROFILE_CREATING_COMMANDS
+
+
+def _require_profile_exists() -> None:
+    from cli.profile import ProfileNotFound, WorkspaceProfileMismatch, active_profile, list_profiles, profile_exists
+
+    try:
+        name = active_profile()
+        if profile_exists(name) or _creates_profile():
+            return
+        raise ProfileNotFound(name, list_profiles())
+    except (InvalidProfileName, ProfileNotFound, WorkspaceProfileMismatch) as exc:
+        typer.echo(f"error: {exc.user_message}", err=True)
+        if exc.hint:
+            typer.echo(exc.hint, err=True)
+        raise typer.Exit(2) from exc
+
+
+_PROFILE_PINNING_COMMANDS = frozenset({"init", "onboard"})
+
+
+def _root_pins_profile():
+    from cli.profile import active_profile, explicit_profile
+
+    if explicit_profile() is not None or _first_command() not in _PROFILE_PINNING_COMMANDS:
+        return lambda: None
+    set_explicit_profile(active_profile())
+    return lambda: set_explicit_profile(None)
+
+
 def _version_callback(value: bool) -> None:
     if value:
         typer.echo(f"agnes {_cli_version()}")
@@ -103,6 +228,7 @@ app = typer.Typer(
 
 @app.callback()
 def _root(
+    ctx: typer.Context,
     version: bool = typer.Option(
         None,
         "--version",
@@ -110,6 +236,16 @@ def _root(
         callback=_version_callback,
         is_eager=True,
         help="Show the CLI version and exit.",
+    ),
+    profile: str | None = typer.Option(
+        None,
+        "--profile",
+        help=(
+            "CLI profile to run against (default: the workspace's; outside a workspace "
+            "$AGNES_PROFILE, else 'default'). Accepted before or after the command."
+        ),
+        callback=_profile_option_callback,
+        is_eager=True,
     ),
 ) -> None:
     """Root callback — carries the --version option and fires the auto-update check.
@@ -119,6 +255,8 @@ def _root(
     network never blocks a working `agnes` command. Disable with
     `AGNES_NO_UPDATE_CHECK=1`.
     """
+    _require_profile_exists()
+    ctx.call_on_close(_root_pins_profile())
     _maybe_warn_outdated()
     _maybe_warn_token_expiry()
 
@@ -149,6 +287,38 @@ _MAINTENANCE_COMMANDS = frozenset(
 )
 
 
+# Commands that must not touch the network from the root callback. The
+# statusline runs on every status-bar refresh, and `agnes statusline
+# --session-start` is a SYNCHRONOUS SessionStart hook: the version probe's
+# 3 s timeout, paid whenever its 24 h cache lapses, would stall the bar or
+# the session start. The detached SessionStart `agnes update` already covers
+# version drift.
+_NO_PROBE_COMMANDS = frozenset({"statusline", "hook"})
+
+
+def _argv_without_profile() -> list[str]:
+    out: list[str] = []
+    skip = False
+    for arg in sys.argv[1:]:
+        if skip:
+            skip = False
+            continue
+        if arg == "--profile":
+            skip = True
+            continue
+        if arg.startswith("--profile="):
+            continue
+        out.append(arg)
+    return out
+
+
+def _first_command() -> str | None:
+    for arg in _argv_without_profile():
+        if not arg.startswith("-"):
+            return arg
+    return None
+
+
 def _is_maintenance_command() -> bool:
     """True if the current invocation IS an update-family command.
 
@@ -156,11 +326,8 @@ def _is_maintenance_command() -> bool:
     running `agnes update` (or the SessionStart hook that invokes it) would
     itself spawn ANOTHER `agnes update`. Inspect argv directly — parsing
     hasn't happened yet; the first non-flag token is the subcommand name."""
-    for arg in sys.argv[1:]:
-        if arg.startswith("-"):
-            continue
-        return arg in _MAINTENANCE_COMMANDS
-    return False
+    first = _first_command()
+    return first is not None and first in _MAINTENANCE_COMMANDS
 
 
 def _spawn_background_update(latest: str) -> None:
@@ -188,7 +355,9 @@ def _spawn_background_update(latest: str) -> None:
             pass
 
         env = {**os.environ, "AGNES_NO_UPDATE_CHECK": "1"}
-        argv = [sys.executable, "-m", "cli.main", "update", "--quiet"]
+        from cli.profile import active_profile
+
+        argv = [sys.executable, "-m", "cli.main", "--profile", active_profile(), "update", "--quiet"]
         popen_kwargs: dict = dict(
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -211,6 +380,25 @@ def _spawn_background_update(latest: str) -> None:
         pass  # best-effort: a spawn failure must never break the command
 
 
+def _notice_outdated_once(info) -> None:
+    if _command_is_quiet():
+        return
+    from cli.config import _config_dir
+    from cli.update_check import format_outdated_notice
+
+    marker = _config_dir() / "outdated-notice-shown"
+    try:
+        if marker.read_text(encoding="utf-8").strip() == info.latest:
+            return
+    except OSError:
+        pass
+    typer.echo(format_outdated_notice(info), err=True)
+    try:
+        marker.write_text(info.latest, encoding="utf-8")
+    except OSError:
+        pass
+
+
 def _maybe_warn_outdated() -> None:
     """On CLI version drift, kick a detached background `agnes update` — no
     prompt, no blocking. Detection is best-effort and cached (24h) by
@@ -221,13 +409,22 @@ def _maybe_warn_outdated() -> None:
     try:
         import os
 
-        if not os.environ.get("AGNES_NO_UPDATE_CHECK") and not _is_maintenance_command():
+        if (
+            not os.environ.get("AGNES_NO_UPDATE_CHECK")
+            and not _is_maintenance_command()
+            and _first_command() not in _NO_PROBE_COMMANDS
+        ):
             from cli.config import get_server_url
             from cli.update_check import check
 
+            from cli.profile import is_default
+
             info = check(get_server_url())
             if info and info.is_outdated() and info.latest:
-                _spawn_background_update(info.latest)
+                if is_default():
+                    _spawn_background_update(info.latest)
+                else:
+                    _notice_outdated_once(info)
     except Exception:
         pass  # best-effort: never fail a command on the probe
     _maybe_warn_upgrade_failures()
@@ -303,62 +500,84 @@ def _maybe_warn_token_expiry() -> None:
         pass  # best-effort: never fail a command on the expiry probe
 
 
+# Rich-help panels for `agnes --help`: grouping ~50 flat top-level
+# commands into named sections. Typer/Click renders panels in the order
+# their first command is registered, so the registration order below
+# follows this list — reordering a registration reorders its panel.
+# `tests/test_cli_help_panels.py` pins the allowed set and requires every
+# non-hidden top-level command/group to carry one.
+_PANEL_GETTING_STARTED = "Getting Started"
+_PANEL_DATA_QUERIES = "Data & Queries"
+_PANEL_SEMANTICS_KNOWLEDGE = "Semantics & Knowledge"
+_PANEL_AGENTS_TOOLS = "Agents & Tools"
+_PANEL_LIBRARY_STACK = "Library & Stack"
+_PANEL_PUBLISHING_APPS = "Publishing & Apps"
+_PANEL_WORKSPACE_INTERNALS = "Workspace Internals"
+_PANEL_SUPPORT = "Support"
+_PANEL_ADMIN = "Admin"
+
 # Register subcommands
-app.add_typer(attachment_app, name="attachment")
-app.add_typer(auth_app, name="auth")
+
+# --- Getting Started ---
+app.add_typer(onboard_app, name="onboard", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(init_app, name="init", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(auth_app, name="auth", rich_help_panel=_PANEL_GETTING_STARTED)
 # `agnes whoami` is the SAME callback as `agnes auth whoami` — one
 # implementation, two names, exactly like self-upgrade / self-update above
 # (spec §5.5: the desktop's bootstrap identity read is top-level, not nested
 # under `auth`).
 from cli.commands.auth import whoami as _whoami
 
-app.command("whoami")(_whoami)
-app.add_typer(chat_app, name="chat")
-app.add_typer(init_app, name="init")
-app.add_typer(onboard_app, name="onboard")
-app.add_typer(onboarded_app, name="onboarded")
-app.add_typer(pull_app, name="pull")
-app.add_typer(push_app, name="push")
-app.add_typer(mark_private_app, name="mark-private")
-app.add_typer(statusline_app, name="statusline")
-app.add_typer(update_workspace_app, name="update-workspace")
-app.add_typer(update_app, name="update")
-app.add_typer(refresh_marketplace_app, name="refresh-marketplace")
-app.command("query")(query_command)
-app.add_typer(status_app, name="status")
-app.add_typer(admin_app, name="admin")
-app.add_typer(diagnose_app, name="diagnose")
-app.add_typer(doctor_app, name="doctor")
-app.add_typer(skills_app, name="skills")
-app.add_typer(self_upgrade_app, name="self-upgrade")
+app.command("whoami", rich_help_panel=_PANEL_GETTING_STARTED)(_whoami)
+app.add_typer(status_app, name="status", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(update_app, name="update", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(changelog_app, name="changelog", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(self_upgrade_app, name="self-upgrade", rich_help_panel=_PANEL_GETTING_STARTED)
 # Hidden verb alias: `agnes self-update` resolves to the SAME callback as
 # `agnes self-upgrade` (issue #617 asked for `self-update`; `self-upgrade`
 # stays canonical and is what the out-of-date banner recommends). Both
 # point at the one `self_upgrade_app` Typer, so they are byte-for-byte the
 # same implementation — idempotent, no divergence.
 app.add_typer(self_upgrade_app, name="self-update", hidden=True)
-app.add_typer(setup_app, name="setup")
-app.add_typer(server_app, name="server")
-app.add_typer(explore_app, name="explore")
-app.add_typer(catalog_app, name="catalog")
-app.add_typer(glossary_app, name="glossary")
-app.add_typer(semantic_model_app, name="semantic-model")
-app.add_typer(schema_app, name="schema")
-app.command("describe")(describe)
+app.add_typer(config_app, name="config", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(profile_app, name="profile", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(setup_app, name="setup", rich_help_panel=_PANEL_GETTING_STARTED)
+
+# --- Data & Queries ---
+app.add_typer(catalog_app, name="catalog", rich_help_panel=_PANEL_DATA_QUERIES)
+app.add_typer(schema_app, name="schema", rich_help_panel=_PANEL_DATA_QUERIES)
+app.command("describe", rich_help_panel=_PANEL_DATA_QUERIES)(describe)
 # `agnes sample <table>` — shorthand for `agnes describe <table> -n 5`.
 # CLAUDE.md and the agent-rails protocol have referenced `sample` for a
 # while; AI analysts following docs literally now Just Work. Issue #254.
-app.command("sample")(sample)
+app.command("sample", rich_help_panel=_PANEL_DATA_QUERIES)(sample)
+app.add_typer(explore_app, name="explore", rich_help_panel=_PANEL_DATA_QUERIES)
+app.command("query", rich_help_panel=_PANEL_DATA_QUERIES)(query_command)
+app.add_typer(search_app, name="search", rich_help_panel=_PANEL_DATA_QUERIES)
+app.add_typer(snapshot_app, name="snapshot", rich_help_panel=_PANEL_DATA_QUERIES)
+app.add_typer(disk_info_app, name="disk-info", rich_help_panel=_PANEL_DATA_QUERIES)
 # `agnes watch` — poll for sync completion (issue #2535, polling re-scope
 # of #412). Bare top-level command, same shape as `query`/`describe`/`sample`.
-app.command("watch")(watch_command)
-app.add_typer(snapshot_app, name="snapshot")
-app.add_typer(disk_info_app, name="disk-info")
-app.add_typer(store_app, name="store")
-app.add_typer(my_stack_app, name="my-stack")
-app.add_typer(marketplace_app, name="marketplace")
-app.add_typer(stack_app, name="stack")
-app.add_typer(library_app, name="library")
+app.command("watch", rich_help_panel=_PANEL_DATA_QUERIES)(watch_command)
+app.add_typer(pull_app, name="pull", rich_help_panel=_PANEL_DATA_QUERIES)
+
+# --- Semantics & Knowledge ---
+app.add_typer(semantic_model_app, name="semantic-model", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(glossary_app, name="glossary", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(collections_app, name="collections", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(graph_app, name="graph", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+# Retired `agnes facts …` verb — one release of grace. `hidden=True` keeps it
+# out of `--help` so nothing teaches it, while muscle memory and any script
+# written against the old name keep working. Remove with the 0166 view drop.
+app.add_typer(graph_app, name="facts", hidden=True)
+app.add_typer(docs_app, name="docs", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(attachment_app, name="attachment", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(skills_app, name="skills", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+
+# --- Agents & Tools ---
+app.add_typer(chat_app, name="chat", rich_help_panel=_PANEL_AGENTS_TOOLS)
+app.add_typer(agent_app, name="agent", rich_help_panel=_PANEL_AGENTS_TOOLS)
+app.add_typer(wallet_app, name="wallet", rich_help_panel=_PANEL_AGENTS_TOOLS)
 # Visible: `connect` / `disconnect` / `my-secret` are supported user commands
 # (docs/api-reference.md), and the server itself prints `agnes mcp my-secret
 # set <source-id>` as the remedy for a missing credential — hiding the group
@@ -367,24 +586,42 @@ app.add_typer(library_app, name="library")
 # stdio MCP server, which is now INTERNAL — the hosted chat sandbox spawns it
 # per session (app/chat/runner.py) and `agnes global enable` wires it into
 # Claude Code's user scope. Both keep working; only the advertising stops.
-app.add_typer(mcp_app, name="mcp")
-app.add_typer(docs_app, name="docs")
-app.add_typer(collections_app, name="collections")
-app.add_typer(facts_app, name="facts")
-app.add_typer(issue_app, name="issue")
-app.add_typer(connectors_app, name="tools")
-# Deprecated aliases: `agnes connectors` was the original name, but it
-# collides with "Connector" = data source (Keboola/BigQuery/…) used
-# throughout the docs — these are optional MCP *tools* (Asana, Atlassian,
-# …), a different concept. `tools` is now canonical; `connectors`/
-# `connector` keep resolving to the SAME Typer so no script breaks.
-app.add_typer(connectors_app, name="connectors", help="(deprecated alias of `tools`)")
-app.add_typer(connectors_app, name="connector", hidden=True)
-app.add_typer(data_apps_app, name="app")
-app.add_typer(search_app, name="search")
-app.add_typer(config_app, name="config")
-app.add_typer(agent_app, name="agent")
-app.add_typer(global_app, name="global")
+app.add_typer(mcp_app, name="mcp", rich_help_panel=_PANEL_AGENTS_TOOLS)
+app.add_typer(hook_app, name="hook", hidden=True)
+# `tools`, not `connectors`: "Connector" = data source (Keboola/BigQuery/…)
+# throughout the docs, while these are optional MCP *tools* (Asana,
+# Atlassian, …), a different concept.
+app.add_typer(connectors_app, name="tools", rich_help_panel=_PANEL_AGENTS_TOOLS)
+
+# --- Library & Stack ---
+app.add_typer(library_app, name="library", rich_help_panel=_PANEL_LIBRARY_STACK)
+app.add_typer(stack_app, name="stack", rich_help_panel=_PANEL_LIBRARY_STACK)
+app.add_typer(marketplace_app, name="marketplace", rich_help_panel=_PANEL_LIBRARY_STACK)
+app.add_typer(my_stack_app, name="my-stack", rich_help_panel=_PANEL_LIBRARY_STACK)
+app.add_typer(store_app, name="store", rich_help_panel=_PANEL_LIBRARY_STACK)
+app.add_typer(refresh_marketplace_app, name="refresh-marketplace", rich_help_panel=_PANEL_LIBRARY_STACK)
+app.add_typer(global_app, name="global", rich_help_panel=_PANEL_LIBRARY_STACK)
+
+# --- Publishing & Apps ---
+app.add_typer(artifact_app, name="artifact", rich_help_panel=_PANEL_PUBLISHING_APPS)
+app.add_typer(design_system_app, name="design-system", rich_help_panel=_PANEL_PUBLISHING_APPS)
+app.add_typer(content_system_app, name="content-system", rich_help_panel=_PANEL_PUBLISHING_APPS)
+app.add_typer(data_apps_app, name="app", rich_help_panel=_PANEL_PUBLISHING_APPS)
+
+# --- Workspace Internals ---
+app.add_typer(push_app, name="push", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
+app.add_typer(update_workspace_app, name="update-workspace", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
+app.add_typer(mark_private_app, name="mark-private", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
+app.add_typer(statusline_app, name="statusline", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
+app.add_typer(onboarded_app, name="onboarded", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
+
+# --- Support ---
+app.add_typer(diagnose_app, name="diagnose", rich_help_panel=_PANEL_SUPPORT)
+app.add_typer(doctor_app, name="doctor", rich_help_panel=_PANEL_SUPPORT)
+app.add_typer(issue_app, name="issue", rich_help_panel=_PANEL_SUPPORT)
+
+# --- Admin ---
+app.add_typer(admin_app, name="admin", rich_help_panel=_PANEL_ADMIN)
 
 
 def main() -> None:
@@ -403,6 +640,7 @@ def main() -> None:
     """
     from cli.auth_errors import AuthError, emit
     from cli.client import AgnesTransportError, RedirectHardStop, _log_traceback
+    from cli.profile import ProfileNotFound, WorkspaceProfileMismatch
 
     try:
         app()
@@ -459,6 +697,11 @@ def main() -> None:
         if exc.hint:
             typer.echo(exc.hint, err=True)
         sys.exit(exc.exit_code)
+    except (WorkspaceProfileMismatch, ProfileNotFound, InvalidProfileName) as exc:
+        typer.echo(f"error: {exc.user_message}", err=True)
+        if exc.hint:
+            typer.echo(exc.hint, err=True)
+        sys.exit(2)
     except typer.Exit:
         raise
     except (KeyboardInterrupt, SystemExit):

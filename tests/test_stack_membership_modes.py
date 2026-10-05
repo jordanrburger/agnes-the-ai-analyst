@@ -21,18 +21,16 @@ drift in either direction fails loudly. The grant-downgrade fan-out half of
 the contract lives with the access API tests.
 """
 
-import duckdb
 import pytest
 
 from app.resource_types import ResourceType
 from app.services.stack_resolver import StackResolver
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture
 def conn():
-    c = duckdb.connect(":memory:")
-    _ensure_schema(c)
+    c = migrated_system_db()
     c.execute("INSERT INTO user_groups(id, name) VALUES ('g1', 'Analysts')")
     c.execute("INSERT INTO user_group_members(user_id, group_id, source) VALUES ('u1', 'g1', 'admin')")
     for pid, slug in (("pkg_req", "req"), ("pkg_avail", "avail"), ("pkg_sub", "sub")):

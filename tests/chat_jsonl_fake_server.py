@@ -150,12 +150,35 @@ class _Handler(BaseHTTPRequestHandler):
                     "messages": s.script["messages"],
                 },
             )
+        if self.path == "/api/me":
+            return self._json(200, s.script["me"])
+        # Fix round 1, M1: `/api/library` only — NOT `startswith`, which used
+        # to also swallow `GET /api/library/{kind}/{id}` (`library show`) and
+        # `/api/library/{kind}/{id}/membership`, silently answering both with
+        # the list envelope. Each sub-path has its own route below.
+        if self.path == "/api/library" or self.path.startswith("/api/library?"):
+            return self._json(200, s.script["library"])
+        if path.startswith("/api/library/files/"):
+            # `agnes library upload` reads its new row back through here
+            # (`app/api/library.py`'s files route: the same `{row, detail,
+            # access}` envelope `library show` prints).
+            return self._json(200, s.library_envelope(s.script["upload_row"]))
+        if path.startswith("/api/library/"):
+            kind, _, item_id = path[len("/api/library/") :].partition("/")
+            row = s.library_row(kind, item_id)
+            if row is None:
+                return self._json(404, {"detail": "not_found"})
+            return self._json(200, s.library_envelope(row))
+        if self.path == "/api/knowledge/search" or self.path.startswith("/api/knowledge/search?"):
+            return self._json(200, s.script["search"])
         self._json(404, {"detail": "no route"})
 
     def do_DELETE(self) -> None:
         _current_path.value = self.path
         s: FakeAgnes = self.server.fake  # type: ignore[attr-defined]
         s.requests.append(("DELETE", self.path, {}))
+        if self.path.startswith("/api/library/") and self.path.endswith("/membership"):
+            return self._library_membership(s, member=False)
         if s.script.get("delete_hold") is not None:
             s.script["delete_hold"].wait(30)
         self.send_response(s.script["delete_status"])
@@ -199,7 +222,30 @@ class _Handler(BaseHTTPRequestHandler):
             if s.script.get("upload_hold") is not None:
                 s.script["upload_hold"].wait(30)
             return self._json(s.script["upload_status"], s.script["upload_body"])
+        if self.path.startswith("/api/library/") and self.path.endswith("/membership"):
+            return self._library_membership(s, member=True)
+        # `agnes library upload`: `POST /api/collections` then
+        # `POST /api/collections/{id}/files` (`cli/commands/library.py`).
+        if self.path == "/api/collections":
+            row = s.script["upload_row"]
+            return self._json(201, {"id": row["id"], "name": body.get("name")})
+        if self.path.startswith("/api/collections/") and self.path.endswith("/files"):
+            return self._json(200, {"files": []})
         self._json(404, {"detail": "no route"})
+
+    def _library_membership(self, s: FakeAgnes, *, member: bool) -> None:
+        """`POST|DELETE /api/library/{kind}/{id}/membership` — answers
+        `{"row": ...}` (201 on a real add), the shape `app/api/library.py`'s
+        add/remove routes return and `agnes library add|remove --json`
+        echoes."""
+        kind, _, rest = self.path[len("/api/library/") :].partition("/")
+        item_id = rest[: -len("/membership")]
+        row = s.library_row(kind, item_id)
+        if row is None:
+            return self._json(404, {"detail": "not_found"})
+        row = json.loads(json.dumps(row))
+        row["access"]["member"] = member
+        return self._json(201 if member else 200, {"row": row})
 
     def _stream_turn(self, s: FakeAgnes) -> None:
         turn = s.script["turns"].pop(0)
@@ -353,6 +399,130 @@ class FakeAgnes:
             "create_hold": None,
             "messages_hold": None,
             "upload_hold": None,
+            # `/api/me`, `/api/library`, `/api/knowledge/search` (Task 12).
+            # Provenance (fix round 1, C2): each body below was checked,
+            # read-only, against the real server tree on
+            # `pd-desktop-web-ia-parity` — the branch that implements this
+            # desktop build's CLI/server dependency (spec 8,
+            # `CLIRequirements.step1Release` 0.102.0) — not invented from the
+            # desktop's own expectations. Field names are snake_case, since
+            # the desktop's `AgnesCLIOutputParser` decodes with
+            # `.convertFromSnakeCase`.
+            #
+            # `me`: matches `app/api/me.py` (the body `GET /api/me` returns,
+            # which `cli/commands/auth.py`'s `agnes whoami --json` echoes
+            # verbatim plus `"source": "server"`) field for field.
+            "me": {
+                "account_id": "u_1",
+                "name": "Fake Agnes",
+                "first_name": "Fake",
+                "email": "fake@example.com",
+                "is_admin": False,
+                "admin_elevated": False,
+                "credential": "test",
+                "features": {
+                    "can_chat": True,
+                    "can_agent_profiles": True,
+                    "can_news": False,
+                    "password_auth": False,
+                    "data_apps": False,
+                },
+                "brand": {"name": "Agnes"},
+                "instance": {"id": "i_1", "web_url": "https://example.com"},
+                "journey": None,
+            },
+            # `library`: matches `app/api/library.py` (the body `GET
+            # /api/library` returns, which `cli/commands/library.py`'s
+            # `agnes library list --json` echoes verbatim) — `load_errors`
+            # (optional, additive) is the only field this fixture omits.
+            "library": {
+                "generated_for": {
+                    "account_id": "u_1",
+                    "instance_id": "i_1",
+                    "credential": "test",
+                },
+                "definitions": {
+                    "semantic_models": 0,
+                    "metrics": 0,
+                    "glossary_terms": 0,
+                    "browse_path": None,
+                },
+                "counts": {"knowledge": 1, "capabilities": 0, "in_stack": 0},
+                "tabs": [
+                    {
+                        "key": "knowledge",
+                        "label": "Knowledge",
+                        "sections": [
+                            {
+                                "key": "data_package",
+                                "label": "Data packages",
+                                "lede": None,
+                                "total": 1,
+                                "rows": [
+                                    {
+                                        "kind": "data_package",
+                                        "id": "dp_1",
+                                        "key": "data_package:dp_1",
+                                        "name": "CRM export",
+                                        "description": "Sample data package",
+                                        "owner": {
+                                            "kind": "team",
+                                            "label": "Team",
+                                            "name": None,
+                                            "is_me": False,
+                                        },
+                                        "sharing": {"kind": "shared", "label": "Shared"},
+                                        "access": {
+                                            "member": True,
+                                            "requirement": "none",
+                                            "label": None,
+                                            "actions": {
+                                                "add": {"available": False, "reason": None, "label": None},
+                                                "remove": {"available": False, "reason": None, "label": None},
+                                            },
+                                        },
+                                        "detail_path": None,
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ],
+                "next_cursor": None,
+            },
+            # `search`: fix round 1, C2 — this used to be a `{"groups": [...]}`
+            # shape invented from the desktop's OWN hand-authored Swift
+            # fixture, not from the real endpoint; a green test against it
+            # proved nothing about the real contract. The real
+            # `GET /api/knowledge/search` (`app/api/knowledge_search.py`,
+            # echoed verbatim by `cli/commands/search.py`'s
+            # `agnes search --json`) returns a FLAT
+            # `{"query", "results", "retrieval"}` — no `groups` key anywhere
+            # in that server tree.
+            #
+            # Final review, I6: server Task 10 landed a per-result `open`
+            # field (`_open_route`) — exactly one of `native`/`path`, verified
+            # read-only against the current `app/api/knowledge_search.py`.
+            # A table hit never gets a native destination
+            # (`_NATIVE_SEARCH_KINDS` is `plugin`-only today), so this row's
+            # `open` is `{"path": "/catalog/t/dp_1"}` (`_result_web_path`'s
+            # own table branch) — the desktop's `SearchResultRow` decodes
+            # this field directly (`Models/SearchModels.swift`) instead of
+            # re-deriving the route table client-side.
+            "search": {
+                "query": "crm",
+                "results": [
+                    {
+                        "type": "table",
+                        "name": "data_package:dp_1",
+                        "table_id": "dp_1",
+                        "pivot_hint": "SELECT * FROM data_package_dp_1",
+                        "score": 0.92,
+                        "open": {"path": "/catalog/t/dp_1"},
+                    }
+                ],
+                "retrieval": {"mode": "lexical"},
+            },
             "approve_status": 202,
             "approve_body": {"delivered": True, "outcome": "accepted_local"},
             "answer_status": 202,
@@ -363,9 +533,50 @@ class FakeAgnes:
             # cursor (None for the first page) -> envelope; None disables paging
             "artifacts_pages": None,
         }
+        # The row `agnes library upload` creates and reads back.
+        self.script["upload_row"] = {
+            "kind": "files",
+            "id": "col_1",
+            "key": "files:col_1",
+            "name": "notes",
+            "description": None,
+            "owner": {"kind": "me", "label": "You", "name": None, "is_me": True},
+            "sharing": {"kind": "private", "label": "Private"},
+            "access": {
+                "member": True,
+                "requirement": "none",
+                "label": None,
+                "actions": {
+                    "add": {"available": False, "reason": "already_member", "label": None},
+                    "remove": {"available": True, "reason": None, "label": None},
+                },
+            },
+            "detail_path": None,
+        }
         self._server: _Server | None = None
         self._thread: threading.Thread | None = None
         self.url = ""
+
+    def library_row(self, kind: str, item_id: str) -> dict | None:
+        """The Library row with this wire `kind` + `id`, from the scripted list."""
+        for tab in self.script["library"]["tabs"]:
+            for section in tab["sections"]:
+                for row in section["rows"]:
+                    if row["kind"] == kind and row["id"] == item_id:
+                        return row
+        return None
+
+    @staticmethod
+    def library_envelope(row: dict) -> dict:
+        """`GET /api/library/{kind}/{id}`'s `{row, detail, access}` envelope.
+        `detail` mirrors the real builders' OBJECT lists
+        (`app/api/stack_views.py::package_detail_payload`'s table rows)."""
+        detail: dict = {"id": row["id"], "name": row["name"]}
+        if row["kind"] == "data_package":
+            detail["tables"] = [{"id": "t_1", "name": "orders", "sync_state": "ok", "last_synced_at": None}]
+        if row["kind"] == "files":
+            detail["files"] = []
+        return {"row": row, "detail": detail, "access": row["access"]}
 
     def start(self) -> Self:
         self._server = _Server(("127.0.0.1", 0), _Handler)
@@ -422,17 +633,23 @@ class Child:
     def _read_loop(self) -> None:
         """Drain stdout via the raw fd, never through `proc.stdout`'s own API.
 
-        `test_epipe_exits_without_hang` closes `proc.stdout` directly from
-        the test's own thread to force the child into EPIPE. If this loop
-        read through that same `io.BufferedReader` (`.readline()`), its
-        internal per-stream lock is held for the duration of a blocking
-        read — and since nothing is arriving yet (the server is deliberately
-        holding), that `.close()` call would block forever waiting for the
-        same lock instead of ever reaching the code, deadlocking the test
-        rather than exercising it. Reading the integer fd directly with a
-        bounded `select()` avoids sharing any lock with `proc.stdout`: a
-        concurrent `close()` either wakes the pending `select()`/`read()` or,
-        worst case, is only ever seen up to one poll interval late.
+        `test_epipe_exits_without_hang` closes the read end from the test's
+        own thread to force the child into EPIPE. If this loop read through
+        that same `io.BufferedReader` (`.readline()`), its internal
+        per-stream lock is held for the duration of a blocking read — and
+        since nothing is arriving yet (the server is deliberately holding),
+        the close would block forever waiting for the same lock instead of
+        ever reaching the code, deadlocking the test rather than exercising
+        it. Reading the integer fd directly with a bounded `select()` shares
+        no lock with `proc.stdout`.
+
+        It does NOT make a concurrent close harmless, though — that costs a
+        join, which is why nothing closes the read end except
+        `close_stdout()`. A close landing while this thread sits in
+        `select()`/`os.read()` is not merely "seen up to one poll interval
+        late": on Linux the parked syscall holds a reference to the open
+        file description, so until it returns the pipe still has a reader
+        and the child's writes keep succeeding. See `close_stdout`.
         """
         stream = self.proc.stdout
         assert stream is not None
@@ -521,6 +738,45 @@ class Child:
         assert self.proc.stdin is not None
         try:
             self.proc.stdin.close()
+        except OSError:
+            pass
+
+    def close_stdout(self, timeout: float = 5.0) -> None:
+        """Close the read end of the child's stdout pipe — for real, on every platform.
+
+        Stops the reader thread and **joins** it before closing. That join
+        is the whole point: on Linux a thread parked in `select()`/`read()`
+        on an fd holds a reference to the underlying open file description
+        for the duration of the syscall, so `close()` from another thread
+        does not drop the pipe's last reader while the reader thread is
+        still inside its 200 ms `select()`. Until that syscall returns the
+        kernel still counts a reader, and the child's writes keep
+        *succeeding* instead of raising EPIPE.
+
+        A test that closes stdout to provoke EPIPE therefore has a window
+        in which the child can write everything it had left and never fail
+        — after which it legitimately has nothing more to write and simply
+        goes on running, and the test blames the product for the harness's
+        own dangling reference. macOS hides this completely (`close()`
+        there releases the fd and even wakes the parked `select()` with
+        EBADF), so it reproduces only on Linux CI, and only under enough
+        load that the reader thread is not rescheduled before the child's
+        remaining records are out: measured 9/10 failures on a Linux box
+        loaded to a run-queue of ~16, and 0/35 with this join in place.
+
+        Draining stops here, so call this only when nothing further needs
+        to be read — which is inherent to closing stdout anyway.
+        """
+        self.stop_reading()
+        self._thread.join(timeout)
+        assert not self._thread.is_alive(), (
+            "the reader thread did not stop within "
+            f"{timeout}s — it still references the stdout fd, so closing it "
+            "would not make the child's next write fail with EPIPE"
+        )
+        assert self.proc.stdout is not None
+        try:
+            self.proc.stdout.close()
         except OSError:
             pass
 
@@ -645,3 +901,59 @@ def spawn(fake: FakeAgnes, *argv: str, env_extra: dict[str, str] | None = None) 
     child = Child(proc)
     child.config_dir = config_dir  # `child_factory`'s teardown removes this
     return child
+
+
+def _serve_standalone(*, first_turn_uncertain: bool = False) -> None:
+    """Run the fake server until stdin closes, for a non-pytest client.
+
+    Prints one line — the base URL — then blocks. The macOS client's
+    integration test starts this, points a real `agnes chat --jsonl` at the
+    printed URL, and closes stdin to stop it.
+
+    The script is seeded with a handful of identical successful turns
+    (`turns` is popped once per `POST /messages`), which is enough for a
+    client-side smoke test; a scenario needing more should use the pytest
+    fixtures instead. `--first-turn-uncertain` replaces the first turn with a
+    TCP reset before any body byte (the `transport_uncertain` golden's
+    scenario), so the CLI ends it `TURN_END transport_error remote_state:
+    unknown` and gates the session with `session_uncertain`.
+    """
+    fake = FakeAgnes()
+    fake.script["turns"] = [
+        {
+            "events": [
+                {"id": "s1:1", "data": {"type": "RUN_STARTED"}},
+                {"id": "s1:2", "data": {"type": "TEXT_MESSAGE_CONTENT", "delta": "po"}},
+                {"id": "s1:3", "data": {"type": "TEXT_MESSAGE_CONTENT", "delta": "ng"}},
+                {"id": "s1:4", "data": {"type": "TEXT_MESSAGE_END", "content": "pong"}},
+                {"id": "s1:5", "data": {"type": "RUN_FINISHED"}},
+            ]
+        }
+        for _ in range(8)
+    ]
+    if first_turn_uncertain:
+        fake.script["turns"][0] = {"events": [], "reset_connection": True}
+    fake.script["sessions_rows"] = [
+        {
+            "id": "s1",
+            "surface": "cli",
+            "title": "Integration conversation",
+            "started_at": "2026-09-15T08:00:00+00:00",
+            "last_message_at": "2026-09-15T08:00:01+00:00",
+            "message_count": 2,
+            "paused": False,
+            "agent_id": "a1",
+            "pinned": False,
+            "pinned_at": None,
+        }
+    ]
+    fake.start()
+    try:
+        print(fake.url, flush=True)
+        sys.stdin.read()
+    finally:
+        fake.stop()
+
+
+if __name__ == "__main__":
+    _serve_standalone(first_turn_uncertain="--first-turn-uncertain" in sys.argv[1:])

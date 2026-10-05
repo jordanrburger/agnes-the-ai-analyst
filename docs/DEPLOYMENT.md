@@ -558,7 +558,7 @@ Both modes converge: once the CA publishes the signed chain at `TLS_FULLCHAIN_UR
 
 Changing `DOMAIN` alone makes the old hostname fail the TLS handshake the
 moment Caddy reloads — old bookmarks, `agnes` CLI configs (the `server` key in
-`~/.config/agnes/config.json`), and MCP connector URLs break with a
+`~/.config/agnes/config.yaml`), and MCP connector URLs break with a
 certificate error rather than landing on the new address. Set `DOMAIN_ALIAS`
 to the hostname you are leaving and Caddy serves it too, with its own cert:
 
@@ -710,6 +710,29 @@ Either way, a post-apply health probe keyed on the domain output fails on the
 apply that changes `domain`: the running VM does not serve the new name until
 the `.env` edit or the recreate. That failure is expected — do not let it hold
 up the recreate.
+
+#### Artifacts reader host
+
+The bundled `Caddyfile` has a third, optional site block for the Artifacts
+reader host ([`docs/artifacts.md`](artifacts.md)). Set
+`AGNES_ARTIFACTS_HOST=hub.<DOMAIN>` in `.env` and point that name's DNS
+record at this host. With public ACME, Caddy obtains its own Let's Encrypt
+certificate for it (HTTP-01 on `:80`, like the alias) and proxies it to the same
+app. With your own CA (the corporate-PKI path, `CADDY_TLS` unset), the reader
+host must be a subject alternative name of the loaded certificate:
+`agnes-tls-rotate.sh` adds `AGNES_ARTIFACTS_HOST` to the CSR when it is already
+in `.env` and logs an `ERROR` for a fetched fullchain that lacks a required
+name; it keeps the installed certificate instead only when that one is
+CA-issued, matches the key, still covers the name and stays valid for two
+more days. Until a covering certificate is loaded Caddy may attempt public
+ACME for the name; set the host in `.env` before the first CSR. Details,
+including the full rule:
+[`on-prem-deployment.md`](on-prem-deployment.md#artifacts). Unset or
+empty, the block sits on an inert loopback address, like `DOMAIN_ALIAS`. The
+block adds no framing or content headers — the app sets the reader host's
+own. The `customer-instance` Terraform module writes the variable for you
+(`artifacts_enabled` + `artifacts_host`). Setting only `artifacts.host` in
+`instance.yaml` does not reach Caddy.
 
 #### Reverse-proxy access logs — outbound MCP OAuth callback
 
@@ -891,7 +914,7 @@ Two health endpoints serve different audiences:
 | `GET /api/health` | None | `{"status": "ok"}` | Load balancers, Docker `healthcheck`, uptime pings |
 | `GET /api/health/detailed` | Bearer token | `{"status", "version", "services": {...}}` | Dashboards, alerting rules, `agnes diagnose`/`agnes status` CLI |
 
-The Docker Compose `healthcheck` uses the minimal endpoint (`curl -sf http://localhost:8000/api/health`). For external monitoring tools (Datadog, Prometheus, UptimeRobot, etc.) that need service-level detail (DuckDB status, sync freshness, user count), point them at `/api/health/detailed` with an `Authorization: Bearer <token>` header. Any authenticated user can call it; a personal access token (`agnes admin create-pat`) works well for service accounts.
+The Docker Compose `healthcheck` uses the minimal endpoint (`curl -sf http://localhost:8000/api/health`). For external monitoring tools (Datadog, Prometheus, UptimeRobot, etc.) that need service-level detail (DuckDB status, sync freshness, user count), point them at `/api/health/detailed` with an `Authorization: Bearer <token>` header. With Artifacts enabled the response also carries an `artifacts_store` check (object-store reachability, a warning rather than an error when it fails; see `docs/artifacts.md` → *Store probe*). Any authenticated user can call it; a personal access token (`agnes admin create-pat`) works well for service accounts.
 
 ### Scheduler tuning
 
@@ -1102,7 +1125,7 @@ multiple) and `AGNES_EXTRACTION_WORKER_CPUS` raised to match — measure your
 own runs' footprint rather than assuming this example holds.
 
 `extraction.schedule` and `extraction.timeout_s` are editable from
-`/admin/server-config` (or `agnes admin server-config`), reversing the
+`/admin/server-config` (or `agnes admin config export` / `apply`), reversing the
 `extraction` section's original deploy-time-only stance — the connector's
 own on/off state lives separately on `sharepoint.enabled`
 (`AGNES_SHAREPOINT_ENABLED`), not in this section. Neither leaf carries a
@@ -1884,6 +1907,26 @@ Keyless (workload-identity) auth for the LLM is out of scope here (tracked
 separately); in that mode use **Test connection**, which probes the federated
 token path instead of a static key.
 
+## Artifacts
+
+Publishing self-contained HTML/Markdown documents to a stable link (`agnes
+artifact`, the `/artifacts` web section, an agent's `artifact_*` MCP
+tools) is an optional, PG-only feature — off by default. It needs a blob store
+and its own dedicated hostname. The store is one of three backends
+(`artifacts.object_store.backend`): `local` disk, `s3` (SeaweedFS, AWS S3, Ceph
+or any S3-compatible endpoint) or `gcs`; only `gcs` requires Google Cloud.
+On GCP the Terraform module provisions a bucket, an HMAC key pair, and the
+two Secret Manager secrets that reach the VM through the existing
+`runtime_secret_env` mechanism (`artifacts_enabled = true`,
+`artifacts_host = "hub.<your-domain>"` on `module.customer`); with
+`artifacts_store_backend = "gcs"` it creates no key and no secret and the
+VM's service account reaches the bucket directly. Off Google
+Cloud, follow the on-prem runbook:
+[`on-prem-deployment.md`](on-prem-deployment.md#artifacts) (store choice,
+SeaweedFS overlay, vault credentials, reader-host TLS from a corporate CA,
+backups). Full enable checklist and the startup guard's failure modes are in
+[`artifacts.md`](artifacts.md).
+
 ## Related documentation
 
 - [`ONBOARDING.md`](ONBOARDING.md) — end-to-end Terraform onboarding checklist
@@ -1891,4 +1934,5 @@ token path instead of a static key.
 - [`architecture.md`](architecture.md) — internal architecture (orchestrator, extractors, DB layout)
 - [`QUICKSTART.md`](QUICKSTART.md) — local development setup
 - [`cloud-chat.md`](cloud-chat.md) — cloud-hosted Claude Code (`/chat` + Slack)
-- [`superpowers/specs/2026-04-21-multi-customer-deployment-spec.md`](superpowers/specs/2026-04-21-multi-customer-deployment-spec.md) — design rationale for the multi-customer model
+- [`artifacts.md`](artifacts.md) — publish self-contained documents to a stable link (enable checklist, sharing, security model)
+- [`archive/superpowers/specs/2026-04-21-multi-customer-deployment-spec.md`](archive/superpowers/specs/2026-04-21-multi-customer-deployment-spec.md) — design rationale for the multi-customer model

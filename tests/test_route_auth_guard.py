@@ -103,6 +103,15 @@ _EXEMPT: dict[str, str] = {
         "handler body (not a Depends-chain auth dependency) so an anonymous browser "
         "hit can redirect to /login instead of only ever raising a raw 401"
     ),
+    "/api/v1/triggers/{trigger_id}/fire": (
+        "inbound agent-trigger receiver — an external system (a code host, a "
+        "ticket tracker, a script) is the caller, so there is no session/PAT to "
+        "require. Admission is the delivery's HMAC signature under THIS "
+        "trigger's own secret, compared with hmac.compare_digest on bytes in "
+        "src/agent_triggers.py, plus the agents.inbound_triggers.enabled gate "
+        "(404 when off, default off). Same webhook class as the Slack and "
+        "SharePoint receivers. See app/api/agent_triggers.py::fire_trigger"
+    ),
     "/api/webhooks/sharepoint/{connection_id}": (
         "Microsoft Graph change-notification receiver — Graph is the caller, so "
         "there is no session/PAT to require. Admission control is the router-level "
@@ -151,6 +160,8 @@ def _is_authenticated(dependant, recognized_calls, seen=None) -> bool:
         if call in recognized_calls:
             return True
         if getattr(call, "__qualname__", "").startswith("require_resource_access.<locals>"):
+            return True
+        if getattr(call, "__qualname__", "").startswith("require_artifact_level.<locals>"):
             return True
         if _is_authenticated(sub, recognized_calls, seen):
             return True

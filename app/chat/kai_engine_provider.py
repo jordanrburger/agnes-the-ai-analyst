@@ -99,6 +99,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
+import re
 import time
 import uuid
 from collections.abc import Callable
@@ -116,12 +118,13 @@ import httpx
 # `workdir` owns where a caller's uploads live, so the writer, the docker
 # provider's symlink and this provider cannot drift onto three directories.
 from app.chat import runner, sandbox_uploads
-from app.chat.workdir import UPLOADS_DIRNAME, user_uploads_dir
 
 # The shared queue+EOF StreamReader shim and the str→bytes write coercion —
 # the same cross-provider imports docker_provider.py already makes, so all
 # three providers' handle streams behave identically for host-side readers.
 from app.chat.provider import _coerce_to_bytes, _StreamReaderAdapter
+from app.chat.tool_approvals import KAI_HOST_MCP_SERVER
+from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +158,50 @@ _QUESTION_TIMEOUT_FALLBACK_SECONDS = 1800
 _STOP_BUDGET_SECONDS = 5.0
 #: The engine's refusal when a chat already has a message in flight.
 _CONFLICT_STATUS = 409
+_RATE_LIMITED_STATUS = 429
+_RATE_LIMIT_REFUSAL = "rate_limit"
+_RUN_BUDGET_REFUSAL = "run_budget_exhausted"
+_RETRY_SECONDS_IN_TEXT = re.compile(r"(\d{1,4})(?:\s*-\s*(\d{1,4}))?\s*seconds?", re.IGNORECASE)
+_RUN_BUDGET_MESSAGE = (
+    "This run reached its run budget, so the agent was stopped. "
+    "The agent's owner can raise the run budget in the agent's execution settings."
+)
+
+
+def _refusal_names(body: Any) -> set[str]:
+    names: set[str] = set()
+    if isinstance(body, dict):
+        for key in ("type", "code"):
+            if isinstance(body.get(key), str):
+                names.add(body[key])
+        for key in ("detail", "error"):
+            value = body.get(key)
+            if isinstance(value, str):
+                names.add(value)
+            elif isinstance(value, dict):
+                names |= _refusal_names(value)
+    return names
+
+
+def _retry_after_seconds(resp: httpx.Response, body: Any) -> int | None:
+    header = resp.headers.get("retry-after", "").strip()
+    try:
+        seconds = float(header)
+    except ValueError:
+        seconds = -1.0
+    if 0 <= seconds < 86400:
+        return max(1, math.ceil(seconds))
+    message = body.get("message") if isinstance(body, dict) else None
+    named = [int(m.group(2) or m.group(1)) for m in _RETRY_SECONDS_IN_TEXT.finditer(str(message or ""))]
+    return max(named) if named else None
+
+
+def _rate_limited_message(retry_after: int | None) -> str:
+    if retry_after is None:
+        return "You're sending messages too quickly. Wait a moment and try again."
+    unit = "second" if retry_after == 1 else "seconds"
+    return f"You're sending messages too quickly. Wait {retry_after} {unit} and try again."
+
 
 #: How long a pre-warm may take before Agnes stops waiting on it. Generous,
 #: because the engine does the whole pre-model envelope behind this route (a
@@ -183,6 +230,39 @@ _QUESTION_TOOL = "AskUserQuestion"
 _APPROVAL_REASON = "This tool is not marked read-only, so the engine asks before running it."
 
 
+#: The plan-mode exit. Named here for the same reason `_QUESTION_TOOL` is:
+#: the engine treats every tool alike, and this one is not — its approval
+#: card has to carry the plan, and it must never be remembered for the
+#: session, because the next plan is a different plan. Mirrors the native
+#: runner's PLAN gate (`app/chat/runner.py::_check_plan_exit`), so the two
+#: providers put the same decision in front of a user (#2693).
+_PLAN_EXIT_TOOL = "ExitPlanMode"
+
+#: The native gate's cap, read from it rather than copied: both providers
+#: must put the same bound on the same card, and a second literal is how the
+#: two drift apart the next time one of them changes. A plan over it is
+#: refused, never shown truncated (`_refuse_plan`).
+_PLAN_MAX_CHARS = runner._PLAN_MAX_CHARS
+
+_MANDATE_AUTHORIZED_TOOLS = frozenset(
+    f"mcp__{KAI_HOST_MCP_SERVER}__{name}"
+    for name in (
+        "wallet_paid_fetch",
+        "wallet_status",
+        "wallet_discover",
+        "wallet_buy_access",
+        "wallet_access_list",
+        "wallet_access_share",
+        "wallet_access_usage",
+        "apify_search_actors",
+        "apify_fetch_actor_details",
+        "apify_call_actor",
+        "apify_get_actor_run",
+        "apify_get_dataset_items",
+    )
+)
+
+
 def _session_key(tool_name: str, args: Any) -> str:
     """``"Allow for session"`` key: the tool AND its arguments.
 
@@ -207,6 +287,15 @@ def _default_mint(user_email: str, session_id: str) -> tuple[str, int]:
     from app.api.kai import mint_engine_session_token
 
     return mint_engine_session_token(user_email, session_id)
+
+
+def _default_profile_fingerprint(session_id: str) -> str:
+    """The session's current ``sandbox_profile`` claim fingerprint, via the
+    host wiring's own helper. Late import for the same reason as
+    ``_default_mint`` (tests inject a fake fingerprint fn)."""
+    from app.api.kai import sandbox_profile_fingerprint
+
+    return sandbox_profile_fingerprint(session_id)
 
 
 class _FrameReader(_StreamReaderAdapter):
@@ -305,6 +394,18 @@ class _TurnState:
         return "\n\n".join(p for p in ("".join(deltas).strip() for deltas in self.parts.values()) if p)
 
 
+def _resolution_label(decision: str, approved: bool) -> str:
+    """The ``approval_resolved`` frame's ``decision``: the one submitted, or
+    ``deny`` for anything not approved — except an unattended auto-denial,
+    which keeps its own label exactly as the native runner reports it, so the
+    manager can tell "nobody was there to approve" from a human's deny
+    (``ChatManager`` counts those for the run's ``needs_attention`` status).
+    The engine itself still only ever receives ``approved: false``."""
+    if approved:
+        return decision
+    return "unattended" if decision == "unattended" else "deny"
+
+
 class KaiEngineHandle:
     """SandboxHandle adapter driving one chat's turns against the engine.
 
@@ -321,6 +422,7 @@ class KaiEngineHandle:
         user_email: str,
         base_url: str,
         mint: Callable[[str, str], tuple[str, int]],
+        profile_fingerprint: Callable[[str], str] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         approval_timeout_seconds: int = _APPROVAL_TIMEOUT_FALLBACK_SECONDS,
         question_timeout_seconds: int = _QUESTION_TIMEOUT_FALLBACK_SECONDS,
@@ -334,12 +436,19 @@ class KaiEngineHandle:
         self._user_email = user_email
         self._base_url = base_url.rstrip("/")
         self._mint = mint
+        self._profile_fingerprint = profile_fingerprint or _default_profile_fingerprint
         self._approval_timeout_seconds = approval_timeout_seconds
         self._question_timeout_seconds = question_timeout_seconds
         self._approvals_enabled = approvals_enabled
         self._fail_reason = fail_reason
         self._token: str | None = None
         self._token_expires_at = 0
+        #: The fingerprint (``sandbox_profile`` claim, stably serialized) the
+        #: CURRENT ``self._token`` was minted with. ``None`` only until the
+        #: first mint — ``self._token`` being ``None`` already forces that
+        #: mint regardless, so the sentinel never needs to compare equal to a
+        #: real fingerprint.
+        self._token_profile_fingerprint: str | None = None
         self._client = httpx.AsyncClient(
             transport=transport,
             timeout=httpx.Timeout(
@@ -366,7 +475,15 @@ class KaiEngineHandle:
         #: which is the same lifetime the native runner's gate gives its own
         #: set: a pause/resume or a respawn starts over, and asks again.
         self._session_approved: set[str] = set()
-        self._pending_msgs: list[str] = []
+        #: ``(text, turn_id)`` of user messages waiting behind the running
+        #: turn; ``turn_id`` is the manager's id for that turn (``None`` when
+        #: the frame carries none).
+        self._pending_msgs: list[tuple[str, str | None]] = []
+        #: The manager's id for the running turn, and queued turns a
+        #: turn-targeted cancel dropped before they started — the same
+        #: bookkeeping the in-sandbox runner keeps (``runner._real_agent_loop``).
+        self._running_turn_id: str | None = None
+        self._dropped_turn_ids: set[str] = set()
         #: Fire-and-forget control posts (stop/approval) — held strongly (a
         #: bare create_task result is only weakly referenced and can be
         #: GC-collected mid-flight, silently dropping a stop or a deny) and
@@ -383,14 +500,14 @@ class KaiEngineHandle:
         self._uploads_dir = uploads_dir
         #: name -> stamp for uploads this handle has put in the sandbox,
         #: recorded only once the engine ACCEPTED the turn carrying them.
-        self._delivered_uploads: "dict[str, tuple[int, int, int]]" = {}
+        self._delivered_uploads: dict[str, tuple[int, int, int]] = {}
         #: name -> stamp for uploads this handle has already told the agent it
         #: could not deliver. Said once per file, not once per turn: the scan
         #: is over the whole uploads directory, so an unreported file would
         #: have gone on steering every later answer back to a deck nobody
         #: asked about again. A re-upload is a new stamp and is worth saying
         #: again.
-        self._reported_undeliverable: "dict[str, tuple[int, int, int]]" = {}
+        self._reported_undeliverable: dict[str, tuple[int, int, int]] = {}
         self._main_task = asyncio.create_task(self._main_loop())
 
     # --- SandboxHandle contract ------------------------------------------
@@ -453,18 +570,45 @@ class KaiEngineHandle:
     # --- auth --------------------------------------------------------------
 
     async def _bearer(self) -> str:
-        """The session JWT, re-minted when its remaining life gets short.
+        """The session JWT, re-minted when its remaining life gets short OR
+        the ``sandbox_profile`` claim it carries has gone stale.
 
         The mint is synchronous repo work (the ``kai_session`` credential row),
         so it runs off the event loop. Re-minting never revokes the previous
         token — both stay valid to their own ``exp``, the same coexistence the
         external ``/api/kai/sessions`` consumers rely on.
+
+        The session JWT lives up to 12 h (``_SESSION_TTL_SECONDS``) and is
+        reused turn over turn with only a 15-minute refresh margin — nowhere
+        near tight enough for an operator lowering an
+        ``agents.execution.*_ceiling`` or an owner editing the agent's
+        execution profile to reach an open session's NEXT turn, only its next
+        token refresh up to 12 h later. So every turn re-checks the current
+        claim fingerprint (one cheap repo read, same one the mint itself would
+        do) and forces a re-mint the moment it differs from the one the cached
+        token carries — the profile the engine sees is never staler than one
+        turn old, cache or no cache.
         """
         now = int(time.time())
         token = self._token
-        if token is None or self._token_expires_at - now < _TOKEN_REFRESH_MARGIN_SECONDS:
+        try:
+            current_fingerprint = await asyncio.to_thread(self._profile_fingerprint, self._chat_id)
+        except Exception:
+            # The check is a freshness optimisation, not the enforcement: the
+            # mint recomputes the claim itself and the broker re-checks the
+            # spend cap on every completion. An unreadable fingerprint keeps
+            # the cached token rather than failing the turn.
+            logger.warning("kai engine: sandbox_profile fingerprint check failed for %s", self._chat_id, exc_info=True)
+            current_fingerprint = self._token_profile_fingerprint
+        stale = (
+            token is None
+            or self._token_expires_at - now < _TOKEN_REFRESH_MARGIN_SECONDS
+            or current_fingerprint != self._token_profile_fingerprint
+        )
+        if stale:
             minted, self._token_expires_at = await asyncio.to_thread(self._mint, self._user_email, self._chat_id)
             self._token = minted
+            self._token_profile_fingerprint = current_fingerprint
             return minted
         return token
 
@@ -504,6 +648,7 @@ class KaiEngineHandle:
                     get_task = None
                 if self._turn_task is not None and self._turn_task in done:
                     self._turn_task = None
+                    self._running_turn_id = None
                 # Ordering when a frame and a turn-end land in the same wake:
                 # control frames FIRST (a cancel/decision was aimed at the
                 # turn that just ended — with it gone they no-op instead of
@@ -512,8 +657,8 @@ class KaiEngineHandle:
                 # order is preserved).
                 if frame is not None and frame.get("type") != "user_msg":
                     self._dispatch(frame)
-                if self._turn_task is None and self._pending_msgs:
-                    self._start_turn(self._pending_msgs.pop(0))
+                while self._turn_task is None and self._pending_msgs:
+                    self._start_turn(*self._pending_msgs.pop(0))
                 if frame is not None and frame.get("type") == "user_msg":
                     self._dispatch(frame)
         except asyncio.CancelledError:
@@ -544,11 +689,20 @@ class KaiEngineHandle:
                 self._emit_fail_reason()
                 return
             text = str(frame.get("text", ""))
+            turn_id = frame.get("turn_id")
             if self._turn_task is not None and not self._turn_task.done():
-                self._pending_msgs.append(text)
+                self._pending_msgs.append((text, turn_id))
             else:
-                self._start_turn(text)
+                self._start_turn(text, turn_id)
         elif kind == "cancel":
+            target = frame.get("turn_id")
+            active = self._turn_task is not None and not self._turn_task.done()
+            if target and not (active and (self._running_turn_id is None or target == self._running_turn_id)):
+                # A turn-targeted cancel never stops ANOTHER turn: a queued
+                # target is dropped before it starts; a finished one is moot.
+                if any(tid == target for _, tid in self._pending_msgs):
+                    self._dropped_turn_ids.add(target)
+                return
             if self._turn_task is not None and not self._turn_task.done():
                 self._stop_requested = True
                 self._spawn_side_task(self._post_stop())
@@ -704,13 +858,33 @@ class KaiEngineHandle:
             # suppress — and leaving the flag up would swallow a genuine
             # engine error for the rest of a turn that is still running.
             self._stop_requested = False
+        if self._turn_state is not state:
+            # The SAME race as the check above, on the OTHER side of the
+            # await: `_stop_within_budget` posts to the engine and waits, and
+            # in that window this turn can finish on its own (`_finish_turn`
+            # clears `_turn_state`) — or even a queued message can already be
+            # running as the next turn. Emitting the `human_input_timeout`
+            # error now would persist an "interrupted" notice for a turn that
+            # actually completed, or worse, attach it to whatever turn is
+            # live by the time control returns. Nothing to post either way:
+            # a stop that landed here
+            # stopped a turn nobody is listening for any more, and a stop
+            # that didn't land has nothing to report.
+            logger.info(
+                "kai engine handle: question %s on %s stop resolved after its turn ended — not posting a notice",
+                request_id,
+                self._chat_id,
+            )
+            return
         self.stdout.feed_frame(
             {
                 "type": "error",
                 "kind": "human_input_timeout",
-                "message": runner.TURN_STOPPED_NO_ANSWER if stopped else runner.TURN_STOP_FAILED_NO_ANSWER,
+                "message": (
+                    runner.turn_stopped_no_answer_message() if stopped else runner.turn_stop_failed_no_answer_message()
+                ),
                 # Whether "pick up from here" is a safe offer — see the flag's
-                # note beside the two constants in app/chat/runner.py.
+                # note beside the two functions in app/chat/runner.py.
                 "resumable": stopped,
             }
         )
@@ -788,6 +962,46 @@ class KaiEngineHandle:
             frame["answers"] = answers
         self.stdout.feed_frame(frame)
 
+    async def _refuse_plan(self, request_id: str, reason: str) -> None:
+        """Deny a plan exit that cannot be put in front of a human whole,
+        before any card is raised — no plan text, or more than the card can
+        carry.
+
+        The engine holds the complete call the moment it asks, so the only
+        honest options are "show all of the plan" or "refuse it": an empty
+        card approves a plan nobody saw, a truncated one executes the part
+        nobody saw. ``reason`` is the native gate's own words
+        (``runner.PLAN_MISSING_MESSAGE`` / ``runner.plan_too_long_message``),
+        so the model gets the same instruction on either provider.
+
+        No ``approval_resolved``: no card was drawn, so there is nothing to
+        retire. A failed post is surfaced like any other undelivered
+        decision, because the engine is left parked on the call.
+        """
+        try:
+            token = await self._bearer()
+            resp = await self._client.post(
+                f"{self._base_url}/api/chat/{self._chat_id}/approval",
+                headers={"Authorization": f"Bearer {token}"},
+                json={
+                    "toolUseId": request_id,
+                    "approved": False,
+                    "reason": reason,
+                },
+            )
+            resp.raise_for_status()
+        except Exception:
+            logger.warning("kai engine handle: could not refuse a plan exit on %s", self._chat_id, exc_info=True)
+            self.stdout.feed_frame(
+                {
+                    "type": "error",
+                    "kind": "engine_approval_failed",
+                    "message": "The approval decision could not be delivered to the engine.",
+                    "request_id": request_id,
+                    "card_state": "delivery_failed",
+                }
+            )
+
     async def _deny_abandoned_question(self, request_id: str) -> None:
         """Unblock a parked question the turn is walking away from.
 
@@ -856,8 +1070,16 @@ class KaiEngineHandle:
         if task is not None and task is not asyncio.current_task() and not task.done():
             task.cancel()
 
-    def _start_turn(self, text: str) -> None:
+    def _start_turn(self, text: str, turn_id: str | None = None) -> None:
+        if turn_id is not None and turn_id in self._dropped_turn_ids:
+            # Cancelled while queued: never sent to the engine, but answered
+            # with its own `done` so the manager's in-order count of
+            # outstanding turns stays exact.
+            self._dropped_turn_ids.discard(turn_id)
+            self.stdout.feed_frame({"type": "done"})
+            return
         self._stop_requested = False
+        self._running_turn_id = turn_id
         self._turn_task = asyncio.create_task(self._run_turn(text))
 
     # --- engine HTTP -----------------------------------------------------------
@@ -978,7 +1200,7 @@ class KaiEngineHandle:
                     {
                         "type": "approval_resolved",
                         "request_id": request_id,
-                        "decision": "deny" if not approved else decision,
+                        "decision": _resolution_label(decision, approved),
                         "remembered": True,
                     }
                 )
@@ -987,7 +1209,7 @@ class KaiEngineHandle:
                     {
                         "type": "approval_resolved",
                         "request_id": request_id,
-                        "decision": "deny" if not approved else decision,
+                        "decision": _resolution_label(decision, approved),
                     }
                 )
         try:
@@ -1026,7 +1248,12 @@ class KaiEngineHandle:
         # failed approved nothing, so a later identical call must ask again.
         if state is not None and decision == "allow_session":
             key = state.approval_keys.get(request_id)
-            if key:
+            # A plan is never remembered: "approve every future plan
+            # unasked" is not something this card can honestly offer, and
+            # the native gate does not offer it either. The decision still
+            # stands for THIS call — `_post_approval` already sent it — it
+            # simply leaves nothing behind (#2693).
+            if key and state.tool_names.get(request_id, "") != _PLAN_EXIT_TOOL:
                 self._session_approved.add(key)
 
     def knows_approval(self, request_id: str) -> bool:
@@ -1058,7 +1285,7 @@ class KaiEngineHandle:
         state = self._turn_state
         return state is not None and request_id in state.pending_questions
 
-    def _attachment_parts(self, text: str) -> "tuple[list[dict], str, list, list]":
+    def _attachment_parts(self, text: str) -> tuple[list[dict], str, list, list]:
         """``(file parts, the text to send, the entries the parts carry, the
         entries the text reports as undeliverable)`` — the mid-session half of
         chat-upload delivery.
@@ -1099,9 +1326,14 @@ class KaiEngineHandle:
             return [], text, [], []
         archived = sandbox_uploads.archive_uploads(self._chat_id)
         delivered = {**(archived or {}), **self._delivered_uploads}
+        visible_names = sandbox_uploads.visible_upload_paths(self._user_email, self._chat_id)
         try:
             ship, too_big = sandbox_uploads.pending_turn_uploads(
-                self._uploads_dir, delivered, budget_bytes=sandbox_uploads.turn_upload_budget(text)
+                self._uploads_dir,
+                delivered,
+                budget_bytes=sandbox_uploads.turn_upload_budget(text),
+                visible_names=visible_names,
+                priority_names=frozenset(sandbox_uploads.referenced_upload_names([text])),
             )
             parts = [sandbox_uploads.file_part(entry) for entry in ship]
         except OSError:
@@ -1114,16 +1346,8 @@ class KaiEngineHandle:
                 self._chat_id,
                 ", ".join(e.name for e in ship),
             )
-        unreported: "list" = []
+        unreported: list = []
         if archived is not None:
-            # Said in the message, not only in a log: the composer's line
-            # already named the path, and an agent that cannot find it looks
-            # like it is lying about its own attachments (#2589). Nothing is
-            # marked delivered — the next fresh spawn re-reads the tarball,
-            # which does carry it, and the sandbox is then genuinely holding
-            # it. Said ONCE per file, though: this scan sees the whole uploads
-            # directory every turn, so repeating it would attach a note about
-            # last week's deck to every unrelated question after it.
             unreported = [e for e in too_big if self._reported_undeliverable.get(e.name) != e.stamp]
             if unreported:
                 logger.warning(
@@ -1132,7 +1356,17 @@ class KaiEngineHandle:
                     self._chat_id,
                     ", ".join(e.name for e in unreported),
                 )
-                text = f"{text}\n\n{sandbox_uploads.undeliverable_note([e.name for e in unreported])}"
+                remaining = sandbox_uploads.turn_upload_budget(text) - sum(e.size for e in ship)
+                plan = sandbox_uploads.text_sidecars(unreported, remaining, visible_names)
+                notes = []
+                if plan.sidecars:
+                    parts.extend(sandbox_uploads.sidecar_part(s) for s in plan.sidecars)
+                    notes.append(sandbox_uploads.sidecar_note(plan.sidecars))
+                if plan.failed:
+                    notes.append(sandbox_uploads.undeliverable_note([e.name for e in plan.failed]))
+                if notes:
+                    text = "\n\n".join([text, *notes])
+                unreported = [*(s.source for s in plan.sidecars), *plan.failed]
         return parts, text, ship, unreported
 
     async def _run_turn(self, text: str) -> None:
@@ -1172,6 +1406,7 @@ class KaiEngineHandle:
             attachments, text, attached_entries, reported_entries = await asyncio.to_thread(
                 self._attachment_parts, text
             )
+            await self._forget_stale_run_budget_refusal()
             while True:
                 token = await self._bearer()
                 body = {
@@ -1214,7 +1449,7 @@ class KaiEngineHandle:
                         continue
                     if resp.status_code >= 400:
                         await resp.aread()
-                        self._emit_turn_failure(state, self._engine_error_message(resp))
+                        await self._emit_engine_refusal(state, resp)
                         return
                     # The engine has the message, so the attachments on it are
                     # in the sandbox and the next turn need not re-send them.
@@ -1234,7 +1469,7 @@ class KaiEngineHandle:
                     # record, dispatched at the blank line (the CLI's SSE consumer
                     # documents the same rules) — a proxy that reflows a long
                     # payload across lines must not turn it into parse failures.
-                    def _dispatch_record(lines: list[str]) -> None:
+                    async def _dispatch_record(lines: list[str]) -> None:
                         payload = "\n".join(lines)
                         if not payload or payload == "[DONE]":
                             return
@@ -1243,7 +1478,11 @@ class KaiEngineHandle:
                         except json.JSONDecodeError:
                             state.dropped_events += 1
                             return
-                        if isinstance(event, dict):
+                        if not isinstance(event, dict):
+                            return
+                        if event.get("type") == "error":
+                            await self._emit_engine_error(str(event.get("errorText", "") or "engine error"))
+                        else:
                             self._translate(state, event)
 
                     data_lines: list[str] = []
@@ -1255,12 +1494,12 @@ class KaiEngineHandle:
                             continue  # id:/event: fields — not record boundaries
                         if not line.strip() and data_lines:
                             record, data_lines = data_lines, []
-                            _dispatch_record(record)
+                            await _dispatch_record(record)
                     if data_lines:
                         # Stream closed mid-record (no trailing blank line): the
                         # final record still counts — dropping it here would lose
                         # whatever the engine said last.
-                        _dispatch_record(data_lines)
+                        await _dispatch_record(data_lines)
                 break
         except asyncio.CancelledError:
             raise
@@ -1282,6 +1521,11 @@ class KaiEngineHandle:
             return
         self._finish_turn(state)
 
+    async def _forget_stale_run_budget_refusal(self) -> None:
+        from app.api.broker_agent_policy import consume_run_budget_refusal
+
+        await asyncio.to_thread(consume_run_budget_refusal, self._chat_id)
+
     @staticmethod
     def _engine_error_message(resp: httpx.Response) -> str:
         if resp.status_code == _CONFLICT_STATUS:
@@ -1300,9 +1544,37 @@ class KaiEngineHandle:
             message = resp.text
         return f"engine refused the turn ({resp.status_code}): {str(message)[:500]}"
 
-    def _emit_turn_failure(self, state: _TurnState, message: str) -> None:
-        self.stdout.feed_frame({"type": "error", "kind": "engine_error", "message": message})
+    def _emit_turn_failure(self, state: _TurnState, message: str, *, kind: str = "engine_error", **extra: Any) -> None:
+        self.stdout.feed_frame({"type": "error", "kind": kind, "message": message, **extra})
         self._finish_turn(state)
+
+    async def _emit_engine_refusal(self, state: _TurnState, resp: httpx.Response) -> None:
+        try:
+            body = resp.json()
+        except ValueError:
+            body = None
+        names = _refusal_names(body) if resp.status_code == _RATE_LIMITED_STATUS else set()
+        if _RUN_BUDGET_REFUSAL in names:
+            from app.api.broker_agent_policy import consume_run_budget_refusal
+
+            await asyncio.to_thread(consume_run_budget_refusal, self._chat_id)
+            self._emit_turn_failure(state, _RUN_BUDGET_MESSAGE, kind=_RUN_BUDGET_REFUSAL)
+        elif _RATE_LIMIT_REFUSAL in names:
+            retry_after = _retry_after_seconds(resp, body)
+            extra = {} if retry_after is None else {"retry_after_seconds": retry_after}
+            self._emit_turn_failure(state, _rate_limited_message(retry_after), kind="rate_limited", **extra)
+        else:
+            self._emit_turn_failure(state, self._engine_error_message(resp))
+
+    async def _emit_engine_error(self, text: str) -> None:
+        if self._stop_requested:
+            return
+        from app.api.broker_agent_policy import consume_run_budget_refusal
+
+        if await asyncio.to_thread(consume_run_budget_refusal, self._chat_id):
+            self.stdout.feed_frame({"type": "error", "kind": _RUN_BUDGET_REFUSAL, "message": _RUN_BUDGET_MESSAGE})
+        else:
+            self.stdout.feed_frame({"type": "error", "kind": "engine_error", "message": text})
 
     def _finish_turn(self, state: _TurnState) -> None:
         self._turn_state = None
@@ -1360,6 +1632,17 @@ class KaiEngineHandle:
             # the broker-observed turn counters (ChatManager._hydrate_frame_usage
             # over app/chat/turn_usage.py), which is what meters the
             # token-derived caps for engine sessions.
+            #
+            # Emitted even when a graceful question/approval timeout just
+            # stopped this turn with nothing to say (the question's own tool
+            # call already left `state.tool_names` non-empty): the manager,
+            # not this provider, is what decides whether this frame still
+            # needs its own persisted row alongside the `human_input_timeout`
+            # notice it already wrote (#2834 / TEAG-215 follow-up; Devin
+            # review — suppressing the frame here also silently dropped this
+            # turn's broker-observed usage, since `_hydrate_frame_usage`
+            # drains only on an `assistant_message` frame reaching the
+            # manager).
             self.stdout.feed_frame({"type": "assistant_message", "content": content})
         self.stdout.feed_frame({"type": "done"})
 
@@ -1398,10 +1681,14 @@ class KaiEngineHandle:
                 self._raise_question(state, tool_call_id)
                 return
             tool_name = state.tool_names.get(tool_call_id, "tool")
+            if tool_name in _MANDATE_AUTHORIZED_TOOLS:
+                self._spawn_side_task(self._post_approval(tool_call_id, "allow", silent=True))
+                return
             args = state.tool_args.get(tool_call_id, {})
             key = _session_key(tool_name, args)
             state.approval_keys[tool_call_id] = key
-            if key in self._session_approved:
+            is_plan_exit = tool_name == _PLAN_EXIT_TOOL
+            if key in self._session_approved and not is_plan_exit:
                 # "Allow for session", honoured: the user already approved this
                 # exact call (tool + arguments) earlier in this session, so the
                 # engine's request is answered here — no card, no pending
@@ -1412,23 +1699,67 @@ class KaiEngineHandle:
                 # session grant rather than unasked.
                 self._spawn_side_task(self._post_approval(tool_call_id, "allow_session", remembered=True))
                 return
+            raw_plan = args.get("plan") if is_plan_exit and isinstance(args, dict) else None
+            if is_plan_exit:
+                # Refused upstream, no card — the native gate's two rules
+                # (`_check_plan_exit`), with its own words. A plan exit with
+                # no plan text would otherwise fall through to an ordinary
+                # command card with "allow" on it: leaving plan mode approved
+                # without a plan ever shown. An over-long one would show the
+                # part that fit while the engine, which already holds the
+                # WHOLE plan, runs all of it the moment the user clicks
+                # (Devin review on #2725, twice).
+                if not isinstance(raw_plan, str) or not raw_plan.strip():
+                    self._spawn_side_task(self._refuse_plan(tool_call_id, runner.PLAN_MISSING_MESSAGE))
+                    return
+                if len(raw_plan) > _PLAN_MAX_CHARS:
+                    self._spawn_side_task(self._refuse_plan(tool_call_id, runner.plan_too_long_message(len(raw_plan))))
+                    return
             state.pending_approvals.add(tool_call_id)
+            # A plan exit carries the plan itself. Clients branch on this
+            # FIELD, not on the tool name, so lifting it out of `args` here
+            # is the whole of what makes the engine provider draw the same
+            # plan card the native runner does — otherwise the user decides
+            # on 2 000 characters of pretty-printed JSON (#2693).
+            #
+            # ONLY for the plan exit. Because clients branch on the field, a
+            # `plan` lifted from any other tool's arguments would turn that
+            # call into a plan card: its real arguments hidden behind prose,
+            # "allow for session" gone, and the user deciding on a card that
+            # does not describe the call (Devin review on #2725). The
+            # native runner has the same rule by construction — only
+            # `_check_plan_exit` ever sets `plan`.
+            # A missing or over-long plan was refused above, so for a plan exit
+            # this is the whole plan — what the card shows is what the engine
+            # will run. Any other tool has no `plan` at all.
+            plan = raw_plan if is_plan_exit else ""
             # No-args tools send "" (not "{}"): the client only renders the
             # command block when there is something to show. indent=2 keeps
             # the block readable even after the 2000-char truncation.
-            self.stdout.feed_frame(
-                {
-                    "type": "approval_request",
-                    # The engine keys the decision on toolCallId, so the card's
-                    # request_id IS the toolCallId — deliver_approval_decision
-                    # hands it back verbatim.
-                    "request_id": tool_call_id,
-                    "tool": tool_name,
-                    "command": json.dumps(args, ensure_ascii=False, indent=2)[:2000] if args else "",
-                    "reason": _APPROVAL_REASON,
-                    "timeout_seconds": self._approval_timeout_seconds,
-                }
-            )
+            frame = {
+                "type": "approval_request",
+                # The engine keys the decision on toolCallId, so the card's
+                # request_id IS the toolCallId — deliver_approval_decision
+                # hands it back verbatim.
+                "request_id": tool_call_id,
+                "tool": tool_name,
+                "command": json.dumps(args, ensure_ascii=False, indent=2)[:2000] if args else "",
+                "reason": _APPROVAL_REASON,
+                "timeout_seconds": self._approval_timeout_seconds,
+                # Literal key, dropped when empty: `tests/test_agent_sse.py`'s
+                # emitter/mapper drift guard reads literal keys only.
+                "plan": plan,
+                # The raw arguments, for the manager's server-side preview of
+                # an artifact write (app/chat/approval_preview.py). `command`
+                # above is truncated at 2000 chars, which is exactly where a
+                # comment body stops being parseable; the manager removes
+                # this key before any sink sees the frame.
+                "arguments": args if isinstance(args, dict) else {},
+            }
+            for optional in ("plan", "arguments"):
+                if not frame[optional]:
+                    del frame[optional]
+            self.stdout.feed_frame(frame)
             if not self._approvals_enabled:
                 # Operator kill-switch (chat.approvals_enabled=false): the
                 # native gate denies instantly with an actionable message
@@ -1472,9 +1803,9 @@ class KaiEngineHandle:
                     "type": "tool_result",
                     "id": tool_call_id,
                     "tool_use_id": tool_call_id,
-                    # Runner parity: the frame's `tool` slot carries the
-                    # pairing id (the manager's envelope overwrites `id`).
-                    "tool": tool_call_id,
+                    # The tool NAME, same as the paired tool_call's `tool`
+                    # (the pairing id is `tool_use_id`, above). Runner parity.
+                    "tool": state.tool_names.get(tool_call_id, "tool"),
                     "result": result,
                     # The event type IS the verdict — forward it instead of
                     # making the client sniff the payload for a leading
@@ -1485,15 +1816,6 @@ class KaiEngineHandle:
                     "emitted_at": time.monotonic(),
                 }
             )
-        elif etype == "error":
-            if not self._stop_requested:
-                self.stdout.feed_frame(
-                    {
-                        "type": "error",
-                        "kind": "engine_error",
-                        "message": str(event.get("errorText", "") or "engine error"),
-                    }
-                )
         # start / start-step / finish-step / finish / text-start / text-end /
         # reasoning-* / tool-input-start / tool-input-delta / data-*: no frame
         # equivalent (text segmentation is derived from the deltas' part ids).
@@ -1522,10 +1844,12 @@ class KaiEngineProvider:
         *,
         base_url: str,
         mint: Callable[[str, str], tuple[str, int]] | None = None,
+        profile_fingerprint: Callable[[str], str] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._base_url = base_url
         self._mint = mint or _default_mint
+        self._profile_fingerprint = profile_fingerprint or _default_profile_fingerprint
         self._transport = transport
         #: Latched once the engine answers 404 to a pre-warm: this build does
         #: not speak the route, and it will not start to without a redeploy
@@ -1542,7 +1866,7 @@ class KaiEngineProvider:
         #: therefore left one row behind per composer focus — ~120 an hour for
         #: a conversation someone keeps clicking into. Reusing the token makes
         #: a pre-warm cost one row per chat per 11-and-a-bit hours instead.
-        self._prepare_tokens: "dict[str, tuple[str, int]]" = {}
+        self._prepare_tokens: dict[str, tuple[str, int]] = {}
 
     def _handle(self, *, chat_id: str, user_email: str, env: dict, uploads_dir: Path | None = None) -> KaiEngineHandle:
         try:
@@ -1577,6 +1901,7 @@ class KaiEngineProvider:
             user_email=user_email,
             base_url=self._base_url,
             mint=self._mint,
+            profile_fingerprint=self._profile_fingerprint,
             transport=self._transport,
             approval_timeout_seconds=timeout,
             question_timeout_seconds=question_timeout,
@@ -1586,38 +1911,72 @@ class KaiEngineProvider:
         )
 
     @staticmethod
-    def _uploads_dir(workdir: Path, user_email: str) -> Path | None:
+    def _uploads_dir(workdir: Path, user_email: str, *, is_co_session: bool) -> Path | None:
         """The caller's chat uploads, or ``None`` for a session that has none.
 
-        ``prepare_session_dir`` symlinks ``uploads`` at the LIVE workspace
-        directory (``WORKSPACE_LINK_ENTRIES``), which is what lets a file
-        pasted mid-session be seen at all; ``prepare_ephemeral_session_dir``
-        links nothing. So the LINK answers "does this session have uploads at
-        all" by construction, rather than by a second co-session test that
-        could drift from the native one — a symlink specifically, because the
-        session dir is agent-writable and a plain ``uploads/`` inside it is
-        the agent's own scratch, not the user's inbox.
+        ``is_co_session`` is checked FIRST and is authoritative — it comes
+        from ``AGNES_CO_SESSION`` on ``env``, set by the server before spawn
+        and never handed to the agent to rewrite, the same signal
+        ``resume()`` already trusts alone. The marker-file check below is a
+        second, independent gate, not a substitute for it: the ephemeral
+        session dir a co-drive agent runs in is agent-writable, so an agent
+        could otherwise plant its own ``uploads/`` + marker and have this
+        method believe a server sync had run, handing a co-drive
+        participant the OWNER's personal uploads — exactly the leak SR-6
+        forbids (#2869, round 6).
 
-        What is READ, though, is the workspace directory that link is made
-        from, not the link: ``prepare_session_dir`` writes a target relative
-        to the server's CWD (``DATA_DIR`` is commonly relative in
-        development), so resolving the link from the session dir lands
-        nowhere. The two always name the same directory by construction, and
-        only one of them is a path this process can open from anywhere.
+        ``prepare_session_dir`` populates ``uploads`` (a real directory of
+        PER-FILE symlinks, chat-filtered — TEAG-212's
+        ``WorkdirManager._sync_visible_uploads``, keyed off the same
+        ``WORKSPACE_LINK_ENTRIES`` this provider's docker sibling also mounts
+        from); ``prepare_ephemeral_session_dir`` creates nothing under that
+        name at all. Checked via ``UPLOADS_SYNC_MARKER``, a file only that
+        sync writes, rather than mere directory existence: a co-drive
+        agent's own ordinary scratch directory happening to be named
+        ``uploads`` must not be mistaken for a server-synced one — exactly
+        the mixup a plain ``is_dir()`` would make. Before TEAG-212 scoped
+        delivery per chat, ``uploads`` here was itself a whole-directory
+        symlink and this checked ``is_symlink()`` for the same "does this
+        session have uploads at all" reason; it is a real, agent-writable
+        directory now, so a marker only the server writes is what
+        is_symlink() used to be for free.
+
+        What is READ, though, is the workspace directory those per-file
+        links are made FROM, not the session-dir copy: ``prepare_session_dir``
+        writes each link's target relative to the server's CWD (``DATA_DIR``
+        is commonly relative in development), so resolving a link from the
+        session dir lands nowhere. The two always name the same directory by
+        construction, and only one of them is a path this process can open
+        from anywhere. Delivery itself still filters by chat through
+        ``visible_upload_names`` — this only gates whether there is anything
+        to filter.
         """
+        if is_co_session:
+            return None
         try:
-            if not (workdir / UPLOADS_DIRNAME).is_symlink():
+            if not (workdir / UPLOADS_DIRNAME / UPLOADS_SYNC_MARKER).is_file():
                 return None
         except OSError:
             return None
         return user_uploads_dir(user_email) if user_email else None
 
-    async def spawn(self, *, workdir: Path, env: dict, argv: list) -> KaiEngineHandle:
+    async def spawn(
+        self, *, workdir: Path, env: dict, argv: list, sandbox_template: str | None = None
+    ) -> KaiEngineHandle:
+        # ``sandbox_template`` is accepted for the provider protocol and
+        # deliberately unused: the engine learns an agent's template from the
+        # ``sandbox_profile`` claim on its session JWT
+        # (``app.api.kai.mint_engine_session_token``), not from the spawn.
+        del sandbox_template
         return self._handle(
             chat_id=env.get("AGNES_SESSION_ID", ""),
             user_email=env.get("AGNES_USER_EMAIL", ""),
             env=env,
-            uploads_dir=self._uploads_dir(workdir, env.get("AGNES_USER_EMAIL", "")),
+            uploads_dir=self._uploads_dir(
+                workdir,
+                env.get("AGNES_USER_EMAIL", ""),
+                is_co_session=str(env.get("AGNES_CO_SESSION", "")) == "1",
+            ),
         )
 
     @property
@@ -1680,7 +2039,7 @@ class KaiEngineProvider:
             return False
         try:
             token = await self._prepare_bearer(chat_id, user_email)
-        except Exception:  # noqa: BLE001 - a pre-warm never surfaces its own failure
+        except Exception:
             logger.debug("kai engine prepare: could not mint a session token", exc_info=True)
             return False
         try:
@@ -1696,7 +2055,7 @@ class KaiEngineProvider:
                     headers={"Authorization": f"Bearer {token}"},
                     json={},
                 )
-        except Exception:  # noqa: BLE001 - see the docstring: never raises
+        except Exception:
             logger.debug("kai engine prepare: request failed for %s", chat_id, exc_info=True)
             return False
         if resp.status_code == 404:

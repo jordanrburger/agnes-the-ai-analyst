@@ -47,6 +47,7 @@ ResolutionReason = Literal[
     "pat_scope_forbidden",
     "pat_parent_revoked",
     "session_revoked",
+    "wrong_token_type",
 ]
 
 # Path prefixes an agent PAT (typ="agent_pat") is allowed to authenticate
@@ -74,11 +75,80 @@ ResolutionReason = Literal[
 # `agent_pat_wrong_surface` (401 — `get_current_user` maps every resolution
 # refusal to 401, never 403), same as any other unlisted route.
 _AGENT_PAT_ALLOWED_PREFIXES = ("/api/v1/agents/", "/api/v1/sessions/", "/api/v1/jobs/")
+_AGENT_PAT_ALLOWED_EXACT = frozenset(
+    {
+        ("POST", "/api/v1/wallet/purchases"),
+        ("GET", "/api/v1/wallet/status"),
+        ("GET", "/api/v1/wallet/services"),
+        ("POST", "/api/v1/wallet/access"),
+        ("GET", "/api/v1/wallet/access"),
+    }
+)
+_AGENT_PAT_ALLOWED_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("GET", re.compile(r"^/api/v1/wallet/access/[^/]+$")),
+    ("PUT", re.compile(r"^/api/v1/wallet/access/[^/]+/sharing$")),
+    ("GET", re.compile(r"^/api/v1/wallet/access/[^/]+/usage$")),
+    ("POST", re.compile(r"^/api/v1/wallet/access/tools/[^/]+/call$")),
+)
+
+
+def _agent_pat_path_allowed(method: str, path: str) -> bool:
+    if path.startswith(_AGENT_PAT_ALLOWED_PREFIXES) or (method, path) in _AGENT_PAT_ALLOWED_EXACT:
+        return True
+    return any(method == allowed and pattern.fullmatch(path) for allowed, pattern in _AGENT_PAT_ALLOWED_PATTERNS)
 
 # JWT `typ` values that live in `personal_access_tokens` and must run the
 # same DB-backed validity chain (revoked/expired/unknown/hash-mismatch +
 # last-used bookkeeping) below.
 _PAT_LIKE_TYPES = ("pat", "agent_pat")
+
+# Every JWT `typ` this resolver may turn into a caller — an ALLOWLIST, not a
+# denylist. The signing key is shared by every token Agnes mints, including
+# the artifacts reader host's own (`pubview` viewer cookie, `pubunlock`
+# unlock proof, `artdata` live-data token handed to author JavaScript — see
+# `src/artifacts/secrets.py`). Before this list existed an unrecognised
+# `typ` fell through to the generic user path below, so a reader-host data
+# token replayed against `/api/*` authenticated as its reader with that
+# reader's FULL authority (admin included) — the artifact, host and query
+# restrictions it was minted with simply disappeared. A new token kind that
+# must authenticate here is added to this set deliberately; everything else
+# is refused before any lookup. `None` is the claim-less chat-runner token
+# (`app.auth.access.mint_session_jwt`, `scope="chat"`).
+GENERAL_AUTH_TOKEN_TYPES = frozenset(
+    {None, "session", "pat", "agent_pat", "co_session", "agent_session", "data_app_viewer"}
+)
+
+
+def session_revoked(user: dict, issued_at: datetime | float | None) -> bool:
+    """Whether a credential issued at ``issued_at`` predates the user's
+    ``session_revoked_before`` floor (issue #1676).
+
+    ``issued_at`` is a datetime or epoch SECONDS. The one implementation of
+    the rule, shared by the main-origin session check below and the artifacts
+    reader host (``app/artifacts/reader_auth.py``), so a logout, a password
+    change or an admin "revoke sessions" ends a reader-host session exactly
+    when it ends the main one. The column is PG-only (A3); on DuckDB it is
+    absent and this is always ``False``.
+    """
+    revoked_before = user.get("session_revoked_before")
+    if revoked_before is None or issued_at is None:
+        return False
+    if isinstance(revoked_before, str):
+        revoked_before = datetime.fromisoformat(revoked_before)
+    if revoked_before.tzinfo is None:
+        revoked_before = revoked_before.replace(tzinfo=UTC)
+    if isinstance(issued_at, datetime):
+        issued = issued_at if issued_at.tzinfo else issued_at.replace(tzinfo=UTC)
+    else:
+        issued = datetime.fromtimestamp(int(issued_at), tz=UTC)
+    # `iat` is whole-SECOND precision (PyJWT floors a datetime to int() on
+    # encode); `revoked_before` is a DB timestamp with sub-second precision.
+    # Floor both to the same granularity before comparing (strict `<`), or a
+    # session re-minted in the SAME second as the revoke call — a plain
+    # logout-then-log-back-in — would spuriously compare "before" the floored
+    # revoke timestamp and get rejected.
+    return issued.replace(microsecond=0) < revoked_before.replace(microsecond=0)
+
 
 # Claim naming the credential a token was minted ON BEHALF OF — set by
 # `app.api.data_apps._mint_git_credential` when the mint request itself
@@ -340,6 +410,8 @@ def resolve_token_to_user(
     payload = verify_token(token)
     if not payload:
         return None, "invalid_token"
+    if payload.get("typ") not in GENERAL_AUTH_TOKEN_TYPES:
+        return None, "wrong_token_type"
 
     scope = payload.get("scope") or ""
     if scope.startswith(DATA_APP_GIT_SCOPE_PREFIX) and not allow_data_app_git_scope:
@@ -374,7 +446,8 @@ def resolve_token_to_user(
         # never matches `_AGENT_PAT_ALLOWED_PREFIXES` — an agent PAT is
         # fail-closed rejected on those surfaces by design, not by accident.
         path = request.url.path if request is not None else ""
-        if not path.startswith(_AGENT_PAT_ALLOWED_PREFIXES):
+        method = getattr(request, "method", "") if request is not None else ""
+        if not _agent_pat_path_allowed(method, path):
             return None, "agent_pat_wrong_surface"
 
     if payload.get("typ") == DATA_APP_VIEWER_TYP or scope.startswith(DATA_APP_VIEWER_SCOPE_PREFIX):
@@ -536,25 +609,10 @@ def resolve_token_to_user(
         # so `session_revoked_before` is simply absent from the dict and this
         # never fires there (documented trade-off, not a silent gap — see
         # CHANGELOG.md).
-        if payload.get("typ") == "session":
-            revoked_before = user.get("session_revoked_before")
-            iat = payload.get("iat")
-            if revoked_before is not None and iat is not None:
-                if isinstance(revoked_before, str):
-                    revoked_before = datetime.fromisoformat(revoked_before)
-                if revoked_before.tzinfo is None:
-                    revoked_before = revoked_before.replace(tzinfo=UTC)
-                # `iat` is whole-SECOND precision (PyJWT floors a datetime to
-                # int() on encode); `revoked_before` is a DB timestamp with
-                # sub-second precision. Floor both to the same granularity
-                # before comparing (strict `<`), or a session re-minted in the
-                # SAME second as the revoke call — a plain logout-then-
-                # log-back-in — would spuriously compare "before" the floored
-                # revoke timestamp and get rejected.
-                token_iat = datetime.fromtimestamp(iat, tz=UTC)
-                if token_iat < revoked_before.replace(microsecond=0):
-                    return None, "session_revoked"
+        if payload.get("typ") == "session" and session_revoked(user, payload.get("iat")):
+            return None, "session_revoked"
 
+        _schedule_group_resync(user)
         _stash_payload(request, payload)
         return user, None
 
@@ -643,8 +701,28 @@ def resolve_token_to_user(
     # `or "all"` below is belt-and-braces for a NULL that slipped through.
     user["credential_surface"] = record.get("surface") or "all"
 
+    if payload.get("typ") != "agent_pat":
+        _schedule_group_resync(user)
     _stash_payload(request, payload)
     return user, None
+
+
+def _schedule_group_resync(user: dict) -> None:
+    """Keep a human caller's Google Workspace groups fresh.
+
+    Every human credential that resolves to a user row — web session cookie,
+    PAT, CLI, MCP bearer — passes through ``resolve_token_to_user``, so this is
+    the one seam. Schedules a background resync when the user's last attempt
+    is older than 15 minutes (``app/auth/group_resync.py``); does no I/O on the
+    request thread, and the request proceeds on the current snapshot. Agent
+    PATs and the restricted principals returned above never get here.
+    """
+    try:
+        from app.auth.group_resync import schedule_if_stale
+
+        schedule_if_stale(user)
+    except Exception:
+        logger.debug("google group resync scheduling failed", exc_info=True)
 
 
 def agent_id_from_request(request: Request | None) -> str | None:

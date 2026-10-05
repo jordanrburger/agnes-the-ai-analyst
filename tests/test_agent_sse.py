@@ -59,9 +59,26 @@ class TestFrameToAgui:
             "args": None,
         }
 
+    def test_tool_events_carry_the_id_the_approval_events_carry(self):
+        # APPROVAL_REQUEST/RESOLVED name the gated call by `tool_use_id`; a
+        # client can only put the decision on the right row if the tool
+        # events carry the same key — several calls often share a name.
+        start = frame_to_agui({"type": "tool_call", "tool": "Bash", "args": {}, "tool_use_id": "toolu_1"})
+        end = frame_to_agui({"type": "tool_result", "result": "ok", "tool_use_id": "toolu_1"})
+        resolved = frame_to_agui(
+            {"type": "approval_resolved", "request_id": "appr-1", "decision": "allow", "tool_use_id": "toolu_1"}
+        )
+        assert start["tool_use_id"] == end["tool_use_id"] == resolved["tool_use_id"] == "toolu_1"
+
     def test_tool_result_maps_to_tool_call_end(self):
         frame = {"type": "tool_result", "result": "ok"}
         assert frame_to_agui(frame) == {"type": "TOOL_CALL_END", "result": "ok"}
+
+    def test_tool_call_end_carries_the_tool_name_when_the_frame_has_it(self):
+        # A client that joined mid-turn never saw TOOL_CALL_START, so the end
+        # event has to name its tool itself (same value as START's `name`).
+        end = frame_to_agui({"type": "tool_result", "result": "ok", "tool": "Bash", "tool_use_id": "toolu_1"})
+        assert end == {"type": "TOOL_CALL_END", "result": "ok", "name": "Bash", "tool_use_id": "toolu_1"}
 
     def test_done_maps_to_run_finished(self):
         assert frame_to_agui({"type": "done"}) == {"type": "RUN_FINISHED"}
@@ -106,6 +123,42 @@ class TestFrameToAgui:
             "reason": "destructive",
             "timeout_seconds": 300,
         }
+
+    def test_approval_request_forwards_a_plan_when_there_is_one(self):
+        # A plan exit's card is told apart from a command's by this FIELD,
+        # so it has to survive the mapping — the one-line `command` preview
+        # is not the plan and cannot stand in for it.
+        plan = "# Rename the widget\n\n1. Rename it\n2. Update the callers"
+        out = frame_to_agui(
+            {
+                "type": "approval_request",
+                "request_id": "appr-1-abc",
+                "tool": "ExitPlanMode",
+                "command": "Rename the widget",
+                "reason": "the agent has finished planning",
+                "timeout_seconds": 300,
+                "plan": plan,
+            }
+        )
+        assert out["plan"] == plan
+        assert out["tool"] == "ExitPlanMode"
+
+    def test_approval_request_omits_plan_when_there_is_none(self):
+        # Optional on the wire, not null-filled: a client checks presence.
+        out = frame_to_agui({"type": "approval_request", "request_id": "a1", "tool": "Bash", "command": "ls"})
+        assert "plan" not in out
+
+    def test_approval_frames_forward_the_tool_use_id(self):
+        # What lets a client stamp the decision onto the tool row it gated.
+        req = frame_to_agui({"type": "approval_request", "request_id": "a1", "tool": "Bash", "tool_use_id": "toolu_1"})
+        assert req["tool_use_id"] == "toolu_1"
+        res = frame_to_agui(
+            {"type": "approval_resolved", "request_id": "a1", "decision": "allow", "tool_use_id": "toolu_1"}
+        )
+        assert res["tool_use_id"] == "toolu_1"
+        # Optional on the wire, like every other optional here.
+        assert "tool_use_id" not in frame_to_agui({"type": "approval_request", "request_id": "a1"})
+        assert "tool_use_id" not in frame_to_agui({"type": "approval_resolved", "request_id": "a1", "decision": "deny"})
 
     def test_approval_request_never_forwards_attended(self):
         # `attended` is server-internal bookkeeping (ChatManager._approval_attended);

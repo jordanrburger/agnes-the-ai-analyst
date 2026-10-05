@@ -33,6 +33,13 @@ Design notes:
   old entries are stripped from a pre-existing settings.json on the next
   `agnes init` / self-upgrade refresh.
 
+- SessionStart gets a second, SYNCHRONOUS entry: `agnes statusline
+  --session-start`. Because the update above discards its output, a failing
+  sync (an expired PAT 401ing every step for days) was invisible. This entry
+  reads the last `update.log` report and, only when it carries a problem,
+  prints the hook JSON whose `additionalContext` asks Claude to tell the
+  user. Local file read, no network; prints nothing when all is well.
+
 - SessionEnd gets one entry: `agnes push --quiet` wrapped to detach into
   the background.
 
@@ -63,6 +70,7 @@ Design notes:
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -80,6 +88,10 @@ from pathlib import Path
 # carries those SessionStart/SessionEnd entries — matching them here lets the
 # next install / refresh strip them instead of leaving a dead entry that
 # shells out to a deleted script.
+# Synchronous SessionStart entry that tells the model about a failing
+# background update. Matched by the "agnes statusline" marker below.
+SESSION_START_CONTEXT_HOOK_CMD = 'bash -c "agnes statusline --session-start 2>/dev/null ; true"'
+
 _OUR_COMMAND_MARKERS = (
     "agnes self-upgrade",
     "agnes update",
@@ -94,6 +106,18 @@ _OUR_COMMAND_MARKERS = (
     "agnes init",
     "da sync",
 )
+
+PROFILE_PREFIX_RE = re.compile(r"\bagnes --profile(?:=|\s+)([a-z0-9][a-z0-9-]{0,31})(?=[\s\"']|$)")
+
+
+def command_is_ours(command: str) -> bool:
+    normalized = PROFILE_PREFIX_RE.sub("agnes", command)
+    return any(marker in normalized for marker in _OUR_COMMAND_MARKERS)
+
+
+def command_profile(command: str) -> str:
+    match = PROFILE_PREFIX_RE.search(command)
+    return match.group(1) if match else "default"
 
 
 # Workspace permission allow-rules for the Agnes CLI. Claude Code resolves an
@@ -176,7 +200,7 @@ def install_claude_hooks(workspace: Path) -> None:
         # through unchanged.
         for entry in list(existing):
             entry_cmds = [h.get("command", "") for h in entry.get("hooks", [])]
-            if entry_cmds and all(any(marker in c for marker in _OUR_COMMAND_MARKERS) for c in entry_cmds):
+            if entry_cmds and all(command_is_ours(c) for c in entry_cmds):
                 existing.remove(entry)
         # Append fresh entries — one per command. Independent entries mean
         # a failure in one (e.g. refresh-marketplace on a workspace that
@@ -210,10 +234,18 @@ def install_claude_hooks(workspace: Path) -> None:
     # auto-migrate here: `_replace_or_add` strips entries whose commands match
     # `_OUR_COMMAND_MARKERS` (which covers `agnes self-upgrade` / `agnes pull` /
     # `agnes refresh-marketplace` / `agnes update`) and re-adds just this one.
+    #
+    # The second entry is synchronous on purpose — its stdout IS the product:
+    # Claude Code reads the hook JSON and adds `additionalContext` to the
+    # session. It reports problems from the most recent finished update run
+    # (usually the previous session's — the one above is normally still in
+    # flight) and prints nothing when there are none.
+    # stdin is left attached: it carries the SessionStart payload.
     _replace_or_add(
         "SessionStart",
         [
             'bash -c "( nohup agnes update --quiet </dev/null >/dev/null 2>&1 & ) ; true"',
+            SESSION_START_CONTEXT_HOOK_CMD,
         ],
     )
     # SessionEnd runs the detached push. Claude Code in `-p` (headless) mode
@@ -331,7 +363,7 @@ def workspace_has_agnes_hooks(workspace: Path) -> bool:
                 continue
             for h in entry.get("hooks", []) or []:
                 cmd = h.get("command", "") if isinstance(h, dict) else ""
-                if any(marker in cmd for marker in _OUR_COMMAND_MARKERS):
+                if command_is_ours(cmd):
                     return True
     return False
 

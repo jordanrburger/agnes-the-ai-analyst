@@ -9,9 +9,8 @@ from __future__ import annotations
 import json
 import re
 
-from typer.testing import CliRunner
-
 from cli.commands.marketplace import marketplace_app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")

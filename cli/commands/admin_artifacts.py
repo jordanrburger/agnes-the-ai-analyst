@@ -1,0 +1,324 @@
+"""`agnes admin artifacts …` — usage, ownership transfer, GC trigger, the
+service-account live-data audience (wave 2 Task 7) and the viewer-data
+security review override (`code-review`).
+
+Thin wrappers over `app/api/artifacts_admin.py` (usage, transfer-ownership),
+`app/api/artifacts_gc.py` (gc), and
+`app/api/admin_service_accounts.py::set_service_account_artifact_audience`
+(audience) — `require_admin` on every route.
+"""
+
+from __future__ import annotations
+
+import json
+
+import typer
+
+from cli.client import api_delete, api_get, api_post, api_put
+
+admin_artifacts_app = typer.Typer(help="Admin: Artifacts usage, ownership, GC, store credentials", no_args_is_help=True)
+
+_BASE = "/api/admin/artifacts"
+
+
+def _fail(resp) -> None:
+    try:
+        body = resp.json()
+    except Exception:  # noqa: BLE001 — error rendering must never itself crash
+        body = None
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if isinstance(detail, dict):
+        message = detail.get("message") or detail.get("error") or f"HTTP {resp.status_code}"
+        typer.echo(f"Error: {message} (HTTP {resp.status_code})", err=True)
+        hint = detail.get("hint")
+        if hint:
+            typer.echo(f"  hint: {hint}", err=True)
+    elif isinstance(detail, str) and detail:
+        typer.echo(f"Error: {detail} (HTTP {resp.status_code})", err=True)
+    elif isinstance(body, dict) and body.get("error"):
+        typer.echo(f"Error: {body['error']} (HTTP {resp.status_code})", err=True)
+    else:
+        typer.echo(f"Error (HTTP {resp.status_code}): {resp.text or ''}", err=True)
+    raise typer.Exit(1)
+
+
+@admin_artifacts_app.command("usage")
+def usage(as_json: bool = typer.Option(False, "--json")):
+    """Stored bytes and version counts per owner and for the instance."""
+    resp = api_get(f"{_BASE}/usage")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"bucket={body.get('bucket')}")
+    instance = body.get("instance") or {}
+    typer.echo(
+        f"instance: {instance.get('artifacts', 0)} artifacts, "
+        f"{instance.get('versions', 0)} versions, {instance.get('bytes', 0)} bytes"
+    )
+    typer.echo(f"{'OWNER':<28}{'ARTIFACTS':<14}{'VERSIONS':<10}BYTES")
+    for owner in body.get("owners") or []:
+        typer.echo(
+            f"{owner.get('owner_user_id', ''):<28}{owner.get('artifacts', 0):<14}"
+            f"{owner.get('versions', 0):<10}{owner.get('bytes', 0)}"
+        )
+
+
+@admin_artifacts_app.command("transfer")
+def transfer(
+    artifact_id: str = typer.Argument(...),
+    to: str = typer.Option(..., "--to", help="New owner user id"),
+):
+    """Transfer ownership of an artifact to another user."""
+    resp = api_post(f"{_BASE}/{artifact_id}/transfer-ownership", json={"new_owner_user_id": to})
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo(f"{artifact_id} now owned by {to}")
+
+
+@admin_artifacts_app.command("code-review")
+def code_review_decide(
+    artifact_id: str = typer.Argument(...),
+    approve: bool = typer.Option(False, "--approve", help="Release the version's viewer data despite the check"),
+    revoke: bool = typer.Option(False, "--revoke", help="Hold the version's viewer data again"),
+    reason: str = typer.Option(..., "--reason", help="Why (required; stored on the version)"),
+    version: int | None = typer.Option(None, "--version", help="Version number (default: the head)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Approve anyway, or revoke, one version's per-reader live data —
+    `POST /api/admin/artifacts/{id}/code-review`."""
+    if approve == revoke:
+        typer.echo("Error: pass exactly one of --approve / --revoke", err=True)
+        raise typer.Exit(2)
+    payload = {"decision": "approve" if approve else "revoke", "reason": reason, "version": version}
+    resp = api_post(f"{_BASE}/{artifact_id}/code-review", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(
+        f"{artifact_id} v{row.get('version')}: {row.get('previous_state') or 'none'} -> {row.get('state')} "
+        f"(data_released={row.get('data_released')})"
+    )
+
+
+@admin_artifacts_app.command("audience")
+def audience(
+    service_account_id: str = typer.Argument(...),
+    groups: str | None = typer.Option(None, "--groups", help="Comma-separated group ids this account may serve"),
+    clear: bool = typer.Option(False, "--clear", help="Clear the audience — the account backs no shared artifact"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show, set or clear the groups a service account may serve artifact
+    live data to (spec §2.1) — `GET`/`PUT /api/admin/service-accounts/{id}/artifact-audience`.
+
+    With neither --groups nor --clear it shows the current audience."""
+    path = f"/api/admin/service-accounts/{service_account_id}/artifact-audience"
+    if groups is None and not clear:
+        resp = api_get(path)
+    else:
+        if groups is not None and clear:
+            typer.echo("Pass only one of --groups or --clear.", err=True)
+            raise typer.Exit(2)
+        group_ids = None if clear else [g.strip() for g in (groups or "").split(",") if g.strip()]
+        resp = api_put(path, json={"group_ids": group_ids})
+    if resp.status_code != 200:
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(f"service_account_id={row.get('service_account_id')} group_ids={row.get('group_ids')}")
+
+
+@admin_artifacts_app.command("gc")
+def gc():
+    """Trigger the artifacts garbage-collection sweep (blob-delete, reserved-expire, reconcile)."""
+    resp = api_post(f"{_BASE}/gc")
+    if resp.status_code != 202:
+        _fail(resp)
+    body = resp.json()
+    if body.get("status") == "skipped":
+        typer.echo(f"skipped: {body.get('reason')}")
+        return
+    typer.echo(f"queued: {body.get('jobs')}")
+
+
+_TELEMETRY_BASE = f"{_BASE}/usage-telemetry"
+
+
+def _read_headers_value() -> str:
+    """The auth-headers value for `telemetry-headers set` — NEVER a command
+    argument (argv is visible to every other process on the box, `ps`, and
+    the shell history). Hidden prompt on a terminal, same as `agnes admin
+    sso set-secret`; one line from stdin when piped
+    (`printf '%s' 'k=v' | agnes admin artifacts telemetry-headers set`),
+    where hiding input is neither possible nor meaningful.
+
+    A standalone function (rather than inlined) so a test can monkeypatch
+    it directly instead of fighting Click's own stdin/tty handling under
+    `CliRunner`.
+    """
+    import sys
+
+    if sys.stdin.isatty():
+        return typer.prompt("Auth headers (k1=v1,k2=v2)", hide_input=True)
+    return sys.stdin.readline().rstrip("\n")
+
+
+@admin_artifacts_app.command("telemetry-headers")
+def telemetry_headers(
+    action: str = typer.Argument(..., help="set | clear | status"),
+):
+    """Workspace usage-telemetry OTLP auth headers (a write-only vault
+    secret) — `PUT`/`DELETE`/`GET /api/admin/artifacts/usage-telemetry/headers`.
+
+    `set` never takes the value on the command line — see
+    `_read_headers_value`'s docstring."""
+    if action == "set":
+        value = _read_headers_value()
+        if not value:
+            typer.echo("Error: no headers value provided", err=True)
+            raise typer.Exit(2)
+        resp = api_put(f"{_TELEMETRY_BASE}/headers", json={"value": value})
+        if resp.status_code != 204:
+            _fail(resp)
+        typer.echo("usage-telemetry headers set")
+    elif action == "clear":
+        resp = api_delete(f"{_TELEMETRY_BASE}/headers")
+        if resp.status_code != 204:
+            _fail(resp)
+        typer.echo("usage-telemetry headers cleared")
+    elif action == "status":
+        resp = api_get(f"{_TELEMETRY_BASE}/headers")
+        if resp.status_code != 200:
+            _fail(resp)
+        typer.echo(f"has_value={resp.json().get('has_value')}")
+    else:
+        typer.echo("Error: action must be one of set|clear|status", err=True)
+        raise typer.Exit(2)
+
+
+_STORE_CREDENTIALS_PATH = f"{_BASE}/store-credentials"
+
+
+def _read_store_key_pair() -> tuple[str, str]:
+    import sys
+
+    if sys.stdin.isatty():
+        access_key = typer.prompt("Access key", hide_input=True)
+        secret_key = typer.prompt("Secret key", hide_input=True)
+        return access_key.strip(), secret_key.strip()
+    access_key = sys.stdin.readline().strip()
+    secret_key = sys.stdin.readline().strip()
+    return access_key, secret_key
+
+
+def _echo_store_credentials(body: dict, as_json: bool) -> None:
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(
+        f"source={body.get('source')} access_key_set={body.get('access_key_set')} "
+        f"secret_key_set={body.get('secret_key_set')}"
+    )
+
+
+@admin_artifacts_app.command("store-credentials")
+def store_credentials(
+    action: str = typer.Argument(..., help="set | clear | status"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """The artifact object store's access key and secret key, a write-only
+    vault secret — `PUT`/`DELETE`/`GET /api/admin/artifacts/store-credentials`.
+
+    `set` never takes a key on the command line: it prompts with hidden
+    input on a terminal, or reads two lines (access key, then secret key)
+    from stdin when piped. `status` shows which source the store uses:
+    vault, legacy_env, default_chain or invalid."""
+    if action == "set":
+        access_key, secret_key = _read_store_key_pair()
+        if not access_key or not secret_key:
+            typer.echo("Error: both an access key and a secret key are required", err=True)
+            raise typer.Exit(2)
+        resp = api_put(_STORE_CREDENTIALS_PATH, json={"access_key": access_key, "secret_key": secret_key})
+        if resp.status_code != 200:
+            _fail(resp)
+        _echo_store_credentials(resp.json(), as_json)
+    elif action == "clear":
+        resp = api_delete(_STORE_CREDENTIALS_PATH)
+        if resp.status_code != 204:
+            _fail(resp)
+        typer.echo("artifact store credentials cleared")
+    elif action == "status":
+        resp = api_get(_STORE_CREDENTIALS_PATH)
+        if resp.status_code != 200:
+            _fail(resp)
+        _echo_store_credentials(resp.json(), as_json)
+    else:
+        typer.echo("Error: action must be one of set|clear|status", err=True)
+        raise typer.Exit(2)
+
+
+@admin_artifacts_app.command("store-probe")
+def store_probe(as_json: bool = typer.Option(False, "--json")):
+    """Test the artifact object store now, write access included: list,
+    then put, read back and delete one probe object —
+    `POST /api/admin/artifacts/store-probe`. Exits 1 when the store fails."""
+    resp = api_post(f"{_BASE}/store-probe")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+    else:
+        typer.echo(
+            f"ok={body.get('ok')} backend={body.get('backend')} bucket={body.get('bucket')} "
+            f"credential_source={body.get('credential_source')} error={body.get('error')} "
+            f"latency_ms={body.get('latency_ms')}"
+        )
+    if not body.get("ok"):
+        raise typer.Exit(1)
+
+
+@admin_artifacts_app.command("telemetry-test")
+def telemetry_test(as_json: bool = typer.Option(False, "--json")):
+    """Send one synthetic OTLP record to the configured endpoint now —
+    `POST /api/admin/artifacts/usage-telemetry/test`."""
+    resp = api_post(f"{_TELEMETRY_BASE}/test")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(
+        f"ok={body.get('ok')} status_code={body.get('status_code')} "
+        f"duration_ms={body.get('duration_ms')} error={body.get('error')}"
+    )
+
+
+@admin_artifacts_app.command("telemetry-status")
+def telemetry_status(as_json: bool = typer.Option(False, "--json")):
+    """Workspace usage-telemetry delivery health —
+    `GET /api/admin/artifacts/usage-telemetry/status`."""
+    resp = api_get(f"{_TELEMETRY_BASE}/status")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(
+        f"enabled={body.get('enabled')} endpoint_host={body.get('endpoint_host')} "
+        f"headers_set={body.get('headers_set')} backlog={body.get('backlog')} "
+        f"paused={body.get('paused')} last_success_at={body.get('last_success_at')} "
+        f"last_error={body.get('last_error')}"
+    )
+
+
+__all__ = ["admin_artifacts_app"]

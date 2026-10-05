@@ -11,10 +11,11 @@ Patches `app.web.router._issue_reporting_available` directly rather than
 `src.repositories.use_pg` — `/library`'s own body touches a lot of
 DuckDB-backed repositories on every render, and flipping `use_pg()` globally
 for the whole page (rather than just the one gate under test) would exercise
-an untested PG code path this test isn't about. Behaviour of
-`_issue_reporting_available()` itself (the `use_pg()` read) is a one-line
-pass-through, exercised implicitly by every `tests/db_pg/` run of the
-Postgres-backed test suite.
+an untested PG code path this test isn't about. `_issue_reporting_available()`
+itself is now switch x backend (TCRD-396: OFF by default everywhere via the
+`issue_reports` switch, `app/switches.py`), unit-tested directly below in
+`TestIssueReportingAvailableFlag` rather than through a full page render —
+same reasoning as `TestWebJourneyMetricsFlag` in `tests/test_chat_web_route.py`.
 """
 
 from __future__ import annotations
@@ -26,6 +27,50 @@ def _auth_client(seeded_app, token: str):
     client = seeded_app["client"]
     client.cookies.set("access_token", token)
     return client
+
+
+class TestIssueReportingAvailableFlag:
+    """``_issue_reporting_available()`` (TCRD-396) — the pure switch x backend
+    predicate behind ``can_report_issue``, unit-tested directly rather than
+    through a full page render (see the module docstring)."""
+
+    def test_true_when_switch_on_and_backend_is_postgres(self, monkeypatch):
+        from app.web.router import _issue_reporting_available
+
+        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
+        monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+        assert _issue_reporting_available() is True
+
+    def test_false_when_switch_off_even_with_postgres_backend(self, monkeypatch):
+        """OFF is the default (TCRD-396) — the feature shipped to every
+        instance, Cuesta included, with no way to withhold it."""
+        from app.web.router import _issue_reporting_available
+
+        monkeypatch.setattr("app.switches.switch_value", lambda name: False)
+        monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+        assert _issue_reporting_available() is False
+
+    def test_false_when_backend_is_duckdb_even_with_switch_on(self, monkeypatch):
+        """The switch alone is not enough — issue_reports/issue_comments are
+        a Postgres-only table pair (A3 ratchet), so opting in on DuckDB must
+        still show no button rather than one that 501s."""
+        from app.web.router import _issue_reporting_available
+
+        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
+        monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+        assert _issue_reporting_available() is False
+
+    def test_false_when_use_pg_raises(self, monkeypatch):
+        """A repo-factory error must not surface here — the gate is decoration
+        (a hidden button), not a page the reader needs answered."""
+        from app.web.router import _issue_reporting_available
+
+        def _boom():
+            raise RuntimeError("backend unavailable")
+
+        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
+        monkeypatch.setattr("src.repositories.use_pg", _boom)
+        assert _issue_reporting_available() is False
 
 
 class TestRailReportButton:
@@ -40,9 +85,26 @@ class TestRailReportButton:
         html = resp.text
 
         assert 'id="rail-report-issue"' in html
-        assert 'aria-label="Report a problem"' in html
         assert "Report a problem" in html
-        assert 'id="rail-report-issue-menu"' in html
+        # ONE door, and it is in the `?` menu.
+        #
+        # There were two: a rail-foot <button aria-label="Report a problem"> and
+        # an `id="rail-report-issue-menu"` item in the ACCOUNT menu, the same
+        # control rendered twice onto the same dialog. The sidebar IA pass gave
+        # support a single home — the `?` in the bottom-left corner — and the
+        # duplicate went with it. If a second ever comes back, this is where it
+        # should fail.
+        assert 'id="rail-report-issue-menu"' not in html
+        # Counted inside the RAIL, which is where the duplication was: the
+        # dialog's own <h3> says "Report a problem" too, and that is the dialog
+        # naming itself, not a second way in.
+        rail = html.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
+        assert rail.count(">Report a problem<") == 1
+        panel = html.split('id="railHelpPanel"', 1)[1].split("</div>", 1)[0]
+        assert 'id="rail-report-issue"' in panel
+        # The accessible name is the button's own text now, not a duplicated
+        # `aria-label` — the foot row needed one because its label was hidden in
+        # the collapsed strip; a menu item's label is always on screen.
         assert 'id="issue-dialog"' in html
         assert "Include a screenshot of this page" in html
         # ...and no kind picker. Reporters chose it unreliably; the
@@ -361,3 +423,35 @@ class TestOperatorWidgetHandOff:
         assert 'id="issue-dialog"' in html
         assert 'data-reporter-email="' in html
         assert 'data-reporter-name="' in html
+
+
+def test_marker_launcher_is_hidden_and_stays_hidden_under_node():
+    """The rail button is the entry point once it hands off to Marker, so
+    Marker's floating launcher is hidden on `load` and re-hidden after every
+    `show` (Marker re-shows it when a capture closes). `markerConfig.silent`
+    only mutes console logging — a browse QA walk found the launcher still
+    visible with it set (2026-09-24)."""
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    import pytest
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    src = (Path(__file__).resolve().parents[1] / "app/web/static/js/issue_report.js").read_text()
+    snippet = src[src.index("  function keepLauncherHidden(m) {") : src.index("  var WIDGET_ERRORS_MAX")]
+    harness = (
+        "var window = {};" + snippet + "var handlers = {}; var hides = 0;"
+        "var m = {on: function (e, f) { (handlers[e] = handlers[e] || []).push(f); },"
+        " hide: function () { hides++; }};"
+        "window.Marker = m; keepLauncherHidden(m);"
+        "handlers.load.forEach(function (f) { f(); }); var afterLoad = hides;"
+        "handlers.show.forEach(function (f) { f(); }); var sync = hides;"
+        "setTimeout(function () { console.log(JSON.stringify({afterLoad: afterLoad, sync: sync, later: hides})); }, 5);"
+    )
+    r = json.loads(subprocess.run([node, "-e", harness], capture_output=True, text=True, check=True).stdout)
+    assert r == {"afterLoad": 1, "sync": 1, "later": 2}
+    assert "keepLauncherHidden(widget());" in src

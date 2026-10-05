@@ -1,0 +1,624 @@
+/* approval_preview.js — the readable half of an approval card that gates an
+ * artifact write (Ask Agnes in Artifacts, #2983).
+ *
+ * The card used to show a non-technical reader a dark block of raw JSON:
+ * `{"artifact_id": "B2--Mjhb…", "version": 1, "title": …, "body": …}`. The
+ * server now puts a `preview` on the `approval_request` frame
+ * (app/chat/approval_preview.py) — the kind of write, the artifact's title
+ * and reader link resolved AS THE SESSION'S USER (never trusted from the
+ * model's arguments), and the comment / version text, bounded — and this
+ * module turns it into one plain sentence plus the text as the readers of
+ * the document would see it. The raw arguments stay on the card behind a
+ * "Technical details" disclosure: the arguments are the truth of what will
+ * run; this is a reading aid derived from them plus server-resolved labels.
+ *
+ * Safety. Every string from the preview reaches the DOM as a TEXT node —
+ * `textContent`, never `innerHTML` — with exactly one exception: the comment
+ * or version body (never the Markdown source kept beside an HTML version,
+ * which is shown as text), which is Markdown and is rendered by the SANITISING
+ * renderer the caller hands in (`renderMarkdown`: chat.js's
+ * `renderMarkdownSafe`, or `renderMarkdownNode`: the companion's
+ * AST-based `AgnesIssueMarkdown.render`). No renderer → the body is shown as
+ * plain text. A hostile artifact title or comment title therefore renders
+ * inert by construction; `tests/test_chat_approval_card_ui.py` pins it.
+ *
+ * `describe()` is pure (no DOM) so it runs under node in the tests; `render()`
+ * needs a document.
+ */
+(function (global) {
+  "use strict";
+
+  var KIND_HEADLINES = {
+    comment: "Post a comment",
+    reply: "Reply to a comment",
+    version: "Publish a new version",
+  };
+
+  var UNREADABLE = "an artifact you cannot open";
+  /* The product name comes from the caller's brand seam (`_brandName()` in
+     chat.js, the page's `window.AGNES_BRAND_SHORT` on the companion): a
+     white-labelled instance never introduces its agent as Agnes. */
+  var DEFAULT_BRAND = "Agnes";
+
+  function isInt(value) {
+    return typeof value === "number" && isFinite(value) && Math.floor(value) === value;
+  }
+
+  function formatBytes(n) {
+    if (!isInt(n) || n < 0) { return null; }
+    if (n < 1024) { return n + " B"; }
+    if (n < 1024 * 1024) { return (n / 1024).toFixed(n < 10 * 1024 ? 1 : 0) + " KB"; }
+    return (n / (1024 * 1024)).toFixed(1) + " MB";
+  }
+
+  function formatCount(n, singular, plural) {
+    return String(n) + " " + (n === 1 ? singular : plural);
+  }
+
+  /** The card's header, after "Approval required · ". */
+  function headline(preview) {
+    if (!preview || typeof preview !== "object") { return ""; }
+    return KIND_HEADLINES[preview.kind] || "";
+  }
+
+  /** The one plain sentence, as parts: `{text, strong?, em?, quote?, href?}`. The
+   *  artifact title is ALWAYS its own part (never concatenated into another
+   *  string), which is what lets `render` put it in a text node and the
+   *  tests assert that a hostile title never becomes markup. */
+  function sentence(preview, brand) {
+    var who = typeof brand === "string" && brand.trim() ? brand.trim() : DEFAULT_BRAND;
+    var parts = [{ text: who + " wants to " }];
+    var kind = preview.kind;
+    var target = preview.readable && preview.artifact_title
+      ? { text: String(preview.artifact_title), em: true, href: preview.artifact_url || null }
+      : { text: UNREADABLE };
+    if (kind === "comment") {
+      parts.push({ text: preview.quote ? "comment on a passage" : "post a comment", strong: true });
+      parts.push({ text: " on " });
+      parts.push(target);
+      if (isInt(preview.version)) { parts.push({ text: " (version " + preview.version + ")" }); }
+    } else if (kind === "reply") {
+      parts.push({ text: "reply", strong: true });
+      var threadLabel = typeof preview.thread_label === "string" && preview.thread_label ? preview.thread_label : null;
+      if (threadLabel) {
+        // The label is its OWN part (text node), like the title: it is
+        // author-written comment text.
+        parts.push({ text: " to the comment \u201c" });
+        parts.push({ text: threadLabel, quote: true });
+        parts.push({ text: "\u201d on " });
+      } else {
+        parts.push({ text: " to a comment on " });
+      }
+      parts.push(target);
+    } else if (kind === "version") {
+      var label = isInt(preview.new_version) ? "publish version " + preview.new_version : "publish a new version";
+      parts.push({ text: label, strong: true });
+      parts.push({ text: " of " });
+      parts.push(target);
+      if (isInt(preview.version)) {
+        // A pinned head keeps serving the pinned version: publishing does
+        // NOT replace what readers see, and the card must not say it does.
+        parts.push({
+          text: preview.head_pinned === true
+            ? " (readers keep seeing pinned version " + preview.version + ")"
+            : " (replacing version " + preview.version + ")",
+        });
+      }
+    }
+    parts.push({ text: "." });
+    return parts;
+  }
+
+  /** A compact "what changes" line for a new version, or null. Bounded by
+   *  construction: counts the server already computed, never the content. */
+  /** The sizes the write will STORE — the built page's bytes and the
+   *  retained source's, as the server computed them with its own builder —
+   *  against what the current version stores. */
+  function changeSummary(preview) {
+    var change = preview && preview.change;
+    if (!change || typeof change !== "object") { return null; }
+    var page = formatBytes(change.new_html_bytes);
+    if (!page) { return null; }
+    var text = "The new version's page is " + page;
+    var basePage = formatBytes(change.base_html_bytes);
+    if (basePage) { text += "; the current one's is " + basePage; }
+    text += ".";
+    var source = formatBytes(change.new_source_bytes);
+    if (source) {
+      var baseSource = isInt(change.base_source_bytes) && change.base_source_bytes > 0 ? formatBytes(change.base_source_bytes) : null;
+      text += " Its Markdown source is " + source + (baseSource ? "; the current one's is " + baseSource + "." : " (the current version keeps none).");
+    }
+    return text;
+  }
+
+  var MAX_NAMES = 10;
+
+  function names(list) {
+    if (!Array.isArray(list)) { return ""; }
+    var shown = list.slice(0, MAX_NAMES).map(String);
+    return shown.join(", ") + (list.length > MAX_NAMES ? ", …" : "");
+  }
+
+  function formatRows(n) {
+    return isInt(n) && n > 0 ? n.toLocaleString("en-US") : null;
+  }
+
+  /** One changed query, with WHAT changed: the server compares every
+   *  published field (SQL, description, row limit), so a version that only
+   *  raises a limit is a change and is said as one. */
+  function changedQuery(entry) {
+    if (typeof entry === "string") { return entry; }
+    if (!entry || typeof entry !== "object" || typeof entry.name !== "string") { return null; }
+    var what = [];
+    if (entry.sql === true) { what.push("SQL changed"); }
+    if (entry.description === true) { what.push("description changed"); }
+    var limit = entry.max_rows && typeof entry.max_rows === "object" ? entry.max_rows : null;
+    if (limit && (formatRows(limit.from) || formatRows(limit.to))) {
+      what.push("row limit " + (formatRows(limit.from) || "?") + " \u2192 " + (formatRows(limit.to) || "?"));
+    }
+    return entry.name + (what.length ? " (" + what.join(", ") + ")" : "");
+  }
+
+  function changedNames(list) {
+    if (!Array.isArray(list)) { return ""; }
+    var shown = list.slice(0, MAX_NAMES).map(changedQuery).filter(Boolean);
+    return shown.join(" and ") + (list.length > MAX_NAMES ? " and \u2026" : "");
+  }
+
+  /** What the version does to live data, in one sentence, from the
+   *  server's by-name comparison with the head's bundle. When that
+   *  comparison could not be made the card says so and asks for a look —
+   *  it never guesses "unchanged". Null when there is nothing to say. */
+  function liveDataNote(preview) {
+    var ld = preview && preview.live_data;
+    if (!ld || typeof ld !== "object") { return null; }
+    var submitted = isInt(ld.submitted) ? ld.submitted : 0;
+    if (ld.comparable !== true) {
+      if (submitted > 0) {
+        return "Changes live data: " + formatCount(submitted, "query", "queries") +
+          "; the current version's queries could not be compared — review them before allowing.";
+      }
+      return "May change live data: this version carries no queries and the current version's could not be checked" +
+        " — review before allowing.";
+    }
+    var current = isInt(ld.current) ? ld.current : 0;
+    // A bundle carried forward from the base version (queries omitted): the
+    // SAME field-level comparison with the head as for a sent bundle — a
+    // base older than the head can carry different SQL — with its origin said.
+    var carried = isInt(ld.inherited_from) ? "Live data is carried forward from version " + ld.inherited_from + ": " : null;
+    var added = Array.isArray(ld.added) ? ld.added : [];
+    var removed = Array.isArray(ld.removed) ? ld.removed : [];
+    var changed = Array.isArray(ld.changed) ? ld.changed : [];
+    if (submitted === 0 && current > 0) {
+      return (carried ? carried + "none; " : "Removes live data: ") + "the current version's " +
+        formatCount(current, "query", "queries") + " (" + names(removed) + ") are not carried by this one.";
+    }
+    if (current === 0 && submitted > 0) {
+      return (carried ? carried : "Adds live data: ") + formatCount(submitted, "query", "queries") + " (" + names(added) +
+        "); the current version has none.";
+    }
+    if (!added.length && !removed.length && !changed.length) {
+      return (carried ? carried : "Live data is unchanged: ") + "the same " + formatCount(submitted, "query", "queries") +
+        " as the current version.";
+    }
+    var parts = [];
+    if (added.length) { parts.push("adds " + (added.length === 1 ? "the query " : "the queries ") + names(added)); }
+    if (removed.length) { parts.push("removes " + names(removed)); }
+    if (changed.length) { parts.push("changes " + changedNames(changed)); }
+    return (carried ? carried : "Changes live data: ") + parts.join("; ") + ". The version carries " +
+      formatCount(submitted, "query", "queries") + "; the current one has " + current + ".";
+  }
+
+  function queriesOmittedNote(preview) {
+    var ld = preview && preview.live_data;
+    if (!ld || !isInt(ld.queries_omitted) || ld.queries_omitted <= 0) { return null; }
+    return formatCount(ld.queries_omitted, "more query is", "more queries are") + " not shown here.";
+  }
+
+  /** The submitted queries, bounded by the server (`sql_truncated` says
+   *  when), as data for the card's query blocks. */
+  function queryList(preview) {
+    var ld = preview && preview.live_data;
+    var list = ld && Array.isArray(ld.queries) ? ld.queries : [];
+    return list.filter(function (q) { return q && typeof q === "object" && typeof q.name === "string"; })
+      .map(function (q) {
+        var rows = formatRows(q.max_rows);
+        return {
+          name: q.name,
+          sql: typeof q.sql === "string" ? q.sql : "",
+          truncated: q.sql_truncated === true,
+          limit: rows ? "Up to " + rows + " rows" : null,
+          description: typeof q.description === "string" && q.description ? q.description : null,
+        };
+      });
+  }
+
+  function quoteChars(s) { return "\u201c" + s + "\u201d"; }
+
+  /** Where a passage comment's quote sits: the selector's context. */
+  function quoteContext(preview) {
+    if (!preview || preview.kind !== "comment") { return null; }
+    var before = typeof preview.quote_prefix === "string" && preview.quote_prefix ? preview.quote_prefix : null;
+    var after = typeof preview.quote_suffix === "string" && preview.quote_suffix ? preview.quote_suffix : null;
+    if (!before && !after) { return null; }
+    var parts = [];
+    if (before) { parts.push("after " + quoteChars(before)); }
+    if (after) { parts.push("before " + quoteChars(after)); }
+    return "Found " + parts.join(" and ") + ".";
+  }
+
+  /** The Markdown source kept beside an HTML version — what the Markdown
+   *  export returns verbatim, so it is shown whole (bounded) as its own
+   *  text block, never summarised as "a source is kept". */
+  function markdownSource(preview) {
+    return typeof preview.markdown_source === "string" && preview.markdown_source ? preview.markdown_source : null;
+  }
+
+  function markdownSourceLabel(preview) {
+    if (!markdownSource(preview)) { return null; }
+    return preview.markdown_source_same_as_page === true ? "Markdown export (same text as the page)" : "Markdown export";
+  }
+
+  var KIND_NOUNS = { comment: "comment", reply: "reply", version: "version" };
+
+  /** `require_head`: the write refuses itself if the base is no longer the
+   *  latest — said, so the approver knows a stale base is caught. */
+  function requireHeadNote(preview) {
+    if (!preview || preview.kind !== "version" || preview.require_head !== true) { return null; }
+    var base = isInt(preview.base_version) ? "version " + preview.base_version : "the version it was built on";
+    return "Publishes only if " + base + " is still the latest; otherwise the write is refused.";
+  }
+
+  /** The server's own validators, run on the effective payload at preview
+   *  time, said the write would be refused: say so plainly, up top, so an
+   *  approver never allows a call that then fails validation. */
+  function refusal(preview) {
+    var list = Array.isArray(preview.refusals) ? preview.refusals.filter(function (r) { return typeof r === "string" && r; }) : [];
+    if (!list.length) { return null; }
+    return "This " + (KIND_NOUNS[preview.kind] || "write") + " will be refused: " + list.join("; ") + ".";
+  }
+
+  function markdownSourceNote(preview) {
+    if (!markdownSource(preview) || preview.markdown_source_truncated !== true) { return null; }
+    var total = isInt(preview.markdown_source_total_chars) ? preview.markdown_source_total_chars : null;
+    return cutNotice("The Markdown export", preview.markdown_source.length, total);
+  }
+
+  /** Arguments the TOOL drops before the write (the server previews the
+   *  effective payload): said, so nothing is silent and nothing false is
+   *  promised. */
+  function ignored(preview) {
+    var list = Array.isArray(preview.ignored) ? preview.ignored : [];
+    return list.filter(function (e) { return e && typeof e === "object" && typeof e.name === "string"; })
+      .map(function (e) {
+        var reason = typeof e.reason === "string" && e.reason ? " (" + e.reason + ")" : "";
+        return "Ignored: " + e.name + reason + ".";
+      });
+  }
+
+  /** A version's listing metadata — the summary the artifacts list shows
+   *  under the title and the keywords search matches — in one line. */
+  function listing(preview) {
+    var summary = typeof preview.summary === "string" && preview.summary ? preview.summary : null;
+    var keywords = Array.isArray(preview.keywords) ? preview.keywords.filter(function (k) { return typeof k === "string" && k; }) : [];
+    if (!summary && !keywords.length) { return null; }
+    var parts = [];
+    if (summary) { parts.push("summary " + quoteChars(summary)); }
+    if (keywords.length) { parts.push("keywords " + keywords.join(", ")); }
+    return "Listing: " + parts.join(" \u00b7 ");
+  }
+
+  function listingNote(preview) {
+    var notes = [];
+    if (preview.summary_truncated === true) { notes.push("The summary is longer than shown here"); }
+    if (isInt(preview.keywords_omitted) && preview.keywords_omitted > 0) {
+      notes.push((notes.length ? "and " : "") + formatCount(preview.keywords_omitted, "more keyword is", "more keywords are") + " not shown");
+    }
+    return notes.length ? notes.join(", ") + "." : null;
+  }
+
+  /** Every argument the card has no rendering of its own for, one line
+   *  each, so nothing a tool call carries is ever silent. */
+  function extras(preview) {
+    var list = Array.isArray(preview.extra) ? preview.extra : [];
+    return list.filter(function (e) { return e && typeof e === "object" && typeof e.name === "string"; })
+      .map(function (e) {
+        var value = typeof e.value === "string" ? e.value : "";
+        return "Also sets " + e.name + ": " + value + (e.truncated === true ? "\u2026 (cut)" : "");
+      });
+  }
+
+  function contentSystemNote(preview) {
+    var cs = preview && preview.content_system;
+    if (!cs || typeof cs !== "object") { return null; }
+    var next = typeof cs.new === "string" && cs.new ? cs.new : null;
+    var removed = (typeof cs.base === "string" && cs.base) || (typeof cs.current === "string" && cs.current) || null;
+    var unverified = cs.verified === false ? " It could not be verified here." : "";
+    if (cs.change === "cleared") {
+      return removed ? "Content system: none — this version removes " + removed + "." : "Content system: none.";
+    }
+    if (cs.change === "inherited") {
+      return next ? "Content system: " + next + " (kept from the base version)." + unverified : null;
+    }
+    return next ? "Content system: " + next + "." + unverified : null;
+  }
+
+  function designSystemNote(preview) {
+    var ds = preview && preview.design_system;
+    if (!ds || typeof ds !== "object") { return null; }
+    var next = typeof ds.new === "string" && ds.new ? ds.new : null;
+    var current = typeof ds.current === "string" && ds.current ? ds.current : null;
+    var base = typeof ds.base === "string" && ds.base ? ds.base : null;
+    var unverified = ds.verified === false ? " It could not be verified here." : "";
+    if (ds.change === "inherited") {
+      if (next) { return "Design system: " + next + " (kept from the base version)." + unverified; }
+      if (ds.verified === false) {
+        return "Design system: kept from the base version, which could not be read here to name it.";
+      }
+      return current
+        ? "Design system: none (the base version has none); the current version uses " + current + "."
+        : null;
+    }
+    if (ds.change === "cleared") {
+      var removed = base || current;
+      return removed ? "Design system: none — this version removes " + removed + "." : "Design system: none.";
+    }
+    if (ds.changed !== true && ds.changed !== false) {
+      return next ? "Design system: " + next + "." + unverified : null;
+    }
+    if (ds.changed === false) { return "Design system: " + (next || "none") + " (unchanged)." + unverified; }
+    if (next && current) {
+      return "Design system: " + next + " (the current version uses " + current + ")." + unverified;
+    }
+    if (next) { return "Design system: " + next + " (the current version has none)." + unverified; }
+    return null;
+  }
+
+  /** What a body over the server's bound says about the rest. Honest on
+   *  purpose: `command` is cut at 2 000 chars by both providers and the
+   *  manager strips `arguments`, so the remainder is inspectable NOWHERE on
+   *  the card — the notice says exactly how many characters are not shown
+   *  and that they cannot be inspected here, and must not point at a
+   *  disclosure that lacks them. (A comment or reply is bounded at the
+   *  server's own limit, so one the route accepts is always whole; a
+   *  version body is the one excerpt.) */
+  function cutNotice(what, shown, total) {
+    if (total === null || total <= shown) {
+      return what + " is longer than shown here; the rest is not shown and cannot be inspected on this card.";
+    }
+    var remaining = (total - shown).toLocaleString("en-US");
+    return what + " is longer than shown here; the remaining " + remaining +
+      " characters are not shown and cannot be inspected on this card.";
+  }
+
+  function truncatedNotice(preview) {
+    if (!preview || preview.body_truncated !== true) { return null; }
+    var shown = typeof preview.body === "string" ? preview.body.length : 0;
+    var total = isInt(preview.body_total_chars) ? preview.body_total_chars : null;
+    return cutNotice(preview.kind === "version" ? "The new version" : "The comment", shown, total);
+  }
+
+  /** A title or quoted passage over the server's cap (the routes' own input
+   *  limits, so the run will refuse it) is still said, never shown as if it
+   *  were whole. Same honesty as `truncatedNotice`: nothing on the card
+   *  holds the rest. */
+  function fieldNotice(preview) {
+    if (!preview) { return null; }
+    var cut = [];
+    if (preview.title_truncated === true) { cut.push("the title"); }
+    if (preview.quote_truncated === true) { cut.push("the quoted passage"); }
+    if (preview.quote_prefix_truncated === true || preview.quote_suffix_truncated === true) {
+      cut.push("the text around the quote");
+    }
+    if (preview.note_truncated === true) { cut.push("the note"); }
+    if (!cut.length) { return null; }
+    var subject = cut.join(" and ");
+    subject = subject.charAt(0).toUpperCase() + subject.slice(1);
+    var verb = cut.length > 1 ? " are" : " is";
+    return subject + verb + " longer than shown here; the rest cannot be previewed.";
+  }
+
+  /** The model built its version on `base_version`; the artifact's head is
+   *  `version`. Said when they differ — the service still publishes the
+   *  next number, so the reader should know the base was not current. */
+  function baseNote(preview) {
+    if (!preview || preview.kind !== "version" || preview.base_stale !== true) { return null; }
+    if (!isInt(preview.base_version) || !isInt(preview.version)) { return null; }
+    return "Built on version " + preview.base_version + "; the current version is " + preview.version + ".";
+  }
+
+  /** Everything the card says, as data — what the node tests exercise. */
+  function describe(preview, opts) {
+    opts = opts || {};
+    // Only the three kinds the server emits; an unknown kind falls back to
+    // the plain card rather than a made-up sentence.
+    if (!preview || typeof preview !== "object" || !KIND_HEADLINES[preview.kind]) { return null; }
+    var out = {
+      kind: preview.kind,
+      headline: headline(preview),
+      sentence: sentence(preview, opts.brand),
+      sourceNote: preview.kind === "version" && preview.body_format === "html" && preview.markdown_source_provided === true
+        ? "HTML page; the Markdown source is kept alongside it."
+        : null,
+      title: typeof preview.title === "string" && preview.title ? preview.title : null,
+      titleLabel: null,
+      quote: typeof preview.quote === "string" && preview.quote ? preview.quote : null,
+      note: typeof preview.note === "string" && preview.note ? preview.note : null,
+      body: typeof preview.body === "string" && preview.body ? preview.body : null,
+      bodyFormat: preview.body_format === "html" ? "html" : "markdown",
+      truncated: preview.body_truncated === true,
+      truncatedNotice: truncatedNotice(preview),
+      fieldNotice: fieldNotice(preview),
+      change: changeSummary(preview),
+      baseNote: baseNote(preview),
+      liveDataNote: liveDataNote(preview),
+      queries: queryList(preview),
+      queriesOmittedNote: queriesOmittedNote(preview),
+      designSystemNote: designSystemNote(preview),
+      contentSystemNote: contentSystemNote(preview),
+      quoteContext: quoteContext(preview),
+      markdownSource: markdownSource(preview),
+      markdownSourceLabel: markdownSourceLabel(preview),
+      markdownSourceNote: markdownSourceNote(preview),
+      refusal: refusal(preview),
+      requireHeadNote: requireHeadNote(preview),
+      listing: listing(preview),
+      listingNote: listingNote(preview),
+      extras: extras(preview),
+      ignored: ignored(preview),
+      link: preview.readable && preview.artifact_url ? String(preview.artifact_url) : null,
+      linkLabel: preview.kind === "version" ? "Open current version" : "Open the artifact",
+    };
+    if (out.title) {
+      out.titleLabel = preview.kind === "version" ? (preview.title_changed ? "New title" : "Title") : null;
+    }
+    return out;
+  }
+
+  function el(doc, tag, className, text) {
+    var node = doc.createElement(tag);
+    if (className) { node.className = className; }
+    if (text !== undefined && text !== null) { node.textContent = String(text); }
+    return node;
+  }
+
+  /** Build the readable block. `opts.renderMarkdown(text) -> HTML string`
+   *  (a SANITISING renderer) or `opts.renderMarkdownNode(text) -> Node`;
+   *  `opts.classPrefix` defaults to the chat's. */
+  function render(preview, opts) {
+    opts = opts || {};
+    var doc = opts.document || global.document;
+    var prefix = opts.classPrefix || "cloud-chat-approval-preview";
+    var d = describe(preview, opts);
+    var root = el(doc, "div", prefix);
+    if (!d) { return root; }
+    root.setAttribute("data-approval-preview-kind", d.kind);
+
+    var lead = el(doc, "p", prefix + "-lead");
+    d.sentence.forEach(function (part) {
+      var node;
+      if (part.href) {
+        node = el(doc, "a", null, part.text);
+        node.setAttribute("href", part.href);
+        node.setAttribute("target", "_blank");
+        node.setAttribute("rel", "noopener");
+      } else if (part.strong) {
+        node = el(doc, "strong", null, part.text);
+      } else if (part.quote) {
+        node = el(doc, "span", prefix + "-thread", part.text);
+      } else if (part.em) {
+        node = el(doc, "em", null, part.text);
+      } else {
+        node = doc.createTextNode(part.text);
+      }
+      lead.appendChild(node);
+    });
+    root.appendChild(lead);
+
+    if (d.refusal) { root.appendChild(el(doc, "p", prefix + "-refused", d.refusal)); }
+    if (d.note) {
+      var note = el(doc, "p", prefix + "-meta");
+      note.appendChild(el(doc, "span", prefix + "-meta-label", "Note: "));
+      note.appendChild(doc.createTextNode(d.note));
+      root.appendChild(note);
+    }
+    if (d.title && d.titleLabel) {
+      var titleLine = el(doc, "p", prefix + "-meta");
+      titleLine.appendChild(el(doc, "span", prefix + "-meta-label", d.titleLabel + ": "));
+      titleLine.appendChild(doc.createTextNode(d.title));
+      root.appendChild(titleLine);
+    }
+    if (d.baseNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.baseNote)); }
+    if (d.requireHeadNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.requireHeadNote)); }
+    if (d.sourceNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.sourceNote)); }
+    if (d.change) { root.appendChild(el(doc, "p", prefix + "-meta", d.change)); }
+
+    if (d.title && !d.titleLabel || d.quote || d.body) {
+      var card = el(doc, "div", prefix + "-card");
+      if (d.title && !d.titleLabel) { card.appendChild(el(doc, "h4", prefix + "-title", d.title)); }
+      if (d.quote) { card.appendChild(el(doc, "blockquote", prefix + "-quote", d.quote)); }
+      if (d.body) {
+        var body = el(doc, "div", prefix + "-body");
+        if (d.bodyFormat === "markdown" && typeof opts.renderMarkdown === "function") {
+          // The ONE innerHTML in this file, and only ever fed the caller's
+          // sanitising renderer's output (see the header note).
+          body.innerHTML = opts.renderMarkdown(d.body);
+        } else if (d.bodyFormat === "markdown" && typeof opts.renderMarkdownNode === "function") {
+          body.appendChild(opts.renderMarkdownNode(d.body));
+        } else {
+          var pre = el(doc, "pre", prefix + "-plain");
+          pre.appendChild(el(doc, "code", null, d.body));
+          body.appendChild(pre);
+        }
+        card.appendChild(body);
+      }
+      if (d.truncatedNotice) {
+        card.appendChild(el(doc, "p", prefix + "-truncated", d.truncatedNotice));
+      }
+      if (d.quoteContext) { card.appendChild(el(doc, "p", prefix + "-meta", d.quoteContext)); }
+      root.appendChild(card);
+    }
+    // The Markdown source beside an HTML version: text in <pre><code>, its
+    // own block and its own truncation notice. It is author content.
+    if (d.markdownSource) {
+      var source = el(doc, "div", prefix + "-source");
+      source.appendChild(el(doc, "h5", prefix + "-query-name", d.markdownSourceLabel));
+      var srcPre = el(doc, "pre", prefix + "-plain");
+      srcPre.appendChild(el(doc, "code", null, d.markdownSource));
+      source.appendChild(srcPre);
+      if (d.markdownSourceNote) { source.appendChild(el(doc, "p", prefix + "-truncated", d.markdownSourceNote)); }
+      root.appendChild(source);
+    }
+    if (d.listing) { root.appendChild(el(doc, "p", prefix + "-meta", d.listing)); }
+    if (d.listingNote) { root.appendChild(el(doc, "p", prefix + "-truncated", d.listingNote)); }
+    if (d.fieldNotice) { root.appendChild(el(doc, "p", prefix + "-truncated", d.fieldNotice)); }
+
+    // Live data and the design system: published with the version and
+    // hidden by the truncated raw `command` after a long body, so they get
+    // their own lines and blocks. Query names and SQL are author-written:
+    // text nodes only (a name in an <h5>, the SQL in <pre><code>).
+    if (d.designSystemNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.designSystemNote)); }
+    if (d.contentSystemNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.contentSystemNote)); }
+    if (d.liveDataNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.liveDataNote)); }
+    if (d.queries.length) {
+      var queries = el(doc, "div", prefix + "-queries");
+      d.queries.forEach(function (q) {
+        var block = el(doc, "div", prefix + "-query");
+        block.appendChild(el(doc, "h5", prefix + "-query-name", q.name));
+        if (q.description) { block.appendChild(el(doc, "p", prefix + "-meta", q.description)); }
+        if (q.limit) { block.appendChild(el(doc, "p", prefix + "-meta", q.limit)); }
+        var sql = el(doc, "pre", prefix + "-plain");
+        sql.appendChild(el(doc, "code", null, q.sql));
+        block.appendChild(sql);
+        if (q.truncated) {
+          block.appendChild(el(doc, "p", prefix + "-truncated",
+            "The query is longer than shown here; the rest cannot be previewed."));
+        }
+        queries.appendChild(block);
+      });
+      if (d.queriesOmittedNote) { queries.appendChild(el(doc, "p", prefix + "-truncated", d.queriesOmittedNote)); }
+      root.appendChild(queries);
+    }
+    // Arguments the card has no rendering of its own for — one plain line
+    // each (text nodes), so a newer server's argument is never silent.
+    d.extras.forEach(function (line) { root.appendChild(el(doc, "p", prefix + "-meta", line)); });
+    d.ignored.forEach(function (line) { root.appendChild(el(doc, "p", prefix + "-truncated", line)); });
+
+    if (d.link) {
+      var link = el(doc, "a", prefix + "-link", d.linkLabel);
+      link.setAttribute("href", d.link);
+      link.setAttribute("target", "_blank");
+      link.setAttribute("rel", "noopener");
+      root.appendChild(link);
+    }
+    return root;
+  }
+
+  var api = {
+    describe: describe, headline: headline, sentence: sentence, changeSummary: changeSummary,
+    truncatedNotice: truncatedNotice, fieldNotice: fieldNotice, liveDataNote: liveDataNote,
+    designSystemNote: designSystemNote, contentSystemNote: contentSystemNote, listing: listing, extras: extras, refusal: refusal, render: render,
+  };
+  global.ArtifactApprovalPreview = api;
+  if (typeof module === "object" && module && module.exports) { module.exports = api; }
+})(typeof window !== "undefined" ? window : globalThis);

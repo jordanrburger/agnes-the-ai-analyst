@@ -32,6 +32,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
+from app.web.spa import load_spa_routes
 from app.web.admin_nav import (
     ADMIN_NAV_HOME,
     ADMIN_NAV_OFFNAV,
@@ -216,6 +217,7 @@ class TestAdminNavInventoryCoverage:
         routes = {p for p, _ in _admin_get_routes()}
         route_literals = {_route_literal_prefix(p) for p in routes}
         route_literals |= _external_admin_route_literals()
+        route_literals |= {r.path for r in load_spa_routes() if r.spa}
         dead = []
         hrefs = []
         for section in ADMIN_NAV_SECTIONS:
@@ -943,12 +945,11 @@ class TestRailCollapsePreference:
         # which an admin page needs as much as any other.
         assert "js/rail_history.js" in text
 
-        # Intact on an app page, ring and all.
+        # Intact on an app page, count and all.
         lib_text = c.get("/library", headers=self._auth(seeded_app["admin_token"])).text
         for anchor in (
             'id="railGetStarted"',
             'id="rail-getstarted-toggle"',
-            'id="rail-getstarted-ring-fill"',
             'id="rail-getstarted-title"',
             'id="rail-getstarted-count"',
         ):
@@ -981,8 +982,11 @@ class TestRailCollapsePreference:
             "rail-admin-caret",
         ):
             assert gone not in nav, gone
-        # ...and Admin is a plain link to the hub.
-        assert '<a class="rail-i " href="/admin">' in nav or '<a class="rail-i" href="/admin">' in nav
+        # ...and Admin is a plain link to the hub. Matched on the opening of the
+        # tag rather than its whole text: the row now carries a conditional
+        # `aria-label` for the remaining setup steps, and what this line is
+        # about is that it is a LINK and not a disclosure.
+        assert '<a class="rail-i " href="/admin"' in nav or '<a class="rail-i" href="/admin"' in nav
 
     # `test_topnav_default_is_unaffected_on_admin_and_non_admin_pages` was
     # here. It asserted the rail renders on NO page under the default layout —
@@ -1005,6 +1009,29 @@ class TestRailCollapseCss:
         start = RAIL_CSS.index("@media (min-width: 1025px) {")
         end = RAIL_CSS.index("@media (max-width: 1024px)")
         return RAIL_CSS[start:end]
+
+    def test_rail_css_braces_balance(self) -> None:
+        """A stray or missing brace silently reparents every rule after it.
+
+        An edit that inserted a block by finding "the last closing brace" put
+        the Agents attention badge inside a neighbouring `(hover: none)` query
+        — so it had no styling at all on an ordinary desktop — and nested its
+        collapsed-strip rules inside another rule, where CSS ignores them.
+        Neither showed up anywhere except on a collapsed rail.
+        """
+        assert RAIL_CSS.count("{") == RAIL_CSS.count("}"), "rail.css braces do not balance"
+
+    def test_the_attention_badge_is_styled_outside_any_media_query(self) -> None:
+        """Its base rule has to apply at every width the rail exists at. Nested
+        one level in (a media query, or another rule) it applies at none of
+        them, and the badge renders as unthemed text."""
+        import re
+
+        found = re.search(r"^html\[data-ui-layout=\"rail\"\] \.rail-i-attn \{", RAIL_CSS, re.M)
+        assert found, (
+            "the attention badge's base rule is indented — it has been nested inside "
+            "a media query or another rule, where it no longer applies"
+        )
 
     def test_icon_mode_rules_are_gated_to_desktop_only(self) -> None:
         """Guards against the collapse mechanism fighting the narrow-screen
@@ -1129,7 +1156,7 @@ class TestRailCollapseCss:
         peeks = re.findall(r"\.rail\.rail-icon-mode(\S*):is\(:hover, :focus-within\)", css)
         assert peeks, "no peek rules found"
         for gate in peeks:
-            assert gate == ":not(.rail-no-peek):where(:not(.rail-strip-only))", gate
+            assert gate == ":not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only))", gate
         # No surviving hover-only form: a rule that gates one trigger and not the
         # other is exactly the bug this replaced.
         assert ":hover:where(:not(.rail-strip-only))" not in css
@@ -1148,7 +1175,15 @@ class TestRailCollapseCss:
         assert ":not(.rail-strip-only):is(" not in css
         assert ":where(:not(.rail-strip-only)):is(" in css
         # The rule the specificity tie protects, still present and still last.
-        delay_free = 'html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):focus-within .rail-i-label'
+        # It carries the flyout gate too: `:focus-within` is the KEYBOARD peek,
+        # so a caller tabbing into an open flyout would otherwise open the
+        # column underneath the panel they had just tabbed into — the same bug
+        # the hover gate exists for, through the other trigger. `:where()` adds
+        # no specificity, so the tie this test is about is unaffected.
+        delay_free = (
+            'html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek)'
+            ":where(:not(.rail-flyout-open)):focus-within .rail-i-label"
+        )
         assert delay_free in css
         assert css.index(delay_free) > css.index(PEEK_TRIGGER + " .rail-i-label")
 
@@ -1364,25 +1399,15 @@ class TestRailCollapseCss:
         assert not re.search(r"\.rail-icon-mode \.rail-getstarted\s*\{[^}]*height:", RAIL_CSS)
         assert not re.search(r":is\([^)]*\)\s*\.rail-getstarted\s*\{[^}]*height:", RAIL_CSS)
 
-    def test_onboarding_row_label_hides_via_the_shared_label_mechanism(self) -> None:
-        """`.rail-getstarted-body` (the row's two-line label) must sit in the
-        SAME collapse/expand selector lists as `.rail-i-label` — same
-        mechanism as every other row, not a bespoke rule of its own."""
-        block = self._desktop_block()
-        # Matched on the SELECTOR LIST, never on the property doing the hiding.
-        # This test has now been rewritten twice for changes that kept its actual
-        # invariant — one shared mechanism — perfectly intact: once when the rules
-        # gained an opacity pair, and again when the mechanism moved off `display`
-        # onto `visibility` (see test_hidden_content_stays_in_flow). The selector
-        # list is the invariant; the declaration is an implementation detail.
-        collapsed = re.search(r"\.rail-icon-mode \.rail-logo-txt,(.*?)\{[^}]*visibility: hidden;[^}]*\}", block, re.S)
-        assert collapsed and "rail-getstarted-body" in collapsed.group(1)
-        revealed = re.search(
-            r":is\(:hover\S*, :focus-within\) \.rail-logo-txt,(.*?)\{[^}]*visibility: visible;[^}]*\}",
-            block,
-            re.S,
-        )
-        assert revealed and "rail-getstarted-body" in revealed.group(1)
+    def test_onboarding_row_label_is_the_shared_label_element(self) -> None:
+        """The row's label IS `.rail-i-label`, so it collapses and reveals by the
+        one mechanism every other row uses. It used to be a two-line body of
+        its own (`.rail-getstarted-body`) that had to be listed beside
+        `.rail-i-label` in every collapse/expand selector list; the shared
+        anatomy makes that bookkeeping impossible to forget."""
+        assert 'class="rail-i-label rail-getstarted-title"' in RAIL_HTML
+        assert "rail-getstarted-body" not in RAIL_HTML
+        assert re.search(r"\.rail-getstarted-body\b(?![^{]*\*/)", re.sub(r"/\*.*?\*/", "", RAIL_CSS, flags=re.S)) is None
 
     def test_hidden_content_stays_in_flow(self) -> None:
         """The collapsed rail hides its labels and conversation list with
@@ -1445,15 +1470,15 @@ class TestRailCollapseCss:
             for prop in ("justify-content:", "position:", "display:", "inset:"):
                 assert prop not in body, f"discrete property {prop} flips on peek: {body!r}"
 
-    def test_onboarding_row_icon_is_a_constant_size_ring_in_both_states(self) -> None:
-        """The ring's own box (`.rail-getstarted-ring`) must be an unconditional
-        rule, not one that changes width/height between collapsed and
-        peeked-open — that constancy is what keeps the row's own height from
-        ever differing between the two."""
-        assert not re.search(r":is\([^)]*\)\s*\.rail-getstarted-ring\s*\{[^}]*(width|height):", RAIL_CSS)
-        ring = RAIL_CSS.split('html[data-ui-layout="rail"] .rail-getstarted-ring {', 1)[1].split("}", 1)[0]
-        assert "width: 28px" in ring
-        assert "height: 28px" in ring
+    def test_onboarding_row_uses_the_setup_rows_glyph_and_count(self) -> None:
+        """One anatomy for both onboarding rows: the checklist glyph the
+        admin's "Finish setup" row draws, and a `.rail-i-count` of steps left.
+        Compared by markup, so the two cannot drift apart one path at a time."""
+        setup = RAIL_HTML.split('class="rail-i rail-setup"', 1)[1].split("</button>", 1)[0]
+        member = RAIL_HTML.split('class="rail-i rail-getstarted-btn"', 1)[1].split("</button>", 1)[0]
+        glyph = re.search(r"<svg[^>]*>.*?</svg>", setup, re.S).group(0)
+        assert glyph in member, "the Getting started row draws a different icon from Finish setup"
+        assert 'class="rail-i-count' in member
 
     def test_completed_onboarding_retires_from_the_rail(self) -> None:
         """`.is-complete` hides the row: at 5/5 there is nothing left to
@@ -1464,40 +1489,31 @@ class TestRailCollapseCss:
         block = RAIL_CSS.split(".rail-getstarted.is-complete {", 1)[1].split("}", 1)[0]
         assert "display: none" in block
 
-    def test_the_ring_is_a_bare_progress_meter(self) -> None:
-        """Track + arc and NOTHING inside.
+    def test_onboarding_row_height_cannot_differ_between_collapse_states(self) -> None:
+        """The invariant, not the mechanism.
 
-        A glyph centred in the ring was tried and rejected: at 28px an icon
-        and an arc compete for the same pixels, the icon wins, and the row
-        reads as "a checklist icon" instead of "you are N of M done". This
-        guards against it creeping back — the meter's legibility is the whole
-        reason the element exists.
-        """
-        assert "rail-getstarted-ring-glyph" not in RAIL_CSS
-        assert "rail-getstarted-ring-glyph" not in RAIL_HTML
+        The bottom zone is pinned to the foot, so if this row is a different
+        height collapsed than peeked-open, those pixels slide Library / Agents /
+        Admin up and down on every hover. That is what has to stay true.
 
-        # Both strokes present, equal, and heavy enough to read as a meter
-        # rather than as a decorative circle at this diameter.
-        track = RAIL_CSS.split(".rail-getstarted-ring-track {", 1)[1].split("}", 1)[0]
-        fill = RAIL_CSS.split(".rail-getstarted-ring-fill {", 1)[1].split("}", 1)[0]
-        assert "stroke-width: 4" in track
-        assert "stroke-width: 4" in fill
-        assert "stroke-linecap: round" in fill
-        # The arc is the brand action colour, never Kai's identity accent.
-        assert "stroke: var(--ds-primary)" in fill
-        assert "--ds-kai" not in fill
+        It used to be held by a hardcoded `min-height: 46px` in icon mode, which
+        the row needed because its label was TWO lines and therefore taller than
+        its 28px ring. The label is one line now and the ring is the icon
+        column's width, so the row is `--rail-row-h` like every other row in the
+        column and there is nothing left to pin — the pin would in fact be the
+        bug, since a hardcoded height here is exactly what a changed row ladder
+        would silently stop matching.
 
-    def test_onboarding_row_height_is_pinned_in_icon_mode(self) -> None:
-        """The row's label is two lines and therefore taller than its 28px
-        ring, so letting the row size to its content made it 40px collapsed
-        and 46px peeked-open — and because the bottom zone is pinned to the
-        foot, those 6px slid Library/Agents/Admin upward on every hover. One
-        pinned height in both states is what stops that.
-        """
-        btn = RAIL_CSS.split('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-getstarted-btn {', 1)[1].split(
-            "}", 1
-        )[0]
-        assert "min-height" in btn
+        So: no state-conditional height on this row at all, in either
+        direction."""
+        icon_mode = 'html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-getstarted-btn {'
+        if icon_mode in RAIL_CSS:
+            btn = RAIL_CSS.split(icon_mode, 1)[1].split("}", 1)[0]
+            for prop in ("min-height", "height", "padding-left"):
+                assert prop not in btn, f"{prop} on the collapsed onboarding row re-introduces the drift"
+        # …and the row takes the shared ladder like its neighbours.
+        base = RAIL_CSS.split('html[data-ui-layout="rail"] .rail-i {', 1)[1].split("}", 1)[0]
+        assert "min-height: var(--rail-row-h)" in base
 
     def test_reduced_motion_disables_the_width_and_toggle_transitions(self) -> None:
         assert "@media (min-width: 1025px) and (prefers-reduced-motion: reduce)" in RAIL_CSS

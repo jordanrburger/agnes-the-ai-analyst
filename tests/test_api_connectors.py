@@ -313,7 +313,7 @@ def test_bundled_seed_files_present():
 
 # ---------------------------------------------------------------------------
 # GET /api/connectors/{slug}/prompt — the on-demand connector setup prompt
-# (the install prompt references it via `agnes connectors show <slug>`
+# (the install prompt references it via `agnes tools show <slug>`
 # instead of inlining every SKILL.md body).
 # ---------------------------------------------------------------------------
 
@@ -405,3 +405,197 @@ def test_body_loader_contains_traversal_shaped_slugs(tmp_path):
     up = "/".join([".."] * 12)
     assert load_connector_body(f"{up}{tmp_path}") is None
     assert load_connector_body("../../../../etc/passwd") is None
+
+
+_SECRET = "GOCSPX-test-secret-value"
+_SCHEDULER_SECRET = "s" * 40
+
+
+def _admin_user() -> dict:
+    from src.repositories import users_repo
+
+    row = users_repo().get_by_email("admin@example.com")
+    return {"id": row["id"], "email": row["email"]}
+
+
+def _mint_user_pat(user: dict, *, surface: str = "all", typ: str = "pat", extra_claims: dict | None = None) -> str:
+    import hashlib
+    import uuid
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    jwt_token = create_access_token(
+        user_id=user["id"],
+        email=user["email"],
+        token_id=token_id,
+        typ=typ,
+        extra_claims=extra_claims,
+    )
+    access_token_repo().create(
+        id=token_id,
+        user_id=user["id"],
+        name="test-pat",
+        token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        surface=surface,
+        agent_id=(extra_claims or {}).get("agent_id"),
+    )
+    return jwt_token
+
+
+def _runner_token(user: dict) -> dict:
+    from app.auth.access import mint_session_jwt
+
+    return {"Authorization": f"Bearer {mint_session_jwt(user['email'], 'chat-1')}"}
+
+
+def _broker_chat_token(user: dict) -> dict:
+    from app.auth.jwt import create_access_token
+
+    token = create_access_token(
+        user_id=user["id"],
+        email=user["email"],
+        extra_claims={"scope": "chat", "chat_session_id": "chat-1"},
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _co_session_token(user: dict) -> dict:
+    from app.auth.access import mint_co_session_jwt
+
+    return {"Authorization": f"Bearer {mint_co_session_jwt('chat-1')}"}
+
+
+def _agent_session_token(user: dict) -> dict:
+    from app.auth.access import mint_agent_session_jwt
+
+    return {"Authorization": f"Bearer {mint_agent_session_jwt('chat-1')}"}
+
+
+def _mcp_oauth_token(user: dict) -> dict:
+    from app.auth.jwt import create_access_token
+
+    token = create_access_token(
+        user_id=user["id"],
+        email=user["email"],
+        typ="session",
+        extra_claims={"scope": "mcp-oauth"},
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _data_app_service_token(user: dict) -> dict:
+    return {"Authorization": f"Bearer {_mint_user_pat(user, extra_claims={'scope': 'data-app:x'})}"}
+
+
+def _agent_pat(user: dict) -> dict:
+    from src.repositories import agents_repo
+
+    agent = agents_repo().get_or_create_default(user["id"])
+    token = _mint_user_pat(user, typ="agent_pat", extra_claims={"agent_id": agent["id"]})
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _scheduler_token(user: dict) -> dict:
+    return {"Authorization": f"Bearer {_SCHEDULER_SECRET}"}
+
+
+def _storage_api_header(user: dict) -> dict:
+    return {"X-StorageApi-Token": "kbc-storage-token-value"}
+
+
+@pytest.mark.parametrize(
+    "make_headers",
+    [
+        _runner_token,
+        _broker_chat_token,
+        _co_session_token,
+        _agent_session_token,
+        _mcp_oauth_token,
+        _data_app_service_token,
+        _agent_pat,
+        _scheduler_token,
+        _storage_api_header,
+    ],
+)
+def test_params_refused_for_non_person_credentials(client_with_admin, monkeypatch, make_headers):
+    client, _token = client_with_admin
+    monkeypatch.setenv("SCHEDULER_API_TOKEN", _SCHEDULER_SECRET)
+    monkeypatch.setattr("app.instance_config.get_gws_oauth_credentials", lambda: _gws_creds())
+
+    resp = client.get("/api/connectors/params", headers=make_headers(_admin_user()))
+
+    assert resp.status_code in (401, 403)
+    assert _SECRET not in resp.text
+
+
+@pytest.mark.parametrize(
+    "make_headers",
+    [_runner_token, _broker_chat_token, _mcp_oauth_token, _scheduler_token],
+)
+def test_params_403_for_credentials_that_authenticate(client_with_admin, monkeypatch, make_headers):
+    client, _token = client_with_admin
+    monkeypatch.setenv("SCHEDULER_API_TOKEN", _SCHEDULER_SECRET)
+    monkeypatch.setattr("app.instance_config.get_gws_oauth_credentials", lambda: _gws_creds())
+
+    resp = client.get("/api/connectors/params", headers=make_headers(_admin_user()))
+
+    assert resp.status_code == 403
+    assert _SECRET not in resp.text
+
+
+def test_params_served_to_browser_session_cookie(client_with_admin, monkeypatch):
+    client, token = client_with_admin
+    monkeypatch.setattr("app.instance_config.get_gws_oauth_credentials", lambda: _gws_creds())
+    client.cookies.set("access_token", token)
+    try:
+        resp = client.get("/api/connectors/params")
+    finally:
+        client.cookies.clear()
+
+    assert resp.status_code == 200
+    assert resp.json()["params"]["connector-gws"]["AGNES_GWS_CLIENT_SECRET"] == _SECRET
+
+
+@pytest.mark.parametrize("surface", ["all", "stack"])
+@pytest.mark.parametrize("scope", ["cli-login", "general", None])
+def test_params_served_to_user_pat(client_with_admin, monkeypatch, surface, scope):
+    client, _token = client_with_admin
+    monkeypatch.setattr("app.instance_config.get_gws_oauth_credentials", lambda: _gws_creds())
+    pat = _mint_user_pat(_admin_user(), surface=surface, extra_claims={"scope": scope} if scope else None)
+
+    resp = client.get("/api/connectors/params", headers={"Authorization": f"Bearer {pat}"})
+
+    assert resp.status_code == 200
+    assert resp.json()["params"]["connector-gws"]["AGNES_GWS_CLIENT_SECRET"] == _SECRET
+
+
+@pytest.mark.parametrize("surface", ["all", "stack"])
+def test_params_served_to_pat_minted_by_the_tokens_endpoint(client_with_admin, monkeypatch, surface):
+    client, token = client_with_admin
+    monkeypatch.setattr("app.instance_config.get_gws_oauth_credentials", lambda: _gws_creds())
+    minted = client.post(
+        "/auth/tokens",
+        json={"name": "cli", "surface": surface},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert minted.status_code == 201, minted.text
+
+    resp = client.get("/api/connectors/params", headers={"Authorization": f"Bearer {minted.json()['token']}"})
+
+    assert resp.status_code == 200
+    assert resp.json()["params"]["connector-gws"]["AGNES_GWS_CLIENT_SECRET"] == _SECRET
+
+
+@pytest.mark.parametrize("scope", ["mcp-headless", "cowork", "cowork-bundle"])
+def test_params_refused_for_delegated_user_pats(client_with_admin, monkeypatch, scope):
+    client, _token = client_with_admin
+    monkeypatch.setattr("app.instance_config.get_gws_oauth_credentials", lambda: _gws_creds())
+    pat = _mint_user_pat(_admin_user(), extra_claims={"scope": scope})
+
+    resp = client.get("/api/connectors/params", headers={"Authorization": f"Bearer {pat}"})
+
+    assert resp.status_code == 403
+    assert _SECRET not in resp.text

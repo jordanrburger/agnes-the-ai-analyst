@@ -1,4 +1,4 @@
-"""CLI: `agnes admin usage llm-cost|llm-calls|feedback` — mirrors `chat-cost`.
+"""CLI: `agnes admin telemetry llm-cost|llm-calls|feedback` — mirrors `chat-cost`.
 
 A purely mocked ``get_client()`` asserts the request shape (path + params)
 each command builds and how it renders a table / `--json`; the typed-501
@@ -15,9 +15,9 @@ import re
 from unittest.mock import MagicMock
 
 import pytest
-from typer.testing import CliRunner
 
 import cli.commands.admin_usage as mod
+from tests._cli import CliRunner
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 

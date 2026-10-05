@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 from src.grant_scopes import EVERYONE as SCOPE_EVERYONE
@@ -348,12 +348,13 @@ class ResourceGrantsPgRepository:
         assigned_by: Optional[str] = None,
         source: Optional[str] = None,
         scope: Optional[str] = None,
+        *,
+        conn: Optional[Connection] = None,
     ) -> bool:
-        """Create a grant if it does not already exist. Returns True iff the
-        grant row exists after the call (whether newly inserted or pre-existing).
-
-        Uses INSERT … ON CONFLICT DO NOTHING so repeated calls on every boot
-        are idempotent and cheap.
+        """Create a grant if it does not already exist, and widen a
+        membership-only row on the same key to ``scope`` when one is given.
+        Returns True iff the grant row exists after the call (whether newly
+        inserted or pre-existing).
 
         ``source`` names the SURFACE that wrote this grant
         (``src.grant_sources``) — ``assigned_by`` answers who, which is a
@@ -367,6 +368,12 @@ class ResourceGrantsPgRepository:
         ``(group_id, resource_type, resource_id)``, so an everyone-grant is
         idempotent for the same reason a group grant is: every everyone-grant
         for a resource shares one carrier group.
+
+        ``conn`` runs the insert in the CALLER's transaction instead of its
+        own (the artifact sharing PUT writes group grants, levels, direct
+        grants and the share-generation bump atomically). An integrity error
+        then propagates: swallowing it would leave the caller's transaction
+        aborted behind a ``True``.
         """
         scope = normalize_scope(scope)
         group_id = self._carrier_or(group_id, scope)
@@ -388,16 +395,19 @@ class ResourceGrantsPgRepository:
             vals.append(":ri")
         cols += ["assigned_by", "source", "scope"]
         vals += [":ab", ":src", ":scope"]
+        statement = sa.text(
+            f"INSERT INTO resource_grants ({', '.join(cols)}) "
+            f"VALUES ({', '.join(vals)}) "
+            f"ON CONFLICT (group_id, resource_type, resource_id) DO UPDATE "
+            f"SET scope = EXCLUDED.scope "
+            f"WHERE resource_grants.scope IS NULL AND EXCLUDED.scope IS NOT NULL"
+        )
+        if conn is not None:
+            conn.execute(statement, params)
+            return True
         try:
-            with self._engine.begin() as conn:
-                conn.execute(
-                    sa.text(
-                        f"INSERT INTO resource_grants ({', '.join(cols)}) "
-                        f"VALUES ({', '.join(vals)}) "
-                        f"ON CONFLICT (group_id, resource_type, resource_id) DO NOTHING"
-                    ),
-                    params,
-                )
+            with self._engine.begin() as own:
+                own.execute(statement, params)
         except IntegrityError:
             pass
         return True
@@ -465,12 +475,14 @@ class ResourceGrantsPgRepository:
             )
         return int(res.rowcount or 0)
 
-    def delete(self, grant_id: str) -> bool:
-        with self._engine.begin() as conn:
-            row = conn.execute(
-                sa.text("DELETE FROM resource_grants WHERE id = :id RETURNING 1"),
-                {"id": grant_id},
-            ).first()
+    def delete(self, grant_id: str, *, conn: Optional[Connection] = None) -> bool:
+        """Remove a grant by id. ``conn`` runs it in the caller's transaction
+        (see :meth:`ensure_grant`)."""
+        statement = sa.text("DELETE FROM resource_grants WHERE id = :id RETURNING 1")
+        if conn is not None:
+            return conn.execute(statement, {"id": grant_id}).first() is not None
+        with self._engine.begin() as own:
+            row = own.execute(statement, {"id": grant_id}).first()
         return row is not None
 
     def delete_by_resource(

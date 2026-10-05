@@ -9,7 +9,7 @@ import json
 from unittest.mock import patch, MagicMock
 
 import pytest
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 
 from cli.main import app
 from cli.commands.query import _auto_snapshot_id, _normalize_sql

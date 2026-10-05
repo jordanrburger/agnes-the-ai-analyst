@@ -67,9 +67,12 @@ Notes:
   no UI at all.
 - The `agnes_*` keys are Marker custom data; the Marker.io project settings
   decide which of them are mapped into the connected tracker's fields.
-- Set `silent: true` in `window.markerConfig` if you want the rail button to
-  be the only entry point and hide Marker's own floating button — see the
-  Marker.io widget documentation.
+- The rail button is the only entry point: when it hands off to Marker it
+  hides Marker's own floating launcher (`Marker.hide()` on the widget's
+  `load` event, and again on every `show`, because Marker re-shows the
+  launcher after a capture closes). Nothing to configure. Note that
+  `silent: true` in `window.markerConfig` does **not** hide the launcher — it
+  only mutes Marker's console logging.
 - The native dialog and `POST /api/issues` stay as the fallback: an instance
   without a widget, or a hand-off whose widget method throws, gets the dialog.
   `agnes issue report` and the `report_issue` MCP tool always file into the
@@ -109,7 +112,12 @@ caller who never attaches one never downloads it.
 ## Looking up your own reports
 
 **`/me/issues`** lists every report you've filed — status, replies and age
-at a glance — with a filter for open/resolved/all. Opening one shows the
+at a glance — with a filter for open/resolved/all. **Open means every report
+that is not resolved**, which includes one the support tracker has moved to
+`awaiting_customer`: that one badges as **Waiting for you** (**Waiting on
+reporter** in the admin queue) and means support has answered and is waiting
+on you. It is deliberately not a fourth tab, because a filter is the wrong
+place to learn that the ball is yours. Opening one shows the
 body, the auto-captured context rendered readably (page, version, browser,
 chat session, recent client errors), the screenshot when there is one, the
 comment thread, and a box to add a comment. It is a static page: everything
@@ -137,7 +145,8 @@ The **Category** column is the tracker's classification after triage
 two ordinary cases: a report filed minutes ago that nobody has triaged yet,
 and a legacy row that predates the tracker sending categories at all.
 Neither gets a placeholder. The column is left off the table altogether when
-the instance has no tracker configured to push (`support.push_secret`) AND no
+the instance has no tracker configured to push (`AGNES_SUPPORT_PUSH_SECRET`, from
+the environment or the vault) AND no
 report carries a category — the second half matters because retiring a
 tracker must not hide the classifications it already wrote. There is no kind picker
 on any surface: the classification is the tracker's, applied by whoever
@@ -163,7 +172,8 @@ agnes issue report "Tables render raw markdown while streaming" \
     --body "During streaming I see raw | and --- until the answer completes." \
     [--url URL] [--screenshot PATH] [--attach-doctor] [--json]
 
-agnes issue list [--status open|resolved|all] [--limit N] [--json]
+agnes issue list [--status active|open|awaiting_customer|resolved|all] [--limit N] [--json]
+                                    # active (the default) = everything not resolved
 agnes issue show ID                 # ID accepts 42, #42, iss_..., or a tracker key
 agnes issue comment ID "some text"
 ```
@@ -173,7 +183,7 @@ Any agent (the sandbox's own assistant, or an agent profile) can also answer
 from any other Agnes data:
 
 ```sql
-SELECT number, title, status, last_activity_at FROM agnes_issues WHERE status = 'open';
+SELECT number, title, status, last_activity_at FROM agnes_issues WHERE status <> 'resolved';
 SELECT body FROM agnes_issue_comments WHERE issue_id = 'iss_...';
 ```
 
@@ -192,7 +202,7 @@ second Resolve on an already-closed report surfaces the exact 409 message
 CLI and MCP surface underneath:
 
 ```bash
-agnes admin issue list [--status open|resolved|all] [--limit N] [--json]
+agnes admin issue list [--status active|open|awaiting_customer|resolved|all] [--limit N] [--json]
 agnes admin issue show ID
 agnes admin issue reply ID "some text"
 agnes admin issue resolve ID [--note "fixed in 0.99.0"]

@@ -18,10 +18,14 @@ from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
 from src.models.session_facets import SessionFacet
+from src.models.session_topics import SessionTopic, SessionTopicAssignment
+
+_DELETE_CHUNK = 1000
 
 #: Hard ceiling on a single list_facets page, whatever the caller asks for.
 MAX_PAGE = 500
@@ -42,10 +46,13 @@ class SessionFacetsPgRepository:
 
         The replace is guarded on ``conversation_end`` so a SLOWER extraction
         of an OLDER state cannot win. Two jobs can be in flight over the same
-        corpus — the queue dedupes a pending key, not a running one — and each
-        reads and extracts independently, so completion order is not read
-        order. Job A reads a thread ending 10:00, a turn lands, job B reads and
-        stores the 10:05 version, then A finishes last. An unguarded upsert
+        corpus — and each reads and extracts independently, so completion
+        order is not read order. (The job queue's idempotency key dedupes
+        against a RUNNING job too — see the partial unique index in
+        ``src/repositories/jobs_pg.py`` — but two jobs can still overlap when
+        one was enqueued under a different key, so this guard is not
+        redundant.) Job A reads a thread ending 10:00, a turn lands, job B
+        reads and stores the 10:05 version, then A finishes last. An unguarded upsert
         would leave A's stale facets stored permanently, because B has already
         advanced the watermark past that conversation and nothing revisits it.
 
@@ -61,10 +68,18 @@ class SessionFacetsPgRepository:
         ``session_facets:v2`` watermark, then A lands last and replaces it
         with v1 — permanently, since nothing at v2 revisits it.
 
-        Within one generation the version comparison is ``>=``, never ``>``: a
-        re-extraction at the same version is an equivalent result, and a
-        prompt-version BUMP must rewrite at the same ``conversation_end`` —
-        that rewrite is the entire point of the bump.
+        A prompt-version BUMP rewrites the row outright at the same
+        ``conversation_end`` — that rewrite is the entire point of the bump.
+        Within ONE generation a re-extraction is an equivalent result and
+        still writes, with one exception: it may not replace an
+        ``explicit_feedback`` verdict with anything else. An extraction that
+        read the conversation before a thumb arrived, and lands after the
+        late-feedback sweep reconciled it, carries exactly this equal pair;
+        letting it through would restore the pre-feedback verdict for good,
+        since feedback moves neither freshness field and the sweep's
+        watermark is already past that update. Rule 1's precedence, expressed
+        at the storage layer. An extraction that DID see the feedback
+        reconciles to ``explicit_feedback`` itself and is unaffected.
 
         Null policy — ``conversation_end`` is genuinely absent for a chat
         session whose last records carry no timestamp. A stored NULL is
@@ -78,7 +93,62 @@ class SessionFacetsPgRepository:
         """
         table = SessionFacet.__table__
         insert = pg_insert(table).values(**row)
-        update_cols = {c.name: insert.excluded[c.name] for c in table.columns if c.name not in ("source", "thread_id")}
+
+        # The VERDICT and the FACETS have different freshness clocks, and this
+        # is the verdict's.
+        #
+        # Two writers produce verdicts — a full extraction and the
+        # late-feedback sweep — and both read a feedback snapshot first. The
+        # conversation's own freshness pair cannot order them: an extraction
+        # that snapshotted a thumbs-down and then blocked in its LLM call
+        # writes at the same `(conversation_end, prompt_version)` as the sweep
+        # that has meanwhile applied the thumbs-up replacing it. Neither can
+        # `success_signal_source`, since BOTH rows say `explicit_feedback`.
+        # Whoever lands last wins, which is not a policy.
+        #
+        # `feedback_seen_at` is the version each verdict was computed from, so
+        # "newer feedback wins" becomes decidable. NULL orders below every
+        # timestamp — no feedback seen, an analyst row, or a row predating the
+        # column. Only the six verdict columns are held back: a stale-feedback
+        # extraction may still carry a genuinely newer transcript, and those
+        # facets should land.
+        #
+        # Deliberately NOT conditioned on `prompt_version`. The two are
+        # independent clocks: the prompt version orders MODEL-derived facets,
+        # `feedback_seen_at` orders the verdict. A newer generation that read
+        # the conversation before a thumb landed is still newer as an
+        # extraction and still rewrites every model facet — but it saw older
+        # feedback, and nothing about a prompt bump makes an older snapshot
+        # authoritative. A bump that saw the same feedback (or newer) does
+        # re-decide the verdict, which is what a bump is for.
+        keeps_stored_verdict = sa.and_(
+            table.c.feedback_seen_at.isnot(None),
+            sa.or_(
+                insert.excluded.feedback_seen_at.is_(None),
+                insert.excluded.feedback_seen_at < table.c.feedback_seen_at,
+            ),
+        )
+        verdict_cols = (
+            "task_succeeded",
+            "failure_type",
+            "failure_detail",
+            "failure_category",
+            "is_technical_failure",
+            "success_signal_source",
+            # Travels WITH the verdict it describes. Leaving it out would let
+            # a refused write still lower the row's recorded feedback version,
+            # and the next equally-stale write would then compare as fresh.
+            "feedback_seen_at",
+        )
+        update_cols = {
+            c.name: (
+                sa.case((keeps_stored_verdict, table.c[c.name]), else_=insert.excluded[c.name])
+                if c.name in verdict_cols
+                else insert.excluded[c.name]
+            )
+            for c in table.columns
+            if c.name not in ("source", "thread_id")
+        }
         stmt = insert.on_conflict_do_update(
             index_elements=["source", "thread_id"],
             set_=update_cols,
@@ -88,7 +158,12 @@ class SessionFacetsPgRepository:
                     insert.excluded.conversation_end.isnot(None),
                     sa.or_(
                         insert.excluded.conversation_end > table.c.conversation_end,
-                        # Same state: the newer EXTRACTION GENERATION wins.
+                        # Same state: the newer EXTRACTION GENERATION wins,
+                        # and an equivalent re-extraction at the same
+                        # generation still writes — the verdict it carries is
+                        # policed by `keeps_stored_verdict` above rather than
+                        # by refusing the whole row, so its facets land either
+                        # way.
                         sa.and_(
                             insert.excluded.conversation_end == table.c.conversation_end,
                             insert.excluded.prompt_version >= table.c.prompt_version,
@@ -105,7 +180,128 @@ class SessionFacetsPgRepository:
         with self._engine.begin() as conn:
             return conn.execute(stmt).first() is not None
 
+    def update_reconciliation(
+        self,
+        *,
+        source: str,
+        thread_id: str,
+        expected_conversation_end: datetime | None,
+        expected_prompt_version: int | None,
+        extracted_at: datetime,
+        task_succeeded: bool,
+        failure_type: str,
+        failure_detail: str,
+        failure_category: str | None,
+        is_technical_failure: bool,
+        success_signal_source: str,
+        feedback_seen_at: datetime | None = None,
+    ) -> bool:
+        """Rewrite ONLY the reconciled verdict on one already-stored row.
+
+        The late-feedback sweep's write (``app/worker/kinds_session_facets.py``).
+        A thumb landing after extraction changes the verdict but nothing the
+        model said, so this deliberately is not :meth:`upsert`: re-writing the
+        whole row would hand the sweep's *stale copy* of every LLM-extracted
+        column back to the database. That is a live race, not a hypothetical
+        one — a concurrent fresh extraction at the SAME ``(conversation_end,
+        prompt_version)`` passes :meth:`upsert`'s freshness guard (the version
+        comparison there is ``>=``), so an equal-pair rewrite would silently
+        undo it and the guard could not tell. Touching six columns cannot.
+
+        The compare-and-set on ``(conversation_end, prompt_version)`` covers
+        the other direction: a fresh extraction that moved the row on between
+        the sweep's read and this write. The verdict was computed against a
+        row that no longer exists, so it is dropped rather than applied —
+        returning False.
+
+        A False is NOT a benign outcome the caller may ignore. The obvious
+        reading — "a newer row replaced it, and that extraction reconciled
+        the same feedback itself" — is false whenever the extraction read the
+        conversation BEFORE the thumb landed: its newer ``conversation_end``
+        wins outright in :meth:`upsert` (the equal-pair downgrade rule above
+        does not apply), so the stored verdict never saw the feedback. The
+        caller re-reads and re-decides against whatever row actually won, and
+        holds its cursor while any remain unresolved.
+
+        ``IS NOT DISTINCT FROM``, not ``=``: ``conversation_end`` is
+        genuinely NULL for a session whose messages carry no timestamp, and
+        ``= NULL`` is never true — such a row could never be swept at all.
+        """
+        table = SessionFacet.__table__
+        # Built in Python rather than as a bare SQL literal: a NULL bind with
+        # no type attached makes Postgres refuse the statement outright
+        # ("could not determine data type"). A caller with no observed
+        # feedback can only win against a row that has none either.
+        feedback_at_least_as_new = (
+            table.c.feedback_seen_at.is_(None)
+            if feedback_seen_at is None
+            else sa.or_(
+                table.c.feedback_seen_at.is_(None),
+                sa.literal(feedback_seen_at, sa.DateTime(timezone=True)) >= table.c.feedback_seen_at,
+            )
+        )
+        stmt = (
+            sa.update(table)
+            .where(
+                sa.and_(
+                    table.c.source == source,
+                    table.c.thread_id == thread_id,
+                    table.c.conversation_end.is_not_distinct_from(expected_conversation_end),
+                    table.c.prompt_version.is_not_distinct_from(expected_prompt_version),
+                    # The conversation pair alone cannot order two SWEEPS of
+                    # the same unchanged conversation. Sweep A reads a
+                    # thumbs-down and stalls; the user flips to thumbs-up and
+                    # sweep B stores it; A then finishes, its pair still
+                    # matches, and it restores the withdrawn failure. Both
+                    # handlers can genuinely be in flight (the queue dedupes a
+                    # pending key, not a running one, and the manual enqueue
+                    # path has no key at all). So the same feedback ordering
+                    # `upsert` applies is applied here: a verdict computed
+                    # from older feedback never replaces one computed from
+                    # newer.
+                    feedback_at_least_as_new,
+                )
+            )
+            .values(
+                extracted_at=extracted_at,
+                task_succeeded=task_succeeded,
+                failure_type=failure_type,
+                failure_detail=failure_detail,
+                failure_category=failure_category,
+                is_technical_failure=is_technical_failure,
+                success_signal_source=success_signal_source,
+                # The feedback version this verdict was computed from — what
+                # later writers order themselves against.
+                feedback_seen_at=feedback_seen_at,
+            )
+            .returning(table.c.thread_id)
+        )
+        with self._engine.begin() as conn:
+            return conn.execute(stmt).first() is not None
+
     # -- reads ----------------------------------------------------------
+
+    def rows_for_threads(self, source: str, thread_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """Stored rows for an explicit list of thread ids, keyed by thread id.
+
+        The late-feedback sweep's read. It needs the WHOLE row (the stored
+        verdict, its provenance, and the freshness pair to compare-and-set
+        on), for a handful of ids the feedback table named — so neither
+        :meth:`get_cache_keys` (keys only, whole corpus) nor
+        :meth:`list_facets` (no thread filter) answers it.
+
+        Scoped by ``source`` because ``thread_id`` alone is not the key: the
+        two corpora mint ids independently. Ids with no stored row are simply
+        absent from the result — that conversation has not been extracted
+        yet, and the main walk will pick it up with the feedback already
+        folded in.
+        """
+        if not thread_ids:
+            return {}
+        table = SessionFacet.__table__
+        stmt = sa.select(table).where(sa.and_(table.c.source == source, table.c.thread_id.in_(list(thread_ids))))
+        with self._engine.connect() as conn:
+            return {r.thread_id: dict(r._mapping) for r in conn.execute(stmt)}
 
     def get_cache_keys(self, source: str) -> dict[str, tuple[datetime | None, int | None]]:
         """``{thread_id: (conversation_end, prompt_version)}`` for one corpus.
@@ -343,12 +539,18 @@ class SessionFacetsPgRepository:
     #: which therefore returned the WHOLE corpus.
     UNCLASSIFIED = "__unclassified__"
 
-    def _flag_conditions(self) -> dict[str, Any]:
+    @classmethod
+    def _flag_conditions(cls) -> dict[str, Any]:
         """Every Stage-1 quality check, defined ONCE.
 
-        `audit` counts these and `_facet_filters` selects by them. Two copies
-        would let the number on a card and the rows behind it drift apart,
-        which is the one thing a drill-through must never do.
+        `audit` counts these, `_facet_filters` selects by them, and the
+        sessions browser's review queue asks the same question from another
+        table through `any_flag_sql()` below. Two copies would let the number
+        on a card and the rows behind it drift apart, which is the one thing
+        a drill-through must never do.
+
+        A classmethod because that third caller has no repository instance —
+        and needs none: every threshold here is a class attribute.
         """
         table = SessionFacet.__table__
         no_category = sa.or_(
@@ -359,22 +561,23 @@ class SessionFacetsPgRepository:
         return {
             "low_confidence": sa.and_(
                 table.c.task_success_confidence.isnot(None),
-                table.c.task_success_confidence < self.LOW_CONFIDENCE_BELOW,
+                table.c.task_success_confidence < cls.LOW_CONFIDENCE_BELOW,
             ),
             # A contradiction is the row disagreeing with ITSELF: the verdict
             # says one thing while the sentiment and satisfaction the same
-            # extraction produced say the other. Explicit user feedback is
-            # not a contradiction — reconciliation Rule 1 is SUPPOSED to
-            # override the model there, and counting that as a defect would
-            # flag the feature working correctly.
+            # extraction produced say the other. Explicit user feedback and
+            # an external outcome are not contradictions — reconciliation
+            # Rules 1-2 are SUPPOSED to override the model there, and
+            # counting that as a defect would flag the feature working
+            # correctly.
             "contradiction": sa.and_(
-                table.c.success_signal_source != "explicit_feedback",
+                table.c.success_signal_source.notin_(("explicit_feedback", "external_outcome")),
                 sa.or_(
                     sa.and_(
                         table.c.task_succeeded.is_(True),
                         sa.or_(
                             table.c.user_sentiment.in_(("negative", "frustrated")),
-                            table.c.estimated_satisfaction <= self.DISSATISFIED_AT_OR_BELOW,
+                            table.c.estimated_satisfaction <= cls.DISSATISFIED_AT_OR_BELOW,
                         ),
                     ),
                     # Symmetric with the branch above: EITHER opposing signal
@@ -387,7 +590,7 @@ class SessionFacetsPgRepository:
                         table.c.task_succeeded.is_(False),
                         sa.or_(
                             table.c.user_sentiment == "positive",
-                            table.c.estimated_satisfaction >= self.SATISFIED_AT_OR_ABOVE,
+                            table.c.estimated_satisfaction >= cls.SATISFIED_AT_OR_ABOVE,
                         ),
                     ),
                 ),
@@ -499,6 +702,10 @@ class SessionFacetsPgRepository:
         "task_success_confidence",
         "success_signal_source",
         "task_label",
+        # Carried so the sessions search can match the analysis pipeline's own
+        # one-line description of a conversation — PII-free by construction,
+        # already stored, and free to match compared with reading the file.
+        "task_summary",
     )
 
     def outcomes_for(self, keys: Sequence[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
@@ -527,6 +734,7 @@ class SessionFacetsPgRepository:
                 "confidence": r["task_success_confidence"],
                 "decided_by": r["success_signal_source"],
                 "label": r["task_label"],
+                "summary": r["task_summary"],
                 "source": r["source"],
             }
             for r in rows
@@ -665,3 +873,80 @@ class SessionFacetsPgRepository:
             stmt = stmt.where(term)
         with self._engine.connect() as conn:
             return int(conn.execute(stmt).scalar() or 0)
+
+    def iter_text_facets(self):
+        """``(source, thread_id, task_label, task_summary)`` for every analysed row.
+
+        Only the fields that compose the embedded text (see
+        ``src/session_analysis/facet_text.py::compose_facet_text``), so the
+        clustering path never pulls the wide row it does not need.
+        """
+        stmt = sa.select(
+            SessionFacet.source,
+            SessionFacet.thread_id,
+            SessionFacet.task_label,
+            SessionFacet.task_summary,
+        ).order_by(SessionFacet.source, SessionFacet.thread_id)
+        with self._engine.connect() as conn:
+            for r in conn.execute(stmt):
+                yield {"source": r[0], "thread_id": r[1], "task_label": r[2], "task_summary": r[3]}
+
+    def get(self, source: str, thread_id: str) -> dict[str, Any] | None:
+        """One conversation's full facet row, or ``None``.
+
+        Used by the fit job to look up a topic medoid's ``task_label`` for
+        its provisional name — a single-row read, not a page.
+        """
+        stmt = sa.select(SessionFacet).where((SessionFacet.source == source) & (SessionFacet.thread_id == thread_id))
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).mappings().first()
+        return dict(row) if row else None
+
+    def delete_threads(self, keys: Sequence[tuple[str, str]]) -> int:
+        wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
+        facets = SessionFacet.__table__
+        assignments = SessionTopicAssignment.__table__
+        topics = SessionTopic.__table__
+        deleted = 0
+        with self._engine.begin() as conn:
+            for start in range(0, len(wanted), _DELETE_CHUNK):
+                chunk = wanted[start : start + _DELETE_CHUNK]
+                conn.execute(
+                    sa.delete(assignments).where(sa.tuple_(assignments.c.source, assignments.c.thread_id).in_(chunk))
+                )
+                conn.execute(
+                    sa.update(topics)
+                    .where(sa.tuple_(topics.c.medoid_source, topics.c.medoid_thread_id).in_(chunk))
+                    .values(medoid_source=None, medoid_thread_id=None, provisional_name=None)
+                )
+                result = conn.execute(
+                    sa.delete(facets).where(sa.tuple_(facets.c.source, facets.c.thread_id).in_(chunk))
+                )
+                deleted += result.rowcount or 0
+        return deleted
+
+
+def any_flag_sql() -> str:
+    """"This conversation deserves a second look", as PostgreSQL text.
+
+    The sessions browser's review queue lives in another repository over
+    another table (`usage_session_summary`), and that query is built as SQL
+    strings rather than SQLAlchemy Core — so the only way for it to ask this
+    question WITHOUT restating the thresholds is to compile the conditions
+    that already exist here. Restating them is what the `_flag_conditions`
+    docstring forbids: the queue and the audit page would then disagree about
+    which conversations are flagged, and nothing would say which was right.
+
+    Literal binds are safe and necessary: every value inlined is a numeric
+    threshold or a vocabulary constant from this module — no caller input
+    reaches it — and a parameterized fragment cannot be embedded in another
+    repository's hand-built statement without colliding with its parameter
+    names.
+    """
+    condition = sa.or_(*SessionFacetsPgRepository._flag_conditions().values())
+    return str(
+        condition.compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )

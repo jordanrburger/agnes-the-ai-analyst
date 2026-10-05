@@ -27,6 +27,7 @@ Verifies:
 
 from __future__ import annotations
 
+from datetime import UTC
 
 import pytest
 
@@ -88,6 +89,12 @@ class TestRegisterAllKinds:
         "analytics-rebuild",
         "collections-purge",
         "webhook-deliver",
+        "artifact-webhook-deliver",
+        "artifact-mention-deliver",
+        "artifact-watch-deliver",
+        "artifact-watch-relay",
+        "artifacts-summarize",
+        "artifacts-code-review",
         "knowledge-packaging",
         "corpus-extraction",
         "corpus-extraction-shard",
@@ -95,9 +102,21 @@ class TestRegisterAllKinds:
         "sharepoint-subtree-sweep",
         "sharepoint-facts-extraction",
         "conversation-export",
+        "artifacts-blob-delete",
+        "artifacts-reserved-expire",
+        "artifacts-reconcile",
+        "artifacts-index",
+        "artifacts-expiry-reminders",
+        "artifacts-usage-telemetry-flush",
+        "artifacts-usage-daily",
+        "wallet-reconcile",
+        "wallet-catalog-sync",
+        "artifacts-refresh",
         "session-facets",
         "next-action-mining",
         "support-sync",
+        "session-topics-assign",
+        "session-topics-fit",
     }
 
     def test_registers_unconditional_kinds_without_chat_manager(self):
@@ -230,7 +249,7 @@ class TestRegisterAllKinds:
         long the underlying job may legitimately run (the heartbeat, not
         this lease, covers that — see the module docstring's lease/retry
         tuning note)."""
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
         from app.worker.kinds import register_all_kinds
         from app.worker.registry import JOB_KINDS
@@ -242,12 +261,12 @@ class TestRegisterAllKinds:
         for kind in ("corpus-extraction", "data-refresh"):
             lease_seconds = JOB_KINDS[kind].lease_seconds
             repo.enqueue(kind, {})
-            before = datetime.now(timezone.utc)
+            before = datetime.now(UTC)
             claimed = repo.claim_next(kinds=[kind], worker_id="dead-worker", lease_seconds=lease_seconds)
             assert claimed is not None
             lease_expires_at = claimed["lease_expires_at"]
             if lease_expires_at.tzinfo is None:
-                lease_expires_at = lease_expires_at.replace(tzinfo=timezone.utc)
+                lease_expires_at = lease_expires_at.replace(tzinfo=UTC)
             assert lease_expires_at - before <= timedelta(minutes=10), (
                 f"{kind}: lease_expires_at {lease_expires_at.isoformat()} is more than 10 minutes "
                 f"out — a dead worker's job would stay unreclaimable that long"
@@ -286,7 +305,7 @@ class TestAgentResponseRoleSplitRegistration:
         `register_all_kinds()` once CHAT-INIT settles to a real manager."""
         from app.chat.manager import set_current_chat_manager
         from app.worker.kinds import register_all_kinds
-        from app.worker.registry import LIGHT_LANE, JOB_KINDS
+        from app.worker.registry import JOB_KINDS, LIGHT_LANE
 
         set_current_chat_manager(object())  # any non-None sentinel — only identity matters here
         register_all_kinds()
@@ -913,7 +932,7 @@ class TestSharePointFactsExtractionHandler:
     — mirrors ``TestCorpusExtractionHandler`` exactly: this handler owns
     only the ``sharepoint.enabled`` gate, same posture as
     ``corpus-extraction``. The stage's own two cost/surface gates
-    (``extraction.facts.enabled`` / ``facts.enabled``) are
+    (``extraction.facts.enabled`` / ``graph.enabled``) are
     ``run_standalone_facts_extraction``'s own job and are covered by
     ``tests/test_facts_extraction.py``, not duplicated here.
     """
@@ -995,10 +1014,10 @@ class TestSharePointFactsExtractionHandler:
         from connectors.sharepoint.facts_extraction import FactsExtractionDisabled
 
         monkeypatch.setattr("app.instance_config.get_value", _config_get_value(self._ENABLED_CONFIG))
-        self._stub_run(monkeypatch, boom=FactsExtractionDisabled("facts.enabled is off"))
+        self._stub_run(monkeypatch, boom=FactsExtractionDisabled("graph.enabled is off"))
         handler = self._register()
 
-        with pytest.raises(FactsExtractionDisabled, match="facts.enabled"):
+        with pytest.raises(FactsExtractionDisabled, match="graph.enabled"):
             handler({"connection_id": "conn1"})
 
     def test_lease_and_retry_posture_mirror_corpus_extraction(self):

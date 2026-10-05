@@ -25,12 +25,11 @@ test_chat_session_url_sync.py — there is no headless browser in CI.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import duckdb
 import pytest
 
 from app.chat.config import ChatConfig
@@ -39,7 +38,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 from tests.chat_fakes import FakeHandle
 
 CHAT_JS = Path("app/web/static/js/chat.js")
@@ -58,8 +57,7 @@ def _make_manager(
     idle_ttl_seconds: int = 30 * 60,
     on_detach: str = "pause",
 ) -> ChatManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir(exist_ok=True)
@@ -107,8 +105,8 @@ def _seat_live(
         user_email="u@x",
         state=SessionState.ACTIVE,
         handle=cast(Any, FakeHandle()),
-        started_at=datetime.now(timezone.utc),
-        last_activity=last_activity or datetime.now(timezone.utc),
+        started_at=datetime.now(UTC),
+        last_activity=last_activity or datetime.now(UTC),
         sinks=sinks if sinks is not None else [],
     )
     live.turn_in_flight = turn_in_flight
@@ -236,7 +234,7 @@ class TestReaperRespectsAnInFlightTurn:
 
         async def _run():
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-            stale = datetime.now(timezone.utc) - timedelta(seconds=600)
+            stale = datetime.now(UTC) - timedelta(seconds=600)
             _seat_live(mgr, s.id, turn_in_flight=True, last_activity=stale)
             await mgr._reap_once()
             assert mgr._live[s.id].state == SessionState.ACTIVE
@@ -249,7 +247,7 @@ class TestReaperRespectsAnInFlightTurn:
 
         async def _run():
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-            stale = datetime.now(timezone.utc) - timedelta(seconds=600)
+            stale = datetime.now(UTC) - timedelta(seconds=600)
             _seat_live(mgr, s.id, turn_in_flight=False, last_activity=stale)
             await mgr._reap_once()
             assert mgr._live[s.id].state == SessionState.PAUSED
@@ -277,7 +275,7 @@ class TestReaperRespectsAnInFlightTurn:
 
         async def _run():
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-            stale = datetime.now(timezone.utc) - timedelta(seconds=600)
+            stale = datetime.now(UTC) - timedelta(seconds=600)
             _seat_live(mgr, s.id, turn_in_flight=True, last_activity=stale)
             await mgr._reap_once()
             assert mgr._live[s.id].state == SessionState.ACTIVE
@@ -379,9 +377,7 @@ class TestUserMessageIdempotency:
         from app.chat.manager import claim_user_message
 
         async def _run():
-            results = await asyncio.gather(
-                *[claim_user_message("chat_x", "submit-1") for _ in range(5)]
-            )
+            results = await asyncio.gather(*[claim_user_message("chat_x", "submit-1") for _ in range(5)])
             assert results.count(True) == 1
 
         asyncio.run(_run())
@@ -399,22 +395,64 @@ class TestUserMessageIdempotency:
         real_limits = mgr._enforce_sender_limits
 
         async def _yielding_limits(*args, **kwargs):
-            await asyncio.sleep(0)          # hand control to the other send
+            await asyncio.sleep(0)  # hand control to the other send
             return await real_limits(*args, **kwargs)
 
         monkeypatch.setattr(mgr, "_enforce_sender_limits", _yielding_limits)
+
+        from app.chat.manager import UserMessageClaimBusy
 
         async def _run():
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
             ws = MagicMock()
             ws.send_json = AsyncMock()
             _seat_live(mgr, s.id, sinks=[SinkEntry(participant_email="u@x", sink=ws)])
-            await asyncio.gather(
+            results = await asyncio.gather(
                 mgr.send_user_message(s.id, "same question", client_msg_id="submit-1"),
                 mgr.send_user_message(s.id, "same question", client_msg_id="submit-1"),
+                return_exceptions=True,
             )
             msgs = [m for m in mgr._repo.list_messages(s.id) if m.role == "user"]
             assert len(msgs) == 1
+            # One send persisted the row; the other found the claim taken.
+            # Round 10: a taken claim whose row is not confirmed yet is NOT a
+            # duplicate to acknowledge — it is reported as busy so the caller
+            # waits and asks again (or, had the winner already finished, the
+            # process cache answers None: a confirmed duplicate).
+            landed = [r for r in results if isinstance(r, str)]
+            assert landed == [msgs[0].id]
+            (other,) = [r for r in results if not isinstance(r, str)]
+            assert other is None or isinstance(other, UserMessageClaimBusy), other
+            # Asked again once the winner is done: a confirmed duplicate.
+            assert await mgr.send_user_message(s.id, "same question", client_msg_id="submit-1") is None
+            assert len([m for m in mgr._repo.list_messages(s.id) if m.role == "user"]) == 1
+
+        asyncio.run(_run())
+
+    def test_polling_a_busy_claim_runs_no_send_and_reads_the_claim(self, tmp_path):
+        """Devin Review on #2701, round 11: waiting on another producer's
+        claim by re-sending re-ran the sender-limit accounting every tick.
+        `poll_busy_claim` reads instead: the claim held → busy; released →
+        a fresh attempt is due; the row (or this process's own acceptance)
+        → landed, a confirmed duplicate."""
+        from types import SimpleNamespace
+
+        from app.chat.manager import claim_user_message, release_user_message_claim
+
+        mgr = _make_manager(tmp_path)
+
+        async def _run():
+            s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+            assert await claim_user_message(s.id, "submit-1") is True
+            assert await mgr.poll_busy_claim(s.id, "submit-1") == "busy"
+            await release_user_message_claim(s.id, "submit-1")
+            assert await mgr.poll_busy_claim(s.id, "submit-1") == "released"
+            mgr._repo.get_message_by_client_msg_id = lambda session_id, client_msg_id: SimpleNamespace(id="msg-x")
+            assert await mgr.poll_busy_claim(s.id, "submit-1") == "landed"
+            mgr._repo.get_message_by_client_msg_id = lambda session_id, client_msg_id: None
+            assert await mgr.poll_busy_claim(s.id, "submit-1") == "landed", "remembered as accepted once seen"
+            assert await mgr.poll_busy_claim(s.id, "submit-2") == "released"
+            assert [m for m in mgr._repo.list_messages(s.id) if m.role == "user"] == []
 
         asyncio.run(_run())
 
@@ -462,6 +500,141 @@ class TestUserMessageIdempotency:
 
         asyncio.run(_run())
 
+    def test_a_second_cancellation_during_cleanup_still_releases_a_won_claim(self, tmp_path, monkeypatch):
+        """Devin review on #2944: a shutdown drain (or any caller) can cancel
+        the same call more than once. With the lock-handshake design
+        (``_ClaimAcquireState``) the SECOND cancellation lands on an already
+        -cancelled task and is a no-op — nothing here re-awaits anything — but
+        the claim must still end up released once the worker thread, still
+        running in the background, actually finishes and sees this call
+        marked ``abandoned``."""
+        import asyncio
+        import threading
+
+        import app.chat.manager as mgr_mod
+        from app.coordination.factory import coordination
+
+        backend = coordination()
+        real_acquire = backend.lease_acquire
+        real_release = backend.lease_release
+        in_acquire = threading.Event()
+        let_go = threading.Event()
+        released = threading.Event()
+
+        def gated_acquire(name, holder_id, *, ttl_s):
+            in_acquire.set()
+            let_go.wait(5)
+            return real_acquire(name, holder_id, ttl_s=ttl_s)
+
+        def tracked_release(name, holder_id):
+            real_release(name, holder_id)
+            released.set()
+
+        monkeypatch.setattr(backend, "lease_acquire", gated_acquire)
+        monkeypatch.setattr(backend, "lease_release", tracked_release)
+
+        async def _run():
+            task = asyncio.ensure_future(mgr_mod.claim_user_message("chat_x", "submit-1"))
+            await asyncio.to_thread(in_acquire.wait, 5)
+            task.cancel()  # 1st cancellation: still inside the acquire await.
+            await asyncio.sleep(0.02)
+            task.cancel()  # 2nd, redundant cancellation of an already-finished task.
+            await asyncio.sleep(0.02)
+            let_go.set()  # only now does the worker thread's acquire actually run.
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            # The worker thread does its own release once it sees `abandoned`
+            # — wait for that release to actually happen rather than racing it.
+            await asyncio.to_thread(released.wait, 5)
+            assert not await mgr_mod.is_user_message_claimed("chat_x", "submit-1")
+
+        asyncio.run(_run())
+
+    def test_repeated_cancellation_of_the_same_call_never_hangs_cleanup(self, tmp_path, monkeypatch):
+        """Devin review on #2944: a shutdown sweep can cancel the same call
+        repeatedly (there is no separate "acquire task" any more for it to
+        cancel independently — the lock handshake replaced that design
+        entirely, which is precisely what removes the risk the original
+        finding described: a cleanup loop re-awaiting an already-done
+        Future/Task without ever suspending). This is a regression guard
+        against ever reintroducing such a loop."""
+        import asyncio
+        import threading
+
+        import app.chat.manager as mgr_mod
+        from app.coordination.factory import coordination
+
+        backend = coordination()
+        real_acquire = backend.lease_acquire
+        in_acquire = threading.Event()
+        let_go = threading.Event()
+
+        def gated_acquire(name, holder_id, *, ttl_s):
+            in_acquire.set()
+            let_go.wait(5)
+            return real_acquire(name, holder_id, ttl_s=ttl_s)
+
+        monkeypatch.setattr(backend, "lease_acquire", gated_acquire)
+
+        async def _run():
+            task = asyncio.ensure_future(mgr_mod.claim_user_message("chat_z", "submit-3"))
+            await asyncio.to_thread(in_acquire.wait, 5)
+            for _ in range(5):
+                task.cancel()
+                await asyncio.sleep(0.01)
+            let_go.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+        asyncio.run(asyncio.wait_for(_run(), timeout=5))
+
+    def test_the_worker_releases_a_claim_won_after_the_caller_gave_up(self, tmp_path, monkeypatch):
+        """Devin review on #2944 (the ordering the shield/loop design still
+        got wrong): the caller is cancelled WHILE the worker thread is
+        blocked before it ever calls ``lease_acquire`` — only afterward is
+        the worker allowed to proceed and actually win the lease. The old
+        best-effort release fired immediately on cancellation, before the
+        worker had won anything, so a lease won afterward stayed orphaned.
+        The lock handshake instead has the WORKER release it, and only after
+        the real acquire — so the release can never run before the win it is
+        releasing."""
+        import asyncio
+        import threading
+
+        import app.chat.manager as mgr_mod
+        from app.coordination.factory import coordination
+
+        backend = coordination()
+        real_acquire = backend.lease_acquire
+        real_release = backend.lease_release
+        in_acquire = threading.Event()
+        let_go = threading.Event()
+        released = threading.Event()
+
+        def gated_acquire(name, holder_id, *, ttl_s):
+            in_acquire.set()  # the worker has reached the gate...
+            let_go.wait(5)  # ...and blocks here, BEFORE calling the real acquire.
+            return real_acquire(name, holder_id, ttl_s=ttl_s)
+
+        def tracked_release(name, holder_id):
+            real_release(name, holder_id)
+            released.set()
+
+        monkeypatch.setattr(backend, "lease_acquire", gated_acquire)
+        monkeypatch.setattr(backend, "lease_release", tracked_release)
+
+        async def _run():
+            task = asyncio.ensure_future(mgr_mod.claim_user_message("chat_order", "submit-4"))
+            await asyncio.to_thread(in_acquire.wait, 5)
+            task.cancel()  # the caller gives up FIRST...
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            let_go.set()  # ...only now does the worker proceed and win the lease.
+            await asyncio.to_thread(released.wait, 5)
+            assert not await mgr_mod.is_user_message_claimed("chat_order", "submit-4")
+
+        asyncio.run(_run())
+
     def test_no_id_never_claims_anything(self, tmp_path, monkeypatch):
         """Slack, headless and the agent runtime pass no id — they must not
         start writing claims into the coordination backend."""
@@ -485,18 +658,59 @@ class TestUserMessageIdempotency:
     def test_the_thin_producer_claims_through_the_same_helper(self, tmp_path):
         """The forwarded path is where a role-split deployment persists, so a
         guard that lived only in the manager's process would not cover it."""
+        from types import SimpleNamespace
+
+        from app.chat.manager import UserMessageClaimBusy, produce_inbound_user_message
+
+        mgr = _make_manager(tmp_path)
+
+        async def _run():
+            s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+            await produce_inbound_user_message(mgr._repo, mgr._config, s.id, "forwarded", client_msg_id="submit-1")
+            # Round 10: the thin producer has no process cache, so a refused
+            # claim is judged by the row alone. The frozen DuckDB backend
+            # cannot look a submit id up (no column) — not confirmed, so the
+            # second call reports the claim as busy rather than swallowing
+            # the submit as a duplicate…
+            with pytest.raises(UserMessageClaimBusy):
+                await produce_inbound_user_message(mgr._repo, mgr._config, s.id, "forwarded", client_msg_id="submit-1")
+            # …and where the row IS found (Postgres), it is dropped quietly.
+            mgr._repo.get_message_by_client_msg_id = lambda session_id, client_msg_id: SimpleNamespace(id="msg-x")
+            await produce_inbound_user_message(mgr._repo, mgr._config, s.id, "forwarded", client_msg_id="submit-1")
+            msgs = [m for m in mgr._repo.list_messages(s.id) if m.role == "user"]
+            assert len(msgs) == 1
+
+        asyncio.run(_run())
+
+    def test_the_thin_producer_marks_a_publish_failure_that_came_after_its_persist(self, tmp_path):
+        """Devin Review on #2701: a cross-gateway publish that fails AFTER the
+        row was written must not read as "nothing was saved" — the client
+        would resend and land a second row. The exception keeps its type
+        (the Slack bot catches it) but carries the persisted row's id."""
+        from app.chat import inbound
         from app.chat.manager import produce_inbound_user_message
 
         mgr = _make_manager(tmp_path)
 
         async def _run():
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-            for _ in range(2):
-                await produce_inbound_user_message(
-                    mgr._repo, mgr._config, s.id, "forwarded", client_msg_id="submit-1"
-                )
-            msgs = [m for m in mgr._repo.list_messages(s.id) if m.role == "user"]
-            assert len(msgs) == 1
+
+            async def _boom(*_a, **_k):
+                raise inbound.InboundPublishFailed("redis said no")
+
+            real = inbound.publish_inbound
+            inbound.publish_inbound = _boom
+            try:
+                with pytest.raises(inbound.InboundPublishFailed) as excinfo:
+                    await produce_inbound_user_message(
+                        mgr._repo, mgr._config, s.id, "forwarded", client_msg_id="submit-9"
+                    )
+            finally:
+                inbound.publish_inbound = real
+            rows = [m for m in mgr._repo.list_messages(s.id) if m.role == "user"]
+            assert len(rows) == 1
+            assert excinfo.value.persisted_message_id == rows[0].id
+            assert excinfo.value.client_msg_id == "submit-9"
 
         asyncio.run(_run())
 
@@ -647,7 +861,12 @@ class TestWsRouteThreadsTheIdempotencyKey:
         src = Path("app/api/chat.py").read_text(encoding="utf-8")
         assert 'raw_cmid = frame.get("client_msg_id")' in src
         assert "raw_cmid[:128]" in src
-        assert src.count("client_msg_id=client_msg_id") == 2, "owner + co-drive sockets both"
+        # Owner + co-drive sockets both hand the id to the ONE shared delivery
+        # helper (TEAG-126, Devin Review on #2701), which threads it into the
+        # manager call.
+        assert src.count("await _deliver_user_msg(") == 2, "owner + co-drive sockets both"
+        helper = src[src.index("async def _deliver_user_msg(") : src.index("async def ws_stream(")]
+        assert "client_msg_id=client_msg_id" in helper
 
 
 # ---------------------------------------------------------------------------
@@ -743,7 +962,7 @@ class TestDeepLinkRestoreIsNotSilent:
         assert "_syncSessionUrl(null)" not in body
         assert 'innerHTML = ""' not in body
         assert "showCapabilities()" not in body
-        assert "renderSystemNote(" in body       # and it says how to retry
+        assert "renderSystemNote(" in body  # and it says how to retry
 
     def test_the_failure_renderer_leaves_a_clean_pre_conversation_state(self):
         # The state-clearing half moved into `_clearInaccessibleRestore` when a
@@ -756,7 +975,7 @@ class TestDeepLinkRestoreIsNotSilent:
             "/** A deep-linked restore the reader is not permitted to open",
         )
         assert "currentChatId = null;" in cleanup
-        assert "_syncSessionUrl(null);" in cleanup   # a dead id must not survive a reload
+        assert "_syncSessionUrl(null);" in cleanup  # a dead id must not survive a reload
         assert "showCapabilities();" in cleanup
 
         body = _slice(
@@ -765,17 +984,24 @@ class TestDeepLinkRestoreIsNotSilent:
             "/** Open (or resume) a chat session.",
         )
         assert "_clearInaccessibleRestore();" in body
-        assert "renderSystemNote(" in body          # said IN the transcript, not only in a status pill
-        assert "showToast(" in body                 # the report was explicit: "no error, no toast"
+        assert "renderSystemNote(" in body  # said IN the transcript, not only in a status pill
+        assert "showToast(" in body  # the report was explicit: "no error, no toast"
 
     def test_history_load_reports_its_outcome(self):
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
         assert "return { ok: false, error: err.message, count: 0, authHandled, authStatus: err && err.status };" in body
-        assert "return { ok: true, error: null, count: history.length };" in body
+        # TEAG-126: the success return grew a `lastUserContent` field (the
+        # reload's own persisted tail's last user turn) — assert on the
+        # fields, not one brittle single-line literal, now that the object
+        # spans multiple lines.
+        assert "ok: true," in body
+        assert "error: null," in body
+        assert "count: history.length," in body
+        assert "lastUserContent:" in body
 
     def test_history_load_reports_an_auth_failure_it_already_answered(self):
         """`handleExpiredSession` writes the only sentence a signed-out
@@ -787,14 +1013,14 @@ class TestDeepLinkRestoreIsNotSilent:
         """
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
         assert "const authHandled = handleExpiredSession(err);" in body
 
         opener = _slice(
             _chat_js(),
-            "  const hydrated = await loadAndRenderHistory(chatId);",
+            "  const hydrated = await loadAndRenderHistory(chatId, { switching: _switchingSession });",
             "  // A recovery nobody asked for must not cost the reader their transcript.",
         )
         # Still the panel for an ORDINARY restore failure (404, a 5xx) —
@@ -818,7 +1044,7 @@ class TestDeepLinkRestoreIsNotSilent:
         """
         opener = _slice(
             _chat_js(),
-            "  const hydrated = await loadAndRenderHistory(chatId);",
+            "  const hydrated = await loadAndRenderHistory(chatId, { switching: _switchingSession });",
             "  // A recovery nobody asked for must not cost the reader their transcript.",
         )
         assert "} else if (hydrated.authStatus !== 401) {" in opener
@@ -879,11 +1105,14 @@ class TestConcurrentOpensCannotClobberEachOther:
     def test_history_render_bails_when_it_has_been_superseded(self):
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
             "/** Put the newest message in view.",
         )
         assert "const gen = _openGeneration;" in body
-        assert body.count("gen !== _openGeneration") == 2, "both the success and the error path"
+        # The success path, the error path, and (TEAG-158/Devin Review on
+        # #2814) a third check after `await _agentsLoaded` — the empty-
+        # history branch's own await, which a newer open can also outlive.
+        assert body.count("gen !== _openGeneration") == 3, "success, error, and post-_agentsLoaded"
         # The check sits between the fetch and any rendering.
         fetch = body.index("history = await api(")
         first_render = body.index("renderMessage(m)")
@@ -894,7 +1123,7 @@ class TestRestoredSessionOpensAtTheLatestMessage:
     def test_full_render_scrolls_to_the_newest_message(self):
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
         assert "if (history.length > 0) scrollToLatestMessage();" in body
@@ -955,16 +1184,14 @@ class TestReattachShowsThatSomethingIsRunning:
         setter = _slice(js, "function setTurnInFlight(on, { immediate = false } = {}) {", "//: How long the transcript")
         assert "if (!_turnInFlight) _reattachGuessedTurn = false;" in setter
         clear = _slice(js, "function clearThinkingPlaceholder() {", "// Streaming state")
-        assert "_reattachGuessedTurn" not in clear, (
-            "removing the placeholder must not disclaim the turn (#2156)"
-        )
+        assert "_reattachGuessedTurn" not in clear, "removing the placeholder must not disclaim the turn (#2156)"
 
     def test_a_stale_placeholder_cannot_survive_a_transcript_reload(self):
         """``innerHTML = ''`` detaches the node but used to leave the pointer
         set, after which no later placeholder could ever render."""
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
         assert body.index("clearThinkingPlaceholder();") < body.index("let history = [];")
@@ -973,9 +1200,13 @@ class TestReattachShowsThatSomethingIsRunning:
 class TestSubmitCarriesAnIdempotencyKey:
     def test_one_id_per_submit_rides_the_user_msg_frame(self):
         js = _chat_js()
-        assert 'ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId }));' in js
+        assert (
+            'ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, '
+            "..._artifactsField(picker, pendingArtifacts), ...(pendingSelection ? { selection: pendingSelection.wire } : {}) }));"
+            in js
+        )
         submit = _slice(js, "async function submitUserMessage(", "/** Resize the composer textarea")
-        assert "const submitId = _newSubmitId();" in submit
+        assert "const submitId = givenId || _newSubmitId();" in submit
 
     def test_the_generator_degrades_without_crypto_random_uuid(self):
         body = _slice(_chat_js(), "function _newSubmitId() {", "async function submitUserMessage(")
@@ -991,5 +1222,7 @@ class TestInterruptedRowsAreLegible:
         render = _slice(js, "function renderMessage(m) {", "// ---------- Result table enhancement")
         assert "_isInterruptedRow(m)" in render
         assert "interrupted before it finished" in render
-        # The case that used to persist nothing at all gets its own wording.
-        assert "interrupted before Agnes wrote anything" in render
+        # The case that used to persist nothing at all gets its own wording,
+        # naming the instance's own brand (`_brandName()`) rather than a
+        # hardcoded "Agnes" — see TEAG-217.
+        assert "interrupted before ${_brandName()} wrote anything" in render

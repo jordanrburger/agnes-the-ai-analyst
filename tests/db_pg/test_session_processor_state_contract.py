@@ -16,6 +16,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 
 def _make_duckdb_repo(tmp_path):
     # Route through `_open_duckdb` (not bare `duckdb.connect`) so the session
@@ -39,14 +41,13 @@ def _make_duckdb_repo(tmp_path):
 def _make_pg_repo(pg_engine, monkeypatch):
     from pathlib import Path
 
-    from alembic import command
     from alembic.config import Config
 
     REPO_ROOT = Path(__file__).resolve().parents[2]
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     from src import db_pg
@@ -489,3 +490,15 @@ class TestProcessorVersionInvalidation:
         pa = _processed_at_utc(repos, "usage", "alice/a.jsonl")
         _set_mtime(p, pa - timedelta(milliseconds=10))
         assert repos["repo"].scan_unprocessed_for("usage", sess, version=3) == []
+
+
+def test_delete_for_session_files_removes_every_processor_row_of_those_files(repos):
+    _seed(repos, "usage", "u-1/a.jsonl")
+    _seed(repos, "facets", "u-1/a.jsonl")
+    _seed(repos, "usage", "u-1/b.jsonl")
+
+    assert repos["repo"].delete_for_session_files(["u-1/a.jsonl"]) == 2
+
+    assert repos["repo"].processed_session_files("usage") == {"u-1/b.jsonl"}
+    assert repos["repo"].processed_session_files("facets") == set()
+    assert repos["repo"].delete_for_session_files([]) == 0

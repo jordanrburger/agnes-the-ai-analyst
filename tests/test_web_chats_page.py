@@ -98,9 +98,19 @@ def _enable_chat(web_client, monkeypatch):
     web_client.app.state.chat_config = SimpleNamespace(enabled=True)
 
 
-def _seed(web_client, *, title, pinned=False, archived=False, messages=0, email="admin@test.com"):
+def _seed(
+    web_client,
+    *,
+    title,
+    pinned=False,
+    archived=False,
+    messages=0,
+    email="admin@test.com",
+    agent_id=None,
+    surface=Surface.WEB,
+):
     repo = web_client.app.state.chat_repo
-    s = repo.create_session(user_email=email, surface=Surface.WEB, title=title)
+    s = repo.create_session(user_email=email, surface=surface, title=title, agent_id=agent_id)
     for i in range(messages):
         repo.append_message(session_id=s.id, role="user" if i % 2 == 0 else "assistant", content="hi")
     if pinned:
@@ -118,6 +128,148 @@ def _row(html: str, session_id: str) -> str:
     m = re.search(r"<div[^>]*data-item-id=\"" + re.escape(session_id) + r"\"[^>]*>", html)
     assert m, f"no row rendered for {session_id}"
     return m.group(0)
+
+
+# ── Who answered ──────────────────────────────────────────────────────────
+
+
+class TestTheAgentCell:
+    """WHO answered, on each row of the inventory.
+
+    This page shipped a bug worth naming: it resolved agent names through
+    `list_for_user`, which filters SOFT-DELETED agents out, so a conversation
+    with a removed agent fell through to a "Default agent" label — the same
+    label a conversation with no agent got. Two different facts rendered as
+    one, and the one they rendered as was false for the first. The resolution
+    now lives in `app/chat/agent_display.py`, shared with the rail's list.
+    """
+
+    def _agent_cell(self, html: str, sid: str) -> str:
+        """The row's agent cell — the mark plus the name."""
+        row_start = html.index(f'data-item-id="{sid}"')
+        cell_start = html.index('class="ch-agent"', row_start)
+        return html[cell_start : html.index("</span>", html.index("</span>", cell_start) + 1) + 7]
+
+    def _agent(self, web_client, uid="admin1", **kw):
+        from src.repositories import agents_repo
+
+        agents_repo().create(owner_user_id=uid, **kw)
+        return kw["id"]
+
+    @staticmethod
+    def _seeded_default(web_client):
+        from src.repositories import agents_repo
+
+        return agents_repo().get_or_create_default("admin1")["id"]
+
+    def test_a_named_agent_wears_its_own_initials(self, web_client, admin_cookie, monkeypatch):
+        _enable_chat(web_client, monkeypatch)
+        self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
+        sid = _seed(web_client, title="Q3 churn", agent_id="agt_dh")
+
+        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
+
+        assert "agent-mark--named" in cell
+        assert ">DH" in cell, "letters are what tell two agents apart at a glance"
+        assert "Delivery Health" in cell
+
+    def test_the_default_agent_wears_the_glyph_and_the_instance_name(self, web_client, admin_cookie, monkeypatch):
+        """Its row is literally named "Default", which answers "who am I talking
+        to" with the mechanism — so the instance's own brand is the answer, and
+        the mark is a glyph because there is no specific agent to name."""
+        _enable_chat(web_client, monkeypatch)
+        from src.repositories import agents_repo
+
+        default_id = agents_repo().get_or_create_default("admin1")["id"]
+        sid = _seed(web_client, title="Which tables have no owner?", agent_id=default_id)
+
+        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
+
+        assert "agent-mark--default" in cell
+        assert "agent-mark-ico" in cell, "the default agent wears a glyph, never letters"
+        assert "Default" not in cell
+
+    def test_a_deleted_agent_keeps_its_name_and_says_it_is_gone(self, web_client, admin_cookie, monkeypatch):
+        """The regression. Agents are soft-deleted, so the name is still there
+        to show; the old code threw it away and claimed the default agent."""
+        _enable_chat(web_client, monkeypatch)
+        from src.repositories import agents_repo
+
+        self._agent(web_client, id="agt_rq", name="Revenue QA", slug="revenue-qa")
+        agents_repo().soft_delete("agt_rq")
+        sid = _seed(web_client, title="Revenue reconciliation", agent_id="agt_rq")
+
+        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
+
+        assert "Revenue QA" in cell
+        assert "removed" in cell
+        assert "agent-mark--gone" in cell
+
+    def test_a_conversation_from_before_agents_reads_as_the_default_one(self, web_client, admin_cookie, monkeypatch):
+        """A session predating `chat_sessions.agent_id`. It ran on the default
+        agent — back then there was one chat and it was that one — so it wears
+        the default mark and the instance's name.
+
+        The stricter reading ("we do not know who answered") is true about the
+        COLUMN and false about the world, and it left every pre-agents
+        conversation with a blank where its mark belongs plus a "Not recorded"
+        bucket in the agent filter."""
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="From before agents existed")
+
+        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
+
+        assert "agent-mark--default" in cell
+        assert "agent-mark-ico" in cell
+        assert "Not recorded" not in cell
+
+    def test_a_preview_session_is_not_listed_at_all(self, web_client, admin_cookie, monkeypatch):
+        """A /skills Preview runs as a scratch agent the builder calls "a single
+        invisible row" and every agent listing filters out. Its SESSION was the
+        one place that machinery reached the caller's own history, where it read
+        as an ordinary chat nobody could explain."""
+        _enable_chat(web_client, monkeypatch)
+        self._agent(web_client, id="agt_scratch", name="Template preview", slug="template-preview", status="scratch")
+        sid = _seed(web_client, title="Preview scratch turn", agent_id="agt_scratch")
+
+        html = web_client.get("/chats", cookies=admin_cookie).text
+
+        assert sid not in html
+        assert "Preview scratch turn" not in html
+
+    def test_a_cli_session_is_not_called_automated(self, web_client, admin_cookie, monkeypatch):
+        """`agnes chat <slug>` opens a `Surface.API` session exactly as a
+        schedule does. Keying "nobody started this" on the SURFACE therefore
+        told someone the conversation they were typing in their terminal was
+        machine-generated — and dropped it out of their own sidebar."""
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Terminal session", surface=Surface.API)
+
+        html = web_client.get("/chats", cookies=admin_cookie).text
+        row = _row(html, sid)
+
+        assert 'data-surface="api"' in row
+        assert "CLI / API" in html, "the surface should be named plainly"
+        assert "Automated" not in html, (
+            "an API-surface session is labelled automated again — the transport "
+            "cannot answer whether anybody started it"
+        )
+
+    def test_a_genuinely_unattended_run_says_so(self, web_client, admin_cookie, monkeypatch):
+        """Which it is comes from the RUN's own trigger. `agent_runs` is
+        Postgres-only, so this drives the resolver directly — on the DuckDB
+        backend these tests run on it is correctly always empty."""
+        import app.chat.agent_display as display
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Pipeline sweep", surface=Surface.API)
+        # The router imports this inside the handler, so the source module is
+        # where it is looked up at call time.
+        monkeypatch.setattr(display, "unattended_session_ids", lambda ids: {sid})
+
+        html = web_client.get("/chats", cookies=admin_cookie).text
+
+        assert "Automated" in html
 
 
 # ── The page ──────────────────────────────────────────────────────────────
@@ -166,9 +318,20 @@ class TestChatsPage:
         assert 'data-owned="1"' in row
         # The row IS the link to the conversation.
         assert f'data-href="/chat?session={sid}"' in row
-        # The agent is on the row — it is the one fact about a conversation that
-        # its title cannot give you.
-        assert "Default agent" in html
+        # The agent is a filterable key on the row — it is the one fact about a
+        # conversation that its title cannot give you. This fixture seeds a
+        # session with no `agent_id`, which is the pre-agents case and reads as
+        # the DEFAULT agent's: before that column there was one chat and it was
+        # that one.
+        assert 'data-agent-label="Agnes"' in row
+        assert "Default agent" not in html, (
+            "the old label is back — it was ALSO what a conversation with a deleted "
+            "agent fell through to, which made it a false claim about who answered"
+        )
+        assert "Not recorded" not in html, (
+            "a pre-agents conversation reads as unknown again — true of the column, "
+            "false about the world, and it costs every such row its mark"
+        )
         # The message count is NOT: it says nothing about which conversation this
         # is, and a column of small numbers is the kind of furniture that made
         # the list read as a table.
@@ -209,9 +372,7 @@ class TestChatsPage:
         assert 'data-opt-count="archived">1</span>' in html
         assert 'data-opt-count="pinned">1</span>' in html
 
-    def test_archiving_unpins_and_an_archived_row_never_reads_as_pinned(
-        self, web_client, admin_cookie, monkeypatch
-    ):
+    def test_archiving_unpins_and_an_archived_row_never_reads_as_pinned(self, web_client, admin_cookie, monkeypatch):
         """The invariant, end to end. A pin means "keep this at the top of my
         list" and archiving means "this is not in my list", so the two cannot
         both hold: archiving clears the pin.
@@ -226,9 +387,7 @@ class TestChatsPage:
         html = web_client.get("/chats", cookies=admin_cookie).text
         assert 'data-pinned="1"' in _row(html, sid)
 
-        r = web_client.put(
-            f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie
-        )
+        r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
         assert r.status_code == 200, r.text
         assert repo.get_session(sid).pinned_at is None, "archiving must clear the pin"
 
@@ -320,9 +479,7 @@ class TestChatsPage:
         # ordering the caller already knows.
         assert html.index("The pinned one") < html.index("Just chatting")
 
-    def test_the_show_block_is_two_groups_in_the_filter_menu(
-        self, web_client, admin_cookie, monkeypatch
-    ):
+    def test_the_show_block_is_two_groups_in_the_filter_menu(self, web_client, admin_cookie, monkeypatch):
         """The FIRST thing in the Filter popover, and TWO groups rather than one
         list of four — because the four were never four of a kind.
 
@@ -509,9 +666,7 @@ class TestArchiveRestoreDelete:
         row and refuses a LIVE one with a typed 409 — nothing is deleted."""
         _enable_chat(web_client, monkeypatch)
         sid = _seed(web_client, title="Still live", messages=2)
-        r = web_client.delete(
-            f"/api/chat/sessions/{sid}/permanent?require_archived=true", cookies=admin_cookie
-        )
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent?require_archived=true", cookies=admin_cookie)
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["error"] == "not_archived"
         assert web_client.app.state.chat_repo.get_session(sid) is not None
@@ -525,9 +680,7 @@ class TestArchiveRestoreDelete:
             ).status_code
             == 200
         )
-        r = web_client.delete(
-            f"/api/chat/sessions/{sid}/permanent?require_archived=true", cookies=admin_cookie
-        )
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent?require_archived=true", cookies=admin_cookie)
         assert r.status_code == 204, r.text
         assert web_client.app.state.chat_repo.get_session(sid) is None
 
@@ -560,9 +713,7 @@ class TestArchiveRestoreDelete:
 
         monkeypatch.setattr(chat_api, "_kill_quietly", _restore_during_teardown)
 
-        r = web_client.delete(
-            f"/api/chat/sessions/{sid}/permanent?require_archived=true", cookies=admin_cookie
-        )
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent?require_archived=true", cookies=admin_cookie)
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["error"] == "not_archived"
         assert repo.get_session(sid) is not None, "a conversation restored mid-flight must survive"
@@ -688,6 +839,7 @@ class TestArchiveRestoreDelete:
             def execute(self, sql, params=None):
                 out = self._inner.execute(sql, params) if params is not None else self._inner.execute(sql)
                 if "DELETE FROM chat_messages" in str(sql):
+
                     def _try_take() -> None:
                         got = _SESSION_LIFECYCLE_LOCK.acquire(blocking=False)
                         free_during_delete.append(got)
@@ -741,16 +893,12 @@ class TestArchiveRestoreDelete:
         monkeypatch.setattr(inbound, "publish_control", _publish)
         monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 2.0)
 
-        r = web_client.delete(
-            f"/api/chat/sessions/{sid}/permanent?require_archived=true", cookies=admin_cookie
-        )
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent?require_archived=true", cookies=admin_cookie)
         assert r.status_code == 204, r.text
         assert published == [(sid, "kill")], "the teardown must reach the owning gateway"
         assert repo.get_session(sid) is None
 
-    def test_an_api_role_refuses_the_delete_when_the_owner_never_answers(
-        self, web_client, admin_cookie, monkeypatch
-    ):
+    def test_an_api_role_refuses_the_delete_when_the_owner_never_answers(self, web_client, admin_cookie, monkeypatch):
         """The other half: forwarded, but the owner still holds the lease
         when the bounded wait expires — the row stays, so the sandbox stays
         discoverable, and the caller gets the typed retryable refusal."""
@@ -907,7 +1055,9 @@ class TestArchiveRestoreDelete:
                 killed.append(chat_id)
 
         monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
-        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))  # never released
+        monkeypatch.setattr(
+            routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True)
+        )  # never released
         monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
 
         async def _publish(chat_id, command, *, reason=None, extra=None):
@@ -1015,9 +1165,7 @@ class TestArchiveRestoreDelete:
         assert r.json()["detail"]["error"] == "teardown_failed"
         assert repo.get_session(sid) is not None
 
-    def test_a_stale_ack_from_an_earlier_kill_is_not_mistaken_for_this_one(
-        self, web_client, admin_cookie, monkeypatch
-    ):
+    def test_a_stale_ack_from_an_earlier_kill_is_not_mistaken_for_this_one(self, web_client, admin_cookie, monkeypatch):
         """The requester clears the previous result before asking, so what it
         waits for can only answer its own command."""
         import app.api.chat as chat_api
@@ -1069,7 +1217,7 @@ class TestArchiveRestoreDelete:
         assert repo.get_session(sid) is not None, "the row must survive an unknown ownership"
 
     def test_no_lease_with_coordination_configured_still_deletes(self, web_client, admin_cookie, monkeypatch):
-        """"Nobody holds it" is a real answer when the backend gave it."""
+        """ "Nobody holds it" is a real answer when the backend gave it."""
         from app.chat import routing
 
         _enable_chat(web_client, monkeypatch)
@@ -1210,9 +1358,7 @@ class TestArchiveRestoreDelete:
         monkeypatch.setattr(inbound, "publish_control", _publish)
 
         for sid in (first, second):
-            assert (
-                web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie).status_code == 204
-            )
+            assert web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie).status_code == 204
         assert len(ops) == 2 and ops[0] != ops[1], f"operation ids must be unique per request: {ops}"
 
     def test_the_ack_slot_is_cleaned_up_after_the_wait(self, web_client, admin_cookie, monkeypatch):
@@ -1372,6 +1518,41 @@ class TestArchiveRestoreDelete:
         assert repo.hard_delete_session(sid) is False
 
 
+class TestMutationResponsesAreTyped:
+    def test_pin_response_matches_the_model(self, web_client, admin_cookie, monkeypatch):
+        from app.api.chat import SessionPinnedResponse
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Pin me")
+        r = web_client.put(f"/api/chat/sessions/{sid}/pin", json={"pinned": True}, cookies=admin_cookie)
+        assert r.status_code == 200
+        old_untyped = {"id": sid, "pinned": True}
+        assert r.json() == old_untyped
+        assert SessionPinnedResponse.model_validate(r.json()).model_dump() == old_untyped
+
+    def test_rename_response_matches_the_model(self, web_client, admin_cookie, monkeypatch):
+        from app.api.chat import SessionRenamedResponse
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Before")
+        r = web_client.put(f"/api/chat/sessions/{sid}/title", json={"title": "After"}, cookies=admin_cookie)
+        assert r.status_code == 200
+        old_untyped = {"id": sid, "title": "After"}
+        assert r.json() == old_untyped
+        assert SessionRenamedResponse.model_validate(r.json()).model_dump() == old_untyped
+
+    def test_archived_response_matches_the_model(self, web_client, admin_cookie, monkeypatch):
+        from app.api.chat import SessionArchivedResponse
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Archive me")
+        r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
+        assert r.status_code == 200
+        old_untyped = {"id": sid, "archived": True}
+        assert r.json() == old_untyped
+        assert SessionArchivedResponse.model_validate(r.json()).model_dump() == old_untyped
+
+
 # ── The page's own client-side contract ───────────────────────────────────
 
 
@@ -1465,7 +1646,7 @@ class TestChatsPageScript:
         assert "if (onAllDone) onAllDone();" in page
         bulk = page[page.index('} else if (kind === "archive")') : page.index('} else if (kind === "restore")')]
         assert "announceUndo(" in bulk
-        assert 'Promise.all(going.map(' in bulk, "undo puts back exactly the rows this action moved"
+        assert "Promise.all(going.map(" in bulk, "undo puts back exactly the rows this action moved"
 
     def test_the_shared_undo_toast_accepts_a_callback(self):
         """/chats un-archives with `PUT .../archived {archived:false}`, which the
@@ -1519,12 +1700,59 @@ class TestChatsPageScript:
         assert 'if (archived && row.dataset.pinned === "1") setRowPinned(row, false);' in page
 
     def test_menu_offers_archive_only_where_a_caller_supplies_it(self):
-        """The rail and the chat page pass no archive handler and must keep the
-        three-action menu: neither lists archived rows, so archiving there would
-        put a conversation somewhere the caller cannot see it again."""
+        """Delete in the shared menu means PERMANENT delete, so the component
+        offers it only to a caller that passes a real delete handler. The rail
+        and the chat page's action is the soft-archive `DELETE /sessions/{id}`,
+        so they wire it as Archive and pass no `onDelete`: a "Delete" item on
+        them was a destructive label on a reversible action."""
+        menu = MENU_JS.read_text(encoding="utf-8")
+        assert "if (opts.onDelete) {" in menu, "Delete must be offered only where a caller wires it"
         for path in (RAIL_JS, CHAT_JS):
             js = path.read_text(encoding="utf-8")
-            assert "onArchive" not in js, f"{path.name} must not offer Archive"
+            assert "onArchive: () => archiveSession(" in js, f"{path.name} must offer its soft delete as Archive"
+            assert "onDelete" not in js, f"{path.name} has no permanent delete to offer"
+
+    @staticmethod
+    def _body(js: str, signature: str) -> str:
+        """The source of one function, from its signature to the next function
+        at the same (or lower) indentation — enough to see the confirmation
+        copy and the request it guards side by side."""
+        start = js.index(signature)
+        line = js[js.rindex("\n", 0, start) + 1 : start]
+        indent = line[: len(line) - len(line.lstrip())]
+        end = js.find("\n" + indent + "}\n", start)
+        assert end > start, f"could not find the end of {signature!r}"
+        return js[start:end]
+
+    def test_confirmation_copy_matches_the_route_it_guards(self):
+        """Each "are you sure" dialog must promise what its request does.
+
+        The rail and chat-page menus used to say `"<name>" will be permanently
+        deleted.` over `DELETE /api/chat/sessions/{id}` — which archives. Pin
+        each dialog to its route: the soft route's copy says Archive and names
+        where to restore it; only copy guarding `/permanent` may say
+        "permanently deleted"."""
+        for path in (RAIL_JS, CHAT_JS):
+            body = self._body(path.read_text(encoding="utf-8"), "function archiveSession(")
+            assert "/api/chat/sessions/${" in body and '{ method: "DELETE" }' in body
+            assert "/permanent" not in body, f"{path.name}: archive must call the soft route"
+            assert 'title: "Archive conversation?"' in body
+            assert 'confirmText: "Archive"' in body
+            assert "danger: false" in body, f"{path.name}: a reversible action must not look destructive"
+            assert "Chats → Archived" in body, f"{path.name}: the copy must say where to restore it"
+            assert "permanent" not in body.lower().replace("/permanent", ""), (
+                f"{path.name}: archive copy must not promise a permanent delete"
+            )
+        page = PAGE_JS.read_text(encoding="utf-8")
+        destroy = self._body(page, "function destroy(")
+        assert '"/permanent"' in destroy, "/chats Delete must call the hard-delete route"
+        confirm = self._body(page, "function confirmDelete(")
+        assert "will be permanently deleted" in confirm
+        assert "Archive it instead" in confirm, "/chats Delete copy must offer Archive as the alternative"
+        # And the /chats row menu's Delete runs exactly that pair.
+        on_delete = page[page.index("onDelete: function ()") :]
+        on_delete = on_delete[: on_delete.index("});")]
+        assert "confirmDelete(1" in on_delete and "destroy(row)" in on_delete
 
     def test_segments_multi_is_documented_in_the_shared_engine(self):
         """The non-exclusive segment mode is a shared-engine feature, not a
@@ -1571,7 +1799,7 @@ class TestNothingIsUnreachable:
         assert page.index("spansSearch: true") < page.index('key: "pinned"')
 
     def test_the_count_has_a_control_behind_it(self):
-        """"7 of 27" is a filter's readout; without something to click it reads
+        """ "7 of 27" is a filter's readout; without something to click it reads
         as a fault. The way into the archived view sits beside the number that
         raises the question, not only inside the Filter menu."""
         html = (TEMPLATES / "chats.html").read_text(encoding="utf-8")
@@ -1679,9 +1907,12 @@ class TestRailWorkingSet:
         assert "for (const s of dated.slice(0, RAIL_RECENT_LIMIT))" in rail_js
         assert "for (const s of pinned) pinnedList.appendChild" in rail_js
         chat_js = CHAT_JS.read_text(encoding="utf-8")
-        # `shown` is the list minus empty sessions (`_showsInRail`) — the cap
-        # still lands on the unpinned feed of it and on nothing else.
-        assert "shown.filter(s => !s.pinned).slice(0, RAIL_RECENT_LIMIT)" in chat_js
+        # The feed is also narrowed to conversations the caller actually started
+        # (`_isBackgroundRun` — a scheduled run would otherwise fill all five
+        # rows) and to non-empty ones (`shown`, see `_showsInRail`), but the CAP
+        # still applies to the unpinned feed and to nothing else, which is what
+        # this test is about.
+        assert "shown.filter(s => !s.pinned && !_isBackgroundRun(s)).slice(0, RAIL_RECENT_LIMIT)" in chat_js
         assert "for (const s of shown.filter(s => s.pinned)) pinnedUl.appendChild" in chat_js
 
     def test_rail_renders_no_date_group_headers(self):

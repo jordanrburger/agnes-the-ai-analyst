@@ -18,7 +18,7 @@ import logging
 import json
 import secrets
 import threading
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -31,6 +31,7 @@ from app.chat.types import (
     SessionParticipant,
     Surface,
     UserWorkdir,
+    validate_chat_session_id,
 )
 
 
@@ -181,6 +182,11 @@ class ChatRepository:
         title: Optional[str] = None,
         agent_id: Optional[str] = None,
         session_id: Optional[str] = None,
+        profile: Optional[str] = None,
+        profile_subject_id: Optional[str] = None,
+        delegation_depth: int = 0,
+        profile_context: Optional[dict] = None,
+        memory_off: bool = False,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id instead of taking a
         generated ``chat_<hex>`` one. Needed when an external turn engine
@@ -188,6 +194,9 @@ class ChatRepository:
         ``kai-agent`` engine stores the chat id in a Postgres ``uuid`` column,
         so ``chat_<hex>`` is rejected outright and the two sides could not key
         off one value (``app/api/kai.py``). Omitted ⇒ generated, as before.
+
+        ``profile_context`` (0171) is the companion binding; see the Postgres
+        repository. On the frozen DuckDB backend it is REFUSED, not dropped.
         """
         if self._sessions_pg is not None:
             return self._sessions_pg.create_session(
@@ -198,8 +207,34 @@ class ChatRepository:
                 title=title,
                 agent_id=agent_id,
                 session_id=session_id,
+                profile=profile,
+                profile_subject_id=profile_subject_id,
+                delegation_depth=delegation_depth,
+                profile_context=profile_context,
+                memory_off=memory_off,
             )
-        chat_id = session_id or _gen_id("chat")
+        if memory_off:
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("a conversation without memory (chat_sessions.memory_off)")
+        if profile_context is not None:
+            # A3: no `profile_context` column here and none coming. Unlike
+            # the 0145 marker below, this one cannot be dropped: a companion
+            # session (Ask Agnes in Artifacts) exists only through its
+            # binding — without it the row would spawn as an ordinary
+            # full-tool chat wearing the companion's name. Typed refusal,
+            # translated to a clean 501 by app/main.py; no row is written.
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("artifact companion chat (chat_sessions.profile_context)")
+        # DuckDB app-state is frozen (A3): `chat_sessions` there has no
+        # `profile` column and gains none, so the marker is accepted and
+        # dropped. The same holds for `delegation_depth`: it reads back None
+        # here and ChatManager keeps it in-process instead (fail closed for an
+        # agent-API session it did not create — ChatManager._delegation_depth_of). Everything it drives — the rail's exclusion, the builder
+        # finding its conversation again — then reads as "not a builder
+        # session", which is this backend's behaviour before 0145.
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         self._conn.execute(
             "INSERT INTO chat_sessions "
@@ -211,6 +246,16 @@ class ChatRepository:
         fetched = self.get_session(chat_id)
         assert fetched is not None
         return fetched
+
+    @property
+    def profile_context_supported(self) -> bool:
+        """Whether this backend stores ``chat_sessions.profile_context`` — the
+        companion binding (0171). False on the frozen DuckDB app-state
+        backend, where no companion session can exist (``create_session``
+        refuses one with ``RequiresPostgresBackend``); a route that only
+        makes sense for a companion checks this first and answers the same
+        typed 501 rather than a misleading "not a companion"."""
+        return self._sessions_pg is not None
 
     def get_session(self, chat_id: str) -> Optional[ChatSession]:
         if self._sessions_pg is not None:
@@ -229,8 +274,18 @@ class ChatRepository:
         archived_only: bool = False,
         after: tuple | None = None,
         limit: int | None = None,
+        include_profiled: bool = False,
     ) -> list[ChatSession]:
         """The caller's conversations, pinned first then by last message.
+
+        A builder conversation (``profile`` set, 0145) is NOT one of them: it
+        belongs to the agent or package it is building, which is where it is
+        reachable from, and listing it here put four "Agent builder · Untitled"
+        rows in one user's rail. ``include_profiled=True`` is for the callers
+        that enumerate SESSIONS rather than show a history — cross-gateway
+        ownership, which must see every live session or it routes a builder
+        turn to the wrong gateway. The DuckDB backend has no marker to filter
+        on and lists everything, as before.
 
         `archived_only`, `after` and `limit` are the paging contract
         `GET /api/chat/sessions` needs (Devin Review on #2529, round 9): one
@@ -250,6 +305,7 @@ class ChatRepository:
         if self._sessions_pg is not None:
             return self._sessions_pg.list_sessions(
                 user_email,
+                include_profiled=include_profiled,
                 include_archived=include_archived,
                 archived_only=archived_only,
                 after=after,
@@ -273,8 +329,7 @@ class ChatRepository:
             a_pinned, a_last, a_started, a_id = after
             params += [sentinel, sentinel, a_pinned, sentinel, a_last, sentinel, a_started, a_id]
         order = (
-            " ORDER BY COALESCE(s.pinned_at, ?) DESC, COALESCE(MAX(m.created_at), ?) DESC,"
-            " s.started_at DESC, s.id DESC"
+            " ORDER BY COALESCE(s.pinned_at, ?) DESC, COALESCE(MAX(m.created_at), ?) DESC, s.started_at DESC, s.id DESC"
         )
         params += [sentinel, sentinel]
         q = _SESSION_SELECT + where + _SESSION_GROUP + having + order
@@ -672,6 +727,15 @@ class ChatRepository:
             {"id": r[0], "surface": r[1], "agent_id": r[2], "user_email": r[3], "last_message_at": r[4]} for r in rows
         ]
 
+    def get_message_by_client_msg_id(self, session_id: str, client_msg_id: str) -> Optional[ChatMessage]:
+        """The user row a web submit landed as, or ``None`` (migration 0133,
+        Postgres-only). The frozen DuckDB backend has no column to look up:
+        ``None`` there means "not known", which the manager reads as "not
+        confirmed" — the conservative answer."""
+        if self._messages_pg is not None:
+            return self._messages_pg.get_message_by_client_msg_id(session_id, client_msg_id)
+        return None
+
     def get_first_user_message(self, chat_id: str) -> Optional[str]:
         """First user-role message content in a session (oldest by
         ``created_at``), or ``None`` if the session has no user turns yet.
@@ -799,6 +863,7 @@ class ChatRepository:
         model: Optional[str] = None,
         sender_email: Optional[str] = None,
         turn_id: Optional[str] = None,
+        client_msg_id: Optional[str] = None,
     ) -> ChatMessage:
         if self._messages_pg is not None:
             return self._messages_pg.append_message(
@@ -817,10 +882,12 @@ class ChatRepository:
                 model=model,
                 sender_email=sender_email,
                 turn_id=turn_id,
+                client_msg_id=client_msg_id,
             )
         # DuckDB app-state path: the two prompt-cache columns (migration
-        # 0092), the three completion-timing columns (migration 0117) and
-        # `turn_id` (migration 0117) exist only on Postgres — the DuckDB
+        # 0092), the three completion-timing columns (migration 0117),
+        # `turn_id` (migration 0117) and `client_msg_id` (migration 0133)
+        # exist only on Postgres — the DuckDB
         # ladder is frozen at FROZEN_DUCKDB_SCHEMA_VERSION and takes no new
         # step, A3. The figures are accepted and dropped rather than
         # refused: recording a turn is the caller's actual job here, and
@@ -958,6 +1025,22 @@ class ChatRepository:
         if self._messages_pg is not None:
             return self._messages_pg.has_turn(session_id, turn_id)
         return False
+
+    def latest_turn_id(
+        self,
+        session_id: str,
+        *,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        among: list[str] | None = None,
+    ) -> str | None:
+        """See ``ChatMessagePgRepository.latest_turn_id``. Same reason as
+        ``has_turn``: ``turn_id`` has no DuckDB column, so the frozen backend
+        knows no turn and answers ``None`` (its one caller, the external
+        outcome endpoint, is Postgres-only and answers 501 first)."""
+        if self._messages_pg is not None:
+            return self._messages_pg.latest_turn_id(session_id, since=since, until=until, among=among)
+        return None
 
     def has_message(self, session_id: str, message_id: str) -> bool:
         """Whether ``message_id`` is a message of ``session_id``.
@@ -1154,6 +1237,47 @@ class ChatRepository:
             [role, session_id, user_email],
         )
 
+    def release_profile_subject(self, profile_subject_id: str) -> int:
+        """Let go of the sessions that were building this subject — see the
+        Postgres sibling. Always 0 on the frozen DuckDB app-state backend,
+        which stores no marker and therefore hides nothing to begin with.
+        """
+        if self._sessions_pg is not None:
+            return self._sessions_pg.release_profile_subject(profile_subject_id)
+        return 0
+
+    def find_profile_session(
+        self,
+        user_email: str,
+        profile: str,
+        profile_subject_id: str,
+        *,
+        version: Optional[int] = None,
+        subject_aliases: Sequence[str] = (),
+        artifact_bound: bool = False,
+    ) -> Optional[ChatSession]:
+        """The caller's live builder conversation for this subject, or None.
+        ``version`` narrows an ``artifact-companion`` lookup to the row bound
+        to that artifact version (``profile_context.version``);
+        ``artifact_bound`` asks for the newest artifact-bound Discuss
+        conversation, matching ``profile_subject_id`` or any of
+        ``subject_aliases`` — see the Postgres repository.
+
+        Always None on the frozen DuckDB app-state backend, which stores no
+        marker: the builder then opens a fresh session exactly as it did
+        before 0145 — degraded, not broken.
+        """
+        if self._sessions_pg is not None:
+            return self._sessions_pg.find_profile_session(
+                user_email,
+                profile,
+                profile_subject_id,
+                version=version,
+                subject_aliases=subject_aliases,
+                artifact_bound=artifact_bound,
+            )
+        return None
+
     def list_sessions_for_participant(self, user_email: str) -> list[ChatSession]:
         """Co-sessions where this email is an active participant."""
         if self._participants_pg is not None:
@@ -1202,7 +1326,7 @@ class ChatRepository:
                 seed_summary=seed_summary,
                 session_id=session_id,
             )
-        chat_id = session_id or _gen_id("chat")
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         self._conn.execute(
             "INSERT INTO chat_sessions "
@@ -1255,7 +1379,7 @@ class ChatRepository:
                 owner_email=owner_email,
                 session_id=session_id,
             )
-        chat_id = session_id or _gen_id("chat")
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         self._conn.execute(
             "INSERT INTO chat_sessions "

@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -8,15 +9,195 @@ import pytest
 HOOK = Path("app/initial_workspace_default/.claude/hooks/pre_tool_use.py")
 
 
-def _run(payload: dict) -> tuple[int, dict]:
+def _stdout(raw_stdin: str, *, project_dir: str | None = None, cwd: str | None = None) -> tuple[int, dict]:
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+    if project_dir is not None:
+        env["CLAUDE_PROJECT_DIR"] = project_dir
     proc = subprocess.run(
-        [sys.executable, str(HOOK)],
-        input=json.dumps(payload),
+        [sys.executable, str(HOOK.resolve())],
+        input=raw_stdin,
         capture_output=True,
         text=True,
         timeout=5,
+        env=env,
+        cwd=cwd,
     )
-    return proc.returncode, json.loads(proc.stdout or "{}")
+    return proc.returncode, json.loads(proc.stdout)
+
+
+def _run(payload: dict) -> tuple[int, dict]:
+    rc, out = _stdout(json.dumps(payload))
+    return rc, out.get("hookSpecificOutput", {})
+
+
+def _bash(command: str) -> str:
+    return json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+
+
+def test_a_refusal_is_written_in_the_shape_claude_code_honours():
+    rc, out = _stdout(_bash("ls /etc | head -2"))
+    assert rc == 0
+    assert out == {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": _ENUMERATION_REFUSAL,
+        }
+    }
+
+
+def test_a_confirmation_is_written_in_the_shape_claude_code_honours():
+    rc, out = _stdout(_bash("rm -rf build"))
+    assert rc == 0
+    assert set(out) == {"hookSpecificOutput"}
+    verdict = out["hookSpecificOutput"]
+    assert verdict["hookEventName"] == "PreToolUse"
+    assert verdict["permissionDecision"] == "ask"
+    assert "rm -rf" in verdict["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize(
+    "raw_stdin",
+    [
+        _bash("ls"),
+        _bash("curl https://api.anthropic.com/v1/health"),
+        json.dumps({"tool_name": "Write", "tool_input": {"file_path": "notes.md", "content": "x"}}),
+        json.dumps({"tool_name": "Bash", "tool_input": {"command": ["rm", "-rf", "build"]}}),
+        json.dumps({"tool_name": "Bash"}),
+        "",
+        "not json",
+    ],
+)
+def test_a_call_the_hook_has_no_opinion_on_gets_no_verdict_at_all(raw_stdin):
+    rc, out = _stdout(raw_stdin)
+    assert rc == 0
+    assert out == {}
+
+
+_ENGINE_WORKDIR = "/home/kai/workspace"
+_ENUMERATION_REFUSAL = (
+    "Refusing to enumerate outside the working directory. A path inside it must be relative, "
+    "or absolute and literal: no variable, substitution, glob or backslash escape; "
+    "quote the whole argument if its name needs it."
+)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ls /home/kai/workspace",
+        "ls /home/kai/workspace/outputs",
+        "find /home/kai/workspace -name '*.csv'",
+        "find /home/kai/workspace/outputs -type f 2>/dev/null",
+        "find /home/kai/workspace -name '*.csv' | head -5",
+        "sudo find /home/kai/workspace/outputs/../data -name '*.parquet'",
+        "find //home/kai/workspace -name x",
+        "find /home/kai/workspace /home/kai/workspace/outputs -type f",
+        "find /home/kai/workspace ! -name '*.csv'",
+        "find /home/kai/workspace -name '*.csv' 2>&1",
+        "ls /home/kai/workspace/outputs 2>/dev/null",
+        "ls '/home/kai/workspace/my outputs'",
+        "ls '/home/kai/workspace/outputs/report [final].csv'",
+        'ls "/home/kai/workspace/outputs/report*.csv"',
+        "find /home/kai/workspace -type f && echo '`'",
+    ],
+)
+def test_listing_the_working_directory_by_absolute_path_is_not_enumeration(command):
+    rc, out = _stdout(_bash(command), project_dir=_ENGINE_WORKDIR)
+    assert rc == 0
+    assert out == {}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ls /home/kai",
+        "ls /home/kai/workspace-other",
+        "ls /home/kai/workspace/../.ssh",
+        "ls /home/kai/workspace /home/other",
+        "find / -name '*.pem'",
+        "find /home/kai/workspace/../.. -name id_rsa",
+        "find /home/kai/workspace /etc -name passwd",
+        "find /home/kai/workspace -newer /etc/passwd",
+        "find /home/kai/workspace/{a,../../etc} -name passwd",
+        "ls /home/kai/workspace/$TARGET",
+        "ls /home/kai/workspace/$(echo ../../..)/etc",
+        "ls /home/kai/workspace/$(echo ../../..)",
+        "ls /home/kai/workspace/`echo ../../..`",
+        "ls /home/kai/workspace/.*",
+        "find /home/kai/workspace/.?/.. -name x",
+        "ls /home/kai/workspace/*/secrets",
+        "ls /home/kai/workspace/outputs/*",
+        "ls /home/kai/workspace/outputs/[a-z]*.csv",
+        "find /home/kai/workspace ..",
+        "ls /home/kai/workspace ../..",
+        "find /home/kai/workspace $ROOTS",
+        "find /home/kai/workspace $(cat roots.txt)",
+        "find /home/kai/workspace `cat roots.txt`",
+        "find /home/kai/workspace -maxdepth 0 -exec ls .. ;",
+        "find /home/kai/workspace -name '*.tmp' -exec rm {} +",
+        'ls "/home/kai/workspace/`echo ../..`"',
+        'echo "/home/kai/workspace/ echo ../.. "; ls "/home/kai/workspace/`echo ../..`"',
+        "ls '/home/kai/workspace/.*' /home/kai/workspace/.*",
+        "ls '/home/kai/workspace/x'*",
+        "ls /home/kai/workspace/outputs/report\\[final\\].csv",
+        'ls /home/kai/workspace/outputs/"report [final]".csv',
+        "ls '/home/kai/workspace/$HOME'",
+        "ls /home/kai/workspace/.* > '/home/kai/workspace/.*'",
+        "sudo -p '/home/kai/workspace/.*' ls /home/kai/workspace/.*",
+        "find /home/kai/workspace -follow -name x",
+        "ls /home/kai/workspace -RL",
+        "ls /home/kai/workspace --dereference",
+        "ls " + " ".join(["/home/kai/workspace/outputs"] * 9),
+        "ls /home/kai/workspace" + "/a" * 25,
+        "ls /home/kai/workspace/" + "a" * 1100,
+        "; ".join(["ls /home/kai/workspace/outputs"] * 17),
+        "find /home/kai/workspace -exec cat /etc/shadow ;",
+        "ls /etc",
+        "cat /etc/passwd",
+        "cat /proc/cpuinfo",
+    ],
+)
+def test_listing_outside_the_working_directory_is_still_refused(command):
+    rc, out = _stdout(_bash(command), project_dir=_ENGINE_WORKDIR)
+    assert rc == 0
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny", command
+    assert out["hookSpecificOutput"]["permissionDecisionReason"] == _ENUMERATION_REFUSAL
+
+
+def test_a_link_out_of_the_working_directory_is_followed_before_judging(tmp_path):
+    root = Path(os.path.realpath(tmp_path))
+    workdir = root / "workspace"
+    (workdir / "outputs").mkdir(parents=True)
+    (root / "elsewhere").mkdir()
+    (workdir / "escape").symlink_to(root / "elsewhere")
+    rc, inside = _stdout(_bash(f"find {workdir}/outputs -type f"), project_dir=str(workdir))
+    assert inside == {}
+    for command in (f"find {workdir}/escape -type f", f"find {workdir}/escape/deeper -type f"):
+        rc, out = _stdout(_bash(command), project_dir=str(workdir))
+        assert out["hookSpecificOutput"]["permissionDecisionReason"] == _ENUMERATION_REFUSAL, command
+
+
+def test_a_working_directory_reached_through_a_link_is_still_the_working_directory(tmp_path):
+    root = Path(os.path.realpath(tmp_path))
+    (root / "workspace" / "outputs").mkdir(parents=True)
+    (root / "alias").symlink_to(root / "workspace")
+    for command in (f"find {root}/alias/outputs -type f", f"find {root}/workspace/outputs -type f"):
+        rc, out = _stdout(_bash(command), project_dir=str(root / "alias"))
+        assert out == {}, command
+
+
+def test_a_working_directory_at_the_filesystem_root_exempts_nothing():
+    rc, out = _stdout(_bash("find / -name '*.pem'"), project_dir="/")
+    assert out["hookSpecificOutput"]["permissionDecisionReason"] == _ENUMERATION_REFUSAL
+
+
+def test_the_process_directory_is_the_working_directory_when_claude_code_names_none(tmp_path):
+    workdir = os.path.realpath(tmp_path)
+    rc, inside = _stdout(_bash(f"find {workdir}/outputs -type f"), cwd=workdir)
+    assert inside == {}
+    rc, outside = _stdout(_bash(f"find {os.path.dirname(workdir)} -type f"), cwd=workdir)
+    assert outside["hookSpecificOutput"]["permissionDecisionReason"] == _ENUMERATION_REFUSAL
 
 
 def test_refuses_rm_against_snapshots():
@@ -166,7 +347,6 @@ def test_read_only_data_app_commands_run_unasked(command):
 @pytest.mark.parametrize(
     "command",
     [
-        # Canonical (post-Block-6) spellings.
         "agnes semantic-model apply model.yaml",
         "agnes admin semantic import model.yaml",
         "agnes admin semantic delete acme-model",
@@ -182,28 +362,14 @@ def test_read_only_data_app_commands_run_unasked(command):
         "agnes admin semantic coverage tag agent agent-1 --source src-1",
         "agnes admin semantic coverage untag tag-1",
         "agnes admin semantic feedback resolve fb-1",
-        # Deprecated one-release aliases — same functions, different spelling.
-        "agnes admin semantic-model import model.yaml",
-        "agnes admin semantic-model detach acme-model",
-        "agnes admin semantic-model reattach acme-model --source src-1",
-        "agnes admin semantic-model link-package acme-model --package pkg-1",
-        "agnes admin semantic-model unlink-package acme-model --package pkg-1",
-        "agnes admin semantic-source add --kind git --url https://api.github.com/acme/repo.git",
-        "agnes admin semantic-source sync src-1",
-        "agnes semantic-model mute source:src-1",
-        "agnes semantic-model unmute mute-1",
-        "agnes semantic-model coverage tag agent agent-1 --source src-1",
-        "agnes semantic-model coverage untag tag-1",
-        "agnes semantic-model feedback resolve fb-1",
     ],
 )
 def test_prompts_for_semantic_layer_mutations(command):
     """The same mutations the chat approval gate raises a card for over MCP
     (`apply_semantic_model`, `mute_semantic_check`, `semantic_model_coverage_tag`,
-    `semantic_feedback_resolve`, …) are one Bash call away through the CLI —
-    including the deprecated one-release aliases, which delegate to the exact
-    same functions. Without a matching `ask` here, an admin-identity chat
-    session can overwrite a live semantic model unconfirmed."""
+    `semantic_feedback_resolve`, …) are one Bash call away through the CLI.
+    Without a matching `ask` here, an admin-identity chat session can
+    overwrite a live semantic model unconfirmed."""
     rc, out = _run({"tool_name": "Bash", "tool_input": {"command": command}})
     assert out.get("permissionDecision") == "ask", command
 
@@ -219,9 +385,6 @@ def test_prompts_for_semantic_layer_mutations(command):
         "agnes semantic-model schema --semantic-type dataset",
         'agnes semantic-model validate-query "SELECT 1"',
         "agnes semantic-model feedback submit acme-model 'looks wrong'",
-        "agnes semantic-model health",
-        "agnes semantic-model mutes",
-        "agnes semantic-model feedback list",
         "agnes admin semantic list",
         "agnes admin semantic show acme-model",
         "agnes admin semantic source list",
@@ -264,6 +427,14 @@ def test_hook_registered_in_loadable_shape():
         for h in inner:
             assert h.get("type") == "command"
             assert h.get("command")
+
+
+def test_settings_schema_is_one_the_embedded_engine_cli_accepts():
+    data = json.loads(SETTINGS.read_text(encoding="utf-8"))
+    assert data["$schema"] == "https://json.schemastore.org/claude-code-settings.json", (
+        "Claude Code 2.1.159 (the CLI the embedded turn engine bundles) drops the WHOLE settings file "
+        "on any other $schema value, so no hook in it ever registers"
+    )
 
 
 def test_hook_command_paths_exist_in_bundled_workspace():

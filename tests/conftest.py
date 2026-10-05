@@ -9,6 +9,7 @@ import re as _re
 import shutil as _shutil
 import sys
 import time as _time
+import weakref
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -209,14 +210,21 @@ def _system_db_template() -> Path | None:
 
 if _TEMPLATE_ENABLED:
     import src.db as _src_db  # noqa: E402  (must follow the duckdb.connect patch above)
+    from src.duckdb_conn import _open_duckdb
 
     _orig_try_open_system_db = _src_db._try_open_system_db
+    _orig_ensure_schema = _src_db._ensure_schema
+    # Connections opened on a fresh template copy and not yet past `_ensure_schema`; holds no reference.
+    _fresh_template_copies: weakref.WeakSet = weakref.WeakSet()
 
     def _try_open_system_db_from_template(db_path: str):
-        """Seed a missing `system.duckdb` from the template, then open normally.
+        """Seed a missing `system.duckdb` from the template and open it; open anything else normally.
 
-        Only fires on the create path (`not exists`); an existing database —
-        including one a test wrote itself — is opened untouched.
+        - Only fires on the create path (`not exists`); an existing database —
+          including one a test wrote itself — goes through the real opener.
+        - A fresh copy skips the ART-index probe and the next `_ensure_schema`:
+          the template was built by `_ensure_schema` in this process and closed
+          cleanly, so both would only re-check what the copy already is.
         """
         target = Path(db_path)
         if not target.exists():
@@ -229,9 +237,26 @@ if _TEMPLATE_ENABLED:
                     # Losing the copy costs time, never correctness — the
                     # from-scratch build below produces the same database.
                     pass
+                else:
+                    conn = _open_duckdb(db_path)
+                    try:
+                        _fresh_template_copies.add(conn)
+                    except TypeError:
+                        # Not weak-referenceable in this DuckDB build: take the ordinary path.
+                        conn.close()
+                        return _orig_try_open_system_db(db_path)
+                    return conn
         return _orig_try_open_system_db(db_path)
 
+    def _ensure_schema_unless_fresh_template_copy(conn, *args, **kwargs):
+        """`src.db._ensure_schema`, a no-op once for a connection opened on a fresh template copy."""
+        if conn in _fresh_template_copies:
+            _fresh_template_copies.discard(conn)
+            return None
+        return _orig_ensure_schema(conn, *args, **kwargs)
+
     _src_db._try_open_system_db = _try_open_system_db_from_template
+    _src_db._ensure_schema = _ensure_schema_unless_fresh_template_copy
 
 
 _SYSTEM_DB_TEMPLATE_MEMORY_LIMIT = "1GB"
@@ -269,7 +294,7 @@ _REAL_LOCAL_BIN = _REAL_HOME / ".local" / "bin"
 # thousands of errors, and the machine is left wedged at 100% full.
 #
 # Thresholds are tuned so the abort floor only catches runs that are already
-# doomed. CI shards the suite eight ways (`--splits 8`) and runs far leaner than
+# doomed. CI shards the suite (12 main jobs, 16 db_pg) and runs far leaner than
 # a single local invocation — a local-sized threshold must never abort a shard.
 # The number has come down twice, each time because the footprint it guarded
 # against shrank: 60 → 30 once every test-created DuckDB moved to 16 KiB blocks
@@ -543,6 +568,27 @@ def _guard_real_shell_config():
             + ". Redirect HOME into tmp (monkeypatch.setenv('HOME', str(tmp_path)) "
             "or env['HOME'] for subprocesses) or pass --no-shortcut to `agnes init`."
         )
+
+
+# CLI commands export these into `os.environ` in-process (`agnes auth login`,
+# `import-token`, the onboard code exchange, `setup`), and a test that only
+# `monkeypatch.delenv(..., raising=False)`s a variable that was not set records
+# nothing to restore — so the value leaked into the next test on the worker.
+# Harmless while the saved token was sent wherever AGNES_SERVER pointed; since
+# `get_token()` withholds a token saved for another server, a leaked
+# AGNES_SERVER signs every later CLI test out.
+_CLI_PROCESS_ENV = ("AGNES_SERVER", "AGNES_TOKEN", "AGNES_REAL_SERVER")
+
+
+@pytest.fixture(autouse=True)
+def _restore_cli_process_env():
+    before = {name: os.environ.get(name) for name in _CLI_PROCESS_ENV}
+    yield
+    for name, value in before.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
 
 
 @pytest.fixture(autouse=True)

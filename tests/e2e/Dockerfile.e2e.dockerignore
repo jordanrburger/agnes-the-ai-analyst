@@ -5,7 +5,10 @@
 # under tests/e2e/ — so the E2E build needs its own ignore file. When a
 # `<Dockerfile-name>.dockerignore` exists, BuildKit uses it INSTEAD of
 # the root .dockerignore, so this is a full copy of the root list minus
-# the `tests/` line. Keep the two files in sync when editing either.
+# the `tests/` line (and one redundant `docs/` sub-pattern the `docs/`
+# line already covers). Keep the two files in sync when editing either —
+# the web/SPA entries below were missing for exactly as long as this
+# image had no SPA stage, which is how both went unnoticed.
 .git
 .github
 .venv
@@ -22,10 +25,30 @@ build/
 .pytest_cache
 .mypy_cache
 .claude/
+.agents/
+.codex/
 .idea
 node_modules/
 docs/
+# ...except the starter design-system bundles: they are documentation AND
+# the payload of POST /api/admin/design-systems/import-examples, which the
+# server reads from disk at runtime.
+!docs/examples/design-systems
+# ...and the docs the server renders from disk: /documentation/api and the MCP
+# documentation_api tool read docs/api-reference.md, /marketplace/format-guide
+# reads docs/curated-marketplace-format.md, and the wheel built in this image
+# (/cli/latest) force-includes api-reference.md for `agnes docs api`. Without
+# these the pages fall back to "unavailable". Guarded by
+# tests/test_runtime_docs_ship.py; keep tests/e2e/Dockerfile.e2e.dockerignore in step.
+!docs/api-reference.md
+!docs/curated-marketplace-format.md
 dev_docs/
 infra/
 server/
 .dockerignore
+web/node_modules/
+web/gates/output/
+# The bundle is BUILT by the `web` stage in Dockerfile.e2e and copied in
+# from there. Never take a developer's local build out of the context —
+# that is how an image ends up serving whatever happened to be on disk.
+app/web/static/spa/

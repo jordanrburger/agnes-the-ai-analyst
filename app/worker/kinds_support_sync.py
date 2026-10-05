@@ -13,9 +13,10 @@ comments may go, on what counts as a permanent failure — and the drift would
 show up as reports mirrored one way by one trigger and another way by the
 other. One code path, two triggers.
 
-**There is no queue table**: a report with no ``external_key`` and a reporter
-comment with no ``external_comment_id`` are what this looks for, so abandoning
-a batch loses nothing and the next tick resumes.
+**There is no queue table**: a report with no ``external_key``, a comment
+with no ``external_comment_id`` and an uploaded file with no
+``external_attachment_id`` are what this looks for, so abandoning a batch
+loses nothing and the next tick resumes.
 
 Two rules shape the loop, and both are about damage rather than throughput:
 
@@ -66,6 +67,15 @@ _BUDGET_FRACTION = 0.6
 #: has filed — but "first" must not mean "instead of", so the rest of the
 #: budget is reserved for comments whatever reports did with theirs.
 _REPORT_SHARE = 0.5
+
+#: How far into the tick the upload phase may run, as a fraction of the
+#: budget, measured from the START (so it takes whatever reports left of the
+#: first half, plus a quarter). Files go before comments because a comment
+#: names the files it carries at the moment it is written — but, as with
+#: reports, "before" must not mean "instead of": at least the last quarter
+#: of every tick belongs to comments, so a backlog of large files cannot
+#: starve the replies that carry none.
+_UPLOAD_PHASE_END = 0.75
 
 
 def _tick_budget_seconds() -> float:
@@ -125,8 +135,15 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
     # would never run at all — starving replies on reports that were already
     # filed and perfectly deliverable.
     report_deadline = started + budget * _REPORT_SHARE
+    upload_deadline = started + budget * _UPLOAD_PHASE_END
     overall_deadline = started + budget
-    summary: dict[str, Any] = {"reports_sent": 0, "comments_sent": 0, "deadline_reached": False}
+    summary: dict[str, Any] = {
+        "reports_sent": 0,
+        "uploads_sent": 0,
+        "comments_sent": 0,
+        "attachments_fetched": 0,
+        "deadline_reached": False,
+    }
 
     # Reports first: a comment cannot land until its report has filed, so
     # doing comments first would spend the window on sends refused locally.
@@ -162,6 +179,24 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
         if deliver_report(str(row["id"])):
             summary["reports_sent"] += 1
 
+    # **Files next, ahead of the comments that name them** — see
+    # `support_sender._send_comment_files` for why a comment cannot go before
+    # its files, and `send_pending_uploads` for why they are drained here too.
+    #
+    # **No clock gate out here, unlike the phases around it.** The deadline
+    # goes IN, and the drain checks it before EVERY file here, the first
+    # included (`first_row_always=False`): at a short interval a report
+    # overrun plus one forced upload would otherwise leave the comment phase
+    # nothing, every tick. Skipping strands nothing — a comment's own delivery
+    # sends the files it is owed. An empty queue costs one query and no clock
+    # read. It does not set
+    # `deadline_reached` either: the only signal it could use is the margin
+    # test the attachment phase below applies, and on a short budget that
+    # test is true on entry, which would report every tick as cut short.
+    from app.services.support_sender import send_pending_uploads
+
+    summary["uploads_sent"] = send_pending_uploads(deadline=upload_deadline, first_row_always=False)
+
     # Comments run even when reports used their whole slice — see above.
     if time.monotonic() < overall_deadline:
         # Grouped by issue, oldest first within each.
@@ -182,7 +217,9 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
             issue_id = str(comment["issue_id"])
             if issue_id in stalled:
                 continue
-            if deliver_comment(comment):
+            # The deadline goes in because a comment still owed files sends
+            # them before itself, and five of them is five timeouts.
+            if deliver_comment(comment, deadline=overall_deadline):
                 summary["comments_sent"] += 1
             else:
                 # Not necessarily an error — it may simply be waiting for its
@@ -190,11 +227,43 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
                 # go ahead of it, so skip the rest of this issue's window.
                 stalled.add(issue_id)
 
+    # Attachments last, and only with time left. They are the one phase
+    # nobody is blocked on: the comment that named the file is already in the
+    # reporter's thread, so a picture arriving a tick later is a slower page
+    # rather than a missing reply. Reports and replies keep their slices and
+    # this takes whatever remains — which also means a tracker that is
+    # refusing everything spends its budget on the two phases that carry a
+    # reporter's own words, not on re-downloading screenshots.
+    if time.monotonic() < overall_deadline:
+        from app.services.support_sender import (
+            _ATTACHMENT_BATCH,
+            _TIMEOUT_SECONDS,
+            fetch_pending_attachments,
+        )
+
+        # The deadline goes IN rather than being tested once here: each fetch
+        # is a whole file against a 30 s timeout, so a batch entered just
+        # before the deadline would run minutes past it and overlap the next
+        # tick -- which is the one thing the budget fraction exists to prevent.
+        # A bigger batch than the request path takes: the per-row deadline is
+        # what protects a tick, not the count, and at ten per 15-minute tick a
+        # backlog after an outage would clear at forty files an hour.
+        summary["attachments_fetched"] = fetch_pending_attachments(limit=_ATTACHMENT_BATCH, deadline=overall_deadline)
+        # **Against the same margin the drain stops at**, not against the
+        # deadline itself. The drain leaves room for one whole fetch
+        # (`_TIMEOUT_SECONDS`) before it breaks, so a plain `>= overall_deadline`
+        # test is false in exactly the case that matters and a tick cut short
+        # would report itself as having finished.
+        if time.monotonic() >= overall_deadline - _TIMEOUT_SECONDS:
+            summary["deadline_reached"] = True
+
     if summary["deadline_reached"]:
         logger.info(
-            "support-sync stopped at its deadline after %d report(s) and %d comment(s); "
-            "the rest stays queued for the next tick",
+            "support-sync stopped at its deadline after %d report(s), %d upload(s), %d comment(s) and "
+            "%d attachment(s); the rest stays queued for the next tick",
             summary["reports_sent"],
+            summary["uploads_sent"],
             summary["comments_sent"],
+            summary["attachments_fetched"],
         )
     return summary

@@ -1,5 +1,5 @@
 {% extends "base_ds.html" %}
-{% block title %}{{ (entity.title if entity else None) or plugin_name }} — {{ config.INSTANCE_NAME }}{% endblock %}
+{% block title %}{{ ((entity.title if entity else None) or plugin_name) | store_display_name }} — {{ config.INSTANCE_NAME }}{% endblock %}
 {% block body_attrs %}class="detail-page"{% endblock %}
 
 {% block head_extra %}
@@ -688,7 +688,8 @@
 {% else %}
   {% set _b = detail_back('plugin',
                           '/marketplace?tab=' ~ ('curated' if source == 'curated' else 'flea'),
-                          'Curated Marketplace' if source == 'curated' else 'Flea Market') %}
+                          'Curated Marketplace' if source == 'curated' else 'Flea Market',
+                          marketplace_tab=marketplace_tab | default(none)) %}
   {% set _back = _b.href %}
   {% set _back_label = _b.label %}
 {% endif %}
@@ -801,7 +802,7 @@
 
 {% call detail.hero(
      cls='plugin-detail',
-     kind='plugin', name=(entity.title if entity else None) or plugin_name,
+     kind='plugin', name=((entity.title if entity else None) or plugin_name) | store_display_name,
      name_id='hero-name', icon_id='hero-icon', type_label='Plugin',
      trust=(_trust_level if detail.redesign else None), trust_own=is_owner,
      menu=_menu|trim, body_slot=_hero_slot, panel=_hero_panel|trim,
@@ -929,7 +930,7 @@
       {% else %}
         {{ ds.button('Archive (not applicable while ' ~ entity.visibility_status ~ ')',
                      variant='danger', size='sm', type='button', disabled=True,
-                     attrs='title="Archive is only available for approved entities. Use Override (in quarantine banner) to publish, Rescan to re-evaluate, or Hard delete to purge."') }}
+                     attrs='title="Archive is only available for approved entities. Open this submission in the admin review queue (Admin → Store → Submissions) to Override and publish, Rescan to re-evaluate, or Hard delete to purge."') }}
       {% endif %}
       {% call ds.button(variant='danger', size='sm', type='button',
                         id='owner-hard-delete-btn',
@@ -990,6 +991,12 @@
 
   {{ detail.section_open('Documentation', icon='book', id='panel-docs', hidden=True) }}
     <ul class="doc-link-list" id="doc-link-list"></ul>
+  {{ detail.section_close() }}
+
+  {{ detail.section_open('Content systems', icon='book', id='panel-content-systems', hidden=True) }}
+    <p>Ways of composing and writing an artifact. The built-in ones are available to everyone; ask for one by name when you publish, or pass its reference as <code>--content-system</code>.</p>
+    <p id="content-system-stack"></p>
+    <ul class="doc-link-list" id="content-system-list"></ul>
   {{ detail.section_close() }}
 
   {# What is inside the bundle — the same role "Tables in this package" plays
@@ -1576,6 +1583,22 @@
       </li>`;
     }).join('');
     document.getElementById('panel-docs').hidden = false;
+  }
+
+  const contentSystems = (d.content_systems && d.content_systems.length) ? d.content_systems : [];
+  if (contentSystems.length) {
+    const originLabel = { built_in: 'Built in', added: {{ words.has | tojson }} };
+    document.getElementById('content-system-list').innerHTML = contentSystems.map(cs => `<li>
+        <strong>${esc(cs.title)}</strong> <span class="ds-badge">${esc(originLabel[cs.origin] || cs.origin)}</span>
+        <code>${esc(cs.ref)}</code>
+        <div>${esc(cs.purpose)}</div>
+        ${cs.when_to_use ? `<div>When to use: ${esc(cs.when_to_use)}</div>` : ''}
+        ${(cs.outline || []).length ? `<div>Outline: ${cs.outline.map(esc).join(' → ')}</div>` : ''}
+      </li>`).join('');
+    document.getElementById('content-system-stack').textContent = d.installed
+      ? {{ (words.has ~ ': your local Claude Code has these guides too.') | tojson }}
+      : {{ ('Use “' ~ words.add ~ '” on this plugin to get these guides in your local Claude Code too.') | tojson }};
+    document.getElementById('panel-content-systems').hidden = false;
   }
 
   // ── Details ─────────────────────────────────────────────────────

@@ -349,7 +349,8 @@
                warehouse behind it still has tables.</p>
             <p>If the file is an <em>export of a live system</em>, that system is the source — connect it
                (Keboola or BigQuery) and let a data package carry the tables, or the copy starts drifting
-               the moment it lands. The trade-offs: <a href="https://github.com/keboola/agnes-the-ai-analyst/blob/main/docs/admin/collections-vs-data-packages.md" rel="noopener">Collections vs. data packages</a>.</p>
+               the moment it lands. The question that settles it: <em>when this content changes, who
+               updates it here?</em> A person — a Collection. A system that already knows — a data package.</p>
           </div>
         </div>
 
@@ -361,7 +362,9 @@
             <p>The Jira connector is configured on the instance (site, credentials and a webhook registered in
                Jira's admin), not through this form. Once wired, issues, sprints and worklogs update as they
                change and surface as ordinary tables you can bundle and share like any other.</p>
-            <p>Setup recipe: <a href="https://github.com/keboola/agnes-the-ai-analyst/blob/main/docs/connectors/jira.md" rel="noopener">docs/connectors/jira.md</a>.</p>
+            <p>Setup: whoever deploys the instance sets the <code>JIRA_*</code> variables in its
+               environment (site, credentials, webhook secret), then registers a Jira webhook pointing at
+               <code>/webhooks/jira</code> on this instance.</p>
           </div>
         </div>
 

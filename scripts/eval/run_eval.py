@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Drive one eval round from a YAML run-config, or ingest an operator-pasted
-manual transcript (A1/A2, or A3 as a fallback). Fact-graph build-order step
+manual transcript (A1/A2, or A3 as a fallback). Node-graph build-order step
 5 -- design spec Sec 16, EQ0 (Sec 15.3).
 
 API-driven arms: A0 (bare Anthropic), A3 (Anthropic + the context pack as a
@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -44,7 +45,8 @@ from scripts.eval.arms import (  # noqa: E402
 )
 from scripts.eval.config import RunConfig, load_run_config  # noqa: E402
 from scripts.eval.prompts import API_DRIVEN_ARMS, MANUAL_ARMS, TRANSCRIPT_IMPORT_ARMS, load_prompts  # noqa: E402
-from scripts.eval.records import TokenCounts, Turn, write_record  # noqa: E402
+from scripts.eval.records import RunRecord, TokenCounts, Turn, write_record  # noqa: E402
+from scripts.eval.tool_chain import FACT_CHAIN, ChainSpec, chain_completion_rate, grade_chain  # noqa: E402
 
 _SURFACES: dict[str, type[AgentSurface]] = {"chat": ChatSurface, "slack": SlackSurface}
 
@@ -85,6 +87,31 @@ def build_executor(arm: str, arm_config: dict) -> ArmExecutor:
     )
 
 
+def chain_summary(records: Sequence[RunRecord], spec: ChainSpec = FACT_CHAIN) -> str:
+    """One line reporting how often the prescribed tool chain completed.
+
+    Capture without a verdict is a metric nobody reads. The records carried
+    `tool_calls` and every eval command still printed a file count and nothing
+    else, so `grade_chain` had no caller outside its own tests (#2531 review)
+    — the round could not tell an operator that the graph was entered and
+    abandoned, which is the entire reason the chain grader exists.
+
+    Runs whose transcript could not be read (`tool_calls is None`) are reported
+    as unobserved, never folded in as zero calls: `fetch_tool_calls` is careful
+    to distinguish those, and collapsing them here would re-introduce exactly
+    the fabricated regression it avoids.
+    """
+    observed = [r for r in records if r.tool_calls is not None]
+    unobserved = len(records) - len(observed)
+    rate = chain_completion_rate(grade_chain(r.tool_calls or [], spec) for r in observed)
+    if rate.entered == 0:
+        return f"[run_eval] {spec.name}: no run entered the chain ({len(observed)} observed, {unobserved} unobserved)"
+    return (
+        f"[run_eval] {spec.name}: {rate.completed}/{rate.entered} entered run(s) completed "
+        f"({rate.rate:.0%}), {unobserved} unobserved"
+    )
+
+
 def run_round(config: RunConfig, *, only_arm: str | None = None, only_prompt: str | None = None) -> list[Path]:
     prompts = load_prompts()
     if config.prompt_ids:
@@ -93,6 +120,7 @@ def run_round(config: RunConfig, *, only_arm: str | None = None, only_prompt: st
         prompts = [p for p in prompts if p.id == only_prompt]
 
     written: list[Path] = []
+    records: list[RunRecord] = []
     for arm in config.arms:
         if only_arm and arm != only_arm:
             continue
@@ -114,8 +142,11 @@ def run_round(config: RunConfig, *, only_arm: str | None = None, only_prompt: st
                     record = executor.run(prompt, persona=persona, run_index=run_index, round_id=config.round)
                     path = write_record(config.output_dir, record)
                     written.append(path)
+                    records.append(record)
                     if record.errors:
                         print(f"[run_eval]   errors: {record.errors}", file=sys.stderr)
+    if records:
+        print(chain_summary(records))
     return written
 
 

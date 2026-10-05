@@ -21,7 +21,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import pytest
 
 from app.chat.audit import write_audit
@@ -32,8 +31,8 @@ from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
 from src import audit_context
-from src.db import _ensure_schema
 from src.repositories import audit_repo
+from tests._system_db import migrated_system_db
 from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
 
 
@@ -130,8 +129,7 @@ def test_the_outer_context_is_left_untouched(seeded_app):
 @pytest.fixture
 def manager(tmp_path: Path) -> ChatManager:
     reset_coordination_for_tests()
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir()

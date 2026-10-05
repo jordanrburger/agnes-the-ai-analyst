@@ -22,11 +22,11 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 import cli.commands.chat as chat_mod
 from cli.client import AgnesTransportError
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -1673,9 +1673,7 @@ class TestMultiQuestionCardResolvedMidAnswer:
 
         posted: list[tuple[str, dict]] = []
         monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(self._events()))
-        monkeypatch.setattr(
-            chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202()
-        )
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202())
         source = _LineSource(stream=self._SlowSecondLine("1\n", "no\n", 0.3))
         assert source.wait_for_line(timeout=5.0), "the first line must be queued before the card opens"
 
@@ -1691,9 +1689,7 @@ class TestMultiQuestionCardResolvedMidAnswer:
 
         posted: list[tuple[str, dict]] = []
         monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(self._events()))
-        monkeypatch.setattr(
-            chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202()
-        )
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202())
         source = _LineSource(stream=self._SlowSecondLine("1\n", "no\n", 0.3))
         assert source.wait_for_line(timeout=5.0, count=2), "both lines must be queued before the card opens"
 
@@ -2490,6 +2486,50 @@ class TestReservedLineSurvivesEOF:
         assert "stdin is already closed" in out
 
 
+class TestChatUploadPrintsTheDeliveryWarning:
+    """Devin Review on #2697: the REST body carried `delivery_warning` but
+    `agnes chat upload` in human mode printed only the hint, so a terminal
+    user learned nothing unless they asked for --json."""
+
+    def _upload(self, tmp_path: Path, body: dict) -> str:
+        f = tmp_path / "big.csv"
+        f.write_text("a,b\n1,2\n")
+        with patch.object(chat_mod, "api_post", return_value=_resp(200, body)):
+            result = runner.invoke(app, ["chat", "upload", str(f), "--chat-id", "chat-1", "--kind", "data"])
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    def test_the_warning_is_printed_after_the_hint(self, tmp_path: Path) -> None:
+        out = self._upload(
+            tmp_path,
+            {
+                "filename": "big.csv",
+                "size_bytes": 720004,
+                "workspace_path": "uploads/big.csv",
+                "kind": "data",
+                "hint": "reachable as uploads/big.csv",
+                "delivery_warning": "This file is larger than 640 KB. Start a new conversation to use it.",
+            },
+        )
+        assert "Hint: reachable as uploads/big.csv" in out
+        assert "Warning: This file is larger than 640 KB. Start a new conversation to use it." in out
+        assert out.index("Hint:") < out.index("Warning:")
+
+    def test_no_warning_line_when_the_server_sent_none(self, tmp_path: Path) -> None:
+        out = self._upload(
+            tmp_path,
+            {
+                "filename": "small.csv",
+                "size_bytes": 12,
+                "workspace_path": "uploads/small.csv",
+                "kind": "data",
+                "hint": "h",
+                "delivery_warning": None,
+            },
+        )
+        assert "Warning:" not in out
+
+
 class TestQuestionAnswerDeduplicationAndHint:
     """Review round 2, minor 6: duplicate picks must not produce a
     duplicate label (the web's `Set` cannot either), and the prompt must
@@ -3269,3 +3309,136 @@ class TestUploadContentTypeParity:
                 assert is_accepted(kind, guessed, name), (
                     f"`agnes chat upload {name} --kind {kind}` would be refused: the CLI guesses {guessed!r}"
                 )
+
+
+class TestUploadAsTableOutcome:
+    def _run(self, monkeypatch, tmp_path, body: dict, *args: str):
+        from types import SimpleNamespace
+
+        from tests._cli import CliRunner
+
+        sample = tmp_path / "sales.csv"
+        sample.write_text("a\n1\n")
+        monkeypatch.setattr(
+            chat_mod, "api_post", lambda path, **kw: SimpleNamespace(status_code=200, json=lambda: body)
+        )
+        return CliRunner().invoke(app, ["chat", "upload", str(sample), "--chat-id", "c1", "--as-table", "sales", *args])
+
+    def test_a_registered_table_exits_zero(self, monkeypatch, tmp_path):
+        body = {"filename": "sales.csv", "size_bytes": 4, "workspace_path": "uploads/sales.csv", "table_name": "sales"}
+        result = self._run(monkeypatch, tmp_path, body)
+        assert result.exit_code == 0, result.output
+        assert "Registered as table: sales" in result.output
+
+    def test_an_upload_whose_table_was_not_registered_exits_non_zero(self, monkeypatch, tmp_path):
+        body = {
+            "filename": "sales.csv",
+            "size_bytes": 4,
+            "workspace_path": "uploads/sales.csv",
+            "table_name": None,
+            "registration_error": "The spreadsheet could not be read.",
+            "hint": "File 'sales.csv' was uploaded to your workspace, but registering it as a table failed.",
+        }
+        result = self._run(monkeypatch, tmp_path, body)
+        assert result.exit_code == 1, result.output
+        assert "Uploaded: sales.csv" in result.output
+        assert "table 'sales' was not registered: The spreadsheet could not be read." in result.output
+
+    def test_json_output_still_exits_non_zero_without_the_table(self, monkeypatch, tmp_path):
+        body = {"filename": "sales.csv", "size_bytes": 4, "workspace_path": "uploads/sales.csv", "table_name": None}
+        result = self._run(monkeypatch, tmp_path, body, "--json")
+        assert result.exit_code == 1, result.output
+        assert json.loads(result.output.split("\nThe file was uploaded", 1)[0])["table_name"] is None
+
+
+class TestPlanApprovalPrompt:
+    """`agnes chat`'s side of the plan card (#2693).
+
+    An APPROVAL_REQUEST carrying a `plan` is a different decision from one
+    carrying a `command`: the user has to read the plan, and "allow for
+    this session" is not on offer because the runner does not remember a
+    plan. The branch is on the FIELD, so a future tool that proposes a
+    plan gets the same prompt without a change here.
+    """
+
+    def _events(self, extra: dict) -> list[dict]:
+        return [
+            {"type": "RUN_STARTED"},
+            {
+                "type": "APPROVAL_REQUEST",
+                "request_id": "appr-1",
+                "tool": "ExitPlanMode",
+                "reason": "the agent has finished planning",
+                "timeout_seconds": 120,
+                **extra,
+            },
+            {"type": "APPROVAL_RESOLVED", "request_id": "appr-1", "decision": "allow"},
+            {"type": "RUN_FINISHED"},
+        ]
+
+    def test_a_plan_is_printed_and_offers_approve_or_deny(self, monkeypatch, capsys):
+        import io
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        posted = []
+        plan = "# Rename the widget\n\n1. Rename it\n2. Update the callers"
+        monkeypatch.setattr(
+            chat_mod,
+            "_iter_turn_events",
+            lambda *a, **k: iter(self._events({"command": "Rename the widget", "plan": plan})),
+        )
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202())
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=_LineSource(stream=io.StringIO("a\n")))
+
+        out = capsys.readouterr().out
+        assert "asks to leave plan mode" in out
+        assert "Update the callers" in out, "the plan itself has to be on screen to be approvable"
+        assert "[a]pprove / [d]eny" in out
+        assert "[s]ession" not in out, "a plan is never remembered for the session"
+        assert posted == [("/api/v1/sessions/s1/approvals/appr-1", {"decision": "allow"})]
+
+    def test_session_is_refused_on_a_plan_card(self, monkeypatch, capsys):
+        """`s` was never offered, and the runner would not honour it — so
+        re-prompt rather than quietly turning it into a plain approval."""
+        import io
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        posted = []
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(self._events({"plan": "do the thing"})))
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202())
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=_LineSource(stream=io.StringIO("s\n")))
+
+        out = capsys.readouterr().out
+        assert "please type a or d" in out
+        assert "please type a, s or d" not in out, "the command prompt's letters must not leak onto a plan card"
+        # The point of the test: `s` is refused outright. It must never be
+        # posted as `allow_session` (the runner would drop the memo and
+        # silently make it a plain approval) nor upgraded to `allow`.
+        assert posted == [], f"`s` on a plan card must decide nothing, got {posted}"
+
+    def test_a_command_card_keeps_its_own_prompt(self, monkeypatch, capsys):
+        """The plan wording must not leak onto an ordinary approval."""
+        import io
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        monkeypatch.setattr(
+            chat_mod,
+            "_iter_turn_events",
+            lambda *a, **k: iter(self._events({"tool": "Bash", "command": "rm -rf /tmp/x"})),
+        )
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: _ok202())
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=_LineSource(stream=io.StringIO("a\n")))
+
+        out = capsys.readouterr().out
+        assert "wants to run" in out and "rm -rf /tmp/x" in out
+        assert "[a]llow / [s]ession / [d]eny" in out
+        assert "plan mode" not in out

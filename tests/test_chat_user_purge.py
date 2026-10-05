@@ -8,6 +8,7 @@ seed into that same system DB rather than an isolated ``:memory:`` connection
 """
 from __future__ import annotations
 
+import json
 import uuid
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -17,12 +18,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from src.db import _ensure_schema
 from app.api.users import router as users_router, _purge_user_chat_data
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
 from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
+from tests._system_db import migrated_system_db
 
 
 ADMIN_USER = {"id": "admin1", "email": "admin@test.com", "is_admin": True}
@@ -177,8 +178,7 @@ def test_soft_delete_does_not_purge_chat(tmp_path: Path, monkeypatch):
 
 def test_purge_user_chat_data_no_sessions(tmp_path: Path):
     """_purge_user_chat_data is idempotent when user has no chat data."""
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
 
     bundled = tmp_path / "bundled"
     bundled.mkdir(parents=True, exist_ok=True)
@@ -190,3 +190,38 @@ def test_purge_user_chat_data_no_sessions(tmp_path: Path):
 
     # Should not raise
     _purge_user_chat_data(conn, mock_request, "nobody@example.com", actor_id="admin1")
+
+
+def test_hard_delete_removes_uploaded_and_exported_transcripts(tmp_path: Path, monkeypatch):
+    conn = _sysdb(tmp_path, monkeypatch)
+    session_root = tmp_path / "sysdb" / "user_sessions"
+    monkeypatch.setenv("SESSION_DATA_DIR", str(session_root))
+
+    user_id = _seed_target_user(conn)
+    repo = ChatRepository(conn)
+    chat = repo.create_session(user_email=TARGET_EMAIL, surface=Surface.WEB)
+    own_dir = session_root / user_id
+    own_dir.mkdir(parents=True)
+    (own_dir / "uploaded-session.jsonl").write_text('{"type": "user", "sessionId": "cc-1"}\n')
+    (own_dir / f"chat-{chat.id}.jsonl").write_text('{"type": "user"}\n')
+    (own_dir / f"chat-{chat.id}.jsonl.watermark").write_text("{}")
+    legacy_dir = session_root / "target"
+    legacy_dir.mkdir()
+    (legacy_dir / "collected.jsonl").write_text('{"type": "user"}\n')
+    bystander = session_root / "someone-else" / "theirs.jsonl"
+    bystander.parent.mkdir()
+    bystander.write_text('{"type": "user"}\n')
+
+    client = TestClient(_make_app(conn, tmp_path))
+    r = client.delete(f"/api/users/{user_id}?hard=true")
+
+    assert r.status_code == 204
+    assert not own_dir.exists()
+    assert not legacy_dir.exists()
+    assert bystander.exists()
+    row = conn.execute(
+        "SELECT params FROM audit_log WHERE action = 'user.hard_delete_chat_data' ORDER BY timestamp DESC LIMIT 1"
+    ).fetchone()
+    params = row[0] if isinstance(row[0], dict) else json.loads(row[0])
+    assert params["transcript_files"] == 4
+    assert params["failed"] == []

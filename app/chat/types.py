@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from typing import Optional
+
+CHAT_SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+
+
+def validate_chat_session_id(value: object) -> str:
+    if not isinstance(value, str) or CHAT_SESSION_ID_RE.fullmatch(value) is None:
+        raise ValueError("invalid chat session id")
+    return value
+
 
 # Relay protocol version the in-sandbox loopback relay speaks (chat sandbox
 # secret broker, ticket_push stdin contract — see app.chat.manager). Bumped
@@ -72,6 +82,31 @@ class ChatSession:
     # NOTE: never index this column — same DuckDB 1.5.3 FK+index bug as above,
     # and this one is UPDATEd on every pin/unpin (i.e. after messages exist).
     pinned_at: Optional[datetime] = None
+    #: The authoring profile this session was created with (`app.chat.profiles`)
+    #: and what it is authoring — today the `agents.id` the agent builder is
+    #: editing. A builder conversation belongs to the thing it builds, not to
+    #: the user's chat history: the rail hides these and the builder finds its
+    #: own again by (owner, profile, subject). Postgres-only under the A3
+    #: ratchet — both read back None on the frozen DuckDB app-state backend,
+    #: which degrades to the pre-0145 behaviour rather than failing.
+    profile: Optional[str] = None
+    profile_subject_id: Optional[str] = None
+    #: Track C7 delegation depth: 0 for an ordinary session, 1 for a session
+    #: created as a delegate target (which may not delegate further). None
+    #: means unknown — every row on the frozen DuckDB app-state backend (A3,
+    #: no column) and a Postgres row that predates the column and could be a
+    #: delegate child. ``ChatManager._delegation_depth_of`` treats unknown as
+    #: "may not delegate" for an agent-API session, and as 0 otherwise.
+    delegation_depth: Optional[int] = None
+    memory_off: Optional[bool] = None
+    #: The server-owned binding of an `artifact-companion` conversation
+    #: (0171): `{"artifact_id": <ref as given>, "version": int, "agent_id":
+    #: <pin or None>}` — what every turn, spawn and resume of that session is
+    #: re-validated against (`app/chat/artifact_companion.py`). None for
+    #: every other session. Postgres-only under the A3 ratchet: the frozen
+    #: DuckDB app-state backend refuses to create a session carrying one and
+    #: reads None back for every row.
+    profile_context: Optional[dict] = None
 
 
 @dataclass
@@ -107,6 +142,14 @@ class ChatMessage:
     #: cache columns above: NULL on the frozen DuckDB backend, which drops
     #: the value on write.
     turn_id: Optional[str] = None
+    #: The web client's own id for the submit this user row came from
+    #: (``user_msg.client_msg_id``, migration 0133): what lets a tab that
+    #: lost its socket mid-submit tell ITS row from another tab's identical
+    #: prompt when it asks what landed (TEAG-126). Postgres app-state only,
+    #: same reasoning as ``turn_id``; None for every row from a surface that
+    #: has no such id (Slack, the agent API) and on the frozen DuckDB backend.
+    client_msg_id: Optional[str] = None
+
     #: The turn's LLM latency, summed over its completions by the secret
     #: broker (app/chat/turn_usage.py): how many completions the turn made,
     #: their total wall time and their total time-to-first-byte. Postgres
@@ -135,3 +178,17 @@ class UserWorkdir:
     marketplace_sha: Optional[str]
     initial_workspace_sha: Optional[str]
     agnes_version_at_init: Optional[str]
+
+
+class DuplicateClientMessage(Exception):
+    """A user row for this ``(session_id, client_msg_id)`` already exists —
+    the partial unique index of migration 0133 refused a second one. Raised
+    by the Postgres repository so the manager can drop the submit as the
+    duplicate it is (the client is acknowledged with ``duplicate: true``)
+    instead of failing the send; the frozen DuckDB backend has no such
+    index and never raises it."""
+
+    def __init__(self, session_id: str, client_msg_id: str) -> None:
+        super().__init__(f"user message {client_msg_id!r} already persisted in session {session_id!r}")
+        self.session_id = session_id
+        self.client_msg_id = client_msg_id

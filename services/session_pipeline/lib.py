@@ -11,6 +11,20 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 
+def _maybe_convert(turns: list[dict]) -> list[dict]:
+    if not turns:
+        return turns
+    from services.session_pipeline import codex_rollout
+
+    if not codex_rollout.is_codex_rollout(turns[0]):
+        return turns
+    try:
+        return codex_rollout.convert(turns)
+    except Exception:  # noqa: BLE001
+        logger.warning("Codex rollout could not be converted; reading it as an empty session", exc_info=True)
+        return []
+
+
 def parse_jsonl(path: Path) -> list[dict]:
     """Parse a Claude Code session jsonl into a list of event dicts.
 
@@ -38,7 +52,7 @@ def parse_jsonl(path: Path) -> list[dict]:
                     turns.append(json.loads(line))
                 except json.JSONDecodeError:
                     logger.warning("Skipping malformed JSONL line in %s", path)
-    return turns
+    return _maybe_convert(turns)
 
 
 def parse_jsonl_text(text: str, *, source: object = "<text>") -> list[dict]:
@@ -68,7 +82,7 @@ def parse_jsonl_text(text: str, *, source: object = "<text>") -> list[dict]:
                 turns.append(json.loads(line))
             except json.JSONDecodeError:
                 logger.warning("Skipping malformed JSONL line in %s", source)
-    return turns
+    return _maybe_convert(turns)
 
 
 def compute_file_hash(path: Path) -> str:
@@ -79,3 +93,84 @@ def compute_file_hash(path: Path) -> str:
         for chunk in iter(lambda: f.read(8192), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+#: Record ``type``s that carry conversation. Everything else in a Claude Code
+#: session jsonl is bookkeeping — ``attachment``, ``custom-title``,
+#: ``last-prompt``, ``queue-operation``, ``bridge-session``, ``agent-name``,
+#: ``summary``, ``file-history-snapshot`` … — and a reader that wants the
+#: conversation must drop it rather than enumerate it.
+CONVERSATION_TURN_TYPES = frozenset({"user", "assistant"})
+
+
+def flatten_text_content(content: object) -> str:
+    """The plain text of a message ``content`` field.
+
+    A message's content is either a bare string or a list of typed blocks.
+    Only ``text`` blocks are returned: ``tool_use`` inputs and ``tool_result``
+    outputs are the machine's traffic, not what a person said, and a reader
+    that folds them into the speaker's words both floods its own budget and
+    misattributes query output to the analyst.
+
+    Returns a string for EVERY input and never raises. Session jsonl reaches
+    this function straight out of ``json.loads`` with no schema validation —
+    an uploaded transcript may hold ``{"type": "text", "text": 42}`` — and a
+    raise here would not merely lose a turn: ``run_processor`` leaves a
+    session that raised unmarked, so one malformed block anywhere in a file
+    would make that file fail again on every scheduler tick, forever. A block
+    that is not a string is dropped; whatever else the record holds still
+    reaches the caller.
+    """
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type") == "text":
+                text = block.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
+        return "\n".join(p for p in parts if p)
+    return ""
+
+
+def conversation_turns(records: list[dict]) -> list[dict]:
+    """``[{"role": …, "text": …}]`` — the human-readable conversation inside a
+    session jsonl, in order, with everything else dropped.
+
+    Handles the two shapes this repo actually produces, plus the flat one:
+
+    * ``{"type": "user"|"assistant", "message": {"role", "content"}}`` — what
+      Claude Code writes (copied verbatim by ``services/session_collector``)
+      and what ``app/chat/session_export.py`` mimics for a web-chat session.
+    * ``{"role", "content"}`` — a flat record with no ``type``, tolerated so a
+      transcript from some other producer is not silently blanked.
+
+    A record whose ``type`` is present but not conversational is dropped even
+    when it happens to carry a top-level ``content`` (``queue-operation``
+    does), and a turn whose text is empty after flattening is dropped too — a
+    tool-result-only turn has nothing for a reader of the conversation.
+    """
+    turns: list[dict] = []
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        record_type = record.get("type")
+        if record_type is not None and record_type not in CONVERSATION_TURN_TYPES:
+            continue
+
+        message = record.get("message")
+        if isinstance(message, dict):
+            role = message.get("role") or record_type or "unknown"
+            content = message.get("content")
+        else:
+            role = record.get("role") or record_type or "unknown"
+            content = record.get("content")
+
+        text = flatten_text_content(content).strip()
+        if not text:
+            continue
+        turns.append({"role": str(role), "text": text})
+    return turns

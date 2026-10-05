@@ -50,9 +50,8 @@ class TestJiraWebhookJourney:
         c = seeded_app["client"]
         payload = json.dumps(SAMPLE_JIRA_EVENT).encode()
 
-        with patch("app.api.jira_webhooks.Config") as mock_cfg:
-            mock_cfg.JIRA_WEBHOOK_SECRET = ""
-            mock_cfg.JIRA_DATA_DIR = MagicMock()
+        with patch("app.api.jira_webhooks.jira_config.webhook_secret") as mock_secret:
+            mock_secret.return_value = ""
 
             resp = c.post(
                 "/webhooks/jira",
@@ -73,11 +72,10 @@ class TestJiraWebhookJourney:
         mock_service.is_configured.return_value = True
         mock_service.process_webhook_event.return_value = True
 
-        with patch("app.api.jira_webhooks.Config") as mock_cfg, \
+        with patch("app.api.jira_webhooks.jira_config.webhook_secret") as mock_secret, \
              patch("app.api.jira_webhooks.get_jira_service", return_value=mock_service), \
              patch("app.api.jira_webhooks._log_webhook_event"):
-            mock_cfg.JIRA_WEBHOOK_SECRET = secret
-            mock_cfg.JIRA_DATA_DIR = MagicMock()
+            mock_secret.return_value = secret
 
             resp = c.post(
                 "/webhooks/jira",
@@ -99,9 +97,8 @@ class TestJiraWebhookJourney:
         payload = json.dumps(SAMPLE_JIRA_EVENT).encode()
         bad_signature = "sha256=0000000000000000000000000000000000000000000000000000000000000000"
 
-        with patch("app.api.jira_webhooks.Config") as mock_cfg:
-            mock_cfg.JIRA_WEBHOOK_SECRET = secret
-            mock_cfg.JIRA_DATA_DIR = MagicMock()
+        with patch("app.api.jira_webhooks.jira_config.webhook_secret") as mock_secret:
+            mock_secret.return_value = secret
 
             resp = c.post(
                 "/webhooks/jira",
@@ -119,9 +116,9 @@ class TestJiraWebhookJourney:
         no-secret path returns 503 — see test_webhook_with_no_secret_configured_refused)."""
         c = seeded_app["client"]
 
-        with patch("app.api.jira_webhooks.Config") as mock_cfg, \
+        with patch("app.api.jira_webhooks.jira_config.webhook_secret") as mock_secret, \
              patch("app.api.jira_webhooks._verify_signature", return_value=True):
-            mock_cfg.JIRA_WEBHOOK_SECRET = "test-secret-not-empty"
+            mock_secret.return_value = "test-secret-not-empty"
 
             resp = c.post(
                 "/webhooks/jira",

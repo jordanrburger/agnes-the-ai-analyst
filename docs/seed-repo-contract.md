@@ -72,21 +72,25 @@ to customize the install instructions per-instance.
 
 ## 3. Per-file admin-editor ownership
 
-Two admin editors flip into read-only mode automatically when the seed
-provides the corresponding file. The check is per-file — an operator can
-have the seed own one editor and not the other.
+Each managed prompt has an explicit per-prompt `source_mode` toggle
+(`editor` ⇄ `git`) on `/admin/prompts` (#622; the older
+`/admin/workspace-prompt` and `/admin/agent-prompt` URLs redirect there).
+In `git` mode the editor goes read-only and the renderer reads the bound
+seed file; in `editor` mode the admin's DB override wins even when a seed
+repo is registered. The toggle is per-prompt — an operator can bind one
+prompt to the seed and not the other.
 
-| Admin page                | Seed file (when present, seed wins)         | Editor behavior when seed owns         |
+| Prompt (`/admin/prompts`) | Seed file it binds to in `git` mode         | Editor behavior in `git` mode          |
 |---------------------------|---------------------------------------------|----------------------------------------|
-| `/admin/workspace-prompt` | `workspace/CLAUDE.md`                       | Read-only, shows seed content, banner names the seed file, Save/Reset/Preview hidden |
-| `/admin/agent-prompt`     | `install-prompt/template.md.tmpl`           | Same shape                              |
+| `workspace`               | `workspace/CLAUDE.md`                       | Read-only, shows seed content, Save/Reset/Preview hidden |
+| `install`                 | `install-prompt/template.md.tmpl`           | Same shape                              |
 
 The corresponding API endpoints (`PUT/DELETE /api/admin/workspace-prompt-template`
 and `PUT/DELETE /api/admin/welcome-template`) return `409 Conflict` with
-`kind: iwt_seed_owns_template` + a `hint` field naming the seed file
-when the operator tries to save against a seed-owned template.
+`kind: prompt_in_git_mode` when the operator tries to save against a prompt
+bound to the seed.
 
-Symmetry: when the seed lacks the file, the editor stays fully editable
+Symmetry: in `editor` mode (the default) the editor stays fully editable
 and the local DB override path applies (the same path that existed
 before any of this).
 
@@ -265,7 +269,7 @@ What this means for a seed author:
 
 ```
 operator → push to seed repo's main branch
-operator → click "Sync now" in /admin/server-config
+operator → click "Sync now" in /admin/prompts?tab=repo (Template repository tab)
    ↓
 Agnes server: clone --depth=1 (or fetch+reset on subsequent syncs)
    ↓
@@ -392,8 +396,9 @@ vim workspace/.claude/skills/connector-asana/SKILL.md
 
 # 3. Push to your fork
 
-# 4. Register the fork URL in your Agnes instance via /admin/server-config
-#    (the Initial Workspace Template URL points at your fork's HTTPS clone URL)
+# 4. Register the fork URL in your Agnes instance via /admin/prompts →
+#    Template repository tab, /admin/prompts?tab=repo (the Initial Workspace Template URL points at your
+#    fork's HTTPS clone URL)
 ```
 
 If you also want your fork's content bundled into your custom Agnes

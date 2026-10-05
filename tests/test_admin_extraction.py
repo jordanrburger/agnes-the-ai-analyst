@@ -322,7 +322,7 @@ class TestExtractionConfig:
         note = by_key["extraction.timeout_s"]["note"]
         assert "not a subprocess" not in note
         assert "resumes" in note
-        assert "0 = unbounded" in note
+        assert "0 = unbounded" not in note
 
     def test_a_code_constant_and_an_unset_env_knob_are_told_apart(self):
         """ "built in" means there is nothing to set; "default" means nobody
@@ -1069,7 +1069,7 @@ class TestRunTotalCostUsd:
 class TestFleetRowCost:
     """`_fleet_row_cost(run, facts_ingest_usage)` — combines the crawl
     run's own inline usage with a connection's attributable slice of the
-    `facts_ingest_runs` ledger into one honest figure (the fleet cost-truth
+    `graph_ingest_runs` ledger into one honest figure (the fleet cost-truth
     fix). Pure — no repo, no seeded app needed."""
 
     def test_no_usage_anywhere_is_none_never_a_fabricated_zero(self):
@@ -1367,6 +1367,10 @@ FLEET_URL = "/api/admin/sharepoint/extraction/runs"
 
 
 class TestFleetRoute:
+    @pytest.fixture(autouse=True)
+    def _sharepoint_enabled(self, monkeypatch):
+        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
+
     def test_requires_auth(self, seeded_app):
         r = seeded_app["client"].get(FLEET_URL)
         assert r.status_code == 401

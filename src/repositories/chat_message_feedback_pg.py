@@ -27,6 +27,9 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+#: ``chat_message_feedback.source`` vocabulary — the migration-0152 CHECK.
+FEEDBACK_SOURCES = ("user", "external_outcome")
+
 
 class ChatMessageFeedbackPgRepository:
     def __init__(self, engine: Engine) -> None:
@@ -41,6 +44,8 @@ class ChatMessageFeedbackPgRepository:
         verdict: str,
         comment: str | None = None,
         message_id: str | None = None,
+        source: str = "user",
+        external_ref: str | None = None,
     ) -> dict[str, Any]:
         """File (or update) one verdict for ``(turn_id, user_id)``.
 
@@ -49,21 +54,33 @@ class ChatMessageFeedbackPgRepository:
         message_id/``updated_at`` in place and keeps the ORIGINAL ``id`` and
         ``created_at`` — the row's identity is the (turn, user) pair, not
         this call.
+
+        ``source`` is ``'user'`` for a person's thumb (the default, and every
+        pre-0152 row) or ``'external_outcome'`` for what became of an agent
+        run's work, which the outcome endpoint files under
+        ``user_id='external:<run_id>:<kind>'`` — so the same ``(turn, user)`` identity
+        makes a re-report of one outcome kind an update, never a second row.
+        ``external_ref`` is that outcome's reference (a pull request URL).
         """
+        if source not in FEEDBACK_SOURCES:
+            raise ValueError(f"source must be one of {FEEDBACK_SOURCES}, got {source!r}")
         new_id = str(uuid4())
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
                     """
                     INSERT INTO chat_message_feedback
-                      (id, session_id, turn_id, message_id, user_id, verdict, comment, created_at, updated_at)
+                      (id, session_id, turn_id, message_id, user_id, verdict, comment,
+                       source, external_ref, created_at, updated_at)
                     VALUES
                       (:id, :session_id, :turn_id, :message_id, :user_id, :verdict, :comment,
-                       current_timestamp, current_timestamp)
+                       :source, :external_ref, current_timestamp, current_timestamp)
                     ON CONFLICT (turn_id, user_id) DO UPDATE
                       SET verdict = EXCLUDED.verdict,
                           comment = EXCLUDED.comment,
                           message_id = EXCLUDED.message_id,
+                          source = EXCLUDED.source,
+                          external_ref = EXCLUDED.external_ref,
                           updated_at = current_timestamp
                     """
                 ),
@@ -75,6 +92,8 @@ class ChatMessageFeedbackPgRepository:
                     "user_id": user_id,
                     "verdict": verdict,
                     "comment": comment,
+                    "source": source,
+                    "external_ref": external_ref,
                 },
             )
         row = self.get(turn_id, user_id)
@@ -106,6 +125,11 @@ class ChatMessageFeedbackPgRepository:
         row's original ``created_at`` when someone changes their mind, so an
         admin looking at "the last day of feedback" would otherwise miss a
         verdict revised today on a turn rated last week (review finding).
+
+        External-outcome rows are included and LABELLED by their ``source``
+        column (and ``user_id='external:<run_id>:<kind>'``) rather than filtered out:
+        "an agent's PR was reverted" belongs in the same review queue as a
+        thumbs-down, and a reader can tell the two apart.
         """
         clauses: list[str] = []
         params: dict[str, Any] = {"limit": limit}

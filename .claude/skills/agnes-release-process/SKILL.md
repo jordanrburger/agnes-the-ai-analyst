@@ -52,15 +52,16 @@ The cut is centralized: `.github/workflows/daily-cut.yml` runs once a day
 folds `changelog.d/` into `CHANGELOG.md`, rewrites it + `pyproject.toml` +
 `server.json`, deletes the shipped fragments, and opens a PR
 labeled `release-cut`. It does not arm auto-merge — `release-cut-approve.yml`
-approves the PR once its content verifies and queues it in the same run, so
-the queue entry is pinned to the verified commit. A human touches it only when
-that workflow is not configured (no `RELEASE_CUT_APPROVE_TOKEN`). It cuts one at a time, but an open cut older
+approves the PR once its content verifies and starts its parked CI run; a
+human then queues it (`gh pr merge <N> --merge`), which pins the queue entry
+to that commit. Without `RELEASE_CUT_APPROVE_TOKEN` the human also approves
+it and starts the run. It cuts one at a time, but an open cut older
 than three days is closed by the next run and re-cut on current `main`: a
 bot-authored PR can never clear `main`'s approval rule on its own, and one
 unnoticed cut used to freeze every following one (#2330).
 
-**The whole release is automatic.** `release-cut-approve.yml` approves the cut
-and queues it (only when its diff touches nothing
+**The release is automatic except for queueing the cut.** `release-cut-approve.yml` approves the cut
+and starts its CI (only when its diff touches nothing
 outside `CHANGELOG.md`, `pyproject.toml`, `server.json`, `uv.lock` and
 `changelog.d/`), and `tag-release.yml` triggers on the version bump landing on
 `main` — tag, GitHub Release, MCP-registry publish, no dispatch. The approval
@@ -115,11 +116,12 @@ comes from Devin's verdict. Arm the CI monitor's autofix (Claude Code desktop's
 CI popover, or `ccd_pr set_monitor` with `auto_fix` + `address_comments`) so
 review comments and CI failures wake the session, and arm auto-merge. Draft is
 for work that is actually unfinished or that you deliberately do not want
-merged. **The release-cut PR is the exception:** `daily-cut.yml` already armed
-its auto-merge when it opened the PR, so it needs an approving review and
-nothing else. `agnes-releaser` still never runs `gh pr merge` on it — not
-because the cut must be merged by hand, but because arming the queue is the
-cut workflow's job and approving is a human's; the agent has neither role.
+merged. **The release-cut PR is the exception:** `daily-cut.yml` does not arm
+auto-merge; `release-cut-approve.yml` approves the cut once its content
+verifies and starts its CI (see above), and a human queues it.
+`agnes-releaser` never runs `gh pr merge` on it — queueing the cut is a
+human's step and approving it the workflow's (or, without its token, a
+human's); the agent has neither role.
 
 Since 2026-09-07 a GitHub merge queue on `main` lands ready PRs — the
 hand-driven merge trains are retired. Queue a PR with
@@ -127,8 +129,9 @@ hand-driven merge trains are retired. Queue a PR with
 queue tests `main` + the queued PRs once on the `merge_group` event and merges.
 Entry needs one approving review, evaluated by the queue (bypass does not
 apply): for an organization member's PR a clean Devin verdict supplies it
-automatically; an outside collaborator's PR and the cut PR need a human
-approval. `main` no longer requires an up-to-date branch, so never merge `main` into a PR
+automatically; an outside collaborator's PR needs a human approval, and the
+cut PR is approved by `release-cut-approve.yml` (a human only while its token
+is missing). `main` no longer requires an up-to-date branch, so never merge `main` into a PR
 because `main` moved. The cut PR rides the same queue: queue it after the
 feature PRs you want in that version; a fragment merged later rides the next
 cut. If a cut PR conflicts with `main`, close it and re-dispatch
@@ -140,16 +143,16 @@ cut. If a cut PR conflicts with `main`, close it and re-dispatch
 After the cut PR is merged to `main`, two things happen on their own and
 neither needs a step from you. `release.yml`'s ordinary push-to-main build
 publishes `:stable` / `:stable-YYYY.MM.N`. And `tag-release.yml` triggers on
-the same push: its `detect` job sees `pyproject.toml`'s version changed in
-that commit, so it creates the `vX.Y.Z` tag, publishes the GitHub Release with
-the CHANGELOG section as its body, and pushes `server.json` to the MCP
-registry. It tags `github.sha`, not main's HEAD, so a PR merging right after
-the cut cannot divert it.
+the same push: its `detect` job finds the commit in that push whose
+`pyproject.toml` version changed, so it creates the `vX.Y.Z` tag, publishes the
+GitHub Release with the CHANGELOG section as its body, and pushes `server.json`
+to the MCP registry. It tags that commit, not main's HEAD, so a PR merged in
+the same merge-queue push or right after the cut cannot divert it.
 
 Dispatch by hand ONLY to repair a run that failed:
 
 ```
-gh workflow run tag-release.yml -f tag=vX.Y.Z
+gh workflow run tag-release.yml -f tag=vX.Y.Z -f target=<cut merge commit>
 ```
 
 Check before you do — `gh run list --workflow=tag-release.yml --limit 3`.

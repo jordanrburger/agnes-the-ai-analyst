@@ -336,11 +336,11 @@ def test_pg_revisions_multiple_heads_fail_closed(pg_under_app):
 # ---------------------------------------------------------------------------
 # Renumbered-revision repair (issue #2086).
 #
-# facts_ingest_runs shipped as revision id "0077_facts_ingest_runs", then got
+# graph_ingest_runs shipped as revision id "0077_facts_ingest_runs", then got
 # renumbered to "0078_facts_ingest_runs" when "0077_ontology_drafts" was
 # inserted before it. A database that had already applied the old id is
 # stranded: its stamped revision no longer exists in any image's
-# ScriptDirectory, so it has facts_ingest_runs but is missing the
+# ScriptDirectory, so it has graph_ingest_runs but is missing the
 # ontology_drafts table the renumbering inserted ahead of it.
 # ``ensure_pg_at_head()`` repairs this automatically via
 # ``RENUMBERED_REVISION_REPAIRS``; ``assert_pg_at_head()`` (the check-only
@@ -359,7 +359,7 @@ def _build_legacy_pre_renumber_state(engine) -> None:
     chain changed) — then stamps ``alembic_version`` to that old,
     now-orphaned string via raw SQL (``command.stamp`` would fail: the id
     is not in this image's ``ScriptDirectory``). The result has
-    ``facts_ingest_runs`` but NOT ``ontology_drafts`` — exactly the gap the
+    ``graph_ingest_runs`` but NOT ``ontology_drafts`` — exactly the gap the
     renumbering left behind for anyone who had already applied the old id.
     """
     import sqlalchemy as sa
@@ -399,7 +399,7 @@ def test_ensure_repairs_a_database_stranded_by_the_0077_renumbering(pg_under_app
 
     inspector = sa.inspect(pg_under_app)
     assert inspector.has_table("ontology_drafts"), "repair must apply the skipped 0077_ontology_drafts DDL"
-    assert inspector.has_table("facts_ingest_runs"), "the table the legacy id itself created must be untouched"
+    assert inspector.has_table("graph_ingest_runs"), "the table the legacy id itself created must be untouched"
 
     head, _prev = _head_and_prev()
     with pg_under_app.connect() as conn:

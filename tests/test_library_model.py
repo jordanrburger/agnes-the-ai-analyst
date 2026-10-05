@@ -170,6 +170,72 @@ def test_every_row_carries_the_structured_access_block(ctx):
         assert row.wire["sharing"]["kind"] in {"private", "everyone", "shared_with_me", "group"}
 
 
+def test_store_entity_grants_are_read_exactly_once(ctx, monkeypatch):
+    """TEAG-128: the store-entity sweep reads `resource_grants` ONCE for the
+    whole sweep (mirroring the per-file `file_shared_groups` read above it
+    in the source), not once per row — a `visibility_for()`-per-row approach
+    would re-read every `resource_grants` row once per store entity."""
+    from src.db import get_system_db
+    from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.store_entities import StoreEntitiesRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+
+    conn = get_system_db()
+    StoreEntitiesRepository(conn).create(
+        id="model-test-shared-skill",
+        owner_user_id=_MEMBER["id"],
+        owner_username=_MEMBER["id"],
+        type="skill",
+        name="Model Test Shared Skill",
+        description="fixture",
+        category=None,
+        version="v1",
+        visibility_status="hidden",
+    )
+    grp = UserGroupsRepository(conn).create(name="model-test-store-share-grp")
+    UserGroupMembersRepository(conn).add_member(_MEMBER["id"], grp["id"], source="admin", added_by="admin1")
+    ResourceGrantsRepository(conn).create(
+        group_id=grp["id"], resource_type="store_entity", resource_id="model-test-shared-skill"
+    )
+    conn.close()
+
+    calls: list[str | None] = []
+    real = ResourceGrantsRepository.list_all
+
+    def counting(self, resource_type=None, group_id=None):
+        calls.append(resource_type)
+        return real(self, resource_type=resource_type, group_id=group_id)
+
+    monkeypatch.setattr(ResourceGrantsRepository, "list_all", counting)
+
+    model = _model()
+    assert model["rows"]
+
+    store_calls = [c for c in calls if c == "store_entity"]
+    assert store_calls == ["store_entity"], f"expected exactly one store_entity grants read, got {calls}"
+
+
+def test_single_row_lookup_on_another_section_skips_the_store_grants_read(ctx, monkeypatch):
+    """The sweep-wide store-grants read is gated like every other sweep read:
+    a `only_key` lookup for a data package must not pay for every store-entity
+    grant in the instance (Devin Review on #2695)."""
+    from src.repositories.resource_grants import ResourceGrantsRepository
+
+    calls: list[str | None] = []
+    real = ResourceGrantsRepository.list_all
+
+    def counting(self, resource_type=None, group_id=None):
+        calls.append(resource_type)
+        return real(self, resource_type=resource_type, group_id=group_id)
+
+    monkeypatch.setattr(ResourceGrantsRepository, "list_all", counting)
+
+    _model(LibraryQuery(section="data_package", only_key="data_package:does-not-exist"))
+
+    assert "store_entity" not in calls, f"a data-package lookup read the store-entity grants: {calls}"
+
+
 def test_required_data_package_is_locked_not_removable(ctx):
     model = _model()
     rows = _by_wire_kind(model)["data_package"]
@@ -503,11 +569,11 @@ def test_build_library_model_refuses_an_unusable_cursor(ctx):
 
     scope = library_cursor_scope(LibraryQuery(limit=1))
     unusable = [
-        "bzox!!",                                                   # corrupt
-        encode_cursor(2),                                           # an offset cursor
+        "bzox!!",  # corrupt
+        encode_cursor(2),  # an offset cursor
         encode_key_cursor(("some-other-scope", "files", "0", "0", "files:x")),
-        encode_key_cursor((scope, "files", "x", "0", "files:x")),   # rank not a number
-        encode_key_cursor((scope, "files", "0", "0")),              # too few fields
+        encode_key_cursor((scope, "files", "x", "0", "files:x")),  # rank not a number
+        encode_key_cursor((scope, "files", "0", "0")),  # too few fields
     ]
     for cursor in unusable:
         with _pytest.raises(InvalidLibraryCursorError):

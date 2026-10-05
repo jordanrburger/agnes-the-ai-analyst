@@ -10,7 +10,7 @@ platform diagram, the analyst loop, and query routing, in
 ```
 agnes-the-ai-analyst/
 ├── src/                  Core engine (db, orchestrator, rbac, profiler, repositories)
-├── connectors/           Pluggable data connectors (keboola, bigquery, jira, llm)
+├── connectors/           Pluggable data connectors (keboola, bigquery, jira, databricks, snowflake, sharepoint, mcp, internal, llm)
 ├── app/                  FastAPI application (API + web UI)
 │   ├── api/              REST API routers
 │   ├── auth/             Auth providers (JWT, Google OAuth, email magic link, password)
@@ -441,12 +441,12 @@ POST /api/sync/trigger (admin)
 
 ### Jira — Real-Time Push
 
-`connectors/jira/webhook.py` → `incremental_transform.py` → `extract_init.py`
+`app/api/jira_webhooks.py` → `connectors/jira/service.py` → `incremental_transform.py` → `extract_init.py`
 
 ```
 Jira Cloud webhook (issue created/updated/deleted)
-  → POST /api/jira/webhook  (HMAC-SHA256 verification)
-  → connectors/jira/webhook.py  (validate, persist raw JSON)
+  → POST /webhooks/jira  (HMAC-SHA256 verification, app/api/jira_webhooks.py)
+  → connectors/jira/service.py  (refetch issue, persist raw JSON)
   → connectors/jira/incremental_transform.py  (update monthly parquet shards)
   → extract_init.py  (update _meta)
   → SyncOrchestrator().rebuild_source('jira')
@@ -461,7 +461,7 @@ Background supplements:
 - `jira-sla-poll` — refreshes SLA fields for open tickets every 45 min.
 - `jira-consistency` — detects and backfills missing issues every 30 min.
 
-Files NOT to modify: `connectors/jira/file_lock.py`, `connectors/jira/transform.py`.
+Files NOT to modify: `connectors/jira/file_lock.py`.
 
 ---
 
@@ -518,7 +518,7 @@ other.
 
 ### system.duckdb — `{DATA_DIR}/state/system.duckdb`
 
-Current schema version: **123** (auto-migrated from any earlier version on startup — see `src/db.py`; the authoritative constant is `SCHEMA_VERSION` there).
+Current schema version: **124** (auto-migrated from any earlier version on startup — see `src/db.py`; the authoritative constant is `SCHEMA_VERSION` there).
 
 | Table | Purpose |
 |-------|---------|
@@ -574,7 +574,7 @@ validates the JWT and loads the user from `users` in `system.duckdb`.
 | Provider | Available when | Flow |
 |----------|---------------|------|
 | `google.py` | `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` set | Google OAuth 2.0 / OIDC (Authlib). Domain restriction via `allowed_domains` in `instance.yaml`. Callback issues JWT cookie. |
-| `microsoft.py` | `MICROSOFT_TENANT_ID` + `MICROSOFT_CLIENT_ID` + `MICROSOFT_CLIENT_SECRET` set, **and** the tenant is a directory GUID / verified domain | Microsoft Entra ID OIDC (Authlib), single-tenant only — `common`/`organizations`/`consumers` are refused and leave the provider unavailable. Authentication only (no Graph group sync); users land in `Everyone`. Setup + trust model: [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md). |
+| `microsoft.py` | `MICROSOFT_TENANT_ID` + `MICROSOFT_CLIENT_ID` + `MICROSOFT_CLIENT_SECRET` set, **and** the tenant is a directory GUID / verified domain | Microsoft Entra ID OIDC (Authlib), single-tenant only — `common`/`organizations`/`consumers` are refused and leave the provider unavailable. Optional Graph group sync (`GET /me/transitiveMemberOf/microsoft.graph.group`, `source='microsoft_sync'`), off by default (`auth.microsoft.group_sync_enabled`); without it users land in `Everyone`. Setup + trust model: [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md). |
 | `email.py` | `SMTP_HOST` set | Magic link: `POST /auth/email/send-link` generates a token stored in `users.setup_token`; `POST /auth/email/verify` exchanges it for a JWT. SMTP relay is the only mail transport (SendGrid & co. via their relay host). |
 | `password.py` | Always registered | Email + password with hashed credentials. |
 
@@ -613,19 +613,17 @@ All routes are FastAPI `APIRouter` instances registered in `app/main.py`.
 | `admin` | `/api/admin` | `GET /discover-tables`, `GET /registry`, `POST /register-table`, `PUT /registry/{id}`, `DELETE /registry/{id}` |
 | `catalog` | `/api/catalog` | Data catalog: table list, profiles, metric definitions |
 | `users` | `/api/users` | User CRUD (admin), self-service profile |
-| `permissions` | `/api/permissions` | Dataset permission grants (admin) |
-| `access_requests` | `/api/access-requests` | Request + review workflow |
 | `scripts` | `/api/scripts` | Deploy, list, run, delete Python notification scripts |
 | `settings` | `/api/settings` | Instance and user settings |
 | `memory` | `/api/memory` | Corporate memory CRUD and voting |
 | `upload` | `/api/upload` | File upload (CSV, parquet) |
 | `telegram` | `/api/telegram` | Telegram account link/unlink |
-| `jira_webhooks` | `/api/jira` | Jira webhook receiver (HMAC-SHA256 verified) |
+| `jira_webhooks` | `/webhooks` | `POST /jira` — Jira webhook receiver (HMAC-SHA256 verified), `GET /jira/health` |
 | `health` | `/api/health` | Service health, sync status, disk |
 
 ### Auth routes (`app/auth/`)
 
-`POST /auth/token`, `GET /auth/me`, `POST /auth/logout`,
+`POST /auth/token`, `POST /auth/logout`,
 `GET /auth/google/login`, `GET /auth/google/callback`,
 `POST /auth/email/send-link`, `POST /auth/email/verify`,
 `POST /auth/password/login`
@@ -684,13 +682,19 @@ Docker Compose service.
 
 | Service | Profile | Schedule / Mode | Description |
 |---------|---------|-----------------|-------------|
-| `scheduler` | default | Always-on; polls every N seconds | Lightweight sidecar that triggers jobs via the app's REST API: `POST /api/sync/trigger` every 15 min, `GET /api/health` every 5 min, `POST /api/admin/run-session-collector` every 10 min, `POST /api/admin/run-verification-detector` every 15 min, `POST /api/admin/run-corporate-memory` every 17 min, `POST /api/marketplaces/sync-all` daily 03:00. Auth via `SCHEDULER_API_TOKEN` or auto-fetch from `/auth/token`. |
+| `scheduler` | default | Always-on; polls every N seconds | Lightweight sidecar that triggers jobs via the app's REST API: the `data-refresh` (every 15 min), `session-collector` (every 10 min), `corporate-memory` (every 17 min) and `marketplaces-sync` (daily 03:00) job kinds are enqueued through `POST /api/jobs`; `GET /api/health` every 5 min; `POST /api/admin/run-session-processor?processor=verification` every 15 min (see `services/scheduler/__main__.py` for the full job table). Auth via `SCHEDULER_API_TOKEN` or auto-fetch from `/auth/token`. |
 | `telegram_bot` | `full` | Always-on (long-poll) | Telegram bot: polling + HTTP dispatch, `/status` command, notification script execution. |
 | `corporate_memory` | (driven by scheduler) | Every 17 min | Scans `CLAUDE.local.md` files in **both** layouts — `<HOME_BASE>/<user>/` (bare VM, analysts working on the server; root overridable via `CORPORATE_MEMORY_HOME_BASE`) and `${DATA_DIR}/user_local_md/` (laptop analysts, uploaded by `agnes push`) — extracts knowledge via LLM (Claude Haiku), writes to `knowledge_items` in system.duckdb. Inline contradiction detection runs after each new item: one batched Haiku structured-output call returns judgments + structured resolution suggestions for every same-domain candidate (no SQL keyword pre-filter — see [ADR Decision 4](ADR-corporate-memory-v1.md)). Driven by scheduler-v2 since #176. |
 | `verification_detector` | (driven by scheduler) | Every 15 min | Scans unprocessed analyst session JSONLs, extracts corrections / confirmations / unprompted definitions via Haiku structured outputs. Confidence is computed in code from `(source_type, detection_type)` — never trusted from the LLM. Each verification persists a `verification_evidence` row carrying `user_quote` + `detection_type` ([ADR Decision 3](ADR-corporate-memory-v1.md)). Driven by scheduler-v2 since #176. |
 | `session_collector` | (driven by scheduler) | Every 10 min | Copies Claude Code `.jsonl` session transcripts to central storage. Driven by scheduler-v2 since #176. |
+| `apps_runner` | `apps` | Always-on sidecar | Hosted data-apps runner — the only process holding the Docker socket (`services/apps_runner/`); see *Hosted Data Apps*. |
+| `egress_proxy` | `chat-docker-egress` | Always-on | Allowlisting egress proxy for chat sandboxes (`services/egress_proxy/`); the app refuses to spawn a Docker sandbox without it when `chat.docker_egress_proxy_url` is set. |
+| `kai_engine_stub` | `kai-stub` | Always-on (dev only) | Local stand-in for the chat engine so the chat UI can be exercised without real credentials. |
+| `slack_bot` | in-process | Started by the FastAPI app | Slack chat surface (Socket Mode client, events, interactivity, identity binding) — a library package imported by `app/main.py`, not a separate compose service. |
+| `teams_bot` | library only | — | Bot Framework request-signature verification (`services/teams_bot/sigverify.py`); no Teams route is wired in `app/` yet. |
+| `session_pipeline` / `session_processors` | (driven by scheduler / worker) | per job | Shared session-ingestion runner + per-corpus processors (verification, facets, …) behind `POST /api/admin/run-session-processor`. |
 
-**Desktop/browser notifications** (formerly the standalone `ws_gateway` service, TCP 8765 + a Unix-socket HTTP dispatch): absorbed into the main app (wave-2F task 6). The WS endpoint (`/api/notifications/ws`, same JWT auth, per-user connection limit, heartbeat ping/pong) lives in `app/api/notifications_ws.py` and serves only on `Role.GATEWAY` processes; producers (e.g. the Telegram bot) call `app/notifications.py::publish_notification(user, payload)`, which publishes on the coordination pub/sub channel `notify:{user}` — replacing the old in-memory `connections` dict + Unix socket, and making delivery work across replicas when `coordination.backend=redis`.
+**Desktop/browser notifications** (formerly the standalone `ws_gateway` service, TCP 8765 + a Unix-socket HTTP dispatch): absorbed into the main app (wave-2F task 6). The WS endpoint (`/api/notifications/ws`, same JWT auth, per-user connection limit, heartbeat ping/pong) lives in `app/api/notifications_ws.py` and serves only on `Role.GATEWAY` processes; producers (e.g. the Telegram bot, and `app/services/agent_attention_notify.py`, which tells a schedule's owner — payload `kind: "agent_schedule_attention"` with `title`, `message` and `url` — the first time that schedule's unattended run fails, asks a question or has a tool call refused, never on a repeat or for a run someone watched) call `app/notifications.py::publish_notification(user, payload)`, which publishes on the coordination pub/sub channel `notify:{user}` — replacing the old in-memory `connections` dict + Unix socket, and making delivery work across replicas when `coordination.backend=redis`.
 
 **Multi-replica chat HA** (wave-2F): `ChatManager` state — previously a
 single process's in-memory dicts — is now coordination-backed so chat can
@@ -938,9 +942,43 @@ an unscannable app from the operator's own policy. No findings are
 persisted and there is no admin UI for them in v1 — each one lives for
 exactly the one deploy request's response and audit row.
 
-**Network egress** (GCP metadata): a data-app container sits on the `agnes-apps`
-bridge with normal egress (its runtime image installs dependencies from PyPI/npm
-at boot). On a cloud VM that reach includes the instance **metadata server**
+**Network egress**: a data-app container sits on the `agnes-dataapps-internal`
+bridge, which is `internal` — no default route. Its only way out is the
+`dataapps-egress-proxy` sidecar. Its host allowlist is any host — the runtime
+image installs dependencies from PyPI/npm at boot, so a narrow one breaks
+apps — and static: how it should be configured is an open decision, not
+something this change settled. The proxy denies the cloud metadata endpoints
+and the private ranges whatever the allowlist says, which is what keeps the
+rest of the deployment out of reach.
+
+**Egress is HTTP and HTTPS — a platform constraint, not an
+oversight.** The proxy speaks `CONNECT` and absolute-form HTTP; a raw TCP
+client does not use `HTTP_PROXY` and the bridge offers no other route, so a
+database driver or an SMTP send is outside what a hosted app can do. What a
+hosted app is for is the data Agnes already holds, reached over
+`AGNES_INTERNAL_URL`, and the warehouses worth reaching directly (BigQuery,
+Snowflake, Databricks) all speak REST. Carrying arbitrary TCP would mean a
+second proxy protocol and a compatibility promise across drivers that honour
+no proxy setting at all; if a use case ever needs it, that is the decision to
+revisit. `apps-runner`, which holds the Docker
+socket, is on neither bridge; `app` is, because ingress addresses the container
+by name. What this does NOT separate is one hosted app from another: they share
+the bridge and can address each other directly, as they did before. Isolating
+them needs a network per app, which means attaching `app` to each at runtime --
+multi-homing the API container is what previously broke its BigQuery metadata
+auth, and the `gw_priority` pin in `docker-compose.yml` exists to prevent
+exactly that. Which bridge an existing app lands on depends on
+whether its container is RECREATED: a deploy recreates it, and so does a wake
+that goes through `redeploy_current`, but a `sleep_mode: pause` app is merely
+unpaused and keeps the container it had. A VM replacement takes every
+container with it, so nothing survives it to keep the old bridge; an in-place
+upgrade restarts compose services only, so an app still running (or paused)
+there stays on `agnes-apps` until something recreates it (AGN-001 /
+TEAG-138).
+
+The host firewall below predates that and still applies to `agnes-apps`, where
+those older containers live. On a cloud VM their reach includes the instance
+**metadata server**
 (`169.254.169.254`), from which a compromised app could read the VM's
 service-account token and pivot to the whole cloud project. The
 `customer-instance` Terraform module blocks this at the host firewall — an
@@ -1081,7 +1119,7 @@ fails verification gets `422 invalid_viewer_assertion` — never a silent
 anonymous row.
 
 **Postgres-only.** Declarations, stats and column lists live in the
-`data_app_tables` table (migration `0116`,
+`data_app_tables` table (migration `0120_data_app_tables`,
 `src/repositories/data_app_tables_pg.py`) — there is no DuckDB app-state
 sibling (A3 ratchet). On an instance still running the DuckDB app-state
 backend every route under `/api/data-apps/{slug}/tables*` answers the typed
@@ -1287,15 +1325,28 @@ The `/api/query` endpoint enforces a strict SQL allowlist:
   the SQL text. Query is rejected if user lacks access to any referenced table.
 - Analytics DB opened in `read_only=True` mode per request.
 
-### Script Sandbox (`app/api/scripts.py`)
+### Admin script runner (`app/api/scripts.py`): not a sandbox
 
-Deployed and ad-hoc Python scripts are checked against a pattern blocklist before execution:
+Deployed and ad-hoc Python scripts run as a subprocess of the API, as the same uid, with
+no container, namespace or seccomp isolation. The only control is `require_admin` on
+every `/api/scripts*` route.
 
-- Blocked: `subprocess`, `shutil`, `ctypes`, `importlib`, `socket`, `requests`, `httpx`,
-  `urllib`, `os`, `sys`, `signal`, `open(`, `pathlib`, `exec(`, `eval(`, `compile(`,
-  `__import__`, and others.
-- Scripts run in a subprocess with a configurable timeout (`SCRIPT_TIMEOUT`, default 300 s)
-  and capped output (`SCRIPT_MAX_OUTPUT`, default 64 KB).
+- Scripts are checked against a source denylist (`subprocess`, `socket`, `os`, `open(`,
+  `exec(`, `__import__` and others). It is defense in depth only and bypassable by design:
+  any installed package stays importable, and `import duckdb` alone gives file and network
+  access.
+- A script can therefore read what the API process can: its environment through
+  `/proc/<ppid>/environ` (the whole `.env`, including `JWT_SECRET_KEY` and
+  `AGNES_VAULT_KEY`), and the secret files under `DATA_DIR/state`. An Admin credential,
+  whether a browser session, an admin PAT or `SCHEDULER_API_TOKEN`, is equivalent to
+  control of the server.
+- This is an accepted risk, not an oversight: the 2026 internal penetration test
+  (AGN-002, TEAG-139) recommended real isolation, and it was declined on 2026-09-24
+  because an admin is a trusted operator. What changed instead is that no non-admin path
+  mints a credential that reaches it.
+- Scripts run with a timeout (`SCRIPT_TIMEOUT`, default 300 s) and capped output
+  (`SCRIPT_MAX_OUTPUT`, default 64 KB). A scheduled run stores only its outcome (`success` or
+  `failure`) and when it ran, never its output.
 
 ### Identifier Validation (`src/orchestrator.py`, `src/db.py`)
 

@@ -16,6 +16,8 @@ This writes a marker file next to the session JSONL. When `agnes push` runs (eit
 
 The CLI statusline shows 🔒 when the current session is marked private.
 
+In a Codex session the same command works when Codex runs it (it reads the session id Codex exports). From a terminal, pass the id: `agnes mark-private --session <id>`.
+
 ## What "private" means
 
 - The JSONL for **this session** is not sent to the server.
@@ -32,7 +34,7 @@ The CLI statusline shows 🔒 when the current session is marked private.
 > **Important — `mark-private` is not retroactive.**
 > - It prevents the **current** session from being uploaded by `agnes push`.
 > - It does **not** remove previously-uploaded sessions from the server. Once a session reaches the server, the `UsageProcessor` will extract its events and admins can access it via `/admin/users/<id>/sessions`.
-> - If you need to redact a previously-uploaded session, contact your operator — they can delete the JSONL from `${SESSION_DATA_DIR}/<user>/` **and** run `agnes admin usage reprocess` to wipe extracted events.
+> - If you need to redact a previously-uploaded session, contact your operator — they can delete the JSONL from `${SESSION_DATA_DIR}/<user>/` **and** run `agnes admin telemetry reprocess` to wipe extracted events.
 
 ## When to use it
 

@@ -36,7 +36,20 @@ FROM python:3.13-slim
 # v5: added `jq` to the apt install below — the catalog-discovery rails the
 # agent is handed are pipes through it, so on an image still reporting "4" or
 # earlier every turn that follows one dies at `jq: command not found` (#2691).
-LABEL agnes.chat-sandbox.contract="5"
+# v6: added `libreoffice-impress` / `poppler-utils` to the apt install below
+# (TEAG-26) — an agent authors a `.pptx` with `python-pptx` but had no way to
+# look at what it built, so a deck that parses as valid OOXML could still
+# render with an overflowing title or a stretched image with nobody noticing
+# before delivery. `soffice --headless --convert-to pdf` + `pdftoppm -png`
+# gives it the same self-review loop as the chart/document rules above; an
+# image still reporting "5" or earlier predates both binaries.
+# v7: added `libreoffice-writer` / `libreoffice-calc` to the apt install below
+# (TEAG-220) — the same conversion binary (`soffice`) also drives `.docx`/
+# `.xlsx` self-review, but only the Impress component was installed, so a
+# `.docx` an agent authored with `python-docx` could not be converted for a
+# visual check the same way a `.pptx` can. An image still reporting "6" or
+# earlier has no Writer/Calc component and such a check silently fails.
+LABEL agnes.chat-sandbox.contract="7"
 
 # Node.js is required by claude-agent-sdk: it shells out to the
 # `@anthropic-ai/claude-code` CLI for its MCP handshake, and without that
@@ -54,8 +67,29 @@ LABEL agnes.chat-sandbox.contract="5"
 # the agent cannot install it mid-turn. It just degrades to a worse discovery
 # path, with one `command not found` line in the transcript as the only
 # trace (#2691).
+# libreoffice-impress / poppler-utils (TEAG-26): back the slide render-review
+# loop the workspace CLAUDE.md teaches (`soffice --headless --convert-to pdf`
+# then `pdftoppm -png`) so an agent can look at a `.pptx` it authored with
+# python-pptx before delivering it. Same constraint as jq above — no root, no
+# apt mirror under `chat.docker_egress_mode: none` — so this has to be baked
+# in or the workflow can never run. `--no-install-recommends` keeps out the
+# GUI/help-browser/Java deps, same as the main app image's own LibreOffice
+# install (Dockerfile, for the unrelated ingest document converter).
+# fonts-liberation rides along with them: without it, `--no-install-recommends`
+# leaves only DejaVu/OpenSymbol, so LibreOffice substitutes a font for
+# python-pptx's default Calibri theme on every conversion. Substituted glyphs
+# have different widths, so the preview can wrap or overflow differently than
+# the delivered deck actually will in Office — defeating the review it exists
+# for. `fonts-liberation` is metric-compatible with Calibri/Cambria/Arial, same
+# reason the main app image installs it for its own LibreOffice conversion.
+# libreoffice-writer / libreoffice-calc (TEAG-220): the same `soffice`
+# conversion the Impress component backs above also drives a `.docx`/`.xlsx`
+# self-review, but only Impress was installed — an agent authoring a `.docx`
+# with python-docx had no Writer component able to convert it, so the same
+# review loop that catches an overflowing slide silently could not run for a
+# document at all.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl gnupg git jq \
+    && apt-get install -y --no-install-recommends ca-certificates curl gnupg git jq libreoffice-impress libreoffice-writer libreoffice-calc poppler-utils fonts-liberation \
     && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*

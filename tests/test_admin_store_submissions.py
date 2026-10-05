@@ -14,6 +14,7 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+from datetime import UTC
 from pathlib import Path
 
 import pytest
@@ -44,7 +45,10 @@ def _create_user(client, email, password="UserPass1!"):
     conn = get_system_db()
     user_id = email.split("@")[0]
     UserRepository(conn).create(
-        id=user_id, email=email, name=user_id, password_hash=ph.hash(password),
+        id=user_id,
+        email=email,
+        name=user_id,
+        password_hash=ph.hash(password),
     )
     conn.close()
     r = client.post("/auth/token", json={"email": email, "password": password})
@@ -54,6 +58,7 @@ def _create_user(client, email, password="UserPass1!"):
 
 def _create_admin(client, email="admin@x.com"):
     from tests.helpers.auth import grant_admin
+
     user_id, cookies = _create_user(client, email, password="AdminPass1!")
     conn = get_system_db()
     grant_admin(conn, user_id)
@@ -107,10 +112,11 @@ def _seed_quarantined_entity(
 
     Returns ``(entity_id, submission_id)``.
     """
+    import uuid as _uuid
+
     from src.repositories.store_entities import StoreEntitiesRepository
     from src.repositories.store_submissions import StoreSubmissionsRepository
     from src.store_naming import suffixed_name
-    import uuid as _uuid
 
     entity_id = _uuid.uuid4().hex
     username = user_email.split("@")[0]
@@ -123,8 +129,7 @@ def _seed_quarantined_entity(
     skill_md = skill_subdir / "SKILL.md"
     skill_md.write_text(
         f"---\nname: {suffixed_name(skill_name, username)}\n"
-        f"description: {description}\n---\n\n"
-        + ("Body content. " * 30),
+        f"description: {description}\n---\n\n" + ("Body content. " * 30),
     )
     run_sh = skill_subdir / "run.sh"
     run_sh.write_text("#!/bin/sh\neval $1\n")
@@ -132,17 +137,26 @@ def _seed_quarantined_entity(
     v1_plugin = entity_dir / "versions" / "v1" / "plugin"
     v1_plugin.parent.mkdir(parents=True, exist_ok=True)
     import shutil as _shutil
+
     _shutil.copytree(plugin_root, v1_plugin)
 
     # Mirror the InlineResult.to_response_dict() shape that the runner
     # would have produced. Static findings are surfaced verbatim in the
     # quarantine banner template (_quarantine_banner.html).
-    findings = static_findings if static_findings is not None else [
-        {"file": "run.sh", "line": 2, "category": "code_exec",
-         "severity": "high",
-         "reason": "shell eval expanding a variable",
-         "snippet": "eval $1"},
-    ]
+    findings = (
+        static_findings
+        if static_findings is not None
+        else [
+            {
+                "file": "run.sh",
+                "line": 2,
+                "category": "code_exec",
+                "severity": "high",
+                "reason": "shell eval expanding a variable",
+                "snippet": "eval $1",
+            },
+        ]
+    )
     inline_checks = {
         "manifest": {"status": "pass", "issues": []},
         "static_security": {"status": "fail", "findings": findings},
@@ -172,8 +186,7 @@ def _seed_quarantined_entity(
         status=status,
         entity_id=entity_id,
         inline_checks=inline_checks,
-        llm_findings={"risk_level": "high", "summary": llm_summary,
-                      "findings": findings},
+        llm_findings={"risk_level": "high", "summary": llm_summary, "findings": findings},
         file_size=512,
         bundle_sha256="0" * 64,
     )
@@ -205,7 +218,8 @@ class TestAdminListing:
         c = web_client.post(
             "/api/store/entities",
             files={"file": ("s.zip", _make_eval_skill_zip("bad"), "application/zip")},
-            data={"type": "skill"}, cookies=user_cookies,
+            data={"type": "skill"},
+            cookies=user_cookies,
         )
         assert c.status_code == 422
         detail = c.json()["detail"]
@@ -229,7 +243,8 @@ class TestAdminListing:
         # Admin queue is empty: no row was ever created.
         _, admin_cookies = _create_admin(web_client)
         r = web_client.get(
-            "/api/admin/store/submissions", cookies=admin_cookies,
+            "/api/admin/store/submissions",
+            cookies=admin_cookies,
         )
         assert r.status_code == 200
         items = r.json()["items"]
@@ -249,14 +264,16 @@ class TestAdminListing:
         c = web_client.post(
             "/api/store/entities",
             files={"file": ("s.zip", _make_eval_skill_zip("audit"), "application/zip")},
-            data={"type": "skill"}, cookies=user_cookies,
+            data={"type": "skill"},
+            cookies=user_cookies,
         )
         assert c.status_code == 422
         assert c.json()["detail"]["code"] == "security_blocked"
 
         conn = get_system_db()
         rows, _cursor = AuditRepository(conn).query(
-            user_id=user_id, action="store.upload.security_blocked",
+            user_id=user_id,
+            action="store.upload.security_blocked",
             limit=10,
         )
         conn.close()
@@ -292,8 +309,7 @@ class TestAdminListing:
         with zipfile.ZipFile(buf, "w") as zf:
             zf.writestr(
                 "tiny/SKILL.md",
-                "---\nname: tiny\ndescription: too short\n---\n\n"
-                + ("Body text. " * 50),
+                "---\nname: tiny\ndescription: too short\n---\n\n" + ("Body text. " * 50),
             )
         short_desc_zip = buf.getvalue()
 
@@ -301,7 +317,8 @@ class TestAdminListing:
         r = web_client.post(
             "/api/store/entities",
             files={"file": ("s.zip", short_desc_zip, "application/zip")},
-            data={"type": "skill"}, cookies=user_cookies,
+            data={"type": "skill"},
+            cookies=user_cookies,
         )
         assert r.status_code == 422, r.text
         detail = r.json()["detail"]
@@ -318,12 +335,12 @@ class TestAdminListing:
         )
         assert items == []
         rows, _cursor = AuditRepository(conn).query(
-            user_id=user_id, action_prefix="store.upload.", limit=10,
+            user_id=user_id,
+            action_prefix="store.upload.",
+            limit=10,
         )
         conn.close()
-        assert rows == [], (
-            "validation-tier rejection must not write audit_log entries"
-        )
+        assert rows == [], "validation-tier rejection must not write audit_log entries"
 
     def test_validation_failure_creates_no_audit_trail(self, web_client):
         """A bundle that fails manifest validation (missing SKILL.md) is
@@ -343,7 +360,8 @@ class TestAdminListing:
         c = web_client.post(
             "/api/store/entities",
             files={"file": ("s.zip", bad_zip, "application/zip")},
-            data={"type": "skill"}, cookies=user_cookies,
+            data={"type": "skill"},
+            cookies=user_cookies,
         )
         assert c.status_code == 422
         # zip_missing_skill_md fires at metadata-extract (pre-bake), so
@@ -356,12 +374,12 @@ class TestAdminListing:
         )
         assert items == []
         rows, _cursor = AuditRepository(conn).query(
-            user_id=user_id, action_prefix="store.upload.", limit=10,
+            user_id=user_id,
+            action_prefix="store.upload.",
+            limit=10,
         )
         conn.close()
-        assert rows == [], (
-            "validation-tier rejection must not write audit_log entries"
-        )
+        assert rows == [], "validation-tier rejection must not write audit_log entries"
 
 
 # ---------------------------------------------------------------------------
@@ -381,16 +399,26 @@ class TestAdminOverride:
         conn = get_system_db()
         ents = StoreEntitiesRepository(conn)
         ents.create(
-            id="ent-blk", owner_user_id=user_id, owner_username="submitter",
-            type="skill", name="blocked-thing", description="x" * 30,
-            category=None, version="1.0.0", file_size=10,
+            id="ent-blk",
+            owner_user_id=user_id,
+            owner_username="submitter",
+            type="skill",
+            name="blocked-thing",
+            description="x" * 30,
+            category=None,
+            version="1.0.0",
+            file_size=10,
             visibility_status="pending",
         )
         subs = StoreSubmissionsRepository(conn)
         sid = subs.create(
-            submitter_id=user_id, submitter_email="submitter@x.com",
-            type="skill", name="blocked-thing", version="1.0.0",
-            status="blocked_llm", entity_id="ent-blk",
+            submitter_id=user_id,
+            submitter_email="submitter@x.com",
+            type="skill",
+            name="blocked-thing",
+            version="1.0.0",
+            status="blocked_llm",
+            entity_id="ent-blk",
             llm_findings={"risk_level": "high", "summary": "exfil"},
         )
         conn.close()
@@ -419,6 +447,7 @@ class TestAdminOverride:
         version + live bundle bytes unchanged. Installers kept getting
         the old version."""
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.repositories.store_entities import StoreEntitiesRepository
         from src.repositories.store_submissions import StoreSubmissionsRepository
@@ -431,12 +460,14 @@ class TestAdminOverride:
         r = web_client.post(
             "/api/store/entities",
             files={"file": ("s.zip", _make_skill_zip("v2over"), "application/zip")},
-            data={"type": "skill",
-                  "description": (
-                      "Use when verifying admin override on a v2+ edit "
-                      "promotes the entity to the overridden version "
-                      "across the deferred-promotion path."
-                  )},
+            data={
+                "type": "skill",
+                "description": (
+                    "Use when verifying admin override on a v2+ edit "
+                    "promotes the entity to the overridden version "
+                    "across the deferred-promotion path."
+                ),
+            },
             cookies=user_cookies,
         )
         assert r.status_code == 201, r.text
@@ -447,24 +478,35 @@ class TestAdminOverride:
             return {
                 "risk_level": "high",
                 "summary": "mock block",
-                "findings": [{"severity": "high", "category": "test",
-                              "file": "x", "explanation": "mock"}],
+                "findings": [{"severity": "high", "category": "test", "file": "x", "explanation": "mock"}],
                 "template_placeholders_found": 0,
-                "reviewed_by_model": "mock-model", "error": None,
+                "reviewed_by_model": "mock-model",
+                "error": None,
             }
+
         monkeypatch.setattr(
-            "src.store_guardrails.llm_review.review_bundle", mock_block,
+            "src.store_guardrails.llm_review.review_bundle",
+            mock_block,
         )
         monkeypatch.setattr(
-            "app.api.store.get_guardrails_enabled", lambda: True,
+            "app.api.store.get_guardrails_enabled",
+            lambda: True,
         )
         monkeypatch.setattr(
-            "app.api.store.get_guardrails_llm_provider_ready", lambda: True,
+            "app.api.store.get_guardrails_llm_provider_ready",
+            lambda: True,
+        )
+        from src.store_guardrails import review_marker
+
+        monkeypatch.setattr(
+            "app.api.store.run_llm_review",
+            lambda submission_id, **kw: review_marker.clear(submission_id, kw.get("review_token")),
         )
 
         # Build a v2 zip inline (slightly different body so the hash diverges).
         import io as _io
         import zipfile as _zip
+
         buf = _io.BytesIO()
         with _zip.ZipFile(buf, "w") as zf:
             zf.writestr(
@@ -517,17 +559,14 @@ class TestAdminOverride:
         assert ent_after["version_no"] == 2, (
             f"override must promote entity to v2; got version_no={ent_after['version_no']}"
         )
-        assert ent_after["version"] != v1_hash, (
-            "entity.version (hash) must move to v2 — stayed at v1 hash"
-        )
+        assert ent_after["version"] != v1_hash, "entity.version (hash) must move to v2 — stayed at v1 hash"
         # Live plugin/ dir must hold v2's bytes (compare to v2 source dir).
         v2_plugin = Path(get_store_dir()) / eid / "versions" / "v2" / "plugin"
         live_plugin = Path(get_store_dir()) / eid / "plugin"
         v2_files = sorted(p.name for p in v2_plugin.rglob("*") if p.is_file())
         live_files = sorted(p.name for p in live_plugin.rglob("*") if p.is_file())
         assert v2_files == live_files, (
-            f"live plugin/ must mirror v2 dir after override; "
-            f"v2_files={v2_files} live_files={live_files}"
+            f"live plugin/ must mirror v2 dir after override; v2_files={v2_files} live_files={live_files}"
         )
 
     def test_override_v1_initial_upload_no_promote(self, web_client):
@@ -542,16 +581,26 @@ class TestAdminOverride:
         conn = get_system_db()
         ents = StoreEntitiesRepository(conn)
         ents.create(
-            id="ent-v1-over", owner_user_id=user_id, owner_username="v1over",
-            type="skill", name="v1-blocked", description="x" * 40,
-            category=None, version="aaaaaaaaaaaaaaaa", file_size=10,
+            id="ent-v1-over",
+            owner_user_id=user_id,
+            owner_username="v1over",
+            type="skill",
+            name="v1-blocked",
+            description="x" * 40,
+            category=None,
+            version="aaaaaaaaaaaaaaaa",
+            file_size=10,
             visibility_status="pending",
         )
         subs = StoreSubmissionsRepository(conn)
         sid = subs.create(
-            submitter_id=user_id, submitter_email="v1over@x.com",
-            type="skill", name="v1-blocked", version="aaaaaaaaaaaaaaaa",
-            status="blocked_llm", entity_id="ent-v1-over",
+            submitter_id=user_id,
+            submitter_email="v1over@x.com",
+            type="skill",
+            name="v1-blocked",
+            version="aaaaaaaaaaaaaaaa",
+            status="blocked_llm",
+            entity_id="ent-v1-over",
             llm_findings={"risk_level": "high", "summary": "x"},
         )
         # Backfill the v1 history entry submission_id so the promote
@@ -572,9 +621,7 @@ class TestAdminOverride:
         sub = StoreSubmissionsRepository(conn).get(sid)
         conn.close()
         assert ent["visibility_status"] == "approved"
-        assert ent["version_no"] == 1, (
-            "v1 override must NOT trigger phantom promotion"
-        )
+        assert ent["version_no"] == 1, "v1 override must NOT trigger phantom promotion"
         assert sub["status"] == "overridden"
 
     def test_override_short_reason_rejected(self, web_client):
@@ -584,14 +631,25 @@ class TestAdminOverride:
         user_id, _ = _create_user(web_client, "u@x.com")
         conn = get_system_db()
         StoreEntitiesRepository(conn).create(
-            id="e1", owner_user_id=user_id, owner_username="u",
-            type="skill", name="x", description="x" * 30, category=None,
-            version="1.0.0", file_size=10, visibility_status="pending",
+            id="e1",
+            owner_user_id=user_id,
+            owner_username="u",
+            type="skill",
+            name="x",
+            description="x" * 30,
+            category=None,
+            version="1.0.0",
+            file_size=10,
+            visibility_status="pending",
         )
         sid = StoreSubmissionsRepository(conn).create(
-            submitter_id=user_id, submitter_email="u@x.com",
-            type="skill", name="x", version="1.0.0",
-            status="blocked_llm", entity_id="e1",
+            submitter_id=user_id,
+            submitter_email="u@x.com",
+            type="skill",
+            name="x",
+            version="1.0.0",
+            status="blocked_llm",
+            entity_id="e1",
         )
         conn.close()
 
@@ -627,28 +685,47 @@ class TestAdminDelete:
     """
 
     @staticmethod
-    def _seed(conn, *, eid, visibility="hidden", installs=0, versions=1, version_no=1,
-              status="blocked_llm", name=None, owner="author"):
+    def _seed(
+        conn,
+        *,
+        eid,
+        visibility="hidden",
+        installs=0,
+        versions=1,
+        version_no=1,
+        status="blocked_llm",
+        name=None,
+        owner="author",
+    ):
         from src.repositories.store_entities import StoreEntitiesRepository
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.repositories.user_store_installs import UserStoreInstallsRepository
 
         name = name or eid
         StoreEntitiesRepository(conn).create(
-            id=eid, owner_user_id=owner, owner_username=owner,
-            type="skill", name=name, description="x" * 30, category=None,
-            version="1.0.0", file_size=10, visibility_status=visibility,
+            id=eid,
+            owner_user_id=owner,
+            owner_username=owner,
+            type="skill",
+            name=name,
+            description="x" * 30,
+            category=None,
+            version="1.0.0",
+            file_size=10,
+            visibility_status=visibility,
         )
         if version_no != 1:
-            conn.execute(
-                "UPDATE store_entities SET version_no = ? WHERE id = ?", [version_no, eid]
-            )
+            conn.execute("UPDATE store_entities SET version_no = ? WHERE id = ?", [version_no, eid])
         subs = StoreSubmissionsRepository(conn)
         sids = [
             subs.create(
-                submitter_id=owner, submitter_email=f"{owner}@x.com", type="skill",
-                name=name, version=f"{n + 1}.0.0",
-                status=status if n == versions - 1 else "approved", entity_id=eid,
+                submitter_id=owner,
+                submitter_email=f"{owner}@x.com",
+                type="skill",
+                name=name,
+                version=f"{n + 1}.0.0",
+                status=status if n == versions - 1 else "approved",
+                entity_id=eid,
             )
             for n in range(versions)
         ]
@@ -705,8 +782,10 @@ class TestAdminDelete:
         votes.vote("ent-orphan", voter_id, 1)
         lint = StoreLintRepository(conn)
         lint.replace_findings(
-            "ent-orphan", lint.start_run("test"),
-            [{"rule_id": "r1", "severity": "warn", "message": "m"}], "hash-abc",
+            "ent-orphan",
+            lint.start_run("test"),
+            [{"rule_id": "r1", "severity": "warn", "message": "m"}],
+            "hash-abc",
         )
         assert votes.get_aggregate("ent-orphan")["up"] == 1
         assert lint.latest_findings("ent-orphan")
@@ -768,9 +847,13 @@ class TestAdminDelete:
         user_id, _ = _create_user(web_client, "purged@x.com")
         conn = get_system_db()
         sid = StoreSubmissionsRepository(conn).create(
-            submitter_id=user_id, submitter_email="purged@x.com",
-            type="skill", name="legacy", version="1.0.0",
-            status="blocked_inline", entity_id=None,
+            submitter_id=user_id,
+            submitter_email="purged@x.com",
+            type="skill",
+            name="legacy",
+            version="1.0.0",
+            status="blocked_inline",
+            entity_id=None,
         )
         conn.close()
 
@@ -857,14 +940,20 @@ class TestAdminDelete:
         _create_user(web_client, "author@x.com")
         conn = get_system_db()
         sids = self._seed(
-            conn, eid="ent-sib", visibility="approved", installs=5,
-            versions=2, status="approved",
+            conn,
+            eid="ent-sib",
+            visibility="approved",
+            installs=5,
+            versions=2,
+            status="approved",
         )
         StoreEntityVotesRepository(conn).vote("ent-sib", "ent-sib-holder0", 1)
         lint = StoreLintRepository(conn)
         lint.replace_findings(
-            "ent-sib", lint.start_run("test"),
-            [{"rule_id": "r1", "severity": "warn", "message": "m"}], "h",
+            "ent-sib",
+            lint.start_run("test"),
+            [{"rule_id": "r1", "severity": "warn", "message": "m"}],
+            "h",
         )
         everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
         resource_grants_repo().create(everyone["id"], "store_entity", "ent-sib")
@@ -883,9 +972,7 @@ class TestAdminDelete:
         assert StoreEntitiesRepository(conn).get("ent-sib") is None
         for sid in sids:
             row = subs.get(sid)
-            assert row is not None and row["status"] == "deleted", (
-                f"{sid} left pointing at a deleted entity"
-            )
+            assert row is not None and row["status"] == "deleted", f"{sid} left pointing at a deleted entity"
         assert UserStoreInstallsRepository(conn).installer_count("ent-sib") == 0
         assert StoreEntityVotesRepository(conn).get_aggregate("ent-sib")["up"] == 0
         assert StoreLintRepository(conn).latest_findings("ent-sib") == []
@@ -912,12 +999,8 @@ class TestAdminDelete:
         # admins to discount labels, which is the same distrust the original
         # "Delete" earned by understating.
         assert "Delete this upload and its item" in html
-        assert "Delete item + all installs" not in html, (
-            "the label must not name installs this branch cannot have"
-        )
-        assert "Delete submission and its bundle?" not in html, (
-            "the old copy understated a destructive action"
-        )
+        assert "Delete item + all installs" not in html, "the label must not name installs this branch cannot have"
+        assert "Delete submission and its bundle?" not in html, "the old copy understated a destructive action"
         assert "removes the skill itself" in html, "confirm must state the real reach"
         assert "for everyone?" in html
 
@@ -1012,9 +1095,13 @@ class TestAdminDelete:
         user_id, _ = _create_user(web_client, "copy-purged@x.com")
         conn = get_system_db()
         sid = StoreSubmissionsRepository(conn).create(
-            submitter_id=user_id, submitter_email="copy-purged@x.com",
-            type="skill", name="legacy-copy", version="1.0.0",
-            status="blocked_inline", entity_id=None,
+            submitter_id=user_id,
+            submitter_email="copy-purged@x.com",
+            type="skill",
+            name="legacy-copy",
+            version="1.0.0",
+            status="blocked_inline",
+            entity_id=None,
         )
         conn.close()
 
@@ -1228,15 +1315,22 @@ def _seed_submissions(submitters):
     """Stage rows directly through the repo. Returns list of submission ids
     in insertion order so tests can reference rows."""
     from src.repositories.store_submissions import StoreSubmissionsRepository
+
     conn = get_system_db()
     ids = []
     subs = StoreSubmissionsRepository(conn)
     for u_id, u_email, type_, name, version, status in submitters:
-        ids.append(subs.create(
-            submitter_id=u_id, submitter_email=u_email,
-            type=type_, name=name, version=version, status=status,
-            entity_id=f"ent-{u_id}-{name}",
-        ))
+        ids.append(
+            subs.create(
+                submitter_id=u_id,
+                submitter_email=u_email,
+                type=type_,
+                name=name,
+                version=version,
+                status=status,
+                entity_id=f"ent-{u_id}-{name}",
+            )
+        )
     conn.close()
     return ids
 
@@ -1245,11 +1339,13 @@ class TestAdminListFilters:
     def test_filter_by_submitter(self, web_client):
         u1, _ = _create_user(web_client, "alice@x.com")
         u2, _ = _create_user(web_client, "bob@x.com")
-        _seed_submissions([
-            (u1, "alice@x.com", "skill", "thing", "1.0", "approved"),
-            (u1, "alice@x.com", "skill", "other", "1.0", "blocked_llm"),
-            (u2, "bob@x.com",   "skill", "third", "1.0", "approved"),
-        ])
+        _seed_submissions(
+            [
+                (u1, "alice@x.com", "skill", "thing", "1.0", "approved"),
+                (u1, "alice@x.com", "skill", "other", "1.0", "blocked_llm"),
+                (u2, "bob@x.com", "skill", "third", "1.0", "approved"),
+            ]
+        )
         _, admin_cookies = _create_admin(web_client)
 
         r = web_client.get(f"/api/admin/store/submissions?submitter={u1}", cookies=admin_cookies)
@@ -1258,11 +1354,13 @@ class TestAdminListFilters:
 
     def test_filter_by_type(self, web_client):
         u, _ = _create_user(web_client, "u@x.com")
-        _seed_submissions([
-            (u, "u@x.com", "skill",  "a", "1.0", "approved"),
-            (u, "u@x.com", "agent",  "b", "1.0", "approved"),
-            (u, "u@x.com", "plugin", "c", "1.0", "approved"),
-        ])
+        _seed_submissions(
+            [
+                (u, "u@x.com", "skill", "a", "1.0", "approved"),
+                (u, "u@x.com", "agent", "b", "1.0", "approved"),
+                (u, "u@x.com", "plugin", "c", "1.0", "approved"),
+            ]
+        )
         _, admin_cookies = _create_admin(web_client)
 
         r = web_client.get("/api/admin/store/submissions?type=agent", cookies=admin_cookies)
@@ -1277,11 +1375,13 @@ class TestAdminListFilters:
 
     def test_filter_by_name_substring(self, web_client):
         u, _ = _create_user(web_client, "u@x.com")
-        _seed_submissions([
-            (u, "u@x.com", "skill", "summarizer-pro",   "1.0", "approved"),
-            (u, "u@x.com", "skill", "summarizer-alpha", "1.0", "approved"),
-            (u, "u@x.com", "skill", "totally-other",    "1.0", "approved"),
-        ])
+        _seed_submissions(
+            [
+                (u, "u@x.com", "skill", "summarizer-pro", "1.0", "approved"),
+                (u, "u@x.com", "skill", "summarizer-alpha", "1.0", "approved"),
+                (u, "u@x.com", "skill", "totally-other", "1.0", "approved"),
+            ]
+        )
         _, admin_cookies = _create_admin(web_client)
 
         r = web_client.get("/api/admin/store/submissions?name=summarizer", cookies=admin_cookies)
@@ -1290,11 +1390,13 @@ class TestAdminListFilters:
 
     def test_filter_by_version_substring(self, web_client):
         u, _ = _create_user(web_client, "u@x.com")
-        _seed_submissions([
-            (u, "u@x.com", "skill", "a", "1.0.0", "approved"),
-            (u, "u@x.com", "skill", "b", "1.0.1", "approved"),
-            (u, "u@x.com", "skill", "c", "2.0.0", "approved"),
-        ])
+        _seed_submissions(
+            [
+                (u, "u@x.com", "skill", "a", "1.0.0", "approved"),
+                (u, "u@x.com", "skill", "b", "1.0.1", "approved"),
+                (u, "u@x.com", "skill", "c", "2.0.0", "approved"),
+            ]
+        )
         _, admin_cookies = _create_admin(web_client)
 
         r = web_client.get("/api/admin/store/submissions?version=1.0", cookies=admin_cookies)
@@ -1304,11 +1406,13 @@ class TestAdminListFilters:
     def test_combined_filters(self, web_client):
         u1, _ = _create_user(web_client, "alice@x.com")
         u2, _ = _create_user(web_client, "bob@x.com")
-        _seed_submissions([
-            (u1, "alice@x.com", "skill", "x", "1.0", "blocked_llm"),
-            (u1, "alice@x.com", "agent", "y", "1.0", "blocked_llm"),
-            (u2, "bob@x.com",   "skill", "z", "1.0", "blocked_llm"),
-        ])
+        _seed_submissions(
+            [
+                (u1, "alice@x.com", "skill", "x", "1.0", "blocked_llm"),
+                (u1, "alice@x.com", "agent", "y", "1.0", "blocked_llm"),
+                (u2, "bob@x.com", "skill", "z", "1.0", "blocked_llm"),
+            ]
+        )
         _, admin_cookies = _create_admin(web_client)
 
         r = web_client.get(
@@ -1321,10 +1425,7 @@ class TestAdminListFilters:
 class TestAdminListPagination:
     def test_skip_limit_and_total(self, web_client):
         u, _ = _create_user(web_client, "u@x.com")
-        _seed_submissions([
-            (u, "u@x.com", "skill", f"thing-{i}", "1.0", "approved")
-            for i in range(7)
-        ])
+        _seed_submissions([(u, "u@x.com", "skill", f"thing-{i}", "1.0", "approved") for i in range(7)])
         _, admin_cookies = _create_admin(web_client)
 
         r = web_client.get("/api/admin/store/submissions?limit=3&skip=0", cookies=admin_cookies)
@@ -1355,15 +1456,44 @@ class TestAdminListPagination:
 class TestAdminDetailPage:
     def test_detail_renders_for_existing_submission(self, web_client):
         u, _ = _create_user(web_client, "u@x.com")
-        ids = _seed_submissions([
-            (u, "u@x.com", "skill", "thing", "1.0", "approved"),
-        ])
+        ids = _seed_submissions(
+            [
+                (u, "u@x.com", "skill", "thing", "1.0", "approved"),
+            ]
+        )
         _, admin_cookies = _create_admin(web_client)
         r = web_client.get(f"/admin/store/submissions/{ids[0]}", cookies=admin_cookies)
         assert r.status_code == 200
         body = r.text
         assert ids[0] in body
         assert "Back to all submissions" in body
+
+    @pytest.mark.parametrize("provider_ready", [False, True])
+    def test_a_held_review_offers_retry_and_an_in_flight_one_does_not(self, web_client, monkeypatch, provider_ready):
+        from app.coordination import reset_coordination_for_tests
+        from src.store_guardrails import review_marker
+
+        monkeypatch.setenv("AGNES_COORDINATION_BACKEND", "memory")
+        reset_coordination_for_tests()
+        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: provider_ready)
+        u, _ = _create_user(web_client, "held@x.com")
+        _, sub_id = _seed_quarantined_entity(u, "held@x.com", skill_name="heldrow", status="pending_llm")
+        _, admin_cookies = _create_admin(web_client)
+
+        held = web_client.get(f"/admin/store/submissions/{sub_id}", cookies=admin_cookies)
+        assert held.status_code == 200, held.text
+        assert 'data-action="retry"' in held.text
+        assert 'data-action="override"' in held.text
+        assert "Waiting for admin action" in held.text
+
+        assert review_marker.mark_scheduled(sub_id)
+        running = web_client.get(f"/admin/store/submissions/{sub_id}", cookies=admin_cookies)
+        assert running.status_code == 200, running.text
+        assert 'data-action="retry"' not in running.text
+        assert 'data-action="override"' not in running.text
+        assert "Review in progress" in running.text
+        reset_coordination_for_tests()
 
     def test_detail_404_on_missing(self, web_client):
         _, admin_cookies = _create_admin(web_client)
@@ -1372,9 +1502,11 @@ class TestAdminDetailPage:
 
     def test_detail_non_admin_forbidden(self, web_client):
         u, user_cookies = _create_user(web_client, "u@x.com")
-        ids = _seed_submissions([
-            (u, "u@x.com", "skill", "thing", "1.0", "approved"),
-        ])
+        ids = _seed_submissions(
+            [
+                (u, "u@x.com", "skill", "thing", "1.0", "approved"),
+            ]
+        )
         r = web_client.get(f"/admin/store/submissions/{ids[0]}", cookies=user_cookies)
         assert r.status_code in (302, 401, 403)
 
@@ -1387,15 +1519,19 @@ class TestAdminDetailPage:
 def _stage_entity_with_bundle(tmp_root, owner_id, name, body=None):
     """Create a real on-disk plugin tree under DATA_DIR/store/<entity_id>/plugin
     so the rescan endpoint sees a bundle to scan."""
-    from pathlib import Path
-    from src.repositories.store_entities import StoreEntitiesRepository
     import uuid
+    from pathlib import Path
+
+    from src.repositories.store_entities import StoreEntitiesRepository
+
     entity_id = uuid.uuid4().hex
     plugin_dir = Path(tmp_root) / "store" / entity_id / "plugin" / "skills" / name
     plugin_dir.mkdir(parents=True, exist_ok=True)
     (plugin_dir / "SKILL.md").write_text(
-        body or (
-            "---\nname: " + name
+        body
+        or (
+            "---\nname: "
+            + name
             + "\ndescription: Use when staging a reference clean bundle so the admin rescan flow can re-run inline checks against it\n---\n\n"
             + ("Long body to satisfy quality and content guardrail thresholds. " * 8)
         ),
@@ -1403,11 +1539,16 @@ def _stage_entity_with_bundle(tmp_root, owner_id, name, body=None):
     )
     conn = get_system_db()
     StoreEntitiesRepository(conn).create(
-        id=entity_id, owner_user_id=owner_id, owner_username=owner_id,
-        type="skill", name=name,
+        id=entity_id,
+        owner_user_id=owner_id,
+        owner_username=owner_id,
+        type="skill",
+        name=name,
         description="Use when staging an entity row so admin rescan can re-evaluate the on-disk bundle against the inline guardrail tier",
         category=None,
-        version="1.0.0", file_size=10, visibility_status="approved",
+        version="1.0.0",
+        file_size=10,
+        visibility_status="approved",
     )
     conn.close()
     return entity_id
@@ -1416,19 +1557,25 @@ def _stage_entity_with_bundle(tmp_root, owner_id, name, body=None):
 class TestAdminRescan:
     def test_rescan_clean_bundle_pending_llm(self, web_client, tmp_path):
         from src.repositories.store_submissions import StoreSubmissionsRepository
+
         u, _ = _create_user(web_client, "u@x.com")
         eid = _stage_entity_with_bundle(tmp_path, u, "rescan-clean")
         conn = get_system_db()
         sid = StoreSubmissionsRepository(conn).create(
-            submitter_id=u, submitter_email="u@x.com",
-            type="skill", name="rescan-clean", version="1.0.0",
-            status="approved", entity_id=eid,
+            submitter_id=u,
+            submitter_email="u@x.com",
+            type="skill",
+            name="rescan-clean",
+            version="1.0.0",
+            status="approved",
+            entity_id=eid,
         )
         conn.close()
 
         _, admin_cookies = _create_admin(web_client)
         r = web_client.post(
-            f"/api/admin/store/submissions/{sid}/rescan", cookies=admin_cookies,
+            f"/api/admin/store/submissions/{sid}/rescan",
+            cookies=admin_cookies,
         )
         assert r.status_code == 200, r.text
         # No ANTHROPIC_API_KEY in test env → guardrails disabled → auto-approved.
@@ -1442,9 +1589,11 @@ class TestAdminRescan:
     def test_rescan_dirty_bundle_blocks_inline(self, web_client, tmp_path):
         """A bundle that introduces a static-security violation since the
         original review must rescan to blocked_inline."""
+        from pathlib import Path
+
         from src.repositories.store_entities import StoreEntitiesRepository
         from src.repositories.store_submissions import StoreSubmissionsRepository
-        from pathlib import Path
+
         u, _ = _create_user(web_client, "u@x.com")
         eid = _stage_entity_with_bundle(tmp_path, u, "rescan-dirty")
         # Inject a bash-eval script — re-rescan must catch it.
@@ -1453,15 +1602,20 @@ class TestAdminRescan:
 
         conn = get_system_db()
         sid = StoreSubmissionsRepository(conn).create(
-            submitter_id=u, submitter_email="u@x.com",
-            type="skill", name="rescan-dirty", version="1.0.0",
-            status="approved", entity_id=eid,
+            submitter_id=u,
+            submitter_email="u@x.com",
+            type="skill",
+            name="rescan-dirty",
+            version="1.0.0",
+            status="approved",
+            entity_id=eid,
         )
         conn.close()
 
         _, admin_cookies = _create_admin(web_client)
         r = web_client.post(
-            f"/api/admin/store/submissions/{sid}/rescan", cookies=admin_cookies,
+            f"/api/admin/store/submissions/{sid}/rescan",
+            cookies=admin_cookies,
         )
         assert r.status_code == 200, r.text
         assert r.json()["status"] == "blocked_inline"
@@ -1479,47 +1633,65 @@ class TestAdminRescan:
 
     def test_rescan_without_entity_409(self, web_client):
         from src.repositories.store_submissions import StoreSubmissionsRepository
+
         u, _ = _create_user(web_client, "u@x.com")
         conn = get_system_db()
         sid = StoreSubmissionsRepository(conn).create(
-            submitter_id=u, submitter_email="u@x.com",
-            type="skill", name="x", version="1.0.0",
-            status="blocked_inline", entity_id=None,
+            submitter_id=u,
+            submitter_email="u@x.com",
+            type="skill",
+            name="x",
+            version="1.0.0",
+            status="blocked_inline",
+            entity_id=None,
         )
         conn.close()
         _, admin_cookies = _create_admin(web_client)
         r = web_client.post(
-            f"/api/admin/store/submissions/{sid}/rescan", cookies=admin_cookies,
+            f"/api/admin/store/submissions/{sid}/rescan",
+            cookies=admin_cookies,
         )
         assert r.status_code == 409
 
     def test_rescan_missing_bundle_410(self, web_client):
         from src.repositories.store_submissions import StoreSubmissionsRepository
+
         u, _ = _create_user(web_client, "u@x.com")
         conn = get_system_db()
         sid = StoreSubmissionsRepository(conn).create(
-            submitter_id=u, submitter_email="u@x.com",
-            type="skill", name="x", version="1.0.0",
-            status="approved", entity_id="missing-eid",
+            submitter_id=u,
+            submitter_email="u@x.com",
+            type="skill",
+            name="x",
+            version="1.0.0",
+            status="approved",
+            entity_id="missing-eid",
         )
         conn.close()
         _, admin_cookies = _create_admin(web_client)
         r = web_client.post(
-            f"/api/admin/store/submissions/{sid}/rescan", cookies=admin_cookies,
+            f"/api/admin/store/submissions/{sid}/rescan",
+            cookies=admin_cookies,
         )
         assert r.status_code == 410
 
     def test_rescan_non_admin_forbidden(self, web_client):
         from src.repositories.store_submissions import StoreSubmissionsRepository
+
         u, user_cookies = _create_user(web_client, "u@x.com")
         conn = get_system_db()
         sid = StoreSubmissionsRepository(conn).create(
-            submitter_id=u, submitter_email="u@x.com",
-            type="skill", name="x", version="1.0.0", status="approved",
+            submitter_id=u,
+            submitter_email="u@x.com",
+            type="skill",
+            name="x",
+            version="1.0.0",
+            status="approved",
         )
         conn.close()
         r = web_client.post(
-            f"/api/admin/store/submissions/{sid}/rescan", cookies=user_cookies,
+            f"/api/admin/store/submissions/{sid}/rescan",
+            cookies=user_cookies,
         )
         assert r.status_code == 403
 
@@ -1535,11 +1707,13 @@ class TestAdminRetryReviewsStagedBundle:
     entry."""
 
     def test_retry_v2_blocked_passes_staged_dir_not_live(
-        self, web_client, monkeypatch,
+        self,
+        web_client,
+        monkeypatch,
     ):
         from pathlib import Path
+
         from app.utils import get_store_dir
-        from src.repositories.store_entities import StoreEntitiesRepository
         from src.repositories.store_submissions import StoreSubmissionsRepository
 
         # v1 clean upload (guardrails off by default in tests).
@@ -1548,11 +1722,12 @@ class TestAdminRetryReviewsStagedBundle:
         r = web_client.post(
             "/api/store/entities",
             files={"file": ("s.zip", _make_skill_zip("retrystaged"), "application/zip")},
-            data={"type": "skill",
-                  "description": (
-                      "Use when verifying retry reads staged version "
-                      "bundle bytes not live for v2 blocked submissions"
-                  )},
+            data={
+                "type": "skill",
+                "description": (
+                    "Use when verifying retry reads staged version bundle bytes not live for v2 blocked submissions"
+                ),
+            },
             cookies=user_cookies,
         )
         assert r.status_code == 201, r.text
@@ -1561,30 +1736,39 @@ class TestAdminRetryReviewsStagedBundle:
         # v2 PUT with guardrails on, LLM mocked to BLOCK → blocked_llm.
         def mock_block(*a, **kw):
             return {
-                "risk_level": "high", "summary": "mock block",
-                "findings": [{"severity": "high", "category": "test",
-                              "file": "x", "explanation": "mock"}],
+                "risk_level": "high",
+                "summary": "mock block",
+                "findings": [{"severity": "high", "category": "test", "file": "x", "explanation": "mock"}],
                 "template_placeholders_found": 0,
-                "reviewed_by_model": "mock", "error": None,
+                "reviewed_by_model": "mock",
+                "error": None,
             }
+
         monkeypatch.setattr(
-            "src.store_guardrails.llm_review.review_bundle", mock_block,
+            "src.store_guardrails.llm_review.review_bundle",
+            mock_block,
         )
         monkeypatch.setattr(
-            "app.api.store.get_guardrails_enabled", lambda: True,
+            "app.api.store.get_guardrails_enabled",
+            lambda: True,
         )
         monkeypatch.setattr(
-            "app.api.store.get_guardrails_llm_provider_ready", lambda: True,
+            "app.api.store.get_guardrails_llm_provider_ready",
+            lambda: True,
         )
         import io as _io
         import zipfile as _zip
+
         buf = _io.BytesIO()
         with _zip.ZipFile(buf, "w") as zf:
             zf.writestr(
                 "retrystaged/SKILL.md",
                 "---\nname: retrystaged\ndescription: "
                 "Use when verifying that admin retry hits the staged dir bundle bytes for v2 blocked submissions\n---\n\n"
-                + ("V2-only body text that is intentionally long enough to clear the inline content-quality threshold. " * 4),
+                + (
+                    "V2-only body text that is intentionally long enough to clear the inline content-quality threshold. "
+                    * 4
+                ),
             )
         r = web_client.put(
             f"/api/store/entities/{eid}",
@@ -1593,6 +1777,7 @@ class TestAdminRetryReviewsStagedBundle:
         )
         assert r.status_code == 200, r.text
         from src.store_guardrails.runner import run_llm_review
+
         conn = get_system_db()
         sub_id = StoreSubmissionsRepository(conn).latest_for_entity(eid)["id"]
         conn.close()
@@ -1600,21 +1785,28 @@ class TestAdminRetryReviewsStagedBundle:
             sub_id,
             plugin_dir=Path(get_store_dir()) / eid / "versions" / "v2" / "plugin",
             conn_factory=get_system_db,
-            api_key_loader=lambda: "sk", model_loader=lambda: "mock",
+            api_key_loader=lambda: "sk",
+            model_loader=lambda: "mock",
         )
 
         # Capture what review_bundle is called with on retry.
         seen = {}
+
         def spy_review_bundle(plugin_dir, **kw):
             seen["plugin_dir"] = plugin_dir
             return {
-                "risk_level": "safe", "summary": "ok",
-                "findings": [], "template_placeholders_found": 0,
-                "reviewed_by_model": "mock", "error": None,
+                "risk_level": "safe",
+                "summary": "ok",
+                "findings": [],
+                "template_placeholders_found": 0,
+                "reviewed_by_model": "mock",
+                "error": None,
                 "content_quality": {"verdict": "pass", "issues": []},
             }
+
         monkeypatch.setattr(
-            "src.store_guardrails.llm_review.review_bundle", spy_review_bundle,
+            "src.store_guardrails.llm_review.review_bundle",
+            spy_review_bundle,
         )
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-fake-for-retry-loader")
 
@@ -1629,15 +1821,17 @@ class TestAdminRetryReviewsStagedBundle:
         v2_dir = Path(get_store_dir()) / eid / "versions" / "v2" / "plugin"
         live_dir = Path(get_store_dir()) / eid / "plugin"
         assert seen["plugin_dir"] == v2_dir, (
-            f"retry must review STAGED bytes ({v2_dir}); "
-            f"instead reviewed {seen['plugin_dir']} (live={live_dir})"
+            f"retry must review STAGED bytes ({v2_dir}); instead reviewed {seen['plugin_dir']} (live={live_dir})"
         )
 
     def test_rescan_v2_blocked_passes_staged_dir_not_live(
-        self, web_client, monkeypatch,
+        self,
+        web_client,
+        monkeypatch,
     ):
         """Same invariant for rescan."""
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.repositories.store_submissions import StoreSubmissionsRepository
 
@@ -1646,11 +1840,12 @@ class TestAdminRetryReviewsStagedBundle:
         r = web_client.post(
             "/api/store/entities",
             files={"file": ("s.zip", _make_skill_zip("rescanstaged"), "application/zip")},
-            data={"type": "skill",
-                  "description": (
-                      "Use when verifying rescan reads staged version "
-                      "bundle bytes not live for v2 blocked submissions"
-                  )},
+            data={
+                "type": "skill",
+                "description": (
+                    "Use when verifying rescan reads staged version bundle bytes not live for v2 blocked submissions"
+                ),
+            },
             cookies=user_cookies,
         )
         assert r.status_code == 201
@@ -1658,30 +1853,39 @@ class TestAdminRetryReviewsStagedBundle:
 
         def mock_block(*a, **kw):
             return {
-                "risk_level": "high", "summary": "mock block",
-                "findings": [{"severity": "high", "category": "test",
-                              "file": "x", "explanation": "mock"}],
+                "risk_level": "high",
+                "summary": "mock block",
+                "findings": [{"severity": "high", "category": "test", "file": "x", "explanation": "mock"}],
                 "template_placeholders_found": 0,
-                "reviewed_by_model": "mock", "error": None,
+                "reviewed_by_model": "mock",
+                "error": None,
             }
+
         monkeypatch.setattr(
-            "src.store_guardrails.llm_review.review_bundle", mock_block,
+            "src.store_guardrails.llm_review.review_bundle",
+            mock_block,
         )
         monkeypatch.setattr(
-            "app.api.store.get_guardrails_enabled", lambda: True,
+            "app.api.store.get_guardrails_enabled",
+            lambda: True,
         )
         monkeypatch.setattr(
-            "app.api.store.get_guardrails_llm_provider_ready", lambda: True,
+            "app.api.store.get_guardrails_llm_provider_ready",
+            lambda: True,
         )
         import io as _io
         import zipfile as _zip
+
         buf = _io.BytesIO()
         with _zip.ZipFile(buf, "w") as zf:
             zf.writestr(
                 "rescanstaged/SKILL.md",
                 "---\nname: rescanstaged\ndescription: "
                 "Use when verifying that admin rescan hits the staged dir bundle bytes for v2 blocked submissions\n---\n\n"
-                + ("V2 unique payload body line that is intentionally long enough to clear the inline content-quality threshold. " * 4),
+                + (
+                    "V2 unique payload body line that is intentionally long enough to clear the inline content-quality threshold. "
+                    * 4
+                ),
             )
         r = web_client.put(
             f"/api/store/entities/{eid}",
@@ -1690,6 +1894,7 @@ class TestAdminRetryReviewsStagedBundle:
         )
         assert r.status_code == 200, r.text
         from src.store_guardrails.runner import run_llm_review
+
         conn = get_system_db()
         sub_id = StoreSubmissionsRepository(conn).latest_for_entity(eid)["id"]
         conn.close()
@@ -1697,7 +1902,8 @@ class TestAdminRetryReviewsStagedBundle:
             sub_id,
             plugin_dir=Path(get_store_dir()) / eid / "versions" / "v2" / "plugin",
             conn_factory=get_system_db,
-            api_key_loader=lambda: "sk", model_loader=lambda: "mock",
+            api_key_loader=lambda: "sk",
+            model_loader=lambda: "mock",
         )
 
         # Spy on the inline pipeline. admin.py imports
@@ -1705,11 +1911,14 @@ class TestAdminRetryReviewsStagedBundle:
         # module so the lookup at call time sees the spy.
         seen_inline: list = []
         from src.store_guardrails import run_inline_checks as orig_run_inline
+
         def spy_inline(plugin_dir, **kw):
             seen_inline.append(plugin_dir)
             return orig_run_inline(plugin_dir, **kw)
+
         monkeypatch.setattr(
-            "src.store_guardrails.run_inline_checks", spy_inline,
+            "src.store_guardrails.run_inline_checks",
+            spy_inline,
         )
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-fake-for-rescan")
 
@@ -1721,10 +1930,7 @@ class TestAdminRetryReviewsStagedBundle:
         assert r.status_code == 200, r.text
 
         v2_dir = Path(get_store_dir()) / eid / "versions" / "v2" / "plugin"
-        assert v2_dir in seen_inline, (
-            f"rescan must run inline against STAGED bytes ({v2_dir}); "
-            f"got {seen_inline}"
-        )
+        assert v2_dir in seen_inline, f"rescan must run inline against STAGED bytes ({v2_dir}); got {seen_inline}"
 
 
 class TestOverrideForwardOnly:
@@ -1739,7 +1945,9 @@ class TestOverrideForwardOnly:
     just isn't rolled back."""
 
     def test_override_stale_v2_does_not_demote_when_v3_current(
-        self, web_client, monkeypatch,
+        self,
+        web_client,
+        monkeypatch,
     ):
         from src.repositories.store_entities import StoreEntitiesRepository
         from src.repositories.store_submissions import StoreSubmissionsRepository
@@ -1753,11 +1961,12 @@ class TestOverrideForwardOnly:
         r = web_client.post(
             "/api/store/entities",
             files={"file": ("s.zip", _make_skill_zip("demote"), "application/zip")},
-            data={"type": "skill",
-                  "description": (
-                      "Use when verifying override never demotes a "
-                      "currently-live newer version of the same entity"
-                  )},
+            data={
+                "type": "skill",
+                "description": (
+                    "Use when verifying override never demotes a currently-live newer version of the same entity"
+                ),
+            },
             cookies=user_cookies,
         )
         assert r.status_code == 201
@@ -1765,34 +1974,44 @@ class TestOverrideForwardOnly:
 
         def mock_block(*a, **kw):
             return {
-                "risk_level": "high", "summary": "mock block",
-                "findings": [{"severity": "high", "category": "test",
-                              "file": "x", "explanation": "mock"}],
+                "risk_level": "high",
+                "summary": "mock block",
+                "findings": [{"severity": "high", "category": "test", "file": "x", "explanation": "mock"}],
                 "template_placeholders_found": 0,
-                "reviewed_by_model": "mock", "error": None,
+                "reviewed_by_model": "mock",
+                "error": None,
             }
+
         monkeypatch.setattr(
-            "src.store_guardrails.llm_review.review_bundle", mock_block,
+            "src.store_guardrails.llm_review.review_bundle",
+            mock_block,
         )
         monkeypatch.setattr(
-            "app.api.store.get_guardrails_enabled", lambda: True,
+            "app.api.store.get_guardrails_enabled",
+            lambda: True,
         )
         monkeypatch.setattr(
-            "app.api.store.get_guardrails_llm_provider_ready", lambda: True,
+            "app.api.store.get_guardrails_llm_provider_ready",
+            lambda: True,
         )
 
         # PUT v2 → blocked_llm.
         import io as _io
         import zipfile as _zip
+
         def _v2_zip():
             buf = _io.BytesIO()
             with _zip.ZipFile(buf, "w") as zf:
                 zf.writestr(
                     "demote/SKILL.md",
                     "---\nname: demote\ndescription: Use when v2 blocked path is exercised by admin override forward-only tests for the demote-protection invariant\n---\n\n"
-                    + ("V2 BODY content line long enough to clear the inline content-quality threshold for skill bodies. " * 4),
+                    + (
+                        "V2 BODY content line long enough to clear the inline content-quality threshold for skill bodies. "
+                        * 4
+                    ),
                 )
             return buf.getvalue()
+
         r = web_client.put(
             f"/api/store/entities/{eid}",
             files={"file": ("v2.zip", _v2_zip(), "application/zip")},
@@ -1800,8 +2019,10 @@ class TestOverrideForwardOnly:
         )
         assert r.status_code == 200
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.store_guardrails.runner import run_llm_review
+
         conn = get_system_db()
         v2_sub_id = StoreSubmissionsRepository(conn).latest_for_entity(eid)["id"]
         conn.close()
@@ -1809,29 +2030,40 @@ class TestOverrideForwardOnly:
             v2_sub_id,
             plugin_dir=Path(get_store_dir()) / eid / "versions" / "v2" / "plugin",
             conn_factory=get_system_db,
-            api_key_loader=lambda: "sk", model_loader=lambda: "mock",
+            api_key_loader=lambda: "sk",
+            model_loader=lambda: "mock",
         )
 
         # PUT v3 with mocked-APPROVE → v3 becomes current.
         def mock_approve(*a, **kw):
             return {
-                "risk_level": "safe", "summary": "ok",
-                "findings": [], "template_placeholders_found": 0,
-                "reviewed_by_model": "mock", "error": None,
+                "risk_level": "safe",
+                "summary": "ok",
+                "findings": [],
+                "template_placeholders_found": 0,
+                "reviewed_by_model": "mock",
+                "error": None,
                 "content_quality": {"verdict": "pass", "issues": []},
             }
+
         monkeypatch.setattr(
-            "src.store_guardrails.llm_review.review_bundle", mock_approve,
+            "src.store_guardrails.llm_review.review_bundle",
+            mock_approve,
         )
+
         def _v3_zip():
             buf = _io.BytesIO()
             with _zip.ZipFile(buf, "w") as zf:
                 zf.writestr(
                     "demote/SKILL.md",
                     "---\nname: demote\ndescription: Use when v3 approved path is exercised by admin override forward-only tests for the demote-protection invariant\n---\n\n"
-                    + ("V3 BODY content line long enough to clear the inline content-quality threshold for skill bodies. " * 4),
+                    + (
+                        "V3 BODY content line long enough to clear the inline content-quality threshold for skill bodies. "
+                        * 4
+                    ),
                 )
             return buf.getvalue()
+
         r = web_client.put(
             f"/api/store/entities/{eid}",
             files={"file": ("v3.zip", _v3_zip(), "application/zip")},
@@ -1845,14 +2077,13 @@ class TestOverrideForwardOnly:
             v3_sub_id,
             plugin_dir=Path(get_store_dir()) / eid / "versions" / "v3" / "plugin",
             conn_factory=get_system_db,
-            api_key_loader=lambda: "sk", model_loader=lambda: "mock",
+            api_key_loader=lambda: "sk",
+            model_loader=lambda: "mock",
         )
         conn = get_system_db()
         ent_at_v3 = StoreEntitiesRepository(conn).get(eid)
         conn.close()
-        assert ent_at_v3["version_no"] == 3, (
-            f"v3 must auto-promote to current; got {ent_at_v3['version_no']}"
-        )
+        assert ent_at_v3["version_no"] == 3, f"v3 must auto-promote to current; got {ent_at_v3['version_no']}"
         v3_hash = ent_at_v3["version"]
 
         # Admin overrides stale v2 (status was blocked_llm). MUST NOT
@@ -1870,38 +2101,37 @@ class TestOverrideForwardOnly:
         v2_sub_after = StoreSubmissionsRepository(conn).get(v2_sub_id)
         conn.close()
         assert ent_after["version_no"] == 3, (
-            f"override of stale v2 must NOT demote live; "
-            f"got version_no={ent_after['version_no']} (expected 3)"
+            f"override of stale v2 must NOT demote live; got version_no={ent_after['version_no']} (expected 3)"
         )
-        assert ent_after["version"] == v3_hash, (
-            "entity.version hash must stay at v3 — got demoted"
-        )
+        assert ent_after["version"] == v3_hash, "entity.version hash must stay at v3 — got demoted"
         # Submission row still flips to overridden (admin intent on the
         # row itself is preserved; only the on-disk roll-back is gated).
         assert v2_sub_after["status"] == "overridden"
 
     def test_override_byte_identical_v2_blocked_promotes_correctly(
-        self, web_client, monkeypatch,
+        self,
+        web_client,
+        monkeypatch,
     ):
         """Codex adversarial-review follow-up on PR #330: confirm
         override's submission_id lookup resolves v2 correctly when
         its hash collides with v1's. Pre-PR-330 the override loop
         did hash-match-first-wins → stuck on v1's n=1; forward-only
         `1 > 1` skipped promote."""
+        import io as _io
+        import zipfile as _zip
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.repositories.store_entities import StoreEntitiesRepository
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
-        import io as _io
-        import zipfile as _zip
 
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-fake-for-override-identical")
         user_id, user_cookies = _create_user(web_client, "override-id@x.com")
 
         identical_body = (
-            "Identical body content long enough to clear the inline "
-            "content-quality threshold for skill bodies. " * 4
+            "Identical body content long enough to clear the inline content-quality threshold for skill bodies. " * 4
         )
 
         def _identical_zip():
@@ -1911,41 +2141,46 @@ class TestOverrideForwardOnly:
                     "overrideid/SKILL.md",
                     "---\nname: overrideid\ndescription: "
                     "Use when verifying override resolves v2 by "
-                    "submission_id even when v2 hash matches v1 hash\n---\n\n"
-                    + identical_body,
+                    "submission_id even when v2 hash matches v1 hash\n---\n\n" + identical_body,
                 )
             return buf.getvalue()
 
         r = web_client.post(
             "/api/store/entities",
             files={"file": ("s.zip", _identical_zip(), "application/zip")},
-            data={"type": "skill",
-                  "description": (
-                      "Use when verifying override resolves v2 by "
-                      "submission_id even when v2 hash matches v1 hash"
-                  )},
+            data={
+                "type": "skill",
+                "description": (
+                    "Use when verifying override resolves v2 by submission_id even when v2 hash matches v1 hash"
+                ),
+            },
             cookies=user_cookies,
         )
         assert r.status_code == 201, r.text
         eid = r.json()["id"]
 
         monkeypatch.setattr(
-            "app.api.store.get_guardrails_enabled", lambda: True,
+            "app.api.store.get_guardrails_enabled",
+            lambda: True,
         )
         monkeypatch.setattr(
-            "app.api.store.get_guardrails_llm_provider_ready", lambda: True,
+            "app.api.store.get_guardrails_llm_provider_ready",
+            lambda: True,
         )
 
         def mock_block(*a, **kw):
             return {
-                "risk_level": "high", "summary": "mock block",
-                "findings": [{"severity": "high", "category": "test",
-                              "file": "x", "explanation": "mock"}],
+                "risk_level": "high",
+                "summary": "mock block",
+                "findings": [{"severity": "high", "category": "test", "file": "x", "explanation": "mock"}],
                 "template_placeholders_found": 0,
-                "reviewed_by_model": "mock", "error": None,
+                "reviewed_by_model": "mock",
+                "error": None,
             }
+
         monkeypatch.setattr(
-            "src.store_guardrails.llm_review.review_bundle", mock_block,
+            "src.store_guardrails.llm_review.review_bundle",
+            mock_block,
         )
         r = web_client.put(
             f"/api/store/entities/{eid}",
@@ -1960,7 +2195,8 @@ class TestOverrideForwardOnly:
             v2_sub_id,
             plugin_dir=Path(get_store_dir()) / eid / "versions" / "v2" / "plugin",
             conn_factory=get_system_db,
-            api_key_loader=lambda: "sk", model_loader=lambda: "mock",
+            api_key_loader=lambda: "sk",
+            model_loader=lambda: "mock",
         )
 
         conn = get_system_db()
@@ -1980,8 +2216,7 @@ class TestOverrideForwardOnly:
         ent_after = StoreEntitiesRepository(conn).get(eid)
         conn.close()
         assert ent_after["version_no"] == 2, (
-            f"override must promote to v2 even when v2 hash matches v1's; "
-            f"got version_no={ent_after['version_no']}"
+            f"override must promote to v2 even when v2 hash matches v1's; got version_no={ent_after['version_no']}"
         )
         # Hash unchanged (identical bundle), but version_no DID move.
         assert ent_after["version"] == v1_hash
@@ -1999,7 +2234,9 @@ class TestAdminBundleDownload:
         path via the seed helper."""
         user_id, _ = _create_user(web_client, "u@x.com")
         _entity_id, sub_id = _seed_quarantined_entity(
-            user_id, "u@x.com", skill_name="dl",
+            user_id,
+            "u@x.com",
+            skill_name="dl",
         )
 
         _, admin_cookies = _create_admin(web_client)
@@ -2016,12 +2253,17 @@ class TestAdminBundleDownload:
 
     def test_download_410_after_purge(self, web_client):
         from src.repositories.store_submissions import StoreSubmissionsRepository
+
         u, _ = _create_user(web_client, "u@x.com")
         conn = get_system_db()
         sub_id = StoreSubmissionsRepository(conn).create(
-            submitter_id=u, submitter_email="u@x.com",
-            type="skill", name="x", version="1.0.0",
-            status="blocked_inline", entity_id=None,
+            submitter_id=u,
+            submitter_email="u@x.com",
+            type="skill",
+            name="x",
+            version="1.0.0",
+            status="blocked_inline",
+            entity_id=None,
         )
         conn.close()
 
@@ -2034,12 +2276,17 @@ class TestAdminBundleDownload:
 
     def test_download_non_admin_forbidden(self, web_client):
         from src.repositories.store_submissions import StoreSubmissionsRepository
+
         u, user_cookies = _create_user(web_client, "u@x.com")
         conn = get_system_db()
         sub_id = StoreSubmissionsRepository(conn).create(
-            submitter_id=u, submitter_email="u@x.com",
-            type="skill", name="x", version="1.0.0",
-            status="approved", entity_id="some-id",
+            submitter_id=u,
+            submitter_email="u@x.com",
+            type="skill",
+            name="x",
+            version="1.0.0",
+            status="approved",
+            entity_id="some-id",
         )
         conn.close()
         r = web_client.get(
@@ -2049,7 +2296,9 @@ class TestAdminBundleDownload:
         assert r.status_code == 403
 
     def test_download_v2_blocked_returns_staged_bundle_not_live(
-        self, web_client, monkeypatch,
+        self,
+        web_client,
+        monkeypatch,
     ):
         """Codex adversarial review [LOW]: pre-fix the download
         streamed live `plugin/` bytes regardless of which submission
@@ -2059,8 +2308,6 @@ class TestAdminBundleDownload:
         deciding whether to override the *staged* v2's risky bytes.
         Fixed: resolve the staged `versions/v<N>/plugin/` per
         submission via `_version_no_for_submission`."""
-        from pathlib import Path
-        from app.utils import get_store_dir
         from src.repositories.store_entities import StoreEntitiesRepository
         from src.repositories.store_submissions import StoreSubmissionsRepository
 
@@ -2069,12 +2316,14 @@ class TestAdminBundleDownload:
         r = web_client.post(
             "/api/store/entities",
             files={"file": ("s.zip", _make_skill_zip("dlstage"), "application/zip")},
-            data={"type": "skill",
-                  "description": (
-                      "Use when verifying admin forensic download "
-                      "serves staged version bytes for v2 blocked "
-                      "submissions instead of the live prior version"
-                  )},
+            data={
+                "type": "skill",
+                "description": (
+                    "Use when verifying admin forensic download "
+                    "serves staged version bytes for v2 blocked "
+                    "submissions instead of the live prior version"
+                ),
+            },
             cookies=user_cookies,
         )
         assert r.status_code == 201, r.text
@@ -2083,23 +2332,29 @@ class TestAdminBundleDownload:
         # PUT v2 with mocked LLM block.
         def mock_block(*a, **kw):
             return {
-                "risk_level": "high", "summary": "mock block",
-                "findings": [{"severity": "high", "category": "test",
-                              "file": "x", "explanation": "mock"}],
+                "risk_level": "high",
+                "summary": "mock block",
+                "findings": [{"severity": "high", "category": "test", "file": "x", "explanation": "mock"}],
                 "template_placeholders_found": 0,
-                "reviewed_by_model": "mock", "error": None,
+                "reviewed_by_model": "mock",
+                "error": None,
             }
+
         monkeypatch.setattr(
-            "src.store_guardrails.llm_review.review_bundle", mock_block,
+            "src.store_guardrails.llm_review.review_bundle",
+            mock_block,
         )
         monkeypatch.setattr(
-            "app.api.store.get_guardrails_enabled", lambda: True,
+            "app.api.store.get_guardrails_enabled",
+            lambda: True,
         )
         monkeypatch.setattr(
-            "app.api.store.get_guardrails_llm_provider_ready", lambda: True,
+            "app.api.store.get_guardrails_llm_provider_ready",
+            lambda: True,
         )
         import io as _io
         import zipfile as _zip
+
         v2_marker = "V2_STAGED_PAYLOAD_UNIQUE_TOKEN"
         buf = _io.BytesIO()
         with _zip.ZipFile(buf, "w") as zf:
@@ -2107,7 +2362,10 @@ class TestAdminBundleDownload:
                 "dlstage/SKILL.md",
                 "---\nname: dlstage\ndescription: "
                 "Use when verifying admin download returns staged bytes for v2 blocked submissions\n---\n\n"
-                + (f"{v2_marker}. Body content long enough to clear the inline content-quality threshold for skill bodies. " * 3),
+                + (
+                    f"{v2_marker}. Body content long enough to clear the inline content-quality threshold for skill bodies. "
+                    * 3
+                ),
             )
         r = web_client.put(
             f"/api/store/entities/{eid}",
@@ -2139,29 +2397,41 @@ class TestAdminBundleDownload:
             for n in zf.namelist():
                 blob += zf.read(n)
         assert v2_marker.encode() in blob, (
-            "admin download must return STAGED v2 bytes "
-            "(missing the v2-only marker — got live v1 bytes instead)"
+            "admin download must return STAGED v2 bytes (missing the v2-only marker — got live v1 bytes instead)"
         )
 
 
 class TestAdminSortBySize:
     def test_sort_file_size_asc_desc(self, web_client):
         from src.repositories.store_submissions import StoreSubmissionsRepository
+
         u, _ = _create_user(web_client, "u@x.com")
         conn = get_system_db()
         StoreSubmissionsRepository(conn).create(
-            submitter_id=u, submitter_email="u@x.com",
-            type="skill", name="big", version="1", status="approved",
+            submitter_id=u,
+            submitter_email="u@x.com",
+            type="skill",
+            name="big",
+            version="1",
+            status="approved",
             file_size=10000,
         )
         StoreSubmissionsRepository(conn).create(
-            submitter_id=u, submitter_email="u@x.com",
-            type="skill", name="med", version="1", status="approved",
+            submitter_id=u,
+            submitter_email="u@x.com",
+            type="skill",
+            name="med",
+            version="1",
+            status="approved",
             file_size=5000,
         )
         StoreSubmissionsRepository(conn).create(
-            submitter_id=u, submitter_email="u@x.com",
-            type="skill", name="tiny", version="1", status="approved",
+            submitter_id=u,
+            submitter_email="u@x.com",
+            type="skill",
+            name="tiny",
+            version="1",
+            status="approved",
             file_size=100,
         )
         conn.close()
@@ -2206,6 +2476,7 @@ class TestQuota:
         last 24h). The third upload is gated upstream by 429."""
         from app import instance_config as ic
         from src.repositories.store_submissions import StoreSubmissionsRepository
+
         monkeypatch.setattr(ic, "get_guardrails_blocked_quota_per_day", lambda: 2)
 
         user_id, user_cookies = _create_user(web_client, "spammer@x.com")
@@ -2213,9 +2484,13 @@ class TestQuota:
         repo = StoreSubmissionsRepository(conn)
         for i in range(2):
             repo.create(
-                submitter_id=user_id, submitter_email="spammer@x.com",
-                type="skill", name=f"seed-{i}", version="1.0.0",
-                status="blocked_llm", entity_id=None,
+                submitter_id=user_id,
+                submitter_email="spammer@x.com",
+                type="skill",
+                name=f"seed-{i}",
+                version="1.0.0",
+                status="blocked_llm",
+                entity_id=None,
             )
         conn.close()
 
@@ -2224,7 +2499,8 @@ class TestQuota:
         r = web_client.post(
             "/api/store/entities",
             files={"file": ("s.zip", _make_skill_zip("clean-after-quota"), "application/zip")},
-            data={"type": "skill"}, cookies=user_cookies,
+            data={"type": "skill"},
+            cookies=user_cookies,
         )
         assert r.status_code == 429, r.text
         body = r.json()["detail"]
@@ -2236,22 +2512,28 @@ class TestQuota:
         rows; clean uploads still succeed."""
         from app import instance_config as ic
         from src.repositories.store_submissions import StoreSubmissionsRepository
+
         monkeypatch.setattr(ic, "get_guardrails_blocked_quota_per_day", lambda: 0)
 
         user_id, user_cookies = _create_user(web_client, "trusted@x.com")
         conn = get_system_db()
         for i in range(5):
             StoreSubmissionsRepository(conn).create(
-                submitter_id=user_id, submitter_email="trusted@x.com",
-                type="skill", name=f"history-{i}", version="1.0.0",
-                status="blocked_llm", entity_id=None,
+                submitter_id=user_id,
+                submitter_email="trusted@x.com",
+                type="skill",
+                name=f"history-{i}",
+                version="1.0.0",
+                status="blocked_llm",
+                entity_id=None,
             )
         conn.close()
 
         r = web_client.post(
             "/api/store/entities",
             files={"file": ("s.zip", _make_skill_zip("clean-zero-quota"), "application/zip")},
-            data={"type": "skill"}, cookies=user_cookies,
+            data={"type": "skill"},
+            cookies=user_cookies,
         )
         # Clean upload — passes inline guardrails. With ANTHROPIC_API_KEY
         # absent in tests the guardrail pipeline auto-disables so the
@@ -2266,7 +2548,8 @@ class TestQuota:
         rows from pre-cutover instances are intentionally excluded
         (kept in DB as historical audit, not counted toward the live
         quota)."""
-        from datetime import datetime, timezone, timedelta
+        from datetime import datetime, timedelta
+
         from src.repositories.store_submissions import StoreSubmissionsRepository
 
         _, user_cookies = _create_user(web_client, "spammer-9@x.com")
@@ -2274,17 +2557,19 @@ class TestQuota:
         repo = StoreSubmissionsRepository(conn)
         for i, status in enumerate(("blocked_inline", "blocked_llm", "review_error")):
             repo.create(
-                submitter_id="spammer-9", submitter_email="spammer-9@x.com",
-                type="skill", name=f"q9-{i}", version="1.0.0",
-                status=status, entity_id=None,
+                submitter_id="spammer-9",
+                submitter_email="spammer-9@x.com",
+                type="skill",
+                name=f"q9-{i}",
+                version="1.0.0",
+                status=status,
+                entity_id=None,
                 inline_checks={"manifest": {"status": "fail"}},
             )
-        since = datetime.now(timezone.utc) - timedelta(hours=24)
+        since = datetime.now(UTC) - timedelta(hours=24)
         count = repo.count_blocked_for_submitter_since("spammer-9", since)
         conn.close()
-        assert count == 2, (
-            f"counter must skip legacy blocked_inline; got {count}"
-        )
+        assert count == 2, f"counter must skip legacy blocked_inline; got {count}"
 
 
 # ---------------------------------------------------------------------------
@@ -2300,7 +2585,8 @@ class TestQuarantineGates:
         entity_id, _sub_id = _seed_quarantined_entity(user_id, "u@x.com", "q1")
 
         r = web_client.delete(
-            f"/api/store/entities/{entity_id}", cookies=user_cookies,
+            f"/api/store/entities/{entity_id}",
+            cookies=user_cookies,
         )
         assert r.status_code == 403
         body = r.json()["detail"]
@@ -2317,11 +2603,15 @@ class TestQuarantineGates:
         """
         user_id, user_cookies = _create_user(web_client, "crash@x.com")
         entity_id, _ = _seed_quarantined_entity(
-            user_id, "crash@x.com", "crashed", status="review_error",
+            user_id,
+            "crash@x.com",
+            "crashed",
+            status="review_error",
         )
 
         r = web_client.delete(
-            f"/api/store/entities/{entity_id}", cookies=user_cookies,
+            f"/api/store/entities/{entity_id}",
+            cookies=user_cookies,
         )
         assert r.status_code == 204, r.text
 
@@ -2330,11 +2620,15 @@ class TestQuarantineGates:
         upload erases no evidence."""
         user_id, user_cookies = _create_user(web_client, "pend@x.com")
         entity_id, _ = _seed_quarantined_entity(
-            user_id, "pend@x.com", "pending", status="pending_llm",
+            user_id,
+            "pend@x.com",
+            "pending",
+            status="pending_llm",
         )
 
         r = web_client.delete(
-            f"/api/store/entities/{entity_id}", cookies=user_cookies,
+            f"/api/store/entities/{entity_id}",
+            cookies=user_cookies,
         )
         assert r.status_code == 204, r.text
 
@@ -2377,7 +2671,8 @@ class TestQuarantineGates:
 
         _, admin_cookies = _create_admin(web_client)
         r = web_client.delete(
-            f"/api/store/entities/{entity_id}", cookies=admin_cookies,
+            f"/api/store/entities/{entity_id}",
+            cookies=admin_cookies,
         )
         # DELETE returns 204 No Content per the API design rule landed in
         # this PR (tests/test_api_design_rules.py rule 2).
@@ -2393,15 +2688,18 @@ class TestQuarantineGates:
 
         _, intruder_cookies = _create_user(web_client, "snoop@x.com")
         r = web_client.get(
-            f"/api/store/entities/{entity_id}", cookies=intruder_cookies,
+            f"/api/store/entities/{entity_id}",
+            cookies=intruder_cookies,
         )
         assert r.status_code == 404, "detail must 404 for non-owner"
         r = web_client.get(
-            f"/api/store/entities/{entity_id}/files", cookies=intruder_cookies,
+            f"/api/store/entities/{entity_id}/files",
+            cookies=intruder_cookies,
         )
         assert r.status_code == 404, "files must 404 for non-owner"
         r = web_client.get(
-            f"/api/store/entities/{entity_id}/photo", cookies=intruder_cookies,
+            f"/api/store/entities/{entity_id}/photo",
+            cookies=intruder_cookies,
         )
         assert r.status_code == 404, "photo must 404 for non-owner"
         r = web_client.get(
@@ -2417,7 +2715,9 @@ class TestQuarantineGates:
         store-namespaced listing."""
         owner_id, owner_cookies = _create_user(web_client, "qowner@x.com")
         entity_id, _sub_id = _seed_quarantined_entity(
-            owner_id, "qowner@x.com", "q-list",
+            owner_id,
+            "qowner@x.com",
+            "q-list",
         )
 
         _, intruder_cookies = _create_user(web_client, "qsnoop@x.com")
@@ -2425,22 +2725,20 @@ class TestQuarantineGates:
         assert r.status_code == 200
         ids = {it["id"] for it in r.json().get("items", [])}
         assert entity_id not in ids, (
-            "non-owner non-admin saw another user's quarantined entity "
-            "in /api/store/entities listing"
+            "non-owner non-admin saw another user's quarantined entity in /api/store/entities listing"
         )
 
         r = web_client.get("/api/store/entities", cookies=owner_cookies)
         owner_ids = {it["id"] for it in r.json().get("items", [])}
-        assert entity_id in owner_ids, (
-            "owner should see own quarantined entity in their listing"
-        )
+        assert entity_id in owner_ids, "owner should see own quarantined entity in their listing"
 
     def test_owner_can_view_their_quarantined_entity(self, web_client):
         owner_id, owner_cookies = _create_user(web_client, "owner@x.com")
         entity_id, _sub_id = _seed_quarantined_entity(owner_id, "owner@x.com", "q4")
 
         r = web_client.get(
-            f"/api/store/entities/{entity_id}", cookies=owner_cookies,
+            f"/api/store/entities/{entity_id}",
+            cookies=owner_cookies,
         )
         assert r.status_code == 200
 
@@ -2450,7 +2748,8 @@ class TestQuarantineGates:
         entity_id, _sub_id = _seed_quarantined_entity(owner_id, "owner@x.com", "q5")
 
         r = web_client.post(
-            f"/api/store/entities/{entity_id}/install", cookies=owner_cookies,
+            f"/api/store/entities/{entity_id}/install",
+            cookies=owner_cookies,
         )
         assert r.status_code == 409
         assert r.json()["detail"] == "entity_not_approved"
@@ -2481,14 +2780,20 @@ class TestMarketplaceFleaConsolidation:
         — not just a generic "Quarantined" header."""
         owner_id, owner_cookies = _create_user(web_client, "owner@x.com")
         eid, _sub_id = _seed_quarantined_entity(
-            owner_id, "owner@x.com", "c2",
+            owner_id,
+            "owner@x.com",
+            "c2",
             llm_summary="reviewer flagged the bash eval",
             static_findings=[
-                {"file": "run.sh", "line": 2, "severity": "high",
-                 "category": "code_exec",
-                 "reason": "shell eval expanding a variable",
-                 "explanation": "shell eval expanding a variable",
-                 "snippet": "eval $1"},
+                {
+                    "file": "run.sh",
+                    "line": 2,
+                    "severity": "high",
+                    "category": "code_exec",
+                    "reason": "shell eval expanding a variable",
+                    "explanation": "shell eval expanding a variable",
+                    "snippet": "eval $1",
+                },
             ],
         )
 
@@ -2500,9 +2805,7 @@ class TestMarketplaceFleaConsolidation:
         # blocked_llm path renders the LLM verdict summary + per-finding
         # list. Banner must surface BOTH so the submitter knows WHY
         # without having to ping an admin.
-        assert "Security findings" in body, (
-            "banner missing 'Security findings' section"
-        )
+        assert "Security findings" in body, "banner missing 'Security findings' section"
         assert "run.sh" in body, "banner missing path of offending file"
         assert "shell eval" in body, "banner missing reviewer summary"
 
@@ -2513,27 +2816,39 @@ class TestMarketplaceFleaConsolidation:
         no actionable detail."""
         from src.repositories.store_entities import StoreEntitiesRepository
         from src.repositories.store_submissions import StoreSubmissionsRepository
+
         owner_id, owner_cookies = _create_user(web_client, "rev-err@x.com")
         # Stage entity + submission directly so we can land in review_error.
         conn = get_system_db()
         StoreEntitiesRepository(conn).create(
-            id="ent-rev-err", owner_user_id=owner_id, owner_username="rev-err",
-            type="skill", name="rev-err", description="Test review_error banner",
-            category=None, version="1.0.0", file_size=10,
+            id="ent-rev-err",
+            owner_user_id=owner_id,
+            owner_username="rev-err",
+            type="skill",
+            name="rev-err",
+            description="Test review_error banner",
+            category=None,
+            version="1.0.0",
+            file_size=10,
             visibility_status="hidden",
         )
         StoreSubmissionsRepository(conn).create(
-            submitter_id=owner_id, submitter_email="rev-err@x.com",
-            type="skill", name="rev-err", version="1.0.0",
-            status="review_error", entity_id="ent-rev-err",
+            submitter_id=owner_id,
+            submitter_email="rev-err@x.com",
+            type="skill",
+            name="rev-err",
+            version="1.0.0",
+            status="review_error",
+            entity_id="ent-rev-err",
             inline_checks={
                 "manifest": {"status": "pass", "issues": []},
                 "static_security": {"status": "pass", "findings": []},
-                "quality": {"status": "pass", "issues": [],
-                            "template_placeholders": 0},
+                "quality": {"status": "pass", "issues": [], "template_placeholders": 0},
             },
             llm_findings={
-                "risk_level": None, "summary": None, "findings": [],
+                "risk_level": None,
+                "summary": None,
+                "findings": [],
                 "template_placeholders_found": 0,
                 "reviewed_by_model": None,
                 "error": "LLMTimeoutError: Anthropic connection error",
@@ -2542,15 +2857,14 @@ class TestMarketplaceFleaConsolidation:
         conn.close()
 
         r = web_client.get(
-            "/marketplace/flea/ent-rev-err", cookies=owner_cookies,
+            "/marketplace/flea/ent-rev-err",
+            cookies=owner_cookies,
         )
         assert r.status_code == 200
         assert "vis-banner" in r.text
         assert "errored" in r.text or "Under review" in r.text
         # The actionable error detail must surface.
-        assert "LLMTimeoutError" in r.text, (
-            "review_error banner must surface llm_findings.error"
-        )
+        assert "LLMTimeoutError" in r.text, "review_error banner must surface llm_findings.error"
 
     def test_legacy_store_detail_url_returns_404(self, web_client):
         """The /store/{id} route was deleted in v32+. Stale bookmarks 404."""
@@ -2558,7 +2872,8 @@ class TestMarketplaceFleaConsolidation:
         c = web_client.post(
             "/api/store/entities",
             files={"file": ("s.zip", _make_skill_zip("legacy"), "application/zip")},
-            data={"type": "skill"}, cookies=owner_cookies,
+            data={"type": "skill"},
+            cookies=owner_cookies,
         )
         eid = c.json()["id"]
         r = web_client.get(f"/store/{eid}", cookies=owner_cookies)
@@ -2618,11 +2933,13 @@ class TestArchiveSoftDelete:
         name carries the `__archived__<epoch>` marker."""
         from src.repositories.store_entities import StoreEntitiesRepository
         from src.store_naming import is_archived_name
+
         _, owner_cookies = _create_user(web_client, "rename-archive@x.com")
         eid_v1 = self._upload_clean(web_client, owner_cookies, name="myskill")
         # Archive v1.
         r = web_client.delete(
-            f"/api/store/entities/{eid_v1}", cookies=owner_cookies,
+            f"/api/store/entities/{eid_v1}",
+            cookies=owner_cookies,
         )
         assert r.status_code == 204, r.text
 
@@ -2636,13 +2953,9 @@ class TestArchiveSoftDelete:
         v2 = repo.get(eid_v2)
         conn.close()
         assert v1["visibility_status"] == "archived"
-        assert is_archived_name(v1["name"]), (
-            f"archived row name must carry the rename suffix; got {v1['name']!r}"
-        )
+        assert is_archived_name(v1["name"]), f"archived row name must carry the rename suffix; got {v1['name']!r}"
         assert v2["visibility_status"] in ("approved", "pending")
-        assert v2["name"] == "myskill", (
-            f"new row should keep plain name; got {v2['name']!r}"
-        )
+        assert v2["name"] == "myskill", f"new row should keep plain name; got {v2['name']!r}"
 
     def test_archive_renames_baked_skill_dir_on_disk(self, web_client):
         """The on-disk `skills/<old_suffix>/` directory is renamed to
@@ -2651,6 +2964,7 @@ class TestArchiveSoftDelete:
         from app.utils import get_store_dir
         from src.repositories.store_entities import StoreEntitiesRepository
         from src.store_naming import suffixed_name
+
         owner_id, owner_cookies = _create_user(web_client, "disk-rename@x.com")
         eid = self._upload_clean(web_client, owner_cookies, name="diskskill")
 
@@ -2659,7 +2973,8 @@ class TestArchiveSoftDelete:
         assert old_dir.is_dir(), f"pre-archive: missing {old_dir}"
 
         web_client.delete(
-            f"/api/store/entities/{eid}", cookies=owner_cookies,
+            f"/api/store/entities/{eid}",
+            cookies=owner_cookies,
         )
 
         conn = get_system_db()
@@ -2668,14 +2983,10 @@ class TestArchiveSoftDelete:
         new_suffix = suffixed_name(new_name, "disk-rename")
         new_dir = Path(get_store_dir()) / eid / "plugin" / "skills" / new_suffix
         assert new_dir.is_dir(), f"post-archive: missing {new_dir}"
-        assert not old_dir.exists(), (
-            f"old slug dir must be gone post-archive; still found {old_dir}"
-        )
+        assert not old_dir.exists(), f"old slug dir must be gone post-archive; still found {old_dir}"
         # Frontmatter rewritten to new suffix.
         skill_md = (new_dir / "SKILL.md").read_text(encoding="utf-8")
-        assert f"name: {new_suffix}" in skill_md, (
-            f"SKILL.md frontmatter not updated; got:\n{skill_md[:200]}"
-        )
+        assert f"name: {new_suffix}" in skill_md, f"SKILL.md frontmatter not updated; got:\n{skill_md[:200]}"
 
     def test_un_archive_strips_suffix_back_to_original(self, web_client):
         """Admin un-archive (set_visibility('approved') from 'archived')
@@ -2683,6 +2994,7 @@ class TestArchiveSoftDelete:
         name + clears archive metadata."""
         from src.repositories.store_entities import StoreEntitiesRepository
         from src.store_naming import is_archived_name
+
         owner_id, owner_cookies = _create_user(web_client, "unarch@x.com")
         eid = self._upload_clean(web_client, owner_cookies, name="back")
         web_client.delete(f"/api/store/entities/{eid}", cookies=owner_cookies)
@@ -2703,6 +3015,7 @@ class TestArchiveSoftDelete:
         un-archives the original. Original entity gets
         `taken-restored-1` since the slot is occupied."""
         from src.repositories.store_entities import StoreEntitiesRepository
+
         owner_id, owner_cookies = _create_user(web_client, "conflict-arch@x.com")
         eid_v1 = self._upload_clean(web_client, owner_cookies, name="taken")
         web_client.delete(f"/api/store/entities/{eid_v1}", cookies=owner_cookies)
@@ -2715,8 +3028,7 @@ class TestArchiveSoftDelete:
         row = repo.get(eid_v1)
         conn.close()
         assert row["name"] == "taken-restored-1", (
-            f"un-archive into taken slot must append -restored-1; "
-            f"got {row['name']!r}"
+            f"un-archive into taken slot must append -restored-1; got {row['name']!r}"
         )
 
     def test_active_same_name_still_409(self, web_client):
@@ -2727,7 +3039,8 @@ class TestArchiveSoftDelete:
         c = web_client.post(
             "/api/store/entities",
             files={"file": ("s.zip", _make_skill_zip("active"), "application/zip")},
-            data={"type": "skill"}, cookies=owner_cookies,
+            data={"type": "skill"},
+            cookies=owner_cookies,
         )
         assert c.status_code == 409, c.text
         assert c.json()["detail"] == "conflict_owner_name"
@@ -2741,19 +3054,19 @@ class TestArchiveSoftDelete:
 
         _, admin_cookies = _create_admin(web_client)
         r = web_client.get(
-            "/admin/store/submissions?status=archived", cookies=admin_cookies,
+            "/admin/store/submissions?status=archived",
+            cookies=admin_cookies,
         )
         assert r.status_code == 200
         body = r.text
         assert "displaytest" in body
-        assert "__archived__" not in body, (
-            "admin queue must strip the archive-rename suffix for display"
-        )
+        assert "__archived__" not in body, "admin queue must strip the archive-rename suffix for display"
 
     def test_owner_can_archive_approved_entity(self, web_client):
         """DELETE without ?hard=true on owner's approved entity = soft archive.
         Bundle stays on disk; existing installs preserved."""
         from src.repositories.store_entities import StoreEntitiesRepository
+
         _, owner_cookies = _create_user(web_client, "owner@x.com")
         eid = self._upload_clean(web_client, owner_cookies, name="arch-1")
 
@@ -2774,6 +3087,7 @@ class TestArchiveSoftDelete:
         assert ent["archived_by"] == "owner"
         # Bundle dir still on disk.
         from app.utils import get_store_dir
+
         assert (get_store_dir() / eid).exists()
         conn.close()
 
@@ -2786,8 +3100,9 @@ class TestArchiveSoftDelete:
         assert r.json()["detail"]["code"] == "hard_delete_admin_only"
 
     def test_admin_can_hard_delete(self, web_client):
-        from src.repositories.store_entities import StoreEntitiesRepository
         from app.utils import get_store_dir
+        from src.repositories.store_entities import StoreEntitiesRepository
+
         _, owner_cookies = _create_user(web_client, "owner@x.com")
         eid = self._upload_clean(web_client, owner_cookies, name="arch-3")
         bundle_dir = get_store_dir() / eid
@@ -2822,7 +3137,8 @@ class TestArchiveSoftDelete:
 
         _, other_cookies = _create_user(web_client, "other@x.com")
         r = web_client.post(
-            f"/api/store/entities/{eid}/install", cookies=other_cookies,
+            f"/api/store/entities/{eid}/install",
+            cookies=other_cookies,
         )
         assert r.status_code == 409
         assert r.json()["detail"] == "entity_not_approved"
@@ -2830,8 +3146,8 @@ class TestArchiveSoftDelete:
     def test_archived_still_serves_existing_installs(self, web_client):
         """Pre-existing user_store_installs keep getting the entity in
         list_for_user even after archive (drives marketplace.zip serve)."""
-        from src.repositories.store_entities import StoreEntitiesRepository
         from src.repositories.user_store_installs import UserStoreInstallsRepository
+
         _, owner_cookies = _create_user(web_client, "owner@x.com")
         eid = self._upload_clean(web_client, owner_cookies, name="arch-6")
 
@@ -2865,6 +3181,7 @@ class TestArchiveSoftDelete:
         """Admin can archive a quarantined entity (separate from override
         + hard-delete paths — admin keeps full control)."""
         from src.repositories.store_entities import StoreEntitiesRepository
+
         user_id, _ = _create_user(web_client, "u@x.com")
         eid, _sub_id = _seed_quarantined_entity(user_id, "u@x.com", "q-arch2")
 
@@ -2900,25 +3217,21 @@ class TestArchiveSoftDelete:
 
         _, snoop_cookies = _create_user(web_client, "qcat-snoop@x.com")
         r = web_client.get(
-            "/api/marketplace/categories?tab=flea", cookies=snoop_cookies,
+            "/api/marketplace/categories?tab=flea",
+            cookies=snoop_cookies,
         )
         assert r.status_code == 200, r.text
         body = r.json()
         total = sum(c.get("count", 0) for c in body.get("items", []))
-        assert total == 0, (
-            "non-owner saw quarantined entry counted in /categories: "
-            f"{body}"
-        )
+        assert total == 0, f"non-owner saw quarantined entry counted in /categories: {body}"
 
         r = web_client.get(
-            "/api/marketplace/categories?tab=flea", cookies=owner_cookies,
+            "/api/marketplace/categories?tab=flea",
+            cookies=owner_cookies,
         )
         body = r.json()
         owner_total = sum(c.get("count", 0) for c in body.get("items", []))
-        assert owner_total >= 1, (
-            "owner should count own quarantined entry in /categories: "
-            f"{body}"
-        )
+        assert owner_total >= 1, f"owner should count own quarantined entry in /categories: {body}"
 
 
 # ---------------------------------------------------------------------------
@@ -2931,7 +3244,8 @@ class TestSubmissionLifecycleMarking:
         c = web_client.post(
             "/api/store/entities",
             files={"file": ("s.zip", _make_skill_zip(name), "application/zip")},
-            data={"type": "skill"}, cookies=cookies,
+            data={"type": "skill"},
+            cookies=cookies,
         )
         assert c.status_code == 201, c.text
         return c.json()["id"]
@@ -2941,6 +3255,7 @@ class TestSubmissionLifecycleMarking:
         because store_entities.visibility_status flipped to 'archived'.
         Locks in the JOIN-based architecture replacing the prior denormalization."""
         from src.repositories.store_submissions import StoreSubmissionsRepository
+
         _, owner_cookies = _create_user(web_client, "owner@x.com")
         eid = self._upload_clean(web_client, owner_cookies, name="lc-arch")
         conn = get_system_db()
@@ -2962,7 +3277,8 @@ class TestSubmissionLifecycleMarking:
         # visibility_status flipped.
         _, admin_cookies = _create_admin(web_client)
         r = web_client.get(
-            "/api/admin/store/submissions?status=archived", cookies=admin_cookies,
+            "/api/admin/store/submissions?status=archived",
+            cookies=admin_cookies,
         )
         assert r.status_code == 200
         names = {s["name"] for s in r.json()["items"]}
@@ -2976,6 +3292,7 @@ class TestSubmissionLifecycleMarking:
         that bypasses the soft-delete API), then assert the archived chip
         surfaces it."""
         from src.repositories.store_entities import StoreEntitiesRepository
+
         _, owner_cookies = _create_user(web_client, "owner@x.com")
         eid = self._upload_clean(web_client, owner_cookies, name="lc-bypass-archive")
 
@@ -2986,7 +3303,8 @@ class TestSubmissionLifecycleMarking:
 
         _, admin_cookies = _create_admin(web_client)
         r = web_client.get(
-            "/api/admin/store/submissions?status=archived", cookies=admin_cookies,
+            "/api/admin/store/submissions?status=archived",
+            cookies=admin_cookies,
         )
         assert r.status_code == 200, r.text
         names = {s["name"] for s in r.json()["items"]}
@@ -2999,6 +3317,7 @@ class TestSubmissionLifecycleMarking:
 
     def test_hard_delete_marks_submissions_deleted(self, web_client):
         from src.repositories.store_submissions import StoreSubmissionsRepository
+
         _, owner_cookies = _create_user(web_client, "owner@x.com")
         eid = self._upload_clean(web_client, owner_cookies, name="lc-del")
         conn = get_system_db()
@@ -3022,7 +3341,6 @@ class TestSubmissionLifecycleMarking:
     def test_default_listing_excludes_archived_and_deleted(self, web_client):
         """Admin queue defaults to actionable rows. Archived + deleted
         only surface when the user clicks the dedicated chip."""
-        from src.repositories.store_submissions import StoreSubmissionsRepository
         _, owner_cookies = _create_user(web_client, "owner@x.com")
         eid_arch = self._upload_clean(web_client, owner_cookies, name="lc-d-arch")
         self._upload_clean(web_client, owner_cookies, name="lc-d-keep")
@@ -3037,7 +3355,8 @@ class TestSubmissionLifecycleMarking:
 
         # Explicit chip surfaces it.
         r = web_client.get(
-            "/api/admin/store/submissions?status=archived", cookies=admin_cookies,
+            "/api/admin/store/submissions?status=archived",
+            cookies=admin_cookies,
         )
         names = {s["name"] for s in r.json()["items"]}
         assert names == {"lc-d-arch"}
@@ -3049,7 +3368,8 @@ class TestSubmissionLifecycleMarking:
         web_client.delete(f"/api/store/entities/{eid}?hard=true", cookies=admin_cookies)
 
         r = web_client.get(
-            "/api/admin/store/submissions?status=deleted", cookies=admin_cookies,
+            "/api/admin/store/submissions?status=deleted",
+            cookies=admin_cookies,
         )
         names = {s["name"] for s in r.json()["items"]}
         assert "lc-d-hard" in names
@@ -3060,6 +3380,7 @@ class TestSubmissionLifecycleMarking:
         the audit_log linkage. Tombstone semantics: entity_id is preserved
         post-delete so `store_entity:{entity_id}` audits keep resolving."""
         from src.repositories.store_submissions import StoreSubmissionsRepository
+
         _, owner_cookies = _create_user(web_client, "owner@x.com")
         eid = self._upload_clean(web_client, owner_cookies, name="lc-d-timeline")
 
@@ -3075,7 +3396,8 @@ class TestSubmissionLifecycleMarking:
         # (creation events scoped to store_entity:{eid} would otherwise
         # be invisible after the entity_id link was nulled).
         r = web_client.get(
-            f"/admin/store/submissions/{sub_id}", cookies=admin_cookies,
+            f"/admin/store/submissions/{sub_id}",
+            cookies=admin_cookies,
         )
         assert r.status_code == 200
         # Sanity: the deleted submission's body references the original
@@ -3100,7 +3422,8 @@ class TestFleaDetailSubmissionStatusField:
         c = web_client.post(
             "/api/store/entities",
             files={"file": ("s.zip", _make_skill_zip(name), "application/zip")},
-            data={"type": "skill"}, cookies=cookies,
+            data={"type": "skill"},
+            cookies=cookies,
         )
         assert c.status_code == 201, c.text
         return c.json()["id"]
@@ -3109,7 +3432,8 @@ class TestFleaDetailSubmissionStatusField:
         _, owner_cookies = _create_user(web_client, "owner@x.com")
         eid = self._upload_clean(web_client, owner_cookies, name="dst-own")
         r = web_client.get(
-            f"/api/marketplace/flea/{eid}/detail", cookies=owner_cookies,
+            f"/api/marketplace/flea/{eid}/detail",
+            cookies=owner_cookies,
         )
         assert r.status_code == 200
         body = r.json()
@@ -3123,7 +3447,8 @@ class TestFleaDetailSubmissionStatusField:
         eid = self._upload_clean(web_client, owner_cookies, name="dst-adm")
         _, admin_cookies = _create_admin(web_client)
         r = web_client.get(
-            f"/api/marketplace/flea/{eid}/detail", cookies=admin_cookies,
+            f"/api/marketplace/flea/{eid}/detail",
+            cookies=admin_cookies,
         )
         assert r.status_code == 200
         assert r.json().get("submission_status") is not None
@@ -3135,7 +3460,8 @@ class TestFleaDetailSubmissionStatusField:
         # (404 otherwise per the visibility gate). Field must stay null.
         _, viewer_cookies = _create_user(web_client, "viewer@x.com")
         r = web_client.get(
-            f"/api/marketplace/flea/{eid}/detail", cookies=viewer_cookies,
+            f"/api/marketplace/flea/{eid}/detail",
+            cookies=viewer_cookies,
         )
         if r.status_code == 200:
             assert r.json().get("submission_status") is None
@@ -3153,13 +3479,15 @@ class TestDetailPageEntityLifecycleRow:
         c = web_client.post(
             "/api/store/entities",
             files={"file": ("s.zip", _make_skill_zip(name), "application/zip")},
-            data={"type": "skill"}, cookies=cookies,
+            data={"type": "skill"},
+            cookies=cookies,
         )
         assert c.status_code == 201, c.text
         return c.json()["id"]
 
     def test_detail_renders_entity_lifecycle_row(self, web_client):
         from src.repositories.store_submissions import StoreSubmissionsRepository
+
         _, owner_cookies = _create_user(web_client, "owner@x.com")
         eid = self._upload_clean(web_client, owner_cookies, name="elr-1")
         conn = get_system_db()
@@ -3167,7 +3495,8 @@ class TestDetailPageEntityLifecycleRow:
         conn.close()
         _, admin_cookies = _create_admin(web_client)
         r = web_client.get(
-            f"/admin/store/submissions/{sub_id}", cookies=admin_cookies,
+            f"/admin/store/submissions/{sub_id}",
+            cookies=admin_cookies,
         )
         assert r.status_code == 200
         # Both labels must coexist on the page.
@@ -3194,7 +3523,8 @@ class TestAuditLogResourcePrefix:
         c = web_client.post(
             "/api/store/entities",
             files={"file": ("s.zip", _make_skill_zip(name), "application/zip")},
-            data={"type": "skill"}, cookies=cookies,
+            data={"type": "skill"},
+            cookies=cookies,
         )
         assert c.status_code == 201, c.text
         return c.json()["id"]
@@ -3205,6 +3535,7 @@ class TestAuditLogResourcePrefix:
         pattern so `store.submission.accepted` (or `.approved`) rows
         are visible on the detail page."""
         from src.repositories.store_submissions import StoreSubmissionsRepository
+
         _, owner_cookies = _create_user(web_client, "owner@x.com")
         eid = self._upload_clean(web_client, owner_cookies, name="aud-helper")
         conn = get_system_db()
@@ -3225,16 +3556,20 @@ class TestAuditLogResourcePrefix:
         # And the rendered timeline must include the action.
         _, admin_cookies = _create_admin(web_client)
         r = web_client.get(
-            f"/admin/store/submissions/{sub_id}", cookies=admin_cookies,
+            f"/admin/store/submissions/{sub_id}",
+            cookies=admin_cookies,
         )
         assert r.status_code == 200
         # Either accepted (guardrails on) or approved (guardrails off);
         # both appear in rows returned by the timeline query when the
         # query covers the helper's `store_entity:` resource pattern.
-        assert any(a in r.text for a in (
-            "store.submission.accepted",
-            "store.submission.approved",
-        ))
+        assert any(
+            a in r.text
+            for a in (
+                "store.submission.accepted",
+                "store.submission.approved",
+            )
+        )
 
     def test_runner_audit_uses_prefixed_resource(self, monkeypatch, web_client):
         """runner.py's audit calls must use `store_submission:{id}` —
@@ -3401,14 +3736,26 @@ class TestAnAlreadyDeletedItemOffersNothing:
         from src.repositories.store_submissions import StoreSubmissionsRepository
 
         StoreEntitiesRepository(conn).create(
-            id=eid, owner_user_id="author", owner_username="author",
-            type="skill", name=name, description="x" * 30, category=None,
-            version="1.0.0", file_size=10, visibility_status="hidden",
+            id=eid,
+            owner_user_id="author",
+            owner_username="author",
+            type="skill",
+            name=name,
+            description="x" * 30,
+            category=None,
+            version="1.0.0",
+            file_size=10,
+            visibility_status="hidden",
         )
         subs = StoreSubmissionsRepository(conn)
         sid = subs.create(
-            submitter_id="author", submitter_email="author@x.com", type="skill",
-            name=name, version="1.0.0", status="blocked_llm", entity_id=eid,
+            submitter_id="author",
+            submitter_email="author@x.com",
+            type="skill",
+            name=name,
+            version="1.0.0",
+            status="blocked_llm",
+            entity_id=eid,
         )
         subs.mark_deleted_for_entity(eid)
         conn.execute("DELETE FROM store_entities WHERE id = ?", [eid])
@@ -3449,13 +3796,25 @@ class TestARejectedFirstUploadIsNotCalledInReview:
         from src.repositories.store_submissions import StoreSubmissionsRepository
 
         StoreEntitiesRepository(conn).create(
-            id=eid, owner_user_id="author", owner_username="author",
-            type="skill", name=name, description="x" * 30, category=None,
-            version="1.0.0", file_size=10, visibility_status="pending",
+            id=eid,
+            owner_user_id="author",
+            owner_username="author",
+            type="skill",
+            name=name,
+            description="x" * 30,
+            category=None,
+            version="1.0.0",
+            file_size=10,
+            visibility_status="pending",
         )
         return StoreSubmissionsRepository(conn).create(
-            submitter_id="author", submitter_email="author@x.com", type="skill",
-            name=name, version="1.0.0", status=sub_status, entity_id=eid,
+            submitter_id="author",
+            submitter_email="author@x.com",
+            type="skill",
+            name=name,
+            version="1.0.0",
+            status=sub_status,
+            entity_id=eid,
         )
 
     def test_rejected_reads_rejected_and_in_flight_reads_in_review(self, web_client):
@@ -3470,9 +3829,7 @@ class TestARejectedFirstUploadIsNotCalledInReview:
         assert r.status_code == 200, r.text
         html = r.text
 
-        assert "Rejected, not published" in html, (
-            "a landed rejection must not read as still in flight"
-        )
+        assert "Rejected, not published" in html, "a landed rejection must not read as still in flight"
         assert "In review" in html, "and a genuinely pending one must still say so"
 
 
@@ -3489,8 +3846,13 @@ class TestTheWhenColumnSurvivesTheGlobalHydrator:
         user_id, _ = _create_user(web_client, "when@x.com")
         conn = get_system_db()
         StoreSubmissionsRepository(conn).create(
-            submitter_id=user_id, submitter_email="when@x.com", type="skill",
-            name="when-row", version="1.0.0", status="blocked_inline", entity_id=None,
+            submitter_id=user_id,
+            submitter_email="when@x.com",
+            type="skill",
+            name="when-row",
+            version="1.0.0",
+            status="blocked_inline",
+            entity_id=None,
         )
         conn.close()
 
@@ -3499,21 +3861,16 @@ class TestTheWhenColumnSurvivesTheGlobalHydrator:
         assert r.status_code == 200, r.text
         html = r.text
 
-        assert 'data-hydrated="1"' in html, (
-            "without the opt-out the global hydrator overwrites the relative text"
-        )
+        assert 'data-hydrated="1"' in html, "without the opt-out the global hydrator overwrites the relative text"
         assert "AgnesTime.formatRelative" in html or "formatRelative" in html, (
-            "use the canonical formatter, which has a 7-day ceiling the "
-            "hand-rolled copy lacked"
+            "use the canonical formatter, which has a 7-day ceiling the hand-rolled copy lacked"
         )
         # datetime.js is `defer`-loaded, so `AgnesTime` does not exist when
         # this inline script parses. Relying on the 10s interval to catch up
         # meant the column never went relative at all, because the poll
         # reloads the page at 5s while anything is pending. Render on
         # DOMContentLoaded, when deferred scripts have run.
-        assert "DOMContentLoaded" in html, (
-            "the first relative paint must not wait on the interval"
-        )
+        assert "DOMContentLoaded" in html, "the first relative paint must not wait on the interval"
 
 
 class TestDeleteIsAdminOnly:
@@ -3533,13 +3890,25 @@ class TestDeleteIsAdminOnly:
         _, user_cookies = _create_user(web_client, "notadmin@x.com")
         conn = get_system_db()
         StoreEntitiesRepository(conn).create(
-            id="perm-spam", owner_user_id="author", owner_username="author",
-            type="skill", name="perm-spam", description="x" * 30, category=None,
-            version="1.0.0", file_size=10, visibility_status="hidden",
+            id="perm-spam",
+            owner_user_id="author",
+            owner_username="author",
+            type="skill",
+            name="perm-spam",
+            description="x" * 30,
+            category=None,
+            version="1.0.0",
+            file_size=10,
+            visibility_status="hidden",
         )
         sid = StoreSubmissionsRepository(conn).create(
-            submitter_id="author", submitter_email="author@x.com", type="skill",
-            name="perm-spam", version="1.0.0", status="blocked_llm", entity_id="perm-spam",
+            submitter_id="author",
+            submitter_email="author@x.com",
+            type="skill",
+            name="perm-spam",
+            version="1.0.0",
+            status="blocked_llm",
+            entity_id="perm-spam",
         )
         conn.close()
 
@@ -3567,13 +3936,25 @@ class TestTheAuthorSurfaceSurvivesADelete:
         author_id, author_cookies = _create_user(web_client, "theauthor@x.com")
         conn = get_system_db()
         StoreEntitiesRepository(conn).create(
-            id="auth-gone", owner_user_id=author_id, owner_username="theauthor",
-            type="skill", name="Doomed Skill", description="x" * 30, category=None,
-            version="1.0.0", file_size=10, visibility_status="hidden",
+            id="auth-gone",
+            owner_user_id=author_id,
+            owner_username="theauthor",
+            type="skill",
+            name="Doomed Skill",
+            description="x" * 30,
+            category=None,
+            version="1.0.0",
+            file_size=10,
+            visibility_status="hidden",
         )
         sid = StoreSubmissionsRepository(conn).create(
-            submitter_id=author_id, submitter_email="theauthor@x.com", type="skill",
-            name="Doomed Skill", version="1.0.0", status="blocked_llm", entity_id="auth-gone",
+            submitter_id=author_id,
+            submitter_email="theauthor@x.com",
+            type="skill",
+            name="Doomed Skill",
+            version="1.0.0",
+            status="blocked_llm",
+            entity_id="auth-gone",
         )
         conn.close()
 
@@ -3585,9 +3966,7 @@ class TestTheAuthorSurfaceSurvivesADelete:
         # row for something that no longer exists.
         lib = web_client.get("/library", cookies=author_cookies)
         assert lib.status_code == 200, lib.text
-        assert "Doomed Skill" not in lib.text, (
-            "a purged item must not leave a row in its author's Library"
-        )
+        assert "Doomed Skill" not in lib.text, "a purged item must not leave a row in its author's Library"
 
 
 class TestTheQueueSaysWhatARowIs:
@@ -3605,13 +3984,25 @@ class TestTheQueueSaysWhatARowIs:
         from src.repositories.store_submissions import StoreSubmissionsRepository
 
         StoreEntitiesRepository(conn).create(
-            id=eid, owner_user_id="author", owner_username="author",
-            type="skill", name=name, description="x" * 30, category=None,
-            version="1.0.0", file_size=10, visibility_status=visibility,
+            id=eid,
+            owner_user_id="author",
+            owner_username="author",
+            type="skill",
+            name=name,
+            description="x" * 30,
+            category=None,
+            version="1.0.0",
+            file_size=10,
+            visibility_status=visibility,
         )
         return StoreSubmissionsRepository(conn).create(
-            submitter_id="author", submitter_email="author@x.com", type="skill",
-            name=name, version="1.0.0", status="pending_llm", entity_id=eid,
+            submitter_id="author",
+            submitter_email="author@x.com",
+            type="skill",
+            name=name,
+            version="1.0.0",
+            status="pending_llm",
+            entity_id=eid,
         )
 
     def test_a_private_draft_is_distinguishable_from_a_candidate(self, web_client):
@@ -3650,9 +4041,13 @@ class TestTheQueueSaysWhatARowIs:
         # Both items are `hidden`. One was rejected by review; one never was.
         self._seed(conn, eid="q-quar", visibility="hidden", name="quarantined-thing")
         StoreSubmissionsRepository(conn).create(
-            submitter_id="author", submitter_email="author@x.com", type="skill",
-            name="quarantined-thing", version="0.9.0",
-            status="blocked_llm", entity_id="q-quar",
+            submitter_id="author",
+            submitter_email="author@x.com",
+            type="skill",
+            name="quarantined-thing",
+            version="0.9.0",
+            status="blocked_llm",
+            entity_id="q-quar",
         )
         self._seed(conn, eid="q-draft", visibility="hidden", name="just-a-draft")
         conn.close()
@@ -3672,8 +4067,13 @@ class TestTheQueueSaysWhatARowIs:
         user_id, _ = _create_user(web_client, "orphan@x.com")
         conn = get_system_db()
         StoreSubmissionsRepository(conn).create(
-            submitter_id=user_id, submitter_email="orphan@x.com", type="skill",
-            name="orphan-row", version="1.0.0", status="blocked_inline", entity_id=None,
+            submitter_id=user_id,
+            submitter_email="orphan@x.com",
+            type="skill",
+            name="orphan-row",
+            version="1.0.0",
+            status="blocked_inline",
+            entity_id=None,
         )
         conn.close()
 
@@ -3707,9 +4107,7 @@ class TestTheQueueSaysWhatARowIs:
         r = web_client.get("/admin/store/submissions?status=deleted", cookies=admin_cookies)
         assert r.status_code == 200, r.text
         assert "Deleted" in r.text
-        assert "Unknown" not in r.text, (
-            "a row whose item was removed must say so, not shrug"
-        )
+        assert "Unknown" not in r.text, "a row whose item was removed must say so, not shrug"
 
     def test_the_when_column_carries_a_relative_age(self, web_client):
         """Absolute UTC alone made the admin compute a stuck row's age."""
@@ -3737,12 +4135,9 @@ class TestTheQueueSaysWhatARowIs:
         html = r.text
 
         assert "GIVE_UP_AFTER" in html, "the refresh must have a ceiling"
-        assert "sessionStorage" in html, (
-            "a full reload resets the script, so the attempt count has to persist"
-        )
+        assert "sessionStorage" in html, "a full reload resets the script, so the attempt count has to persist"
         assert "Stopped auto-refreshing" in html, (
-            "going quiet is its own defect — a settled queue and one that gave "
-            "up watching must not look identical"
+            "going quiet is its own defect — a settled queue and one that gave up watching must not look identical"
         )
         # The unbounded original, which must not come back.
         assert "setTimeout(() => window.location.reload(), 5000)" not in html
@@ -3830,3 +4225,178 @@ class TestLateVerdictAfterDelete:
         assert r.status_code == 200
         assert sid in {row["id"] for row in r.json()["items"]}
 
+
+class TestStatusColumnUsesAHumanLabel:
+    """TCRD-347 item 14: the queue's Status column used to print the raw
+    review-status enum (`pending_llm`, `blocked_inline`, `review_error`)
+    instead of a human label like the rest of the page. The raw value must
+    still be reachable (for debugging), just not as the primary text."""
+
+    def test_pending_statuses_read_in_review(self, web_client):
+        _create_user(web_client, "author@x.com")
+        _seed_submissions(
+            [
+                ("author", "author@x.com", "skill", "thing-a", "1.0", "pending_llm"),
+                ("author", "author@x.com", "skill", "thing-b", "1.0", "pending_inline"),
+            ]
+        )
+        _, admin_cookies = _create_admin(web_client)
+
+        html = web_client.get("/admin/store/submissions", cookies=admin_cookies).text
+        assert ">In review<" in html
+        assert ">pending_llm<" not in html
+        assert ">pending_inline<" not in html
+        assert 'title="pending_llm"' in html
+        assert 'title="pending_inline"' in html
+
+    def test_blocked_statuses_read_blocked(self, web_client):
+        _create_user(web_client, "author@x.com")
+        _seed_submissions(
+            [
+                ("author", "author@x.com", "skill", "thing-c", "1.0", "blocked_inline"),
+                ("author", "author@x.com", "skill", "thing-d", "1.0", "blocked_llm"),
+            ]
+        )
+        _, admin_cookies = _create_admin(web_client)
+
+        html = web_client.get("/admin/store/submissions", cookies=admin_cookies).text
+        assert ">Blocked<" in html
+        assert ">blocked_inline<" not in html
+        assert ">blocked_llm<" not in html
+
+    def test_review_error_reads_review_error(self, web_client):
+        _create_user(web_client, "author@x.com")
+        _seed_submissions(
+            [
+                ("author", "author@x.com", "skill", "thing-e", "1.0", "review_error"),
+            ]
+        )
+        _, admin_cookies = _create_admin(web_client)
+
+        html = web_client.get("/admin/store/submissions", cookies=admin_cookies).text
+        assert ">Review error<" in html
+        assert ">review_error<" not in html
+
+    def test_unpublished_reads_unpublished(self, web_client):
+        """Devin review on #2732: a draft held back from review
+        (UNPUBLISHED_SUBMISSION_STATUS) fell through the map's default and
+        printed the raw enum like every other unmapped status would."""
+        _create_user(web_client, "author@x.com")
+        _seed_submissions(
+            [
+                ("author", "author@x.com", "skill", "thing-f", "1.0", "unpublished"),
+            ]
+        )
+        _, admin_cookies = _create_admin(web_client)
+
+        html = web_client.get("/admin/store/submissions", cookies=admin_cookies).text
+        assert ">Unpublished<" in html
+        assert 'title="unpublished"' in html
+
+    def test_every_valid_status_has_a_label(self):
+        """Devin review (analysis) on #2732: the label map duplicates
+        `VALID_STATUSES` and already drifted once (`unpublished` was
+        missing). Pins the two in sync so a future status added to one and
+        not the other fails here instead of shipping as a raw enum."""
+        from app.web.router import _SUBMISSION_STATUS_LABEL
+        from src.repositories.store_submissions import VALID_STATUSES
+
+        missing = VALID_STATUSES - set(_SUBMISSION_STATUS_LABEL)
+        assert not missing, f"VALID_STATUSES has no human label for: {sorted(missing)}"
+
+
+class TestFleaPluginDetailNameGoesThroughStoreDisplayName:
+    """TCRD-347 item 15: the plugin detail page's `<title>` and hero heading
+    fell back to the raw ``plugin_name``/``entity.title`` with no
+    `store_display_name` filter — unlike the admin queue's own name cell
+    (`s.name | store_display_name`, admin_store_submissions.html:335). The
+    archive-marker leak this filter guards against cannot be reproduced
+    end-to-end today: `store_entities.title` is NOT NULL and real archiving
+    (`StoreEntitiesRepository.archive`) only ever renames `name`, never
+    `title` — so this is a source-level regression pin on the template
+    itself, the same shape as `TestTheCorpusFilePreviewNoteNamesTheTotal`
+    above for the same reason (the call site is worth pinning regardless of
+    whether today's schema can currently produce a dirty value)."""
+
+    def test_title_block_and_hero_both_apply_the_filter(self):
+        from pathlib import Path
+
+        template = (
+            Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "marketplace_plugin_detail.html"
+        ).read_text(encoding="utf-8")
+        title_line = next(line for line in template.splitlines() if "{% block title %}" in line)
+        assert "store_display_name" in title_line
+        hero_idx = template.index("kind='plugin', name=")
+        hero_line = template[hero_idx : hero_idx + 200].splitlines()[0]
+        assert "store_display_name" in hero_line
+
+
+class TestOverrideTooltipPointsAtWhereTheButtonActuallyLives:
+    """TCRD-347 item 16: the quarantine-adjacent Archive tooltip on the
+    plugin detail page told the admin to use "Override (in quarantine
+    banner)" — but the Override + publish button only exists on
+    /admin/store/submissions/{id}, not on this page's quarantine banner
+    (_quarantine_banner.html)."""
+
+    def test_tooltip_no_longer_points_at_a_banner_button_that_does_not_exist(self):
+        from pathlib import Path
+
+        template = (
+            Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "marketplace_plugin_detail.html"
+        ).read_text(encoding="utf-8")
+        assert "Override (in quarantine banner)" not in template
+        assert "admin review queue" in template
+
+
+class TestStoreSubmissionsResponseModelMatchesTodaysPayload:
+    def test_full_row_validates_against_the_typed_response_model(self, web_client):
+        from app.api.admin import StoreSubmissionsListResponse
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+
+        u1, _ = _create_user(web_client, "carol@x.com")
+        conn = get_system_db()
+        entities = StoreEntitiesRepository(conn)
+        entity = entities.create(
+            id="ent-full-1",
+            owner_user_id=u1,
+            owner_username="carol",
+            type="skill",
+            name="full-thing",
+            description="d",
+            category=None,
+            version="deadbeef",
+            file_size=123,
+            visibility_status="pending",
+        )
+        subs = StoreSubmissionsRepository(conn)
+        sub_id = subs.create(
+            submitter_id=u1,
+            submitter_email="carol@x.com",
+            type="skill",
+            name="full-thing",
+            version="deadbeef",
+            status="blocked_llm",
+            entity_id=entity["id"],
+            inline_checks={"manifest_ok": True},
+            llm_findings={"verdict": "blocked", "reason": "spam"},
+            file_size=123,
+            bundle_sha256="abc123",
+        )
+        entities.update_history_submission_id(entity["id"], 1, sub_id)
+        conn.close()
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get("/api/admin/store/submissions", cookies=admin_cookies)
+        assert r.status_code == 200, r.text
+        body = r.json()
+
+        parsed = StoreSubmissionsListResponse.model_validate(body)
+        item = next(i for i in parsed.items if i.id == sub_id)
+        assert item.inline_checks == {"manifest_ok": True}
+        assert item.llm_findings == {"verdict": "blocked", "reason": "spam"}
+        assert item.file_size == 123
+        assert item.bundle_sha256 == "abc123"
+        assert item.submitter_email == "carol@x.com"
+        assert item.entity_visibility_status == "pending"
+        assert item.version_no == 1

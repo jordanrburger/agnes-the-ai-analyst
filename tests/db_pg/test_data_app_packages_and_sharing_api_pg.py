@@ -43,6 +43,18 @@ def _owner():
 
     users_repo().create(id="owner1", email="owner@test.com", name="Owner")
     users_repo().create(id="stranger1", email="stranger@test.com", name="Stranger")
+
+    # Changing `data_identity` redeploys, so it needs the authoring
+    # capability on top of ownership (TEAG-138).
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    _authors = user_groups_repo().create(name="App authors", description="test")
+    user_group_members_repo().add_member("owner1", _authors["id"], source="system_seed")
+    resource_grants_repo().create(
+        group_id=_authors["id"],
+        resource_type="data_app_authoring",
+        resource_id="data_app_authoring",
+    )
     return create_access_token("owner1", "owner@test.com"), create_access_token("stranger1", "stranger@test.com")
 
 
@@ -726,6 +738,43 @@ def test_share_narrowing_owner_mode_needs_no_confirmation(tmp_path, monkeypatch,
     assert r.status_code == 200, r.text
 
 
+def test_resending_the_current_identity_needs_no_authoring_capability(tmp_path, monkeypatch, pg_engine):
+    """A client that PATCHes its whole body resends the identity it already
+    has. That changes nothing and redeploys nothing, so it must not need the
+    authoring capability — only an actual change does, because only a change
+    re-clones the app's branch."""
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo, resource_grants_repo
+
+    data_apps_repo().create(slug="noop-identity-authz", name="Noop Identity", owner_user_id="owner1")
+    assert resource_grants_repo().delete_by_resource("data_app_authoring", "data_app_authoring") >= 1
+
+    r = client.patch(
+        "/api/data-apps/noop-identity-authz",
+        json={"data_identity": "owner", "description": "edited"},
+        headers={"Authorization": f"Bearer {owner_token}"},
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_changing_the_identity_does_need_the_authoring_capability(tmp_path, monkeypatch, pg_engine):
+    """The other half: a real change redeploys, so it is authoring."""
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo, resource_grants_repo
+
+    data_apps_repo().create(slug="real-identity-authz", name="Real Identity", owner_user_id="owner1")
+    assert resource_grants_repo().delete_by_resource("data_app_authoring", "data_app_authoring") >= 1
+
+    r = client.patch(
+        "/api/data-apps/real-identity-authz",
+        json={"data_identity": "viewer"},
+        headers={"Authorization": f"Bearer {owner_token}"},
+    )
+    assert r.status_code == 403, r.text
+
+
 def test_patch_resending_the_same_identity_needs_no_confirmation(tmp_path, monkeypatch, pg_engine):
     """PATCHing the already-stored 'owner' identity is a no-op — it must
     never need confirmation even on an already-broadly-shared, ungranted
@@ -884,3 +933,73 @@ def test_patch_package_ids_serializes_on_the_same_op_lease_as_identity(tmp_path,
     )
     assert r.status_code == 200, r.text
     assert r.json()["data_package_ids"] == ["pkg_aaa"]
+
+
+def _package_with_table(slug: str, table_id: str, policy_sql: str | None) -> str:
+    from src.repositories import data_packages_repo, table_registry_repo
+
+    table_registry_repo().register(id=table_id, name=table_id, source_type="local", query_mode="local")
+    if policy_sql is not None:
+        table_registry_repo().set_access_policy(table_id, policy_sql, None, "test")
+    pkg_id = _create_package(slug)
+    data_packages_repo().add_table(pkg_id, table_id, added_by="test")
+    return pkg_id
+
+
+def test_broad_share_confirmation_names_packages_with_row_policy(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    detail_pkg = _package_with_table("rls-detail-pkg", "rls_detail_tbl", "SELECT * FROM rls_detail_tbl")
+    kpi_pkg = _package_with_table("rls-kpi-pkg", "rls_kpi_tbl", None)
+    data_apps_repo().create(slug="rls-share", name="Rls Share", owner_user_id="owner1")
+    data_apps_repo().set_data_package_ids("rls-share", [detail_pkg, kpi_pkg])
+    gid = _group_with_member("owner1", "rls-share-grp")
+
+    r = client.put("/api/sharing/data_app/rls-share", json={"group_ids": [gid]}, headers=_auth(owner_token))
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["error"] == "broad_share_needs_confirmation"
+    assert detail["rls_package_ids"] == [detail_pkg]
+    assert detail_pkg in detail["hint"]
+    assert "Row-level access policies" in detail["hint"]
+
+
+def test_broad_share_confirmation_without_row_policy_keeps_the_generic_hint(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    kpi_pkg = _package_with_table("plain-kpi-pkg", "plain_kpi_tbl", None)
+    data_apps_repo().create(slug="plain-share", name="Plain Share", owner_user_id="owner1")
+    data_apps_repo().set_data_package_ids("plain-share", [kpi_pkg])
+    gid = _group_with_member("owner1", "plain-share-grp")
+
+    r = client.put("/api/sharing/data_app/plain-share", json={"group_ids": [gid]}, headers=_auth(owner_token))
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["rls_package_ids"] == []
+    assert "Row-level access policies" not in detail["hint"]
+
+
+def test_patch_confirmation_names_packages_with_row_policy(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    detail_pkg = _package_with_table("rls-patch-pkg", "rls_patch_tbl", "SELECT * FROM rls_patch_tbl")
+    data_apps_repo().create(slug="rls-patch", name="Rls Patch", owner_user_id="owner1", repo_mode="linked")
+    gid = _group_with_member("owner1", "rls-patch-grp")
+    r = client.put("/api/sharing/data_app/rls-patch", json={"group_ids": [gid]}, headers=_auth(owner_token))
+    assert r.status_code == 200, r.text
+
+    r = client.patch(
+        "/api/data-apps/rls-patch",
+        json={"data_package_ids": [detail_pkg]},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["error"] == "broad_share_needs_confirmation"
+    assert detail["rls_package_ids"] == [detail_pkg]

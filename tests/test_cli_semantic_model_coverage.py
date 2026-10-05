@@ -6,8 +6,8 @@ the bare `agnes semantic-model coverage` to `coverage tables` when F4.1's
 cross-domain per-source report claimed the bare form, then out of the
 any-user group entirely (#1707 Block 6) — every coverage endpoint is
 `require_admin`, so advertising them to non-admins promised authority the
-caller did not have. The old path survives as a hidden alias, covered in
-`tests/test_cli_semantic_consolidation.py`."""
+caller did not have. The old path was a hidden alias for one release and is
+gone (pinned in `tests/test_cli_semantic_consolidation.py`)."""
 
 from __future__ import annotations
 
@@ -15,9 +15,9 @@ import json
 from unittest.mock import MagicMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

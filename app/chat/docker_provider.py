@@ -43,15 +43,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+# Module-level so unit tests can ``patch("app.chat.docker_provider.SandboxRunnerClient")``.
+from app.chat.config import sandbox_can_reach_directly
+
 # Reused rather than re-implemented: the queue-backed reader is the exact
 # StreamReader shim ChatManager's pump expects, and its readline() buffering is
 # subtle enough that a second copy would drift.
 from app.chat.provider import SANDBOX_WORKDIR, SandboxCapacityError, _StreamReaderAdapter
-
-# Module-level so unit tests can ``patch("app.chat.docker_provider.SandboxRunnerClient")``.
-from app.chat.config import sandbox_can_reach_directly
 from app.chat.sandbox_runner_client import SandboxRunnerClient
-from app.chat.workdir import WORKSPACE_LINK_ENTRIES
+from app.chat.workdir import UPLOADS_DIRNAME, WORKSPACE_LINK_ENTRIES
 
 logger = logging.getLogger(__name__)
 
@@ -354,8 +354,12 @@ class DockerSandboxProvider:
         egress_proxy_url: str = "",
         max_total_sandboxes: int = 10,
         upload_runner: bool = True,
+        images: dict[str, str] | None = None,
     ) -> None:
         self._image = image
+        # ``chat.docker_images`` — template name -> image, for agent
+        # execution profiles (``spawn(sandbox_template=...)``).
+        self._images = dict(images or {})
         self._network = network
         self._mem_limit = mem_limit
         self._cpus = cpus
@@ -376,7 +380,7 @@ class DockerSandboxProvider:
             return f"{self._network}{INTERNAL_NETWORK_SUFFIX}"
         return self._network
 
-    def _egress_env(self, spawn_env: "dict[str, str] | None" = None) -> dict[str, str]:
+    def _egress_env(self, spawn_env: dict[str, str] | None = None) -> dict[str, str]:
         """Proxy env for ``allowlist`` mode (empty otherwise).
 
         Cooperative for well-behaved tools (curl, pip, git, httpx all
@@ -483,6 +487,16 @@ class DockerSandboxProvider:
             # mounted only if its session-dir symlink still points exactly at
             # the workspace path WorkdirManager linked.
             for entry, mode in _PROFILE_MOUNT_MODES.items():
+                if entry == UPLOADS_DIRNAME:
+                    # Not a symlink to check here — WorkdirManager now syncs
+                    # this as a real directory of PER-FILE symlinks, each
+                    # filtered to what this chat may see (TEAG-212). Mount
+                    # the session's own filtered copy, never the workspace's
+                    # unfiltered `uploads/`, which is exactly the mount this
+                    # branch exists to keep a profile session away from.
+                    if (workdir / entry).is_dir():
+                        mounts.append({"source": str(workdir / entry), "target": str(workspace / entry), "mode": mode})
+                    continue
                 link = workdir / entry
                 expected = workspace / entry
                 if not link.is_symlink():
@@ -497,6 +511,32 @@ class DockerSandboxProvider:
         # Mounted at its own absolute path (not a fixed container path) so
         # the session dir's symlinks resolve without dereferencing.
         mounts.append({"source": str(workspace), "target": str(workspace), "mode": "rw"})
+        # The whole-workspace mount above would otherwise hand this container
+        # every upload the user has EVER made, in every chat — the exact leak
+        # TEAG-212 closed for the other two delivery paths but missed for
+        # this one (#2869). Appended AFTER: Docker applies
+        # bind mounts in order, so a later mount whose target nests inside an
+        # earlier one's shadows just that subtree — this overlays the
+        # session's own per-chat-filtered `uploads/` (see
+        # WorkdirManager._sync_visible_uploads) on top of the unfiltered one
+        # the workspace mount just exposed.
+        # Unconditional, not "if it exists": `prepare_session_dir` always
+        # creates this directory, so its absence means the session was never
+        # prepared through that path — and falling through in that case
+        # would leave the whole-workspace mount above exposing every upload
+        # the user has ever made, the exact leak this overlay exists to
+        # close (#2869, round 6). An empty directory still
+        # overlays and hides the real one; nothing is worse than mounting it
+        # unfiltered.
+        filtered_uploads = workdir / UPLOADS_DIRNAME
+        filtered_uploads.mkdir(parents=True, exist_ok=True)
+        mounts.append(
+            {
+                "source": str(filtered_uploads),
+                "target": str(workspace / UPLOADS_DIRNAME),
+                "mode": "ro",
+            }
+        )
         return mounts
 
     def _stage_runner(self, workdir: Path) -> None:
@@ -524,9 +564,20 @@ class DockerSandboxProvider:
         workdir: Path,
         env: dict[str, str],
         argv: list[str],
+        sandbox_template: str | None = None,
     ) -> DockerSandboxHandle:
         if not self._image:
             raise RuntimeError("chat.docker_image missing — refusing to spawn chat sandbox")
+        # An agent execution profile's template picks its image from
+        # ``chat.docker_images``; an unmapped template (possibly meant for the
+        # kai engine only) runs the default image — there is still a sandbox
+        # to run. The sidecar's image-prefix allowlist applies either way.
+        image = self._images.get(sandbox_template, self._image) if sandbox_template else self._image
+        if sandbox_template and sandbox_template not in self._images:
+            logger.info(
+                "chat sandbox template %r has no chat.docker_images entry; running the default image",
+                sandbox_template,
+            )
         chat_id = (env.get("AGNES_SESSION_ID") or "").strip()
         if not chat_id:
             raise RuntimeError("AGNES_SESSION_ID missing from sandbox env — refusing to spawn chat sandbox")
@@ -560,7 +611,7 @@ class DockerSandboxProvider:
 
         spec = {
             "name": name,
-            "image": self._image,
+            "image": image,
             "labels": {OWNER_LABEL: "1", SESSION_LABEL: chat_id},
             "network": self._network_name(),
             "internal_network": self._egress_mode in ("none", "allowlist"),

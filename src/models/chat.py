@@ -96,6 +96,23 @@ class ChatSession(Base):
     # is only read as part of one user's list (idx_chat_sessions_user covers it).
     pinned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    # 0145: which authoring builder this conversation belongs to, and what it
+    # is building (today an `agents.id`). NULL for an ordinary conversation.
+    # Un-indexed for the same reason as the columns above: every read of these
+    # is already inside one user's rows, which idx_chat_sessions_user covers.
+    profile: Mapped[str | None] = mapped_column(String, nullable=True)
+    profile_subject_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Delegation-depth migration: the depth-1 delegation guard's durable input — 1 for a session
+    # created as a delegate target, 0 otherwise. NULL = unknown (a pre-migration
+    # agent-API row that could be a delegate child), which the guard refuses.
+    delegation_depth: Mapped[int | None] = mapped_column(Integer, server_default=text("0"), nullable=True)
+    memory_off: Mapped[bool | None] = mapped_column(Boolean, server_default=text("false"), nullable=True)
+    # 0171: the server-owned binding of an `artifact-companion` conversation
+    # — `{"artifact_id", "version", "agent_id"}` and nothing else (no rendered
+    # prompt, no grant, no cached decision). NULL for every other session.
+    # Un-indexed like its 0145 siblings: only ever read by session id.
+    profile_context: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+
     __table_args__ = (
         Index("idx_chat_sessions_user", "user_email", "last_message_at"),
         # Partial unique indexes — the per-surface Slack uniqueness that the
@@ -158,6 +175,12 @@ class ChatMessage(Base):
     #: only (A3): the frozen DuckDB backend has no matching column and drops
     #: the value on write.
     turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    #: The web client's own id for the submit this user row came from
+    #: (migration 0133): what lets a tab that lost its socket mid-submit
+    #: tell ITS row from another tab's identical prompt. Postgres-only
+    #: (A3), same contract as `turn_id`; NULL for a row from a surface that
+    #: has no such id.
+    client_msg_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("CURRENT_TIMESTAMP"),
@@ -167,6 +190,16 @@ class ChatMessage(Base):
     __table_args__ = (
         Index("idx_chat_messages_session", "session_id", "created_at"),
         Index("idx_chat_messages_turn", "turn_id"),
+        # One row per web submit, durably (migration 0133): the coordination
+        # claim on a submit id is an hour long and its process cache is
+        # bounded, while a "Not sent" bubble can be resent any time later.
+        Index(
+            "uq_chat_messages_session_client_msg_id",
+            "session_id",
+            "client_msg_id",
+            unique=True,
+            postgresql_where=text("client_msg_id IS NOT NULL"),
+        ),
     )
 
 

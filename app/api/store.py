@@ -34,7 +34,6 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlparse
 
 import duckdb
 from fastapi import (
@@ -45,6 +44,7 @@ from fastapi import (
     Form,
     HTTPException,
     Query,
+    Request,
     UploadFile,
 )
 from fastapi.concurrency import run_in_threadpool
@@ -58,6 +58,7 @@ from app.auth.access import (
     required_store_entity_ids,
 )
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.human_witnessed import deny_non_human
 from app.instance_config import (
     get_guardrails_enabled,
     get_guardrails_llm_provider_ready,
@@ -66,6 +67,7 @@ from app.instance_config import (
 from app.services.journey import mark_journey
 from app.utils import get_store_dir
 from src.audit_helpers import log_safe
+from src.content_systems.schema import selection_description
 from src.db import get_system_db
 from src.images.variants import ALLOWED_WIDTHS, coerce_width, variant_path
 from src.repositories import (
@@ -82,7 +84,14 @@ from src.repositories.store_submissions import (
     UNPUBLISHED_SUBMISSION_STATUS,
 )
 from src.store_categories import STORE_CATEGORIES, normalize_category
-from src.store_guardrails import InlineResult, run_inline_checks, run_llm_review
+from src.store_guardrails import (
+    InlineResult,
+    content_system_check,
+    review_marker,
+    run_inline_checks,
+    run_llm_review,
+)
+from src.store_guardrails._frontmatter import match_frontmatter
 from src.store_guardrails.runner import (
     default_api_key_loader,
     default_model_loader,
@@ -93,6 +102,7 @@ from src.store_naming import (
     suffixed_name,
 )
 from src.store_purge import purge_entity_records
+from src.url_safety import EXTERNAL_HTTP, UrlReason, classify
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/store", tags=["store"])
@@ -118,9 +128,6 @@ _PUBLISHER_FACETS = {"organization", "me", "other_users"}
 _VERIFICATION_FACETS = {"verified", "unverified"}
 _UNVERIFIED_STATES = ["none", "requested", "changes_requested"]
 _NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
-_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---", re.DOTALL)
-_ALLOWED_VIDEO_SCHEMES = {"http", "https"}
-
 # Cap on uncompressed total size of an uploaded ZIP. The compressed-side cap
 # is MAX_ZIP_SIZE; an attacker could craft a 50 MB ZIP that decompresses to
 # >>10 GB and DOS the host disk via _safe_zip_extract. We sum infolist()
@@ -181,16 +188,21 @@ def _validate_video_url(value: str | None) -> str | None:
     would execute in the viewer's session if rendered inside an ``href``.
     Jinja2 autoescape only HTML-escapes characters; it does not block URI
     schemes inside attribute values.
+
+    Uses :data:`~src.url_safety.EXTERNAL_HTTP` (#2664) — which closes a
+    latent gap this check used to carry: it checked ``parsed.netloc``
+    (truthy even for an authority that names no real host, e.g.
+    ``https://user:pw@/x``) rather than ``parsed.hostname``, the same
+    class of hole #2549 already fixed in ``src/data_apps/external_url.py``.
     """
     if value is None:
         return None
-    s = value.strip()
-    if not s:
+    result = classify(value, EXTERNAL_HTTP)
+    if result.reason is UrlReason.EMPTY:
         return None
-    parsed = urlparse(s)
-    if parsed.scheme.lower() not in _ALLOWED_VIDEO_SCHEMES or not parsed.netloc:
+    if not result.ok:
         raise HTTPException(status_code=400, detail="invalid_video_url")
-    return s
+    return result.value
 
 
 # ---------------------------------------------------------------------------
@@ -535,6 +547,7 @@ def _schedule_llm_review(
     # Capture at schedule time (sync context) — ContextVar doesn't propagate
     # into background tasks, so we read it here and pass as a kwarg.
     precheck_verdict = _precheck_verdict_ctx.get()
+    review_token = review_marker.mark_scheduled_best_effort(submission_id)
     background_tasks.add_task(
         run_llm_review,
         submission_id,
@@ -543,6 +556,7 @@ def _schedule_llm_review(
         api_key_loader=default_api_key_loader,
         model_loader=default_model_loader,
         precheck_verdict=precheck_verdict,
+        review_token=review_token,
     )
 
 
@@ -559,6 +573,29 @@ def _categories_for_user(conn: duckdb.DuckDBPyConnection, user_id: str) -> list[
 
 def _entity_dir(entity_id: str) -> Path:
     return get_store_dir() / entity_id
+
+
+def _refuse_content_system_from_agent(
+    user: Any, request: Request, *, uploaded: Path | None = None, entity_id: str | None = None
+) -> None:
+    involved = (uploaded is not None and content_system_check.carries_payload(uploaded)) or (
+        entity_id is not None and content_system_check.carries_payload(_entity_dir(entity_id))
+    )
+    if involved:
+        deny_non_human(user, request, what="Publishing a content system")
+
+
+def _require_valid_content_system_upload(extracted_root: Path) -> None:
+    issues = content_system_check.inspect_upload(extracted_root)
+    if issues:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "content_system_invalid",
+                "message": issues[0]["hint"],
+                "issues": issues,
+            },
+        )
 
 
 def release_deferred_review(entity_id: str, background_tasks) -> bool:
@@ -622,9 +659,7 @@ def release_deferred_review(entity_id: str, background_tasks) -> bool:
     # not ready the row sits at `pending_llm` for an admin to retry — the same
     # place the create path leaves an enabled-but-unready instance, and never
     # a silent auto-approval.
-    if not subs.update_status(
-        sub["id"], status="pending_llm", expected_status=UNPUBLISHED_SUBMISSION_STATUS
-    ):
+    if not subs.update_status(sub["id"], status="pending_llm", expected_status=UNPUBLISHED_SUBMISSION_STATUS):
         logger.info(
             "store: another request already released the deferred review for %s (%s)",
             entity_id,
@@ -651,6 +686,130 @@ def release_deferred_review(entity_id: str, background_tasks) -> bool:
 
 def _plugin_dir(entity_id: str) -> Path:
     return _entity_dir(entity_id) / "plugin"
+
+
+def _current_access(entity: dict) -> str:
+    """The access tier implied by an entity's ``visibility_status``.
+
+    There is no persisted ``access`` column (see the module-level Store
+    architecture note) — ``access`` is entirely encoded via
+    ``visibility_status``: ``'hidden'`` is Private, ``'pending'`` /
+    ``'approved'`` are the Everyone track. ``'archived'`` is deliberately
+    folded into "everyone" here too — an archived row was never Private in
+    the sense this function distinguishes, and nothing calls this on one.
+    """
+    return "private" if (entity.get("visibility_status") or "") == "hidden" else "everyone"
+
+
+def _apply_access_tier_change(
+    *,
+    entity: dict,
+    access: str,
+    latest_sub: dict | None,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    background_tasks: BackgroundTasks,
+) -> None:
+    """The mutation body of an owner changing ``access`` on ``PUT
+    /api/store/entities/{id}`` (issue #1133) — the one path that can move a
+    Store entity's access tier after creation, not just at upload time.
+
+    ``everyone -> private`` is cheap: a plain visibility flip, no review —
+    the bundle simply stops being reachable by anyone but the owner (plus an
+    admin, plus whoever it's already been explicitly shared with).
+
+    ``private -> everyone`` must re-enter the same guardrail/LLM review
+    pipeline a fresh ``access=everyone`` upload does and lands on
+    ``'pending'`` — it must NEVER jump straight to ``'approved'``, which
+    would publish a bundle nobody has reviewed. Two sub-cases:
+
+    - The entity still carries the ``unpublished`` submission its Private
+      upload deferred (see :func:`release_deferred_review`'s docstring):
+      release it. This is the same release a group-share already triggers,
+      plus the visibility flip that release deliberately does NOT do —
+      "shared with these groups" stays hidden-but-grantable, not fully
+      public, so that caller can't just flip visibility itself.
+    - No such submission — a legacy entity, or one hidden again after
+      having been public before: mint a fresh submission the same way
+      ``create_entity`` does, WITHOUT re-running content checks. The bundle
+      on disk is unchanged; only its access tier is, so there is nothing
+      new for ``run_inline_checks`` to find.
+
+    The caller (``_update_entity_locked``) has already checked the latest
+    submission is not ``pending_inline``/``pending_llm`` (the block-while-
+    pending gate), so there is never a concurrent review in flight here.
+
+    The private -> everyone inline re-check (bundle-on-disk vs. CURRENT
+    rules, and the PROPOSED — not stale — description from this same PUT)
+    already ran in the caller, before any mutation of this request was
+    applied (``repo.update()`` included) — see ``_update_entity_locked``'s
+    early-guard section. It must run there, not here: by the time this
+    function runs the caller's metadata has already been persisted, so a
+    422 raised from inside this function would leave a partially-applied
+    request. This function only performs the mutation the earlier check
+    already cleared.
+    """
+    if access == _current_access(entity):
+        return  # idempotent — re-asserting the current tier costs nothing.
+
+    entity_id = entity["id"]
+    repo = store_entities_repo()
+    if access == "private":
+        repo.set_visibility(entity_id, "hidden")
+        return
+
+    # private -> everyone.
+    from src.repositories.store_submissions import UNPUBLISHED_SUBMISSION_STATUS
+
+    plugin_dir = _plugin_dir(entity_id)
+    guardrails_enabled = get_guardrails_enabled()
+    provider_ready = get_guardrails_llm_provider_ready()
+    hold_for_review = guardrails_enabled
+    schedule_async_llm = guardrails_enabled and provider_ready
+    initial_visibility = "pending" if hold_for_review else "approved"
+
+    subs_repo = store_submissions_repo()
+    if latest_sub and latest_sub.get("status") == UNPUBLISHED_SUBMISSION_STATUS:
+        if hold_for_review:
+            release_deferred_review(entity_id, background_tasks)
+        else:
+            # Guardrails are fully disabled instance-wide.
+            # release_deferred_review itself no-ops in that case (it exists
+            # for the group-sharing path, where visibility deliberately
+            # stays hidden regardless) — the auto-approval here is this
+            # function's own, mirroring create's intent-False branch.
+            subs_repo.update_status(
+                latest_sub["id"],
+                status="approved",
+                expected_status=UNPUBLISHED_SUBMISSION_STATUS,
+            )
+    else:
+        from src.store_guardrails.bundle_meta import compute_bundle_meta
+
+        bundle_meta = compute_bundle_meta(plugin_dir)
+        sub_id = subs_repo.create(
+            submitter_id=user["id"],
+            submitter_email=user.get("email"),
+            type=entity["type"],
+            name=entity["name"],
+            version=entity.get("version"),
+            status="approved" if not hold_for_review else "pending_llm",
+            entity_id=entity_id,
+            inline_checks=None,
+            file_size=bundle_meta.file_size,
+            bundle_sha256=bundle_meta.sha256,
+        )
+        _audit(
+            conn,
+            user["id"],
+            "store.submission.accepted" if hold_for_review else "store.submission.approved",
+            sub_id,
+            {"entity_id": entity_id, "on": "access_change", "guardrails_enabled": hold_for_review},
+        )
+        if schedule_async_llm:
+            _schedule_llm_review(background_tasks, sub_id, plugin_dir)
+
+    repo.set_visibility(entity_id, initial_visibility)
 
 
 def _submission_plugin_dir(
@@ -1096,11 +1255,12 @@ def _set_frontmatter_name(text: str, new_name: str) -> str:
     the document has frontmatter without a ``name`` key. If there is no
     frontmatter at all, prepend a minimal block.
     """
-    m = _FRONTMATTER_RE.match(text)
+    m = match_frontmatter(text)
     if not m:
         return f"---\nname: {new_name}\n---\n\n{text}"
 
-    body = m.group(1)
+    body_start, body_end, match_end = m
+    body = text[body_start:body_end]
     new_body_lines: list[str] = []
     found = False
     for line in body.splitlines():
@@ -1112,7 +1272,7 @@ def _set_frontmatter_name(text: str, new_name: str) -> str:
     if not found:
         new_body_lines.insert(0, f"name: {new_name}")
     new_body = "\n".join(new_body_lines)
-    return f"---\n{new_body}\n---" + text[m.end() :]
+    return f"---\n{new_body}\n---" + text[match_end:]
 
 
 def _is_junk_path(root: Path, p: Path) -> bool:
@@ -2432,6 +2592,7 @@ class CreateFromMarkdownBody(BaseModel):
 async def create_entity_from_markdown(
     body: CreateFromMarkdownBody,
     background_tasks: BackgroundTasks,
+    request: Request,
     user: dict = Depends(get_current_user),  # no resource gate: store is open-to-authed, enforced downstream
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -2451,7 +2612,7 @@ async def create_entity_from_markdown(
     # position 0, no lstrip) so leading whitespace before `---` doesn't
     # cause the real frontmatter to be shadowed by a synthesized one.
     text = body.skill_md.lstrip()
-    if not _FRONTMATTER_RE.match(text):
+    if not match_frontmatter(text):
         import yaml
 
         fm = yaml.safe_dump(
@@ -2576,6 +2737,7 @@ async def create_entity_from_markdown(
     try:
         created = await create_entity(
             background_tasks,
+            request,
             file=upload,
             type=body.type,
             name=name,
@@ -2615,6 +2777,7 @@ async def update_entity_from_markdown(
     entity_id: str,
     body: UpdateFromMarkdownBody,
     background_tasks: BackgroundTasks,
+    request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -2657,7 +2820,7 @@ async def update_entity_from_markdown(
     # when the author's text does not already carry it, anchored the way
     # parse_frontmatter anchors.
     text = body.skill_md.lstrip()
-    if not _FRONTMATTER_RE.match(text):
+    if not match_frontmatter(text):
         import yaml
 
         fm = yaml.safe_dump(
@@ -2680,6 +2843,7 @@ async def update_entity_from_markdown(
     return await update_entity(
         entity_id,
         background_tasks,
+        request,
         file=upload,
         name=name,
         type=None,  # locked server-side; sending it can only earn a 400
@@ -2689,6 +2853,12 @@ async def update_entity_from_markdown(
         title=None,
         tagline=None,
         photo=None,
+        # access is create-only for the markdown surface (see
+        # UpdateFromMarkdownBody's docstring) — explicit None, not the
+        # Form(None) sentinel `update_entity`'s own signature defaults to,
+        # which this direct (non-FastAPI-resolved) call would otherwise pass
+        # through unresolved and trip the `access not in (...)` 400 below.
+        access=None,
         user=user,
         conn=conn,
     )
@@ -2900,6 +3070,132 @@ def _compose_components_scratch(
     )
 
 
+class ContentSystemCreateBody(BaseModel):
+    """Publish a content system: the payload only, never a SKILL.md."""
+
+    payload: dict[str, Any]
+    category: str | None = None
+    access: Literal["private", "everyone"] = "everyone"
+    publisher_kind: Literal["user", "organization"] = "user"
+
+
+class ContentSystemUpdateBody(BaseModel):
+    """Publish a new version of a content system from its payload."""
+
+    payload: dict[str, Any]
+    category: str | None = None
+
+
+def _content_system_upload(raw: dict[str, Any]) -> tuple[dict, UploadFile]:
+    from src.content_systems.render import STORE_SKILL_HEADER, render_skill_md
+    from src.content_systems.schema import PayloadError, canonical_json, validate_payload
+
+    try:
+        payload = validate_payload(raw)
+        skill_md = render_skill_md(payload, STORE_SKILL_HEADER)
+    except PayloadError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "content_system_invalid", "findings": exc.findings},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=413,
+            detail={"code": "content_system_too_large", "message": str(exc)},
+        ) from exc
+    name = payload["skill"]["name"]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(f"{name}/SKILL.md", skill_md)
+        zf.writestr(f"{name}/{content_system_check.PAYLOAD_FILE}", canonical_json(payload))
+    buf.seek(0)
+    return payload, UploadFile(file=buf, filename=f"{name}.zip")
+
+
+@router.post("/entities/content-system", response_model=StoreEntityResponse, status_code=201)
+async def create_content_system(
+    body: ContentSystemCreateBody,
+    background_tasks: BackgroundTasks,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Publish a content system as a Store skill.
+
+    The caller sends the ``content-system.json`` payload; the server renders
+    the skill's ``SKILL.md`` from it and runs the same Store pipeline as any
+    other skill. Refused from inside an agent session.
+    """
+    deny_non_human(user, request, what="Publishing a content system")
+    payload, upload = _content_system_upload(body.payload)
+    return await create_entity(
+        background_tasks,
+        request,
+        file=upload,
+        type="skill",
+        name=payload["skill"]["name"],
+        description=selection_description(payload["skill"]["title"], payload["skill"]["description"]),
+        category=body.category,
+        video_url=None,
+        title=payload["skill"]["title"],
+        tagline=None,
+        photo=None,
+        docs=[],
+        access=body.access,
+        publisher_kind=body.publisher_kind,
+        user=user,
+        conn=conn,
+    )
+
+
+@router.put("/entities/{entity_id}/content-system", response_model=StoreEntityResponse)
+async def update_content_system(
+    entity_id: str,
+    body: ContentSystemUpdateBody,
+    background_tasks: BackgroundTasks,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Publish a new version of a content system from its payload.
+
+    The skill name stays the one it was published with. Refused from inside
+    an agent session.
+    """
+    deny_non_human(user, request, what="Publishing a content system")
+    entity = store_entities_repo().get(entity_id)
+    if not entity:
+        raise HTTPException(status_code=404, detail="entity_not_found")
+    if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
+        raise HTTPException(status_code=404, detail="entity_not_found")
+    if entity.get("type") != "skill" or not content_system_check.carries_payload(_entity_dir(entity_id)):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "not_a_content_system",
+                "message": "This Store item is not a content system. Publish a new one instead.",
+            },
+        )
+    payload, upload = _content_system_upload(body.payload)
+    return await update_entity(
+        entity_id,
+        background_tasks,
+        request,
+        file=upload,
+        name=payload["skill"]["name"],
+        type=None,
+        description=selection_description(payload["skill"]["title"], payload["skill"]["description"]),
+        category=body.category,
+        video_url=None,
+        title=payload["skill"]["title"],
+        tagline=None,
+        photo=None,
+        access=None,
+        user=user,
+        conn=conn,
+    )
+
+
 # No single ``response_model``: the create path answers with a
 # StoreEntityResponse (201) and ``dry_run`` with a PreviewResponse (200), the
 # same split ``/entities/from-markdown`` has. The declared 201 is the create
@@ -2908,6 +3204,7 @@ def _compose_components_scratch(
 async def create_entity_from_components(
     body: CreateFromComponentsBody,
     background_tasks: BackgroundTasks,
+    request: Request,
     user: dict = Depends(get_current_user),  # no resource gate: store is open-to-authed, enforced downstream
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -2979,6 +3276,7 @@ async def create_entity_from_components(
     upload = UploadFile(file=buf, filename=f"{name}.zip")
     return await create_entity(
         background_tasks,
+        request,
         file=upload,
         type="plugin",
         name=name,
@@ -2999,6 +3297,7 @@ async def create_entity_from_components(
 @router.post("/entities", response_model=StoreEntityResponse, status_code=201)
 async def create_entity(
     background_tasks: BackgroundTasks,
+    request: Request,
     file: UploadFile = File(...),
     type: str = Form(...),
     name: str | None = Form(None),
@@ -3121,6 +3420,8 @@ async def create_entity(
         await _intake_bundle_to_scratch(file, type, scratch)
 
         meta = _validate_and_extract_metadata(type, scratch)
+        _refuse_content_system_from_agent(user, request, uploaded=scratch)
+        _require_valid_content_system_upload(scratch)
         final_name = (name or meta.get("name") or "").strip()
         if not final_name:
             raise HTTPException(status_code=400, detail="missing_name")
@@ -3337,6 +3638,7 @@ async def create_entity(
 async def update_entity(
     entity_id: str,
     background_tasks: BackgroundTasks,
+    request: Request,
     file: UploadFile | None = File(None),
     name: str | None = Form(None),
     type: str | None = Form(None),
@@ -3349,6 +3651,10 @@ async def update_entity(
     title: str | None = Form(None),
     tagline: str | None = Form(None),
     photo: UploadFile | None = File(None),
+    # Access-tier change (issue #1133). ``None`` (the default, via Form(None))
+    # means "leave the tier as it is" — every existing caller that doesn't
+    # know about this field keeps its current behaviour unchanged.
+    access: str | None = Form(None),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -3370,6 +3676,12 @@ async def update_entity(
       to the live ``plugin/`` dir + bump ``version_no`` + append
       ``version_history``. The prior version dir stays so rollback
       can copy it forward.
+    * **Access-tier change** (``private`` <-> ``everyone``, issue #1133):
+      private→everyone re-enters the same guardrail/LLM review pipeline a
+      fresh ``access=everyone`` upload does and lands on ``pending`` — it
+      NEVER jumps straight to ``approved``, which would publish an
+      unreviewed bundle. everyone→private is cheap: a plain visibility
+      flip, no review. See :func:`_apply_access_tier_change`.
     * **Block-while-pending**: gates on the latest submission's status
       directly (``status IN ('pending_inline','pending_llm')``),
       independent of ``visibility_status``. Under deferred promotion
@@ -3384,6 +3696,7 @@ async def update_entity(
         return await _update_entity_locked(
             entity_id=entity_id,
             background_tasks=background_tasks,
+            request=request,
             file=file,
             name=name,
             type=type,
@@ -3393,6 +3706,7 @@ async def update_entity(
             photo=photo,
             title=title,
             tagline=tagline,
+            access=access,
             user=user,
             conn=conn,
         )
@@ -3402,6 +3716,7 @@ async def _update_entity_locked(
     *,
     entity_id: str,
     background_tasks: BackgroundTasks,
+    request: Request,
     file: UploadFile | None,
     name: str | None,
     type: str | None,
@@ -3411,6 +3726,7 @@ async def _update_entity_locked(
     photo: UploadFile | None,
     title: str | None,
     tagline: str | None,
+    access: str | None = None,
     user: dict,
     conn: duckdb.DuckDBPyConnection,
 ):
@@ -3421,6 +3737,75 @@ async def _update_entity_locked(
     if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
         raise HTTPException(status_code=403, detail="not_owner")
 
+    if access is not None and access not in ("private", "everyone"):
+        raise HTTPException(status_code=400, detail="invalid_access")
+
+    # `access` must be a standalone change — it cannot be combined with ANY
+    # other mutable field on this endpoint, not just `file`. The reason is
+    # the same for every one of them: the private->everyone transition's
+    # inline re-check (below) and the LLM review that may follow it inspect
+    # the LIVE, on-disk bundle (the baked `plugin.json` manifest + files) —
+    # but the OTHER fields this PUT accepts are not written into that
+    # on-disk bundle until LATER in this same function (`_rename_baked_tree`
+    # only on a `name` change; a bare `description`/`category`/etc. edit
+    # never rewrites the baked manifest at all). So a proposed field checked
+    # against the request and a stale-or-not-yet-written bundle checked by
+    # review can silently diverge — the manifest name gets a
+    # `-by-<owner_username>` suffix the request-side length cap does not
+    # account for, and a description-only edit is validated against the
+    # PROPOSED text while the reviewer/LLM later read the OLD text still
+    # baked on disk (Devin review follow-up round 5 on #2715, closing the
+    # gap round 4's fix narrowed but did not eliminate). `file` specifically
+    # additionally enters its own independent bundle-replacement workflow
+    # (see below) that races the access-transition review outright.
+    # Rejecting the whole class outright — rather than staging every
+    # proposed change and validating the staged tree before committing any
+    # of it — is a deliberate scope boundary, not a TODO.
+    _other_update_fields_with_access = {
+        "file": file,
+        "name": name,
+        "description": description,
+        "category": category,
+        "video_url": video_url,
+        "photo": photo,
+        "title": title,
+        "tagline": tagline,
+    }
+    if access is not None and any(v is not None for v in _other_update_fields_with_access.values()):
+        raise HTTPException(status_code=400, detail="access_change_must_be_standalone")
+
+    # An access-tier change on an archived entity would resurrect it:
+    # `_current_access` reads an archived row as "everyone", so
+    # `access=private` would call `set_visibility(id, "hidden")` — which
+    # explicitly clears archived_at/archived_by and reverses the archive
+    # rename as a side effect, un-deleting a soft-deleted entity. Reject the
+    # change outright rather than let a visibility-tier request silently
+    # un-archive.
+    if access is not None and entity.get("visibility_status") == "archived":
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "entity_archived",
+                "message": "This entity is archived — its access tier can no longer be changed.",
+            },
+        )
+
+    # everyone -> private on an organization-published entity would leave a
+    # hidden-but-organization-published row — the same combination creation
+    # time coercion and set_entity_publisher both treat as invalid. Reuse
+    # set_entity_publisher's own conflict rather than silently changing
+    # publisher_kind out from under the caller. Applies to both owner and
+    # admin callers.
+    if (
+        access == "private"
+        and _current_access(entity) == "everyone"
+        and (entity.get("publisher_kind") or "user") == "organization"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="private_entity_cannot_be_org_published",
+        )
+
     # Type is immutable — reject change attempts up front.
     if type is not None and type != entity["type"]:
         raise HTTPException(
@@ -3428,6 +3813,20 @@ async def _update_entity_locked(
             detail={
                 "code": "type_locked",
                 "message": "Cannot change a flea entity's type. Upload a new entity instead.",
+            },
+        )
+
+    _refuse_content_system_from_agent(user, request, entity_id=entity_id)
+    if (
+        name is not None
+        and name.strip() != entity["name"]
+        and content_system_check.carries_payload(_entity_dir(entity_id))
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "content_system_rename_refused",
+                "message": "A content system keeps the name it was published with. Publish a new one instead.",
             },
         )
 
@@ -3458,6 +3857,46 @@ async def _update_entity_locked(
                 "submitting another change.",
                 "submission_id": latest_sub.get("id"),
             },
+        )
+
+    # The access-tier mutation itself runs LAST, after every other field
+    # below has validated successfully — see the call site right before the
+    # final audit/etag-invalidate/response. A request combining a valid
+    # `access` with e.g. an invalid `category` must not partially apply:
+    # running this mutation up front (the pre-#2715-followups behaviour)
+    # let a since-rejected request still flip visibility_status, create or
+    # release a submission, and schedule an LLM review before the 400 was
+    # ever raised (Devin review follow-up on #2715).
+    #
+    # The private -> everyone transition's own inline re-check (see
+    # `_apply_access_tier_change`'s docstring for why it re-runs at all)
+    # must ALSO run here, up front, rather than inside that later mutation
+    # function — otherwise its 422 would land AFTER `repo.update()` below
+    # has already persisted this request's metadata (Devin review
+    # follow-up round 4 on #2715). It validates against the entity's
+    # on-record description — the guard above now makes `access` a
+    # standalone change, so `description` is always `None` by the time
+    # execution reaches here (round 5 closed the "proposed vs. stale
+    # description" gap by making the combination unreachable rather than by
+    # comparing the two). Mirrors `_apply_access_tier_change`'s own
+    # idempotency check: skip entirely when this call would be a no-op, or
+    # is bound for `private` (which needs no review).
+    if access == "everyone" and _current_access(entity) == "private":
+        access_plugin_dir = _plugin_dir(entity_id)
+        access_inline = run_inline_checks(
+            access_plugin_dir,
+            type_=entity["type"],
+            description=entity.get("description"),
+        )
+        _reject_inline_or_continue(
+            conn=conn,
+            user=user,
+            inline=access_inline,
+            plugin_dir=access_plugin_dir,
+            cleanup_paths=[],  # the live bundle stays — nothing staged to clean up
+            type_=entity["type"],
+            name=entity["name"],
+            context="access_change",
         )
 
     if category:
@@ -3548,6 +3987,8 @@ async def _update_entity_locked(
             await _intake_bundle_to_scratch(file, entity["type"], scratch)
 
             _validate_and_extract_metadata(entity["type"], scratch)
+            _refuse_content_system_from_agent(user, request, uploaded=scratch)
+            _require_valid_content_system_upload(scratch)
             # v49 phase-3: read the stored synthetic_name. Entity row was
             # loaded before any rename — `synthetic_name` is the OLD value
             # baked-tree code expects (rename, when present, is applied
@@ -3819,12 +4260,35 @@ async def _update_entity_locked(
                 audit_version_no = new_version_no
         else:
             audit_version_no = new_version_no
+
+    # Access-tier mutation runs LAST — every other field above has already
+    # validated successfully (and, per the guard near the top of this
+    # function, `access` is never combined with a bundle replacement), so
+    # nothing below this point can still raise a 400/409 that would leave a
+    # partially-applied request. See the comment at the old, removed call
+    # site for why this ordering matters (Devin review follow-up on #2715).
+    if access is not None:
+        _apply_access_tier_change(
+            entity=entity,
+            access=access,
+            latest_sub=latest_sub,
+            user=user,
+            conn=conn,
+            background_tasks=background_tasks,
+        )
+
     _audit(
         conn,
         user["id"],
         "store.entity.update",
         entity_id,
-        {"version": new_version, "version_no": audit_version_no, "rebuilt": file is not None, "renamed_to": rename_to},
+        {
+            "version": new_version,
+            "version_no": audit_version_no,
+            "rebuilt": file is not None,
+            "renamed_to": rename_to,
+            "access_changed_to": access,
+        },
     )
     _invalidate_etag()
     return _entity_to_response(conn, repo.get(entity_id))  # type: ignore[arg-type]
@@ -3843,6 +4307,7 @@ async def restore_version(
     entity_id: str,
     version_no: int,
     background_tasks: BackgroundTasks,
+    request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -3869,6 +4334,7 @@ async def restore_version(
             entity_id=entity_id,
             version_no=version_no,
             background_tasks=background_tasks,
+            request=request,
             user=user,
             conn=conn,
         )
@@ -3879,6 +4345,7 @@ async def _restore_version_locked(
     entity_id: str,
     version_no: int,
     background_tasks: BackgroundTasks,
+    request: Request,
     user: dict,
     conn: duckdb.DuckDBPyConnection,
 ):
@@ -3888,6 +4355,7 @@ async def _restore_version_locked(
         raise HTTPException(status_code=404, detail="entity_not_found")
     if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
         raise HTTPException(status_code=403, detail="not_owner")
+    _refuse_content_system_from_agent(user, request, entity_id=entity_id)
 
     # Block while pending — same gate as PUT. Gate on submission
     # status directly so v2+ deferred-promotion edits don't slip
@@ -5043,6 +5511,22 @@ async def export_bundle(
     )
 
 
+def _require_valid_imported_content_systems(entity_id: str, src_dir: Path, type_: str) -> None:
+    trees = [src_dir / "plugin", *sorted((src_dir / "versions").glob("v*/plugin"))]
+    for tree in trees:
+        result = content_system_check.check(tree, type_)
+        if result["issues"]:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "content_system_invalid",
+                    "entity_id": entity_id,
+                    "tree": tree.relative_to(src_dir).as_posix(),
+                    "issues": result["issues"],
+                },
+            )
+
+
 def _import_one_entry(
     conn: duckdb.DuckDBPyConnection,
     entry: dict,
@@ -5122,6 +5606,7 @@ def _import_one_entry(
             status_code=422,
             detail=f"manifest entry {entity_id!r} has no entities/<id>/ directory in the bundle",
         )
+    _require_valid_imported_content_systems(entity_id, src_dir, str(entry.get("type") or ""))
     target_dir = _entity_dir(entity_id)
     if existing and target_dir.exists():
         shutil.rmtree(target_dir)
