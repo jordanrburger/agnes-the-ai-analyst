@@ -6366,6 +6366,7 @@ which instance it is talking to.
 - /api/memory/my-contributions
 - /api/memory/my-votes
 - /api/memory/overview
+- /api/memory/signals
 - /api/memory/stats
 - /api/memory/tree
 - /api/memory/{item_id}/dismiss
@@ -6382,6 +6383,13 @@ list of `{text, applies_to}` where `applies_to` holds typed catalog refs
 Postgres-only: supplying `follow_ups` on a DuckDB-backed instance is the typed
 `501`, raised before any other field is written. List reads carry
 `follow_ups` on every item (`[]` on DuckDB).
+
+`GET /api/memory/signals` lists the memory signals session analysis records
+when `corporate_memory_v2.enabled` is on — admin only. Query params: `limit` (1-200,
+default 50) and `kind` (one of `user_taught`, `user_corrected`,
+`agent_discovered`, `knowledge_missing`; an unknown value is a `422`).
+Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
+`501` on the DuckDB app-state backend.
 
 ### `/api/metrics` — Metric catalog (user-facing)
 

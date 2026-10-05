@@ -19996,6 +19996,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/signals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Memory Signals
+         * @description Memory signals recorded by session analysis: what users taught, corrected or found missing. Admin only.
+         */
+        get: operations["list_memory_signals_api_memory_signals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/stats": {
         parameters: {
             query?: never;
@@ -36978,6 +36998,52 @@ export interface components {
             pending_review_count: number;
             /** Stack Entries */
             stack_entries: components["schemas"]["MemoryOverviewEntry"][];
+        };
+        /** MemorySignalOut */
+        MemorySignalOut: {
+            /** Audience Hint */
+            audience_hint: string | null;
+            /** Conversation End */
+            conversation_end: string | null;
+            /** Created At */
+            created_at: string | null;
+            /** Entities */
+            entities: string[];
+            /** Evidence Quote */
+            evidence_quote: string;
+            /** Evidence Turn Ids */
+            evidence_turn_ids: number[];
+            /** Id */
+            id: string;
+            /** Model */
+            model: string | null;
+            /** Pii Findings */
+            pii_findings: string[];
+            /** Prompt Version */
+            prompt_version: number;
+            /** Signal Kind */
+            signal_kind: string;
+            /** Signal Ordinal */
+            signal_ordinal: number;
+            /** Source */
+            source: string;
+            /** Statement */
+            statement: string;
+            /** Subject */
+            subject: string;
+            /** Thread Id */
+            thread_id: string;
+            /** User Id */
+            user_id: string | null;
+        };
+        /** MemorySignalsResponse */
+        MemorySignalsResponse: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Signals */
+            signals: components["schemas"]["MemorySignalOut"][];
         };
         /** MemoryStatsResponse */
         MemoryStatsResponse: {
@@ -80022,6 +80088,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryOverviewResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_memory_signals_api_memory_signals_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                kind?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemorySignalsResponse"];
                 };
             };
             /** @description Not authenticated */

@@ -297,6 +297,12 @@ _Avoid_: Personalization, profile, chat history, long-term memory
 A conversation the person started with memory off: it loads none of their Memory Notes and the agent proposes none. The choice is made before the first message and cannot change afterwards.
 _Avoid_: Incognito chat, private chat (it is saved like any other), temporary chat
 
+## Corporate Memory
+
+**Memory Signal**:
+A sign, found by session analysis in a conversation, that knowledge about the organization was taught, corrected, discovered after a long search, or found missing — stored with a verbatim quote as evidence. Input to Corporate Memory, never delivered to agents on its own.
+_Avoid_: Signal (alone), lesson, insight
+
 ## Agent Wallet
 
 **Agent Wallet**:
