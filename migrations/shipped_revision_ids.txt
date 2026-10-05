@@ -262,3 +262,4 @@
 0201_bigquery_enforcement_epoch
 0202_source_cred_generation_seq
 0203_chat_session_private_since
+0204_chat_session_delegated_from

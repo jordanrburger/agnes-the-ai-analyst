@@ -82,6 +82,7 @@ from src.repositories import (
     users_repo,
 )
 from src.source_access import session_audience
+from src.source_access.refusals import SourceAccessRefusal
 from src.source_access.session_origin import inherited_origin
 
 if TYPE_CHECKING:  # import cost only where it is free
@@ -1275,6 +1276,15 @@ class _HarvestGate:
         self.waiters = 0
 
 
+def _delegation_link(delegated_from: str | None, private: bool) -> dict:
+    link: dict = {}
+    if delegated_from is not None:
+        link["delegated_from"] = delegated_from
+    if private:
+        link["private"] = True
+    return link
+
+
 class ChatManager:
     def __init__(
         self,
@@ -2073,6 +2083,8 @@ class ChatManager:
         memory_off: bool = False,
         keep_session_ids: set[str] | None = None,
         origin: str | None = None,
+        delegated_from: str | None = None,
+        private: bool = False,
     ) -> ChatSession:
         """``keep_session_ids``: sessions the empty-session sweep below must
         spare for THIS create even though they are neither live nor the
@@ -2200,6 +2212,7 @@ class ChatManager:
             profile_context=profile_context_json,
             origin=origin if origin is not None else _default_origin_for_surface(surface, agent_id),
             memory_off=memory_off,
+            **_delegation_link(delegated_from, private),
         )
         # Record it in-process only where the backend cannot and the
         # fail-closed fallback would get it wrong — in practice an agent-API
@@ -7006,6 +7019,24 @@ class ChatManager:
         live.last_activity = datetime.now(UTC)
         return True
 
+    @staticmethod
+    def _private_delegation_denied(chat_id: str, target_slug: str, caller_email: str) -> dict:
+        write_audit(
+            user_email=caller_email,
+            action="chat.delegation_denied",
+            details={"session_id": chat_id, "target_slug": target_slug, "reason": "session_private"},
+        )
+        return {
+            "status": "denied",
+            "reason": "session_private",
+            "agent_slug": target_slug,
+            "answer": None,
+            "message": (
+                "This conversation read data as you, so it can hand work only to your own agents. "
+                f"Start a new conversation to ask '{target_slug}'."
+            ),
+        }
+
     async def handle_delegation(
         self,
         chat_id: str,
@@ -7126,6 +7157,17 @@ class ChatManager:
                 "message": f"You are not permitted to run agent '{target_slug}'.",
             }
 
+        try:
+            child_private = await asyncio.to_thread(
+                session_audience.delegation_child_private,
+                chat_id,
+                caller_user_id=caller_user_id,
+                caller_email=caller_email,
+                target_owner_id=target.get("owner_user_id"),
+            )
+        except SourceAccessRefusal:
+            return self._private_delegation_denied(chat_id, target_slug, caller_email)
+
         from app.api.broker_agent_policy import check_budget
 
         year_month = datetime.now(UTC).strftime("%Y-%m")
@@ -7154,6 +7196,8 @@ class ChatManager:
                 agent_id=target["id"],
                 delegation_depth=live.delegation_depth + 1,
                 origin=await asyncio.to_thread(inherited_origin, chat_id),
+                delegated_from=chat_id,
+                private=child_private,
             )
         except ConcurrencyCapHit:
             return {
@@ -7179,6 +7223,25 @@ class ChatManager:
         )
 
         answer = sink.answer
+        if answer and not await asyncio.to_thread(session_audience.delegated_answer_may_return, chat_id, child.id):
+            write_audit(
+                user_email=caller_email,
+                action="chat.delegation_denied",
+                details={
+                    "session_id": chat_id,
+                    "child_session_id": child.id,
+                    "target_slug": target_slug,
+                    "reason": "session_not_private",
+                },
+            )
+            return {
+                "status": "denied",
+                "reason": "session_not_private",
+                "agent_slug": target_slug,
+                "answer": None,
+                "child_session_id": child.id,
+                "message": SourceAccessRefusal("session_not_private").to_detail()["hint"],
+            }
         write_audit(
             user_email=caller_email,
             action="chat.delegation",

@@ -97,6 +97,7 @@ from src.repositories import (
     user_journey_repo,
 )
 from src.session_purge import PurgeReport, purge_chat_sessions
+from src.source_access import session_audience
 from src.source_access.session_origin import mark_driven_by_foreign_principal, origin_for_request
 
 logger = logging.getLogger(__name__)
@@ -1770,6 +1771,8 @@ async def memory_next_actions(
     s = repo.get_session(chat_id)
     if s is None or not _is_owner_or_live_participant(repo, s, user):
         raise HTTPException(404)
+    if session_audience.hidden_under_view_as(s, user):
+        raise HTTPException(404)
     message = _assistant_message_for_turn_or_404(repo, chat_id, turn_id)
     conn = getattr(request.state, "db", None)
     rows = follow_ups_for_turn(message=message, session=s, user=user, conn=conn, repo=follow_ups_repo, limit=1)
@@ -2776,6 +2779,8 @@ async def list_messages(
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or (s.user_email != user["email"] and not _is_live_participant(repo, s, user)):
+        raise HTTPException(404)
+    if session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
     paged = limit is not None or cursor is not None
     if not paged:

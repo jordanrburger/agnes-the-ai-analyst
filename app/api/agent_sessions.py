@@ -115,6 +115,7 @@ from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.object_store import object_store
 from src.repositories import agent_artifacts_repo, agents_repo, chat_message_repo, chat_session_repo
+from src.source_access import session_audience
 from src.source_access.session_origin import (
     mark_driven_by_agent_pat,
     mark_driven_by_foreign_principal,
@@ -467,7 +468,9 @@ def require_session_principal(
         raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
 
     principal = SessionRuntimePrincipal(user=user, agent=agent, session=session)
-    if getattr(session, "private_since", None) is not None and _drives_someone_elses_session(principal):
+    if getattr(session, "private_since", None) is not None and (
+        _drives_someone_elses_session(principal) or session_audience.hidden_under_view_as(session, user)
+    ):
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
     return principal
 

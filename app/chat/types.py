@@ -109,6 +109,7 @@ class ChatSession:
     profile_context: Optional[dict] = None
     origin: Optional[str] = None
     private_since: datetime | None = None
+    delegated_from: str | None = None
 
 
 @dataclass

@@ -37,12 +37,13 @@ def claim_private(session_id: str | None, person: PassthroughHuman) -> None:
     if newly:
         from src.audit_helpers import log_safe
 
-        log_safe(
-            user_id=person.user_id,
-            action="source_access.session_private",
-            resource=f"chat_session:{session_id}",
-            params={"session_id": session_id},
-        )
+        for private_id in newly:
+            log_safe(
+                user_id=person.user_id,
+                action="source_access.session_private",
+                resource=f"chat_session:{private_id}",
+                params={"session_id": private_id},
+            )
 
 
 def is_private(session_id: str | None) -> bool:
@@ -72,3 +73,43 @@ def mark_shared(session_id: str, user_id: str | None = None) -> None:
 
     if not chat_session_repo().mark_shared(session_id, SHARED_ORIGIN, keep=tuple(sorted(REFUSED_ORIGINS))):
         raise session_private_refusal(user_id, session_id)
+
+
+def _same_person(a: str | None, b: str | None) -> bool:
+    return bool(a) and bool(b) and a.strip().lower() == b.strip().lower()
+
+
+def delegation_child_private(
+    parent_id: str, *, caller_user_id: str, caller_email: str, target_owner_id: str | None
+) -> bool:
+    from src.repositories import chat_session_repo
+
+    parent = chat_session_repo().get_session(parent_id)
+    if parent is None or getattr(parent, "private_since", None) is None:
+        return False
+    if target_owner_id != caller_user_id or not _same_person(parent.user_email, caller_email):
+        raise session_private_refusal(caller_user_id, parent_id)
+    return True
+
+
+def delegated_answer_may_return(parent_id: str, child_id: str) -> bool:
+    from src.repositories import chat_session_repo
+
+    repo = chat_session_repo()
+    child = repo.get_session(child_id)
+    if child is None or getattr(child, "private_since", None) is None:
+        return True
+    parent = repo.get_session(parent_id)
+    return (
+        parent is not None
+        and getattr(parent, "private_since", None) is not None
+        and _same_person(parent.user_email, child.user_email)
+    )
+
+
+def hidden_under_view_as(session: object, user: object) -> bool:
+    if session is None or getattr(session, "private_since", None) is None:
+        return False
+    from src.source_access.principal import is_view_as
+
+    return is_view_as(user)

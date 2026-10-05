@@ -740,16 +740,42 @@ only when, in that same statement:
 4. it has no agent, or the agent's owner is the starter (a grantee's session
    on someone else's agent is readable by that owner and its agent PAT, so it
    is never private);
-5. it is not a Slack channel thread.
+5. it is not a Slack channel thread;
+6. it is not a delegated child (`@delegate`), or the session it was delegated
+   from is itself private to the same starter. A child's read claims an
+   eligible parent in the same transaction, so the answer it hands back lands
+   in a session only the starter can read; a child under a parent that can
+   never be private (someone else's shared agent, a shared or co-driven
+   conversation) cannot read as the person at all. A child whose parent is
+   not recorded (created before this rule) is refused.
 
 Otherwise the read is refused `403 session_not_private`. The claim is checked
-again when BigQuery returns, before the rows are released.
+again when BigQuery returns, before the rows are released. When two first
+reads race, exactly one marks the session and writes the
+`source_access.session_private` audit row.
+
+Delegation (`POST /api/v1/agents/{slug}/delegate`, the in-session
+`@delegate` tool) follows the same rule in both directions:
+
+- A private session may delegate only to the starter's own agent. Delegating
+  to someone else's agent is refused before the child is created, with
+  `status: "denied"` and `reason: "session_private"` in the result body, so
+  no message written from the private transcript reaches a session that
+  agent's owner or its PAT can read.
+- The child of a private session is created private, in the same insert,
+  before any message is written to it.
+- The delegated answer is handed back only while the relation still holds:
+  a child that is private returns its answer only to a parent private to the
+  same starter; otherwise the result is `denied` with
+  `reason: "session_not_private"` and no answer.
 
 | Entry point | Private session | Answer |
 |---|---|---|
-| `GET /api/v1/sessions/{id}`, `/artifacts`, `/artifacts/{aid}`, and every drive route (`/messages`, approvals, questions, cancel, delete) | caller is not the starter (an agent PAT counts as its agent's owner) | `404 session_not_found`, as for any session the caller cannot see |
+| `GET /api/v1/sessions/{id}`, `/artifacts`, `/artifacts/{aid}`, and every drive route (`/messages`, approvals, questions, cancel, delete) | caller is not the starter (an agent PAT counts as its agent's owner), or an admin viewing as the starter | `404 session_not_found`, as for any session the caller cannot see |
+| `GET /api/chat/sessions/{id}/messages`, `/next-actions/memory`, and every session file route under `/api/chat/sessions/{id}/files` | an admin viewing as the starter | `404` |
 | `POST /api/chat/{id}/invite` | the conversation to share | `403 session_private`; sharing a conversation that is not private first marks it `shared`, so a later delegated read in it is refused |
-| `POST /api/chat/{id}/join-ticket`, WebSocket `/api/chat/sessions/{id}/join`, `POST /api/chat/{id}/fork` by anyone but the starter | | `403 session_private` (the WebSocket closes `4403 session_private`) |
+| `POST /api/chat/{id}/join-ticket`, WebSocket `/api/chat/sessions/{id}/join`, `POST /api/chat/{id}/fork` by anyone but the starter | | `403 session_private` (the WebSocket closes `4403 session_private`). These routes act on a co-session, which can never be private, so they are a second line behind the claim |
+| `POST /api/v1/agents/{slug}/delegate` | the target agent is not the starter's own | `200` with `status: "denied"`, `reason: "session_private"`; no child session is created |
 | Agent run close (web chat, `/responses`, background jobs) | | the run's `summary` is not stored |
 | Conversation corpus (`GET /api/admin/conversations/corpus`, the push sink, session facets) | | the session is left out |
 
@@ -776,8 +802,8 @@ query.
 | `credential_missing` | the person never connected | connect (`connect_url` in the body), then retry |
 | `credential_expired` | Google refused to refresh the grant (revoked, or killed by session control) | reconnect (`connect_url`), then retry |
 | `principal_unresolvable` | no single person behind the request (service credential, agent PAT, refused chat session, view-as) | make the request as a signed-in person, or start a new conversation of your own |
-| `session_not_private` | a delegated read inside a chat session that cannot be private to the reader: shared, co-driven, joined, someone else's agent, a Slack channel thread, or a reader who is not the starter (see [Private sessions](#private-sessions)) | start your own conversation and ask there |
-| `session_private` | sharing, joining or forking a conversation that already read data as its starter | only the starter can use it; start a new conversation to share |
+| `session_not_private` | a delegated read inside a chat session that cannot be private to the reader: shared, co-driven, joined, someone else's agent, a Slack channel thread, a delegated child whose parent cannot be private to the same person, or a reader who is not the starter (see [Private sessions](#private-sessions)) | start your own conversation and ask there |
+| `session_private` | sharing, joining or forking a conversation that already read data as its starter, or delegating from it to someone else's agent (a `denied` delegation result, not an HTTP error) | only the starter can use it; start a new conversation to share or to ask that agent |
 | `identity_mismatch` | at connect: the Google account is not the Agnes account (shown on [My connections](/me/connections) as `connect_error=identity_mismatch`, not as a JSON body) | connect the Google account that matches your sign-in |
 | `cross_source_passthrough_unsupported` (400) | a passthrough table mixed with another source in one statement | query the BigQuery tables on their own |
 | `enforcement_unresolvable` (503, `Retry-After`) | Agnes cannot work out the table's mode right now (see [When a mode cannot be worked out](#when-a-mode-cannot-be-worked-out)); nothing ran | retry; if it persists, an admin checks the BigQuery connections and the table's mode |
@@ -834,10 +860,11 @@ id.
     they can hold a person's passthrough results. This is an accepted limit
     of this phase.
 - **Delegated reads only in private sessions.** A shared conversation,
-  someone else's shared agent and a Slack channel thread cannot read as a
-  person at all (`session_not_private`); a session that did read as its
-  starter stays private to them for good. See
-  [Private sessions](#private-sessions).
+  someone else's shared agent, a Slack channel thread and a delegated child
+  of any of these cannot read as a person at all (`session_not_private`); a
+  session that did read as its starter stays private to them for good, and
+  can delegate only to the starter's own agents. An admin viewing as the
+  starter cannot open it either. See [Private sessions](#private-sessions).
 - **Two features can still carry one person's rows to other people.** Neither
   is refused in this phase; tracking where a row came from (provenance) is a
   later phase:
