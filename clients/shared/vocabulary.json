@@ -71,6 +71,14 @@
         "selector": ".rail-history-all"
       }
     },
+    "rail.view_all_chats_flyout": {
+      "text": "View all chats",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/_app_rail.html",
+        "selector": ".rail-history-foot span"
+      }
+    },
     "rail.chats": {
       "text": "Chats",
       "vars": [],

@@ -932,6 +932,35 @@ html[data-ui-layout="rail"] .rail-history-new:focus-visible {
     outline-offset: var(--ds-focus-outline-offset);
 }
 
+html[data-ui-layout="rail"] .rail-history-foot {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 9px;
+    min-height: var(--rail-row-h);
+    margin-top: 4px;
+    padding: 6px 11px;
+    border-top: 1px solid var(--ds-border);
+    border-radius: 0 0 9px 9px;
+    color: var(--ds-primary-dark);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.2;
+    text-decoration: none;
+}
+html[data-ui-layout="rail"] .rail-history-foot svg {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+}
+html[data-ui-layout="rail"] .rail-history-foot:hover {
+    background: var(--rail-hover-bg);
+}
+html[data-ui-layout="rail"] .rail-history-foot:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: var(--ds-focus-outline-offset);
+}
+
 html[data-ui-layout="rail"] .rail-history-body.is-fade-top {
     --rail-fade-top: var(--rail-fade);
 }
@@ -2602,8 +2631,12 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     }
 
     /* The New chat row appears with the panel and only with it. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open .rail-history-new {
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open .rail-history-new,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open .rail-history-foot {
         display: flex;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open #rail-history-panel .rail-history-all {
+        display: none;
     }
 
     /* The scroll body is sized by the RAIL's free space in the column — `flex:
@@ -2616,7 +2649,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
        rows, shrink (and scroll) only once the panel's own max-height is hit. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open .rail-history-body {
         flex: 0 1 auto;
-        max-height: calc(min(560px, 100vh - 32px) - 64px);
+        max-height: calc(min(560px, 100vh - 32px) - 108px);
     }
 
     /* `.rail-history` clips its own overflow so the body scrolls inside it
