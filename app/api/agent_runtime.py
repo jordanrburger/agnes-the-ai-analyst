@@ -78,6 +78,7 @@ from app.auth.access import (
 from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.chat.artifact_delegation_guard import deny_in_artifact_conversation
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
 from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.headless import run_one_shot
@@ -451,6 +452,7 @@ async def create_agent_response(
     `app/api/query.py`). `client_ip`/`correlation_id`/`client_kind` are
     left to autofill (`src.audit_context`) — this is a plain HTTP handler.
     """
+    deny_in_artifact_conversation(request)
     user = principal.user
     mode = "job" if body.background else "sync"
     log_safe(

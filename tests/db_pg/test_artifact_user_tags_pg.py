@@ -592,3 +592,12 @@ def test_duckdb_backend_raises_requires_postgres(duckdb_backend_pinned):
 
     with pytest.raises(RequiresPostgresBackend):
         artifact_user_tags_repo()
+
+
+def test_a_title_match_outranks_a_body_match_in_relevance_order(repos):
+    pubs, _tags, _reads = repos
+    in_body = _mk(pubs, title="Quarterly numbers")
+    in_title = _mk(pubs, title="Ask sample: Proposal for the monthly review")
+    pubs.upsert_search_index(in_body["id"], 1, title="Quarterly numbers", meta="", body="proposal " * 200)
+    rows, _total = pubs.list_view("u1", group_ids=[], view="mine", q="proposal", sort="relevance")
+    assert rows[0]["id"] == in_title["id"]

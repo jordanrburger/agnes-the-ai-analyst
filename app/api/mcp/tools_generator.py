@@ -492,6 +492,19 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
     return set(ADMIN_TOOL_NAMES)
 
 
+def _delegation_hidden_tool_names(in_artifact_conversation_fn: Optional[Callable[[], bool]]) -> set[str]:
+    from app.chat.artifact_delegation_guard import AGENT_DELEGATION_TOOL_NAMES
+
+    if in_artifact_conversation_fn is None:
+        return set()
+    try:
+        if not in_artifact_conversation_fn():
+            return set()
+    except Exception:
+        logger.exception("delegation tools/list filtering failed; hiding the delegation tools")
+    return set(AGENT_DELEGATION_TOOL_NAMES)
+
+
 def _chat_session_hidden_tool_names(caller_may_remember_fn: Optional[Callable[[], bool]]) -> set[str]:
     from app.api.mcp.foundation_tools import CHAT_SESSION_TOOL_NAMES
 
@@ -509,6 +522,7 @@ def install_grant_filtered_list_tools(
     passthrough_names: Optional[Iterable[str]] = None,
     caller_agent_fn: Optional[Callable[[], Optional[str]]] = None,
     caller_may_remember_fn: Optional[Callable[[], bool]] = None,
+    caller_in_artifact_chat_fn: Optional[Callable[[], bool]] = None,
 ) -> Callable[[], Any]:
     """Replace the FastMCP ``tools/list`` handler with one that hides
     passthrough tools the current caller has no grant on.
@@ -583,6 +597,7 @@ def install_grant_filtered_list_tools(
             hidden = set()
         hidden |= _admin_hidden_tool_names(caller_user_id)
         hidden |= _chat_session_hidden_tool_names(caller_may_remember_fn)
+        hidden |= _delegation_hidden_tool_names(caller_in_artifact_chat_fn)
         if hidden:
             all_tools = [t for t in all_tools if t.name not in hidden]
         if not universe:

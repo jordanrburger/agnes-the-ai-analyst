@@ -7113,7 +7113,7 @@ class ChatManager:
                 "message": "The delegating session is no longer live.",
             }
 
-        if _artifact_bound(live):
+        if _artifact_bound(live) or is_artifact_profile(getattr(live, "profile", None)):
             # B2: a delegated child runs the TARGET agent's owner-derived
             # authority, budget and memories (see the docstring) — an
             # identity escape from a conversation that must stay the
