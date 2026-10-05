@@ -146,7 +146,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(query?.get('status')).toBeNull()
     expect(within(rowOf('Quarterly review')).getByText('Final')).toBeInTheDocument()
     expect(within(rowOf('Rough notes')).getByText('Draft')).toBeInTheDocument()
-    expect(screen.getAllByRole('columnheader')).toHaveLength(6)
+    expect(screen.getAllByRole('columnheader')).toHaveLength(7)
   })
 
   it('shows flags only when they apply and the agent in Made by', async () => {
@@ -241,7 +241,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.queryByRole('searchbox', { name: 'Search artifacts' })).not.toBeInTheDocument()
   })
 
-  it('Shared with me keeps what was sent to you or your groups', async () => {
+  it('Sent to me keeps what was sent to you or your groups', async () => {
     const shared = [
       artifact('s1', 'Team plan', 'draft', { access_label: 'selected' }),
       artifact('s2', 'Company handbook', 'final', { access_label: 'everyone' }),
@@ -254,7 +254,7 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Team plan')
     expect(screen.getByText('Pricing for you')).toBeInTheDocument()
     expect(screen.queryByText('Company handbook')).not.toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Shared with me')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Sent to me')
     expect(listRequests().some((p) => p.get('view') === 'shared' && p.get('limit') === '200')).toBe(
       true,
     )
@@ -319,6 +319,102 @@ describe('ArtifactsFiltersPage', () => {
     await user.click(screen.getByRole('button', { name: 'Create' }))
     await waitFor(() =>
       expect(created).toEqual([{ slug: 'board-pack', name: 'Board pack', description: null }]),
+    )
+  })
+
+  it('clicking a row opens its details beside the list, where you can rename and tag it', async () => {
+    const user = userEvent.setup()
+    const patches: unknown[] = []
+    const tagCalls: unknown[] = []
+    const { history } = mount({
+      'GET /api/artifacts': listHandler([
+        artifact('d9', 'Board pack', 'draft', {
+          capabilities: { edit: true, share: true, ask_agnes: false },
+        }),
+      ]),
+      'GET /api/artifacts/d9/versions': () =>
+        json({ data: [{ number: 2, note: 'Added Q3' }], head_version: 2, may_publish: true }),
+      'PATCH /api/artifacts/*': async (req) => {
+        patches.push(await req.json())
+        return json({})
+      },
+      'PUT /api/artifacts/d9/tags': async (req) => {
+        tagCalls.push(await req.json())
+        return json({ tags: ['board'] })
+      },
+    })
+    await screen.findByText('Board pack')
+    await user.click(screen.getByText('Board pack summary'))
+    await waitFor(() => expect(history.location.search).toContain('sel=d9'))
+    const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
+    expect(within(drawer).getByRole('heading', { level: 2 })).toHaveTextContent('Board pack')
+    expect(await within(drawer).findByText('Added Q3')).toBeInTheDocument()
+    await user.click(within(drawer).getByRole('button', { name: 'Rename' }))
+    const titleInput = within(drawer).getByRole('textbox', { name: 'Title' })
+    await user.clear(titleInput)
+    await user.type(titleInput, 'Board pack October{Enter}')
+    await waitFor(() => expect(patches).toContainEqual({ title: 'Board pack October' }))
+    await user.type(within(drawer).getByRole('textbox', { name: 'Add a tag' }), 'Board{Enter}')
+    await waitFor(() => expect(tagCalls).toEqual([{ add: ['board'] }]))
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(history.location.search).not.toContain('sel='))
+  }, 20_000)
+
+  it('watches straight from the row with the eye button', async () => {
+    const user = userEvent.setup()
+    const watched: string[] = []
+    mount({
+      'POST /api/artifacts/f1/watches': (req) => {
+        watched.push(new URL(req.url).pathname)
+        return json({ id: 'w1', artifact_id: 'f1', events: ['version', 'comment'] }, 201)
+      },
+    })
+    await screen.findByText('Quarterly review')
+    const eye = screen.getByRole('button', { name: 'Watch Quarterly review' })
+    expect(eye).toHaveAttribute('aria-pressed', 'false')
+    await user.click(eye)
+    await waitFor(() => expect(watched).toEqual(['/api/artifacts/f1/watches']))
+  })
+
+  it('selects several artifacts and marks the ones you can edit as final in one go', async () => {
+    const user = userEvent.setup()
+    const patched: string[] = []
+    mount({
+      'GET /api/artifacts': listHandler([
+        artifact('e1', 'Mine one', 'draft', {
+          capabilities: { edit: true, share: true, ask_agnes: false },
+        }),
+        artifact('e2', 'Mine two', 'draft', {
+          capabilities: { edit: true, share: true, ask_agnes: false },
+        }),
+        artifact('r1', 'Read only', 'draft'),
+      ]),
+      'PATCH /api/artifacts/*': (req) => {
+        patched.push(new URL(req.url).pathname)
+        return json({})
+      },
+    })
+    await screen.findByText('Mine one')
+    await user.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
+    const bar = screen.getByRole('region', { name: 'Selected artifacts' })
+    expect(bar).toHaveTextContent('3 selected')
+    await user.click(within(bar).getByRole('button', { name: 'Mark final' }))
+    await waitFor(() => expect(patched.sort()).toEqual(['/api/artifacts/e1', '/api/artifacts/e2']))
+    expect(await screen.findByText(/1 artifact left as it was/)).toBeInTheDocument()
+  })
+
+  it('drops a selected row from the count once it leaves the list', async () => {
+    const user = userEvent.setup()
+    mount({}, '/artifacts-filters')
+    await screen.findByText('Rough notes')
+    await user.click(screen.getByRole('checkbox', { name: 'Select Rough notes' }))
+    expect(screen.getByRole('region', { name: 'Selected artifacts' })).toHaveTextContent(
+      '1 selected',
+    )
+    await user.click(screen.getByRole('radio', { name: /^Final/ }))
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: 'Selected artifacts' })).not.toBeInTheDocument(),
     )
   })
 
@@ -415,7 +511,10 @@ describe('ArtifactsFiltersPage', () => {
     const user = userEvent.setup()
     const { history } = mount()
     await screen.findByText('Rough notes')
-    expect(screen.getByRole('heading', { level: 2, name: 'Tags' })).toBeInTheDocument()
+    const tagsToggle = screen
+      .getAllByRole('button', { name: /^Tags/ })
+      .find((b) => b.hasAttribute('aria-expanded')) as HTMLElement
+    expect(tagsToggle).toHaveAttribute('aria-expanded', 'true')
     await user.click(screen.getAllByRole('link', { name: /^to-read/ })[0] as HTMLElement)
     await waitFor(() => expect(history.location.search).toContain('tag=to-read'))
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('to-read')

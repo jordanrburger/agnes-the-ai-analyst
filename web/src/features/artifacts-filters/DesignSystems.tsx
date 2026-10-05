@@ -1,7 +1,7 @@
-import { Badge, Button, FormGroup, Label } from '@keboola/design'
+import { Badge, Button, Card, FormGroup, Label } from '@keboola/design'
 import { ExternalLink } from '@keboola/design/icons'
 import { useState } from 'react'
-import { IndexBody, SidePanel, StateView, type Column } from '../../patterns'
+import { SidePanel, StateView } from '../../patterns'
 import { T } from '../artifacts-preview/styles'
 import { dateText } from './columns'
 
@@ -21,28 +21,6 @@ export function matchesDesignSystem(row: DesignSystemRow, q: string | undefined)
   if (!q) return true
   const needle = q.trim().toLowerCase()
   return [row.name, row.slug, row.description].some((v) => v?.toLowerCase().includes(needle))
-}
-
-function NameCell({ row }: { row: DesignSystemRow }) {
-  return (
-    <div className="tw:flex tw:w-0 tw:flex-col tw:gap-0.5" style={{ minWidth: '100%' }}>
-      <span className="tw:flex tw:min-w-0 tw:items-baseline tw:gap-2">
-        <span className="tw:truncate tw:text-sm tw:font-semibold" style={{ color: T.text }}>
-          {row.name || row.slug}
-        </span>
-        {row.slug && (
-          <span className="tw:shrink-0 tw:font-mono tw:text-xs" style={{ color: T.textMuted }}>
-            {row.slug}
-          </span>
-        )}
-      </span>
-      {row.description && (
-        <span className="tw:line-clamp-1 tw:text-sm" style={{ color: T.textSecondary }}>
-          {row.description}
-        </span>
-      )}
-    </div>
-  )
 }
 
 function VersionCell({ row }: { row: DesignSystemRow }) {
@@ -75,55 +53,38 @@ function GuideLink({ row }: { row: DesignSystemRow }) {
   )
 }
 
-const COLUMNS: Column<DesignSystemRow>[] = [
-  { id: 'name', header: 'Name', cell: (row) => <NameCell row={row} /> },
-  {
-    id: 'version',
-    header: 'Version',
-    cell: (row) => <VersionCell row={row} />,
-    col: { width: '160px' },
-  },
-  {
-    id: 'owner',
-    header: 'Owner',
-    cell: (row) => (
-      <span className="tw:block tw:truncate tw:text-sm" title={row.owner_email ?? undefined}>
-        {row.owner_email}
-      </span>
-    ),
-    col: { width: '200px' },
-  },
-  {
-    id: 'updated',
-    header: 'Updated',
-    cell: (row) => {
-      const { label, title } = dateText(row.updated_at)
-      return (
-        <span className="tw:whitespace-nowrap tw:text-sm" title={title}>
-          {label}
-        </span>
-      )
-    },
-    col: { width: '96px' },
-  },
-  {
-    id: 'guide',
-    header: <span className="tw:sr-only">Style guide</span>,
-    cell: (row) => <GuideLink row={row} />,
-    col: { width: '120px' },
-  },
-]
-
 function DesignSystemCard({ row }: { row: DesignSystemRow }) {
+  const { label, title } = dateText(row.updated_at)
   return (
-    <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-1">
-      <NameCell row={row} />
-      <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-xs">
+    <Card bordered padding="medium" className="tw:flex tw:h-full tw:flex-col tw:gap-3">
+      <div className="tw:flex tw:items-start tw:justify-between tw:gap-3">
+        <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-1">
+          <h2 className="tw:text-base tw:font-semibold" style={{ color: T.text, margin: 0 }}>
+            {row.name || row.slug}
+          </h2>
+          <span className="tw:truncate tw:text-xs" style={{ color: T.textMuted }}>
+            {row.slug && <span className="tw:font-mono">{row.slug}</span>}
+            {row.slug && ' · '}
+            <span title={title}>Updated {label}</span>
+          </span>
+        </div>
         <VersionCell row={row} />
-        <span style={{ color: T.textMuted }}>{row.owner_email}</span>
+      </div>
+      {row.description && (
+        <p className="tw:line-clamp-2 tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
+          {row.description}
+        </p>
+      )}
+      <div
+        className="tw:mt-auto tw:flex tw:items-center tw:justify-between tw:gap-3 tw:pt-3 tw:text-xs"
+        style={{ color: T.textMuted, borderTop: `1px solid ${T.borderLight}` }}
+      >
+        <span className="tw:min-w-0 tw:truncate" title={row.owner_email ?? undefined}>
+          {row.owner_email}
+        </span>
         <GuideLink row={row} />
-      </span>
-    </div>
+      </div>
+    </Card>
   )
 }
 
@@ -164,20 +125,18 @@ export function DesignSystemsList({
         }
       />
     )
+  if (state === 'loading') return <StateView state="loading" message="Loading design systems…" />
+  if (state === 'failed')
+    return <StateView state="failed" message="The design systems could not be loaded." />
   return (
-    <IndexBody<DesignSystemRow>
-      columns={COLUMNS}
-      rows={rows}
-      rowKey={(row) => row.id}
-      state={state}
-      messages={{
-        loading: 'Loading design systems…',
-        empty: '',
-        failed: 'The design systems could not be loaded.',
-      }}
-      view={narrow ? 'cards' : 'table'}
-      card={(row) => <DesignSystemCard row={row} />}
-    />
+    <div
+      className="tw:grid tw:gap-4"
+      style={{ gridTemplateColumns: narrow ? '1fr' : 'repeat(auto-fill, minmax(280px, 1fr))' }}
+    >
+      {rows.map((row) => (
+        <DesignSystemCard key={row.id} row={row} />
+      ))}
+    </div>
   )
 }
 

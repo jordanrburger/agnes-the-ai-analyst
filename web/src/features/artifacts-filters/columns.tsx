@@ -1,15 +1,16 @@
-import { Badge, Button, DropdownMenu, StatusDot, Tooltip } from '@keboola/design'
+import { Badge, Button, Checkbox, DropdownMenu, StatusDot, Tooltip } from '@keboola/design'
 import {
   Activity,
   Bot,
   Building2,
   EllipsisIcon,
+  Eye,
   Globe,
   Lock,
   MessageSquare,
   Users,
 } from '@keboola/design/icons'
-import type { ReactNode } from 'react'
+import { useRef, type MouseEvent, type ReactNode } from 'react'
 import type { Column } from '../../patterns'
 import { Snippet } from '../artifacts-preview/ArtifactRow'
 import { accessCopy } from '../artifacts-preview/format'
@@ -20,9 +21,18 @@ const EXPIRY_WARNING_DAYS = 14
 const DAY_MS = 86_400_000
 const ICON = 14
 
+export type DetailsFocus = 'tags'
+
 export interface RowContext {
   me: string | null
   activeTag?: string
+  selectedId?: string | null
+  watchPendingId?: string | null
+  checked: ReadonlySet<string>
+  onCheck: (row: ArtifactRowData, checked: boolean) => void
+  onShowDetails: (row: ArtifactRowData, focus?: DetailsFocus) => void
+  detailsHref: (row: ArtifactRowData) => string
+  settingsHref: (row: ArtifactRowData) => string
   onWatch: (row: ArtifactRowData) => void
   onCopyLink: (row: ArtifactRowData) => void
   onSetStatus: (row: ArtifactRowData, status: 'final' | 'draft') => void
@@ -42,12 +52,6 @@ export function isMine(row: ArtifactRowData, me: string | null): boolean {
   return me !== null && row.owner_user_id === me
 }
 
-const SHORT_DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })
-const LONG_DATE = new Intl.DateTimeFormat('en-GB', {
-  day: 'numeric',
-  month: 'short',
-  year: 'numeric',
-})
 const FULL_DATE = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
 
 export function dateText(iso: string | null | undefined, now = new Date()) {
@@ -61,9 +65,10 @@ export function dateText(iso: string | null | undefined, now = new Date()) {
   const hours = Math.round(minutes / 60)
   if (hours < 24) return { label: `${hours} h ago`, title }
   const days = Math.round(hours / 24)
-  if (days < 7) return { label: `${days} d ago`, title }
-  const sameYear = then.getFullYear() === now.getFullYear()
-  return { label: (sameYear ? SHORT_DATE : LONG_DATE).format(then), title }
+  if (days < 30) return { label: `${days} d ago`, title }
+  const months = Math.round(days / 30.4)
+  if (months < 12) return { label: `${months} mo ago`, title }
+  return { label: `${Math.round(days / 365)} y ago`, title }
 }
 
 function expiresInDays(row: ArtifactRowData, now: Date): number | null {
@@ -173,22 +178,29 @@ function StatusCell({ row }: { row: ArtifactRowData }) {
 
 function TitleLine({
   row,
-  me,
+  ctx,
   actions,
   wrap = false,
   showFlags = true,
 }: {
   row: ArtifactRowData
-  me: string | null
+  ctx: RowContext
   actions?: ReactNode
   wrap?: boolean
   showFlags?: boolean
 }) {
-  const flags = showFlags ? rowFlags(row, me) : []
+  const flags = showFlags ? rowFlags(row, ctx.me) : []
   return (
     <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
       <a
-        href={openHref(row)}
+        href={ctx.detailsHref(row)}
+        aria-current={ctx.selectedId === row.id ? 'true' : undefined}
+        data-row-title={row.id}
+        onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
+          event.preventDefault()
+          ctx.onShowDetails(row)
+        }}
         className={`${wrap ? 'tw:line-clamp-2' : 'tw:max-w-full tw:shrink-0 tw:truncate'} tw:text-sm tw:font-semibold`}
         style={{ color: T.text, textDecoration: 'none' }}
         title={row.title || undefined}
@@ -225,7 +237,7 @@ function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const tags = rowTags(row, ctx.activeTag)
   return (
     <div className="tw:flex tw:w-0 tw:flex-col tw:gap-0.5" style={{ minWidth: '100%' }}>
-      <TitleLine row={row} me={ctx.me} />
+      <TitleLine row={row} ctx={ctx} />
       <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
         {tags.length > 0 && (
           <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1.5">{tags}</span>
@@ -307,7 +319,30 @@ function EditedCell({ row }: { row: ArtifactRowData }) {
   )
 }
 
+export function WatchButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  if (row.status === 'trashed') return null
+  const watching = row.i_watch === true
+  const label = watching ? 'Watching, select to stop' : 'Watch'
+  return (
+    <Tooltip tooltip={label} triggerAsChild>
+      <Button
+        type="button"
+        variant="invisible"
+        size="small"
+        aria-label={`${watching ? 'Stop watching' : 'Watch'} ${row.title || 'Untitled artifact'}`}
+        aria-pressed={watching}
+        disabled={ctx.watchPendingId === row.id}
+        onClick={() => ctx.onWatch(row)}
+        style={{ color: watching ? T.primary : T.textMuted }}
+      >
+        <Eye aria-hidden size={16} />
+      </Button>
+    </Tooltip>
+  )
+}
+
 export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  const keepFocus = useRef(false)
   const title = row.title || 'Untitled artifact'
   const canEdit = row.capabilities?.edit === true
   const trashed = row.status === 'trashed'
@@ -318,21 +353,38 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
           <EllipsisIcon aria-hidden size={16} />
         </Button>
       </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end" data-row-activate-ignore>
+      <DropdownMenu.Content
+        align="end"
+        data-row-activate-ignore
+        onCloseAutoFocus={(event) => {
+          if (keepFocus.current) event.preventDefault()
+          keepFocus.current = false
+        }}
+      >
         {row.url && !trashed && (
           <DropdownMenu.Item asChild>
-            <a href={row.url}>Open</a>
+            <a href={row.url} target="_blank" rel="noopener noreferrer">
+              Open in new tab
+            </a>
           </DropdownMenu.Item>
         )}
-        <DropdownMenu.Item asChild>
-          <a href={detailHref(row)}>Details and sharing</a>
-        </DropdownMenu.Item>
+        <DropdownMenu.Item onSelect={() => ctx.onShowDetails(row)}>Show details</DropdownMenu.Item>
         {row.url && !trashed && (
           <DropdownMenu.Item onSelect={() => ctx.onCopyLink(row)}>Copy link</DropdownMenu.Item>
         )}
-        {!isMine(row, ctx.me) && !trashed && (
+        {!trashed && (
           <DropdownMenu.Item onSelect={() => ctx.onWatch(row)}>
             {row.i_watch ? 'Stop watching' : 'Watch'}
+          </DropdownMenu.Item>
+        )}
+        {!trashed && (
+          <DropdownMenu.Item
+            onSelect={() => {
+              keepFocus.current = true
+              ctx.onShowDetails(row, 'tags')
+            }}
+          >
+            Edit tags…
           </DropdownMenu.Item>
         )}
         {canEdit && !trashed && (
@@ -343,8 +395,13 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
             >
               {row.status === 'final' ? 'Reopen as draft' : 'Mark as final'}
             </DropdownMenu.Item>
-            <DropdownMenu.Item onSelect={() => ctx.onTrash(row)}>Move to trash</DropdownMenu.Item>
           </>
+        )}
+        <DropdownMenu.Item asChild>
+          <a href={ctx.settingsHref(row)}>All settings</a>
+        </DropdownMenu.Item>
+        {canEdit && !trashed && (
+          <DropdownMenu.Item onSelect={() => ctx.onTrash(row)}>Move to trash</DropdownMenu.Item>
         )}
         {canEdit && trashed && (
           <DropdownMenu.Item onSelect={() => ctx.onRestore(row)}>Restore</DropdownMenu.Item>
@@ -354,8 +411,45 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
   )
 }
 
-export function columns(ctx: RowContext, compact = false): Column<ArtifactRowData>[] {
+function SelectCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  return (
+    <span data-row-activate-ignore className="tw:flex tw:items-center">
+      <Checkbox
+        aria-label={`Select ${row.title || 'Untitled artifact'}`}
+        checked={ctx.checked.has(row.id)}
+        onCheckedChange={(checked) => ctx.onCheck(row, checked === true)}
+      />
+    </span>
+  )
+}
+
+export interface SelectAll {
+  checked: boolean | 'indeterminate'
+  onChange: (checked: boolean) => void
+}
+
+export function columns(
+  ctx: RowContext,
+  compact = false,
+  selectAll?: SelectAll,
+): Column<ArtifactRowData>[] {
   const all: Column<ArtifactRowData>[] = [
+    {
+      id: 'select',
+      header: selectAll ? (
+        <span className="tw:flex tw:items-center">
+          <Checkbox
+            aria-label="Select all shown"
+            checked={selectAll.checked}
+            onCheckedChange={(checked) => selectAll.onChange(checked === true)}
+          />
+        </span>
+      ) : (
+        <span className="tw:sr-only">Select</span>
+      ),
+      cell: (row) => <SelectCell row={row} ctx={ctx} />,
+      col: { width: '40px' },
+    },
     {
       id: 'status',
       header: 'Status',
@@ -384,8 +478,13 @@ export function columns(ctx: RowContext, compact = false): Column<ArtifactRowDat
     {
       id: 'actions',
       header: <span className="tw:sr-only">Actions</span>,
-      cell: (row) => <RowMenu row={row} ctx={ctx} />,
-      col: { width: '44px' },
+      cell: (row) => (
+        <span className="tw:flex tw:items-center tw:justify-end">
+          <WatchButton row={row} ctx={ctx} />
+          <RowMenu row={row} ctx={ctx} />
+        </span>
+      ),
+      col: { width: '84px' },
     },
   ]
   return compact ? all.filter((c) => c.id !== 'access') : all
@@ -398,8 +497,13 @@ export function ArtifactCard({ row, ctx }: { row: ArtifactRowData; ctx: RowConte
     <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-1">
       <TitleLine
         row={row}
-        me={ctx.me}
-        actions={<RowMenu row={row} ctx={ctx} />}
+        ctx={ctx}
+        actions={
+          <span className="tw:flex tw:items-center">
+            <WatchButton row={row} ctx={ctx} />
+            <RowMenu row={row} ctx={ctx} />
+          </span>
+        }
         wrap
         showFlags={false}
       />

@@ -1,7 +1,13 @@
-import { SectionNav, type SectionNavGroup, type SectionNavItemRenderProps } from '@keboola/design'
+import {
+  Collapsible,
+  SectionNav,
+  type SectionNavGroup,
+  type SectionNavItemRenderProps,
+} from '@keboola/design'
 import {
   Building2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Eye,
   Hash,
@@ -21,6 +27,24 @@ export type PlaceCounts = Partial<Record<Place, number | string>>
 export interface TagCount {
   tag: string
   count: number
+}
+
+const TAGS_OPEN_KEY = 'artifacts-filters:tags-open'
+
+function readTagsOpen(): boolean {
+  try {
+    return window.localStorage.getItem(TAGS_OPEN_KEY) !== 'false'
+  } catch {
+    return true
+  }
+}
+
+function writeTagsOpen(open: boolean) {
+  try {
+    window.localStorage.setItem(TAGS_OPEN_KEY, String(open))
+  } catch {
+    return
+  }
 }
 
 const TAG_PREFIX = 'tag:'
@@ -104,6 +128,7 @@ export function PlacesNav({
   onTag,
 }: PlacesNavProps) {
   const [showAll, setShowAll] = useState(false)
+  const [tagsOpen, setTagsOpen] = useState(readTagsOpen)
   const shown = visibleTags(tags, activeTag, showAll)
   const hidden = tags.length - shown.length
   const moreLabel =
@@ -181,21 +206,35 @@ export function PlacesNav({
         renderItem={renderItem}
       />
       {tags.length > 0 && (
-        <section aria-labelledby="artifacts-tags-heading" className="tw:flex tw:flex-col tw:gap-1">
-          <h2
-            id="artifacts-tags-heading"
-            className="tw:px-3 tw:text-xs tw:font-semibold tw:tracking-wide tw:uppercase"
-            style={{ color: T.textMuted, margin: 0 }}
+        <Collapsible
+          open={tagsOpen || active === 'tag'}
+          onOpenChange={(open) => {
+            if (active === 'tag') return
+            setTagsOpen(open)
+            writeTagsOpen(open)
+          }}
+        >
+          <Collapsible.Trigger
+            className="tw:flex tw:w-full tw:items-center tw:gap-1.5 tw:px-3 tw:py-1 tw:text-xs tw:font-semibold tw:tracking-wide tw:uppercase"
+            style={{ color: T.textMuted }}
           >
+            {tagsOpen || active === 'tag' ? (
+              <ChevronDown aria-hidden size={14} />
+            ) : (
+              <ChevronRight aria-hidden size={14} />
+            )}
             Tags
-          </h2>
-          <SectionNav
-            label="Tags"
-            groups={tagItems(shown, moreLabel)}
-            activeId={activeId}
-            renderItem={renderItem}
-          />
-        </section>
+            <span className="tw:ml-auto tw:font-normal tw:tabular-nums">{tags.length}</span>
+          </Collapsible.Trigger>
+          <Collapsible.Content>
+            <SectionNav
+              label="Tags"
+              groups={tagItems(shown, moreLabel)}
+              activeId={activeId}
+              renderItem={renderItem}
+            />
+          </Collapsible.Content>
+        </Collapsible>
       )}
       <SectionNav
         label="More"

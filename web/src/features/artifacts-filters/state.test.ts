@@ -209,12 +209,13 @@ describe('links', () => {
 })
 
 describe('dateText', () => {
-  it('uses one style: relative within a week, then a short date', () => {
+  it('uses one relative style everywhere, with the full date on hover', () => {
     const now = new Date('2026-10-05T12:00:00Z')
     expect(dateText('2026-10-05T10:00:00Z', now).label).toBe('2 h ago')
     expect(dateText('2026-10-02T12:00:00Z', now).label).toBe('3 d ago')
-    expect(dateText('2026-09-05T12:00:00Z', now).label).toMatch(/^5 Sept?$/)
-    expect(dateText('2025-09-05T12:00:00Z', now).label).toMatch(/^5 Sept? 2025$/)
+    expect(dateText('2026-09-05T12:00:00Z', now).label).toBe('1 mo ago')
+    expect(dateText('2025-09-05T12:00:00Z', now).label).toBe('1 y ago')
+    expect(dateText('2026-09-05T12:00:00Z', now).title).toMatch(/2026/)
     expect(dateText(null, now).label).toBe('—')
   })
 })

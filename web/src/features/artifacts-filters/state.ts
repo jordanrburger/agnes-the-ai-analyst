@@ -19,13 +19,14 @@ export type FiltersSearch = {
   watching?: boolean
   tag?: string
   live?: boolean
+  sel?: string
   sort?: Sort
 } & Partial<Record<FacetKey, string>>
 
 export const PLACE_TITLES: Record<Place, string> = {
   all: 'All I can see',
   mine: 'My work',
-  shared: 'Shared with me',
+  shared: 'Sent to me',
   watching: 'Watching',
   trash: 'Trash',
   instance: 'All on instance',
@@ -41,7 +42,7 @@ export const PLACE_DESCRIPTIONS: Record<Exclude<Place, 'tag'>, string> = {
   trash: 'Artifacts moved to trash. Restoring one brings it back as a draft.',
   instance: 'Every artifact on this instance, private ones included. Only admins see this.',
   'design-systems':
-    'Looks your artifacts can use: colours, type and components, with a style guide.',
+    'A design system gives artifacts a consistent look: colours, type and components, with a style guide.',
 }
 
 export const STATUS_LABELS: Record<Exclude<Status, 'trashed'>, string> = {
@@ -126,6 +127,8 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
   if (flag(raw.live) || splitValues(raw.data).includes(LIVE_DATA)) out.live = true
   const tag = splitValues(raw.tag)[0]
   if (tag) out.tag = tag
+  const sel = text(raw.sel)
+  if (sel) out.sel = sel
   if (flag(raw.watching)) out.watching = true
   const sort = SORTS.find((s) => s === raw.sort)
   if (sort && (sort !== 'relevance' || out.q)) out.sort = sort
@@ -237,6 +240,7 @@ export function clearFilters(search: FiltersSearch): FiltersSearch {
   return {
     ...placeSearch(placeOf(search)),
     tag: search.tag,
+    sel: search.sel,
     sort: search.sort === 'relevance' ? undefined : search.sort,
   }
 }

@@ -13,6 +13,8 @@ export const KEYS = {
   facets: (query: FacetQuery) => ['artifacts-filters', 'facets', query] as const,
   state: ['artifacts-filters', 'state'] as const,
   designSystems: ['artifacts-filters', 'design-systems'] as const,
+  versions: (id: string) => ['artifacts-filters', 'versions', id] as const,
+  one: (id: string) => ['artifacts-filters', 'one', id] as const,
   designSystemExamples: ['artifacts-filters', 'design-system-examples'] as const,
 }
 
@@ -28,6 +30,21 @@ export function artifactsFiltersApi(api: ApiClient) {
     patch: base.patch,
     trash: base.trash,
     restore: base.restore,
+    one: base.one,
+    setTags: base.setTags,
+    rename: (id: string, title: string) =>
+      unwrap(
+        api.PATCH('/api/artifacts/{artifact_id}', {
+          params: { path: { artifact_id: id } } as never,
+          body: { title },
+        }),
+      ),
+    versions: (id: string) =>
+      unwrap(
+        api.GET('/api/artifacts/{artifact_id}/versions', {
+          params: { path: { artifact_id: id } } as never,
+        }),
+      ),
     previewState: (): Promise<PreviewState> => unwrap(api.GET('/api/ui-previews/{key}', keyPath)),
     recordVisit: (): Promise<PreviewState> =>
       unwrap(api.POST('/api/ui-previews/{key}/visit', keyPath)),

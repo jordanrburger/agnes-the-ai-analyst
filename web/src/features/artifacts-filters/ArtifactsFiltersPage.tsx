@@ -1,4 +1,13 @@
-import { Button, ButtonInline, SearchInput, Toaster, TooltipProvider, toast } from '@keboola/design'
+import {
+  Button,
+  ButtonInline,
+  Popover,
+  SearchInput,
+  TextInput,
+  Toaster,
+  TooltipProvider,
+  toast,
+} from '@keboola/design'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -10,6 +19,7 @@ import {
   FacetToggle,
   FilterTabs,
   IndexBody,
+  SidePanel,
   StateView,
   useFacetMenu,
 } from '../../patterns'
@@ -20,7 +30,8 @@ import { plural } from '../artifacts-preview/format'
 import { T } from '../artifacts-preview/styles'
 import type { ArtifactRowData, FacetQuery } from '../artifacts-preview/types'
 import { KEYS, NEW_ARTIFACT_PATH, WATCHES_PATH, artifactsFiltersApi, type FiltersApi } from './api'
-import { ArtifactCard, columns, openHref, type RowContext } from './columns'
+import { ArtifactDrawer } from './ArtifactDrawer'
+import { ArtifactCard, columns, type DetailsFocus, type RowContext } from './columns'
 import {
   DesignSystemsList,
   NewDesignSystemPanel,
@@ -58,6 +69,24 @@ const TWO_COLUMN_MIN = 900
 const NAV_WIDTH = 216
 const COMPACT_TABLE_MAX = 1100
 const SEARCH_DELAY_MS = 300
+const DOCK_MIN = 1100
+const DRAWER_WIDTH = 400
+const SHARE_ANCHOR = '#pd-access-panel'
+
+type BulkAction = 'final' | 'draft' | 'watch' | 'tag' | 'trash'
+
+function readableError(error: unknown): string {
+  const message = error instanceof Error ? error.message : ''
+  if (message.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(message) as { message?: unknown }
+      if (typeof parsed.message === 'string') return parsed.message
+    } catch {
+      return 'Something went wrong'
+    }
+  }
+  return message || 'Something went wrong'
+}
 
 function useNarrow(): boolean {
   const [narrow, setNarrow] = useState(
@@ -121,6 +150,10 @@ export function ArtifactsFiltersPage({
   const width = useWidth(rootRef)
   const twoColumn = width === null || width >= TWO_COLUMN_MIN
   const compactTable = width !== null && width < COMPACT_TABLE_MAX
+  const docked =
+    (width === null || width >= DOCK_MIN) &&
+    Boolean(search.sel) &&
+    placeOf(search) !== 'design-systems'
   const searchRef = useRef<HTMLInputElement | null>(null)
   const place = placeOf(search)
   const placeTitle = place === 'tag' && search.tag ? search.tag : PLACE_TITLES[place]
@@ -164,6 +197,10 @@ export function ArtifactsFiltersPage({
   const menu = useFacetMenu()
   const openMenu = useRef(menu.setOpen)
   openMenu.current = menu.setOpen
+  const drawerRef = useRef<HTMLElement | null>(null)
+  const lastOpened = useRef<string | null>(null)
+  const closeDrawer = useRef<(() => void) | null>(null)
+  closeDrawer.current = search.sel ? () => patch({ sel: undefined }) : null
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
@@ -172,6 +209,11 @@ export function ArtifactsFiltersPage({
         ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '') ||
         target?.closest('[role="menu"], [role="dialog"], [role="listbox"]') !== null
       if (typing || event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.key === 'Escape' && closeDrawer.current) {
+        event.preventDefault()
+        closeDrawer.current()
+        return
+      }
       if (!searchRef.current) return
       if (event.key === '/') {
         event.preventDefault()
@@ -363,17 +405,39 @@ export function ArtifactsFiltersPage({
   const refresh = () => queryClient.invalidateQueries({ queryKey: KEYS.all })
   const fail = (error: unknown) => {
     if (isNoDefaultChannel(error)) setNeedsChannel(true)
-    else toast.error(error instanceof Error ? error.message : 'Something went wrong')
+    else toast.error(readableError(error))
   }
   const watch = useMutation({
     mutationFn: (row: ArtifactRowData) =>
       row.i_watch ? api.unwatch(row.id) : api.watch(row.id).then(() => undefined),
+    onError: (error) => {
+      if (
+        error instanceof ApiError &&
+        error.status === 409 &&
+        error.message.includes('watch_exists')
+      ) {
+        toast.info(readableError(error))
+        return refresh()
+      }
+      return fail(error)
+    },
     onSuccess: (_d, row) => {
       setNeedsChannel(false)
-      toast.success(row.i_watch ? 'Stopped watching' : 'Watching')
+      if (row.i_watch) toast.success('Stopped watching')
+      else
+        toast.success('Watching', {
+          description: (
+            <span>
+              New versions and comments go to your default notification channel.{' '}
+              <a href={WATCHES_PATH} style={{ color: T.link }}>
+                Change
+              </a>
+            </span>
+          ),
+          action: { label: 'Undo', onClick: () => watch.mutate({ ...row, i_watch: true }) },
+        })
       return refresh()
     },
-    onError: fail,
   })
   const setStatus = useMutation({
     mutationFn: ({ row, status }: { row: ArtifactRowData; status: 'final' | 'draft' }) =>
@@ -421,10 +485,179 @@ export function ArtifactsFiltersPage({
       .catch(fail)
   }
 
+  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
+  const scopeKey = JSON.stringify([
+    listQuery(search),
+    selectionOf(search),
+    search.status,
+    search.live,
+  ])
+  useEffect(() => {
+    setChecked(new Set())
+  }, [scopeKey])
+  const [drawerFocus, setDrawerFocus] = useState<DetailsFocus | undefined>()
+  const selectedFromList = search.sel ? loaded.find((r) => r.id === search.sel) : undefined
+  const one = useQuery({
+    queryKey: KEYS.one(search.sel ?? ''),
+    queryFn: () => api.one(search.sel ?? ''),
+    enabled: Boolean(search.sel) && !selectedFromList && !list.isPending,
+  })
+  const selectedRow = selectedFromList ?? one.data ?? null
+  const versions = useQuery({
+    queryKey: KEYS.versions(search.sel ?? ''),
+    queryFn: () => api.versions(search.sel ?? ''),
+    enabled: Boolean(selectedRow),
+    staleTime: 30_000,
+  })
+  const myTags = tags.map((t) => t.tag)
+  const showDetails = (row: ArtifactRowData, focus?: DetailsFocus) => {
+    setDrawerFocus(focus)
+    patch({ sel: row.id })
+  }
+  const focusDrawerOnOpen = useRef(false)
+  focusDrawerOnOpen.current = docked && drawerFocus !== 'tags'
+  useEffect(() => {
+    if (search.sel) {
+      lastOpened.current = search.sel
+      if (focusDrawerOnOpen.current) drawerRef.current?.focus({ preventScroll: true })
+      return
+    }
+    const id = lastOpened.current
+    lastOpened.current = null
+    if (!id) return
+    const active = document.activeElement
+    if (active && active !== document.body && !drawerRef.current?.contains(active)) return
+    document
+      .querySelector<HTMLElement>(`[data-row-title="${CSS.escape(id)}"]`)
+      ?.focus({ preventScroll: true })
+  }, [search.sel])
+  const detailsHref = (row: ArtifactRowData) => searchHref({ ...search, sel: row.id })
+  const settingsHref = (row: ArtifactRowData) =>
+    `/artifacts/${encodeURIComponent(row.id)}?return=${encodeURIComponent(
+      searchHref({ ...search, sel: row.id }),
+    )}`
+  const rename = useMutation({
+    mutationFn: ({ row, title }: { row: ArtifactRowData; title: string }) =>
+      api.rename(row.id, title),
+    onSuccess: () => {
+      toast.success('Renamed')
+      return refresh()
+    },
+    onError: fail,
+  })
+  const editTags = useMutation({
+    mutationFn: ({
+      row,
+      add,
+      remove,
+    }: {
+      row: ArtifactRowData
+      add?: string[]
+      remove?: string[]
+    }) => api.setTags(row.id, { add, remove }),
+    onSuccess: () => refresh(),
+    onError: fail,
+  })
+  const bulk = useMutation({
+    mutationFn: async ({
+      action,
+      targets,
+      tag,
+    }: {
+      action: BulkAction
+      targets: ArtifactRowData[]
+      tag?: string
+    }) => {
+      const eligible = targets.filter((row) => {
+        if (action === 'watch') return !row.i_watch && row.status !== 'trashed'
+        if (action === 'tag') return row.status !== 'trashed'
+        if (action === 'final' || action === 'draft')
+          return (
+            row.capabilities?.edit === true && row.status !== 'trashed' && row.status !== action
+          )
+        return row.capabilities?.edit === true && row.status !== 'trashed'
+      })
+      const run = (row: ArtifactRowData): Promise<unknown> => {
+        if (action === 'final' || action === 'draft') return api.patch(row.id, { status: action })
+        if (action === 'watch') return api.watch(row.id)
+        if (action === 'tag') return api.setTags(row.id, { add: [tag ?? ''] })
+        return api.trash(row.id)
+      }
+      const results = await Promise.allSettled(eligible.map(run))
+      const done = eligible.filter((_row, i) => results[i]?.status === 'fulfilled')
+      return {
+        done,
+        skipped: targets.length - eligible.length,
+        failed: eligible.length - done.length,
+      }
+    },
+    onSuccess: ({ done, skipped, failed }, { action, tag }) => {
+      const what = {
+        final: 'Marked as final',
+        draft: 'Reopened as draft',
+        watch: 'Watching',
+        tag: `Tagged “${tag ?? ''}”`,
+        trash: 'Moved to trash',
+      }[action]
+      const notes = [
+        skipped > 0
+          ? `${plural(skipped, 'artifact')} left as ${skipped === 1 ? 'it was' : 'they were'}: already done, or you cannot change ${skipped === 1 ? 'it' : 'them'}`
+          : '',
+        failed > 0 ? `${plural(failed, 'artifact')} failed` : '',
+      ].filter(Boolean)
+      toast.success(`${what}: ${plural(done.length, 'artifact')}`, {
+        description: notes.join('. ') || undefined,
+        action:
+          action === 'trash' && done.length > 0
+            ? {
+                label: 'Undo',
+                onClick: () => {
+                  Promise.allSettled(done.map((row) => api.restore(row.id))).then(refresh)
+                },
+              }
+            : undefined,
+      })
+      const doneIds = new Set(done.map((row) => row.id))
+      setChecked((prev) => new Set([...prev].filter((id) => !doneIds.has(id) && failed > 0)))
+      return refresh()
+    },
+    onError: fail,
+  })
+  const [bulkTag, setBulkTag] = useState('')
+  const [bulkTagOpen, setBulkTagOpen] = useState(false)
+  const checkedRows = rows.filter((row) => checked.has(row.id))
+  const visibleKey = rows.map((row) => row.id).join('|')
+  useEffect(() => {
+    const visible = new Set(visibleKey.split('|'))
+    setChecked((prev) => {
+      const next = [...prev].filter((id) => visible.has(id))
+      return next.length === prev.size ? prev : new Set(next)
+    })
+  }, [visibleKey])
+  const runBulk = (action: BulkAction, tag?: string) => {
+    if (!bulk.isPending && checkedRows.length > 0)
+      bulk.mutate({ action, targets: checkedRows, tag })
+  }
+
   const ctx: RowContext = {
     me,
     activeTag: search.tag,
-    onWatch: (row) => watch.mutate(row),
+    selectedId: search.sel,
+    checked,
+    onCheck: (row, on) =>
+      setChecked((prev) => {
+        const next = new Set(prev)
+        if (on) next.add(row.id)
+        else next.delete(row.id)
+        return next
+      }),
+    onShowDetails: showDetails,
+    detailsHref,
+    settingsHref,
+    watchPendingId: watch.isPending ? (watch.variables?.id ?? null) : null,
+    onWatch: (row) => {
+      if (!watch.isPending) watch.mutate(row)
+    },
     onCopyLink: copyLink,
     onSetStatus: (row, status) => {
       if (!setStatus.isPending) setStatus.mutate({ row, status })
@@ -550,16 +783,28 @@ export function ArtifactsFiltersPage({
         <StateView state={filtered ? 'nothing_found' : 'empty'} message={message} action={action} />
       )
     }
+    const visibleIds = rows.map((row) => row.id)
+    const checkedVisible = visibleIds.filter((id) => checked.has(id)).length
+    const tableColumns = columns(ctx, compactTable || docked, {
+      checked:
+        checkedVisible === 0
+          ? false
+          : checkedVisible === visibleIds.length
+            ? true
+            : 'indeterminate',
+      onChange: (on) => setChecked(on ? new Set(visibleIds) : new Set()),
+    }).filter((col) => !(docked && (col.id === 'made_by' || col.id === 'status')))
     return (
       <IndexBody<ArtifactRowData>
-        columns={columns(ctx, compactTable)}
+        columns={tableColumns}
         rows={rows}
         rowKey={(r) => r.id}
         state={ready}
         messages={messages}
         view={narrow ? 'cards' : 'table'}
         card={(row) => <ArtifactCard row={row} ctx={ctx} />}
-        onRowActivate={(row) => window.location.assign(openHref(row))}
+        onRowActivate={(row) => showDetails(row)}
+        selectedKey={search.sel}
         footer={footer}
       />
     )
@@ -580,6 +825,158 @@ export function ArtifactsFiltersPage({
     />
   )
 
+  const drawerOpen = Boolean(search.sel) && !isDesignSystems
+  const renderDrawer = (inSheet: boolean) =>
+    drawerOpen && selectedRow ? (
+      <ArtifactDrawer
+        inSheet={inSheet}
+        row={selectedRow}
+        me={me}
+        focus={drawerFocus}
+        versions={versions.data?.data}
+        myTags={myTags}
+        settingsHref={settingsHref(selectedRow)}
+        shareHref={`${settingsHref(selectedRow)}${SHARE_ANCHOR}`}
+        busy={watch.isPending}
+        onClose={() => patch({ sel: undefined })}
+        onWatch={() => watch.mutate(selectedRow)}
+        onCopyLink={() => copyLink(selectedRow)}
+        onRename={(title) => rename.mutate({ row: selectedRow, title })}
+        onSetStatus={(status) => setStatus.mutate({ row: selectedRow, status })}
+        onAddTag={(tag) => editTags.mutate({ row: selectedRow, add: [tag] })}
+        onRemoveTag={(tag) => editTags.mutate({ row: selectedRow, remove: [tag] })}
+        onTrash={() => trash.mutate(selectedRow)}
+        onRestore={() => restore.mutate(selectedRow)}
+      />
+    ) : drawerOpen && (one.isPending || list.isPending) ? (
+      <StateView state="loading" message="Loading details…" />
+    ) : drawerOpen ? (
+      <StateView
+        state="not_found"
+        message="This artifact is not in the list you can see."
+        action={
+          <Button
+            type="button"
+            variant="outline"
+            size="small"
+            onClick={() => patch({ sel: undefined })}
+          >
+            Close
+          </Button>
+        }
+      />
+    ) : null
+
+  const bulkBar =
+    checkedRows.length > 0 && !isDesignSystems ? (
+      <div
+        role="region"
+        aria-label="Selected artifacts"
+        className="tw:mb-3 tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:rounded-md tw:px-3 tw:py-2"
+        style={{ background: T.primaryLight }}
+      >
+        <span className="tw:text-sm tw:font-semibold" style={{ color: T.text }}>
+          {checkedRows.length} selected
+        </span>
+        <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-1">
+          {place !== 'trash' && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="small"
+                disabled={bulk.isPending}
+                onClick={() => runBulk('final')}
+              >
+                Mark final
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="small"
+                disabled={bulk.isPending}
+                onClick={() => runBulk('draft')}
+              >
+                Mark draft
+              </Button>
+              <Popover open={bulkTagOpen} onOpenChange={setBulkTagOpen}>
+                <Popover.Trigger asChild>
+                  <Button type="button" variant="outline" size="small" disabled={bulk.isPending}>
+                    Add tag…
+                  </Button>
+                </Popover.Trigger>
+                <Popover.Content align="start">
+                  <form
+                    className="tw:flex tw:flex-col tw:gap-2"
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      const tag = bulkTag.trim().toLowerCase()
+                      if (!tag) return
+                      runBulk('tag', tag)
+                      setBulkTag('')
+                      setBulkTagOpen(false)
+                    }}
+                  >
+                    <TextInput
+                      aria-label="Tag to add"
+                      placeholder="Tag name, then Enter"
+                      autoFocus
+                      value={bulkTag}
+                      onValueChange={setBulkTag}
+                    />
+                    {myTags.length > 0 && (
+                      <span className="tw:flex tw:flex-wrap tw:gap-1">
+                        {myTags.slice(0, 8).map((tag) => (
+                          <Button
+                            key={tag}
+                            type="button"
+                            variant="outline"
+                            size="small"
+                            onClick={() => {
+                              runBulk('tag', tag)
+                              setBulkTagOpen(false)
+                            }}
+                          >
+                            {tag}
+                          </Button>
+                        ))}
+                      </span>
+                    )}
+                  </form>
+                </Popover.Content>
+              </Popover>
+              <Button
+                type="button"
+                variant="outline"
+                size="small"
+                disabled={bulk.isPending}
+                onClick={() => runBulk('watch')}
+              >
+                Watch
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="small"
+                disabled={bulk.isPending}
+                onClick={() => runBulk('trash')}
+              >
+                Move to trash
+              </Button>
+            </>
+          )}
+          <Button
+            type="button"
+            variant="invisible"
+            size="small"
+            onClick={() => setChecked(new Set())}
+          >
+            Clear selection
+          </Button>
+        </span>
+      </div>
+    ) : null
+
   const statusTabs = [
     { value: 'all', label: 'All', count: statusCounts && statusCounts.final + statusCounts.draft },
     { value: 'final', label: STATUS_LABELS.final, count: statusCounts?.final },
@@ -596,7 +993,9 @@ export function ArtifactsFiltersPage({
         <div
           className="tw:grid tw:items-start"
           style={{
-            gridTemplateColumns: twoColumn ? `${NAV_WIDTH}px minmax(0, 1fr)` : 'minmax(0, 1fr)',
+            gridTemplateColumns: twoColumn
+              ? `${NAV_WIDTH}px minmax(0, 1fr)${docked ? ` ${DRAWER_WIDTH}px` : ''}`
+              : 'minmax(0, 1fr)',
             columnGap: 32,
             rowGap: 16,
           }}
@@ -731,7 +1130,12 @@ export function ArtifactsFiltersPage({
             )}
             {!isDesignSystems && !nothingAtAll && (
               <>
-                <div className="fbar fbar--ranked" role="group" aria-label="Find artifacts">
+                <div
+                  className="fbar fbar--ranked"
+                  role="group"
+                  aria-label="Find artifacts"
+                  style={docked ? { flexWrap: 'wrap' } : undefined}
+                >
                   <div className="fbar__search" role="search">
                     <SearchInput
                       ref={searchRef}
@@ -802,6 +1206,7 @@ export function ArtifactsFiltersPage({
                 .
               </p>
             )}
+            {bulkBar}
             {!isDesignSystems && <div>{body()}</div>}
             <NewDesignSystemPanel
               key={newDesignSystemOpen ? 'open' : 'closed'}
@@ -812,7 +1217,35 @@ export function ArtifactsFiltersPage({
               onCreate={(body) => createDesignSystem.mutate(body)}
             />
           </div>
+          {docked && drawerOpen && (
+            <aside
+              ref={drawerRef}
+              tabIndex={-1}
+              aria-label="Artifact details"
+              className="tw:sticky tw:top-0 tw:overflow-y-auto"
+              style={{
+                height: '100vh',
+                marginRight: 'calc(-1 * var(--space-4))',
+                marginTop: 'calc(-1 * var(--space-4))',
+                padding: 'var(--space-4) var(--space-4) var(--space-6)',
+                borderLeft: `1px solid ${T.border}`,
+              }}
+            >
+              {renderDrawer(false)}
+            </aside>
+          )}
         </div>
+        {!docked && (
+          <SidePanel
+            open={drawerOpen}
+            onOpenChange={(open) => {
+              if (!open) patch({ sel: undefined })
+            }}
+            title="Artifact details"
+          >
+            {renderDrawer(true)}
+          </SidePanel>
+        )}
         <Toaster />
       </div>
     </TooltipProvider>

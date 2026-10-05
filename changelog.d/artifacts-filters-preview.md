@@ -1,7 +1,7 @@
 ### Added
 - **A second opt-in Artifacts list at `/artifacts-filters`, to compare with
   `/artifacts-preview`.** A short list of places with counts (All I can see, My
-  work, Shared with me, Watching, Trash, and All on instance for admins) sits
+  work, Sent to me, Watching, Trash, and All on instance for admins) sits
   beside one list of artifacts and folds into one menu on a narrow screen.
   Above the list: a search box that filters as you type, an All / Final /
   Drafts tabs with counts, a Live data switch, the Library's Filter menu
@@ -10,10 +10,15 @@
   shows the order in use. Your tags have their own section under the places
   and open as their own list, and Design systems opens inside the page, with
   a side panel to create one and, for admins, the starter set. Like the
-  Library, it sits on a white page. Each filter becomes a chip you can edit or remove,
+  Library, it sits on a white page. Selecting a row shows its details beside
+  the list: open, copy link, watch, rename, tags, draft or final, access,
+  comments and recent versions, with Share and All settings leading to the
+  settings page and back. An eye on each row watches an artifact, your own
+  included, and ticking rows lets you mark them final or draft, tag, watch or
+  trash them together. Each filter becomes a chip you can edit or remove,
   and an empty result names the filter to remove. Rows lead with a status dot, show the
   agent that made them, mark live data, open comments and new shares, and their
-  menu marks final or draft and moves to or from the trash. Shared with me
+  menu marks final or draft and moves to or from the trash. Sent to me
   shows only what was sent to you or your groups. The whole view lives in the
   URL. It follows the same `features.artifacts_list_preview` switch and
   collects its own visits and votes under the preview key `artifacts-filters`.
@@ -34,3 +39,8 @@
   value would leave under the other filters (hiding values that would leave
   none) and keep a fixed value order, both opt-in. Opening it moves focus into
   the menu, and closing it with Escape returns focus to the Filter button.
+  Its categories also open on mouse hover, like the Library's, and the arrow
+  keys move through categories and values. `IndexBody` can mark a selected row.
+- The artifact settings page accepts a `return` link back to the Design B list
+  (only that page's own addresses), so its Artifacts link returns to the same
+  view.

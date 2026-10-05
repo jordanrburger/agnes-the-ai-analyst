@@ -18,18 +18,18 @@ and the current page keeps working exactly as before.
 ## Choosing what you see
 
 A short list of places beside the artifacts says where you are and how many
-artifacts each holds: **All I can see**, **My work** (what you own), **Shared
-with me** (what was sent to you or one of your groups), **Watching**, and for
-admins **All on instance**. The **Tags** section under them lists the tags you
-put on artifacts, most used first, and opens each one as its own list; only you
-see your tags. At the bottom, **Design systems** lists the design systems your
-artifacts can use, with a link to each one's style guide; **New design system**
-creates one there, and admins can add the starter set that ships with {{ brand
-}}. **Trash** sits beside it. On a narrow screen the same list opens from a
-single menu above the artifacts. Moving to another place keeps your search and
-filters.
+artifacts each holds: **All I can see**, **My work** (what you own), **Sent to
+me** (what was sent to you or one of your groups), **Watching**, and for admins
+**All on instance**. The **Tags** section under them, which you can fold away,
+lists the tags you put on artifacts, most used first, and opens each one as its
+own list; only you see your tags. At the bottom, **Design systems** lists the
+design systems your artifacts can use, with a link to each one's style guide;
+**New design system** creates one there, and admins can add the starter set
+that ships with {{ brand }}. **Trash** sits beside it. On a narrow screen the
+same list opens from a single menu above the artifacts. Moving to another place
+keeps your search and filters.
 
-**Shared with me** leaves out what everyone on {{ brand }} can open; those are
+**Sent to me** leaves out what everyone on {{ brand }} can open; those are
 in **All I can see**.
 
 ## Status, search, filters and sort
@@ -70,23 +70,46 @@ view or send its link to a colleague, and it survives a refresh.
 ## What a row tells you
 
 Each row starts with a coloured dot for its status: green for final, grey for
-a draft. Then come the title, a one-line summary, who made it (an agent shows
-with its own mark, and whose agent it is), who can open it, and when it was
-last edited. Small marks appear only when they apply: **New** (shared with you
-and not opened yet), live data, the number of open comments, and for your own
-artifacts a password or a public link that expires soon.
+a draft. Then come the title, your tags and a one-line summary, who made it
+(an agent shows with its own mark, and whose agent it is), who can open it,
+and how long ago it was last edited; hover a date to see the exact time. Small
+marks appear only when they apply: **New** (shared with you and not opened
+yet), live data, the number of open comments, and for your own artifacts a
+password or a public link that expires soon.
 
-Select a row to open the artifact. Its **⋯** menu also opens the details and
-sharing page, copies the link, starts watching it, and, if you can edit it,
-marks it final or back to draft and moves it to or from the trash. Watching
-uses your default notification channel; set one up on your
-[watches page](/me/artifact-watches) first.
+The eye at the end of a row watches the artifact, your own included: you hear
+about new versions and comments on your default notification channel, which
+you choose on your [watches page](/me/artifact-watches). The eye stays
+highlighted on everything you watch; select it again to stop.
+
+## Details beside the list
+
+Select a row to see its details beside the list without leaving it. From
+there you can open the artifact in a new tab, copy its link, watch it, rename
+it if you can edit it, add or remove your tags, mark it final or back to draft,
+and see who can open it, its open comments and its latest versions. **Share…**
+and **All settings** open the artifact's settings page; its **Artifacts** link
+brings you back to the same list with the details still open. Press Escape or
+the close button to hide the details. On a narrow screen the details slide in
+over the list.
+
+The **⋯** menu on a row offers the same actions, plus **Edit tags…**, which
+opens the details with the tag field ready.
+
+## Working on several at once
+
+Tick the boxes at the start of the rows, or the box in the header to tick
+every row shown. A bar above the list then marks them final or draft, adds a
+tag, watches them or moves them to the trash. Artifacts you are not allowed to
+change are skipped, and the message afterwards says how many.
 
 ## Keyboard
 
-Press / to jump to the search box and F to open Filter. Inside Filter, Tab
-moves between the filters and their values, Space ticks a value, and Escape
-closes the menu. Tab moves through the rows, and Enter opens the artifact you
+Press / to jump to the search box and F to open Filter. Inside Filter, the
+arrow keys move between the filters, the right arrow opens one, the up and
+down arrows move between its values, Space ticks a value, the left arrow goes
+back, and Escape closes the menu. Pointing at a filter with the mouse opens it
+too. Tab moves through the rows, and Enter shows the details of the row you
 are on.
 
 ## Giving feedback
