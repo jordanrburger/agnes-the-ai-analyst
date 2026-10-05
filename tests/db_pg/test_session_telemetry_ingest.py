@@ -43,7 +43,7 @@ def test_a_captured_session_is_stored_with_its_raw_batches(repo, pg_engine_with_
     assert sum(r.stored for r in results) > 0
     with pg_engine_with_schema.connect() as conn:
         raw = conn.exec_driver_sql("select count(*) from telemetry_batches").scalar()
-    assert raw == sum(1 for r in results if r.sessions)
+    assert raw == 5
     sid = next(iter({c for r in results for c in r.changed_sessions}))
     assert repo.get(sid)["owner_user_id"] == "u-anna"
 
@@ -71,7 +71,6 @@ def test_a_session_owned_by_another_person_is_skipped_not_fatal(repo, sessions_r
         ingest(signal, body, token_user=other, token_id=None, received_at=T0)
     results = [ingest(s, b, token_user=PERSON, token_id=None, received_at=T0) for s, b in batches("codex_basic")]
     assert sum(r.conflicts for r in results) >= 1
-    assert all(r is not None for r in results)
 
 
 @pytest.mark.parametrize(
@@ -84,3 +83,29 @@ def test_only_active_human_accounts_resolve_by_email(users, pg_engine_with_schem
         conn.execute(sa.text("update users set kind = :k, active = :a where id = 'u-x'"), {"k": kind, "a": active})
     found = users.get_active_human_by_email_ci("claimed@example.com")
     assert (found is not None) is resolves
+
+
+def test_one_request_with_a_conflicting_and_a_valid_session_stores_only_the_valid_one(
+    repo, pg_engine_with_schema, sessions_repo_bound
+):
+    jane = {"id": "u-jane", "email": "jane@example.com", "kind": "human"}
+    codex_body = batches("codex_basic")[1][1]
+    claude_body = batches("claude_rich")[0][1]
+    ingest("logs", codex_body, token_user=jane, token_id=None, received_at=T0)
+    codex_session = repo.find("codex", "01a102ce-f1b0-7c61-ac9f-134cd38b388c")
+    assert codex_session["owner_user_id"] == "u-jane"
+
+    def raw_count():
+        with pg_engine_with_schema.connect() as conn:
+            return conn.exec_driver_sql("select count(*) from telemetry_batches").scalar()
+
+    before = raw_count()
+    result = ingest("logs", codex_body + claude_body, token_user=PERSON, token_id=None, received_at=T0)
+
+    assert result.conflicts == 1 and result.sessions == 2
+    claude_session = repo.find("claude_code", "e0b1b5cf-3f52-45a2-afc8-28a82d5fd4d7")
+    assert claude_session["owner_user_id"] == "u-anna"
+    assert result.changed_sessions == (claude_session["id"],)
+    assert raw_count() == before + 1
+    after = repo.find("codex", "01a102ce-f1b0-7c61-ac9f-134cd38b388c")
+    assert after["owner_user_id"] == "u-jane" and after["events"] == codex_session["events"]

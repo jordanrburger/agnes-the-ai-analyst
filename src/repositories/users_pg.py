@@ -16,6 +16,7 @@ from sqlalchemy.engine import Engine
 # both backends run the same SQL and the contract test asserts identical
 # structure, so reimplementing the fold here would be two chances to drift.
 from src.repositories.users import _DUPLICATE_SQL, _group_case_variants
+from src.service_accounts import HUMAN_KIND
 
 
 class UsersPgRepository:
@@ -58,8 +59,6 @@ class UsersPgRepository:
         return dict(row) if row else None
 
     def get_active_human_by_email_ci(self, email: str) -> Optional[Dict[str, Any]]:
-        from src.service_accounts import HUMAN_KIND
-
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
@@ -226,8 +225,6 @@ class UsersPgRepository:
         The match is escaped so a caller's ``%``/``_`` search for a literal
         character in someone's name or email, not a SQL wildcard.
         """
-        from src.service_accounts import HUMAN_KIND
-
         escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         pattern = f"%{escaped}%"
         sql = """
@@ -269,8 +266,6 @@ class UsersPgRepository:
         "Everyone", so counting a CI token as a colleague makes the page
         lie about the reach of a share.
         """
-        from src.service_accounts import HUMAN_KIND
-
         with self._engine.connect() as conn:
             return (
                 conn.execute(
