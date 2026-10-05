@@ -827,3 +827,13 @@ def test_every_ready_chip_the_composer_gets_carries_its_upload_id():
     assert "uploadId: data.id," in js[picker : picker + 200]
     for snapshot in re.finditer(r"\.map\(\(a\) => \(\{ uploadName: a\.uploadName, path: a\.path, kind: a\.kind[^}]*\}\)\)", js):
         assert "uploadId: a.uploadId" in snapshot.group(0), snapshot.group(0)
+
+
+def test_a_draft_stashed_on_sign_out_keeps_where_its_files_live():
+    js = CHAT_JS.read_text(encoding="utf-8")
+    stash = js[js.index("// Gap C (TEAG-126)") :]
+    rebuild = stash[: stash.index("_recoveredDraftAttachments = [];")]
+    assert "uploadId: a.uploadId || null," in rebuild
+    assert "uploadChatId: a.uploadChatId || null," in rebuild
+    snapshots = re.findall(r"\.map\(\(a\) => \(\{ uploadName: a\.uploadName, path: a\.path, kind: a\.kind[^}]*\}\)\)", js)
+    assert snapshots and all("uploadChatId: a.uploadChatId" in s for s in snapshots), snapshots
