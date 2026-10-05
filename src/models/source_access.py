@@ -57,5 +57,5 @@ class BigQueryEnforcementEpoch(Base):
     __table_args__ = (CheckConstraint("id = 1", name="ck_bigquery_enforcement_epoch_single_row"),)
 
     id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
-    token: Mapped[str] = mapped_column(String, nullable=False, server_default=text("gen_random_uuid()::text"))
+    token: Mapped[str] = mapped_column(String, nullable=False)
     epoch: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))

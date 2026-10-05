@@ -34,7 +34,7 @@ BEGIN
         END IF;
     END IF;
     IF touched THEN
-        INSERT INTO bigquery_enforcement_epoch (id, epoch) VALUES (1, 1)
+        INSERT INTO bigquery_enforcement_epoch (id, token, epoch) VALUES (1, gen_random_uuid()::text, 1)
         ON CONFLICT (id) DO UPDATE SET epoch = bigquery_enforcement_epoch.epoch + 1;
     END IF;
     RETURN NULL;
@@ -52,11 +52,11 @@ def upgrade() -> None:
     op.create_table(
         "bigquery_enforcement_epoch",
         sa.Column("id", sa.SmallInteger(), primary_key=True),
-        sa.Column("token", sa.String(), nullable=False, server_default=sa.text("gen_random_uuid()::text")),
+        sa.Column("token", sa.String(), nullable=False),
         sa.Column("epoch", sa.BigInteger(), nullable=False, server_default=sa.text("0")),
         sa.CheckConstraint("id = 1", name="ck_bigquery_enforcement_epoch_single_row"),
     )
-    op.execute("INSERT INTO bigquery_enforcement_epoch (id, epoch) VALUES (1, 0)")
+    op.execute("INSERT INTO bigquery_enforcement_epoch (id, token, epoch) VALUES (1, gen_random_uuid()::text, 0)")
     op.execute(_FUNCTION)
     for trigger, table in _TRIGGERS:
         op.execute(
