@@ -8,10 +8,15 @@ export {
   ExclusiveFacetFilter,
   FacetChips,
   FacetFilter,
+  FacetToggle,
+  FilterTabs,
   useFacetMenu,
   type ExclusiveFacetFilterProps,
   type FacetChipsProps,
   type FacetFilterProps,
+  type FacetToggleProps,
+  type FilterTab,
+  type FilterTabsProps,
   type FacetMenu,
 } from './FacetFilter'
 export {

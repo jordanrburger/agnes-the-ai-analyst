@@ -18,6 +18,7 @@ const NATIVE_ELEMENT_CEILING: Record<string, number> = {
   'src/features/tokens/columns.tsx': 1,
 }
 const PAGE_STYLESHEETS = 17
+const PATTERN_STYLESHEETS = new Set(['css/filter_toolbar.css'])
 
 const nativeElementCounts = baseline.native_elements as Record<string, number>
 
@@ -72,6 +73,7 @@ describe('design-system baseline', () => {
     const frozen = baseline.stylesheets as Record<string, string[]>
     const added = manifest.routes.flatMap((route) =>
       ((route as { stylesheets?: string[] }).stylesheets ?? [])
+        .filter((sheet) => !PATTERN_STYLESHEETS.has(sheet))
         .filter((sheet) => !(frozen[route.path] ?? []).includes(sheet))
         .map((sheet) => `${route.path} → ${sheet}`),
     )

@@ -273,14 +273,14 @@
 
 /* Search stops growing: a fixed, modest field. */
 .fbar--ranked .fbar__search { flex: 0 1 300px; }
-.fbar--ranked .fbar__search input {
+.fbar--ranked .fbar__search > input {
   height: 32px; font-size: 13px; padding: 0 10px 0 30px;
   background: color-mix(in srgb, var(--ds-text-primary) 4%, transparent);
   border-color: transparent;
 }
-.fbar--ranked .fbar__search input:hover { background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent); }
-.fbar--ranked .fbar__search input:focus { background: var(--ds-surface); border-color: var(--ds-primary); }
-.fbar--ranked .fbar__search svg { left: 9px; width: 15px; height: 15px; }
+.fbar--ranked .fbar__search > input:hover { background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent); }
+.fbar--ranked .fbar__search > input:focus { background: var(--ds-surface); border-color: var(--ds-primary); }
+.fbar--ranked .fbar__search > svg { left: 9px; width: 15px; height: 15px; }
 
 /* The utility cluster — quiet until used. */
 .fbar--ranked .fbar-filter__btn,

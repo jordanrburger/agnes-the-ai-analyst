@@ -15,6 +15,7 @@ export interface Facet<T> {
   values: (row: T) => string[]
   /** Informational: the row carries a set. Matching is the same either way. */
   multi?: boolean
+  order?: readonly string[]
 }
 
 export type FacetSelection = Readonly<Record<string, readonly string[]>>
@@ -33,7 +34,18 @@ export function facetOptions<T>(
 ): string[] {
   const seen = new Set<string>(keep)
   for (const row of rows) for (const v of facet.values(row)) if (v !== '') seen.add(v)
-  return [...seen].sort((a, b) => a.localeCompare(b))
+  const rank = (v: string) => {
+    const i = facet.order?.indexOf(v) ?? -1
+    return i === -1 ? Number.MAX_SAFE_INTEGER : i
+  }
+  return [...seen].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+}
+
+export function facetCounts<T>(rows: T[], facet: Facet<T>): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const row of rows)
+    for (const v of new Set(facet.values(row))) counts.set(v, (counts.get(v) ?? 0) + 1)
+  return counts
 }
 
 export function applyFacets<T>(rows: T[], facets: Facet<T>[], sel: FacetSelection): T[] {

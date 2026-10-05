@@ -6,6 +6,8 @@ import {
   ExclusiveFacetFilter,
   FacetChips,
   FacetFilter,
+  FacetToggle,
+  FilterTabs,
   menuMaxHeight,
   submenuPosition,
   useFacetMenu,
@@ -528,5 +530,103 @@ describe('ExclusiveFacetFilter — keyboard', () => {
     await user.tab()
     await user.keyboard('{ArrowRight}')
     expect(screen.getByTestId('value')).toHaveTextContent('open')
+  })
+})
+
+describe('FacetFilter options', () => {
+  it('shows how many rows carry each option when asked, in the facet order', () => {
+    const ordered: Facet<Row>[] = [
+      {
+        key: 'shared',
+        label: 'Sharing',
+        values: (r) => [r.shared],
+        order: ['Shared', 'Not shared'],
+      },
+    ]
+    render(
+      <FacetFilter
+        label="Filter"
+        facets={ordered}
+        rows={[...rows, { shared: 'Shared', cat: '' }]}
+        selection={{}}
+        onChange={() => undefined}
+        counts
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Sharing/ }))
+    const labels = screen.getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)
+    expect(labels).toEqual(['Shared2', 'Not shared1'])
+  })
+
+  it('counts each option under the other filters and drops the ones that cannot match', () => {
+    render(
+      <FacetFilter
+        label="Filter"
+        facets={facets}
+        rows={[
+          { shared: 'Shared', cat: 'Finance' },
+          { shared: 'Not shared', cat: 'Finance' },
+          { shared: 'Not shared', cat: 'Sales' },
+        ]}
+        selection={{ shared: ['Shared'] }}
+        onChange={() => undefined}
+        counts
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Category/ }))
+    const labels = screen.getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)
+    expect(labels).toEqual(['Finance1'])
+  })
+
+  it('moves focus into the menu when it opens and back to Filter when Escape closes it', async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Sharing/ }))
+    await user.keyboard('{Escape}')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Filter' }))
+  })
+})
+
+describe('FacetToggle', () => {
+  it('reports its pressed state and flips it', () => {
+    const onChange = vi.fn()
+    render(<FacetToggle label="Live data" pressed={false} onChange={onChange} count={3} />)
+    const toggle = screen.getByRole('button', { name: 'Live data 3' })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(toggle)
+    expect(onChange).toHaveBeenCalledWith(true)
+  })
+})
+
+describe('FilterTabs', () => {
+  function Tabs() {
+    const [value, setValue] = useState('all')
+    return (
+      <FilterTabs
+        label="Status"
+        value={value}
+        onChange={setValue}
+        tabs={[
+          { value: 'all', label: 'All', count: 3 },
+          { value: 'final', label: 'Final', count: 1 },
+        ]}
+      />
+    )
+  }
+
+  it('is one tab stop whose arrow keys move and select', async () => {
+    const user = userEvent.setup()
+    render(<Tabs />)
+    const all = screen.getByRole('radio', { name: 'All 3' })
+    expect(all).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('radio', { name: 'Final 1' })).toHaveAttribute('tabindex', '-1')
+    all.focus()
+    await user.keyboard('{ArrowRight}')
+    const final = screen.getByRole('radio', { name: 'Final 1' })
+    expect(final).toHaveAttribute('aria-checked', 'true')
+    expect(document.activeElement).toBe(final)
   })
 })
