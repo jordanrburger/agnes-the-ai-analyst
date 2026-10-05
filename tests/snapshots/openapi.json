@@ -12283,6 +12283,10 @@
             "title": "Brief",
             "type": "string"
           },
+          "content_kind": {
+            "title": "Content Kind",
+            "type": "string"
+          },
           "digest": {
             "title": "Digest",
             "type": "string"
@@ -12317,6 +12321,7 @@
             "type": "string"
           },
           "sections": {
+            "default": [],
             "items": {
               "$ref": "#/components/schemas/ContentSystemSection"
             },
@@ -12342,12 +12347,12 @@
         "required": [
           "ref",
           "kind",
+          "content_kind",
           "title",
           "purpose",
           "publisher",
           "provenance",
           "digest",
-          "sections",
           "payload",
           "brief",
           "notice"
@@ -12452,6 +12457,10 @@
       },
       "ContentSystemSummary": {
         "properties": {
+          "content_kind": {
+            "title": "Content Kind",
+            "type": "string"
+          },
           "digest": {
             "title": "Digest",
             "type": "string"
@@ -12477,6 +12486,7 @@
             "type": "string"
           },
           "sections": {
+            "default": [],
             "items": {
               "$ref": "#/components/schemas/ContentSystemSection"
             },
@@ -12502,12 +12512,12 @@
         "required": [
           "ref",
           "kind",
+          "content_kind",
           "title",
           "purpose",
           "publisher",
           "provenance",
-          "digest",
-          "sections"
+          "digest"
         ],
         "title": "ContentSystemSummary",
         "type": "object"
@@ -87247,6 +87257,25 @@
         "description": "The content systems the caller can use: the built-in starters plus the\nStore content systems the caller may install, newest version each.",
         "operationId": "list_content_systems_api_content_systems_get",
         "parameters": [
+          {
+            "description": "Only document types or only styles.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(structure|style)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only document types or only styles.",
+              "title": "Kind"
+            }
+          },
           {
             "in": "query",
             "name": "limit",

@@ -55,11 +55,15 @@ def _payload(path: Path) -> dict:
 
 @content_system_app.command("list")
 def list_content_systems(
+    kind: str | None = typer.Option(None, "--kind", help="structure (document types) or style (writing styles)"),
     limit: int = typer.Option(50, "--limit"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """The content systems you can write in: built-in starters and approved Store ones."""
-    resp = api_get(_BASE, params={"limit": limit})
+    params: dict = {"limit": limit}
+    if kind is not None:
+        params["kind"] = kind
+    resp = api_get(_BASE, params=params)
     if resp.status_code != 200:
         _fail(resp)
     rows = resp.json().get("content_systems", [])
