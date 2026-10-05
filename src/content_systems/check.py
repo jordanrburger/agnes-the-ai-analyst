@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from src.artifacts.builder import make_markdown
+from src.content_systems.schema import content_kind
 
 CHECKER_VERSION = 1
 MAX_INPUT_CHARS = 200_000
@@ -21,6 +22,10 @@ _INLINE_TEXT_TYPES = frozenset({"text", "softbreak", "hardbreak"})
 
 class DraftTooLarge(ValueError):
     code = "content_system_too_large"
+
+
+class WrongContentKind(ValueError):
+    code = "content_system_wrong_kind"
 
 
 @dataclass
@@ -216,6 +221,8 @@ def check(
     variant: str | None = None,
     has_earlier_version: bool | None = None,
 ) -> dict[str, Any]:
+    if content_kind(payload) == "style":
+        raise WrongContentKind("this is a writing style; it has no structure to check")
     if len(markdown) > MAX_INPUT_CHARS:
         raise DraftTooLarge(f"the draft is longer than {MAX_INPUT_CHARS} characters")
     draft = _parse(markdown)

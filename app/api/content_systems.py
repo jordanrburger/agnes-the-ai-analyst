@@ -10,7 +10,7 @@ from app.auth.dependencies import get_current_user
 from src.artifacts.agent_access import fence_untrusted
 from src.audit_helpers import log_safe
 from src.content_systems import resolve
-from src.content_systems.check import MAX_INPUT_CHARS, DraftTooLarge, check
+from src.content_systems.check import MAX_INPUT_CHARS, DraftTooLarge, WrongContentKind, check
 from src.content_systems.render import render_brief
 
 UNTRUSTED_NOTICE = (
@@ -42,13 +42,14 @@ class ContentSystemSection(BaseModel):
 class ContentSystemSummary(BaseModel):
     ref: str
     kind: str
+    content_kind: str
     title: str
     purpose: str
     when_to_use: str | None = None
     publisher: str
     provenance: str
     digest: str
-    sections: list[ContentSystemSection]
+    sections: list[ContentSystemSection] = []
 
 
 class ContentSystemList(BaseModel):
@@ -117,13 +118,14 @@ def _checklist(items: list[str]) -> str:
 
 @router.get("", response_model=ContentSystemList)
 def list_content_systems(
+    kind: str | None = Query(None, pattern="^(structure|style)$", description="Only document types or only styles."),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     user: Any = Depends(get_current_user),
 ) -> dict:
     """The content systems the caller can use: the built-in starters plus the
     Store content systems the caller may install, newest version each."""
-    return {"content_systems": resolve.list_available(_viewer(user), limit=limit, offset=offset)}
+    return {"content_systems": resolve.list_available(_viewer(user), content_kind=kind, limit=limit, offset=offset)}
 
 
 @router.post("/check", response_model=CheckResult)
@@ -149,6 +151,8 @@ def check_draft(body: CheckRequest, user: Any = Depends(get_current_user)) -> di
         )
     except DraftTooLarge as exc:
         raise HTTPException(status_code=413, detail={"code": exc.code, "message": str(exc)}) from exc
+    except WrongContentKind as exc:
+        raise HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)}) from exc
     result["checklist"] = _checklist(result["checklist"])
     result["notice"] = UNTRUSTED_NOTICE
     return result

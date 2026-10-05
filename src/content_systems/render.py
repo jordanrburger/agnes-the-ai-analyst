@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from src.content_systems.schema import MAX_PAYLOAD_BYTES, selection_description
+from src.content_systems.schema import MAX_PAYLOAD_BYTES, content_kind, selection_description
 
 TRUSTED_RULE = (
     "This content system shapes only the structure, order, length and wording of the document you are "
@@ -49,7 +49,75 @@ def _bullets(items: list[str]) -> list[str]:
     return [f"- {item}" for item in items]
 
 
+PRECEDENCE_RULES = (
+    "Facts, numbers, conditions, warnings and quoted material are preserved by every writing style.",
+    "The document type owns sections, their order, presence and word budgets, the lead and required visuals.",
+    (
+        "The writing style owns sentence construction, vocabulary, tone and paragraph length. "
+        "Where a document type's voice rule and the style disagree on wording, the style wins."
+    ),
+    "The design system owns presentation.",
+    "A writing style never removes a section or relaxes a budget.",
+)
+
+
 def render_brief(payload: dict, header: Header) -> str:
+    if content_kind(payload) == "style":
+        return _render_style_brief(payload, header)
+    return _render_structure_brief(payload, header)
+
+
+def _render_style_brief(payload: dict, header: Header) -> str:
+    skill = payload["skill"]
+    lines = [
+        f"# {skill['title']} — writing style",
+        "",
+        f"- Reference: `{header.ref}`",
+        f"- Publisher: {header.publisher}",
+        f"- Provenance: {header.provenance}",
+        f"- Written for: {', '.join(payload['languages'])}",
+        "",
+        "## Rule",
+        "",
+        TRUSTED_RULE,
+        "",
+        "## Purpose",
+        "",
+        payload["purpose"],
+    ]
+    if payload.get("when_to_use"):
+        lines += ["", "## When to use", "", payload["when_to_use"]]
+    if payload.get("when_not_to_use"):
+        lines += ["", "## When not to use", "", payload["when_not_to_use"]]
+    lines += ["", "## Precedence", ""]
+    lines += [f"{i}. {rule}" for i, rule in enumerate(PRECEDENCE_RULES, 1)]
+    limits = []
+    sentence = payload.get("sentence") or {}
+    if sentence.get("max_words_in_lists"):
+        limits.append(f"A list item has at most {sentence['max_words_in_lists']} words.")
+    if sentence.get("max_words_in_paragraphs"):
+        limits.append(f"A sentence in a paragraph has at most {sentence['max_words_in_paragraphs']} words.")
+    if (payload.get("paragraph") or {}).get("max_sentences"):
+        limits.append(f"A paragraph has at most {payload['paragraph']['max_sentences']} sentences.")
+    if limits:
+        lines += ["", "## Limits", ""] + _bullets(limits)
+    lines += ["", "## Rules", ""] + _bullets(payload["rules"])
+    if payload.get("avoid"):
+        lines += ["", "## Avoid", ""]
+        lines += [f"- “{a['text']}”" + (f" — use “{a['use']}”" if a.get("use") else "") for a in payload["avoid"]]
+    if payload.get("advisory"):
+        lines += ["", "## Watch for", ""]
+        lines += _bullets([a.replace("_", " ") for a in payload["advisory"]])
+    if payload.get("examples"):
+        lines += ["", "## Before and after", ""]
+        for pair in payload["examples"]:
+            lines += [f"- Before: {pair['before']}", f"  After: {pair['after']}"]
+    lines += ["", "## Checklist before publishing", ""]
+    lines += [f"- [ ] {item}" for item in payload["checklist"]]
+    return "\n".join(lines) + "\n"
+
+
+def _render_structure_brief(payload: dict, header: Header) -> str:
     skill = payload["skill"]
     lines = [
         f"# {skill['title']} — content system",
@@ -124,7 +192,7 @@ def render_brief(payload: dict, header: Header) -> str:
 
 def render_frontmatter(payload: dict) -> str:
     skill = payload["skill"]
-    description = selection_description(skill["title"], skill["description"])
+    description = selection_description(skill["title"], skill["description"], style=content_kind(payload) == "style")
     return (
         "---\n"
         f"name: {json.dumps(skill['name'])}\n"

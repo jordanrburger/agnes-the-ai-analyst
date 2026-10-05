@@ -51,6 +51,8 @@ class StarterNotFound(LookupError):
 
 def _expand(source: dict, fragments: dict) -> dict:
     payload = json.loads(json.dumps(source["payload"]))
+    if payload.get("kind") == "style":
+        return validate_payload(payload)
     voice = payload.setdefault("voice", {})
     rules = list(voice.get("rules") or [])
     phrases = list(voice.get("banned_phrases") or [])

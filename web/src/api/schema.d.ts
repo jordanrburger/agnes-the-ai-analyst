@@ -32306,6 +32306,8 @@ export interface components {
         ContentSystemDetail: {
             /** Brief */
             brief: string;
+            /** Content Kind */
+            content_kind: string;
             /** Digest */
             digest: string;
             /** Kind */
@@ -32324,7 +32326,10 @@ export interface components {
             purpose: string;
             /** Ref */
             ref: string;
-            /** Sections */
+            /**
+             * Sections
+             * @default []
+             */
             sections: components["schemas"]["ContentSystemSection"][];
             /** Title */
             title: string;
@@ -32370,6 +32375,8 @@ export interface components {
         };
         /** ContentSystemSummary */
         ContentSystemSummary: {
+            /** Content Kind */
+            content_kind: string;
             /** Digest */
             digest: string;
             /** Kind */
@@ -32382,7 +32389,10 @@ export interface components {
             purpose: string;
             /** Ref */
             ref: string;
-            /** Sections */
+            /**
+             * Sections
+             * @default []
+             */
             sections: components["schemas"]["ContentSystemSection"][];
             /** Title */
             title: string;
@@ -72504,6 +72514,8 @@ export interface operations {
     list_content_systems_api_content_systems_get: {
         parameters: {
             query?: {
+                /** @description Only document types or only styles. */
+                kind?: string | null;
                 limit?: number;
                 offset?: number;
             };

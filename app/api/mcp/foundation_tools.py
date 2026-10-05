@@ -9545,7 +9545,7 @@ def register_foundation_tools(
             return {"ok": True, "removed": watch_id}
 
     @tool(read_only=True)
-    async def content_system_list(limit: int = 50, offset: int = 0) -> dict:
+    async def content_system_list(kind: str | None = None, limit: int = 50, offset: int = 0) -> dict:
         """List the content systems you can write an artifact in — the built-in starters and approved Store ones.
 
         A content system is a way of composing and writing a document: its
@@ -9554,14 +9554,23 @@ def register_foundation_tools(
         report, a strategy brief, a living register, a runbook, a company strategy, a product feature, an end-to-end test plan) and pass its ``ref`` as
         ``artifact_create``'s ``content_system``.
 
-        Returns ``{"content_systems": [{"ref", "kind", "title", "purpose",
+        Args:
+            kind:   ``structure`` for document types only, ``style`` for
+                    writing styles only; omit for both.
+            limit:  Page size.
+            offset: Rows to skip.
+
+        Returns ``{"content_systems": [{"ref", "kind", "content_kind", "title", "purpose",
         "publisher", "provenance", "digest", "sections"}, ...]}``. Mirrors
         ``GET /api/content-systems`` and ``agnes content-system list``.
         """
+        params: dict[str, Any] = {"limit": limit, "offset": offset}
+        if kind is not None:
+            params["kind"] = kind
         async with httpx.AsyncClient() as c:
             r = await c.get(
                 f"{base_url}/api/content-systems",
-                params={"limit": limit, "offset": offset},
+                params=params,
                 headers=headers_fn(),
                 timeout=30,
             )
