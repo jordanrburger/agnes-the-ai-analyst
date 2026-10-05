@@ -353,6 +353,7 @@ agent or co-session principal) keep physical paths; for them, hybrid
 | a passthrough object, and no registered service object | `403 passthrough_path_unsupported` with `tables`: query it by its registered name, on its own |
 | passthrough and service objects | `400 mixed_enforcement_unsupported` |
 | text Agnes cannot parse | `403 passthrough_path_unsupported`; nothing is sent to BigQuery |
+| a statement larger than 256 KiB | `403 passthrough_path_unsupported` ("too large to verify"); nothing is sent to BigQuery |
 | no table list from the dry run (a script, 50 or more tables where BigQuery's list is incomplete, or no statement type) | `403 passthrough_path_unsupported` |
 | the dry run fails | `passthrough_path_unsupported`, never a server error: `400` with `bigquery_error` holding BigQuery's message when BigQuery rejected the statement itself, `403` otherwise; nothing runs |
 
@@ -392,6 +393,11 @@ What this means in practice, measured against the sandbox project:
   that names one, or that BigQuery reports reading one, is refused
   `passthrough_path_unsupported`, because the `JOBS` views show other
   people's passthrough statements.
+- **Dataset metadata tables `__TABLES__` and `__TABLES_SUMMARY__`** follow
+  the same rule as `INFORMATION_SCHEMA`: a hybrid sub-query or a materialized
+  table's SQL that names one, or that BigQuery reports reading one, is refused
+  `passthrough_path_unsupported`, because they list passthrough tables' names,
+  sizes and row counts.
 - **Wildcard tables are refused by BigQuery** over tables with row access
   policies, and over views (a prefix may not match a view). Otherwise a
   wildcard that covers a passthrough table is refused at either check.
@@ -443,7 +449,7 @@ whatever mode its neighbours have.
 | Artifact live data, shared (owner) mode | refused `passthrough_path_unsupported` when the artifact reads a passthrough table: shared data needs a service account (a later phase) |
 | A `materialized` BigQuery table that reads as passthrough (only present if the write check was bypassed) | not materialized; every read refused `passthrough_path_unsupported`, including its stored profile (`agnes explore`), re-profiling and the access-policy builder's sample values |
 | `POST /api/mcp/query-table/{id}` | refused `passthrough_path_unsupported` |
-| `POST /api/query/hybrid` with `register_bq` | a sub-query that reads a passthrough table or `INFORMATION_SCHEMA` is refused `passthrough_path_unsupported`; service sub-queries run, checked as under [Service statements](#service-statements-while-any-table-reads-as-passthrough). If the modes cannot be read, every `register_bq` is refused |
+| `POST /api/query/hybrid` with `register_bq` | a sub-query that reads a passthrough table, `INFORMATION_SCHEMA` or a dataset metadata table (`__TABLES__`, `__TABLES_SUMMARY__`) is refused `passthrough_path_unsupported`; service sub-queries run, checked as under [Service statements](#service-statements-while-any-table-reads-as-passthrough). If the modes cannot be read, every `register_bq` is refused |
 | Admin access-policy preview (`/policy/preview`, `/preview-groups`, `/preview-matrix`) | refused; preview runs under the service identity |
 | Schema and catalog metadata (`/api/v2/schema`, catalog pages) | still the service identity: metadata, not rows |
 
