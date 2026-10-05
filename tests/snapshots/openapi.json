@@ -26315,6 +26315,27 @@
         "title": "NextActionAcceptBody",
         "type": "object"
       },
+      "NoticeControlResult": {
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/WalletNoticeView"
+          },
+          "after_is_current": {
+            "title": "After Is Current",
+            "type": "boolean"
+          },
+          "before": {
+            "$ref": "#/components/schemas/WalletNoticeView"
+          }
+        },
+        "required": [
+          "before",
+          "after",
+          "after_is_current"
+        ],
+        "title": "NoticeControlResult",
+        "type": "object"
+      },
       "NoticeItemView": {
         "properties": {
           "acknowledged_at": {
@@ -26437,6 +26458,61 @@
           "related"
         ],
         "title": "NoticeItemView",
+        "type": "object"
+      },
+      "NoticeResolutionBody": {
+        "properties": {
+          "note": {
+            "title": "Note"
+          }
+        },
+        "title": "NoticeResolutionBody",
+        "type": "object"
+      },
+      "NoticeSettings": {
+        "properties": {
+          "eligible_for": {
+            "enum": [
+              "wallet_notices",
+              "addressed_only"
+            ],
+            "title": "Eligible For",
+            "type": "string"
+          },
+          "email_available": {
+            "title": "Email Available",
+            "type": "boolean"
+          },
+          "email_mode": {
+            "enum": [
+              "all",
+              "urgent",
+              "none"
+            ],
+            "title": "Email Mode",
+            "type": "string"
+          },
+          "explanation": {
+            "title": "Explanation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email_mode",
+          "eligible_for",
+          "email_available",
+          "explanation"
+        ],
+        "title": "NoticeSettings",
+        "type": "object"
+      },
+      "NoticeSettingsBody": {
+        "properties": {
+          "email_mode": {
+            "title": "Email Mode"
+          }
+        },
+        "title": "NoticeSettingsBody",
         "type": "object"
       },
       "OAuthClientConfigRequest": {
@@ -34788,6 +34864,186 @@
         "title": "SourceToolDTO",
         "type": "object"
       },
+      "SpendDay": {
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "pending_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Usd"
+          },
+          "settled_usd": {
+            "title": "Settled Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "day",
+          "settled_usd",
+          "pending_usd"
+        ],
+        "title": "SpendDay",
+        "type": "object"
+      },
+      "SpendTrend": {
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "basis": {
+            "enum": [
+              "reservation",
+              "chain"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct"
+          },
+          "current_period_complete": {
+            "title": "Current Period Complete",
+            "type": "boolean"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/SpendDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "pending_total_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Total Usd"
+          },
+          "previous_recorded_basis_entries": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Recorded Basis Entries"
+          },
+          "previous_since": {
+            "format": "date",
+            "title": "Previous Since",
+            "type": "string"
+          },
+          "previous_total_usd": {
+            "title": "Previous Total Usd",
+            "type": "string"
+          },
+          "previous_until": {
+            "format": "date",
+            "title": "Previous Until",
+            "type": "string"
+          },
+          "reconciled_through_block": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconciled Through Block"
+          },
+          "recorded_basis_entries": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded Basis Entries"
+          },
+          "scan_checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Checked At"
+          },
+          "since": {
+            "format": "date",
+            "title": "Since",
+            "type": "string"
+          },
+          "timezone": {
+            "const": "UTC",
+            "title": "Timezone",
+            "type": "string"
+          },
+          "total_usd": {
+            "title": "Total Usd",
+            "type": "string"
+          },
+          "until": {
+            "format": "date",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "basis",
+          "timezone",
+          "as_of",
+          "since",
+          "until",
+          "previous_since",
+          "previous_until",
+          "days",
+          "total_usd",
+          "pending_total_usd",
+          "previous_total_usd",
+          "change_pct",
+          "current_period_complete",
+          "recorded_basis_entries",
+          "previous_recorded_basis_entries",
+          "reconciled_through_block",
+          "scan_checked_at"
+        ],
+        "title": "SpendTrend",
+        "type": "object"
+      },
       "SplitApplyBody": {
         "description": "``POST \u2026/splits`` \u2014 how many sibling connections to create and, for\neach, the per-connection extraction knobs a split usually wants set from\nthe start (see :func:`apply_split`). ``n`` is capped at\n:data:`_SPLIT_MAX_N` \u2014 this endpoint fans out ``n`` Graph Search calls\nper top-level folder plus ``n`` connection creates; nothing here needs\nmore than a few dozen even on a genuinely huge site.",
         "properties": {
@@ -37961,6 +38217,123 @@
         "title": "ToolGrantRow",
         "type": "object"
       },
+      "TopSpend": {
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "basis": {
+            "const": "reservation",
+            "title": "Basis",
+            "type": "string"
+          },
+          "dimension": {
+            "enum": [
+              "merchant",
+              "person",
+              "agent"
+            ],
+            "title": "Dimension",
+            "type": "string"
+          },
+          "order_by": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Order By",
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/TopSpendRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "since": {
+            "format": "date",
+            "title": "Since",
+            "type": "string"
+          },
+          "timezone": {
+            "const": "UTC",
+            "title": "Timezone",
+            "type": "string"
+          },
+          "until": {
+            "format": "date",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dimension",
+          "basis",
+          "timezone",
+          "as_of",
+          "since",
+          "until",
+          "order_by",
+          "rows"
+        ],
+        "title": "TopSpend",
+        "type": "object"
+      },
+      "TopSpendRow": {
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "merchant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MerchantRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pending_usd": {
+            "title": "Pending Usd",
+            "type": "string"
+          },
+          "person": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "purchase_count": {
+            "title": "Purchase Count",
+            "type": "integer"
+          },
+          "settled_usd": {
+            "title": "Settled Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "settled_usd",
+          "pending_usd",
+          "purchase_count"
+        ],
+        "title": "TopSpendRow",
+        "type": "object"
+      },
       "TransferOwnershipBody": {
         "properties": {
           "new_owner_user_id": {
@@ -40767,8 +41140,179 @@
         "title": "WalletKeyResponse",
         "type": "object"
       },
+      "WalletNoticeDetail": {
+        "properties": {
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "acknowledged_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivered At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "incident_key": {
+            "title": "Incident Key",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "related": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RelatedRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "severity": {
+            "enum": [
+              "urgent",
+              "warning",
+              "info"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "acknowledged",
+              "resolved"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "severity",
+          "incident_key",
+          "title",
+          "message",
+          "related",
+          "created_at",
+          "delivered_at",
+          "status",
+          "acknowledged_by",
+          "acknowledged_at",
+          "resolved_by",
+          "resolved_at",
+          "resolution_note",
+          "payload"
+        ],
+        "title": "WalletNoticeDetail",
+        "type": "object"
+      },
       "WalletNoticeView": {
         "properties": {
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "acknowledged_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -40812,6 +41356,39 @@
               }
             ]
           },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "severity": {
             "enum": [
               "urgent",
@@ -40819,6 +41396,15 @@
               "info"
             ],
             "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "acknowledged",
+              "resolved"
+            ],
+            "title": "Status",
             "type": "string"
           },
           "title": {
@@ -40835,7 +41421,13 @@
           "message",
           "related",
           "created_at",
-          "delivered_at"
+          "delivered_at",
+          "status",
+          "acknowledged_by",
+          "acknowledged_at",
+          "resolved_by",
+          "resolved_at",
+          "resolution_note"
         ],
         "title": "WalletNoticeView",
         "type": "object"
@@ -40887,6 +41479,10 @@
             },
             "title": "Attention",
             "type": "array"
+          },
+          "attention_truncated": {
+            "title": "Attention Truncated",
+            "type": "boolean"
           },
           "can_control": {
             "title": "Can Control",
@@ -41014,6 +41610,7 @@
           "last_deposit",
           "low_balance_threshold_usd",
           "attention",
+          "attention_truncated",
           "can_control"
         ],
         "title": "WalletOverview",
@@ -42687,7 +43284,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.4.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -110664,6 +111261,89 @@
         ]
       }
     },
+    "/api/v1/wallet/finance/agents": {
+      "get": {
+        "description": "Agents that made a purchase or hold a Spending Mandate, to filter records by.\n\nMatches id or name; an empty query lists them all up to `limit`. A deleted agent keeps the id and shows\n`deleted: true`. Agent names are untrusted text.",
+        "operationId": "search_wallet_agents_api_v1_wallet_finance_agents_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentRef"
+                  },
+                  "title": "Response Search Wallet Agents Api V1 Wallet Finance Agents Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Wallet Agents",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
     "/api/v1/wallet/finance/exposure": {
       "get": {
         "description": "Remaining Exposure of a scope right now: money reserved or signed that has not settled or been released.\n\n`id` names the person, mandate or merchant; it defaults to the live wallet for `scope=wallet` and is required\notherwise (`id_required`). An id that names nothing and has nothing pending is `exposure_scope_not_found`, never\na zero.",
@@ -111147,6 +111827,71 @@
         ]
       }
     },
+    "/api/v1/wallet/finance/mandates/{mandate_id}": {
+      "get": {
+        "description": "One Spending Mandate: its Funding User and agent, usage in the enforcement window, effective limits and lifecycle.\n\n`task` is untrusted text stated when the mandate was requested, possibly by the agent itself.\nA `monthly` mandate reports the current UTC month by reservation date (`usage_window` carries its\nbounds), a lifetime one every purchase. `effective_limits` adds the Funding User's remaining\nallowance, the instance ceiling, the wallet's available balance, and notes that per-merchant\nlimits apply at purchase time; `mandate_remaining_usd` is headroom, not guaranteed spending power.\nA revoked mandate names who revoked it, when and why. Its purchases are paged by\n`GET /api/v1/wallet/finance/purchases?mandate_id=`. An unknown id answers `404 mandate_not_found`.",
+        "operationId": "get_finance_mandate_api_v1_wallet_finance_mandates__mandate_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mandate_id",
+            "required": true,
+            "schema": {
+              "title": "Mandate Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinanceMandateView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Finance Mandate",
+        "tags": [
+          "wallet-mandates"
+        ]
+      }
+    },
     "/api/v1/wallet/finance/mandates/{mandate_id}/revocation": {
       "put": {
         "description": "Revoke an active Spending Mandate as an Agent Wallet manager; `reason` is required.\n\nAnswers the mandate before and after and its Remaining Exposure before and after, each with its\nown `as_of`: purchases already reserved or signed under it still settle or release.\n`404 mandate_not_found`, `409 mandate_not_active`, `422 reason_required`.",
@@ -111219,6 +111964,71 @@
         "summary": "Revoke Finance Mandate",
         "tags": [
           "wallet-mandates"
+        ]
+      }
+    },
+    "/api/v1/wallet/finance/people/{user_id}": {
+      "get": {
+        "description": "One person by id who appears on Agent Wallet records.\n\nThat is a Spending Allowance holder, a mandate's or purchase's Funding User, or a person recorded as acting on\nan allowance, mandate, wallet, Merchant or notice. Anyone else answers `404 user_not_found`.",
+        "operationId": "get_wallet_person_api_v1_wallet_finance_people__user_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonRef"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Wallet Person",
+        "tags": [
+          "wallet-finance"
         ]
       }
     },
@@ -111620,6 +112430,234 @@
           }
         },
         "summary": "Wallet Reconciliation",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/finance/top": {
+      "get": {
+        "description": "The Merchants, Funding Users or agents with the most spend in a period, by reservation date (UTC).\n\nRows are ordered by settled spend, then pending spend, both descending, then by id; `order_by` states it.\nA deleted person or agent keeps the id with `deleted: true`. Merchant `display_name` and `origin` are untrusted\ntext. `purchase_count` counts settled and pending purchases; released and refused ones are not spend.",
+        "operationId": "wallet_top_spend_api_v1_wallet_finance_top_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "dimension",
+            "required": true,
+            "schema": {
+              "enum": [
+                "merchant",
+                "person",
+                "agent"
+              ],
+              "title": "Dimension",
+              "type": "string"
+            }
+          },
+          {
+            "description": "First UTC day (inclusive); defaults to 30 days before `until`.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First UTC day (inclusive); defaults to 30 days before `until`.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "UTC day the period ends before (exclusive); defaults to tomorrow.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "UTC day the period ends before (exclusive); defaults to tomorrow.",
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 5,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopSpend"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wallet Top Spend",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/finance/trend": {
+      "get": {
+        "description": "Daily spend of the Agent Wallet over a period of at most 366 UTC days, next to the period of the same length just before it.\n\n`basis=reservation` dates a purchase by its reservation date and reports settled and pending spend per day, the\nbasis of allowance and mandate usage; the chain-only fields below are null on it. `basis=chain` dates settled\nspend by the block time of its settlement and reports no pending figure; `recorded_basis_entries` and\n`previous_recorded_basis_entries` count, per period, settlements dated by their recording time because no block\ntime was stored, and `reconciled_through_block` with `scan_checked_at` say how far reconciliation has got: days\nafter `scan_checked_at` may still be incomplete. A day without purchases is a real zero. `change_pct` compares\nsettled totals and is null when the previous period has none. `current_period_complete` is false while the\nperiod still includes today, so the change compares a partial day with full ones and reads as \"so far\".",
+        "operationId": "wallet_spend_trend_api_v1_wallet_finance_trend_get",
+        "parameters": [
+          {
+            "description": "First UTC day (inclusive); defaults to 30 days before `until`.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First UTC day (inclusive); defaults to 30 days before `until`.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "UTC day the period ends before (exclusive); defaults to tomorrow.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "UTC day the period ends before (exclusive); defaults to tomorrow.",
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "basis",
+            "required": false,
+            "schema": {
+              "default": "reservation",
+              "enum": [
+                "reservation",
+                "chain"
+              ],
+              "title": "Basis",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpendTrend"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wallet Spend Trend",
         "tags": [
           "wallet-finance"
         ]
@@ -112090,9 +113128,129 @@
         ]
       }
     },
+    "/api/v1/wallet/notice-settings": {
+      "get": {
+        "description": "Your own Agent Wallet email preference, which notices you are eligible for, and whether email works here.\n\nThe preference only filters notices you already receive: `wallet_notices` for people who manage the Agent Wallet,\n`addressed_only` for everyone else, such as a Funding User. Any signed-in person may read and set their own\npreference; it never widens which notices they receive. In-app delivery is never turned off.",
+        "operationId": "get_notice_settings_api_v1_wallet_notice_settings_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticeSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Notice Settings",
+        "tags": [
+          "wallet-finance"
+        ]
+      },
+      "put": {
+        "description": "Set your own Agent Wallet email preference: `all`, `urgent` or `none`.\n\nDelivery reads the preference at every attempt, so a change applies to notices still waiting to be sent.",
+        "operationId": "set_notice_settings_api_v1_wallet_notice_settings_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoticeSettingsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticeSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Notice Settings",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
     "/api/v1/wallet/notices": {
       "get": {
-        "description": "Every Agent Wallet notice, delivered or not, newest first.\n\nThis list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and\nemail goes out only where the instance has mail configured. `kind` narrows it to one notice kind. `before` (with\n`before_id` to break a tie) is an exclusive keyset cursor: pass the `created_at` and `id` of the last notice of\nthe previous page to get the next, older one. `incident_key` groups a notice with the live condition it belongs\nto; `related` links the record it is about. Title and message may quote untrusted text.",
+        "description": "Every Agent Wallet notice, delivered or not, newest first.\n\nThis list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and\nemail goes out only where the instance has mail configured. `kind` narrows it to one notice kind and `status` to\n`open`, `acknowledged`, `resolved` or `unresolved` (open and acknowledged together). `before` (with `before_id` to break a tie) is an exclusive keyset cursor:\npass the `created_at` and `id` of the last notice of the previous page to get the next, older one.\n`incident_key` groups a notice with the live condition it belongs to; `related` links the record it is about.\nTitle, message and resolution note may quote untrusted text.",
         "operationId": "list_wallet_notices_api_v1_wallet_notices_get",
         "parameters": [
           {
@@ -112121,6 +113279,22 @@
                 }
               ],
               "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
             }
           },
           {
@@ -112207,9 +113381,221 @@
         ]
       }
     },
+    "/api/v1/wallet/notices/{notice_id}": {
+      "get": {
+        "description": "One Agent Wallet notice with its workflow state: who acknowledged or resolved it, when, and the note.\n\n`incident_key` names the incident the notice belongs to; acknowledging or resolving a notice never ends the live\ncondition with the same key. Title, message, resolution note and payload are untrusted text.",
+        "operationId": "get_wallet_notice_api_v1_wallet_notices__notice_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notice_id",
+            "required": true,
+            "schema": {
+              "title": "Notice Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletNoticeDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Wallet Notice",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/notices/{notice_id}/acknowledgement": {
+      "put": {
+        "description": "Acknowledge a notice: record who saw it and when. The condition it reports stays on the queue while it lasts.\n\nReturns the notice before and after; 409 `notice_already_acknowledged` or `notice_already_resolved` when there is\nnothing to acknowledge.",
+        "operationId": "acknowledge_wallet_notice_api_v1_wallet_notices__notice_id__acknowledgement_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notice_id",
+            "required": true,
+            "schema": {
+              "title": "Notice Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticeControlResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Acknowledge Wallet Notice",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/notices/{notice_id}/resolution": {
+      "put": {
+        "description": "Resolve a notice with a required note (1-1000 characters) saying what was done.\n\nResolving removes this notice from the attention queue only; other notices of the same or another incident stay\nas they are, and a live condition stays until it ends. Returns the notice before and after.",
+        "operationId": "resolve_wallet_notice_api_v1_wallet_notices__notice_id__resolution_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notice_id",
+            "required": true,
+            "schema": {
+              "title": "Notice Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/NoticeResolutionBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticeControlResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Wallet Notice",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
     "/api/v1/wallet/overview": {
       "get": {
-        "description": "The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs attention.\n\n`current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is\nnull when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and\nthis month are dated by reservation date in UTC.",
+        "description": "The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs attention.\n\n`current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is\nnull when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and\nthis month are dated by reservation date in UTC. `attention` lists live conditions first, then open and acknowledged\nnotices newest first, whatever their age, up to a cap; `attention_truncated` is true when older ones were left\nout, and `GET /api/v1/wallet/notices?status=open` lists them.",
         "operationId": "wallet_overview_api_v1_wallet_overview_get",
         "parameters": [
           {

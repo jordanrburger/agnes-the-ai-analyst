@@ -608,6 +608,12 @@ def test_notices_list_every_notice_newest_first_rendered(env):
         "related",
         "created_at",
         "delivered_at",
+        "status",
+        "acknowledged_by",
+        "acknowledged_at",
+        "resolved_by",
+        "resolved_at",
+        "resolution_note",
     }
 
 
@@ -677,6 +683,44 @@ def test_wallet_page_and_rail_refused_to_plain_user(env, monkeypatch):
     other = env["client"].get("/library", headers=env["owner"])
     assert other.status_code == 200
     assert 'id="nav-wallet"' not in other.text
+
+
+def test_funding_user_reaches_only_wallet_settings(env, monkeypatch):
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    _wallet_switch(monkeypatch, True)
+    settings = env["client"].get("/wallet/settings", headers=env["owner"], follow_redirects=False)
+    assert settings.status_code == 200, settings.text[:300]
+    assert env["client"].get("/wallet", headers=env["owner"], follow_redirects=False).status_code == 403
+    assert env["client"].get("/wallet/allowances", headers=env["owner"], follow_redirects=False).status_code == 403
+    users_repo().create(id="plain1", email="plain@test.com", name="Plain")
+    plain = {"Authorization": f"Bearer {create_access_token('plain1', 'plain@test.com')}"}
+    assert env["client"].get("/wallet/settings", headers=plain, follow_redirects=False).status_code == 403
+    _wallet_switch(monkeypatch, False)
+    _drop_wallets(env)
+    assert env["client"].get("/wallet/settings", headers=env["owner"], follow_redirects=False).status_code == 403
+
+
+def test_addressed_notice_recipient_reaches_only_wallet_settings(env, monkeypatch):
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    _wallet_switch(monkeypatch, True)
+    users_repo().create(id="addressed1", email="addressed@test.com", name="Addressed")
+    users_repo().create(id="bystander1", email="bystander@test.com", name="Bystander")
+    addressed = {"Authorization": f"Bearer {create_access_token('addressed1', 'addressed@test.com')}"}
+    bystander = {"Authorization": f"Bearer {create_access_token('bystander1', 'bystander@test.com')}"}
+    assert env["client"].get("/wallet/settings", headers=addressed, follow_redirects=False).status_code == 403
+    env["repo"].enqueue_notice(
+        "allowance.100:addressed1:2026-10", "allowance.100", {"user_id": "addressed1"}, {"window": "2026-10"}
+    )
+    settings = env["client"].get("/wallet/settings", headers=addressed, follow_redirects=False)
+    assert settings.status_code == 200, settings.text[:300]
+    assert env["client"].get("/wallet", headers=addressed, follow_redirects=False).status_code == 403
+    assert env["client"].get("/wallet/allowances", headers=addressed, follow_redirects=False).status_code == 403
+    assert env["client"].get("/api/v1/wallet/overview", headers=addressed).status_code == 403
+    assert env["client"].get("/wallet/settings", headers=bystander, follow_redirects=False).status_code == 403
 
 
 def _drop_wallets(env):

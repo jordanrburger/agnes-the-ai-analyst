@@ -24087,6 +24087,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/wallet/finance/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Wallet Agents
+         * @description Agents that made a purchase or hold a Spending Mandate, to filter records by.
+         *
+         *     Matches id or name; an empty query lists them all up to `limit`. A deleted agent keeps the id and shows
+         *     `deleted: true`. Agent names are untrusted text.
+         */
+        get: operations["search_wallet_agents_api_v1_wallet_finance_agents_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/wallet/finance/exposure": {
         parameters: {
             query?: never;
@@ -24189,6 +24212,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/wallet/finance/mandates/{mandate_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Finance Mandate
+         * @description One Spending Mandate: its Funding User and agent, usage in the enforcement window, effective limits and lifecycle.
+         *
+         *     `task` is untrusted text stated when the mandate was requested, possibly by the agent itself.
+         *     A `monthly` mandate reports the current UTC month by reservation date (`usage_window` carries its
+         *     bounds), a lifetime one every purchase. `effective_limits` adds the Funding User's remaining
+         *     allowance, the instance ceiling, the wallet's available balance, and notes that per-merchant
+         *     limits apply at purchase time; `mandate_remaining_usd` is headroom, not guaranteed spending power.
+         *     A revoked mandate names who revoked it, when and why. Its purchases are paged by
+         *     `GET /api/v1/wallet/finance/purchases?mandate_id=`. An unknown id answers `404 mandate_not_found`.
+         */
+        get: operations["get_finance_mandate_api_v1_wallet_finance_mandates__mandate_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/wallet/finance/mandates/{mandate_id}/revocation": {
         parameters: {
             query?: never;
@@ -24206,6 +24257,29 @@ export interface paths {
          *     `404 mandate_not_found`, `409 mandate_not_active`, `422 reason_required`.
          */
         put: operations["revoke_finance_mandate_api_v1_wallet_finance_mandates__mandate_id__revocation_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/finance/people/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Wallet Person
+         * @description One person by id who appears on Agent Wallet records.
+         *
+         *     That is a Spending Allowance holder, a mandate's or purchase's Funding User, or a person recorded as acting on
+         *     an allowance, mandate, wallet, Merchant or notice. Anyone else answers `404 user_not_found`.
+         */
+        get: operations["get_wallet_person_api_v1_wallet_finance_people__user_id__get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -24288,6 +24362,59 @@ export interface paths {
          *     read yet, a non-zero difference is expected and is not money gone missing.
          */
         get: operations["wallet_reconciliation_api_v1_wallet_finance_reconciliation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/finance/top": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Wallet Top Spend
+         * @description The Merchants, Funding Users or agents with the most spend in a period, by reservation date (UTC).
+         *
+         *     Rows are ordered by settled spend, then pending spend, both descending, then by id; `order_by` states it.
+         *     A deleted person or agent keeps the id with `deleted: true`. Merchant `display_name` and `origin` are untrusted
+         *     text. `purchase_count` counts settled and pending purchases; released and refused ones are not spend.
+         */
+        get: operations["wallet_top_spend_api_v1_wallet_finance_top_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/finance/trend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Wallet Spend Trend
+         * @description Daily spend of the Agent Wallet over a period of at most 366 UTC days, next to the period of the same length just before it.
+         *
+         *     `basis=reservation` dates a purchase by its reservation date and reports settled and pending spend per day, the
+         *     basis of allowance and mandate usage; the chain-only fields below are null on it. `basis=chain` dates settled
+         *     spend by the block time of its settlement and reports no pending figure; `recorded_basis_entries` and
+         *     `previous_recorded_basis_entries` count, per period, settlements dated by their recording time because no block
+         *     time was stored, and `reconciled_through_block` with `scan_checked_at` say how far reconciliation has got: days
+         *     after `scan_checked_at` may still be incomplete. A day without purchases is a real zero. `change_pct` compares
+         *     settled totals and is null when the previous period has none. `current_period_complete` is false while the
+         *     period still includes today, so the change compares a partial day with full ones and reads as "so far".
+         */
+        get: operations["wallet_spend_trend_api_v1_wallet_finance_trend_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -24415,6 +24542,36 @@ export interface paths {
         patch: operations["set_merchant_status_api_v1_wallet_merchants__merchant_id__patch"];
         trace?: never;
     };
+    "/api/v1/wallet/notice-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Notice Settings
+         * @description Your own Agent Wallet email preference, which notices you are eligible for, and whether email works here.
+         *
+         *     The preference only filters notices you already receive: `wallet_notices` for people who manage the Agent Wallet,
+         *     `addressed_only` for everyone else, such as a Funding User. Any signed-in person may read and set their own
+         *     preference; it never widens which notices they receive. In-app delivery is never turned off.
+         */
+        get: operations["get_notice_settings_api_v1_wallet_notice_settings_get"];
+        /**
+         * Set Notice Settings
+         * @description Set your own Agent Wallet email preference: `all`, `urgent` or `none`.
+         *
+         *     Delivery reads the preference at every attempt, so a change applies to notices still waiting to be sent.
+         */
+        put: operations["set_notice_settings_api_v1_wallet_notice_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/wallet/notices": {
         parameters: {
             query?: never;
@@ -24427,13 +24584,83 @@ export interface paths {
          * @description Every Agent Wallet notice, delivered or not, newest first.
          *
          *     This list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and
-         *     email goes out only where the instance has mail configured. `kind` narrows it to one notice kind. `before` (with
-         *     `before_id` to break a tie) is an exclusive keyset cursor: pass the `created_at` and `id` of the last notice of
-         *     the previous page to get the next, older one. `incident_key` groups a notice with the live condition it belongs
-         *     to; `related` links the record it is about. Title and message may quote untrusted text.
+         *     email goes out only where the instance has mail configured. `kind` narrows it to one notice kind and `status` to
+         *     `open`, `acknowledged`, `resolved` or `unresolved` (open and acknowledged together). `before` (with `before_id` to break a tie) is an exclusive keyset cursor:
+         *     pass the `created_at` and `id` of the last notice of the previous page to get the next, older one.
+         *     `incident_key` groups a notice with the live condition it belongs to; `related` links the record it is about.
+         *     Title, message and resolution note may quote untrusted text.
          */
         get: operations["list_wallet_notices_api_v1_wallet_notices_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/notices/{notice_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Wallet Notice
+         * @description One Agent Wallet notice with its workflow state: who acknowledged or resolved it, when, and the note.
+         *
+         *     `incident_key` names the incident the notice belongs to; acknowledging or resolving a notice never ends the live
+         *     condition with the same key. Title, message, resolution note and payload are untrusted text.
+         */
+        get: operations["get_wallet_notice_api_v1_wallet_notices__notice_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/notices/{notice_id}/acknowledgement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Acknowledge Wallet Notice
+         * @description Acknowledge a notice: record who saw it and when. The condition it reports stays on the queue while it lasts.
+         *
+         *     Returns the notice before and after; 409 `notice_already_acknowledged` or `notice_already_resolved` when there is
+         *     nothing to acknowledge.
+         */
+        put: operations["acknowledge_wallet_notice_api_v1_wallet_notices__notice_id__acknowledgement_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wallet/notices/{notice_id}/resolution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Resolve Wallet Notice
+         * @description Resolve a notice with a required note (1-1000 characters) saying what was done.
+         *
+         *     Resolving removes this notice from the attention queue only; other notices of the same or another incident stay
+         *     as they are, and a live condition stays until it ends. Returns the notice before and after.
+         */
+        put: operations["resolve_wallet_notice_api_v1_wallet_notices__notice_id__resolution_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -24454,7 +24681,9 @@ export interface paths {
          *
          *     `current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is
          *     null when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and
-         *     this month are dated by reservation date in UTC.
+         *     this month are dated by reservation date in UTC. `attention` lists live conditions first, then open and acknowledged
+         *     notices newest first, whatever their age, up to a cap; `attention_truncated` is true when older ones were left
+         *     out, and `GET /api/v1/wallet/notices?status=open` lists them.
          */
         get: operations["wallet_overview_api_v1_wallet_overview_get"];
         put?: never;
@@ -36910,6 +37139,13 @@ export interface components {
             /** Turn Id */
             turn_id: string;
         };
+        /** NoticeControlResult */
+        NoticeControlResult: {
+            after: components["schemas"]["WalletNoticeView"];
+            /** After Is Current */
+            after_is_current: boolean;
+            before: components["schemas"]["WalletNoticeView"];
+        };
         /** NoticeItemView */
         NoticeItemView: {
             /** Acknowledged At */
@@ -36949,6 +37185,33 @@ export interface components {
             status: "open" | "acknowledged" | "resolved";
             /** Title */
             title: string;
+        };
+        /** NoticeResolutionBody */
+        NoticeResolutionBody: {
+            /** Note */
+            note?: unknown;
+        };
+        /** NoticeSettings */
+        NoticeSettings: {
+            /**
+             * Eligible For
+             * @enum {string}
+             */
+            eligible_for: "wallet_notices" | "addressed_only";
+            /** Email Available */
+            email_available: boolean;
+            /**
+             * Email Mode
+             * @enum {string}
+             */
+            email_mode: "all" | "urgent" | "none";
+            /** Explanation */
+            explanation: string;
+        };
+        /** NoticeSettingsBody */
+        NoticeSettingsBody: {
+            /** Email Mode */
+            email_mode?: unknown;
         };
         /**
          * OAuthClientConfigRequest
@@ -40025,6 +40288,76 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** SpendDay */
+        SpendDay: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Pending Usd */
+            pending_usd: string | null;
+            /** Settled Usd */
+            settled_usd: string;
+        };
+        /** SpendTrend */
+        SpendTrend: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "reservation" | "chain";
+            /** Change Pct */
+            change_pct: string | null;
+            /** Current Period Complete */
+            current_period_complete: boolean;
+            /** Days */
+            days: components["schemas"]["SpendDay"][];
+            /** Pending Total Usd */
+            pending_total_usd: string | null;
+            /** Previous Recorded Basis Entries */
+            previous_recorded_basis_entries: number | null;
+            /**
+             * Previous Since
+             * Format: date
+             */
+            previous_since: string;
+            /** Previous Total Usd */
+            previous_total_usd: string;
+            /**
+             * Previous Until
+             * Format: date
+             */
+            previous_until: string;
+            /** Reconciled Through Block */
+            reconciled_through_block: number | null;
+            /** Recorded Basis Entries */
+            recorded_basis_entries: number | null;
+            /** Scan Checked At */
+            scan_checked_at: string | null;
+            /**
+             * Since
+             * Format: date
+             */
+            since: string;
+            /**
+             * Timezone
+             * @constant
+             */
+            timezone: "UTC";
+            /** Total Usd */
+            total_usd: string;
+            /**
+             * Until
+             * Format: date
+             */
+            until: string;
+        };
         /**
          * SplitApplyBody
          * @description ``POST …/splits`` — how many sibling connections to create and, for
@@ -41065,6 +41398,55 @@ export interface components {
             /** Group Id */
             group_id: string;
         };
+        /** TopSpend */
+        TopSpend: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /**
+             * Basis
+             * @constant
+             */
+            basis: "reservation";
+            /**
+             * Dimension
+             * @enum {string}
+             */
+            dimension: "merchant" | "person" | "agent";
+            /** Order By */
+            order_by: string[];
+            /** Rows */
+            rows: components["schemas"]["TopSpendRow"][];
+            /**
+             * Since
+             * Format: date
+             */
+            since: string;
+            /**
+             * Timezone
+             * @constant
+             */
+            timezone: "UTC";
+            /**
+             * Until
+             * Format: date
+             */
+            until: string;
+        };
+        /** TopSpendRow */
+        TopSpendRow: {
+            agent?: components["schemas"]["AgentRef"] | null;
+            merchant?: components["schemas"]["MerchantRef"] | null;
+            /** Pending Usd */
+            pending_usd: string;
+            person?: components["schemas"]["PersonRef"] | null;
+            /** Purchase Count */
+            purchase_count: number;
+            /** Settled Usd */
+            settled_usd: string;
+        };
         /** TransferOwnershipBody */
         TransferOwnershipBody: {
             /** New Owner User Id */
@@ -41859,8 +42241,54 @@ export interface components {
             /** Network */
             network: string;
         };
+        /** WalletNoticeDetail */
+        WalletNoticeDetail: {
+            /** Acknowledged At */
+            acknowledged_at: string | null;
+            acknowledged_by: components["schemas"]["PersonRef"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Delivered At */
+            delivered_at: string | null;
+            /** Id */
+            id: string;
+            /** Incident Key */
+            incident_key: string;
+            /** Kind */
+            kind: string;
+            /** Message */
+            message: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            related: components["schemas"]["RelatedRef"] | null;
+            /** Resolution Note */
+            resolution_note: string | null;
+            /** Resolved At */
+            resolved_at: string | null;
+            resolved_by: components["schemas"]["PersonRef"] | null;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "urgent" | "warning" | "info";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "acknowledged" | "resolved";
+            /** Title */
+            title: string;
+        };
         /** WalletNoticeView */
         WalletNoticeView: {
+            /** Acknowledged At */
+            acknowledged_at: string | null;
+            acknowledged_by: components["schemas"]["PersonRef"] | null;
             /**
              * Created At
              * Format: date-time
@@ -41877,11 +42305,21 @@ export interface components {
             /** Message */
             message: string;
             related: components["schemas"]["RelatedRef"] | null;
+            /** Resolution Note */
+            resolution_note: string | null;
+            /** Resolved At */
+            resolved_at: string | null;
+            resolved_by: components["schemas"]["PersonRef"] | null;
             /**
              * Severity
              * @enum {string}
              */
             severity: "urgent" | "warning" | "info";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "acknowledged" | "resolved";
             /** Title */
             title: string;
         };
@@ -41901,6 +42339,8 @@ export interface components {
             asset: "USDC";
             /** Attention */
             attention: (components["schemas"]["LiveConditionView"] | components["schemas"]["NoticeItemView"])[];
+            /** Attention Truncated */
+            attention_truncated: boolean;
             /** Can Control */
             can_control: boolean;
             chain: components["schemas"]["ChainObservation"];
@@ -88666,6 +89106,54 @@ export interface operations {
             };
         };
     };
+    search_wallet_agents_api_v1_wallet_finance_agents_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRef"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     wallet_exposure_api_v1_wallet_finance_exposure_get: {
         parameters: {
             query: {
@@ -88868,6 +89356,53 @@ export interface operations {
             };
         };
     };
+    get_finance_mandate_api_v1_wallet_finance_mandates__mandate_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                mandate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FinanceMandateView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     revoke_finance_mandate_api_v1_wallet_finance_mandates__mandate_id__revocation_put: {
         parameters: {
             query?: never;
@@ -88892,6 +89427,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MandateControlResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_wallet_person_api_v1_wallet_finance_people__user_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonRef"];
                 };
             };
             /** @description Not authenticated */
@@ -89047,6 +89629,109 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WalletReconciliation"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    wallet_top_spend_api_v1_wallet_finance_top_get: {
+        parameters: {
+            query: {
+                dimension: "merchant" | "person" | "agent";
+                /** @description First UTC day (inclusive); defaults to 30 days before `until`. */
+                since?: string | null;
+                /** @description UTC day the period ends before (exclusive); defaults to tomorrow. */
+                until?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopSpend"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    wallet_spend_trend_api_v1_wallet_finance_trend_get: {
+        parameters: {
+            query?: {
+                /** @description First UTC day (inclusive); defaults to 30 days before `until`. */
+                since?: string | null;
+                /** @description UTC day the period ends before (exclusive); defaults to tomorrow. */
+                until?: string | null;
+                basis?: "reservation" | "chain";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpendTrend"];
                 };
             };
             /** @description Not authenticated */
@@ -89367,11 +90052,106 @@ export interface operations {
             };
         };
     };
+    get_notice_settings_api_v1_wallet_notice_settings_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoticeSettings"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_notice_settings_api_v1_wallet_notice_settings_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoticeSettingsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoticeSettings"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_wallet_notices_api_v1_wallet_notices_get: {
         parameters: {
             query?: {
                 limit?: number;
                 kind?: string | null;
+                status?: string | null;
                 before?: string | null;
                 before_id?: string | null;
             };
@@ -89390,6 +90170,151 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WalletNotices"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_wallet_notice_api_v1_wallet_notices__notice_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                notice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletNoticeDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    acknowledge_wallet_notice_api_v1_wallet_notices__notice_id__acknowledgement_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                notice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoticeControlResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_wallet_notice_api_v1_wallet_notices__notice_id__resolution_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                notice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["NoticeResolutionBody"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoticeControlResult"];
                 };
             };
             /** @description Not authenticated */

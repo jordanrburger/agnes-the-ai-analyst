@@ -29,6 +29,16 @@ export const mandatesKeys = {
       query.agent ?? '',
       query.mandate ?? '',
     ] as const,
+  page: (query: MandateQuery) =>
+    [
+      'wallet',
+      'mandates',
+      'first-page',
+      query.status ?? '',
+      query.user ?? '',
+      query.agent ?? '',
+      query.mandate ?? '',
+    ] as const,
 }
 
 export function mandatesApi(api: ApiClient) {

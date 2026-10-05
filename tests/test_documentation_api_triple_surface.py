@@ -59,6 +59,11 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/wallet/finance/exposure": ("admin wallet exposure", "wallet_exposure"),
     "/api/v1/wallet/finance/mandates": ("admin wallet mandates", "wallet_mandates"),
     "/api/v1/wallet/finance/funding-users": ("admin wallet funding-users", "wallet_funding_users"),
+    "/api/v1/wallet/finance/trend": ("admin wallet trend", "wallet_spend_trend"),
+    "/api/v1/wallet/finance/top": ("admin wallet top", "wallet_top_spend"),
+    "/api/v1/wallet/finance/agents": ("admin wallet agents", "wallet_agents"),
+    "/api/v1/wallet/finance/mandates/{mandate_id}": ("admin wallet mandate show", "wallet_mandate"),
+    "/api/v1/wallet/notices/{notice_id}": ("admin wallet notice show", "wallet_notice"),
     "/api/v1/wallet/finance/access": ("admin wallet access list", "wallet_access_overview"),
     "/api/v1/wallet/finance/access/usage": ("admin wallet access usage", "wallet_access_overview"),
     "/api/v1/wallet/purchases": ("wallet buy", "wallet_paid_fetch"),
@@ -1503,6 +1508,12 @@ _EXEMPT: dict[str, str] = {
         "'spending-authority writes are human-only' exemption in "
         "CONTRIBUTING.md"
     ),
+    "/api/v1/wallet/finance/people/{user_id}": (
+        "Identity lookup behind the /wallet person page, so a person who "
+        "only acted on a wallet control or notice still resolves — no CLI command "
+        "or MCP tool: every Agent Wallet record the CLI and MCP return "
+        "already carries each person's name and email"
+    ),
     "/api/v1/wallet/allowances/{user_id}": (
         "Spending Allowance write — CLI-reachable via `agnes admin wallet "
         "allowance set`, never MCP-exposed: spending authority; never MCP, "
@@ -1540,6 +1551,23 @@ _EXEMPT: dict[str, str] = {
         "finance people's lasting record of alerts the wallet already "
         "pushed to them in-app and by email; an agent reads its own budget "
         "through `wallet_status`"
+    ),
+    "/api/v1/wallet/notices/{notice_id}/acknowledgement": (
+        "Agent Wallet notice acknowledgement — CLI-reachable via `agnes admin "
+        "wallet notice ack`, never MCP-exposed: a human-only finance workflow "
+        "step that records who took the notice on; an agent reads the notice "
+        "through `wallet_notice`"
+    ),
+    "/api/v1/wallet/notices/{notice_id}/resolution": (
+        "Agent Wallet notice resolution — CLI-reachable via `agnes admin "
+        "wallet notice resolve --note`, never MCP-exposed: a human-only "
+        "finance workflow step that closes the notice with the person's note; "
+        "an agent reads the notice through `wallet_notice`"
+    ),
+    "/api/v1/wallet/notice-settings": (
+        "Personal Agent Wallet email preference — CLI-reachable via `agnes "
+        "admin wallet notice-settings`, never MCP-exposed: a human's own "
+        "delivery preference, read and set only with a human credential"
     ),
     "/api/v1/wallet/merchants/{merchant_id}": (
         "Merchant block, promote and reset — CLI-reachable via `agnes admin "

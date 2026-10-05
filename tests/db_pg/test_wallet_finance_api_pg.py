@@ -652,7 +652,7 @@ def test_merchant_reason_kept_for_limits_and_reset(env):
     )
 
 
-def test_merchant_identities_are_looked_up_once_per_request(env, monkeypatch):
+def test_merchant_identities_are_joined_not_looked_up(env, monkeypatch):
     from src.repositories import users_repo
 
     for i in range(3):
@@ -669,7 +669,7 @@ def test_merchant_identities_are_looked_up_once_per_request(env, monkeypatch):
     monkeypatch.setattr(cls, "get_by_id", counting)
     rows = env["client"].get(f"{API}/merchants", headers=env["fin"]).json()
     assert sum(1 for r in rows if r["status_changed_by"]) == 3
-    assert asked.count("owner1") == 1
+    assert asked.count("owner1") == 0
 
 
 def test_purchase_detail_block_time_falls_back_to_the_chain_event(env):
@@ -718,3 +718,23 @@ def test_notice_of_an_old_wallet_keeps_that_wallets_incident(env):
     assert f"overdue_settlement:wallet:{old}" in keys
     orphan = next(n for n in notices.values() if n["related"] is None)
     assert orphan["incident_key"] == f"notice:{orphan['id']}"
+
+
+def test_person_lookup_only_for_people_on_wallet_records(env):
+    reader = _reader(env)
+
+    def lookup(user_id):
+        return env["client"].get(f"{API}/finance/people/{user_id}", headers=reader)
+
+    holder = lookup("owner1")
+    assert holder.status_code == 200, holder.text
+    assert holder.json() == {"id": "owner1", "name": "Owner", "email": "owner@test.com", "deleted": False}
+    assert lookup("admin1").status_code == 200
+    unrelated = lookup("fin1")
+    assert unrelated.status_code == 404 and unrelated.json()["detail"]["code"] == "user_not_found"
+    assert lookup("nobody").status_code == 404
+    env["repo"].enqueue_notice("p1", "wallet.topup", {"grant": "wallet"}, {"amount_atomic": USD})
+    notice_id = env["client"].get(f"{API}/notices", headers=env["fin"]).json()["notices"][0]["id"]
+    assert env["client"].put(f"{API}/notices/{notice_id}/acknowledgement", headers=env["fin"]).status_code == 200
+    assert lookup("fin1").status_code == 200
+    assert env["client"].get(f"{API}/finance/people/owner1", headers=env["owner"]).status_code == 403

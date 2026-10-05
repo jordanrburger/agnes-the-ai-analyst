@@ -13,7 +13,7 @@ export const Route = createFileRoute('/wallet/notices')({
 })
 
 function WalletNoticesRoute() {
-  const { api } = Route.useRouteContext()
+  const { api, bootstrap } = Route.useRouteContext()
   const search = validateNoticeSearch(Route.useSearch())
   const navigate = Route.useNavigate()
   const client = useMemo(() => noticesApi(api), [api])
@@ -33,6 +33,8 @@ function WalletNoticesRoute() {
           search={search}
           onSearch={onSearch}
           network={overview?.network}
+          canChat={bootstrap.user.can_chat === true}
+          canControl={overview?.can_control === true}
           liveCount={overview ? liveConditions(overview).length : undefined}
         />
       }
