@@ -2666,6 +2666,7 @@ def test_writing_style_detail_shows_limits_avoid_list_and_examples(web_client, o
     assert 'id="cs-showcase-doc"' in text and 'id="cs-showcase-src"' in text
     assert "after an administrator imports the worked examples" in text
     assert "<h3>Sections</h3>" not in text
+    assert 'id="cs-older-version"' not in text
 
 
 def test_add_content_system_prompt_asks_for_type_or_style(web_client, owner_headers):

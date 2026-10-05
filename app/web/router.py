@@ -15863,7 +15863,7 @@ async def artifacts_content_system_detail_page(ref: str, request: Request, user:
             "example": starters.example_markdown(builtin_slug) if show_example else None,
             "example_url": example_url,
             "showcase_url": f"{showcase_url}#style={builtin_slug}" if showcase_url else None,
-            "latest_ref": latest_ref if builtin_slug and not show_example else None,
+            "latest_ref": latest_ref if builtin_slug and latest_ref != found.ref else None,
             "latest_link": builtin_slug,
             "design_systems_count": len(svc.design_systems.list()),
             "content_systems_count": len(_content_system_cards(user)),
