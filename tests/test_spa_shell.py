@@ -79,6 +79,7 @@ def test_load_spa_routes_parses_and_defaults(tmp_path: Path) -> None:
         ({"path": "/x", "spa": True, "detail_back": 1}, "detail_back must be str or null"),
         ({"path": "/x", "spa": True, "stylesheet": "a.css"}, r"unknown field\(s\) \['stylesheet'\]"),
         ({"path": "/x", "spa": True, "legacy": "no"}, "legacy must be bool"),
+        ({"path": "/x", "spa": True, "sheet": "yes"}, "sheet must be bool"),
         ({"path": "/x", "spa": True, "access": 7}, "access must be str or null"),
         ({"path": "/x", "spa": True, "access": "nope"}, "unknown access"),
     ],
@@ -987,3 +988,18 @@ def test_route_entry_carries_the_resolved_detail_back(
     by_path = {e["path"]: e for e in spa.build_bootstrap(PLAIN_USER, "tok", plain, [detail, plain])["routes"]}
     assert by_path["/catalog/p/{slug}"]["detail_back"] == expected
     assert "detail_back" not in by_path["/me"]
+
+
+def test_a_sheet_route_paints_the_page_white_like_the_index_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    routes = [
+        spa.SpaRoute(path="/sheet", spa=True, title="Sheet", chrome="app", admin=False, sheet=True),
+        spa.SpaRoute(path="/plain", spa=True, title="Plain", chrome="app", admin=False),
+    ]
+    client = _shell_client(tmp_path, monkeypatch, routes)
+    (tmp_path / "templates" / "spa_shell.html").write_text("APP|{{ spa_title }}|sheet={{ spa_sheet }}")
+    assert "sheet=True" in client.get("/sheet").text
+    assert "sheet=False" in client.get("/plain").text
+    real = (Path(spa.__file__).parent / "templates" / "spa_shell.html").read_text()
+    assert '{% if spa_sheet %}class="page-sheet"{% endif %}' in real
