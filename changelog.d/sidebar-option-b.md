@@ -8,8 +8,9 @@
 - **Admin is now a mode of the sidebar instead of a second column.** Choosing
   **Admin** swaps the sidebar's contents for the admin sections, with
   **Exit admin** at the top to return to the page you came from, so admin
-  pages get their full width back. Instances using the top-bar layout keep the
-  admin column.
+  pages get their full width back. **API docs** at the foot of the admin
+  menu opens a small menu, and its guides open in a new tab so you stay in
+  admin. Instances using the top-bar layout keep the admin column.
 - **The collapsed sidebar stays collapsed.** Pointing at it no longer slides
   the full sidebar out over the page. Pointing at an icon shows its name
   instead, and an admin section opens its pages in a small menu beside the

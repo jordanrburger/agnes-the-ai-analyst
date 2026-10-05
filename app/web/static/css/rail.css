@@ -1463,23 +1463,29 @@ html[data-ui-layout="rail"] .rail-admin-group__label {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-html[data-ui-layout="rail"] .rail-admin-group__link--out {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-}
-html[data-ui-layout="rail"] .rail-admin-group__out {
-    flex: none;
-    color: var(--ds-text-muted);
-    font-size: 12px;
-}
 html[data-ui-layout="rail"] .rail-admin-nav__sections .rail-i:focus-visible,
 html[data-ui-layout="rail"] .rail-admin-nav__sections .rail-admin-group__link:focus-visible {
     outline-offset: -2px;
 }
-html[data-ui-layout="rail"] .rail-admin-group--docs {
-    margin-top: auto;
-    padding-top: 8px;
+html[data-ui-layout="rail"] .rail-admin-docs {
+    position: relative;
+    flex-shrink: 0;
+    padding-top: 6px;
+}
+html[data-ui-layout="rail"] .rail-admin-docs__sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+html[data-ui-layout="rail"] .rail-admin-docs__out {
+    flex: none;
+    margin-left: auto;
+    padding-left: 10px;
+    color: var(--ds-text-muted);
+    font-size: 12px;
 }
 html[data-ui-layout="rail"] .rail-admin-group__title {
     display: none;
@@ -1559,14 +1565,17 @@ html[data-ui-layout="rail"] .rail-help-chev {
 
 html[data-ui-layout="rail"] .rail-help .rail-i:hover .rail-help-chev,
 html[data-ui-layout="rail"] .rail-help .rail-i:focus-visible .rail-help-chev,
-html[data-ui-layout="rail"] .rail-help .rail-i[aria-expanded="true"] .rail-help-chev {
+html[data-ui-layout="rail"] .rail-help .rail-i[aria-expanded="true"] .rail-help-chev,
+html[data-ui-layout="rail"] .rail-admin-docs .rail-i:hover .rail-help-chev,
+html[data-ui-layout="rail"] .rail-admin-docs .rail-i[aria-expanded="true"] .rail-help-chev {
     opacity: 1;
 }
 
 /* The trigger holds the row hover while its panel is open, so it visibly owns
    what is hanging off it rather than reverting to rest the moment the pointer
    moves into the menu it opened. */
-html[data-ui-layout="rail"] .rail-help .rail-i[aria-expanded="true"] {
+html[data-ui-layout="rail"] .rail-help .rail-i[aria-expanded="true"],
+html[data-ui-layout="rail"] .rail-admin-docs .rail-i[aria-expanded="true"] {
     background: var(--rail-hover-bg);
     color: var(--ds-text-primary);
 }
@@ -3373,6 +3382,12 @@ html[data-ui-layout="rail"] .rail-overflow {
 
     html[data-ui-layout="rail"] .rail.is-nav-open .rail-collapsible {
         display: flex;
+    }
+
+    html[data-ui-layout="rail"] .rail-nav.rail-admin-nav {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        overflow: visible;
     }
 
     html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-collapsible {

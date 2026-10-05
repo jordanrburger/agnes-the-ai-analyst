@@ -417,6 +417,13 @@
       roving: true,
     });
 
+    wire({
+      root: document.getElementById("railDocsMenu"),
+      trigger: document.getElementById("railDocsTrigger"),
+      panel: document.getElementById("railDocsPanel"),
+      roving: true,
+    });
+
     /* ── The account menu ──
      * `data-rail-menu-wired` is on the wrapper in _app_rail.html; see the
      * header for why it is authored there rather than set from here. */

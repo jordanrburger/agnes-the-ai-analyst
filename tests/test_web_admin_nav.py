@@ -473,18 +473,12 @@ class TestAdminNavActiveSection:
             r'aria-expanded="(true|false)"',
             text,
         )
-        # Only the legacy disclosure GROUPS render a header — the destinations
-        # (People, Data, Access) are flat rows with nothing to expand — plus the
-        # API-docs disclosure at the foot, which is a group in the DOM without
-        # being a section (it holds no /admin routes, so it is outside the
-        # inventory the coverage guard walks; see ADMIN_NAV_DOCS).
         group_sections = [s for s in ADMIN_NAV_SECTIONS if s.get("items")]
-        assert len(groups) == len(group_sections) + 1, groups
-        assert "docs" in dict(groups), groups
+        assert len(groups) == len(group_sections), groups
+        assert "docs" not in dict(groups), groups
+        assert 'id="railDocsTrigger"' in text
         by_key = dict(groups)
-        # /admin/users is a DESTINATION's page, so no group is expanded at all —
-        # and the docs disclosure is never expanded server-side on any page.
-        for key in [s["key"] for s in group_sections] + ["docs"]:
+        for key in [s["key"] for s in group_sections]:
             assert by_key[key] == "false", key
 
         # A page inside a group does expand that one, and only it.
@@ -506,7 +500,7 @@ class TestAdminNavActiveSection:
             )
         )
         assert groups2[probe_key] == "true"
-        for key in [s["key"] for s in group_sections] + ["docs"]:
+        for key in [s["key"] for s in group_sections]:
             if key != probe_key:
                 assert groups2[key] == "false", key
 
@@ -517,7 +511,7 @@ class TestAdminNavActiveSection:
         )
         by_body_key = dict(bodies)
         # Same story for the bodies: no group is open on a destination's page.
-        for key in [s["key"] for s in group_sections] + ["docs"]:
+        for key in [s["key"] for s in group_sections]:
             assert by_body_key[key] == " hidden", key
 
 
@@ -1060,6 +1054,16 @@ class TestRailCollapseCss:
         reveal = ADMIN_NAV_JS.split("function revealBody(group) {", 1)[1].split("\n  }\n", 1)[0]
         assert "scrollBy" in reveal and "prefers-reduced-motion" in reveal
 
+    def test_api_docs_is_a_menu_whose_links_open_in_a_new_tab(self) -> None:
+        rail = ADMIN_NAV_HTML.split("{% if admin_nav_placement == 'rail' %}", 1)[1].split('<aside class="admin-nav"', 1)[0]
+        docs = rail.split('<div class="rail-admin-docs" id="railDocsMenu">', 1)[1]
+        assert 'aria-haspopup="menu"' in docs and 'role="menu"' in docs
+        assert 'target="_blank" rel="noopener"' in docs, "the docs pages would take the admin out of admin mode"
+        assert "(opens in a new tab)" in docs
+        scroll = rail.split("data-admin-nav-scroll>", 1)[1].split('<div class="rail-admin-docs"', 1)[0]
+        assert "admin_nav_docs" not in scroll, "inside the scroll area the menu would be clipped"
+        assert 'getElementById("railDocsMenu")' in RAIL_MENU_JS
+
     def test_admin_sections_open_as_a_flyout_in_the_strip(self) -> None:
         css = re.sub(r"/\*.*?\*/", "", self._desktop_block(), flags=re.S)
         flyout = css.split(".rail.rail-icon-mode .rail-admin-group.is-flyout > .rail-admin-group__body {", 1)[1].split("}", 1)[0]
@@ -1078,7 +1082,7 @@ class TestRailCollapseCss:
         assert "is-flyout" in ADMIN_NAV_JS
         assert 'classList.contains("rail-icon-mode")' in ADMIN_NAV_JS
         assert '"Escape"' in ADMIN_NAV_JS
-        assert ADMIN_NAV_HTML.count('class="rail-admin-group__title" aria-hidden="true"') == 2
+        assert ADMIN_NAV_HTML.count('class="rail-admin-group__title" aria-hidden="true"') == 1
     def test_both_widths_animate_and_the_page_moves_with_them(self) -> None:
         """The toggle animates in BOTH directions, and the page's clearance
         travels with the rail rather than snapping ahead of it.

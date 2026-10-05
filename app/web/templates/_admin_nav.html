@@ -79,22 +79,25 @@
         </div>
         {% endif %}
         {% endfor %}
-        <div class="rail-admin-group rail-admin-group--docs" data-admin-nav-group="docs">
-            <button type="button" class="rail-i rail-admin-group__hd" data-admin-nav-toggle
-                    aria-expanded="false" aria-controls="admin-nav-body-docs">
-                {{ ico.icon('doc', 16) }}
-                <span class="rail-i-label">API docs</span>
-                {{ ico.icon('chevron', 14, 'rail-admin-group__chev') }}
-            </button>
-            <div class="rail-admin-group__body" data-admin-nav-body id="admin-nav-body-docs" hidden>
-                <div class="rail-admin-group__title" aria-hidden="true">API docs</div>
-                {% for item in admin_nav_docs %}
-                <a class="rail-admin-group__link rail-admin-group__link--out" href="{{ item['href'] }}">
-                    <span class="rail-admin-group__label">{{ item['label'] }}</span>
-                    <span class="rail-admin-group__out" aria-hidden="true">↗</span>
-                </a>
-                {% endfor %}
-            </div>
+    </div>
+    <div class="rail-admin-docs" id="railDocsMenu">
+        <button type="button" class="rail-i" id="railDocsTrigger"
+                aria-haspopup="menu" aria-expanded="false" aria-controls="railDocsPanel">
+            {{ ico.icon('doc', 16) }}
+            <span class="rail-i-label">API docs</span>
+            <svg class="rail-help-chev" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M9.5 5.5 16 12l-6.5 6.5" stroke="currentColor" stroke-width="1.8"
+                      stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+        </button>
+        <div class="rail-help-panel" id="railDocsPanel" role="menu" aria-label="API docs" hidden>
+            {% for item in admin_nav_docs %}
+            <a class="rail-help-item" role="menuitem" href="{{ item['href'] }}" target="_blank" rel="noopener">
+                <span>{{ item['label'] }}</span>
+                <span class="rail-admin-docs__out" aria-hidden="true">↗</span>
+                <span class="rail-admin-docs__sr">(opens in a new tab)</span>
+            </a>
+            {% endfor %}
         </div>
     </div>
 </div>
