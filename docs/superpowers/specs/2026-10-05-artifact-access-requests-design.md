@@ -129,7 +129,7 @@ group grant.
   linked from notifications.
 - REST: `POST /api/artifacts/access-requests` (by share id),
   `GET /api/artifacts/{id}/access-requests` (owner/Admin),
-  `POST /api/artifacts/access-requests/{rid}/approve|decline` (owner/Admin),
+  `POST /api/artifacts/access-requests/{rid}/decision` with `{"decision": "approve"|"decline"}` (owner/Admin),
   `GET /api/artifacts/access-requests/mine?share_id=` (requester's page state).
   Request visibility: requester, current owner, Admin.
 - CLI: `agnes artifact access-requests list|approve|decline`.
