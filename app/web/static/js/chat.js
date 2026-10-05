@@ -8436,6 +8436,7 @@ function syncActivityIndicator({ immediate = false } = {}) {
     clearTimeout(_activitySettleTimer);
     _activitySettleTimer = null;
   }
+  labelStreamingAnswer(_turnInFlight ? turnPhaseLabel(_turnPhase) : "");
   if (!_turnInFlight || _turnShowsItsOwnActivity()) {
     clearThinkingPlaceholder();
     return;
@@ -8450,6 +8451,12 @@ function syncActivityIndicator({ immediate = false } = {}) {
     // long enough for the very frame that makes this wrong to have landed.
     if (_turnInFlight && !_turnShowsItsOwnActivity()) showThinkingPlaceholder(turnPhaseLabel(_turnPhase));
   }, _ACTIVITY_SETTLE_MS);
+}
+
+function labelStreamingAnswer(label) {
+  if (!currentAssistantBody) return;
+  if (label) currentAssistantBody.setAttribute("data-phase-label", label);
+  else currentAssistantBody.removeAttribute("data-phase-label");
 }
 
 function showThinkingPlaceholder(label) {

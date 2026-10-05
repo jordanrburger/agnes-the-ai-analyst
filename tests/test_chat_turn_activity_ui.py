@@ -90,6 +90,15 @@ const jumpBtn = { classes: new Set(), classList: {
 
 // --- the state the derivation reads -------------------------------------
 let currentAssistantArticle = null;   // a streaming bubble (carries its own caret)
+let currentAssistantBody = null;
+const streamingBody = () => {
+  const attrs = {};
+  return {
+    attrs,
+    setAttribute(name, value) { attrs[name] = String(value); },
+    removeAttribute(name) { delete attrs[name]; },
+  };
+};
 const inFlightToolCalls = new Map();  // running tool cards
 /** Approval / question cards still marked is-running. Modelled as real
  *  objects so the turn-end cleanup can operate on them. */
@@ -632,4 +641,27 @@ def test_a_phase_change_relabels_the_placeholder_in_place_on_the_same_tick():
         "same": True,
         "onScreen": 1,
         "armed": [],
+    }
+
+
+def test_a_tool_call_being_written_under_a_streaming_answer_is_labelled_on_it():
+    result = _node(
+        """
+        setTurnInFlight(true, { immediate: true });
+        currentAssistantArticle = {}; currentAssistantBody = streamingBody();
+        const body = currentAssistantBody;
+        syncActivityIndicator();
+        const streaming = { ...body.attrs };
+        _turnPhase = { type: "status", kind: "tool_input", tool: "mcp__host__query" };
+        syncActivityIndicator();
+        const writingTool = { ...body.attrs, dots: thinkingEl !== null };
+        _turnPhase = null;
+        syncActivityIndicator();
+        out({ streaming, writingTool, toolCallLanded: { ...body.attrs } });
+        """
+    )
+    assert result == {
+        "streaming": {},
+        "writingTool": {"data-phase-label": "label:tool_input", "dots": False},
+        "toolCallLanded": {},
     }

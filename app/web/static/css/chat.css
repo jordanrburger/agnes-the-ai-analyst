@@ -788,6 +788,7 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
    a label that says the turn is still going. Same element, so nothing reflows
    underneath the reader; the compound selector means it disappears the moment
    `is-streaming` does. */
+.msg.is-streaming .msg-body[data-phase-label]::after,
 .msg.is-streaming.is-trailing .msg-body::after {
   content: "Finishing\2026";
   display: inline-block;
@@ -802,10 +803,13 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   animation: cloudchat-tail-pulse 1.4s ease-in-out infinite;
 }
 
+.msg.is-streaming .msg-body[data-phase-label]::after { content: attr(data-phase-label); }
+
 @keyframes cloudchat-tail-pulse { 50% { opacity: 0.55; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .msg.is-streaming.is-trailing .msg-body::after { animation: none; }
+  .msg.is-streaming.is-trailing .msg-body::after,
+  .msg.is-streaming .msg-body[data-phase-label]::after { animation: none; }
 }
 
 /* Actions row (timestamp + copy) — revealed on hover or copy-button
