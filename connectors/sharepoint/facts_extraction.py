@@ -1348,7 +1348,15 @@ def resolve_vertex_region(
     if vertex is not None:
         from connectors.llm.vertex_provider import vertex_region_for_model
 
-        mapped = vertex_region_for_model(model or _model(), vertex[1])
+        try:
+            pass_model = model or _model()
+        except ValueError:
+            return vertex[1], "instance:ai.vertex"
+        try:
+            mapped = vertex_region_for_model(pass_model, vertex[1])
+        except ValueError as exc:
+            logger.warning("facts extraction: %s", exc)
+            return None, "invalid:ai.vertex.model_regions"
         if mapped != vertex[1]:
             return mapped, "instance:ai.vertex.model_regions"
         return vertex[1], "instance:ai.vertex"
@@ -2638,7 +2646,10 @@ def _build_facts_client(
                 "ai.vertex.region) in instance.yaml, or the ANTHROPIC_VERTEX_PROJECT_ID env var"
             )
         project_id, default_region = vertex
-        region = vertex_region or vertex_region_for_model(model, default_region)
+        try:
+            region = vertex_region or vertex_region_for_model(model, default_region)
+        except ValueError as exc:
+            raise FactsExtractionUnavailable(str(exc)) from exc
         return create_vertex_client(project_id=project_id, region=region, timeout=timeout_s), _vertex_model_id(model)
 
     from src.anonymization_ner import DetectionUnavailable, build_client

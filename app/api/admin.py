@@ -443,6 +443,8 @@ def _validate_ai_vertex_model_regions(sections: dict[str, dict[str, Any]]) -> No
     from connectors.llm.vertex_provider import base_model_id, is_valid_vertex_region
 
     for model, region in model_regions.items():
+        if region is None:
+            continue
         if not isinstance(model, str) or not base_model_id(model).startswith("claude-"):
             raise HTTPException(
                 status_code=422,

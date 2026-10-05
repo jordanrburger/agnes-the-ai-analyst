@@ -172,6 +172,23 @@ def test_an_explicit_fact_extraction_region_beats_model_regions(monkeypatch):
     assert resolve_vertex_region(None, model="claude-haiku-4-5") == ("us-east5", "instance")
 
 
+def test_a_malformed_mapping_does_not_break_fact_region_resolution(monkeypatch):
+    from connectors.sharepoint.facts_extraction import resolve_vertex_region
+
+    monkeypatch.setattr("connectors.llm.factory.vertex_config_or_none", lambda *a, **k: ("proj", "eu"))
+    _model_regions(monkeypatch, {"claude-haiku-4-5": "europe-west1.evil.example"})
+    assert resolve_vertex_region(None, model="claude-haiku-4-5") == (None, "invalid:ai.vertex.model_regions")
+
+
+def test_a_vertex_fact_pass_refuses_a_malformed_mapping_cleanly(monkeypatch):
+    from connectors.sharepoint import facts_extraction
+
+    monkeypatch.setattr("connectors.llm.factory.vertex_config_or_none", lambda *a, **k: ("proj", "eu"))
+    _model_regions(monkeypatch, {"claude-haiku-4-5": "europe-west1.evil.example"})
+    with pytest.raises(facts_extraction.FactsExtractionUnavailable, match="model_regions"):
+        facts_extraction._build_facts_client("vertex", "claude-haiku-4-5", 30.0)
+
+
 def test_the_fact_extraction_client_follows_model_regions_when_no_region_was_resolved(monkeypatch):
     from connectors.sharepoint import facts_extraction
 
@@ -256,6 +273,17 @@ def test_server_config_saves_model_regions(seeded_app):
 
     loaded = yaml.safe_load((_state_dir() / "instance.yaml").read_text())
     assert loaded["ai"]["vertex"]["model_regions"] == HAIKU_EU
+
+
+def test_server_config_removes_a_model_region_with_null(seeded_app):
+    assert _post_ai(seeded_app, {"vertex": {"model_regions": HAIKU_EU}}).status_code == 200
+    resp = _post_ai(seeded_app, {"vertex": {"model_regions": {"claude-haiku-4-5": None}}})
+    assert resp.status_code == 200, resp.text
+
+    from app.secrets import _state_dir
+
+    loaded = yaml.safe_load((_state_dir() / "instance.yaml").read_text())
+    assert "claude-haiku-4-5" not in ((loaded.get("ai") or {}).get("vertex") or {}).get("model_regions", {})
 
 
 @pytest.mark.parametrize(
