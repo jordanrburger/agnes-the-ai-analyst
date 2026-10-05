@@ -1839,7 +1839,7 @@ class TestRailWorkingSet:
         _enable_chat(web_client, monkeypatch)
         rail = web_client.get("/library", cookies=admin_cookie).text
         rail = rail.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-        assert ">Recent chats<" in rail and ">Pinned<" in rail
+        assert ">Chats<" in rail and ">Recent chats<" not in rail and ">Pinned<" not in rail
         assert "Show less" not in rail and "rail-history-more" not in rail
         recent = rail.split('id="rail-chats"', 1)[1].split("</section>", 1)[0]
         assert '<a class="rail-history-all" href="/chats">View all</a>' in recent

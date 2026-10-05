@@ -1065,7 +1065,8 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] {
     border: 1px solid transparent;
 }
 
-html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] + li[data-id] {
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] + li[data-id],
+html[data-ui-layout="rail"] .rail-history #pinned-chat-list:has(li[data-id]) + #chat-list > li[data-id]:first-child {
     margin-top: 2px;
 }
 
@@ -1318,14 +1319,6 @@ html[data-ui-layout="rail"] .rail-history-all {
 html[data-ui-layout="rail"] .rail-history-all:hover {
     background: var(--rail-hover-bg);
     color: var(--ds-text-secondary);
-}
-
-html[data-ui-layout="rail"] .rail-history-all--pinned {
-    display: none;
-}
-
-html[data-ui-layout="rail"] .rail-history-body:has(> #rail-chats[hidden]) .rail-history-all--pinned {
-    display: inline;
 }
 
 html[data-ui-layout="rail"] .rail-history-all[aria-current="page"] {

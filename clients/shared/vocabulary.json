@@ -47,16 +47,8 @@
         "selector": "#rail-search-trigger .rail-i-label"
       }
     },
-    "rail.pinned": {
-      "text": "Pinned",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/_app_rail.html",
-        "selector": "#rail-pinned .rail-chatsec-title"
-      }
-    },
-    "rail.recent_chats": {
-      "text": "Recent chats",
+    "rail.chats_heading": {
+      "text": "Chats",
       "vars": [],
       "web": {
         "file": "app/web/templates/_app_rail.html",
@@ -1256,10 +1248,15 @@
       "vars": [],
       "rationale": "Generic in-flight state for a native list."
     },
+    "rail.pinned": {
+      "text": "Pinned",
+      "vars": [],
+      "rationale": "The web deliberately removed the literal \"Pinned\" section header as dead chrome (see app/web/templates/_app_rail.html comments: \"there instead of emitting a 'Pinned' group header\"); the desktop keeps a native list-section header for accessibility and clarity."
+    },
     "rail.recent": {
       "text": "Recent",
       "vars": [],
-      "rationale": "The web labels this section \"Recent chats\" (rail.recent_chats); the desktop keeps its shorter native section header."
+      "rationale": "Same as rail.pinned: the web removed the literal \"Recent\" header (\"No label here either\"); the desktop keeps a native section header."
     },
     "chat.files_uploaded": {
       "text": "Uploaded",

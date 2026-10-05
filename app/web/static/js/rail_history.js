@@ -142,22 +142,13 @@
     syncFade();
   }
 
-  // ---- Chat sections (Pinned · Recent) --------------------------------
-  // Wired BEFORE the /chat bail, like the nav collapse, the onboarding popover
-  // and the scroll fade: chat.js owns the ROWS on /chat, but the sections are
-  // rail chrome and have exactly one owner on every rail page. chat.js reaches
-  // this through `window.railChatSections.sync()` after it re-renders.
-
   function railSectionsSync() {
     const rowsIn = (id) => {
       const el = document.getElementById(id);
       return el ? el.querySelectorAll("li[data-id]").length : 0;
     };
-    const pinnedRows = rowsIn("pinned-chat-list");
-    const pinnedSec = document.getElementById("rail-pinned");
-    const recentSec = document.getElementById("rail-chats");
-    if (pinnedSec) pinnedSec.hidden = pinnedRows === 0;
-    if (recentSec) recentSec.hidden = rowsIn("chat-list") === 0 && pinnedRows > 0;
+    const empty = document.getElementById("cloud-chat-empty-state");
+    if (empty && rowsIn("pinned-chat-list") > 0) empty.hidden = true;
     syncHistoryFade();
   }
 
@@ -181,9 +172,6 @@
   const list = document.getElementById("chat-list");
   if (!list) return; // no chat grant / history section not rendered
 
-  // The Pinned section's own list. Absent only if this partial ever renders
-  // without it — the renderer then falls back to putting pinned rows at the head
-  // of the feed, which is where they used to live.
   const pinnedList = document.getElementById("pinned-chat-list");
 
   const emptyEl = document.getElementById("cloud-chat-empty-state");

@@ -736,9 +736,7 @@ class TestRailChatHistory:
         assert "New chat" in text
         # The standalone +New chat button above the nav (old markup) is retired.
         assert 'class="rail-newchat"' not in text
-        # The conversations are TWO collapsible sections (see
-        # TestRailChatSections for the full contract).
-        assert 'id="rail-pinned"' in text
+        assert 'id="rail-pinned"' not in text
         assert 'id="rail-chats"' in text
         # The heading is a quiet section LABEL, not the `.rail-i`-styled summary
         # row with a clock glyph that #896 shipped and retired: styled as a nav
@@ -938,27 +936,23 @@ class TestRailChatHistory:
         resp = web_client.get("/library", cookies=admin_cookie)
         assert 'id="rail-restart-onboarding"' not in resp.text
 
-    def test_pinned_and_recent_are_labelled_and_recent_carries_view_all(self, web_client, admin_cookie, monkeypatch):
+    def test_pins_and_recents_share_one_chats_list(self, web_client, admin_cookie, monkeypatch):
         self._enable_chat(web_client, monkeypatch)
         text = web_client.get("/library", cookies=admin_cookie).text
         rail = text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-        for sec, body in (("rail-pinned", "rail-pinned-body"), ("rail-chats", "rail-chats-body")):
-            assert f'id="{sec}"' in rail
-            assert f'id="{body}"' in rail
-        assert '<span class="rail-chatsec-title">Pinned</span>' in rail
-        assert '<span class="rail-chatsec-title">Recent chats</span>' in rail
-        recent = rail.split('id="rail-chats"', 1)[1].split("</section>", 1)[0]
-        assert '<a class="rail-history-all" href="/chats">View all</a>' in recent
-        for gone in ('id="rail-pinned-toggle"', 'id="rail-chats-toggle"', "rail-chatsec-caret"):
-            assert gone not in rail, gone
+        assert 'id="rail-pinned"' not in rail
+        assert rail.count('class="rail-chatsec-title"') == 1
+        assert '<span class="rail-chatsec-title">Chats</span>' in rail
+        chats = rail.split('id="rail-chats"', 1)[1].split("</section>", 1)[0]
+        assert '<a class="rail-history-all" href="/chats">View all</a>' in chats
         assert (
-            rail.find('id="rail-pinned"')
-            < rail.find('id="rail-chats"')
-            < rail.find('class="rail-history-all"')
-            < rail.find('id="cloud-chat-empty-state"')
+            chats.find('class="rail-history-all"')
+            < chats.find('id="pinned-chat-list"')
+            < chats.find('id="chat-list"')
+            < chats.find('id="cloud-chat-empty-state"')
         )
-        pinned_open = rail[rail.find('<section class="rail-chatsec" id="rail-pinned"') :][:120]
-        assert " hidden" in pinned_open, "the Pinned section must start hidden"
+        for gone in ('id="rail-pinned-toggle"', 'id="rail-chats-toggle"', "rail-chatsec-caret", "rail-history-all--pinned"):
+            assert gone not in rail, gone
 
     def test_the_zone_labels_pinned_and_recent(self, web_client, admin_cookie, monkeypatch):
         css = web_client.get("/static/css/rail.css").text
@@ -1008,7 +1002,9 @@ class TestRailChatHistory:
         assert "window.railChatSections" in js, "chat.js needs a seam to re-sync after a render"
         chat_js = web_client.get("/static/js/chat.js").text
         assert "window.railChatSections" in chat_js, "/chat must re-sync the sections it re-renders"
-        assert "pinned-chat-list" in js and "pinnedSec.hidden" in js
+        assert "pinned-chat-list" in js
+        sync = js.split("function railSectionsSync() {", 1)[1].split("\n  }\n", 1)[0]
+        assert 'rowsIn("pinned-chat-list") > 0) empty.hidden = true' in sync, "an all-pinned list must not also say it is empty"
         # No persisted open/closed state, and no disclosure wiring.
         assert "agnes.rail.chatsec." not in js, "there is no collapse state to persist"
         for gone in ("isSecOpen", "rail-pinned-toggle", "rail-chats-toggle", "is-collapsed"):
@@ -1073,7 +1069,7 @@ class TestRailTwoZones:
             'href="/agents"',
             'href="/library"',
             'class="rail-history"',
-            'id="rail-pinned"',
+            'id="pinned-chat-list"',
             'id="chat-list"',
             'class="rail-admin"',
             'class="rail-foot"',
@@ -1941,7 +1937,7 @@ class TestRailChatsDestination:
             assert gone not in admin_rail, gone
         assert 'id="rail-back"' in admin_rail
         assert 'class="rail-nav rail-admin-nav"' in admin_rail
-        for kept in ('id="nav-chats"', 'id="new-chat"', 'class="rail-history"', 'id="rail-pinned"', 'id="chat-list"'):
+        for kept in ('id="nav-chats"', 'id="new-chat"', 'class="rail-history"', 'id="pinned-chat-list"', 'id="chat-list"'):
             assert kept in app_rail, kept
         assert '<a class="rail-history-all" href="/chats">View all</a>' in app_rail
         row = app_rail.split('id="nav-chats"', 1)[0]

@@ -3818,10 +3818,6 @@ async function loadSidebar() {
   // resolved, so whatever was wrong before no longer is.
   const failed = $("cloud-chat-failed-state");
   if (failed) failed.hidden = true;
-  // The rail's section chrome (reveal Pinned once it has rows, stand Chats down
-  // when everything is pinned, re-apply each section's persisted open state) has
-  // ONE owner — rail_history.js, loaded on every rail page including this one.
-  // Absent under topnav, hence the guard.
   if (window.railChatSections) window.railChatSections.sync();
   // If the user collapsed the sidebar earlier, re-swap each newly
   // rendered label for its initial. ``applySidebarCollapse`` is a

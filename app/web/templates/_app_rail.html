@@ -539,16 +539,10 @@
                 <span>New chat</span>
             </a>
             <div class="rail-history-body" id="rail-history-body">
-                <section class="rail-chatsec" id="rail-pinned" hidden>
-                    <h2 class="rail-chatsec-hd"><span class="rail-chatsec-title">Pinned</span><a class="rail-history-all rail-history-all--pinned" href="/chats"{% if _path.startswith('/chats') %} aria-current="page"{% endif %}>View all</a></h2>
-                    <div class="rail-chatsec-body" id="rail-pinned-body">
-                        <ul id="pinned-chat-list" class="cloud-chat-list" role="list"></ul>
-                    </div>
-                </section>
-
                 <section class="rail-chatsec" id="rail-chats">
-                    <h2 class="rail-chatsec-hd"><span class="rail-chatsec-title">Recent chats</span><a class="rail-history-all" href="/chats"{% if _path.startswith('/chats') %} aria-current="page"{% endif %}>View all</a></h2>
+                    <h2 class="rail-chatsec-hd"><span class="rail-chatsec-title">Chats</span><a class="rail-history-all" href="/chats"{% if _path.startswith('/chats') %} aria-current="page"{% endif %}>View all</a></h2>
                     <div class="rail-chatsec-body" id="rail-chats-body">
+                        <ul id="pinned-chat-list" class="cloud-chat-list" role="list" aria-label="Pinned"></ul>
                         <ul id="chat-list" class="cloud-chat-list" role="list"></ul>
                         {# Starts hidden; chat.js (/chat) and rail_history.js
                            (elsewhere) both unhide it only once a fetch resolves with
