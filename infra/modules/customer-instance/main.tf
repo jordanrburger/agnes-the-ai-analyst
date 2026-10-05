@@ -219,6 +219,15 @@ locals {
     var.kai_agent_e2b_key_secret,
   ], [for inst in local.all_instances : inst.kai_agent_e2b_key_secret if inst.kai_agent_enabled]))), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), local.dispatcher_secrets, local.per_instance_oauth_secrets)) : toset([])
 
+  kai_e2b_key_reserved_secrets = setunion(
+    toset(keys(local.runtime_secret_env_effective)),
+    toset(keys(var.runtime_secret_env_multiline)),
+    toset(var.runtime_secrets),
+    toset(flatten([for inst in local.all_instances : keys(inst.runtime_secret_env)])),
+    toset(compact([var.dispatcher_key_secret, var.dispatcher_vertex_sa_secret, var.datadog_api_key_secret, var.kai_agent_jwt_secret])),
+    local.per_instance_oauth_secrets,
+  )
+
   # What each VM's startup script receives as `runtime_secret_env`: the
   # module-wide map plus the instance's own, the latter winning.
   merged_runtime_secret_env = {
@@ -1135,6 +1144,15 @@ resource "google_compute_instance" "vm" {
     # rendered by the startup script off these values, so catch a VM that
     # selects the backend with nothing to run (no engine, or no image) at
     # plan time rather than as a 503 on the first chat.
+    precondition {
+      condition = each.value.kai_agent_e2b_key_secret == "" || !contains(setunion(local.kai_e2b_key_reserved_secrets, toset([
+        google_secret_manager_secret.jwt.secret_id,
+        google_secret_manager_secret.session.secret_id,
+        google_secret_manager_secret.postgres.secret_id,
+      ])), each.value.kai_agent_e2b_key_secret)
+      error_message = "kai_agent_e2b_key_secret \"${each.value.kai_agent_e2b_key_secret}\" on instance ${each.value.name} names a secret this module already grants for another purpose (runtime_secret_env, runtime_secret_env_multiline, runtime_secrets, the dispatcher, Datadog, an OAuth client, the engine JWT or the app's own jwt/session/postgres secrets). Give the E2B key its own secret."
+    }
+
     precondition {
       condition     = contains(["e2b", "docker"], each.value.kai_sandbox_backend)
       error_message = "kai_sandbox_backend on instance ${each.value.name} must be \"e2b\" or \"docker\"."
