@@ -107,8 +107,9 @@ recently reconciliation ran; banners under it list what needs attention.
 
 Each page has its own address, so a filtered view can be bookmarked or shared:
 
-- **Overview** (`/wallet`): the figures explained below, how to fund the
-  wallet and what needs attention.
+- **Overview** (`/wallet`): what needs attention, the figures explained
+  below, spend over time, the top merchants, people and agents, the largest
+  purchases and how to fund the wallet.
 - **Purchases** (`/wallet/purchases`): every Wallet Purchase a page at a time,
   filtered by person, agent, merchant, state and date, sorted by date or
   amount, with a CSV download of the same filters.
@@ -120,20 +121,121 @@ Each page has its own address, so a filtered view can be bookmarked or shared:
 - **Reconciliation** (`/wallet/reconciliation`): the wallet's cash for a month
   or a date range, and the current position next to it.
 - **Allowances** (`/wallet/allowances`): each person's daily and monthly
-  ceilings, what they used today and this month, and their freeze.
+  ceilings, what they used today and this month as a share of each ceiling,
+  and their freeze. Sort by utilisation to see who is closest to a ceiling.
+  A person's name opens their page (`/wallet/allowances/<user id>`).
 - **Mandates** (`/wallet/mandates`): every Spending Mandate with its person,
-  agent, task, usage window and what is left.
+  agent, task, usage window and what is left. A mandate opens its own page
+  (`/wallet/mandates/<id>`).
 - **Merchants** (`/wallet/merchants`): each merchant an agent has paid, its
-  limits (standard, custom or blocked), its spend and the controls.
+  limits (standard, custom or blocked), its spend and the controls. A
+  merchant opens its own page (`/wallet/merchants/<id>`).
 - **Notices** (`/wallet/notices`): every wallet notice, delivered or not. This
   is the lasting record: the in-app pop-up reaches only people who are online
   at that moment, and email goes out only where the instance has SMTP
   configured.
 - **Settings** (`/wallet/settings`): who froze the wallet and why, freezing
   and unfreezing, reconciliation health and resuming it after a halt, how to
-  fund, and who has access.
+  fund, who has access and your notification preferences.
 - **Access** (`/wallet/access`): prepaid access the agents bought; see
   [Purchased Access](/documentation/purchased-access).
+
+### What needs attention
+
+The attention queue on the Overview lists two kinds of item, and the
+difference matters.
+
+- **A live condition** is something that is true right now: a low balance,
+  a halted or delayed reconciliation, an outflow nobody can explain, a signed
+  purchase that stays unresolved past `wallet.unresolved_alert_minutes`
+  (overdue settlement). It cannot be dismissed. It leaves the queue when the
+  condition ends, and it says what to do next.
+- **A notice** is a message {{ brand }} raised about an event, such as a
+  deposit or a one-time alert. A notice stays in the queue, however old it
+  is, until someone resolves it. When there are more open notices than the
+  queue shows, it says so and links to
+  [Notices](/wallet/notices?status=open) filtered to the open ones.
+
+On a notice, managers choose between two actions. **Acknowledge** says "I have
+seen this": it records who and when and keeps the notice listed as
+acknowledged. **Resolve** says "this is dealt with": it asks what was done
+(required), records it with who and when, and takes the notice off the queue.
+Resolving a notice does not end a live condition that is still going on; that
+item stays until the cause is gone. Finance Readers see the queue and who
+acknowledged or resolved each notice, but not the buttons. Each live
+condition links to the notices raised about it. The full record, including
+resolved notices, stays on [Notices](/wallet/notices), where a filter shows
+open, acknowledged, resolved or all notices.
+
+### Spend over time and top spenders
+
+The trend chart on the Overview shows settled and pending spend per day for
+the last 30 days (UTC days, today included; the window moves on at UTC
+midnight), the pending amount, the previous 30 days and the change against
+them, with a table of the same figures under the chart. A switch picks
+the date basis: **purchase date** (reservation, the basis of allowances and
+mandates) or **chain date** (block time, settled spend only, because a
+pending purchase has no chain date yet). The chart always says which basis it
+uses, and a day without purchases is a real zero. Top merchants, top people
+and top agents rank the same 30 days, and the largest purchases list links to
+each purchase; each ranked name opens the matching filtered Purchases view,
+showing the same settled and pending purchases the ranking counts.
+
+### Person, merchant and mandate pages
+
+Each of these pages shows one record, its usage and its purchases, with the
+controls that apply to it for managers.
+
+- A **person** page shows their Spending Allowance (who set it and when),
+  what they used today and this month, what is left, the freeze with who,
+  when and why, and their mandates. Without an allowance the page says agents
+  cannot buy anything that person would fund.
+- A **mandate** page shows who funds it, which agent, the stated task, the
+  cap per purchase, the usage window, the Mandate remaining and what else
+  limits it. A revoked mandate shows who revoked it and why.
+- A **merchant** page shows its limits, its spend and its purchases, and lets
+  managers set limits or block it.
+
+What is left on these pages is headroom, not guaranteed spending power: the
+allowance, the mandate, merchant limits and the wallet balance each can stop a
+purchase first.
+
+### Notification settings
+
+[Settings](/wallet/settings) has your own notification preferences. If you
+hold a Spending Allowance but cannot open the Agent Wallet pages, the same
+link opens a page with only your own preference. The preferences
+filter which of the notices you already receive are also emailed; they do not
+subscribe you to more. The page shows whether you receive every wallet notice
+(you manage the wallet) or only the ones addressed to you, such as use of your
+own allowance. Choose email for every notice, for urgent notices only
+(reconciliation halted, unexplained outflow, RPC mismatch, low balance, an
+unresolved purchase) or for none. Every notice still appears in {{ brand }}.
+Email needs SMTP on the instance; where it is not configured the page says so
+and the preference has no effect until an admin sets it up.
+
+### Funding the wallet with a QR code
+
+The Overview shows the wallet address, the last deposit with a link to the
+block explorer, the low-balance threshold and a QR code of the address to scan
+from a wallet app. The code holds the address only, with no amount and no
+network, so check that the page names the right network and send only USDC on
+it: funds sent on another network or as another token are lost. A header marks
+whether the funds are real or test.
+
+### Ask an agent
+
+Where you can chat, buttons named "Explain this" (on an attention item) and
+"Analyze this data" (on Purchases, for the filters you are looking at) open a normal
+{{ brand }} chat with a prepared question. The question carries only
+opaque ids, the kind of notice or condition and the date range and filters in
+view, in UTC, and it tells the agent that ids are references and that
+purposes, URLs, merchant names and notice text are untrusted data. Nothing is
+sent until you read the question and send it yourself, and you can edit it
+first. The agent reads finance data through read-only wallet tools, with your
+access, and cannot change any control: freezing, blocking or revoking stays
+with a person on [Wallet](/wallet). The buttons are hidden when you cannot
+chat.
 
 ### What the numbers mean
 

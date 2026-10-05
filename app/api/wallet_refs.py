@@ -174,3 +174,11 @@ def notice_item_view(
         resolved_at=resolved_at,
         related=notice_related(body),
     )
+
+
+def notice_status(row: dict[str, Any]) -> Literal["open", "acknowledged", "resolved"]:
+    if row.get("resolved_at") is not None:
+        return "resolved"
+    if row.get("acknowledged_at") is not None:
+        return "acknowledged"
+    return "open"

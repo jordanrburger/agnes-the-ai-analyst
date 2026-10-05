@@ -767,6 +767,23 @@ def wallet_page_visible(user: dict | None) -> bool:
     return repo.any_wallet_exists()
 
 
+def wallet_settings_visible(user: dict | None) -> bool:
+    from app.switches import switch_value
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+
+    if wallet_page_visible(user):
+        return True
+    if not isinstance(user, dict) or not user.get("id"):
+        return False
+    try:
+        repo = wallet_repo()
+    except RequiresPostgresBackend:
+        return False
+    if not (switch_value("wallet") or repo.any_wallet_exists()):
+        return False
+    return repo.get_allowance(user["id"]) is not None or repo.has_addressed_notice(user["id"])
+
+
 def wallet_intent_check_enabled() -> bool:
     from app.switches import switch_value
 
