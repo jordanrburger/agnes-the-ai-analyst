@@ -474,6 +474,51 @@ console.log(JSON.stringify({ idle, open, closed, informational }));
     assert r == {"idle": False, "open": True, "closed": False, "informational": False}
 
 
+
+def test_a_dialog_closed_without_any_user_event_brings_the_tour_back():
+    js = TOUR_JS.read_text(encoding="utf-8")
+    observer_source = "\n".join(
+        [
+            re.search(r"^let _yieldTimer = null;$", js, re.MULTILINE).group(0),
+            re.search(r"^let _overlayObserver = null;$", js, re.MULTILINE).group(0),
+            _fn_source("_syncYieldSoon"),
+            _fn_source("_observeOverlays"),
+            _fn_source("_stopObservingOverlays"),
+        ]
+    )
+    r = _trap(
+        OPEN_OVERLAYS
+        + """
+let notify = null; let watched = null; let disconnected = false;
+class MutationObserver {
+  constructor(cb) { notify = cb; }
+  observe(target, opts) { watched = { target, opts }; }
+  disconnect() { disconnected = true; }
+}
+"""
+        + observer_source
+        + """
+const s = makeActive(true); let _active = s.active;
+const d = openShareDialog();
+_observeOverlays();
+notify();
+setTimeout(() => {
+  const open = rootClasses.has('tour-yielding');
+  d.dialog.hidden = true;
+  notify(); notify();
+  setTimeout(() => {
+    const closed = rootClasses.has('tour-yielding');
+    _stopObservingOverlays();
+    console.log(JSON.stringify({
+      open, closed, disconnected,
+      watchesBody: watched.target === body && watched.opts.subtree && watched.opts.attributeFilter.includes('hidden'),
+    }));
+  }, 0);
+}, 0);
+"""
+    )
+    assert r == {"open": True, "closed": False, "disconnected": True, "watchesBody": True}
+
 END_TOUR_COLLABORATORS = """
 function markSeen() {}
 function clearPending() {}

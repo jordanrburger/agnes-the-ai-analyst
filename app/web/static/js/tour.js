@@ -1518,8 +1518,31 @@ function _syncYield() {
   document.documentElement.classList.toggle('tour-yielding', yielding);
 }
 
+let _yieldTimer = null;
+let _overlayObserver = null;
+
 function _syncYieldSoon() {
-  setTimeout(_syncYield, 0);
+  if (_yieldTimer !== null) return;
+  _yieldTimer = setTimeout(() => {
+    _yieldTimer = null;
+    _syncYield();
+  }, 0);
+}
+
+function _observeOverlays() {
+  if (_overlayObserver || typeof MutationObserver === 'undefined') return;
+  _overlayObserver = new MutationObserver(_syncYieldSoon);
+  _overlayObserver.observe(document.body, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ['hidden', 'style', 'class', 'open', 'aria-hidden', 'aria-expanded'],
+  });
+}
+
+function _stopObservingOverlays() {
+  if (_overlayObserver) _overlayObserver.disconnect();
+  _overlayObserver = null;
 }
 
 function _trapTab(e) {
@@ -1595,6 +1618,7 @@ function _attachListeners() {
   window.addEventListener('pageshow', _onPageShow);
   document.addEventListener('keydown', _onKeyDown);
   for (const type of ['focusin', 'click', 'keyup']) document.addEventListener(type, _syncYieldSoon);
+  _observeOverlays();
   _listenersAttached = true;
 }
 
@@ -1604,6 +1628,7 @@ function _removeListeners() {
   window.removeEventListener('pageshow', _onPageShow);
   document.removeEventListener('keydown', _onKeyDown);
   for (const type of ['focusin', 'click', 'keyup']) document.removeEventListener(type, _syncYieldSoon);
+  _stopObservingOverlays();
   _listenersAttached = false;
 }
 
