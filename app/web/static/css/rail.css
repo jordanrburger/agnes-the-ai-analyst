@@ -1804,27 +1804,6 @@ html[data-ui-layout="rail"] .rail-user-sub {
     white-space: nowrap;
 }
 
-/* The switcher affordance. A two-line block with an avatar is the most
-   card-like thing in the column, and without it the block reads as a label
-   rather than a control — the one row here that opens something and did not say
-   so. It does NOT rotate on open: stacked chevrons mean "swap what is here",
-   which is direction-free, unlike a single chevron that must flip to avoid
-   lying about which way a panel opens. */
-html[data-ui-layout="rail"] .rail-user-chev {
-    flex-shrink: 0;
-    width: 16px;
-    height: 16px;
-    margin-left: auto;
-    color: var(--ds-text-muted);
-    opacity: .75;
-}
-
-html[data-ui-layout="rail"] .rail-user:hover .rail-user-chev,
-html[data-ui-layout="rail"] .rail-user[aria-expanded="true"] .rail-user-chev {
-    opacity: 1;
-    color: var(--ds-text-secondary);
-}
-
 /* The one <button> in the profile menu ("Start over onboarding"). The shared
    `.app-user-menu-item` skin is written for <a>, so restate the bits a button
    doesn't inherit — otherwise it renders in the UA font, centred, and only as
@@ -2319,7 +2298,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-full,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-txt,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-kbd,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-help-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history {
@@ -2386,9 +2364,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
 
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-txt {
         overflow: hidden;
-    }
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-chev {
-        display: none;
     }
 
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.rail-getstarted.is-open)) .rail-i:hover .rail-i-label[data-hint]::after,
@@ -2748,7 +2723,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-txt,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-help-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history,
     /* Both halves of the lockup ⇄ mark swap, for the same reason: with motion
