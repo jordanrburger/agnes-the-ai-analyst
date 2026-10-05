@@ -129,14 +129,21 @@ body.chat-page-body main { margin: 0; padding: 0; }
 }
 .cloud-chat-list li {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 6px 7px var(--space-3);
   border-radius: var(--radius-md);
-  cursor: pointer;
   font-size: var(--text-sm);
   color: var(--ds-text-secondary);
   border: 1px solid transparent;
+}
+.cloud-chat-list-link {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 6px 7px var(--space-3);
+  border-radius: inherit;
+  color: inherit;
+  text-decoration: none;
 }
 .cloud-chat-list li + li { margin-top: 2px; }
 
@@ -174,7 +181,7 @@ body.chat-page-body main { margin: 0; padding: 0; }
   color: var(--ds-accent-info-ink);
   font-weight: var(--font-medium);
 }
-.cloud-chat-list li:focus-visible {
+.cloud-chat-list-link:focus-visible {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
 }
@@ -234,6 +241,7 @@ body.chat-page-body main { margin: 0; padding: 0; }
   height: 15px;
 }
 .cloud-chat-list li:hover .chat-rowmenu-btn,
+.cloud-chat-list li:has(> .cloud-chat-list-link:focus-visible) .chat-rowmenu-btn,
 .chat-rowmenu-btn:focus-visible,
 .chat-rowmenu-btn[aria-expanded="true"] {
   opacity: 1;
@@ -303,15 +311,14 @@ body.chat-page-body main { margin: 0; padding: 0; }
 .cloud-chat-shell.is-mini .cloud-chat-new-btn-label { display: none; }
 
 .cloud-chat-shell.is-mini .cloud-chat-list { padding: var(--space-2) 6px; }
-.cloud-chat-shell.is-mini .cloud-chat-list li {
+.cloud-chat-shell.is-mini .cloud-chat-list-link {
   padding: 8px 0;
   justify-content: center;
 }
 .cloud-chat-shell.is-mini .cloud-chat-list-label {
   /* Replace the full title with a circular initial badge — sized via
      padding rather than fixed width so the focus ring still hugs the
-     content. Title text becomes the badge's tooltip via the native
-     ``title`` attribute already on the <li>. */
+     content. */
   flex: 0 0 auto;
   width: 28px;
   height: 28px;
