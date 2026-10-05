@@ -5,6 +5,7 @@ import re
 import pytest
 
 from src.content_systems import starters
+from src.content_systems.style_check import check_style
 from src.content_systems.schema import canonical_json, content_kind, validate_payload
 
 STYLES = [s for s in starters.latest_versions() if content_kind(s.payload) == "style"]
@@ -46,3 +47,16 @@ def test_every_rendition_carries_the_same_facts(slug):
         assert token in text, (slug, token)
     for row in ("| 12 |", "| 84 |", "| 6 |", "| 4 |", "| 2 |"):
         assert row in text, (slug, row)
+
+
+@pytest.mark.parametrize("style", STYLES, ids=lambda s: s.slug)
+def test_every_rendition_has_zero_findings_against_its_style(style):
+    language = "cs" if style.slug == "plain-language-cs" else "en"
+    report = check_style(
+        style.payload,
+        starters.showcase_renditions()[style.slug],
+        ref=style.ref,
+        digest=style.digest,
+        language=language,
+    )
+    assert report["findings"] == []

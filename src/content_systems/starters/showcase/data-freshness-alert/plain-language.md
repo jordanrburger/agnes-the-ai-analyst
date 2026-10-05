@@ -22,7 +22,7 @@ Follow these steps:
 
 ## Warning
 
-Pause the alert before planned maintenance. Maintenance can make data late on purpose, and nobody wants a false alarm. Remember that an alert does not mean your data is lost. Most late data simply arrives a little later.
+Pause the alert before planned maintenance. Maintenance can make data late on purpose, and nobody wants a false alarm. Remember that an alert does not mean you lost any data. Most late data simply arrives a little later.
 
 ## Pilot results
 

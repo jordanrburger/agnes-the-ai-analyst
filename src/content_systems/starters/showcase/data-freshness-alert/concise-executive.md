@@ -25,7 +25,7 @@ Risk: false alarms during planned maintenance. Suppress alerts for the maintenan
 
 ## Pilot results
 
-The alert works, with one fix needed. Over seven days it sent six alerts. Four caught real late loads. Two fired during planned maintenance and need suppression. Half of all alerts arrived within two minutes.
+The alert works, with one fix needed. Over seven days it sent six alerts. Four caught real late loads, and two fired during planned maintenance and need suppression. Half of all alerts arrived within two minutes.
 
 | Measure | Result |
 |---|---|
