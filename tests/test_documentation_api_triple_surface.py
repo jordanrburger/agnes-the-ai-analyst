@@ -462,6 +462,15 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/versions/{number}": ("artifact delete-version", "artifact_version_delete"),
     "/api/artifacts/{artifact_id}/head": ("artifact head", "artifact_pin_head"),
     "/api/artifacts/{artifact_id}/comments/{thread_id}/replies": ("artifact comment", "artifact_comment_reply"),
+    "/api/artifacts/access-requests": ("artifact access-requests list", "artifact_access_requests"),
+    "/api/artifacts/access-requests/{request_id}/approve": (
+        "artifact access-requests approve",
+        "artifact_access_request_decide",
+    ),
+    "/api/artifacts/access-requests/{request_id}/decline": (
+        "artifact access-requests decline",
+        "artifact_access_request_decide",
+    ),
     "/api/artifacts/{artifact_id}/decisions": ("artifact decision list", "artifact_decisions"),
     "/api/artifacts/{artifact_id}/decisions/{decision_id}": ("artifact decision update", "artifact_decision_update"),
     "/api/artifacts/{artifact_id}/versions/{number}/decision-suggestions": (
@@ -1190,6 +1199,9 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/design-systems/examples": (
         "read-only preview for the admin design-systems page; CLI and MCP callers run import-examples, "
         "which is idempotent and reports already-installed slugs under skipped"
+    ),
+    "/api/artifacts/access-requests/mine": (
+        "requester's own browser-flow state for the access-request page; no CLI/MCP by design"
     ),
     "/api/artifacts/{artifact_id}/context": (
         "graph view model for the detail page; the same authorized relations are returned by "
