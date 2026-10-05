@@ -19996,6 +19996,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/signals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Memory Signals
+         * @description Memory signals recorded by session analysis: what users taught, corrected or found missing. Admin only.
+         */
+        get: operations["list_memory_signals_api_memory_signals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/stats": {
         parameters: {
             query?: never;
@@ -22428,6 +22448,31 @@ export interface paths {
          */
         post: operations["upload_session_api_upload_sessions_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/upload/sessions/{filename}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Retract Session
+         * @description Delete one of the caller's own uploaded session transcripts.
+         *
+         *     Removes the stored file and everything derived from it (facets, usage
+         *     turns, processor state, annotations, usage events). Idempotent: a
+         *     transcript that is not there answers 200 with zero counts. Only the
+         *     caller's own directory is ever touched.
+         */
+        delete: operations["retract_session_api_upload_sessions__filename__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -31571,6 +31616,8 @@ export interface components {
             size_bytes: number;
             /** Table Name */
             table_name?: string | null;
+            /** Upload Id */
+            upload_id?: string | null;
             /** Workspace Path */
             workspace_path: string;
         };
@@ -32622,6 +32669,8 @@ export interface components {
         CreateSessionBody: {
             /** Agent Slug */
             agent_slug?: string | null;
+            /** Attach Upload Ids */
+            attach_upload_ids?: string[];
             /**
              * Memory Off
              * @default false
@@ -36979,6 +37028,52 @@ export interface components {
             /** Stack Entries */
             stack_entries: components["schemas"]["MemoryOverviewEntry"][];
         };
+        /** MemorySignalOut */
+        MemorySignalOut: {
+            /** Audience Hint */
+            audience_hint: string | null;
+            /** Conversation End */
+            conversation_end: string | null;
+            /** Created At */
+            created_at: string | null;
+            /** Entities */
+            entities: string[];
+            /** Evidence Quote */
+            evidence_quote: string;
+            /** Evidence Turn Ids */
+            evidence_turn_ids: number[];
+            /** Id */
+            id: string;
+            /** Model */
+            model: string | null;
+            /** Pii Findings */
+            pii_findings: string[];
+            /** Prompt Version */
+            prompt_version: number;
+            /** Signal Kind */
+            signal_kind: string;
+            /** Signal Ordinal */
+            signal_ordinal: number;
+            /** Source */
+            source: string;
+            /** Statement */
+            statement: string;
+            /** Subject */
+            subject: string;
+            /** Thread Id */
+            thread_id: string;
+            /** User Id */
+            user_id: string | null;
+        };
+        /** MemorySignalsResponse */
+        MemorySignalsResponse: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Signals */
+            signals: components["schemas"]["MemorySignalOut"][];
+        };
         /** MemoryStatsResponse */
         MemoryStatsResponse: {
             /** By Audience */
@@ -40136,6 +40231,19 @@ export interface components {
             id: string;
             /** Title */
             title: string;
+        };
+        /** SessionRetractResponse */
+        SessionRetractResponse: {
+            /** Failed */
+            failed: string[];
+            /** Filename */
+            filename: string;
+            /** Removed */
+            removed: {
+                [key: string]: number;
+            };
+            /** Status */
+            status: string;
         };
         /** SetCredentialBody */
         SetCredentialBody: {
@@ -80049,6 +80157,54 @@ export interface operations {
             };
         };
     };
+    list_memory_signals_api_memory_signals_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                kind?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemorySignalsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_stats_api_memory_stats_get: {
         parameters: {
             query?: never;
@@ -84902,6 +85058,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retract_session_api_upload_sessions__filename__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                filename: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionRetractResponse"];
                 };
             };
             /** @description Not authenticated */

@@ -282,6 +282,26 @@ class TestArtifactsUsageTelemetrySmoke:
         assert c.get(f"{self._BASE}/status", headers=h).status_code == 403
 
 
+class TestMemorySignalsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/memory/signals",
+    }
+
+    def test_list(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = c.get("/api/memory/signals", headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert set(r.json()) == {"signals", "counts"}
+
+    def test_requires_admin(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get("/api/memory/signals", headers=h).status_code == 403
+
+
 class TestArtifactsStoreProbeSmoke:
     COVERED_ROUTES = {"POST /api/admin/artifacts/store-probe"}
 
@@ -1448,6 +1468,7 @@ class TestUploadSmoke:
         "POST /api/upload/artifacts",
         "POST /api/upload/local-md",
         "POST /api/upload/audit-events",
+        "DELETE /api/upload/sessions/{filename}",
     }
 
     def test_upload_session(self, seeded_app_both):
@@ -1459,6 +1480,27 @@ class TestUploadSmoke:
             headers=_admin_headers(seeded_app_both),
         )
         assert r.status_code in (200, 201)
+
+    def test_retract_session(self, seeded_app_both):
+        import io
+
+        client = seeded_app_both["client"]
+        headers = _admin_headers(seeded_app_both)
+        up = client.post(
+            "/api/upload/sessions",
+            files={"file": ("retract-me.jsonl", io.BytesIO(b'{"type":"text"}\n'), "application/octet-stream")},
+            headers=headers,
+        )
+        assert up.status_code == 200
+        r = client.delete("/api/upload/sessions/retract-me.jsonl", headers=headers)
+        assert r.status_code == 200
+        body = r.json()
+        assert body["status"] == "ok"
+        assert body["removed"]["transcript_files"] >= 1
+        assert body["failed"] == []
+        again = client.delete("/api/upload/sessions/retract-me.jsonl", headers=headers)
+        assert again.status_code == 200
+        assert again.json()["removed"]["transcript_files"] == 0
 
     def test_upload_artifact(self, seeded_app_both):
         import io

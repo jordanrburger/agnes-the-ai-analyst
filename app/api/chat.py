@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import exc as sa_exc
 from starlette.websockets import WebSocketState
 
+from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_chat
 from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db
 from app.chat import inbound
@@ -268,6 +269,7 @@ class CreateSessionBody(BaseModel):
     #: wired to it, which is why agents could be configured but not used.
     agent_slug: str | None = None
     memory_off: bool = False
+    attach_upload_ids: list[str] = Field(default_factory=list, max_length=8)
     #: A draft SKILL to make invokable in this session only — what backs the
     #: /skills builder's Preview. The skills catalog reports what is on disk
     #: in the session's project scope, so previewing a skill that exists
@@ -465,6 +467,7 @@ async def create_session(
                 detail={"kind": "profile_context_invalid", "hint": str(first.get("msg", ""))[:200]},
             ) from exc
     agent_id = _resolve_agent_id(body.agent_slug, user)
+    carried = uploads_for_new_chat(user, body.attach_upload_ids)
     try:
         s = await mgr.create_session(
             user_email=user["email"],
@@ -480,6 +483,7 @@ async def create_session(
         )
     except ConcurrencyCapHit as exc:
         raise _concurrency_cap_http(exc) from exc
+    attached = attach_uploads_to_new_chat(user["email"], carried, s.id) if carried else []
     ticket = _issue_ticket(s.id, user["email"])
     audit_params: dict[str, Any] = {"surface": body.surface}
     if body.profile:
@@ -521,6 +525,7 @@ async def create_session(
         # itself create.
         "agent_id": s.agent_id,
         "memory_off": bool(getattr(s, "memory_off", False) or False),
+        "attached_upload_ids": attached,
         "subject": subject,
         **({"artifact_chat": artifact_chat} if artifact_chat is not None else {}),
         "ws_ticket": ticket,

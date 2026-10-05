@@ -889,13 +889,6 @@ class TestRailChatHistory:
         assert "`Set up ${brandShort()}`" not in code
 
     def test_new_token_button_sits_outside_the_summary(self, web_client, admin_cookie, monkeypatch):
-        """`+ New token` is a sibling of the section's <summary>, not a descendant.
-
-        A control inside a <summary> is a nested interactive: assistive tech
-        cannot reach it as its own control, and its click toggled the
-        disclosure unless it cancelled the summary's default activation. It
-        lives in the section body instead, so it needs no cancelling at all.
-        """
         resp = web_client.get("/me/profile", cookies=admin_cookie)
         assert resp.status_code == 200
         marker = 'id="new-token-btn"'

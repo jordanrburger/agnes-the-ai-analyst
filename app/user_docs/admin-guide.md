@@ -239,6 +239,14 @@ the store, so a read-only key passes it; **Test write access** writes one
 small object, reads it back and deletes it, and reports a key that cannot
 write. From the command line: `agnes admin artifacts store-probe`.
 
+On an instance that runs its models on Google Vertex AI, **AI → vertex →
+model_regions** sends a named model to its own region. Vertex's EU and US
+multi-regions serve only Claude 4.7 and newer, so an instance whose region is
+`eu` needs `claude-haiku-4-5` mapped to `europe-west1`, or image
+transcription, scan OCR, auto-titles and the store's security review fail.
+A key matches every snapshot of the model, and the change applies to the next
+call. To remove a mapping, send `null` for it through the API.
+
 Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether

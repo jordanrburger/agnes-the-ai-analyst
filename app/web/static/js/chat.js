@@ -601,20 +601,31 @@ function _memoryOffForNewChat(agentSlug, artifactId) {
   return _isDefaultAgentSlug(agentSlug);
 }
 
-async function _carryUploadsToChat(attachments, chatId) {
+function _readyUploadIds(attachments) {
+  return attachments.filter((item) => item.status === "ready" && item.uploadId && item.uploadChatId);
+}
+
+async function _uploadIdsToCarry(attachments, chatId = null) {
   await Promise.all(attachments.map((item) => item.promise).filter(Boolean));
   const wanted = attachments.filter(
     (item) => item.status === "ready" && item.uploadName && item.uploadChatId && item.uploadChatId !== chatId,
   );
-  if (!wanted.length) return true;
+  if (!wanted.length) return [];
   const uploads = (await api("/api/chat/uploads")) || [];
+  return wanted.map((item) => {
+    const row = uploads.find(
+      (upload) => upload.filename === item.uploadName && (upload.visible_chat_ids || []).includes(item.uploadChatId),
+    );
+    if (!row) throw new Error(`upload ${item.uploadName} not found`);
+    return { item, id: row.id };
+  });
+}
+
+async function _carryUploadsToChat(attachments, chatId) {
+  const carried = await _uploadIdsToCarry(attachments, chatId);
   await Promise.all(
-    wanted.map(async (item) => {
-      const row = uploads.find(
-        (upload) => upload.filename === item.uploadName && (upload.visible_chat_ids || []).includes(item.uploadChatId),
-      );
-      if (!row) throw new Error(`upload ${item.uploadName} not found`);
-      await api(`/api/chat/uploads/${encodeURIComponent(row.id)}/attach`, {
+    carried.map(async ({ item, id }) => {
+      await api(`/api/chat/uploads/${encodeURIComponent(id)}/attach`, {
         method: "POST",
         body: JSON.stringify({ chat_id: chatId }),
       });
@@ -685,6 +696,18 @@ const REPLAYABLE_FRAME_TYPES = new Set([
   "approval_resolved",
   "question_request",
   "question_resolved",
+]);
+const _HINT_ENDING_FRAME_TYPES = new Set([
+  "token",
+  "tool_call",
+  "tool_result",
+  "assistant_message",
+  "done",
+  "error",
+  "cancelled",
+  "approval_request",
+  "question_request",
+  "confirmation_required",
 ]);
 // Approval cards the user has not answered yet, keyed by request_id. Same
 // reason the server keeps them outside its turn buffer: a pending approval
@@ -4469,14 +4492,6 @@ async function loadSidebar() {
   }
 }
 
-/** Single sidebar <li> for a session. Pulled out so the date-group
- *  loop above stays readable.
- *
- *  Keyboard-accessible: ``role="button"`` + ``tabindex="0"`` + Enter
- *  and Space handlers. Without these, Tab skips every conversation
- *  (the `<li onclick>` pattern doesn't put the element in the focus
- *  ring) — a hard a11y bug that left screen-reader and
- *  keyboard-only users unable to open a session. */
 /** Pushpin glyph for the pin toggle. Duplicated in rail_history.js's copy of
  *  the row renderer (same reason that whole function is duplicated: the rail
  *  script must render identical markup on pages where chat.js isn't loaded).
@@ -4503,13 +4518,21 @@ function _makeSidebarItem(s) {
   // Both carry the agent too: the mark below is `aria-hidden`, so this is
   // where a monogram becomes a name — on hover, and for a screen reader.
   const describe = (window.agentMark && window.agentMark.describe) || ((_s, t) => t);
-  const open = document.createElement("button");
-  open.type = "button";
-  open.className = "cloud-chat-list-open";
-  open.title = describe(s, s.title || `Untitled · ${s.id}`);
-  open.setAttribute("aria-label", `Open ${describe(s, s.title || "untitled conversation")}`);
-  open.addEventListener("click", () => { _journeyStart("chat_open"); openSession(s.id); });
-  li.appendChild(open);
+  const link = document.createElement("a");
+  link.className = "cloud-chat-list-link";
+  link.href = `/chat?session=${encodeURIComponent(s.id)}`;
+  link.title = describe(s, s.title || `Untitled · ${s.id}`);
+  link.setAttribute("aria-label", describe(s, s.title || "Untitled chat"));
+  if (s.id === currentChatId) link.setAttribute("aria-current", "page");
+  // The journey starts on the gesture and is claimed by the open it makes
+  // (`_journeyClaimOpen`), which is what tells it apart from any other open.
+  link.addEventListener("click", (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    _journeyStart("chat_open");
+    openSession(s.id);
+  });
+  li.appendChild(link);
 
   // WHO answered, before the title — a fixed 20px slot the title flexes
   // against, so a long conversation name truncates and the mark never does.
@@ -4517,12 +4540,12 @@ function _makeSidebarItem(s) {
   // scratch identity, an agent that no longer resolves) gets an EMPTY tile, so
   // that row's title still starts where every other row's does.
   const mark = window.agentMark && window.agentMark.el(s);
-  if (mark) open.appendChild(mark);
+  if (mark) link.appendChild(mark);
 
   const label = document.createElement("span");
   label.className = "cloud-chat-list-label";
   label.textContent = s.title || "Untitled chat";
-  open.appendChild(label);
+  link.appendChild(label);
 
   // Live status dot — running · needs your input · finished while you were
   // away · failed. Owned by js/chat_session_status.js so this renderer and
@@ -4545,7 +4568,7 @@ function _makeSidebarItem(s) {
     badge.className = "cloud-chat-surface-badge";
     badge.textContent = "Slack";
     badge.setAttribute("aria-hidden", "true");  // label already names the row
-    open.appendChild(badge);
+    link.appendChild(badge);
   } else if (s.unattended) {
     // Same question as the Slack pill — where did this conversation come from
     // — for the answer "you didn't start it". A scheduled run or a delegation
@@ -4555,7 +4578,7 @@ function _makeSidebarItem(s) {
     badge.className = "chat-origin-badge";
     badge.textContent = "Automated";
     badge.setAttribute("aria-hidden", "true");
-    open.appendChild(badge);
+    link.appendChild(badge);
   }
 
   // Paused badge: shown when the server reports sandbox_paused_at is set,
@@ -4566,7 +4589,7 @@ function _makeSidebarItem(s) {
     pausedBadge.className = "cloud-chat-paused-badge";
     pausedBadge.textContent = "paused";
     pausedBadge.setAttribute("aria-label", "session paused");
-    open.appendChild(pausedBadge);
+    link.appendChild(pausedBadge);
   }
 
   // Pinned-state indicator — not a control (the pin ACTION is in the row menu).
@@ -4578,7 +4601,7 @@ function _makeSidebarItem(s) {
     flag.className = "cloud-chat-pin-flag";
     flag.setAttribute("aria-hidden", "true");
     flag.innerHTML = PIN_SVG;
-    open.appendChild(flag);
+    link.appendChild(flag);
   }
 
   // One "⋮" for all three row actions (Pin/Unpin · Rename · Archive), from the
@@ -4781,7 +4804,11 @@ function markActiveSidebar(chatId) {
   // Both lists: under rail the open conversation may be a pinned one, living in
   // the rail's Pinned section rather than in #chat-list (see loadSidebar).
   for (const li of _sidebarRows()) {
-    li.classList.toggle("is-active", li.dataset.id === chatId);
+    const active = li.dataset.id === chatId;
+    li.classList.toggle("is-active", active);
+    const link = li.querySelector(".cloud-chat-list-link");
+    if (link && active) link.setAttribute("aria-current", "page");
+    else if (link) link.removeAttribute("aria-current");
   }
 }
 
@@ -6152,12 +6179,13 @@ async function _releaseEmptyCurrentSession() {
   }
 }
 
-async function newChat(agentSlug, artifactId, { ask = false } = {}) {
+async function newChat(agentSlug, artifactId, { ask = false, attachUploadIds = [], onAttached = null } = {}) {
   _flushUserNoteDismissals();
   await _releaseEmptyCurrentSession();
   const body = { surface: "web" };
   if (agentSlug) body.agent_slug = agentSlug;
   if (_memoryOffForNewChat(agentSlug, artifactId)) body.memory_off = true;
+  if (attachUploadIds.length) body.attach_upload_ids = attachUploadIds;
   if (artifactId) {
     // Seeds a normal, full-tool session that knows which artifact it is
     // about — see `_takeArtifactIdFromUrl` and `app/chat/profile_context.py`.
@@ -6169,6 +6197,7 @@ async function newChat(agentSlug, artifactId, { ask = false } = {}) {
     body: JSON.stringify(body),
   });
   _pendingMemoryOff = false;
+  if (onAttached) onAttached(created.id, created.attached_upload_ids || []);
   // Reset the thread title — a brand-new session has no real title
   // yet, so the empty-state should show the capability panel and not
   // a stale label from the previous conversation.
@@ -7088,6 +7117,7 @@ function handleFrame(frame) {
   // server is alive: a late `runner_ready`, another turn's tokens or a
   // co-driver's frames say nothing about THIS submit (Devin Review on
   // #2701; clearing on them lost the draft when the failure came later).
+  if (_HINT_ENDING_FRAME_TYPES.has(frame.type)) clearActivityHint();
   switch (frame.type) {
     case "ready":
     case "runner_ready":
@@ -7169,6 +7199,12 @@ function handleFrame(frame) {
     case "token":
       _noteIncomingActivity();
       appendToken(frame.text);
+      break;
+    case "activity":
+      _noteIncomingActivity();
+      if (frame.kind === "tool_input") _sealStreamingSegment();
+      noteActivityHint(frame);
+      setTurnInFlight(true);
       break;
     case "tool_call":
       _noteIncomingActivity();
@@ -7469,10 +7505,11 @@ function applySessionRename(frame) {
         label.textContent = title;
       }
     }
-    const open = li.querySelector(".cloud-chat-list-open");
-    if (open) {
-      open.title = title;
-      open.setAttribute("aria-label", `Open ${title}`);
+    const link = li.querySelector(".cloud-chat-list-link");
+    if (link) {
+      const describe = (window.agentMark && window.agentMark.describe) || ((_s, t) => t);
+      link.title = describe(cached || {}, title);
+      link.setAttribute("aria-label", link.title);
     }
     // The row menu's trigger names the conversation in its accessible label.
     // (Its menu ITEMS don't — they're generic verbs inside a panel already
@@ -9066,6 +9103,7 @@ function setTurnInFlight(on, { immediate = false } = {}) {
   // comes and goes many times inside one live turn: clearing the flag on any
   // of those would let a late `ready` frame call off a running turn.
   if (!_turnInFlight) _reattachGuessedTurn = false;
+  if (!_turnInFlight) clearActivityHint();
   syncActivityIndicator({ immediate });
   // Complaint 2 on #2156: the indicator at the foot of the transcript is
   // invisible to the one reader who most needs it — whoever scrolled up to
@@ -9141,7 +9179,9 @@ function showThinkingPlaceholder() {
   body.innerHTML =
     '<span class="msg-thinking-dot"></span>' +
     '<span class="msg-thinking-dot"></span>' +
-    '<span class="msg-thinking-dot"></span>';
+    '<span class="msg-thinking-dot"></span>' +
+    '<span class="msg-thinking-label"></span>';
+  _syncThinkingLabel();
   $("chat-messages").appendChild(thinkingEl);
   maybeScrollToBottom();
 }
@@ -9150,6 +9190,35 @@ function clearThinkingPlaceholder() {
   if (!thinkingEl) return;
   thinkingEl.remove();
   thinkingEl = null;
+}
+
+
+let _activityHint = null;
+
+function _becomesAToolCard(tool) {
+  return tool !== "AskUserQuestion" && !_isPreviewTool(tool);
+}
+
+function noteActivityHint(frame) {
+  const tool = frame && frame.kind === "tool_input" && typeof frame.tool === "string" ? frame.tool : "";
+  _activityHint = tool && _becomesAToolCard(tool) ? tool : null;
+  _syncThinkingLabel();
+}
+
+function clearActivityHint() {
+  if (_activityHint === null) return;
+  _activityHint = null;
+  _syncThinkingLabel();
+}
+
+function _activityLabel() {
+  return _activityHint ? `${_toolLabel(_activityHint, null)}…` : "Thinking…";
+}
+
+function _syncThinkingLabel() {
+  if (!thinkingEl) return;
+  const label = thinkingEl.querySelector(".msg-thinking-label");
+  if (label) label.textContent = _activityLabel();
 }
 
 // Streaming state — captured per turn so finalize knows what to
@@ -9525,6 +9594,7 @@ function _flushStreamingTail() {
  *  turn may never even get a done); all are no-ops after a normal finalize
  *  because the pointers are already null, so nothing double-attaches. */
 function _resetStreamingState() {
+  clearActivityHint();
   _flushStreamingTail();
   const article = currentAssistantArticle;
   const body = currentAssistantBody;
@@ -12070,7 +12140,7 @@ async function _releaseSwappedEmptySession(confirmedEmpty) {
   }
 }
 
-async function ensureWsReady(swapAgent = false, releaseLeaving = false) {
+async function ensureWsReady(swapAgent = false, releaseLeaving = false, attachments = []) {
   // A pick made on the landing beats an EMPTY session sitting under it.
   //
   // `swapAgent` is DECIDED BY THE CALLER, and it has to be. The condition is
@@ -12100,12 +12170,18 @@ async function ensureWsReady(swapAgent = false, releaseLeaving = false) {
   // session against the cap, where the alternative is archiving a conversation
   // that may have turns nobody managed to load.
   if (swapAgent) {
+    const carried = _readyUploadIds(attachments);
     if (ws) { ws.close(); ws = null; }
     // Release the session we are leaving BEFORE creating its replacement —
     // `newChat` would try, but its own helper reads `_sessionHasTurns`,
     // which the caller has already set (see `_releaseSwappedEmptySession`).
     await _releaseSwappedEmptySession(releaseLeaving);
-    await newChat(_pendingAgentSlug || undefined);
+    await newChat(_pendingAgentSlug || undefined, undefined, {
+      attachUploadIds: carried.map((item) => item.uploadId),
+      onAttached: (chatId, attachedIds) => {
+        for (const item of carried) if (attachedIds.includes(item.uploadId)) item.uploadChatId = chatId;
+      },
+    });
   } else if (ws && ws.readyState === 1) {
     return;
   } else if (currentChatId) {
@@ -12329,7 +12405,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   const heldChatId = currentChatId;
   try {
     _resetWsReconnect();
-    await ensureWsReady(swapAgent, releaseLeaving);
+    await ensureWsReady(swapAgent, releaseLeaving, pendingAttachments);
     submitChatId = currentChatId;
     afterMessageId = _lastPersistedMessageId();
     if (holdComposer && submitChatId !== heldChatId) {
@@ -13930,6 +14006,7 @@ const ChatAttachments = (() => {
         item.status = "ready";
         item.uploadChatId = chatId;
         item.path = data.workspace_path || `uploads/${item.uploadName}`;
+        item.uploadId = data.upload_id || null;
         // Set only when the server decided this file cannot reach an
         // already-running engine-backed sandbox mid-conversation (TEAG-95) —
         // surfaced next to the chip so the user learns it before sending,

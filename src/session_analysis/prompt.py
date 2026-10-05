@@ -10,6 +10,8 @@ the model must obey is ever placed where that text can sit beside it.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from src.session_analysis.deterministic import DeterministicFacets
 from src.session_analysis.record import (
     FAILURE_TYPES,
@@ -17,7 +19,9 @@ from src.session_analysis.record import (
     SENTIMENTS,
     TASK_CATEGORIES,
     ConversationRecord,
+    Message,
 )
+from src.session_analysis.signals import MAX_KNOWLEDGE_SIGNALS, SIGNAL_KINDS
 
 #: Hard cap on transcript characters. Drivers truncate too; this is the
 #: backstop, because a driver that forgets is a cost incident rather than a
@@ -60,6 +64,15 @@ def clip_transcript(text: str, limit: int = MAX_TRANSCRIPT_CHARS) -> str:
     tail = budget - head
     return text[:head] + _ELISION + (text[-tail:] if tail else "")
 
+
+def render_transcript(messages: Sequence[Message], limit: int = MAX_TRANSCRIPT_CHARS) -> str:
+    return clip_transcript("\n".join(f"{m.role}: {m.content}" for m in messages if m.content), limit)
+
+
+def render_marked_transcript(messages: Sequence[Message]) -> str:
+    return "\n".join(f"[t{index}] {m.role}: {m.content}" for index, m in enumerate(messages) if m.content)
+
+
 SYSTEM_PROMPT = """You classify conversations between a user and an AI data assistant.
 
 You will receive one conversation transcript between BEGIN TRANSCRIPT and END
@@ -78,6 +91,33 @@ hard. When the evidence is genuinely ambiguous, say so through a low
 task_success_confidence rather than guessing.
 
 Respond with valid JSON matching the provided schema and nothing else."""
+
+KNOWLEDGE_SIGNALS_SECTION = """Every transcript line starts with a turn marker such as [t3]. Also record
+knowledge_signals: the moments where knowledge about the user's organisation
+or data moved. Use these kinds:
+- user_taught: the user supplied a fact, definition, rule or source of truth
+  about their organisation or data that the assistant did not have.
+- user_corrected: the user said the assistant's answer or assumption was wrong
+  and said what is right.
+- agent_discovered: the assistant found an authoritative answer only after a
+  long search, so the next person would benefit from being told.
+- knowledge_missing: the conversation failed because organisational knowledge
+  the assistant needed was missing.
+For each, give a short PII-free subject naming what the knowledge is about, for
+example "definition of active customer", and the turn numbers where it occurs.
+Record each distinct piece of knowledge once, at most five. Most conversations
+carry none: leave the list empty. Preferences about how the assistant should
+write or format are not organisational knowledge."""
+
+_RESPONSE_CONTRACT = "Respond with valid JSON matching the provided schema and nothing else."
+
+
+def system_prompt(*, knowledge_signals: bool) -> str:
+    if not knowledge_signals:
+        return SYSTEM_PROMPT
+    base = SYSTEM_PROMPT.removesuffix(_RESPONSE_CONTRACT)
+    return f"{base}{KNOWLEDGE_SIGNALS_SECTION}\n\n{_RESPONSE_CONTRACT}"
+
 
 FACET_SCHEMA: dict = {
     "type": "object",
@@ -126,15 +166,39 @@ FACET_SCHEMA: dict = {
 }
 FACET_SCHEMA["required"] = list(FACET_SCHEMA["properties"])
 
+KNOWLEDGE_SIGNALS_PROPERTY: dict = {
+    "type": "array",
+    "description": f"At most {MAX_KNOWLEDGE_SIGNALS} entries. Empty when the conversation carries none.",
+    "items": {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "kind": {"type": "string", "enum": list(SIGNAL_KINDS)},
+            "subject": {"type": "string"},
+            "turn_ids": {"type": "array", "items": {"type": "integer"}},
+        },
+        "required": ["kind", "subject", "turn_ids"],
+    },
+}
 
-def build_prompt(record: ConversationRecord, deterministic: DeterministicFacets) -> str:
+
+def facet_schema(*, knowledge_signals: bool) -> dict:
+    if not knowledge_signals:
+        return FACET_SCHEMA
+    properties = {**FACET_SCHEMA["properties"], "knowledge_signals": KNOWLEDGE_SIGNALS_PROPERTY}
+    return {**FACET_SCHEMA, "properties": properties, "required": list(properties)}
+
+
+def build_prompt(
+    record: ConversationRecord, deterministic: DeterministicFacets, *, knowledge_signals: bool = False
+) -> str:
     """The user turn: context the model cannot infer, then the fenced transcript.
 
     The context block carries only signals the transcript does not already
     show — recorded error status, tool statistics, conversation shape. It
     never carries an instruction.
     """
-    transcript = record.transcript or ""
+    transcript = render_marked_transcript(record.messages) if knowledge_signals else (record.transcript or "")
     truncated = len(transcript) > MAX_TRANSCRIPT_CHARS
     if truncated:
         transcript = clip_transcript(transcript)

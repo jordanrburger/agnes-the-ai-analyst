@@ -128,16 +128,22 @@ body.chat-page-body main { margin: 0; padding: 0; }
   flex: 1;
 }
 .cloud-chat-list li {
-  position: relative;
+  display: flex;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  color: var(--ds-text-secondary);
+  border: 1px solid transparent;
+}
+.cloud-chat-list-link {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 7px 6px 7px var(--space-3);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  font-size: var(--text-sm);
-  color: var(--ds-text-secondary);
-  border: 1px solid transparent;
+  border-radius: inherit;
+  color: inherit;
+  text-decoration: none;
 }
 .cloud-chat-list li + li { margin-top: 2px; }
 
@@ -175,31 +181,10 @@ body.chat-page-body main { margin: 0; padding: 0; }
   color: var(--ds-accent-info-ink);
   font-weight: var(--font-medium);
 }
-.cloud-chat-list li:has(.cloud-chat-list-open:focus-visible) {
+.cloud-chat-list-link:focus-visible {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
 }
-.cloud-chat-list-open {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.cloud-chat-list-open::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-}
-.cloud-chat-list-open:focus-visible { outline: none; }
 
 /* Title span — takes remaining width, truncates with ellipsis so the
    delete button stays anchored to the right edge. */
@@ -234,8 +219,6 @@ body.chat-page-body main { margin: 0; padding: 0; }
    and forced visible while its menu is open so the row doesn't look like it
    lost its affordance mid-interaction. */
 .chat-rowmenu-btn {
-  position: relative;
-  z-index: 1;
   flex: 0 0 auto;
   width: 22px;
   height: 22px;
@@ -258,6 +241,7 @@ body.chat-page-body main { margin: 0; padding: 0; }
   height: 15px;
 }
 .cloud-chat-list li:hover .chat-rowmenu-btn,
+.cloud-chat-list li:has(> .cloud-chat-list-link:focus-visible) .chat-rowmenu-btn,
 .chat-rowmenu-btn:focus-visible,
 .chat-rowmenu-btn[aria-expanded="true"] {
   opacity: 1;
@@ -327,16 +311,11 @@ body.chat-page-body main { margin: 0; padding: 0; }
 .cloud-chat-shell.is-mini .cloud-chat-new-btn-label { display: none; }
 
 .cloud-chat-shell.is-mini .cloud-chat-list { padding: var(--space-2) 6px; }
-.cloud-chat-shell.is-mini .cloud-chat-list li {
+.cloud-chat-shell.is-mini .cloud-chat-list-link {
   padding: 8px 0;
   justify-content: center;
 }
-.cloud-chat-shell.is-mini .cloud-chat-list-open { justify-content: center; }
 .cloud-chat-shell.is-mini .cloud-chat-list-label {
-  /* Replace the full title with a circular initial badge — sized via
-     padding rather than fixed width so the focus ring still hugs the
-     content. Title text becomes the badge's tooltip via the native
-     ``title`` attribute already on the <li>. */
   flex: 0 0 auto;
   width: 28px;
   height: 28px;
@@ -1781,12 +1760,24 @@ pre.code-block-wrap code .hljs-deletion {
   0%, 80%, 100% { transform: scale(0.7); opacity: 0.35; }
   40%           { transform: scale(1);   opacity: 1;    }
 }
+.msg-thinking-label {
+  margin-left: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+  animation: cloudchat-thinking-label 0.4s ease-out 1.2s both;
+}
+@keyframes cloudchat-thinking-label {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
 /* Hide hover actions on the thinking placeholder — nothing to copy yet. */
 .msg.is-thinking .msg-actions { display: none; }
 
 /* Respect reduced motion — drop the bounce, just dim. */
 @media (prefers-reduced-motion: reduce) {
   .msg-thinking-dot { animation: none; opacity: 0.6; }
+  .msg-thinking-label { animation: none; opacity: 1; }
   .msg.is-streaming .msg-body::after { animation: none; }
 }
 

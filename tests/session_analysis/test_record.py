@@ -108,3 +108,30 @@ class TestAlreadyExtracted:
         from src.session_analysis.record import already_extracted
 
         assert already_extracted((self.END, None), self.END) is False
+
+
+def test_user_id_defaults_to_none():
+    from datetime import UTC, datetime
+
+    from src.session_analysis.record import ConversationRecord
+
+    record = ConversationRecord(
+        source="chat",
+        thread_id="t",
+        conversation_start=datetime(2026, 9, 1, tzinfo=UTC),
+        conversation_end=datetime(2026, 9, 1, tzinfo=UTC),
+        transcript="",
+        messages=(),
+        turn_count=0,
+        message_count=0,
+        tool_call_count=0,
+        tool_names=(),
+        tool_error_count=0,
+        last_run_status=None,
+        error_types=(),
+        explicit_feedback_rating=None,
+        total_tokens=None,
+        total_cost=None,
+        primary_model=None,
+    )
+    assert record.user_id is None

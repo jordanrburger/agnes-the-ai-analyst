@@ -3549,6 +3549,28 @@ a.slack-badge:hover {
     text-align: left;
 }
 
+.version-badge {
+    position: fixed;
+    bottom: 0.5rem;
+    right: 0.75rem;
+    font-size: 0.7rem;
+    color: var(--ds-text-muted);
+    background: var(--ds-surface);
+    border: 1px solid var(--ds-border);
+    padding: 0.25rem 0.5rem;
+    border-radius: 0.25rem;
+    z-index: 9999;
+    pointer-events: auto;
+}
+
+.pre-auth-privacy-link {
+    position: fixed;
+    bottom: 0.5rem;
+    left: 0.75rem;
+    font-size: 0.7rem;
+    z-index: 9999;
+}
+
 /* Responsive: Tablet */
 @media (max-width: 1024px) {
     .login-split {
@@ -3594,6 +3616,17 @@ a.slack-badge:hover {
 
 /* Responsive: Mobile */
 @media (max-width: 640px) {
+    .login-card-wrapper {
+        order: -1;
+    }
+
+    .version-badge,
+    .pre-auth-privacy-link {
+        position: static;
+        width: fit-content;
+        margin: var(--space-2) var(--space-3);
+    }
+
     .login-features {
         padding: var(--space-5);
     }

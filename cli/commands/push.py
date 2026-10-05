@@ -61,6 +61,14 @@ from cli.lib.audit_spool import commit_drain, drain_spool
 from cli.lib.private_list import read_all_private
 from cli.lib.push_lock import acquire_or_skip
 from cli.lib.session_paths import list_session_files
+from cli.lib.session_retract import (
+    FAILED,
+    RETRACTED,
+    UNSUPPORTED,
+    pending_keys_for,
+    retract_uploaded,
+    server_supports_retract,
+)
 from cli.lib.transcript_redact import redact_bytes, redact_text
 from cli.lib.upload_log import (
     mark_failed_permanent,
@@ -239,6 +247,23 @@ def _partition(
     return to_upload, private_hits, skipped_unchanged, skipped_failed
 
 
+def _retract_private_hits(workspace: Path, results: dict) -> None:
+    pending = [key for sid in sorted(read_all_private(workspace)) for key in pending_keys_for(workspace, sid)]
+    if not pending:
+        return
+    if not server_supports_retract():
+        results["retract_unsupported"] = len(pending)
+        return
+    for key in pending:
+        outcome = retract_uploaded(workspace, key)
+        if outcome == RETRACTED:
+            results["retracted"] += 1
+        elif outcome == UNSUPPORTED:
+            results["retract_unsupported"] += 1
+        elif outcome == FAILED:
+            results["retract_failed"] += 1
+
+
 def _resolve_clients(workspace: Path, clients: list[str] | None, transcript: Path | None) -> list[str]:
     from cli.clients import client_ids, workspace_clients
 
@@ -336,6 +361,9 @@ def push(
                         "local_md": False,
                         "errors": [],
                         "private_skipped": 0,
+                        "retracted": 0,
+                        "retract_failed": 0,
+                        "retract_unsupported": 0,
                         "dropped_permanent": 0,
                         "skipped_unchanged": 0,
                         "skipped_failed": 0,
@@ -417,6 +445,9 @@ def push(
             "local_md": False,
             "errors": [],
             "private_skipped": 0,
+            "retracted": 0,
+            "retract_failed": 0,
+            "retract_unsupported": 0,
             "dropped_permanent": 0,
             "skipped_unchanged": skipped_unchanged,
             "skipped_failed": skipped_failed,
@@ -434,6 +465,8 @@ def push(
             if sid not in already_skipped:
                 mark_private_skipped(workspace, sid, p, now)
                 already_skipped.add(sid)
+
+        _retract_private_hits(workspace, results)
 
         # One capability probe per run, and only when there is work — a
         # no-change push (the common SessionEnd case) makes no extra request.
@@ -499,6 +532,16 @@ def push(
     if results["private_skipped"]:
         typer.echo(
             f"Skipped {results['private_skipped']} private session(s) (see .claude/agnes-sessions-private-skipped.txt)"
+        )
+    if results["retracted"]:
+        typer.echo(f"Removed {results['retracted']} already uploaded copy(ies) of private session(s)")
+    if results["retract_failed"]:
+        typer.echo(f"Could not remove {results['retract_failed']} uploaded copy(ies) of private session(s); will retry")
+    if results["retract_unsupported"]:
+        typer.echo(
+            f"This server cannot remove {results['retract_unsupported']} already uploaded copy(ies) of private "
+            f"session(s) yet; they are removed automatically once the server is updated",
+            err=True,
         )
     if results["dropped_permanent"]:
         typer.echo(

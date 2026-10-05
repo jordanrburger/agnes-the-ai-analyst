@@ -10880,6 +10880,17 @@
             ],
             "title": "Table Name"
           },
+          "upload_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload Id"
+          },
           "workspace_path": {
             "title": "Workspace Path",
             "type": "string"
@@ -13757,6 +13768,14 @@
               }
             ],
             "title": "Agent Slug"
+          },
+          "attach_upload_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Attach Upload Ids",
+            "type": "array"
           },
           "memory_off": {
             "default": false,
@@ -25785,6 +25804,167 @@
         "title": "MemoryOverviewResponse",
         "type": "object"
       },
+      "MemorySignalOut": {
+        "properties": {
+          "audience_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience Hint"
+          },
+          "conversation_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation End"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "entities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entities",
+            "type": "array"
+          },
+          "evidence_quote": {
+            "title": "Evidence Quote",
+            "type": "string"
+          },
+          "evidence_turn_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Evidence Turn Ids",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "pii_findings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pii Findings",
+            "type": "array"
+          },
+          "prompt_version": {
+            "title": "Prompt Version",
+            "type": "integer"
+          },
+          "signal_kind": {
+            "title": "Signal Kind",
+            "type": "string"
+          },
+          "signal_ordinal": {
+            "title": "Signal Ordinal",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "thread_id",
+          "signal_ordinal",
+          "prompt_version",
+          "conversation_end",
+          "user_id",
+          "signal_kind",
+          "subject",
+          "statement",
+          "evidence_quote",
+          "evidence_turn_ids",
+          "audience_hint",
+          "entities",
+          "pii_findings",
+          "model",
+          "created_at"
+        ],
+        "title": "MemorySignalOut",
+        "type": "object"
+      },
+      "MemorySignalsResponse": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "signals": {
+            "items": {
+              "$ref": "#/components/schemas/MemorySignalOut"
+            },
+            "title": "Signals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "signals",
+          "counts"
+        ],
+        "title": "MemorySignalsResponse",
+        "type": "object"
+      },
       "MemoryStatsResponse": {
         "properties": {
           "by_audience": {
@@ -34324,6 +34504,40 @@
           "title"
         ],
         "title": "SessionRenamedResponse",
+        "type": "object"
+      },
+      "SessionRetractResponse": {
+        "properties": {
+          "failed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "removed": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Removed",
+            "type": "object"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "filename",
+          "removed",
+          "failed"
+        ],
+        "title": "SessionRetractResponse",
         "type": "object"
       },
       "SetCredentialBody": {
@@ -98433,6 +98647,90 @@
         ]
       }
     },
+    "/api/memory/signals": {
+      "get": {
+        "description": "Memory signals recorded by session analysis: what users taught, corrected or found missing. Admin only.",
+        "operationId": "list_memory_signals_api_memory_signals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemorySignalsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Memory Signals",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/stats": {
       "get": {
         "description": "Get corporate memory statistics.\n\nAggregations exclude personal items for non-privileged callers \u2014 otherwise\n`total` and the `by_*` counts would change in observable ways when a\ncolleague flags or unflags a personal item, leaking existence info per\nADR Decision 1.\n\nUses SQL aggregation rather than ``repo.list_items()`` to keep the\nendpoint cheap on large knowledge bases (the loader path materializes\nevery row + parses JSON tags/contributors per row, which blocks the\nevent loop on N>1k items). Audience filter mirrors what list_items\napplies: ``audience IS NULL OR audience = 'all'`` plus, for non-admins,\nmembership in any of the caller's group-prefixed audiences.",
@@ -105212,6 +105510,71 @@
           }
         },
         "summary": "Upload Session",
+        "tags": [
+          "upload"
+        ]
+      }
+    },
+    "/api/upload/sessions/{filename}": {
+      "delete": {
+        "description": "Delete one of the caller's own uploaded session transcripts.\n\nRemoves the stored file and everything derived from it (facets, usage\nturns, processor state, annotations, usage events). Idempotent: a\ntranscript that is not there answers 200 with zero counts. Only the\ncaller's own directory is ever touched.",
+        "operationId": "retract_session_api_upload_sessions__filename__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "title": "Filename",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionRetractResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retract Session",
         "tags": [
           "upload"
         ]
