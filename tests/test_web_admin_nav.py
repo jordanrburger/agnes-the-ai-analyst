@@ -585,6 +585,8 @@ class TestAdminNavDoesNotCollapse:
         assert RAIL_CSS.rindex("@media", 0, at) == RAIL_CSS.rindex("@media (max-width: 600px) {", 0, at)
         label = RAIL_CSS[at:].split("}", 1)[0]
         assert "clip-path: none;" in label, "a lone arrow on a phone reads as the browser's back button"
+        sub = RAIL_CSS.index(".rail:not(.is-nav-open) .rail-logo-sub {")
+        assert RAIL_CSS.rindex("@media", 0, sub) == RAIL_CSS.rindex("@media (max-width: 600px) {", 0, sub), "the bar keeps one height in both modes"
 
     def test_css_carries_no_collapsed_state(self) -> None:
         css = Path("app/web/static/css/admin-nav.css").read_text(encoding="utf-8")

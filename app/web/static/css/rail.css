@@ -3511,6 +3511,9 @@ html[data-ui-layout="rail"] .rail-overflow {
         overflow: visible;
         clip-path: none;
     }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-logo-sub {
+        display: none;
+    }
 }
 
 @media (min-width: 601px) and (max-width: 1024px) {

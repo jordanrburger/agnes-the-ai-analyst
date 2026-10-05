@@ -71,7 +71,7 @@
     });
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || !railEl.classList.contains("is-nav-open") || e.defaultPrevented) return;
-      if (document.querySelector("dialog[open]") || railEl.querySelector('[aria-expanded="true"]:not(#rail-collapse-toggle)')) return;
+      if (document.querySelector("dialog[open]") || railEl.querySelector('[aria-haspopup][aria-expanded="true"]:not(#rail-collapse-toggle)')) return;
       setNavOpen(false);
       navToggle.focus();
     });
