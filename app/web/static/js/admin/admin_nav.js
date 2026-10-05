@@ -73,6 +73,19 @@
     });
   }
 
+  function revealBody(group) {
+    const area = nav.querySelector("[data-admin-nav-scroll]");
+    const toggle = group.querySelector("[data-admin-nav-toggle]");
+    const body = group.querySelector("[data-admin-nav-body]");
+    if (!area || !toggle || !body || body.hidden) return;
+    const box = area.getBoundingClientRect();
+    const overflow = body.getBoundingClientRect().bottom - box.bottom + 8;
+    if (overflow <= 0) return;
+    const room = toggle.getBoundingClientRect().top - box.top;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    area.scrollBy({ top: Math.max(0, Math.min(overflow, room)), behavior: still ? "auto" : "smooth" });
+  }
+
   function placeFlyout(group) {
     const toggle = group.querySelector("[data-admin-nav-toggle]");
     const body = group.querySelector("[data-admin-nav-body]");
@@ -112,6 +125,7 @@
       const body = group.querySelector("[data-admin-nav-body]");
       const willOpen = !!(body && body.hidden);
       setGroupOpen(group, willOpen);
+      if (willOpen) revealBody(group);
       const next = readSectionState();
       next[key] = willOpen;
       writeSectionState(next);

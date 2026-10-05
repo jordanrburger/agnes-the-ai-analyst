@@ -1054,6 +1054,12 @@ class TestRailCollapseCss:
         shortcut = RAIL_MENU_JS.split('if (e.key !== "?"', 1)[1]
         assert 'getElementById("rail-collapse-toggle")' in shortcut, "? must open the menu before opening Help in it"
 
+    def test_an_opened_section_scrolls_its_pages_into_view(self) -> None:
+        handler = ADMIN_NAV_JS.split("const willOpen = !!(body && body.hidden);", 1)[1].split("});", 1)[0]
+        assert "if (willOpen) revealBody(group);" in handler, "API docs at the foot opened below the fold"
+        reveal = ADMIN_NAV_JS.split("function revealBody(group) {", 1)[1].split("\n  }\n", 1)[0]
+        assert "scrollBy" in reveal and "prefers-reduced-motion" in reveal
+
     def test_admin_sections_open_as_a_flyout_in_the_strip(self) -> None:
         css = re.sub(r"/\*.*?\*/", "", self._desktop_block(), flags=re.S)
         flyout = css.split(".rail.rail-icon-mode .rail-admin-group.is-flyout > .rail-admin-group__body {", 1)[1].split("}", 1)[0]
