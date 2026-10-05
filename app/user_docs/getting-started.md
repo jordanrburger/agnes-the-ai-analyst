@@ -135,6 +135,12 @@ Your account menu (your name or picture) holds your personal pages:
 - **My watches**, if your instance has artifacts turned on.
 - **Logout**.
 
+The menu also has a **Theme** switch: light, dark, or the system setting.
+Until you pick one, {{ brand }} follows your operating system, so a computer
+set to dark mode gets the dark theme. The exception is an instance your
+admin has set to dark: it starts dark whatever your operating system says.
+Your choice is remembered in this browser.
+
 ## Tips for your first week
 
 - **Start with a question you can check.** Trust grows fastest when you have

@@ -1125,6 +1125,10 @@ def test_data_app_link_is_hidden_with_its_data_app_siblings(monkeypatch):
 
 _FAMILIES_WITHOUT_A_SWITCH_GATE = frozenset({"chat"})
 
+_SWITCH_INDEPENDENT_TOOLS = frozenset(
+    {"wallet_access_list", "wallet_access_overview", "wallet_access_share", "wallet_access_usage"}
+)
+
 _EXTRA_FAMILY_STEMS = {
     "agent_profiles": ("agent",),
     "artifacts": ("design_system",),
@@ -1153,12 +1157,22 @@ def test_every_foundation_tool_of_a_feature_with_a_switch_is_in_the_gate_table()
         if section in _FAMILIES_WITHOUT_A_SWITCH_GATE:
             continue
         members = sorted(t for t in FOUNDATION_TOOL_NAMES if _belongs_to_family(t, section))
-        missing = [t for t in members if t not in gated.get(section, frozenset())]
+        missing = [
+            t for t in members if t not in gated.get(section, frozenset()) and t not in _SWITCH_INDEPENDENT_TOOLS
+        ]
         if missing:
             leaks[section] = missing
     assert not leaks, (
         f"foundation tools of a feature with an enabled-switch missing from _FEATURE_GATED_TOOL_GROUPS: {leaks}"
     )
+
+
+def test_switch_independent_tools_are_registered_and_ungated():
+    from app.api.mcp.foundation_tools import _FEATURE_GATED_TOOL_GROUPS, FOUNDATION_TOOL_NAMES
+
+    gated = {name for names, *_ in _FEATURE_GATED_TOOL_GROUPS for name in names}
+    assert _SWITCH_INDEPENDENT_TOOLS <= set(FOUNDATION_TOOL_NAMES)
+    assert not (_SWITCH_INDEPENDENT_TOOLS & gated)
 
 
 def test_gate_table_names_only_registered_foundation_tools():

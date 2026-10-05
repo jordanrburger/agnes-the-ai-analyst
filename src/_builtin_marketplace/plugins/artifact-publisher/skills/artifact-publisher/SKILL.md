@@ -28,6 +28,7 @@ tell the user Artifacts is not turned on for this instance; do not retry.
 | `references/notifications.md` | readership, change webhooks, or watching an artifact for changes |
 | `references/errors-and-limits.md` | an error code you do not recognise, or a limit you hit |
 | skill `artifact-live-data` | the numbers must update after publishing (a dashboard, a per-reader view) |
+| skill `artifact-content-systems` | the user asks for a kind of document (design proposal, data report, findings report, strategy brief, living register, or a Store content system), or the artifact already carries one |
 | skill `artifact-collaboration` | reviewing someone else's artifact, working through the comments on your own, mentioning a person, linking to a comment, recording decisions |
 
 ## Choose the surface
@@ -235,23 +236,28 @@ artifact_update(
     html=new_html, markdown_source=new_md,
     note="Corrected the EMEA total",
     summary="Q3 revenue by region, EMEA total corrected.", keywords=["q3", "revenue"],
-    design_system="ds_abc123@3",   # only if the artifact carries one: resend it
+    # design_system: omit to keep the base version's; send a new one to change it
     # queries: omit to keep the base version's live data; queries=[] removes it
 )
 ```
 
 CLI: `agnes artifact update ID --base-version 4 --html report.html
 --markdown-source report.md --note "..." --summary "..." --keywords q3,revenue
-[--design-system ds_abc123@3] [--queries queries.json]`.
+[--design-system ds_abc123@3 | --no-design-system] [--queries queries.json]`.
 
 What a new version does NOT inherit, so send it again every time:
 
 - `markdown_source` (with `html`), `summary`, `keywords`.
-- `design_system` — a version published without it clears the artifact's
-  design-system provenance. Send the current value (`design_system_ref`
-  from `artifact_get`, or `design_system` from the reader host's `/meta`).
 
-What it DOES inherit: `queries`. Omitted (or `null`), the base version's
+What it DOES inherit:
+
+- `design_system`. Omitted, the base version's design system is kept (it is
+  stored as `ds_<id>@<n>`). Send a new `<id or slug>@<n>` only to change it,
+  or `clear_design_system=true` (CLI `--no-design-system`) to remove it; the
+  document itself is unchanged either way. If the inherited design system
+  was deleted, the publish is refused with `409 design_system_unavailable`:
+  tell the user, then send a new one or clear it — never pick one yourself.
+- `queries`. Omitted (or `null`), the base version's
 live-data bundle is kept — carried forward unchanged, even while
 `data_mode` is `none` and `artifact_data` shows no queries. Send `queries`
 only to change it: a list replaces the bundle, `queries=[]` removes the
@@ -398,6 +404,7 @@ The full settings list and every other operation: `references/tools.md`.
 | `413 too_large` | Load libraries from `/_static/` instead of inlining them; shrink embedded images. |
 | `422 invalid_queries` | Fix the queries named in the findings (`artifact-live-data`). |
 | `422 design_system_invalid` | Send `<id or slug>@<version>` of an existing version (`design_system_get`). |
+| `409 design_system_unavailable` | The base version's design system is gone; ask the user, then send a new one or `clear_design_system=true`. |
 | `400 invalid_content` | Send exactly one of `html`/`markdown`; `markdown_source` only with `html`. |
 | `429 quota_exceeded` | A per-day or per-hour limit; tell the user and retry later. |
 | `409 base_not_head` | With `require_head=True`: someone published since you read `base_version`. Re-read `head_version`, re-apply your change, publish against it — never re-send the same call. |

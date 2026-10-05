@@ -399,15 +399,18 @@ def _has_codex(workspace: Path) -> bool:
 
 def _step_codex_workspace(workspace: Path, *, report: list[dict]) -> None:
     from cli.clients import _codex_workspace
+    from cli.clients.codex import _config_path
 
     try:
         linked = _codex_workspace.link_skills(workspace)
         regenerated = _codex_workspace.regenerate_agents_md(workspace)
+        budget = _codex_workspace.converge_instruction_limit(workspace, user_config=_config_path())
     except OSError as exc:
         report.append({"stage": "codex", "status": "error", "detail": f"{type(exc).__name__}: {exc}"})
         return
     detail = f"{len(linked)} skills linked" + ("; instructions regenerated" if regenerated else "")
-    report.append({"stage": "codex", "status": "ok", "detail": detail})
+    detail += f"; {budget.detail}"
+    report.append({"stage": "codex", "status": "error" if budget.state == "unknown" else "ok", "detail": detail})
 
 
 def _step_workspace(workspace: Path, *, server_url: str, token: str, report: list[dict]) -> None:
@@ -811,6 +814,7 @@ def _step_push(*, report: list[dict]) -> None:
     if summary.get("private_skipped"):
         detail += f", {summary['private_skipped']} private skipped"
     errors = summary.get("errors") or []
+    still_uploaded = (summary.get("retract_failed") or 0) + (summary.get("retract_unsupported") or 0)
     if errors:
         report.append({"stage": "push", "status": "error", "detail": f"{detail}; errors={errors}"})
     elif not summary.get("sessions") and not summary.get("local_md"):
@@ -824,6 +828,14 @@ def _step_push(*, report: list[dict]) -> None:
         report.append({"stage": "push", "status": "skipped", "detail": "nothing to upload; no server request made"})
     else:
         report.append({"stage": "push", "status": "ok", "detail": detail})
+    if still_uploaded:
+        report.append(
+            {
+                "stage": "private-removal",
+                "status": "error",
+                "detail": f"{still_uploaded} private session(s) still on the server; removal is retried on the next push",
+            }
+        )
 
 
 # --------------------------------------------------------------------------- #

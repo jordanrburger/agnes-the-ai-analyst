@@ -786,8 +786,9 @@ private:
   session, so the marking is visible at a glance.
 - `agnes push` scans the Claude Code session folder and re-checks the
   private list before uploading each transcript, so marking a session
-  private any time before its next push keeps it off the server. Uploads
-  that already completed are not undone — mark early if in doubt.
+  private keeps it off the server, and removes any copy that already
+  uploaded (`agnes mark-private` deletes it; `agnes push` retries if the
+  server was unreachable).
 {% endif %}
 
 ## Discovering tables — never enumerate from memory

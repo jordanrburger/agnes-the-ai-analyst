@@ -60,6 +60,10 @@ import base64
 import json
 import logging
 import re
+import threading
+from collections import OrderedDict
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeout
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -300,6 +304,17 @@ def record_archive_uploads(chat_id: str, entries: list[UploadEntry]) -> None:
         logger.debug("kai workspace: could not record the archive's uploads for %s", chat_id, exc_info=True)
 
 
+def clear_archive_uploads(chat_id: str) -> None:
+    if not chat_id:
+        return
+    try:
+        from app.coordination.factory import coordination
+
+        coordination().kv_delete(_archive_record_key(chat_id))
+    except Exception:
+        logger.debug("kai workspace: could not clear the archive record for %s", chat_id, exc_info=True)
+
+
 def archive_uploads(chat_id: str) -> dict[str, tuple[int, int, int]] | None:
     """What the last workspace tarball served to ``chat_id`` carried, or
     ``None`` when this deployment has no record of one.
@@ -454,6 +469,15 @@ def pending_turn_uploads(
     return ship, too_big
 
 
+def _data_part(name: str, raw: bytes) -> dict[str, str]:
+    return {
+        "type": "file",
+        "filename": name,
+        "mediaType": "application/octet-stream",
+        "url": "data:application/octet-stream;base64," + base64.b64encode(raw).decode("ascii"),
+    }
+
+
 def file_part(entry: UploadEntry) -> dict[str, str]:
     """One engine ``file`` message part carrying ``entry``'s bytes.
 
@@ -467,12 +491,141 @@ def file_part(entry: UploadEntry) -> dict[str, str]:
     takes it. Nothing is lost by it: the agent's Read tool renders an image or
     a PDF from disk.
     """
-    return {
-        "type": "file",
-        "filename": entry.name,
-        "mediaType": "application/octet-stream",
-        "url": "data:application/octet-stream;base64," + base64.b64encode(entry.path.read_bytes()).decode("ascii"),
-    }
+    return _data_part(entry.name, entry.path.read_bytes())
+
+
+TEXT_SIDECAR_EXTENSIONS = frozenset({".pdf", ".docx", ".pptx"})
+
+_MIN_SIDECAR_BYTES = 1024
+
+EXTRACTION_TIMEOUT_S = 120
+
+_NOTE_ALLOWANCE_BYTES = 16 * 1024
+
+_MAX_SIDECARS_PER_TURN = 8
+
+_MAX_NAMES_IN_NOTE = 5
+
+_EXTRACTION_WORKERS = 2
+
+_FINISHED_EXTRACTIONS_KEPT = 8
+
+_extraction_pool = ThreadPoolExecutor(max_workers=_EXTRACTION_WORKERS, thread_name_prefix="sidecar-extract")
+_extractions: OrderedDict[tuple[str, int, int], Future] = OrderedDict()
+_extractions_lock = threading.Lock()
+
+
+@dataclass(frozen=True)
+class TextSidecar:
+    source: UploadEntry
+    name: str
+    text: str
+    truncated: bool
+
+
+@dataclass(frozen=True)
+class SidecarPlan:
+    sidecars: list[TextSidecar]
+    deferred: list[UploadEntry]
+    failed: list[UploadEntry]
+
+
+def has_text_sidecar_extension(filename: str) -> bool:
+    return Path(filename).suffix.lower() in TEXT_SIDECAR_EXTENSIONS
+
+
+def sidecar_name(entry: UploadEntry) -> str:
+    return f"{entry.name}.txt"
+
+
+def _extraction_future(path: Path) -> Future:
+    from src.ingest.text_extract import extract_text
+
+    try:
+        stat = path.stat()
+        key = (str(path), stat.st_size, stat.st_mtime_ns)
+    except OSError:
+        key = (str(path), 0, 0)
+    with _extractions_lock:
+        future = _extractions.get(key)
+        if future is None:
+            future = _extraction_pool.submit(extract_text, str(path))
+            _extractions[key] = future
+            finished = [k for k, f in _extractions.items() if f.done()]
+            for k in finished[: max(0, len(finished) - _FINISHED_EXTRACTIONS_KEPT)]:
+                del _extractions[k]
+        return future
+
+
+def _document_text(path: Path) -> str | None:
+    future = _extraction_future(path)
+    try:
+        return future.result(timeout=EXTRACTION_TIMEOUT_S).full_text.strip()
+    except FuturesTimeout:
+        if not future.running():
+            logger.info("sandbox_uploads: text extraction of %s is still queued; retrying later", path.name)
+            return None
+        logger.warning(
+            "sandbox_uploads: text extraction of %s exceeded %ss; delivering none", path.name, EXTRACTION_TIMEOUT_S
+        )
+        return ""
+    except Exception:
+        logger.info("sandbox_uploads: no text could be extracted from %s", path.name, exc_info=True)
+        return ""
+
+
+def text_sidecars(
+    too_big: list[UploadEntry], budget_bytes: int, taken_names: Collection[str] = frozenset()
+) -> SidecarPlan:
+    sidecars: list[TextSidecar] = []
+    deferred: list[UploadEntry] = []
+    failed: list[UploadEntry] = []
+    remaining = budget_bytes - _NOTE_ALLOWANCE_BYTES
+    channel_has_room = MAX_TURN_UPLOAD_BYTES - _NOTE_ALLOWANCE_BYTES >= _MIN_SIDECAR_BYTES
+    for entry in too_big:
+        if (
+            not channel_has_room
+            or not has_text_sidecar_extension(entry.name)
+            or sidecar_name(entry) in taken_names
+            or (entry.path.parent / sidecar_name(entry)).exists()
+        ):
+            failed.append(entry)
+            continue
+        if remaining < _MIN_SIDECAR_BYTES or len(sidecars) >= _MAX_SIDECARS_PER_TURN:
+            deferred.append(entry)
+            continue
+        text = _document_text(entry.path)
+        if text is None:
+            deferred.append(entry)
+            continue
+        if not text:
+            failed.append(entry)
+            continue
+        encoded = text.encode("utf-8")
+        truncated = len(encoded) > remaining
+        if truncated:
+            text = encoded[:remaining].decode("utf-8", "ignore")
+        sidecars.append(TextSidecar(source=entry, name=sidecar_name(entry), text=text, truncated=truncated))
+        remaining -= len(text.encode("utf-8"))
+    return SidecarPlan(sidecars=sidecars, deferred=deferred, failed=failed)
+
+
+def sidecar_part(sidecar: TextSidecar) -> dict[str, str]:
+    return _data_part(sidecar.name, sidecar.text.encode("utf-8"))
+
+
+def sidecar_note(sidecars: list[TextSidecar]) -> str:
+    lines = []
+    for sidecar in sidecars:
+        line = (
+            f"{sidecar.source.name} is too large to attach to a running session, so its extracted text "
+            f"was delivered as uploads/{sidecar.name} instead. Images, charts and layout are not included; "
+            "say so if they matter to the answer."
+        )
+        if sidecar.truncated:
+            line += " The text was cut at the size limit, so the end of the document is missing."
+        lines.append(line)
+    return "[Agnes: " + " ".join(lines) + "]"
 
 
 def undeliverable_note(names: list[str]) -> str:
@@ -484,7 +637,10 @@ def undeliverable_note(names: list[str]) -> str:
     own attachments when it says so. Told plainly, it can say what actually
     happened and what the user can do about it.
     """
-    listed = ", ".join(names)
+    shown = names[:_MAX_NAMES_IN_NOTE]
+    listed = ", ".join(shown)
+    if len(names) > len(shown):
+        listed += f" and {len(names) - len(shown)} more"
     return (
         f"[Agnes: {listed} could not be delivered to this session's sandbox — "
         "too large to send mid-conversation. Do not claim to have read it. "

@@ -161,6 +161,21 @@ class DesignSystemInvalid(_Coded):
     STATUS = 422
 
 
+class DesignSystemUnavailable(_Coded):
+    CODE = "design_system_unavailable"
+    STATUS = 409
+
+
+class ContentSystemInvalid(_Coded):
+    CODE = "content_system_invalid"
+    STATUS = 422
+
+
+class ContentSystemUnavailable(_Coded):
+    CODE = "content_system_unavailable"
+    STATUS = 409
+
+
 class InvalidContent(_Coded):
     """The submitted content or settings patch is not something we can act on.
 
@@ -268,6 +283,9 @@ CODE_STATUS: dict[str, int] = {
         PasswordWrong,
         PasswordRequiresPublicLink,
         DesignSystemInvalid,
+        DesignSystemUnavailable,
+        ContentSystemInvalid,
+        ContentSystemUnavailable,
         InvalidContent,
         BuildFailed,
         StorageFailed,

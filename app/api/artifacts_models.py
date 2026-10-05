@@ -134,6 +134,7 @@ class ArtifactOut(ArtifactReaderUrls):
     reader_menu: bool | None = None
     reader_menu_hidden: list[str] | None = None
     design_system_ref: str | None = None
+    content_system_ref: str | None = None
     data_mode: str | None = None
     data_identity_user_id: str | None = None
     refresh_min_interval_s: int | None = None
@@ -155,6 +156,12 @@ class ArtifactHeadSummary(_Out):
 
 class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
     """``GET /api/artifacts/{id}`` — the artifact plus its head version's summary."""
+
+
+class ArtifactCapabilities(_Out):
+    edit: bool = Field(description="The caller may change the artifact's settings (Editor or better).")
+    share: bool = Field(description="The caller may change who can open it (owner or admin).")
+    ask_agnes: bool = Field(description="The instance allows Ask Agnes in artifacts, so the per-artifact switch works.")
 
 
 class ArtifactListItem(ArtifactDetail):
@@ -179,6 +186,24 @@ class ArtifactListItem(ArtifactDetail):
     webhook_count: int | None = None
     shared_directly: bool | None = None
     new_for_me: bool | None = None
+    head_topics: list[str] | None = Field(
+        default=None, description="Up to two normalized topics of the head version's keywords."
+    )
+    all_topics: list[str] | None = Field(
+        default=None,
+        description="Every normalized topic of the head version's keywords, stoplist removed, no limit.",
+    )
+    access_label: Literal["only_owner", "selected", "everyone", "public"] | None = Field(
+        default=None,
+        description=(
+            "Who can reach the artifact, derived server-side: public link, everyone on the instance, "
+            "only the owner (no group, role or person grant), or selected people."
+        ),
+    )
+    created_by_agent_name: str | None = Field(default=None, description="Name of the agent that created it, if any.")
+    capabilities: ArtifactCapabilities | None = Field(
+        default=None, description="What the caller may do with this row, so a client never has to guess."
+    )
 
 
 class ArtifactListResponse(_Out):
@@ -187,6 +212,46 @@ class ArtifactListResponse(_Out):
     limit: int
     offset: int
     view: str
+
+
+class ArtifactFacetStatus(_Out):
+    draft: int
+    final: int
+    trashed: int
+
+
+class ArtifactFacetTopic(_Out):
+    topic: str
+    count: int
+
+
+class ArtifactFacetOwner(_Out):
+    user_id: str
+    name: str | None = None
+    count: int
+
+
+class ArtifactFacetAgent(_Out):
+    agent_id: str
+    name: str | None = None
+    count: int
+
+
+class ArtifactFacetLabel(_Out):
+    tag: str
+    count: int
+
+
+class ArtifactFacetsResponse(_Out):
+    status: ArtifactFacetStatus
+    topics: list[ArtifactFacetTopic]
+    owners: list[ArtifactFacetOwner]
+    agents: list[ArtifactFacetAgent]
+    made_by_my_agents: int
+    my_labels: list[ArtifactFacetLabel] | None = Field(
+        default=None, description="The caller's private labels over the filtered rows; null for an agent credential."
+    )
+    total: int
 
 
 class ArtifactTagCount(_Out):
@@ -243,6 +308,8 @@ class ArtifactVersion(_Out):
     source_bytes: int | None = None
     html_sha256: str | None = None
     design_system_ref: str | None = None
+    content_system_ref: str | None = None
+    content_system_digest: str | None = None
     queries_key: str | None = None
     queries_hash: str | None = None
     summary: str | None = None

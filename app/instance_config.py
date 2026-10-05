@@ -2515,6 +2515,9 @@ _DATA_APPS_ENV_DEFAULTS = {
     # Mirrors `app/api/data_apps.py::_CONFIG_DEFAULTS` — deploy-time exposure
     # scan mode (#1946): `warn` (default) / `block` / `off`.
     "deploy_checks": "warn",
+    # Mirrors `app/api/data_apps.py::_CONFIG_DEFAULTS` — seconds `POST .../deploy`
+    # waits for the container's healthcheck (#2816); 0 = do not wait.
+    "deploy_wait_seconds": 30,
     # App-owned tables (data-apps write-back path, task C) — flat caps, plain
     # ints, mirrored in `app/api/data_apps.py::_CONFIG_DEFAULTS` and
     # `src.data_apps.tables_service.TableLimits`.
@@ -3847,6 +3850,12 @@ def get_session_analysis_config() -> dict | None:
         "max_conversations_per_run": max_per_run,
         "max_concurrent": max_concurrent,
     }
+
+
+def get_memory_config() -> dict | None:
+    if not feature_enabled("corporate_memory_v2", "enabled", default=False):
+        return None
+    return {"enabled": True}
 
 
 #: (default, lo, hi) per clustering knob. Mirrors SESSION_ANALYSIS_BOUNDS

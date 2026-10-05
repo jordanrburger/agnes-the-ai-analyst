@@ -83,4 +83,83 @@ def test_wallet_resource_type_registered():
     spec = RESOURCE_TYPES[ResourceType.WALLET]
     assert spec.family == ResourceFamily.SURFACE
     blocks = spec.list_blocks()
-    assert [i["resource_id"] for b in blocks for i in b["items"]] == ["default"]
+    assert [i["resource_id"] for b in blocks for i in b["items"]] == ["default", "finance-read", "finance-investigate"]
+
+
+ACCESS_SETTINGS = {
+    "access_call_timeout_seconds": ("int", 60),
+    "access_provision_timeout_seconds": ("int", 30),
+    "access_max_result_bytes": ("int", 1048576),
+    "access_max_receive_bytes": ("int", 4194304),
+    "access_rate_limit_per_minute": ("int", 30),
+    "access_expiry_notice_hours": ("int", 48),
+    "access_low_balance_usd": ("string", "0.5"),
+    "access_balance_poll_minutes": ("int", 60),
+    "access_recovery_retention_days": ("int", 15),
+    "access_usage_unknown_after_seconds": ("int", 300),
+    "access_operation_lease_seconds": ("int", 120),
+}
+
+
+def test_wallet_access_settings_declared(monkeypatch):
+    from pathlib import Path
+
+    from app.api.admin import _KNOWN_FIELDS
+    from src.wallet import access_adapters
+
+    monkeypatch.setattr(access_adapters, "get_value", lambda *keys, default=None: default)
+    example = (Path(__file__).resolve().parents[1] / "config" / "instance.yaml.example").read_text()
+    assert set(access_adapters.ACCESS_SETTING_DEFAULTS) == set(ACCESS_SETTINGS)
+    for key, (kind, default) in ACCESS_SETTINGS.items():
+        field = _KNOWN_FIELDS["wallet"][key]
+        assert field["kind"] == kind
+        assert field["default"] == default
+        assert field["hint"]
+        assert f"#   {key}: " in example
+        assert access_adapters.access_setting(key) == default
+
+
+def test_rate_limit_hint_names_the_per_person_key():
+    from app.api.admin import _KNOWN_FIELDS
+
+    hint = _KNOWN_FIELDS["wallet"]["access_rate_limit_per_minute"]["hint"]
+    assert "one person" in hint and "one Purchased Access" in hint
+
+
+def test_wallet_access_settings_read_per_call(monkeypatch):
+    from src.wallet import access_adapters
+
+    current = {"value": "7"}
+    monkeypatch.setattr(
+        access_adapters,
+        "get_value",
+        lambda *keys, default=None: current["value"] if keys == ("wallet", "access_call_timeout_seconds") else default,
+    )
+    assert access_adapters.access_setting("access_call_timeout_seconds") == 7
+    current["value"] = 9
+    assert access_adapters.access_setting("access_call_timeout_seconds") == 9
+    for bad in (0, -5, "nope", None):
+        current["value"] = bad
+        assert access_adapters.access_setting("access_call_timeout_seconds") == 60
+    assert access_adapters.access_setting("access_low_balance_usd") == "0.5"
+    with pytest.raises(KeyError):
+        access_adapters.access_setting("not_a_setting")
+
+
+def test_wallet_export_settings_declared_and_read_per_call(monkeypatch):
+    from pathlib import Path
+
+    from app.api import wallet_export
+    from app.api.admin import _KNOWN_FIELDS
+
+    example = (Path(__file__).resolve().parents[1] / "config" / "instance.yaml.example").read_text()
+    for key, default in (("export_max_concurrent", 4), ("export_timeout_seconds", 120)):
+        field = _KNOWN_FIELDS["wallet"][key]
+        assert (field["kind"], field["default"]) == ("int", default)
+        assert field["hint"]
+        assert f"#   {key}: {default}" in example
+    values = {"export_timeout_seconds": 9}
+    monkeypatch.setattr(wallet_export, "get_value", lambda s, k, default=None: values.get(k, default))
+    assert wallet_export.export_timeout_ms() == 9000
+    values["export_timeout_seconds"] = 0
+    assert wallet_export.export_timeout_ms() == 120_000

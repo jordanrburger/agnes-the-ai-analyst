@@ -51,6 +51,10 @@ from app.logging_config import setup_logging
 
 setup_logging("app")
 
+from src.wallet.access_network import install_log_containment
+
+install_log_containment()
+
 from app.version import APP_VERSION, MIN_COMPAT_CLI_VERSION, server_capabilities
 
 from fastapi import Depends, FastAPI
@@ -63,6 +67,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.legacy_cli import upgrade_required_response
 from app.middleware.request_id import RequestIdMiddleware
 
 
@@ -659,6 +664,7 @@ from app.api.jobs import router as jobs_router
 from app.api.data import router as data_router
 from app.api.query import router as query_router
 from app.api.users import router as users_router
+from app.api.memory_signals import router as memory_signals_router
 from app.api.memory import router as memory_router
 from app.api.upload import router as upload_router
 from app.api.web_telemetry import router as web_telemetry_router
@@ -692,6 +698,7 @@ from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.artifacts_usage_telemetry_admin import router as artifacts_usage_telemetry_admin_router
 from app.api.artifacts_store_credentials_admin import router as artifacts_store_credentials_admin_router
 from app.api.design_systems import router as design_systems_router, admin_router as design_systems_admin_router
+from app.api.content_systems import router as content_systems_router
 from app.api.cli_artifacts import router as cli_artifacts_router
 from app.api.llms_txt import router as llms_txt_router
 from app.api.cli_auth import router as cli_auth_router
@@ -729,11 +736,16 @@ from app.api.admin_graph import router as admin_graph_router
 from app.api.admin_jira_secrets import router as admin_jira_secrets_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
 from app.api.admin_wallet_secrets import router as admin_wallet_secrets_router
+from app.api.wallet_access import router as wallet_access_router
 from app.api.wallet_finance import router as wallet_finance_router
+from app.api.wallet_finance_access import router as wallet_finance_access_router
 from app.api.wallet_mandates import router as wallet_mandates_router
+from app.api.wallet_notice_settings import router as wallet_notice_settings_router
 from app.api.wallet_purchases import router as wallet_purchases_router
+from app.api.wallet_reports import router as wallet_reports_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_sso import router as admin_sso_router
+from app.api.admin_group_sources import router as admin_group_sources_router
 from app.api.admin_source_connections import router as source_connections_admin_router
 from app.api.admin_source_discovery import router as source_discovery_admin_router
 from app.api.mcp_passthrough import router as mcp_passthrough_router
@@ -806,6 +818,7 @@ from app.api.semantic_sources_refresh import router as semantic_sources_refresh_
 from app.api.semantic_layer_coverage import router as semantic_layer_coverage_router
 from app.api.semantic_feedback import router as semantic_feedback_router
 from app.api.issues import router as issues_router
+from app.api.ui_previews import router as ui_previews_router
 from app.api.support import router as support_router
 from app.api.activity import router as activity_router
 from app.api.observability import router as observability_router
@@ -2744,6 +2757,14 @@ def create_app() -> FastAPI:
             response.headers["Cache-Control"] = "no-store"
         return response
 
+    @app.middleware("http")
+    async def _refuse_cli_that_cannot_self_upgrade(request, call_next):
+        if request.url.path.startswith("/api/"):
+            refusal = upgrade_required_response(request)
+            if refusal is not None:
+                return refusal
+        return await call_next(request)
+
     # FastAPI debug toolbar — only when DEBUG=1 in env. Injects per-request
     # HTML overlay (headers, routes, timer, profiling, logs) on any HTML
     # response; harmless on JSON. Inner try/except is for the import only:
@@ -3351,6 +3372,7 @@ def create_app() -> FastAPI:
     app.include_router(data_router)
     app.include_router(query_router)
     app.include_router(users_router)
+    app.include_router(memory_signals_router)
     app.include_router(memory_router)
     app.include_router(upload_router)
     app.include_router(web_telemetry_router)
@@ -3408,10 +3430,15 @@ def create_app() -> FastAPI:
     app.include_router(admin_wallet_secrets_router)
     app.include_router(wallet_mandates_router)
     app.include_router(wallet_finance_router)
+    app.include_router(wallet_notice_settings_router)
     app.include_router(wallet_purchases_router)
+    app.include_router(wallet_reports_router)
+    app.include_router(wallet_access_router)
+    app.include_router(wallet_finance_access_router)
     app.include_router(admin_support_secrets_router)
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
+    app.include_router(admin_group_sources_router)
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
     app.include_router(sharepoint_webhooks_router)
@@ -3537,6 +3564,7 @@ def create_app() -> FastAPI:
     # is open to any signed-in caller, only the queue and resolve are admin.
     app.include_router(semantic_feedback_router)
     app.include_router(issues_router)
+    app.include_router(ui_previews_router)
     # Artifacts (spec 2026-09-15, plan Task 6) -- PG-only, same
     # registration shape as issues_router just above: unconditional, the
     # PG-only repos answer the typed 501 on a DuckDB-backed instance.
@@ -3546,6 +3574,7 @@ def create_app() -> FastAPI:
     app.include_router(artifact_watches_router)
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)
+    app.include_router(content_systems_router)
     app.include_router(artifacts_admin_router)
     app.include_router(artifacts_usage_telemetry_admin_router)
     app.include_router(artifacts_store_credentials_admin_router)
@@ -3938,6 +3967,23 @@ def create_app() -> FastAPI:
                 "error": "requires_postgres_backend",
                 "feature": exc.feature,
             },
+        )
+
+    from src.wallet.access_classify import PurchasedSourceRequiresExecutor, SourceClassificationUnavailable
+
+    @app.exception_handler(SourceClassificationUnavailable)
+    async def _source_classification_unavailable_handler(request, exc: SourceClassificationUnavailable):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": str(exc), "error": "source_classification_unavailable"},
+            headers={"Retry-After": "5"},
+        )
+
+    @app.exception_handler(PurchasedSourceRequiresExecutor)
+    async def _purchased_source_requires_executor_handler(request, exc: PurchasedSourceRequiresExecutor):
+        return JSONResponse(
+            status_code=409,
+            content={"detail": str(exc), "error": "purchased_source_requires_executor"},
         )
 
     # Local import: `app.chat.manager` is a heavy module the rest of this

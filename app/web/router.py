@@ -6827,6 +6827,11 @@ async def me_artifact_watches_page(
     return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/me/issues",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/me/issues", response_class=HTMLResponse)
 async def me_issues_page(
     request: Request,
@@ -6843,7 +6848,8 @@ async def me_issues_page(
     "Report a problem" button and dialog are: issue reports are a
     Postgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed
     instance redirects home rather than rendering a page that fetches a
-    501 on load.
+    501 on load. Also answers at ``/_legacy/me/issues`` — same mirror
+    pattern as ``admin_issues_page`` below.
     """
     if not _issue_reporting_available():
         return RedirectResponse("/", status_code=302)
@@ -8603,8 +8609,10 @@ async def admin_mcp_builder_edit(
     connections, OAuth registration, classification, materialize); what moved
     here is the part the builder created, so it is edited where it was made.
     """
+    from app.api.mcp_policy import refuse_purchased_access_source
     from src.repositories import mcp_sources_repo
 
+    refuse_purchased_access_source(source_id, user_id=user.get("id"), surface="admin_mcp_builder_edit")
     if mcp_sources_repo().get(source_id) is None:
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
     ctx = _build_context(request, user=user)
@@ -10896,6 +10904,11 @@ async def admin_ontology_page(
     return templates.TemplateResponse(request, "ontology_builder.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/database",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/database", response_class=HTMLResponse)
 async def admin_database_page(
     request: Request,
@@ -13285,6 +13298,10 @@ async def chat_page(
     from app.switches import switch_value
 
     ctx["chat_stream_block_sealing"] = bool(switch_value("chat_stream_block_sealing"))
+
+    from app.chat.user_memory import composer_state
+
+    ctx["chat_user_memory"] = composer_state(str(user["id"]))
     # The web-journey-metrics client instrumentation (#2951 phase 1): gated by
     # BOTH the kill switch and the app-state backend being Postgres, since
     # the ingest route and its storage are PG-only (A3) — on a DuckDB
@@ -15301,7 +15318,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     from app.artifacts.access import require_person
     from app.auth.access import is_user_admin
     from app.services.library_sharing import share_group_ids_by_resource, visibility_from_group_ids
-    from src.artifacts.links import enqueue_index, snippet_html
+    from src.artifacts.links import enqueue_index, highlight_terms, snippet_html
     from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL
     from src.repositories import RequiresPostgresBackend
 
@@ -15381,6 +15398,10 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     for row in rows:
         escaped = snippet_html(row.get("search_snippet"))
         row["search_snippet"] = Markup(escaped) if escaped else None
+        if q and q.strip():
+            for field in ("title", "head_summary"):
+                marked = highlight_terms(row.get(field), q)
+                row[f"{field}_html"] = Markup(marked) if marked else None
 
     # The caller's tag cloud (the sidebar "folders"). Decorative next to the
     # list itself: a backend without the table renders the list untagged
@@ -15593,11 +15614,32 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
                     break
 
     design_systems = svc.design_systems.list()
+    from app.api.ui_previews import preview_enabled
+
+    preview_banner = preview_enabled("artifacts-list")
+    preview_url = "/artifacts-preview"
+    if preview_banner:
+        from urllib.parse import urlencode
+
+        carried = (
+            {"q": q, "view": "trash"} if status == "trashed" else {"q": q, "status": status, "view": view}
+        )
+        if watching and status != "trashed":
+            carried["view"] = "watching"
+        carried.update({"label": tag, "topic": keyword, "owner": owner})
+        qs = urlencode({k: v for k, v in carried.items() if v})
+        preview_url = f"/artifacts-preview?{qs}" if qs else preview_url
+
+    from src.content_systems.resolve import list_available
+
+    content_systems = list_available(str(user["id"]), limit=200)
     return templates.TemplateResponse(
         request,
         "artifacts.html",
         {
             **_chrome_ctx(request, user),
+            "preview_banner": preview_banner,
+            "preview_url": preview_url,
             "artifacts": artifacts,
             "groups": groups,
             "grouped": grouped,
@@ -15631,6 +15673,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             "list_url": _url,
             "design_systems": design_systems,
             "design_systems_count": len(design_systems),
+            "content_systems": content_systems,
             "default_visibility": cfg.get("default_visibility"),
             "external_access": cfg.get("external_access"),
             "host": cfg.get("host"),

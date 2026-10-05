@@ -1140,8 +1140,14 @@ def data_app_deploy(slug: str, sha: str = "", mode: Literal["", "dev"] = "") -> 
               branch's latest. Ignored for draft deploys.
         mode: ``"dev"`` deploys a draft's branch; empty (default) deploys prod.
 
-    Returns ``{"state": "running", "deployed_sha": "..."}``. Mirrors
-    ``POST /api/data-apps/{slug}/deploy`` and ``agnes app deploy``.
+    The server waits briefly (``data_apps.deploy_wait_seconds``, 30 s by
+    default) for the container's healthcheck. Returns ``{"state": "running",
+    "ready": true, "deployed_sha": "..."}`` once the app serves, or
+    ``{"state": "deploying", "ready": false, ...}`` when it is still starting
+    (a first deploy takes ~90 s) — poll ``GET /api/data-apps/{slug}/readiness``
+    until ``ready``. A container that exits during the deploy raises
+    ``app_failed_to_start``. Mirrors ``POST /api/data-apps/{slug}/deploy`` and
+    ``agnes app deploy``.
     """
     payload: dict = {}
     if sha:
@@ -1379,7 +1385,10 @@ def data_app_share(
                   the OWNER's own row-level slice, not their own. Without
                   it that combination raises a
                   ``broad_share_needs_confirmation`` error and nothing is
-                  shared. Never set this without asking the user first.
+                  shared. The error's ``rls_package_ids`` lists the declared
+                  packages that carry row-level access policies; name them
+                  when you ask the user. Never set this without asking the
+                  user first.
 
     Returns the same shape as ``data_app_share_get``. Mirrors
     ``PUT /api/sharing/data_app/{slug}`` and ``agnes app share <slug>

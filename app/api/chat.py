@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import exc as sa_exc
 from starlette.websockets import WebSocketState
 
+from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_chat
 from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db
 from app.chat import inbound
@@ -71,6 +72,7 @@ from app.chat.skills_catalog import (
 from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import read_turn
 from app.chat.types import Surface
+from app.chat.user_memory import chat_user_memory_available
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.cursor import (
@@ -266,6 +268,8 @@ class CreateSessionBody(BaseModel):
     #: ``POST /api/v1/agents/{slug}/sessions`` uses); web chat was simply never
     #: wired to it, which is why agents could be configured but not used.
     agent_slug: str | None = None
+    memory_off: bool = False
+    attach_upload_ids: list[str] = Field(default_factory=list, max_length=8)
     #: A draft SKILL to make invokable in this session only — what backs the
     #: /skills builder's Preview. The skills catalog reports what is on disk
     #: in the session's project scope, so previewing a skill that exists
@@ -463,6 +467,7 @@ async def create_session(
                 detail={"kind": "profile_context_invalid", "hint": str(first.get("msg", ""))[:200]},
             ) from exc
     agent_id = _resolve_agent_id(body.agent_slug, user)
+    carried = uploads_for_new_chat(user, body.attach_upload_ids)
     try:
         s = await mgr.create_session(
             user_email=user["email"],
@@ -474,9 +479,11 @@ async def create_session(
             preview_skill=body.preview_skill.model_dump() if body.preview_skill else None,
             profile_context=context_text,
             profile_context_json=bound.binding.as_dict() if bound is not None else None,
+            memory_off=bool(body.memory_off) and chat_user_memory_available(),
         )
     except ConcurrencyCapHit as exc:
         raise _concurrency_cap_http(exc) from exc
+    attached = attach_uploads_to_new_chat(user["email"], carried, s.id) if carried else []
     ticket = _issue_ticket(s.id, user["email"])
     audit_params: dict[str, Any] = {"surface": body.surface}
     if body.profile:
@@ -517,6 +524,8 @@ async def create_session(
         # The composer's agent picker needs this to label a session it did not
         # itself create.
         "agent_id": s.agent_id,
+        "memory_off": bool(getattr(s, "memory_off", False) or False),
+        "attached_upload_ids": attached,
         "subject": subject,
         **({"artifact_chat": artifact_chat} if artifact_chat is not None else {}),
         "ws_ticket": ticket,
@@ -743,6 +752,7 @@ def _session_row(
         # See create_session: lets a REOPENED artifact-discuss conversation
         # show the same "Discussing" line it opened with. None otherwise.
         "subject": subject_of(s) if subject_of is not None else None,
+        "memory_off": bool(getattr(s, "memory_off", False) or False),
     }
     bound = _companion_bound_version(s)
     if bound is not None:
@@ -2552,12 +2562,33 @@ def _own_client_msg_id(m: Any, user: dict) -> str | None:
     return getattr(m, "client_msg_id", None)
 
 
+def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
+    from app.api.chat_session_files import _OUTPUTS_PREFIX, _harvested_rows
+    from app.chat.artifact_harvest import sanitize_filename
+
+    by_turn: dict[str, list[dict]] = {}
+    for row in _harvested_rows(chat_id):
+        turn_id = row.get("turn_id")
+        if not turn_id:
+            continue
+        name = sanitize_filename(str(row.get("filename") or ""))
+        by_turn.setdefault(turn_id, []).append(
+            {
+                "path": f"{_OUTPUTS_PREFIX}{name}",
+                "name": name,
+                "size_bytes": int(row.get("size_bytes") or 0),
+            }
+        )
+    return by_turn
+
+
 def _message_row(
     m: Any,
     user: dict,
     prior_tool_calls: list[Any] | None = None,
     prior_tool_results: list[Any] | None = None,
     artifact_cache: ArtifactResolver | None = None,
+    files_by_turn: dict[str, list[dict]] | None = None,
 ) -> dict:
     return {
         "id": m.id,
@@ -2602,6 +2633,7 @@ def _message_row(
             if m.role == "assistant"
             else {}
         ),
+        **({"files": files_by_turn.get(m.turn_id, [])} if m.role == "assistant" and files_by_turn is not None else {}),
     }
 
 
@@ -2614,6 +2646,7 @@ def _message_rows(
     history_rows: list[Any] | None = None,
     subject_ref: str | None = None,
     stamp_artifacts: bool = True,
+    files_by_turn: dict[str, list[dict]] | None = None,
 ) -> list[dict]:
     """One row per message, oldest first, each assistant row's `sources`
     verdict checked against every EARLIER assistant message's tool activity
@@ -2651,7 +2684,7 @@ def _message_rows(
     artifact_cache = ArtifactResolver(user)
     out: list[dict] = []
     for m in rows:
-        out.append(_message_row(m, user, prior_tool_calls, prior_tool_results, artifact_cache))
+        out.append(_message_row(m, user, prior_tool_calls, prior_tool_results, artifact_cache, files_by_turn))
         extend_tool_history(m, prior_tool_calls, prior_tool_results)
     last_assistant = next((row for row in reversed(out) if row.get("role") == "assistant"), None)
     if stamp_artifacts and last_assistant is not None:
@@ -2748,6 +2781,7 @@ async def list_messages(
     if not paged:
         # The historical bare array keeps the repository's own default
         # slice — it is the web reload's payload, deliberately bounded.
+        files_by_turn = await asyncio.to_thread(_files_by_turn, chat_id)
         seed_tool_calls: list[Any] = []
         seed_tool_results: list[Any] = []
         if after_id:
@@ -2773,6 +2807,7 @@ async def list_messages(
                 seed_tool_results,
                 history_rows=list(reversed(recent)),
                 subject_ref=_artifact_subject_ref(s),
+                files_by_turn=files_by_turn,
             )
         rows = repo.list_messages(chat_id)
         return await asyncio.to_thread(
@@ -2781,6 +2816,7 @@ async def list_messages(
             user,
             history_rows=_artifact_history(repo, chat_id, rows),
             subject_ref=_artifact_subject_ref(s),
+            files_by_turn=files_by_turn,
         )
     try:
         # KEYSET, not offset (Devin Review on #2529, round 3): the cursor

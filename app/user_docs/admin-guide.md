@@ -59,6 +59,12 @@ checks the Keboola project selected in that window, using the token stored for
 that project. Only the **Instance-level Keboola (legacy)** choice checks the
 instance-wide token.
 
+The project picker opens on the table's own project. A table registered
+without a project opens on **Instance-level Keboola (legacy)**, because that is
+the project its sync reads. When your instance's main data source is not
+Keboola, Discover cannot browse that instance-level project; pick a Keboola
+project to discover its tables.
+
 ## 2. Register the tables you want
 
 A source can hold thousands of tables. Only the ones you register are

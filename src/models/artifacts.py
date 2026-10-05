@@ -106,6 +106,7 @@ class Artifact(Base):
     reader_menu: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     form_responses: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     design_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    content_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
     # -- wave 2: live data, readership (migration 0154_artifacts_live_data) --
     # ``data_mode`` is the switch the whole live-data feature hangs off; it
     # defaults to 'none' so every pre-existing artifact stays exactly as
@@ -201,6 +202,9 @@ class ArtifactVersion(Base):
     source_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     html_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
     design_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    design_system_ref_state: Mapped[str | None] = mapped_column(String, nullable=True)
+    content_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    content_system_digest: Mapped[str | None] = mapped_column(String, nullable=True)
     # -- wave 2 -- the ``queries.json`` that travels with this version's
     # content. Queries are immutable with the version they were published
     # with; ``queries_hash`` is what a data token is bound to, so promoting
@@ -242,6 +246,14 @@ class ArtifactVersion(Base):
         CheckConstraint(
             "code_review_state IS NULL OR code_review_state IN ('pending', 'approved', 'flagged', 'needs_admin', 'error')",
             name="ck_artifact_versions_code_review_state",
+        ),
+        CheckConstraint(
+            "design_system_ref_state IS NULL OR design_system_ref_state IN ('resolved', 'unresolved')",
+            name="ck_artifact_versions_design_system_ref_state",
+        ),
+        CheckConstraint(
+            "(content_system_ref IS NULL) = (content_system_digest IS NULL)",
+            name="ck_artifact_versions_content_system_pinned",
         ),
     )
 

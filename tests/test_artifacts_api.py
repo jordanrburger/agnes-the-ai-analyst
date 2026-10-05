@@ -91,6 +91,7 @@ class FakeArtifactsRepo:
         created_by_agent_id=None,
         created_by_context=None,
         design_system_ref=None,
+        content_system_ref=None,
     ) -> dict:
         pub_id = self._new_id("pub_")
         row = {
@@ -119,6 +120,7 @@ class FakeArtifactsRepo:
             "reader_menu": reader_menu,
             "reader_menu_hidden": list(reader_menu_hidden or []),
             "design_system_ref": design_system_ref,
+            "content_system_ref": content_system_ref,
             "created_at": _now(),
             "updated_at": _now(),
         }
@@ -264,6 +266,9 @@ class FakeArtifactsRepo:
         queries_hash=None,
         summary=None,
         keywords=None,
+        design_system_ref_state=None,
+        content_system_ref=None,
+        content_system_digest=None,
     ) -> None:
         self._versions[(artifact_id, number)] = {
             "summary": summary,
@@ -286,6 +291,9 @@ class FakeArtifactsRepo:
             "source_bytes": 0,
             "html_sha256": None,
             "design_system_ref": design_system_ref,
+            "design_system_ref_state": design_system_ref_state or ("resolved" if design_system_ref else None),
+            "content_system_ref": content_system_ref,
+            "content_system_digest": content_system_digest,
             "reserved_at": _now(),
             "finalized_at": None,
         }
@@ -328,6 +336,9 @@ class FakeArtifactsRepo:
             raise KeyError(f"{artifact_id}@v{number}")
         return dict(row)
 
+    def lock_design_system_version(self, conn, design_system_id: str, number: int) -> bool:
+        return True
+
     def recompute_head(self, conn, artifact_id: str) -> int | None:
         pub = self._pubs[artifact_id]
         live = [v["number"] for (pid, _n), v in self._versions.items() if pid == artifact_id and v["state"] == "live"]
@@ -338,6 +349,8 @@ class FakeArtifactsRepo:
             if head is None:
                 pub["head_mode"] = "latest"
         pub["head_version"] = head
+        pub["design_system_ref"] = self._versions[(artifact_id, head)].get("design_system_ref") if head else None
+        pub["content_system_ref"] = self._versions[(artifact_id, head)].get("content_system_ref") if head else None
         return head
 
     # -- quota counters -----------------------------------------------------

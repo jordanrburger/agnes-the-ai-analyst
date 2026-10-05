@@ -60,7 +60,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPExcepti
 from pydantic import BaseModel
 
 from app.auth.access import require_chat_access
-from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
+from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES, has_text_sidecar_extension
 from app.chat.workdir import (
     UPLOAD_STORAGE_BY_ID,
     UPLOADS_DIRNAME,
@@ -137,6 +137,7 @@ class UploadKind(str, Enum):
 
 class ChatUploadResponse(BaseModel):
     filename: str
+    upload_id: str | None = None
     workspace_path: str
     size_bytes: int
     kind: str
@@ -469,7 +470,9 @@ def _engine_provider_active(request: Request) -> bool:
     return getattr(cfg, "provider", "") == "kai-agent"
 
 
-async def _mid_conversation_delivery_warning(request: Request, size_bytes: int, chat_id: str | None) -> str | None:
+async def _mid_conversation_delivery_warning(
+    request: Request, size_bytes: int, chat_id: str | None, filename: str = ""
+) -> str | None:
     """Warn the user, at upload time, when a file cannot ride an engine turn
     into a sandbox that is ALREADY RUNNING for this conversation.
 
@@ -516,6 +519,11 @@ async def _mid_conversation_delivery_warning(request: Request, size_bytes: int, 
     owner = await asyncio.to_thread(routing.owner_of, chat_id)
     if owner is None:
         return None
+    if has_text_sidecar_extension(filename):
+        return (
+            f"This file is larger than {_MID_CONVERSATION_CEILING_KB} KB, so this conversation's running sandbox "
+            "will receive its extracted text instead, if the document has any. Images and charts are not included."
+        )
     return (
         f"This file is larger than {_MID_CONVERSATION_CEILING_KB} KB and can't reach "
         "this conversation's running sandbox — start a new conversation to use it."
@@ -798,13 +806,14 @@ async def chat_upload(
         )
 
         delivery_notes = [
-            visibility_warning or await _mid_conversation_delivery_warning(request, size_bytes, chat_id),
+            visibility_warning or await _mid_conversation_delivery_warning(request, size_bytes, chat_id, safe_name),
             library_warning,
         ]
         delivery_warning = " ".join(note for note in delivery_notes if note) or None
 
         return ChatUploadResponse(
             filename=safe_name,
+            upload_id=row["id"] if row is not None else None,
             workspace_path=rel_path,
             size_bytes=size_bytes,
             kind=kind.value,
@@ -873,6 +882,55 @@ def _require_own_chat_or_404(request: Request, user: dict, chat_id: str) -> None
     session = repo.get_session(chat_id)
     if session is None or session.user_email != user["email"] or session.archived:
         raise HTTPException(status_code=404, detail="chat not found")
+
+
+def _owned_stored_upload(repo, email: str, upload_id: str):
+    row = repo.get(upload_id)
+    upload_path = _stored_file(email, row) if row is not None else None
+    if row is None or row["owner_email"] != email or upload_path is None:
+        raise HTTPException(status_code=404, detail="upload not found")
+    return row, upload_path
+
+
+def uploads_for_new_chat(user, upload_ids: list[str]) -> list[str]:
+    from app.auth.session_principal import SessionPrincipal
+
+    wanted = list(dict.fromkeys(upload_ids))
+    if not wanted:
+        return []
+    if isinstance(user, SessionPrincipal) or not isinstance(user, dict) or not user.get("email"):
+        raise HTTPException(status_code=403, detail="Chat uploads require a personal user workspace.")
+
+    from src.repositories import chat_uploads_repo
+
+    repo = chat_uploads_repo()
+    names: set[str] = set()
+    for upload_id in wanted:
+        row, _ = _owned_stored_upload(repo, user["email"], upload_id)
+        if row["filename"] in names:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Two of the attached files are named '{row['filename']}'. "
+                    "Upload one of them again under another name to use both."
+                ),
+            )
+        names.add(row["filename"])
+    return wanted
+
+
+def attach_uploads_to_new_chat(user_email: str, upload_ids: list[str], chat_id: str) -> list[str]:
+    from src.repositories import chat_uploads_repo
+
+    repo = chat_uploads_repo()
+    attached = [
+        upload_id
+        for upload_id in upload_ids
+        if repo.attach(owner_email=user_email, upload_id=upload_id, chat_id=chat_id) is not None
+    ]
+    if attached:
+        logger.info("chat_upload_attach: user=%s chat=%s created with %d upload(s)", user_email, chat_id, len(attached))
+    return attached
 
 
 def _stored_file(email: str, row) -> Path | None:
@@ -945,14 +1003,11 @@ async def attach_chat_upload(
     from src.repositories import chat_uploads_repo
 
     repo = chat_uploads_repo()
-    row = repo.get(upload_id)
     # The metadata row can outlive the physical file (workspace cleanup, a
     # manual delete) — widening visibility for it would hand the picker a
     # ready chip no sandbox can ever read (#2869, round 5). Checked before
     # the write below, not after, so a missing file never costs a mutation.
-    upload_path = _stored_file(user["email"], row) if row is not None else None
-    if row is None or row["owner_email"] != user["email"] or upload_path is None:
-        raise HTTPException(status_code=404, detail="upload not found")
+    row, upload_path = _owned_stored_upload(repo, user["email"], upload_id)
 
     for other in repo.visible_uploads(user["email"], body.chat_id):
         if other["filename"] == row["filename"] and other["id"] != row["id"]:
@@ -979,7 +1034,9 @@ async def attach_chat_upload(
     # per-turn cap has no delivery channel at all into an already-running
     # engine sandbox, the same gap a fresh oversized upload already warns
     # about (#2869, round 6).
-    delivery_warning = await _mid_conversation_delivery_warning(request, upload_path.stat().st_size, body.chat_id)
+    delivery_warning = await _mid_conversation_delivery_warning(
+        request, upload_path.stat().st_size, body.chat_id, upload_path.name
+    )
     return AttachUploadResponse(
         id=updated["id"],
         filename=updated["filename"],

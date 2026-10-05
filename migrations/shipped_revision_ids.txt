@@ -241,3 +241,15 @@
 0185_agent_wallet
 0186_x402_services
 0187_artifact_form_responses
+0188_artifact_ds_ref_contract
+0189_wallet_purchased_access
+0190_artifact_content_systems
+0191_ui_preview_feedback
+0192_agent_artifacts_turn_id
+0193_wallet_finance_controls
+0194_wallet_scan_cursor_time
+0195_group_sync_state
+0196_chat_user_memory
+0197_client_sessions
+0198_facets_knowledge_signals
+0199_memory_signals

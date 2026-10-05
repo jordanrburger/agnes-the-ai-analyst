@@ -43,6 +43,7 @@ from tests.remote._content_chat import (
     uploads_named,
     wait_for_ingest,
 )
+from tests.remote._content_collections import retry_vision_row, skip_if_vision_rate_limited, status_line
 from tests.remote._corpus import corpus_path, sha256, sized_file
 from tests.remote._mcp import open_session
 from tests.remote.test_cli import AgnesCli
@@ -164,11 +165,11 @@ def test_chat_upload_library_copy_is_searchable(uploaded, analyst_a, remote_conf
     collection = collection_by_slug(analyst_a, slug) if slug else None
     assert collection, "setup: the Library copy must exist"
     row = wait_for_ingest(analyst_a, collection["id"], remote_config.poll_interval_s)
+    row = retry_vision_row(analyst_a, collection["id"], row)
+    skip_if_vision_rate_limited(f"the Library copy of {case.id}", row)
     if awaiting_vision(row):
         pytest.skip("no vision model configured on the instance: the image copy stays pending, nothing to search")
-    assert row.get("processing_status") == "indexed", (
-        f"the Library copy must be indexed, got status={row.get('processing_status')!r}"
-    )
+    assert row.get("processing_status") == "indexed", f"the Library copy must be indexed; {status_line(row)}"
     token = case.planted[0]["token"]
     assert search_hits(analyst_a, collection["id"], token), f"collection search must find the planted token {token}"
 

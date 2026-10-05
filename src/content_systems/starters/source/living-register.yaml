@@ -1,0 +1,48 @@
+include: [evidence-status, cite-inspected, no-filler, bilingual-on-request]
+payload:
+  schema: 1
+  skill:
+    name: content-system-living-register
+    title: Living register
+    description: Keeps the current state of a bounded set of tracked items.
+  purpose: Keep the current state of a bounded set of tracked items (risks, decisions, vendors, incidents) so a reader can see what is open and what changed.
+  when_to_use: A register, tracker or watch list that is updated over time.
+  when_not_to_use: An append-only log or daily brief (that needs application behaviour, not a document).
+  method:
+    - step: Define identity and status
+      instruction: Decide what makes an item unique and which status transitions are allowed before the first entry.
+    - step: Reconcile, never drop
+      instruction: Reconcile new evidence against existing entries; never silently remove an item, close it with a reason.
+    - step: Record the change
+      instruction: Add every update and every unresolved contradiction to the changes section.
+  lead:
+    guidance: How many items are open, how many changed since the last version, and the one that needs attention.
+    max_words: 80
+  sections:
+    - id: "guide"
+      title: "How to use this register"
+      answers: "What belongs here, and how is it maintained?"
+      presence: "required"
+      max_words: 200
+    - id: "register"
+      title: "Register"
+      answers: "Which items are tracked, with id, status, owner and evidence?"
+      presence: "required"
+    - id: "watch-points"
+      title: "Watch points"
+      answers: "What should the reader keep an eye on?"
+      presence: "optional"
+      max_words: 250
+    - id: "changes"
+      title: "Changes"
+      answers: "What changed in this version, and what contradictions remain?"
+      presence: "required"
+  hierarchy: The register table is the document. Item history and long evidence go into a collapsible block per item or into Changes.
+  voice:
+    rules:
+      - Every item has an id, a status, an owner and evidence.
+  visuals: The register is a table; add a status summary only when there are more than twenty items.
+  checklist:
+    - No item disappeared without a recorded closure.
+    - Every item has an owner.
+    - Changes lists every update in this version.

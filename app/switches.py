@@ -228,6 +228,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_user_memory",
+        config_keys=("features", "chat_user_memory"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Web chat on the kai-agent provider remembers its user between conversations: "
+            "the agent can propose a note (a standing preference, what the person works on), "
+            "nothing is saved until the user approves it, and approved notes are loaded into "
+            "every later conversation. Each user can turn it off for themselves or start a "
+            "single conversation without it. Requires a Postgres-backed instance and agent "
+            "profiles; on DuckDB the switch does nothing. Off: saved notes are kept and unused."
+        ),
+    ),
+    Switch(
         name="onboarding",
         config_keys=("features", "onboarding_enabled"),
         env_var="AGNES_ONBOARDING_ENABLED",
@@ -447,6 +465,22 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="corporate_memory_v2",
+        config_keys=("corporate_memory_v2", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The rebuilt corporate memory. Session analysis records what users teach, "
+            "correct or find missing as memory signals (GET /api/memory/signals). Adds one "
+            "LLM call per lesson found, not per conversation. Needs `session_analysis` on. "
+            "Postgres-only."
+        ),
+    ),
+    Switch(
         name="data_apps",
         config_keys=("data_apps", "enabled"),
         env_var="AGNES_DATA_APPS_ENABLED",
@@ -510,6 +544,22 @@ SWITCHES: tuple[Switch, ...] = (
             "Artifacts: self-contained HTML/Markdown documents published at a stable "
             "link on a dedicated host, with versions, comments, Reader/Commenter/Editor roles "
             "and design systems. Off by default."
+        ),
+    ),
+    Switch(
+        name="artifacts_list_preview",
+        config_keys=("features", "artifacts_list_preview"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Offers every user the new artifacts list at /artifacts-preview: a banner on "
+            "/artifacts invites them and the preview collects visits and a thumbs vote with "
+            "an optional, admin-visible comment. Off hides the banner, the page and the "
+            "feedback API. Requires artifacts and the Postgres app-state backend."
         ),
     ),
     Switch(

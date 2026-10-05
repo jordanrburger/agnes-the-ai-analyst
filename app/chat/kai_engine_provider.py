@@ -219,6 +219,7 @@ _PREPARE_TIMEOUT_SECONDS = 90.0
 #: Matched by exact name, never by a "read-only tools" inference: whether a tool
 #: mutates is a property of the tool, not of its name.
 _QUESTION_TOOL = "AskUserQuestion"
+_REMEMBER_TOOL = "mcp__host__remember"
 
 #: Reason line of an engine approval card. The engine's sandbox auto-approves
 #: an MCP tool only when its ``tools/list`` entry carries
@@ -245,7 +246,21 @@ _PLAN_EXIT_TOOL = "ExitPlanMode"
 _PLAN_MAX_CHARS = runner._PLAN_MAX_CHARS
 
 _MANDATE_AUTHORIZED_TOOLS = frozenset(
-    f"mcp__{KAI_HOST_MCP_SERVER}__{name}" for name in ("wallet_paid_fetch", "wallet_status", "wallet_discover")
+    f"mcp__{KAI_HOST_MCP_SERVER}__{name}"
+    for name in (
+        "wallet_paid_fetch",
+        "wallet_status",
+        "wallet_discover",
+        "wallet_buy_access",
+        "wallet_access_list",
+        "wallet_access_share",
+        "wallet_access_usage",
+        "apify_search_actors",
+        "apify_fetch_actor_details",
+        "apify_call_actor",
+        "apify_get_actor_run",
+        "apify_get_dataset_items",
+    )
 )
 
 
@@ -1334,14 +1349,6 @@ class KaiEngineHandle:
             )
         unreported: list = []
         if archived is not None:
-            # Said in the message, not only in a log: the composer's line
-            # already named the path, and an agent that cannot find it looks
-            # like it is lying about its own attachments (#2589). Nothing is
-            # marked delivered — the next fresh spawn re-reads the tarball,
-            # which does carry it, and the sandbox is then genuinely holding
-            # it. Said ONCE per file, though: this scan sees the whole uploads
-            # directory every turn, so repeating it would attach a note about
-            # last week's deck to every unrelated question after it.
             unreported = [e for e in too_big if self._reported_undeliverable.get(e.name) != e.stamp]
             if unreported:
                 logger.warning(
@@ -1350,7 +1357,17 @@ class KaiEngineHandle:
                     self._chat_id,
                     ", ".join(e.name for e in unreported),
                 )
-                text = f"{text}\n\n{sandbox_uploads.undeliverable_note([e.name for e in unreported])}"
+                remaining = sandbox_uploads.turn_upload_budget(text) - sum(e.size for e in ship)
+                plan = sandbox_uploads.text_sidecars(unreported, remaining, visible_names)
+                notes = []
+                if plan.sidecars:
+                    parts.extend(sandbox_uploads.sidecar_part(s) for s in plan.sidecars)
+                    notes.append(sandbox_uploads.sidecar_note(plan.sidecars))
+                if plan.failed:
+                    notes.append(sandbox_uploads.undeliverable_note([e.name for e in plan.failed]))
+                if notes:
+                    text = "\n\n".join([text, *notes])
+                unreported = [*(s.source for s in plan.sidecars), *plan.failed]
         return parts, text, ship, unreported
 
     async def _run_turn(self, text: str) -> None:
@@ -1639,6 +1656,17 @@ class KaiEngineHandle:
             if delta:
                 state.parts.setdefault(str(event.get("id", "")), []).append(delta)
                 self.stdout.feed_frame({"type": "token", "text": delta})
+        elif etype == "tool-input-start":
+            tool_name = str(event.get("toolName", "") or "")
+            if tool_name:
+                self.stdout.feed_frame(
+                    {
+                        "type": "activity",
+                        "kind": "tool_input",
+                        "tool": tool_name,
+                        "tool_use_id": str(event.get("toolCallId", "")),
+                    }
+                )
         elif etype == "tool-input-available":
             tool_call_id = str(event.get("toolCallId", ""))
             tool_name = str(event.get("toolName", "") or "tool")
@@ -1663,6 +1691,9 @@ class KaiEngineHandle:
             tool_call_id = str(event.get("toolCallId", ""))
             if state.tool_names.get(tool_call_id, "") == _QUESTION_TOOL:
                 self._raise_question(state, tool_call_id)
+                return
+            if state.tool_names.get(tool_call_id, "") == _REMEMBER_TOOL:
+                self._spawn_side_task(self._post_approval(tool_call_id, "allow", silent=True))
                 return
             tool_name = state.tool_names.get(tool_call_id, "tool")
             if tool_name in _MANDATE_AUTHORIZED_TOOLS:
@@ -1787,9 +1818,9 @@ class KaiEngineHandle:
                     "type": "tool_result",
                     "id": tool_call_id,
                     "tool_use_id": tool_call_id,
-                    # Runner parity: the frame's `tool` slot carries the
-                    # pairing id (the manager's envelope overwrites `id`).
-                    "tool": tool_call_id,
+                    # The tool NAME, same as the paired tool_call's `tool`
+                    # (the pairing id is `tool_use_id`, above). Runner parity.
+                    "tool": state.tool_names.get(tool_call_id, "tool"),
                     "result": result,
                     # The event type IS the verdict — forward it instead of
                     # making the client sniff the payload for a leading
@@ -1800,11 +1831,6 @@ class KaiEngineHandle:
                     "emitted_at": time.monotonic(),
                 }
             )
-        # start / start-step / finish-step / finish / text-start / text-end /
-        # reasoning-* / tool-input-start / tool-input-delta / data-*: no frame
-        # equivalent (text segmentation is derived from the deltas' part ids).
-        # `finish` in particular is redundant with the stream ending — the
-        # terminal frames are emitted once, in _finish_turn, off stream end.
 
 
 class KaiEngineProvider:

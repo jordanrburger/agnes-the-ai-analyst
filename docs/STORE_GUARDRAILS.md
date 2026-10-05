@@ -237,6 +237,35 @@ admin UI but never block on their own.
 
 ---
 
+### 5. Content systems (inline, deterministic, blocks)
+
+A skill that carries a `content-system.json` (see
+[`artifacts.md`](artifacts.md#content-systems)) is checked by
+`src/store_guardrails/content_system_check.py` on every upload, update,
+restore and admin bundle import:
+
+- the baked tree is exactly one skill with `SKILL.md` and
+  `content-system.json` (plus the synthesised `.claude-plugin/plugin.json`) —
+  any other file is `content_system_extra_file`, another layout
+  `content_system_layout`, and a non-skill type `content_system_wrong_type`;
+- the payload validates against the schema (`content_system_invalid`) and
+  both files are at most 8 KB (`content_system_too_large`);
+- `SKILL.md` is byte for byte the text Agnes renders from the payload, with
+  only the frontmatter `name:` line normalised for the `-by-<owner>` suffix
+  (`content_system_skill_md_mismatch`).
+
+Its issues join the content check, so `_reject_inline_or_continue` rejects
+the upload with the usual 422. The same layout and byte-equality are checked
+on the extracted upload before it is baked (422 `content_system_invalid`
+with the issues), and on every tree of a bundle import.
+
+Two rules beside the checks: publishing, editing or restoring a Store Item
+that carries a content system in any version is refused from an agent
+session (`deny_non_human` — `403 not_available_to_agent_session`, or the
+plain-string principal/view-as refusal), and a content system keeps its name
+(`409 content_system_rename_refused`). Because the generated `SKILL.md`
+renders every payload field, the LLM review reads the whole instruction text.
+
 ## Verdict vs. lifecycle — two axes
 
 The pipeline writes to two columns and they mean different things:

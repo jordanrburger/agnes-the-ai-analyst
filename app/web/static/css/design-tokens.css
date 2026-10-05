@@ -220,6 +220,14 @@
     --ds-accent-danger-ink:   #991b1b;
     --ds-accent-danger-line:  #dc2626;
 
+    --ds-map-current:     #2563eb;
+    --ds-map-final:       #16a34a;
+    --ds-map-draft:       #d97706;
+    --ds-map-accepted:    #7c3aed;
+    --ds-map-rejected:    #dc2626;
+    --ds-map-deferred:    #ea580c;
+    --ds-map-superseded:  #6b7280;
+
     /* Read-only sharing state — "Shared with you", where the caller can
        SEE who has access but cannot change it (they can't re-share
        something that isn't theirs). Deliberately its own hue rather than
@@ -324,6 +332,7 @@
     --ds-assistant-dark: #0369a1;
     --ds-assistant-soft: #e0f2fe;
     --ds-assistant-line: #bae6fd;
+    --ds-assistant-ink: var(--ds-assistant-dark);
 
     /* Support desk identity — soft yellow, for a support tracker's reply in
        an issue thread (issue_pages.css). Its own pair, not the warn status
@@ -753,6 +762,14 @@
        Higher specificity than `:root`; `auto` + OS-dark resolves here too. */
     color-scheme: dark;
 
+    --ds-map-current:     #60a5fa;
+    --ds-map-final:       #4ade80;
+    --ds-map-draft:       #fbbf24;
+    --ds-map-accepted:    #a78bfa;
+    --ds-map-rejected:    #f87171;
+    --ds-map-deferred:    #fb923c;
+    --ds-map-superseded:  #9ca3af;
+
     /* Brand surface — same hue, lighter for AA contrast on dark fills */
     --ds-primary: #4ec096;
     --ds-primary-dark: #2ea877;
@@ -762,6 +779,13 @@
        (and on the dark-blue variant's #4f9deb), so the label flips to the
        dark canvas colour. The blue and paper dark variants inherit it. */
     --ds-primary-ink: #0c1224;
+
+    --ds-agnes: #34d399;
+    --ds-agnes-soft: color-mix(in srgb, var(--ds-agnes) 16%, var(--ds-surface));
+    --ds-agnes-line: color-mix(in srgb, var(--ds-agnes) 38%, var(--ds-surface));
+    --ds-assistant-soft: color-mix(in srgb, #38bdf8 16%, var(--ds-surface));
+    --ds-assistant-line: color-mix(in srgb, #38bdf8 38%, var(--ds-surface));
+    --ds-assistant-ink: #7dd3fc;
 
     /* Light surface family flips to a navy-tinted dark stack so the
        page reads as a single tonal family with the existing hero. */

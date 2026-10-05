@@ -1,6 +1,7 @@
 import base64
 import binascii
 import json
+import re
 import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -255,3 +256,29 @@ def parse_merchant_claim(headers: Mapping[str, str]) -> MerchantClaim | None:
         payer=_opt_str(doc.get("payer")),
         error=_opt_str(doc.get("errorReason")),
     )
+
+
+_TX_HASH = re.compile(r"0x[0-9a-fA-F]{64}")
+
+
+@dataclass(frozen=True)
+class SettlementMeta:
+    success: bool
+    tx_hash: str | None
+    network: str | None
+
+
+def _known_network(name: str | None) -> str | None:
+    if name is None:
+        return None
+    if network_for_caip2(name) is None and network_for_v1_name(name) is None:
+        return None
+    return name
+
+
+def settlement_meta(headers: Mapping[str, str]) -> SettlementMeta | None:
+    claim = parse_merchant_claim(headers)
+    if claim is None:
+        return None
+    tx_hash = claim.tx_hash if claim.tx_hash is not None and _TX_HASH.fullmatch(claim.tx_hash) else None
+    return SettlementMeta(success=claim.success, tx_hash=tx_hash, network=_known_network(claim.network))

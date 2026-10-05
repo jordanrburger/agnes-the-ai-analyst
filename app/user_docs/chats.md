@@ -9,7 +9,9 @@ order: 30
 
 Open [New chat](/chat) and type your question. Press **Enter** to send and
 **Shift+Enter** for a new line. While {{ brand }} is working you can follow
-each step it takes; press **Stop** to end a turn early.
+each step it takes; press **Stop** to end a turn early. When a step takes a
+while to start, the waiting dots carry a short word saying what {{ brand }} is
+doing, such as **Thinking…** or the kind of step it is preparing.
 
 A few things on the new-chat page are worth knowing:
 
@@ -70,8 +72,8 @@ a short line on what changes (a version built on an older number, or a
 document pinned to an earlier version, is said too). A version that adds,
 removes or changes the document's live-data queries says so by query name
 (a changed row limit or description counts, and is named) and lists their
-SQL, description and row limit, and one that changes or clears the design system says
-that; when the current version's queries cannot be checked, the card asks
+SQL, description and row limit, and the card says whether the version keeps,
+replaces or removes the design system and which content system it follows; when the current version's queries cannot be checked, the card asks
 you to review them before allowing. An HTML version's Markdown source, the
 version's listing summary and keywords, and anything else the write sets
 are shown too, so nothing is hidden in the raw call. A document you cannot
@@ -173,6 +175,10 @@ Click **+** next to the message box to add a file:
 You can also **paste** a file (a screenshot from your clipboard, for
 example) or **drag** one onto the conversation. It appears as a chip above
 the message box and is sent along with your next message.
+After you send, the conversation shows the file as a chip with your question,
+and the file appears in the **Files** panel straight away, even if the panel is
+already open. **Show original text** under the message reveals what was sent
+to {{ brand }}.
 
 **Attaching an artifact.** Choose **Artifact** and pick from the list of
 artifacts you can open (the same ones as at [Artifacts](/artifacts)); the
@@ -193,6 +199,11 @@ Good to know:
   is listed under `uploads/` in that conversation's **Files** panel. To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
+- A large PDF, Word or PowerPoint file attached to a conversation that is
+  already running reaches the assistant as its extracted text rather than the
+  original file. Images, charts and layout in the document are not included,
+  and the assistant says so. Start a new conversation if you need it to see
+  the original.
 - Two conversations can each have their own file with the same name, for
   example `data.csv`. Each conversation reads its own, and adding a file in
   one never changes the other's. Adding a file with the same name to the
@@ -220,8 +231,9 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   PDFs appear as a file chip under the answer that made them, with
   **Download** and **Save to Library** (so you keep it after the
   conversation). When you come back to a conversation, the chips return on
-  the answers that name their files. Every file of the conversation, named or
-  not, is in the **Files** panel, opened with the **Files** button at the top
+  the answer that made each file. Helper scripts an agent leaves next to a
+  document do not get a chip. Every file of the conversation, scripts
+  included, is in the **Files** panel, opened with the **Files** button at the top
   of the conversation, where you can **Preview** a file too.
 - **As pictures:** when {{ brand }} saves PNG, JPEG, WebP or GIF images,
   they appear as a gallery of thumbnails above the file chips of that answer

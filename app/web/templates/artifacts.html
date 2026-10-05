@@ -123,6 +123,7 @@
   /* The head version's summary (wave 3): one muted line, the full text on hover. */
   .art-snippet { margin: 2px 0 0; min-width: 0; font-size: 12.5px; line-height: 1.45; color: var(--ds-text-muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .art-snippet mark { background: var(--ds-warning-light, var(--ds-primary-light)); color: var(--ds-text-primary); font-weight: 600; border-radius: 2px; padding: 0 2px; }
+  .art-summary mark, .art-title mark { background: var(--ds-warning-light, var(--ds-primary-light)); color: inherit; font-weight: 600; border-radius: 2px; padding: 0 2px; }
   .art-summary { margin: 2px 0 0; min-width: 0; font-size: 12.5px; line-height: 1.45; color: var(--ds-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* One compact meta line: status, live data, my tags, "+ tag" — inline,
      wrapping only when the row genuinely runs out of room. */
@@ -262,7 +263,7 @@
   .al-card--product  { --al-k: var(--ds-kind-recipe);  --al-k-soft: var(--ds-kind-recipe-soft); }
   .al-card--team     { --al-k: var(--ds-kind-agent);   --al-k-soft: var(--ds-kind-agent-soft); }
   .al-card--live     { --al-k: var(--ds-kind-app);     --al-k-soft: var(--ds-kind-app-soft); }
-  .al-card--watch    { --al-k: var(--ds-assistant-dark); --al-k-soft: var(--ds-assistant-soft); }
+  .al-card--watch    { --al-k: var(--ds-assistant-ink); --al-k-soft: var(--ds-assistant-soft); }
 
   .al-note { margin: 0 0 14px; font-size: 13px; color: var(--ds-text-muted); }
   .al-hero {
@@ -355,6 +356,12 @@
   .al-dialog__links a { color: var(--ds-primary); }
   .fbar-link { align-self: center; margin-left: 4px; font-size: 13px; color: var(--ds-primary); text-decoration: none; white-space: nowrap; }
   .fbar-link:hover { text-decoration: underline; }
+  .preview-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; padding: 10px 14px; background: var(--ds-primary-light); color: var(--ds-primary-dark); border: 1px solid var(--ds-info-line); border-radius: var(--ds-radius-md); font-size: 14px; }
+  .preview-banner[hidden] { display: none; }
+  .preview-banner__text { flex: 1 1 280px; min-width: 0; }
+  .preview-banner__actions { display: flex; align-items: center; gap: 8px; }
+  .preview-banner__link { display: inline-block; padding: 6px 12px; background: var(--ds-primary); color: var(--ds-text-inverse); border-radius: var(--ds-radius-md); text-decoration: none; font-weight: var(--font-semibold); }
+  .preview-banner__dismiss { padding: 6px 12px; background: transparent; color: var(--ds-primary-dark); border: 1px solid var(--ds-info-line); border-radius: var(--ds-radius-md); cursor: pointer; font: inherit; }
 </style>
 {% endblock %}
 
@@ -412,8 +419,8 @@
       {% for p in rows %}
       <tr data-artifact-id="{{ p.id }}">
         <td class="art-title-cell">
-          <a class="art-title" href="/artifacts/{{ p.id }}" title="{{ p.title }}">{{ p.title }}</a>
-          {% if p.head_summary %}<p class="art-summary" title="{{ p.head_summary }}">{{ p.head_summary }}</p>{% endif %}
+          <a class="art-title" href="/artifacts/{{ p.id }}" title="{{ p.title }}">{{ p.title_html or p.title }}</a>
+          {% if p.head_summary %}<p class="art-summary" title="{{ p.head_summary }}">{{ p.head_summary_html or p.head_summary }}</p>{% endif %}
           {% if p.search_snippet %}<p class="art-snippet">{{ p.search_snippet }}</p>{% endif %}
           <div class="art-meta">
             {% if p.status == 'final' %}<span class="badge badge--success">final</span>
@@ -510,6 +517,15 @@
 
 {% block page %}
 <div class="artifacts-page art-list" data-art-view="{{ view }}" data-art-group="{{ group_by }}">
+  {% if preview_banner %}
+  <div class="preview-banner" id="preview-banner" data-preview-key="artifacts-list" role="region" aria-label="New Artifacts page preview">
+    <span class="preview-banner__text"><strong>Try the new Artifacts page.</strong> Topics, people and agents in one sidebar, final documents on top.</span>
+    <span class="preview-banner__actions">
+      <a class="preview-banner__link" href="{{ preview_url }}">Open the new page</a>
+      <button type="button" class="preview-banner__dismiss" id="preview-banner-dismiss">Not now</button>
+    </span>
+  </div>
+  {% endif %}
   {# ── What can artifacts do? ── the life-situations strip above a list
      that has rows; the full landing replaces an empty, unfiltered view
      further down. See _artifacts_landing.html. #}
@@ -736,6 +752,12 @@
     {% endfor %}
     {{ ds.drawer_select(id='pub-new-design-system', label='Design system', selected='', options=_ds_options,
                          hint='Manage them under <a href="/artifacts/design-systems">Design systems</a>.') }}
+    {% set _cs_options = [{'value': '', 'label': 'None'}] %}
+    {% for c in content_systems %}
+      {% set _ = _cs_options.append({'value': c.ref, 'label': c.title ~ ' · ' ~ c.ref}) %}
+    {% endfor %}
+    {{ ds.drawer_select(id='pub-new-content-system', label='Content system', selected='', options=_cs_options,
+                         hint='Records how the document is composed and written. It does not change what you paste.') }}
 
     <div class="modal-actions">
       {{ ds.button('Cancel', variant='secondary', id='pub-new-cancel') }}

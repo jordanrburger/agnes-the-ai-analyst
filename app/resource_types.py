@@ -595,7 +595,20 @@ def _wallet_blocks() -> list[Block]:
                     "resource_id": "default",
                     "name": "Agent Wallet",
                     "description": "Manage the Agent Wallet: spending allowances, merchants, freezes and its key.",
-                }
+                },
+                {
+                    "resource_id": "finance-read",
+                    "name": "Agent Wallet finance reader",
+                    "description": "Read and export Agent Wallet records; no controls",
+                },
+                {
+                    "resource_id": "finance-investigate",
+                    "name": "Agent Wallet investigator",
+                    "description": (
+                        "Read and export Agent Wallet records and acknowledge or resolve its notices; "
+                        "no spending controls"
+                    ),
+                },
             ],
         }
     ]
@@ -1066,8 +1079,9 @@ def _mcp_source_blocks() -> list[Block]:
     ``mcp_sources.id``.
     """
     from src.repositories import mcp_sources_repo
+    from src.wallet.access_classify import without_purchased
 
-    rows = mcp_sources_repo().list_all()
+    rows = without_purchased(mcp_sources_repo().list_all())
     if not rows:
         return []
     return [
@@ -1296,9 +1310,10 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         display_name="Agent Wallet",
         description=(
             "Who may manage the Agent Wallet beyond admins: allowances, "
-            "merchant status and freezes. With no grant only admins may."
+            "merchant status and freezes, investigate its notices, or only "
+            "read and export its records. With no grant only admins may."
         ),
-        id_format="default",
+        id_format="default | finance-investigate | finance-read",
         list_blocks=_wallet_blocks,
     ),
     ResourceType.DATA_APP_AUTHORING: ResourceTypeSpec(
