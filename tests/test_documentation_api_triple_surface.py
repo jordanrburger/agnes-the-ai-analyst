@@ -147,6 +147,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     # registered tables with NO valid semantic model at all, regardless of
     # source — distinct from the Keboola-only endpoint above.
     "/api/admin/semantic-coverage": ("admin semantic coverage tables", "admin_semantic_coverage"),
+    "/api/admin/telemetry/ingest": ("admin telemetry ingest-status", "admin_telemetry_ingest_status"),
+    "/api/admin/telemetry/identities": ("admin telemetry identities", "admin_telemetry_identities"),
+    "/api/admin/telemetry/identities/{identity_id}": ("admin telemetry assign", "admin_telemetry_identity_assign"),
     # Cross-domain, cross-source completeness (F4.1) — deliberately a
     # DIFFERENT path from the Keboola-only report above, which it aggregates
     # rather than replaces. The tag/untag mutations are in the cohort, not
@@ -1169,20 +1172,6 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 
 _EXEMPT: dict[str, str] = {
     "/api/otlp/v1/{signal}": "machine ingest endpoint for OpenTelemetry exporters; no CLI or MCP surface",
-    "/api/admin/telemetry/ingest": (
-        "admin-only session telemetry ingest status read. CLI surface `agnes admin telemetry ingest-status` "
-        "(session-telemetry Task 6). MCP tool `admin_telemetry_ingest_status` (Task 7); stays exempt until it lands."
-    ),
-    "/api/admin/telemetry/identities": (
-        "admin-only list of client identities seen through shared tokens. CLI surface `agnes admin telemetry "
-        "identities` (session-telemetry Task 6). MCP tool "
-        "`admin_telemetry_identities` (Task 7); stays exempt until it lands."
-    ),
-    "/api/admin/telemetry/identities/{identity_id}": (
-        "admin-only assignment of a client identity to an account (PUT) and its removal (DELETE). CLI surface "
-        "`agnes admin telemetry assign|unassign` (session-telemetry Task 6). MCP tools "
-        "`admin_telemetry_identity_assign` and `admin_telemetry_identity_unassign` (Task 7); stays exempt until they land."
-    ),
     "/api/ui-previews/{key}": "person-only UI experiment feedback",
     "/api/ui-previews/{key}/feedback": "person-only UI experiment feedback",
     "/api/ui-previews/{key}/visit": "person-only UI experiment feedback",
