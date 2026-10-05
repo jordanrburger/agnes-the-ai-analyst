@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   ADA,
   EXPOSURE,
@@ -55,6 +55,19 @@ const REVOCATION = {
   },
   exposure_before: { ...EXPOSURE, scope: 'mandate', id: 'm1', signed_usd: '0.45' },
   exposure: { ...EXPOSURE, scope: 'mandate', id: 'm1', signed_usd: '0.40' },
+}
+
+async function openRowMenu(task: string) {
+  const trigger = await screen.findByRole('button', { name: `Actions for mandate ${task}` })
+  trigger.focus()
+  fireEvent.keyDown(trigger, { key: 'Enter' })
+  return screen.findByRole('menu')
+}
+
+function choose(menu: HTMLElement, name: string) {
+  const item = within(menu).getByRole('menuitem', { name })
+  item.focus()
+  fireEvent.keyDown(item, { key: 'Enter' })
 }
 
 describe('Wallet mandates', () => {
@@ -139,7 +152,7 @@ describe('Wallet mandates', () => {
     })
     await screen.findByText('Market research')
     const reads = requestsTo('GET', LIST).length
-    fireEvent.click(rowWith('Market research').getByRole('button', { name: 'Revoke' }))
+    choose(await openRowMenu('Market research'), 'Revoke')
     const dialog = within(await screen.findByRole('dialog'))
     expect(await dialog.findByText('$1.50')).toBeInTheDocument()
     await waitFor(() =>
@@ -175,7 +188,7 @@ describe('Wallet mandates', () => {
         json({ detail: { code: 'mandate_not_active', message: 'The mandate expired.' } }, 409),
     })
     await screen.findByText('Market research')
-    fireEvent.click(rowWith('Market research').getByRole('button', { name: 'Revoke' }))
+    choose(await openRowMenu('Market research'), 'Revoke')
     const dialog = within(await screen.findByRole('dialog'))
     fireEvent.change(dialog.getByLabelText('Reason (required)'), { target: { value: 'x' } })
     fireEvent.click(dialog.getByRole('button', { name: 'Revoke mandate' }))
@@ -223,17 +236,65 @@ describe('Wallet mandates', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Expired' }))
     await waitForParams((p) => p.get('status') === 'expired')
     await screen.findByText('Market research')
-    fireEvent.click(
-      rowWith('Market research').getByRole('button', {
-        name: 'Show only mandates of Research agent',
-      }),
-    )
+    choose(await openRowMenu('Market research'), 'Show only this agent’s mandates')
     await waitForParams((p) => p.get('agent_id') === 'agent-research')
   })
 
   it('reader cannot revoke', async () => {
     renderAt(PAGE, { 'GET /api/v1/wallet/overview': () => json(OVERVIEW_READER) })
     await screen.findByText('Market research')
-    expect(screen.queryByRole('button', { name: 'Revoke' })).not.toBeInTheDocument()
+    const menu = await openRowMenu('Market research')
+    expect(within(menu).queryByRole('menuitem', { name: 'Revoke' })).toBeNull()
+    expect(within(menu).getByRole('menuitem', { name: 'Copy mandate ID' })).toBeVisible()
+  })
+
+  it('the row menu filters by person and has no inline Show only links', async () => {
+    renderAt(PAGE)
+    await screen.findByText('Market research')
+    expect(screen.queryByText('Show only')).toBeNull()
+    const menu = await openRowMenu('Market research')
+    expect(within(menu).getByRole('menuitem', { name: 'Revoke' })).toBeVisible()
+    choose(menu, 'Show only this person’s mandates')
+    await waitForParams((p) => p.get('user_id') === 'user-ada')
+  })
+
+  it('filters by a deleted person and agent from the row menu', async () => {
+    const gone = {
+      ...MANDATE,
+      funding_user: { ...MANDATE.funding_user, deleted: true },
+      agent: { ...MANDATE.agent, deleted: true },
+    }
+    renderAt(PAGE, {
+      [`GET ${LIST}`]: () => json({ ...MANDATES, mandates: [gone], total: 1 }),
+    })
+    choose(await openRowMenu(MANDATE.task), 'Show only this person’s mandates')
+    await waitForParams((p) => p.get('user_id') === MANDATE.funding_user.id)
+    choose(await openRowMenu(MANDATE.task), 'Show only this agent’s mandates')
+    await waitForParams((p) => p.get('agent_id') === MANDATE.agent.id)
+  })
+
+  it('reports whether the mandate ID was copied', async () => {
+    const writeText = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('denied'))
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    renderAt(PAGE)
+    await screen.findByText('Market research')
+    choose(await openRowMenu('Market research'), 'Copy mandate ID')
+    expect(await screen.findByText('Mandate ID copied')).toBeInTheDocument()
+    choose(await openRowMenu('Market research'), 'Copy mandate ID')
+    expect(await screen.findByText('Could not copy the mandate ID')).toBeInTheDocument()
+  })
+
+  it('clamps a long task to two lines and keeps the full text in the title', async () => {
+    const task = 'Research the market for ' + 'very long task text '.repeat(20)
+    renderAt(PAGE, {
+      [`GET ${LIST}`]: () => json({ ...MANDATES, mandates: [{ ...MANDATE, task }], total: 1 }),
+    })
+    const link = await screen.findByRole('link', { name: task.trim() })
+    expect(link).toHaveAttribute('title', task)
+    expect(link.parentElement).toHaveClass('tw:line-clamp-2')
+    expect(screen.getByText('Stated by the agent')).toHaveClass('tw:text-muted-foreground')
   })
 })

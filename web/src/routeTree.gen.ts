@@ -22,6 +22,7 @@ import { Route as AdminSemanticSourcesRouteImport } from './routes/admin/semanti
 import { Route as AdminSyncRouteImport } from './routes/admin/sync'
 import { Route as AdminTokensRouteImport } from './routes/admin/tokens'
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
+import { Route as MeIssuesRouteImport } from './routes/me/issues'
 import { Route as MeMemoryMiningRouteImport } from './routes/me/memory-mining'
 import { Route as WalletIndexRouteImport } from './routes/wallet/index'
 import { Route as WalletAccessRouteImport } from './routes/wallet/access'
@@ -32,6 +33,7 @@ import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-
 import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/data-packages/$package_id'
 import { Route as AdminStoreIndexRouteImport } from './routes/admin/store/index'
 import { Route as AdminStoreLintRouteImport } from './routes/admin/store/lint'
+import { Route as AdminStudioIndexRouteImport } from './routes/admin/studio/index'
 import { Route as AdminStudioSuggestionsRouteImport } from './routes/admin/studio/suggestions'
 import { Route as CatalogPSlugRouteImport } from './routes/catalog/p/$slug'
 import { Route as CatalogTTable_idRouteImport } from './routes/catalog/t/$table_id'
@@ -112,6 +114,11 @@ const ConnectionsSource_idRoute = ConnectionsSource_idRouteImport.update({
   path: '/connections/$source_id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MeIssuesRoute = MeIssuesRouteImport.update({
+  id: '/me/issues',
+  path: '/me/issues',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const MeMemoryMiningRoute = MeMemoryMiningRouteImport.update({
   id: '/me/memory-mining',
   path: '/me/memory-mining',
@@ -161,6 +168,11 @@ const AdminStoreIndexRoute = AdminStoreIndexRouteImport.update({
 const AdminStoreLintRoute = AdminStoreLintRouteImport.update({
   id: '/admin/store/lint',
   path: '/admin/store/lint',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminStudioIndexRoute = AdminStudioIndexRouteImport.update({
+  id: '/admin/studio/',
+  path: '/admin/studio/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminStudioSuggestionsRoute = AdminStudioSuggestionsRouteImport.update({
@@ -254,6 +266,7 @@ export interface FileRoutesByFullPath {
   '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
+  '/me/issues': typeof MeIssuesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -271,6 +284,7 @@ export interface FileRoutesByFullPath {
   '/wallet/purchases/$purchase_id': typeof WalletPurchasesPurchase_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
+  '/admin/studio/': typeof AdminStudioIndexRoute
   '/wallet/allowances/': typeof WalletAllowancesIndexRoute
   '/wallet/mandates/': typeof WalletMandatesIndexRoute
   '/wallet/merchants/': typeof WalletMerchantsIndexRoute
@@ -293,6 +307,7 @@ export interface FileRoutesByTo {
   '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
+  '/me/issues': typeof MeIssuesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -310,6 +325,7 @@ export interface FileRoutesByTo {
   '/wallet/purchases/$purchase_id': typeof WalletPurchasesPurchase_idRoute
   '/admin/data-packages': typeof AdminDataPackagesIndexRoute
   '/admin/store': typeof AdminStoreIndexRoute
+  '/admin/studio': typeof AdminStudioIndexRoute
   '/wallet/allowances': typeof WalletAllowancesIndexRoute
   '/wallet/mandates': typeof WalletMandatesIndexRoute
   '/wallet/merchants': typeof WalletMerchantsIndexRoute
@@ -333,6 +349,7 @@ export interface FileRoutesById {
   '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
+  '/me/issues': typeof MeIssuesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -350,6 +367,7 @@ export interface FileRoutesById {
   '/wallet/purchases/$purchase_id': typeof WalletPurchasesPurchase_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
+  '/admin/studio/': typeof AdminStudioIndexRoute
   '/wallet/allowances/': typeof WalletAllowancesIndexRoute
   '/wallet/mandates/': typeof WalletMandatesIndexRoute
   '/wallet/merchants/': typeof WalletMerchantsIndexRoute
@@ -374,6 +392,7 @@ export interface FileRouteTypes {
     | '/admin/sync'
     | '/admin/tokens'
     | '/connections/$source_id'
+    | '/me/issues'
     | '/me/memory-mining'
     | '/wallet/access'
     | '/wallet/notices'
@@ -391,6 +410,7 @@ export interface FileRouteTypes {
     | '/wallet/purchases/$purchase_id'
     | '/admin/data-packages/'
     | '/admin/store/'
+    | '/admin/studio/'
     | '/wallet/allowances/'
     | '/wallet/mandates/'
     | '/wallet/merchants/'
@@ -413,6 +433,7 @@ export interface FileRouteTypes {
     | '/admin/sync'
     | '/admin/tokens'
     | '/connections/$source_id'
+    | '/me/issues'
     | '/me/memory-mining'
     | '/wallet/access'
     | '/wallet/notices'
@@ -430,6 +451,7 @@ export interface FileRouteTypes {
     | '/wallet/purchases/$purchase_id'
     | '/admin/data-packages'
     | '/admin/store'
+    | '/admin/studio'
     | '/wallet/allowances'
     | '/wallet/mandates'
     | '/wallet/merchants'
@@ -452,6 +474,7 @@ export interface FileRouteTypes {
     | '/admin/sync'
     | '/admin/tokens'
     | '/connections/$source_id'
+    | '/me/issues'
     | '/me/memory-mining'
     | '/wallet/access'
     | '/wallet/notices'
@@ -469,6 +492,7 @@ export interface FileRouteTypes {
     | '/wallet/purchases/$purchase_id'
     | '/admin/data-packages/'
     | '/admin/store/'
+    | '/admin/studio/'
     | '/wallet/allowances/'
     | '/wallet/mandates/'
     | '/wallet/merchants/'
@@ -492,6 +516,7 @@ export interface RootRouteChildren {
   AdminSyncRoute: typeof AdminSyncRoute
   AdminTokensRoute: typeof AdminTokensRoute
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
+  MeIssuesRoute: typeof MeIssuesRoute
   MeMemoryMiningRoute: typeof MeMemoryMiningRoute
   WalletAccessRoute: typeof WalletAccessRoute
   WalletNoticesRoute: typeof WalletNoticesRoute
@@ -509,6 +534,7 @@ export interface RootRouteChildren {
   WalletPurchasesPurchase_idRoute: typeof WalletPurchasesPurchase_idRoute
   AdminDataPackagesIndexRoute: typeof AdminDataPackagesIndexRoute
   AdminStoreIndexRoute: typeof AdminStoreIndexRoute
+  AdminStudioIndexRoute: typeof AdminStudioIndexRoute
   WalletAllowancesIndexRoute: typeof WalletAllowancesIndexRoute
   WalletMandatesIndexRoute: typeof WalletMandatesIndexRoute
   WalletMerchantsIndexRoute: typeof WalletMerchantsIndexRoute
@@ -611,6 +637,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConnectionsSource_idRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/me/issues': {
+      id: '/me/issues'
+      path: '/me/issues'
+      fullPath: '/me/issues'
+      preLoaderRoute: typeof MeIssuesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/me/memory-mining': {
       id: '/me/memory-mining'
       path: '/me/memory-mining'
@@ -679,6 +712,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/store/lint'
       fullPath: '/admin/store/lint'
       preLoaderRoute: typeof AdminStoreLintRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/studio/': {
+      id: '/admin/studio/'
+      path: '/admin/studio'
+      fullPath: '/admin/studio/'
+      preLoaderRoute: typeof AdminStudioIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/studio/suggestions': {
@@ -796,6 +836,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminSyncRoute: AdminSyncRoute,
   AdminTokensRoute: AdminTokensRoute,
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
+  MeIssuesRoute: MeIssuesRoute,
   MeMemoryMiningRoute: MeMemoryMiningRoute,
   WalletAccessRoute: WalletAccessRoute,
   WalletNoticesRoute: WalletNoticesRoute,
@@ -813,6 +854,7 @@ const rootRouteChildren: RootRouteChildren = {
   WalletPurchasesPurchase_idRoute: WalletPurchasesPurchase_idRoute,
   AdminDataPackagesIndexRoute: AdminDataPackagesIndexRoute,
   AdminStoreIndexRoute: AdminStoreIndexRoute,
+  AdminStudioIndexRoute: AdminStudioIndexRoute,
   WalletAllowancesIndexRoute: WalletAllowancesIndexRoute,
   WalletMandatesIndexRoute: WalletMandatesIndexRoute,
   WalletMerchantsIndexRoute: WalletMerchantsIndexRoute,

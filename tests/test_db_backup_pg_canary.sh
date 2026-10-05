@@ -126,6 +126,25 @@ FAKE
 exit 0
 FAKE
     chmod +x "$dir/chown"
+
+    cat > "$dir/rm" <<'FAKE'
+#!/usr/bin/env bash
+if [ "${FAKE_RM_FAIL:-0}" = "1" ]; then
+    exit 1
+fi
+exec /bin/rm "$@"
+FAKE
+    chmod +x "$dir/rm"
+
+    cat > "$dir/find" <<'FAKE'
+#!/usr/bin/env bash
+if [ "${FAKE_FIND_FAIL:-0}" = "1" ]; then
+    echo "find: '$1': Permission denied" >&2
+    exit 1
+fi
+exec /usr/bin/find "$@"
+FAKE
+    chmod +x "$dir/find"
 }
 
 # --- Sandbox builder ------------------------------------------------------
@@ -144,6 +163,7 @@ make_sandboxed_script() {
         -e "s|/data/state/system.duckdb|$tmp/data/state/system.duckdb|g" \
         -e "s|/data/backups/system-duckdb|$tmp/data/backups/system-duckdb|g" \
         -e "s|/etc/agnes-watchdog.env|$tmp/nonexistent-agnes-watchdog.env|g" \
+        -e "s|/opt/agnes/config/instance.yaml|$tmp/static-instance.yaml|g" \
         -e "s|/opt/agnes/.env|$tmp/nonexistent-opt-agnes.env|g" \
         -e "s|/var/log/agnes-watchdog.log|$tmp/agnes-watchdog.log|g" \
         "$script" > "$sandboxed"
@@ -341,6 +361,98 @@ grep -q '^FAILED ' "$dated_dest/STATUS" \
 grep -q "curl-called" "$curl_called_file" \
     || fail "F: losing the only copy of the app state must alert"
 echo "OK: F — a vanished system.duckdb on a DuckDB-backend instance still FAILS and alerts"
+rm -rf "$tmp"
+
+retention_run() {
+    local label=$1 overlay=$2 static=$3
+    shift 3
+    run_scenario "$label"
+    printf 'database:\n  backend: %s\n%s' "${RETENTION_BACKEND:-duckdb}" "$overlay" > "$instance_yaml"
+    [ -n "$static" ] && printf '%s' "$static" > "$tmp/static-instance.yaml"
+    local d
+    for d in "$@"; do
+        mkdir -p "$tmp/data/backups/system-duckdb/$d"
+    done
+    TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+        AGNES_DB_BACKUP_INSTANCE_YAML="$instance_yaml" \
+        AGNES_DB_BACKUP_POSTGRES_CONTAINER="agnes-postgres-1" \
+        WEBHOOK_URL="https://example.invalid/webhook" \
+        PATH="$fake_bin:$PATH" \
+        bash "$sandboxed"
+}
+
+remaining_backups() {
+    find "$tmp/data/backups/system-duckdb" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort | tr '\n' ' '
+}
+
+today=$(date -u +%Y%m%d)
+
+retention_run G $'retention:\n  daily_backups_days: 1\n' "" 20000101 20000102 20000103 \
+    || fail "G: script exited non-zero on a healthy run"
+[ "$(remaining_backups)" = "$today " ] \
+    || fail "G: limit 1 must keep only today's backup (got: $(remaining_backups))"
+echo "OK: G — daily_backups_days=1 keeps exactly one backup, today's"
+rm -rf "$tmp"
+
+retention_run H $'retention:\n  daily_backups_days: 3\n' "" 20000101 20000102 20000103 20000104 \
+    || fail "H: script exited non-zero on a healthy run"
+[ "$(remaining_backups)" = "20000103 20000104 $today " ] \
+    || fail "H: limit 3 must keep today plus the two newest (got: $(remaining_backups))"
+echo "OK: H — daily_backups_days=3 keeps three backups, today's included"
+rm -rf "$tmp"
+
+retention_run I "" "" 20000101 20000102 20000103 20000104 20000105 20000106 20000107 20000108 20000109 \
+    || fail "I: script exited non-zero on a healthy run"
+[ "$(remaining_backups)" = "20000103 20000104 20000105 20000106 20000107 20000108 20000109 $today " ] \
+    || fail "I: no key must keep eight backups, as -mtime +7 did (got: $(remaining_backups))"
+echo "OK: I — no retention key keeps eight backups, today's included"
+rm -rf "$tmp"
+
+retention_run J "" $'retention:\n  daily_backups_days: 2\n' 20000101 20000102 \
+    || fail "J: script exited non-zero on a healthy run"
+[ "$(remaining_backups)" = "20000102 $today " ] \
+    || fail "J: a key set only in the static config must apply (got: $(remaining_backups))"
+echo "OK: J — the static config/instance.yaml is read when the overlay has no key"
+rm -rf "$tmp"
+
+retention_run K $'retention:\n  daily_backups_days: 3\n' $'retention:\n  daily_backups_days: 1\n' 20000101 20000102 \
+    || fail "K: script exited non-zero on a healthy run"
+[ "$(remaining_backups)" = "20000101 20000102 $today " ] \
+    || fail "K: the overlay must win over the static config (got: $(remaining_backups))"
+echo "OK: K — the overlay wins over the static config"
+rm -rf "$tmp"
+
+FAKE_RM_FAIL=1 retention_run L $'retention:\n  daily_backups_days: 1\n' "" 20000101 \
+    && fail "L: a failed sweep must exit non-zero"
+grep -q "curl-called" "$curl_called_file" || fail "L: a failed sweep must alert"
+grep -q "sweep=FAILED" "$tmp/agnes-watchdog.log" || fail "L: log line must include sweep=FAILED"
+grep -q '^OK ' "$tmp/data/backups/system-duckdb/$today/STATUS" \
+    || fail "L: the backup and its verify must still run after a failed sweep"
+echo "OK: L — a failed sweep alerts and fails the unit without skipping the backup"
+rm -rf "$tmp"
+
+RETENTION_BACKEND=side_car FAKE_PG_CONTAINER_UP=1 FAKE_PG_DUMP_FAIL=1 \
+    retention_run M $'retention:\n  daily_backups_days: 1\n' "" 20000101 20000102 \
+    && fail "M: a failed pg_dump must exit non-zero"
+[ "$(remaining_backups)" = "20000102 $today " ] \
+    || fail "M: a failed dump must keep the newest previous backup (got: $(remaining_backups))"
+echo "OK: M — limit 1 with a failed dump keeps yesterday's backup"
+rm -rf "$tmp"
+
+RETENTION_BACKEND=side_car FAKE_PG_CONTAINER_UP=1 \
+    retention_run N $'retention:\n  daily_backups_days: 1\n' "" 20000101 20000102 \
+    || fail "N: script exited non-zero on a healthy side-car run"
+[ "$(remaining_backups)" = "$today " ] \
+    || fail "N: a verified dump at limit 1 must leave only today's backup (got: $(remaining_backups))"
+echo "OK: N — limit 1 with a verified dump keeps only today's backup"
+rm -rf "$tmp"
+
+FAKE_FIND_FAIL=1 retention_run O $'retention:\n  daily_backups_days: 1\n' "" 20000101 \
+    && fail "O: an unreadable backup root must exit non-zero"
+grep -q "curl-called" "$curl_called_file" || fail "O: a failed listing must alert"
+grep -q "sweep=FAILED" "$tmp/agnes-watchdog.log" || fail "O: log line must include sweep=FAILED"
+[ -d "$tmp/data/backups/system-duckdb/20000101" ] || fail "O: nothing may be deleted when the listing fails"
+echo "OK: O — an unreadable backup root fails the sweep and alerts"
 rm -rf "$tmp"
 
 echo "OK"

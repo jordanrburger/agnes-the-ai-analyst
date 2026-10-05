@@ -46,7 +46,7 @@ from pathlib import Path
 from datetime import datetime, timedelta, timezone, time
 from typing import Any, Dict, List, Optional
 
-from src.llm_pricing import cost_usd
+from src.llm_pricing import cost_usd, known_model
 from src.repositories import usage_repo, usage_turns_repo
 
 # Imported from the error module rather than re-exported through
@@ -108,6 +108,19 @@ def price(model: Optional[str], tokens: Dict[str, int]) -> float:
         ),
         _COST_PLACES,
     )
+
+
+UNPRICED_LABEL = "unknown (no price table)"
+
+
+def has_price_table(model: Optional[str]) -> bool:
+    if not model or model == "(unknown)" or known_model(model):
+        return True
+    return model.strip().lower().removeprefix("anthropic.").startswith("claude")
+
+
+def price_or_none(model: Optional[str], tokens: Dict[str, int]) -> Optional[float]:
+    return price(model, tokens) if has_price_table(model) else None
 
 
 def _as_utc(value: Any) -> Optional[datetime]:
@@ -283,10 +296,6 @@ def token_totals(user_id: Optional[str], since_days: Optional[int] = None) -> Di
                        "grain": "session" | "turn", "cost_usd": …}, …],
          "tokens_source": "summaries" | "turns" | "unavailable"}
 
-    ``cost_usd`` is ``None`` only when nothing could be priced — an
-    instance-wide read on a backend without ``usage_turns``. It is never a
-    zero standing in for "unknown".
-
     ``sessions`` is meaningful only for a user-scoped read; an instance-wide
     read counts turns, not sessions, and reports ``0`` for it.
     """
@@ -342,7 +351,8 @@ def _assemble(rows: List[Dict[str, Any]], totals: Dict[str, int], *, sessions: i
                 **row,
                 **tokens,
                 "total": sum(tokens.values()),
-                "cost_usd": price(row.get("model"), tokens),
+                "cost_usd": price_or_none(row.get("model"), tokens),
+                "cost_label": None if has_price_table(row.get("model")) else UNPRICED_LABEL,
             }
         )
     counts = {key: int(totals[key]) for key in TOKEN_KEYS}
@@ -352,7 +362,8 @@ def _assemble(rows: List[Dict[str, Any]], totals: Dict[str, int], *, sessions: i
         "sessions": sessions,
         # Summing the per-model costs (rather than pricing the totals once)
         # is what keeps a rendered cost column adding up to the figure above it.
-        "cost_usd": round(sum(r["cost_usd"] for r in priced), _COST_PLACES),
+        "cost_usd": round(sum(r["cost_usd"] or 0.0 for r in priced), _COST_PLACES),
+        "cost_complete": all(r["cost_usd"] is not None for r in priced),
         "by_model": priced,
         "tokens_source": source,
     }
@@ -414,7 +425,7 @@ def top_token_sessions(user_id: str, limit: int = 10, since_days: Optional[int] 
     rows = usage_repo().tokens_top_sessions(user_id, limit, since=since)
     out: List[Dict[str, Any]] = []
     for row in rows:
-        out.append({**row, "cost_usd": price(row.get("primary_model"), _tokens(row))})
+        out.append({**row, "cost_usd": price_or_none(row.get("primary_model"), _tokens(row))})
     return out
 
 
@@ -540,10 +551,10 @@ def costs_for_users(user_ids: List[str], since: datetime) -> Dict[str, float]:
             turn_groups = turns.get(uid, {})
             if _reconciles(turn_groups, summary_groups):
                 groups = turn_groups
-        out[uid] = round(
-            sum(price(model, tokens) for model, tokens in groups.items()),
-            _COST_PLACES,
-        )
+        prices = [price_or_none(model, tokens) for model, tokens in groups.items()]
+        if any(p is None for p in prices):
+            continue
+        out[uid] = round(sum(prices), _COST_PLACES)
     return out
 
 
@@ -552,7 +563,8 @@ def cost_usd_for_user(user_id: Optional[str], since_days: Optional[int] = None) 
     numbers they compute themselves. Never raises: a dashboard must not 500
     because pricing or telemetry is unavailable."""
     try:
-        return token_totals(user_id, since_days)["cost_usd"]
+        totals = token_totals(user_id, since_days)
+        return totals["cost_usd"] if totals.get("cost_complete", True) else None
     except Exception:  # pragma: no cover - defensive
         logger.exception("cost computation failed for user_id=%s", user_id)
         return None

@@ -8713,6 +8713,113 @@
         "title": "ArtifactsGcResponse",
         "type": "object"
       },
+      "AssignIdentityRequest": {
+        "properties": {
+          "user": {
+            "title": "User",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user"
+        ],
+        "title": "AssignIdentityRequest",
+        "type": "object"
+      },
+      "AssignedIdentityResponse": {
+        "properties": {
+          "assigned_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned At"
+          },
+          "assigned_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned By"
+          },
+          "first_seen_at": {
+            "format": "date-time",
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "reowned_sessions": {
+            "title": "Reowned Sessions",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Email"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "value",
+          "user_id",
+          "user_email",
+          "assigned_by",
+          "assigned_at",
+          "first_seen_at",
+          "last_seen_at",
+          "sessions",
+          "reowned_sessions"
+        ],
+        "title": "AssignedIdentityResponse",
+        "type": "object"
+      },
       "AttachUploadRequest": {
         "properties": {
           "chat_id": {
@@ -10880,6 +10987,17 @@
             ],
             "title": "Table Name"
           },
+          "upload_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload Id"
+          },
           "workspace_path": {
             "title": "Workspace Path",
             "type": "string"
@@ -11105,6 +11223,111 @@
           "content"
         ],
         "title": "ClaudeMdResponse",
+        "type": "object"
+      },
+      "ClientIdentityList": {
+        "properties": {
+          "identities": {
+            "items": {
+              "$ref": "#/components/schemas/ClientIdentityRow"
+            },
+            "title": "Identities",
+            "type": "array"
+          }
+        },
+        "required": [
+          "identities"
+        ],
+        "title": "ClientIdentityList",
+        "type": "object"
+      },
+      "ClientIdentityRow": {
+        "properties": {
+          "assigned_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned At"
+          },
+          "assigned_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned By"
+          },
+          "first_seen_at": {
+            "format": "date-time",
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Email"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "value",
+          "user_id",
+          "user_email",
+          "assigned_by",
+          "assigned_at",
+          "first_seen_at",
+          "last_seen_at",
+          "sessions"
+        ],
+        "title": "ClientIdentityRow",
         "type": "object"
       },
       "CloneConnectionBody": {
@@ -13757,6 +13980,19 @@
               }
             ],
             "title": "Agent Slug"
+          },
+          "attach_upload_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Attach Upload Ids",
+            "type": "array"
+          },
+          "memory_off": {
+            "default": false,
+            "title": "Memory Off",
+            "type": "boolean"
           },
           "preview_skill": {
             "anyOf": [
@@ -21023,6 +21259,24 @@
         "title": "HybridQueryRequest",
         "type": "object"
       },
+      "IdentityCounts": {
+        "properties": {
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unassigned": {
+            "title": "Unassigned",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "unassigned"
+        ],
+        "title": "IdentityCounts",
+        "type": "object"
+      },
       "ImportBody": {
         "properties": {
           "project_ids": {
@@ -21116,6 +21370,55 @@
           "skipped"
         ],
         "title": "ImportExamplesResponse",
+        "type": "object"
+      },
+      "IngestStatusResponse": {
+        "properties": {
+          "batches_last_24h": {
+            "title": "Batches Last 24H",
+            "type": "integer"
+          },
+          "claimed_sessions": {
+            "title": "Claimed Sessions",
+            "type": "integer"
+          },
+          "duplicate_summaries": {
+            "title": "Duplicate Summaries",
+            "type": "integer"
+          },
+          "identities": {
+            "$ref": "#/components/schemas/IdentityCounts"
+          },
+          "last_received_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Received At"
+          },
+          "sessions": {
+            "$ref": "#/components/schemas/SessionCounts"
+          },
+          "unassigned_sessions": {
+            "title": "Unassigned Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "last_received_at",
+          "sessions",
+          "batches_last_24h",
+          "unassigned_sessions",
+          "claimed_sessions",
+          "identities",
+          "duplicate_summaries"
+        ],
+        "title": "IngestStatusResponse",
         "type": "object"
       },
       "InitialWorkspaceSummary": {
@@ -21722,6 +22025,148 @@
         "title": "InvokeResponse",
         "type": "object"
       },
+      "IssueComment": {
+        "additionalProperties": true,
+        "description": "One comment in a report's thread, with the files uploaded onto it.",
+        "properties": {
+          "author_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Display Name"
+          },
+          "author_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Email"
+          },
+          "author_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Id"
+          },
+          "author_kind": {
+            "title": "Author Kind",
+            "type": "string"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "issue_id": {
+            "title": "Issue Id",
+            "type": "string"
+          },
+          "removed_attachments": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Removed Attachments",
+            "type": "array"
+          },
+          "uploads": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/IssueCommentUpload"
+            },
+            "title": "Uploads",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "issue_id",
+          "author_kind",
+          "body",
+          "created_at"
+        ],
+        "title": "IssueComment",
+        "type": "object"
+      },
+      "IssueCommentUpload": {
+        "additionalProperties": true,
+        "description": "A file attached to a comment; ``deletable`` says whether the caller may remove it.",
+        "properties": {
+          "comment_id": {
+            "title": "Comment Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "deletable": {
+            "default": false,
+            "title": "Deletable",
+            "type": "boolean"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "boolean"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "boolean"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "comment_id",
+          "filename",
+          "media_type",
+          "size_bytes",
+          "created_at",
+          "sent",
+          "removed"
+        ],
+        "title": "IssueCommentUpload",
+        "type": "object"
+      },
       "IssueCreate": {
         "description": "One report. Only the title is required.\n\nThe caps are the point of declaring these at all: ``context`` is\nclient-captured (browser, recent errors) and an uncapped field is an\ninvitation to store megabytes of paste per row.",
         "properties": {
@@ -21788,6 +22233,271 @@
           "title"
         ],
         "title": "IssueCreate",
+        "type": "object"
+      },
+      "IssueDetail": {
+        "additionalProperties": true,
+        "description": "One report and its comment thread, as ``GET /api/issues/{id}`` returns it.",
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "comment_count": {
+            "title": "Comment Count",
+            "type": "integer"
+          },
+          "comments": {
+            "items": {
+              "$ref": "#/components/schemas/IssueComment"
+            },
+            "title": "Comments",
+            "type": "array"
+          },
+          "context_json": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Json"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "created_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Email"
+          },
+          "external_attempts": {
+            "title": "External Attempts",
+            "type": "integer"
+          },
+          "external_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Category"
+          },
+          "external_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Error"
+          },
+          "external_filed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Filed At"
+          },
+          "external_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Key"
+          },
+          "external_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Updated At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "format": "date-time",
+            "title": "Last Activity At",
+            "type": "string"
+          },
+          "next_attempt_at": {
+            "format": "date-time",
+            "title": "Next Attempt At",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "page_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Url"
+          },
+          "removed_attachment_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed Attachment Ids"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "screenshot_expected": {
+            "title": "Screenshot Expected",
+            "type": "boolean"
+          },
+          "screenshot_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screenshot Path"
+          },
+          "source_surface": {
+            "title": "Source Surface",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "webhook_delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Delivered At"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "title",
+          "kind",
+          "status",
+          "created_by",
+          "source_surface",
+          "created_at",
+          "updated_at",
+          "last_activity_at",
+          "next_attempt_at",
+          "external_attempts",
+          "screenshot_expected",
+          "comment_count",
+          "comments"
+        ],
+        "title": "IssueDetail",
         "type": "object"
       },
       "IssueQueueEnvelope": {
@@ -24956,6 +25666,17 @@
           "action": {
             "title": "Action",
             "type": "string"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
           }
         },
         "required": [
@@ -25360,6 +26081,167 @@
           "pending_review_count"
         ],
         "title": "MemoryOverviewResponse",
+        "type": "object"
+      },
+      "MemorySignalOut": {
+        "properties": {
+          "audience_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience Hint"
+          },
+          "conversation_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation End"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "entities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entities",
+            "type": "array"
+          },
+          "evidence_quote": {
+            "title": "Evidence Quote",
+            "type": "string"
+          },
+          "evidence_turn_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Evidence Turn Ids",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "pii_findings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pii Findings",
+            "type": "array"
+          },
+          "prompt_version": {
+            "title": "Prompt Version",
+            "type": "integer"
+          },
+          "signal_kind": {
+            "title": "Signal Kind",
+            "type": "string"
+          },
+          "signal_ordinal": {
+            "title": "Signal Ordinal",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "thread_id",
+          "signal_ordinal",
+          "prompt_version",
+          "conversation_end",
+          "user_id",
+          "signal_kind",
+          "subject",
+          "statement",
+          "evidence_quote",
+          "evidence_turn_ids",
+          "audience_hint",
+          "entities",
+          "pii_findings",
+          "model",
+          "created_at"
+        ],
+        "title": "MemorySignalOut",
+        "type": "object"
+      },
+      "MemorySignalsResponse": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "signals": {
+            "items": {
+              "$ref": "#/components/schemas/MemorySignalOut"
+            },
+            "title": "Signals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "signals",
+          "counts"
+        ],
+        "title": "MemorySignalsResponse",
         "type": "object"
       },
       "MemoryStatsResponse": {
@@ -26114,6 +26996,24 @@
         "title": "MoveFileBody",
         "type": "object"
       },
+      "MutableNoticeKind": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ],
+        "title": "MutableNoticeKind",
+        "type": "object"
+      },
       "MuteCreate": {
         "description": "One mute. ``muted_by`` is deliberately NOT a field \u2014 it is taken from the\nauthenticated caller, because a signature you can address to somebody else\nis not a signature.\n\nThe caps matter for the same reason they do on feedback: the columns are\n``TEXT``/``VARCHAR`` and generous enough that no genuine mute hits them.",
         "properties": {
@@ -26377,6 +27277,10 @@
             "title": "Kind",
             "type": "string"
           },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
           "notice_id": {
             "title": "Notice Id",
             "type": "string"
@@ -26402,6 +27306,10 @@
               }
             ],
             "title": "Resolved At"
+          },
+          "resolved_automatically": {
+            "title": "Resolved Automatically",
+            "type": "boolean"
           },
           "resolved_by": {
             "anyOf": [
@@ -26439,6 +27347,15 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "workflow": {
+            "enum": [
+              "condition",
+              "investigation",
+              "activity"
+            ],
+            "title": "Workflow",
+            "type": "string"
           }
         },
         "required": [
@@ -26448,13 +27365,16 @@
           "notice_id",
           "kind",
           "severity",
+          "workflow",
           "status",
           "title",
+          "message",
           "created_at",
           "acknowledged_by",
           "acknowledged_at",
           "resolved_by",
           "resolved_at",
+          "resolved_automatically",
           "related"
         ],
         "title": "NoticeItemView",
@@ -26495,10 +27415,26 @@
           "explanation": {
             "title": "Explanation",
             "type": "string"
+          },
+          "mutable_kinds": {
+            "items": {
+              "$ref": "#/components/schemas/MutableNoticeKind"
+            },
+            "title": "Mutable Kinds",
+            "type": "array"
+          },
+          "muted_kinds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Muted Kinds",
+            "type": "array"
           }
         },
         "required": [
           "email_mode",
+          "muted_kinds",
+          "mutable_kinds",
           "eligible_for",
           "email_available",
           "explanation"
@@ -26510,6 +27446,9 @@
         "properties": {
           "email_mode": {
             "title": "Email Mode"
+          },
+          "muted_kinds": {
+            "title": "Muted Kinds"
           }
         },
         "title": "NoticeSettingsBody",
@@ -30955,7 +31894,10 @@
             "type": "string"
           },
           "type": {
-            "const": "purchase",
+            "enum": [
+              "purchase",
+              "merchant"
+            ],
             "title": "Type",
             "type": "string"
           }
@@ -30973,6 +31915,17 @@
           "content": {
             "title": "Content",
             "type": "string"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
           }
         },
         "required": [
@@ -33643,6 +34596,24 @@
         "title": "SessionArchivedResponse",
         "type": "object"
       },
+      "SessionCounts": {
+        "properties": {
+          "last_24h": {
+            "title": "Last 24H",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "last_24h"
+        ],
+        "title": "SessionCounts",
+        "type": "object"
+      },
       "SessionFileEntry": {
         "properties": {
           "modified_at": {
@@ -33867,6 +34838,40 @@
           "title"
         ],
         "title": "SessionRenamedResponse",
+        "type": "object"
+      },
+      "SessionRetractResponse": {
+        "properties": {
+          "failed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "removed": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Removed",
+            "type": "object"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "filename",
+          "removed",
+          "failed"
+        ],
+        "title": "SessionRetractResponse",
         "type": "object"
       },
       "SetCredentialBody": {
@@ -41235,6 +42240,10 @@
             ],
             "title": "Resolved At"
           },
+          "resolved_automatically": {
+            "title": "Resolved Automatically",
+            "type": "boolean"
+          },
           "resolved_by": {
             "anyOf": [
               {
@@ -41266,6 +42275,15 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "workflow": {
+            "enum": [
+              "condition",
+              "investigation",
+              "activity"
+            ],
+            "title": "Workflow",
+            "type": "string"
           }
         },
         "required": [
@@ -41278,11 +42296,13 @@
           "related",
           "created_at",
           "delivered_at",
+          "workflow",
           "status",
           "acknowledged_by",
           "acknowledged_at",
           "resolved_by",
           "resolved_at",
+          "resolved_automatically",
           "resolution_note",
           "payload"
         ],
@@ -41379,6 +42399,10 @@
             ],
             "title": "Resolved At"
           },
+          "resolved_automatically": {
+            "title": "Resolved Automatically",
+            "type": "boolean"
+          },
           "resolved_by": {
             "anyOf": [
               {
@@ -41410,6 +42434,15 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "workflow": {
+            "enum": [
+              "condition",
+              "investigation",
+              "activity"
+            ],
+            "title": "Workflow",
+            "type": "string"
           }
         },
         "required": [
@@ -41422,11 +42455,13 @@
           "related",
           "created_at",
           "delivered_at",
+          "workflow",
           "status",
           "acknowledged_by",
           "acknowledged_at",
           "resolved_by",
           "resolved_at",
+          "resolved_automatically",
           "resolution_note"
         ],
         "title": "WalletNoticeView",
@@ -41434,6 +42469,10 @@
       },
       "WalletNotices": {
         "properties": {
+          "can_manage_notices": {
+            "title": "Can Manage Notices",
+            "type": "boolean"
+          },
           "notices": {
             "items": {
               "$ref": "#/components/schemas/WalletNoticeView"
@@ -41443,23 +42482,15 @@
           }
         },
         "required": [
-          "notices"
+          "notices",
+          "can_manage_notices"
         ],
         "title": "WalletNotices",
         "type": "object"
       },
       "WalletOverview": {
         "properties": {
-          "address": {
-            "title": "Address",
-            "type": "string"
-          },
-          "asset": {
-            "const": "USDC",
-            "title": "Asset",
-            "type": "string"
-          },
-          "attention": {
+          "action_items": {
             "items": {
               "discriminator": {
                 "mapping": {
@@ -41477,15 +42508,39 @@
                 }
               ]
             },
-            "title": "Attention",
+            "title": "Action Items",
             "type": "array"
           },
-          "attention_truncated": {
-            "title": "Attention Truncated",
+          "action_truncated": {
+            "title": "Action Truncated",
             "type": "boolean"
+          },
+          "activity_items": {
+            "items": {
+              "$ref": "#/components/schemas/NoticeItemView"
+            },
+            "title": "Activity Items",
+            "type": "array"
+          },
+          "activity_truncated": {
+            "title": "Activity Truncated",
+            "type": "boolean"
+          },
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "asset": {
+            "const": "USDC",
+            "title": "Asset",
+            "type": "string"
           },
           "can_control": {
             "title": "Can Control",
+            "type": "boolean"
+          },
+          "can_manage_notices": {
+            "title": "Can Manage Notices",
             "type": "boolean"
           },
           "chain": {
@@ -41609,9 +42664,12 @@
           "timezone",
           "last_deposit",
           "low_balance_threshold_usd",
-          "attention",
-          "attention_truncated",
-          "can_control"
+          "action_items",
+          "action_truncated",
+          "activity_items",
+          "activity_truncated",
+          "can_control",
+          "can_manage_notices"
         ],
         "title": "WalletOverview",
         "type": "object"
@@ -62708,7 +63766,7 @@
     },
     "/api/admin/run-retention-prune": {
       "post": {
-        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,\n``web_journeys``, and ``session_transcripts`` (the transcript files of\nthe session store, each removed together with the rows derived from it).\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``. It defaults to 0 (keep forever) \u2014 nothing is pruned\nuntil an admin explicitly sets a window \u2014 except ``web_journeys``, which\ndefaults to 90 days: its rows hold only timings, never content or a\nuser id, so a bounded default is the safer one. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/telemetry/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
+        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,\n``web_journeys``, ``session_transcripts`` (the transcript files of\nthe session store, each removed together with the rows derived from it),\n``client_sessions`` (sessions received over OTLP or uploaded, with their\nevents) and ``telemetry_batches`` (raw OTLP request bodies).\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``, except two: ``client_sessions`` follows\n``retention.session_transcripts_days``, and ``telemetry_batches`` is fixed\nat 7 days and always runs. A configured window defaults to 0 (keep\nforever) \u2014 nothing is pruned until an admin explicitly sets one \u2014 except\n``web_journeys``, which defaults to 90 days: its rows hold only timings,\nnever content or a user id, so a bounded default is the safer one.\n``client_sessions`` and ``telemetry_batches`` are Postgres-only and report\nnothing pruned on a DuckDB-backed instance. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/telemetry/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
         "operationId": "run_retention_prune_api_admin_run_retention_prune_post",
         "parameters": [
           {
@@ -73913,6 +74971,271 @@
         "summary": "Feedback",
         "tags": [
           "admin-telemetry"
+        ]
+      }
+    },
+    "/api/admin/telemetry/identities": {
+      "get": {
+        "description": "Client identities seen through shared tokens, with the account each is assigned to.",
+        "operationId": "list_identities_api_admin_telemetry_identities_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "unassigned",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Unassigned",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientIdentityList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Identities",
+        "tags": [
+          "admin-telemetry-ingest"
+        ]
+      }
+    },
+    "/api/admin/telemetry/identities/{identity_id}": {
+      "delete": {
+        "description": "Remove a client identity's assignment; its admin-assigned sessions become unassigned.",
+        "operationId": "unassign_identity_api_admin_telemetry_identities__identity_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "identity_id",
+            "required": true,
+            "schema": {
+              "title": "Identity Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unassign Identity",
+        "tags": [
+          "admin-telemetry-ingest"
+        ]
+      },
+      "put": {
+        "description": "Assign a client identity to an account; its unassigned and admin-assigned sessions move to that account.",
+        "operationId": "assign_identity_api_admin_telemetry_identities__identity_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "identity_id",
+            "required": true,
+            "schema": {
+              "title": "Identity Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignIdentityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignedIdentityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assign Identity",
+        "tags": [
+          "admin-telemetry-ingest"
+        ]
+      }
+    },
+    "/api/admin/telemetry/ingest": {
+      "get": {
+        "description": "Session telemetry ingest: last batch, session and batch counts, unassigned and claimed sessions, identities.",
+        "operationId": "ingest_status_api_admin_telemetry_ingest_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ingest Status",
+        "tags": [
+          "admin-telemetry-ingest"
         ]
       }
     },
@@ -90144,7 +91467,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/IssueDetail"
+                }
               }
             },
             "description": "Successful Response"
@@ -90289,7 +91614,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/IssueComment"
+                }
               }
             },
             "description": "Successful Response"
@@ -97919,6 +99246,90 @@
         ]
       }
     },
+    "/api/memory/signals": {
+      "get": {
+        "description": "Memory signals recorded by session analysis: what users taught, corrected or found missing. Admin only.",
+        "operationId": "list_memory_signals_api_memory_signals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemorySignalsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Memory Signals",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/stats": {
       "get": {
         "description": "Get corporate memory statistics.\n\nAggregations exclude personal items for non-privileged callers \u2014 otherwise\n`total` and the `by_*` counts would change in observable ways when a\ncolleague flags or unflags a personal item, leaking existence info per\nADR Decision 1.\n\nUses SQL aggregation rather than ``repo.list_items()`` to keep the\nendpoint cheap on large knowledge bases (the loader path materializes\nevery row + parses JSON tags/contributors per row, which blocks the\nevent loop on N>1k items). Audience filter mirrors what list_items\napplies: ``audience IS NULL OR audience = 'all'`` plus, for non-admins,\nmembership in any of the caller's group-prefixed audiences.",
@@ -98760,6 +100171,51 @@
         "summary": "Toggle Curated",
         "tags": [
           "my-stack"
+        ]
+      }
+    },
+    "/api/otlp/v1/{signal}": {
+      "post": {
+        "description": "Receive one OTLP/HTTP protobuf export request (logs, traces or metrics) from Claude Code or Codex.",
+        "operationId": "receive_api_otlp_v1__signal__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "signal",
+            "required": true,
+            "schema": {
+              "title": "Signal",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-protobuf": {}
+            },
+            "description": "OTLP export response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Receive",
+        "tags": [
+          "otlp"
         ]
       }
     },
@@ -104698,6 +106154,71 @@
           }
         },
         "summary": "Upload Session",
+        "tags": [
+          "upload"
+        ]
+      }
+    },
+    "/api/upload/sessions/{filename}": {
+      "delete": {
+        "description": "Delete one of the caller's own uploaded session transcripts.\n\nRemoves the stored file and everything derived from it (facets, usage\nturns, processor state, annotations, usage events). Idempotent: a\ntranscript that is not there answers 200 with zero counts. Only the\ncaller's own directory is ever touched.",
+        "operationId": "retract_session_api_upload_sessions__filename__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "title": "Filename",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionRetractResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retract Session",
         "tags": [
           "upload"
         ]
@@ -113130,7 +114651,7 @@
     },
     "/api/v1/wallet/notice-settings": {
       "get": {
-        "description": "Your own Agent Wallet email preference, which notices you are eligible for, and whether email works here.\n\nThe preference only filters notices you already receive: `wallet_notices` for people who manage the Agent Wallet,\n`addressed_only` for everyone else, such as a Funding User. Any signed-in person may read and set their own\npreference; it never widens which notices they receive. In-app delivery is never turned off.",
+        "description": "Your own Agent Wallet email preference, which notices you are eligible for, and whether email works here.\n\nThe preference only filters notices you already receive: `wallet_notices` for people who manage the Agent Wallet,\n`addressed_only` for everyone else, such as a Funding User. Any signed-in person may read and set their own\npreference; it never widens which notices they receive. In-app delivery is turned off only for the activity\nkinds you hide (`muted_kinds`); urgent kinds and anything in Needs action are always delivered.",
         "operationId": "get_notice_settings_api_v1_wallet_notice_settings_get",
         "parameters": [
           {
@@ -113184,7 +114705,7 @@
         ]
       },
       "put": {
-        "description": "Set your own Agent Wallet email preference: `all`, `urgent` or `none`.\n\nDelivery reads the preference at every attempt, so a change applies to notices still waiting to be sent.",
+        "description": "Set your own Agent Wallet email preference (`all`, `urgent` or `none`) and the activity notice kinds you hide.\n\n`muted_kinds` replaces the whole list. Only the Recent activity kinds listed in `mutable_kinds` (informational or\nwarning severity, never urgent) can be hidden; a kind in the Needs action lane or an urgent kind is refused with\n`notice_kind_not_mutable`. Hiding removes a kind from your own Recent activity and your own in-app and email\ndelivery; the Notices log keeps every notice.\nDelivery reads both settings at every attempt, so a change applies to notices still waiting to be sent.",
         "operationId": "set_notice_settings_api_v1_wallet_notice_settings_put",
         "parameters": [
           {
@@ -113250,7 +114771,7 @@
     },
     "/api/v1/wallet/notices": {
       "get": {
-        "description": "Every Agent Wallet notice, delivered or not, newest first.\n\nThis list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and\nemail goes out only where the instance has mail configured. `kind` narrows it to one notice kind and `status` to\n`open`, `acknowledged`, `resolved` or `unresolved` (open and acknowledged together). `before` (with `before_id` to break a tie) is an exclusive keyset cursor:\npass the `created_at` and `id` of the last notice of the previous page to get the next, older one.\n`incident_key` groups a notice with the live condition it belongs to; `related` links the record it is about.\nTitle, message and resolution note may quote untrusted text.",
+        "description": "Every Agent Wallet notice, delivered or not, newest first.\n\nThis list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and\nemail goes out only where the instance has mail configured. `kind` narrows it to one notice kind and `status` to\n`open`, `acknowledged`, `resolved` or `unresolved` (open and acknowledged together). `before` (with `before_id` to break a tie) is an exclusive keyset cursor:\npass the `created_at` and `id` of the last notice of the previous page to get the next, older one.\n`incident_key` groups a notice with the live condition it belongs to; `related` links the record it is about.\nTitle, message and resolution note may quote untrusted text. `workflow` is `condition`, `investigation` or\n`activity`; `resolved_automatically` is true for a notice Agnes closed itself, and `can_manage_notices` says\nwhether the caller may acknowledge and resolve.",
         "operationId": "list_wallet_notices_api_v1_wallet_notices_get",
         "parameters": [
           {
@@ -113448,7 +114969,7 @@
     },
     "/api/v1/wallet/notices/{notice_id}/acknowledgement": {
       "put": {
-        "description": "Acknowledge a notice: record who saw it and when. The condition it reports stays on the queue while it lasts.\n\nReturns the notice before and after; 409 `notice_already_acknowledged` or `notice_already_resolved` when there is\nnothing to acknowledge.",
+        "description": "Acknowledge a notice: record who saw it and when. The condition it reports stays on the queue while it lasts.\n\nNeeds the Agent Wallet or the Agent Wallet investigator grant and a human credential.\n\nReturns the notice before and after; 409 `notice_already_acknowledged` or `notice_already_resolved` when there is\nnothing to acknowledge.",
         "operationId": "acknowledge_wallet_notice_api_v1_wallet_notices__notice_id__acknowledgement_put",
         "parameters": [
           {
@@ -113595,7 +115116,7 @@
     },
     "/api/v1/wallet/overview": {
       "get": {
-        "description": "The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs attention.\n\n`current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is\nnull when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and\nthis month are dated by reservation date in UTC. `attention` lists live conditions first, then open and acknowledged\nnotices newest first, whatever their age, up to a cap; `attention_truncated` is true when older ones were left\nout, and `GET /api/v1/wallet/notices?status=open` lists them.",
+        "description": "The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs action.\n\n`current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is\nnull when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and\nthis month are dated by reservation date in UTC. `action_items` lists live conditions first, then every unresolved\nnotice of a condition or an investigation, newest first, whatever its age, up to a cap; `action_truncated` is true\nwhen older ones were left out, and `GET /api/v1/wallet/notices?status=unresolved` lists them. `activity_items`\nlists notices that only inform (a new Merchant, a top-up, an allowance threshold, an expiry), resolved or not,\nfrom the attention window, newest first, up to its own cap with its own `activity_truncated`; a long run of\nactivity never hides an item that needs action. Every notice item carries a plain-text `message` that may quote\nuntrusted text. A notice that Agnes closed itself once the condition recovered has `resolved_automatically` true\nand no `resolved_by`. `can_manage_notices` is true when the caller may acknowledge and resolve notices.",
         "operationId": "wallet_overview_api_v1_wallet_overview_get",
         "parameters": [
           {
@@ -115060,6 +116581,113 @@
           }
         },
         "summary": "Artifacts List Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/artifacts/content-systems": {
+      "get": {
+        "operationId": "artifacts_content_systems_page_artifacts_content_systems_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Artifacts Content Systems Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/artifacts/content-systems/{ref}": {
+      "get": {
+        "operationId": "artifacts_content_system_detail_page_artifacts_content_systems__ref__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "title": "Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Artifacts Content System Detail Page",
         "tags": [
           "web"
         ]
@@ -120020,7 +121648,7 @@
     },
     "/me/issues": {
       "get": {
-        "description": "A reporter's own \"Report a problem\" filings \u2014 step 3 of the issue-\nreporting design, pulled forward on its own (see\ndocs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).\n\nThe page itself is a static shell: list, filter and detail are all\nfetched client-side from the EXISTING JSON API (``GET /api/issues/mine``,\n``GET /api/issues/{id}``, ``POST /api/issues/{id}/comments``) by\n``issue_pages.js`` \u2014 no new REST surface. Gated the same way the rail's\n\"Report a problem\" button and dialog are: issue reports are a\nPostgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed\ninstance redirects home rather than rendering a page that fetches a\n501 on load.",
+        "description": "A reporter's own \"Report a problem\" filings \u2014 step 3 of the issue-\nreporting design, pulled forward on its own (see\ndocs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).\n\nThe page itself is a static shell: list, filter and detail are all\nfetched client-side from the EXISTING JSON API (``GET /api/issues/mine``,\n``GET /api/issues/{id}``, ``POST /api/issues/{id}/comments``) by\n``issue_pages.js`` \u2014 no new REST surface. Gated the same way the rail's\n\"Report a problem\" button and dialog are: issue reports are a\nPostgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed\ninstance redirects home rather than rendering a page that fetches a\n501 on load. Also answers at ``/_legacy/me/issues`` \u2014 same mirror\npattern as ``admin_issues_page`` below.",
         "operationId": "me_issues_page_me_issues_get",
         "parameters": [
           {

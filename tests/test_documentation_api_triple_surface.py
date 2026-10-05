@@ -147,6 +147,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     # registered tables with NO valid semantic model at all, regardless of
     # source — distinct from the Keboola-only endpoint above.
     "/api/admin/semantic-coverage": ("admin semantic coverage tables", "admin_semantic_coverage"),
+    "/api/admin/telemetry/ingest": ("admin telemetry ingest-status", "admin_telemetry_ingest_status"),
+    "/api/admin/telemetry/identities": ("admin telemetry identities", "admin_telemetry_identities"),
+    "/api/admin/telemetry/identities/{identity_id}": ("admin telemetry assign", "admin_telemetry_identity_assign"),
     # Cross-domain, cross-source completeness (F4.1) — deliberately a
     # DIFFERENT path from the Keboola-only report above, which it aggregates
     # rather than replaces. The tag/untag mutations are in the cohort, not
@@ -974,26 +977,21 @@ _AGENT_QUESTION_REASON = (
     "of one."
 )
 _AGENT_MEMORY_WRITE_REASON = (
-    "the 'remember' tool (agent-api V1c Task 4) — an in-sandbox agent's own "
+    "the 'remember' write (agent-api V1c Task 4) — an in-sandbox agent's own "
     "write into its private memory notebook, called by the agent itself "
     "against ITS OWN running session, never by an interactive human caller "
-    "choosing among agents/sessions. No CLI subcommand: there is no "
-    "analyst-facing 'write a memory for my agent' workflow (memory "
-    "management for owners is the separate admin surface at "
-    "_AGENT_MEMORY_ADMIN_REASON below, not this runtime write path). No MCP "
-    "analogue either, permanently: this route's "
-    "auth model binds the write to `request.state.chat_session_id` (the "
-    "broker-minted claim identifying the CALLING session) and explicitly "
-    "REJECTS a path `{id}` that differs from it (`403 session_mismatch`) — "
-    "an MCP tool invoked by a human operator against an arbitrary session id "
-    "would never carry that claim, so exposing this as a generic MCP tool "
-    "would either be unusable (always 403) or require a different, weaker "
-    "auth path that reopens the exact cross-agent-same-owner memory-"
-    "poisoning gap this design closes. No CLI subcommand: unlike the "
-    "create/messages/cancel legs of `/api/v1/sessions/{id}/*` (see "
-    "_AGENT_SESSION_REASON — `agnes chat` does drive those), the in-sandbox "
-    "agent calls this route itself; there is nothing for a human-facing CLI "
-    "command to do here."
+    "choosing among agents/sessions. Its MCP leg is the `remember` foundation "
+    "tool, which takes no session argument: the session is read from the "
+    "`chat_session_id` claim of a token Agnes minted for that chat session, "
+    "and the tool calls the same write function in-process "
+    "(`app/api/agent_memory.py::write_memory`). A caller without that claim "
+    "is refused, so the cross-agent-same-owner poisoning path the route's "
+    "`403 session_mismatch` check closes stays closed. The route stays here "
+    "rather than in _COHORT because _COHORT requires a CLI command as well, "
+    "and there is none by design: the agent calls this path itself; there is "
+    "nothing for a human-facing CLI command to do here (unlike the "
+    "create/messages/cancel legs of `/api/v1/sessions/{id}/*`, see "
+    "_AGENT_SESSION_REASON)."
 )
 _AGENT_MEMORY_ADMIN_REASON = (
     "owner-facing memory management (agent-api V1c Task 5) — inspect/"
@@ -1173,6 +1171,7 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/otlp/v1/{signal}": "machine ingest endpoint for OpenTelemetry exporters; no CLI or MCP surface",
     "/api/ui-previews/{key}": "person-only UI experiment feedback",
     "/api/ui-previews/{key}/feedback": "person-only UI experiment feedback",
     "/api/ui-previews/{key}/visit": "person-only UI experiment feedback",
@@ -2700,6 +2699,10 @@ _EXEMPT: dict[str, str] = {
         "knowledge_items — admin maintenance/diagnostic op, mirrors the "
         "run-corporate-memory exemption; no analyst CLI/MCP analogue"
     ),
+    "/api/memory/signals": (
+        "memory-signal review data for admins, CLI-reachable (agnes admin memory signals list) "
+        "but deliberately not MCP-exposed: an agent never reads the pipeline that curates its own memory"
+    ),
     "/api/admin/sharepoint/connections/{connection_id}/extraction/config": (
         "read-only effective extraction configuration with per-leaf origins for the "
         "source card's config drawer — admin display primitive, no analyst CLI/MCP analogue"
@@ -3249,6 +3252,11 @@ _EXEMPT: dict[str, str] = {
         "plan) — internal to `agnes push`, mirrors the grandfathered "
         "/api/upload/sessions and /api/upload/local-md endpoints; no standalone "
         "CLI subcommand or MCP analogue"
+    ),
+    "/api/upload/sessions/{filename}": (
+        "removes the caller's own uploaded session transcript — called by "
+        "`agnes mark-private` and `agnes push` (client-side delivery mechanism, like "
+        "/api/upload/sessions); no standalone CLI subcommand or MCP analogue"
     ),
     # Wave 2, Task 3. System-to-system only: apps-runner holds the Docker
     # socket but no database access, so this is its ONLY path to an audit_log

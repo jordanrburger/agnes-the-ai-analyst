@@ -3,7 +3,7 @@ import { SectionCard } from '../../../patterns/SectionCard'
 import type { WalletOverview } from '../api/overview'
 import { errorText, isNotFound, readableCode } from '../format'
 import { AsOf, DOCUMENTATION_PATH, MetricLabel, money, utcText } from '../ui'
-import { AttentionQueue } from './AttentionQueue'
+import { AttentionQueue, RecentActivity } from './AttentionQueue'
 import { FundingGuidance } from './FundingGuidance'
 import { MetricCard } from './MetricCard'
 import { PENDING_HREF, RECONCILIATION_PATH, SIGNED_HREF, settledHrefs } from './drilldowns'
@@ -163,11 +163,12 @@ export function OverviewPanel({ overview, canChat = false }: OverviewPanelProps)
       >
         <Metrics overview={o} />
       </SectionCard>
-      <SpendTrendSection period={period} />
-      <TopLists period={period} />
       <SectionCard id="wallet-funding" title="Funding">
         <FundingGuidance {...o} />
       </SectionCard>
+      <SpendTrendSection period={period} />
+      <TopLists period={period} />
+      <RecentActivity overview={o} canChat={canChat} />
     </div>
   )
 }

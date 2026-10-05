@@ -104,6 +104,18 @@ describe('explainNoticePrompt', () => {
     expect(prompt).toContain('Read it with the wallet_notice tool (notice_id `n2`).')
   })
 
+  it('explains every access notice kind', () => {
+    for (const kind of [
+      'access.provisioning_failed',
+      'access.delivery_unrecoverable',
+      'access.delivery_recovered',
+      'access.expiring',
+      'access.expired',
+      'access.low_balance',
+    ])
+      expect(explainNoticePrompt({ id: 'n1', kind })).toContain(kind)
+  })
+
   it('malicious notice kind or related id drops the link', () => {
     expect(explainNoticePrompt({ id: 'n1', kind: INJECTION })).toBeNull()
     expect(explainNoticePrompt({ id: INJECTION, kind: 'wallet.topup' })).toBeNull()

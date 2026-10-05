@@ -966,7 +966,7 @@
            fixed 5-column min-width — which does not fit under ~900px — would
            be silently cropped, not reachable by any scroll, without this
            wrapper taking the overflow itself. -->
-      <div id="feature-flags-list" class="cfg-loading" style="overflow-x: auto;">Loading…</div>
+      <div id="feature-flags-list" class="cfg-loading" style="overflow-x: auto;" role="region" tabindex="0" aria-label="Feature flags">Loading…</div>
     </div>
   </section>
 
@@ -1078,6 +1078,10 @@ const SECTION_META = {
     title: "Session analysis",
     help: "Conversation facet extraction \u2014 distills every conversation (web chat, Slack, Telegram, agent API, and uploaded analyst sessions) into PII-free facets aggregated at /admin/session-analysis. OFF by default: it costs one LLM call per conversation, and enabling it starts a pass over existing history \u2014 price that first from the page's estimate button. Postgres-only. A blank model inherits ai.model above; pinning a small model here is the cost control.",
   },
+  corporate_memory_v2: {
+    title: "Corporate memory (rebuilt)",
+    help: "The rebuilt corporate memory. When on, session analysis records what users teach, correct or find missing as memory signals, listed at GET /api/memory/signals. Costs one LLM call per lesson found, not per conversation. Needs session_analysis on. Postgres-only. Read on every call, so a save needs no restart. Turning it on runs session analysis over existing history once more (facet prompt version 2), which is how signals are captured from past conversations; turning it off again triggers no new analysis.",
+  },
   graph: {
     title: "Node graph",
     help: "Typed nodes and edges extracted from Collections documents, each claim carrying its evidencing document and a verbatim quote. Postgres-only; visibility derives from collection grants. visibility_mode: any_evidence (default) shows a subject when any readable claim evidences it, all_evidence requires every claim to be readable.",
@@ -1136,7 +1140,7 @@ const SECTION_META = {
   },
   retention: {
     title: "Retention",
-    help: "web_journeys_days: how many days to keep web_journey_samples rows (client-measured web-chat journey timings, #2951) before the daily retention-prune sweep deletes them. Default 90; 0 keeps them forever. Read fresh by the sweep, so a save applies at the next run without a restart. The other opt-in retention windows (sync_history_days, llm_usage_days, ...) predate this section and stay instance.yaml/env-only.",
+    help: "web_journeys_days: how many days to keep web_journey_samples rows (client-measured web-chat journey timings, #2951) before the daily retention-prune sweep deletes them. Default 90; 0 keeps them forever. Read fresh by the sweep, so a save applies at the next run without a restart. daily_backups_days: how many nightly state backups the VM backup job keeps, the new one included (default 8, the pre-setting behavior; at least 1); older ones are removed before the dump and the limit is applied to the new one once its canary passes; read on every run. The other opt-in retention windows (sync_history_days, llm_usage_days, ...) predate this section and stay instance.yaml/env-only.",
   },
 };
 // Danger-zone sections (extra confirmation dialog before saving) — driven
@@ -1733,7 +1737,7 @@ function renderSection(section, payload, knownForSection) {
 
 const SECTION_GROUPS = [
   { label: "General",      sections: ["instance", "data_source", "email", "theme", "features"] },
-  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability", "data_apps"], bespoke: [
+  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "corporate_memory_v2", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability", "data_apps"], bespoke: [
     { id: "otlp-export-section", title: "Trace export — headers, test & policy" },
   ]},
   // `sections: ["chat"]` alongside `bespoke` — the two aren't mutually
@@ -2714,10 +2718,10 @@ loadConfig();
 const CHAT_API = "/admin/chat";
 
 function chatBadge(set, required) {
-  if (set) return '<span style="color: #2a8c4a;">✓ set</span>';
+  if (set) return '<span style="color: var(--ds-accent-success-ink);">✓ set</span>';
   return required
-    ? '<span style="color: #c0392b;">✗ missing (required)</span>'
-    : '<span style="color: #888;">— not set</span>';
+    ? '<span style="color: var(--ds-accent-danger-ink);">✗ missing (required)</span>'
+    : '<span style="color: var(--ds-text-muted);">— not set</span>';
 }
 
 async function chatReadinessLoad() {
@@ -2750,10 +2754,10 @@ async function chatReadinessLoad() {
       .filter(([key, v]) => !s.enabled || v.required || (v.set && !CHAT_CONFIG_ROWS.has(key)))
       .map(([key, v]) => [CHAT_SECRET_LABELS[key] || key, v]);
     const overall = !s.enabled
-      ? '<span style="color: #888;">chat disabled in instance.yaml</span>'
+      ? '<span style="color: var(--ds-text-muted);">chat disabled in instance.yaml</span>'
       : (s.ready
-          ? '<span style="color: #2a8c4a;">✓ ready</span>'
-          : '<span style="color: #c0392b;">✗ not ready — missing ' + escHtml(s.missing.join(", ")) + '</span>');
+          ? '<span style="color: var(--ds-accent-success-ink);">✓ ready</span>'
+          : '<span style="color: var(--ds-accent-danger-ink);">✗ not ready — missing ' + escHtml(s.missing.join(", ")) + '</span>');
     // Runtime LLM-credential diagnostic: the broker records the last auth /
     // credit / provider failure it hit forwarding chat traffic, so a live
     // credential problem shows here even when all secrets are present. (#884)
@@ -2782,7 +2786,7 @@ async function chatReadinessLoad() {
       '</ul>';
   } catch (e) {
     el.className = "";
-    el.innerHTML = '<span style="color: #c0392b;">Failed to load readiness: ' + escHtml(e.message) + '</span>';
+    el.innerHTML = '<span style="color: var(--ds-accent-danger-ink);">Failed to load readiness: ' + escHtml(e.message) + '</span>';
   }
 }
 
@@ -2832,10 +2836,10 @@ async function chatTestSecrets(btn) {
       ["Anthropic", b.anthropic_api_key],
     ].filter(([, x]) => x);
     resultEl.innerHTML = rows.map(([label, x]) => '<div>' + escHtml(fmt(label, x)) + '</div>').join('');
-    resultEl.style.color = rows.every(([, x]) => x.ok) ? "#2a8c4a" : "#c0392b";
+    resultEl.style.color = rows.every(([, x]) => x.ok) ? "var(--ds-accent-success-ink)" : "var(--ds-accent-danger-ink)";
   } catch (e) {
     resultEl.textContent = "✗ " + e.message;
-    resultEl.style.color = "#c0392b";
+    resultEl.style.color = "var(--ds-accent-danger-ink)";
   } finally {
     btn.disabled = false;
   }
@@ -2860,9 +2864,9 @@ const SLACK_SECRET_INPUTS = [
 ];
 
 function slackSourceBadge(source) {
-  if (source === "env") return '<span style="color: #888;">env (from environment, locked)</span>';
-  if (source === "vault") return '<span style="color: #2a8c4a;">✓ vault</span>';
-  return '<span style="color: #888;">— unset</span>';
+  if (source === "env") return '<span style="color: var(--ds-text-muted);">env (from environment, locked)</span>';
+  if (source === "vault") return '<span style="color: var(--ds-accent-success-ink);">✓ vault</span>';
+  return '<span style="color: var(--ds-text-muted);">— unset</span>';
 }
 
 async function slackSecretsLoad() {
@@ -2889,7 +2893,7 @@ async function slackSecretsLoad() {
     );
   } catch (e) {
     el.className = "";
-    el.innerHTML = '<span style="color: #c0392b;">Failed to load Slack secrets: ' + escHtml(e.message) + '</span>';
+    el.innerHTML = '<span style="color: var(--ds-accent-danger-ink);">Failed to load Slack secrets: ' + escHtml(e.message) + '</span>';
   }
 }
 

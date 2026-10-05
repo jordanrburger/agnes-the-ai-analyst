@@ -56,6 +56,14 @@
       "section_tabs": true
     },
     {
+      "path": "/admin/studio",
+      "spa": false,
+      "title": "Studio",
+      "chrome": "app",
+      "guard": "studio",
+      "admin": false
+    },
+    {
       "path": "/admin/studio/suggestions",
       "spa": false,
       "title": "Studio suggestions",
@@ -159,6 +167,14 @@
       "chrome": "app",
       "admin": false,
       "stylesheets": ["css/section_card.css"]
+    },
+    {
+      "path": "/me/issues",
+      "spa": false,
+      "title": "My reports",
+      "chrome": "app",
+      "guard": "issue_reports",
+      "admin": false
     },
     {
       "path": "/connections/{source_id}",

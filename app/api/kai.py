@@ -74,6 +74,7 @@ import threading
 import time
 import uuid
 from base64 import urlsafe_b64encode
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -1200,7 +1201,7 @@ def _editor_prompt_overrides_a_git_template() -> bool:
         return False
 
 
-def _workspace_prompt_for(session: Any, *, override_active: bool = False) -> str | None:
+def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_overview: bool = False) -> str | None:
     """This session's rendered Workspace Prompt, or ``None`` to ship the
     template's static ``CLAUDE.md`` unchanged.
 
@@ -1259,7 +1260,10 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False) -> str
     # to recover from — seen in real transcripts on a dev instance. The same
     # surface is reachable here as MCP tools of the same name.
     rendered = render_sandbox_workspace_prompt(
-        session.user_email, has_cli=False, now=getattr(session, "started_at", None)
+        session.user_email,
+        has_cli=False,
+        now=getattr(session, "started_at", None),
+        data_overview=data_overview,
     )
     # Same emptiness guard as `WorkdirManager`: a prompt that renders blank
     # must not blank out the template's own instructions.
@@ -1455,6 +1459,185 @@ def _memory_rule_members(
         now=getattr(session, "started_at", None),
     )
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
+
+
+def _data_overview_arcname() -> str:
+    from app.chat.data_overview import DATA_OVERVIEW_FILENAME
+
+    return f"{RULES_SUBDIR}/{DATA_OVERVIEW_FILENAME}"
+
+
+def _data_overview_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("chat_data_overview"))
+
+
+def _overview_user(user_email: str, conn: Any) -> dict[str, Any] | None:
+    from app.chat.workspace_prompt import resolve_prompt_user
+
+    return resolve_prompt_user(user_email, conn)
+
+
+def _gather_overview_inputs(user: dict[str, Any], conn: Any, *, as_of: Any) -> Any:
+    from app.chat.data_overview_source import gather_overview_inputs
+
+    return gather_overview_inputs(user, conn, as_of=as_of)
+
+
+def _semantic_rows_for(user: dict[str, Any], conn: Any) -> list[dict[str, Any]]:
+    from app.api.semantic_models import _accessible_valid_rows
+
+    return _accessible_valid_rows(user, conn)
+
+
+def _render_semantic_cache(rows: list[dict[str, Any]], *, generated_at: str) -> dict[str, str]:
+    from src.semantic.cache_render import render_semantic_cache
+
+    return render_semantic_cache(rows, generated_at=generated_at)
+
+
+_SEMANTIC_ARC_PREFIX = "semantic/"
+
+
+def _semantic_members(user: dict[str, Any], conn: Any, started_at: Any) -> dict[str, bytes]:
+    stamp = started_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+    out: dict[str, bytes] = {}
+    for relpath, text in _render_semantic_cache(_semantic_rows_for(user, conn), generated_at=stamp).items():
+        if relpath.startswith("/") or any(part in ("", ".", "..") for part in relpath.split("/")):
+            logger.warning("kai workspace: dropped a semantic cache path that escapes its directory")
+            continue
+        out[f"{_SEMANTIC_ARC_PREFIX}{relpath}"] = text.encode("utf-8")
+    return out
+
+
+def _data_overview_members(
+    session: Any,
+    conn: Any = None,
+    owner: dict[str, Any] | None = None,
+) -> dict[str, bytes]:
+    if not _data_overview_enabled():
+        return {}
+    if session is None or getattr(session, "is_co_session", False):
+        return {}
+    user_email = getattr(session, "user_email", None)
+    started_at = getattr(session, "started_at", None)
+    if not user_email or started_at is None:
+        return {}
+    if getattr(session, "agent_id", None):
+        if owner is None:
+            return {}
+        from app.chat.session_identity import content_principal, narrows_the_caller
+
+        principal = content_principal(session, owner)
+        if principal is None or narrows_the_caller(principal, owner):
+            return {}
+    try:
+        user = _overview_user(user_email, conn)
+        if user is None:
+            return {}
+        inputs = _gather_overview_inputs(user, conn, as_of=started_at)
+        if inputs is None:
+            return {}
+    except Exception:
+        logger.exception("kai workspace: data overview failed")
+        return {}
+    try:
+        semantic = _semantic_members(user, conn, started_at)
+    except Exception:
+        logger.exception("kai workspace: semantic cache files failed")
+        semantic = {}
+    packed = {name.split("/", 2)[1] for name in semantic}
+    try:
+        import dataclasses
+
+        from app.chat.data_overview import render_data_overview
+
+        text = render_data_overview(
+            dataclasses.replace(inputs, models=tuple(m for m in inputs.models if m.slug in packed))
+        )
+    except Exception:
+        logger.exception("kai workspace: data overview failed")
+        return {}
+    if not text:
+        return {}
+    return {_data_overview_arcname(): text.encode("utf-8"), **semantic}
+
+
+def _paths_without_replaced_semantic(paths: dict[str, Path], members: dict[str, bytes]) -> dict[str, Path]:
+    replaced = {name.split("/", 2)[1] for name in members if name.startswith(_SEMANTIC_ARC_PREFIX)}
+    return {
+        name: path
+        for name, path in paths.items()
+        if not (name.startswith(_SEMANTIC_ARC_PREFIX) and name.split("/", 2)[1] in replaced)
+    }
+
+
+def _user_memory_arcname() -> str:
+    from app.chat.user_memory_rules import USER_MEMORY_FILENAME
+
+    return f"{RULES_SUBDIR}/{USER_MEMORY_FILENAME}"
+
+
+def _chat_user_memory_available() -> bool:
+    from app.chat.user_memory import chat_user_memory_available
+
+    return chat_user_memory_available()
+
+
+def _agent_row(agent_id: str) -> dict[str, Any] | None:
+    from src.repositories import agents_repo
+
+    return agents_repo().get_by_id(agent_id)
+
+
+def _as_utc(moment: datetime) -> datetime:
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+def _active_notes_in_budget(agent_id: str, as_of: datetime | None) -> list[dict[str, Any]]:
+    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
+    from src.repositories import agent_memories_repo
+
+    notes = agent_memories_repo().list_active(agent_id)
+    if as_of is not None:
+        cutoff = _as_utc(as_of)
+        notes = [note for note in notes if note.get("activated_at") is None or _as_utc(note["activated_at"]) <= cutoff]
+    in_budget, _shadowed = select_in_budget(notes, _MEMORY_BUDGET_CHARS)
+    return in_budget
+
+
+def _user_memory_agent(session: Any, owner: dict[str, Any] | None) -> dict[str, Any] | None:
+    from app.chat.user_memory import session_agent_in_scope
+
+    if not _chat_user_memory_available():
+        return None
+    agent_id = getattr(session, "agent_id", None)
+    if session is None or not agent_id:
+        return None
+    try:
+        agent = _agent_row(agent_id)
+    except Exception:
+        logger.exception("kai workspace: user memory agent lookup failed")
+        return None
+    if not session_agent_in_scope(session, agent, owner.get("id") if owner else None):
+        return None
+    return agent
+
+
+def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes]:
+    from app.chat.user_memory import memory_on_for
+
+    if not memory_on_for(session, agent):
+        return {}
+    try:
+        from app.chat.user_memory_rules import render_user_memory_rules
+
+        text = render_user_memory_rules(_active_notes_in_budget(agent["id"], getattr(session, "started_at", None)))
+    except Exception:
+        logger.exception("kai workspace: user memory rule file failed")
+        return {}
+    return {_user_memory_arcname(): text.encode("utf-8")}
 
 
 def _uploads_dir_for(session: Any) -> Path | None:
@@ -1841,9 +2024,15 @@ def _build_workspace_archive_once(
         # pinned agent contributes instructions only, through the profile.
         agent_members = {} if companion else {k: v for k, v in agent_members.items() if k == _AGENT_MEMORY_ARCNAME}
         agent_members.update(profile_members)
+    overview_members = {} if profile_members else _data_overview_members(session, conn, owner)
+    memory_agent = None if profile_members else _user_memory_agent(session, owner)
+    if memory_agent is not None:
+        agent_members.pop(_AGENT_MEMORY_ARCNAME, None)
     claude_md = None
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
-        claude_md = _workspace_prompt_for(session, override_active=override_active)
+        claude_md = _workspace_prompt_for(
+            session, override_active=override_active, data_overview=bool(overview_members)
+        )
 
     paths: dict[str, Path] = {}
     for path in sorted(root.rglob("*")):
@@ -1914,6 +2103,13 @@ def _build_workspace_archive_once(
     # convergence, and "server-managed" has to mean the same thing here.
     paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
     synthesized.update(_memory_rule_members(session, conn, owner))
+    paths.pop(_data_overview_arcname(), None)
+    paths = _paths_without_replaced_semantic(paths, overview_members)
+    synthesized.update(overview_members)
+    if _chat_user_memory_available():
+        paths.pop(_user_memory_arcname(), None)
+    if memory_agent is not None:
+        synthesized.update(_user_memory_members(session, memory_agent))
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
         # Whatever the CLAUDE.md is — the render, or the template's own file
         # shipped verbatim in override mode — it must ask for the ```sources
@@ -1938,6 +2134,8 @@ def _build_workspace_archive_once(
         from app.chat.marketplace_payload import plugin_path_hooks
 
         root_members = _plugin_root_members(plugin_roots, overlay, paths, synthesized)
+        if _chat_user_memory_available():
+            root_members.pop(_user_memory_arcname(), None)
         budget = _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES
         if _workspace_member_bytes(paths, {**synthesized, **root_members}) > budget:
             logger.warning("kai workspace: plugin roots do not fit the archive, shipping flattened components only")

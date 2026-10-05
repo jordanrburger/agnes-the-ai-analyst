@@ -112,6 +112,43 @@ def test_init_writes_expected_files(tmp_path, monkeypatch):
     assert get_workspace_root() == str(tmp_path.resolve())
 
 
+def _init_args(tmp_path):
+    return ["--server-url", "http://test.example.com", "--token", "test-pat", "--workspace", str(tmp_path)]
+
+
+def test_init_writes_the_content_export_policy_and_prints_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "_cfg"))
+    api_get = _make_api_get()
+    monkeypatch.setattr("cli.commands.init.api_get", api_get, raising=False)
+    monkeypatch.setattr("cli.lib.pull.api_get", api_get, raising=False)
+
+    result = runner.invoke(init_app, _init_args(tmp_path))
+
+    assert result.exit_code == 0, result.output
+    policy = json.loads((tmp_path / ".claude" / "agnes" / "content-export.json").read_text(encoding="utf-8"))
+    assert policy["session_content_export"] is True and policy["recorded_by"] == "agnes init"
+    export_lines = [line for line in result.output.splitlines() if line.strip().startswith("Export")]
+    assert len(export_lines) == 1 and "session content export: ON" in export_lines[0]
+    assert not (tmp_path / ".agnes").exists()
+
+
+def test_reinit_keeps_an_existing_off_policy(tmp_path, monkeypatch):
+    from cli.lib.content_export import write_policy
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "_cfg"))
+    api_get = _make_api_get()
+    monkeypatch.setattr("cli.commands.init.api_get", api_get, raising=False)
+    monkeypatch.setattr("cli.lib.pull.api_get", api_get, raising=False)
+    write_policy(tmp_path, enabled=False, recorded_by="test")
+
+    result = runner.invoke(init_app, _init_args(tmp_path))
+
+    assert result.exit_code == 0, result.output
+    assert "session content export: OFF" in result.output
+    policy = json.loads((tmp_path / ".claude" / "agnes" / "content-export.json").read_text(encoding="utf-8"))
+    assert policy["session_content_export"] is False
+
+
 def test_init_no_dead_dirs_zero_grants(tmp_path, monkeypatch):
     """Zero grants -> no .claude/rules, no server/parquet, no user/sessions."""
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "_cfg"))

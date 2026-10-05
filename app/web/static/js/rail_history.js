@@ -224,35 +224,24 @@
     // so this is where a monogram becomes a name — on hover, and for AT.
     const describe =
       (window.agentMark && window.agentMark.describe) || ((_s, t) => t);
-    li.title = describe(s, s.title || `Untitled · ${s.id}`);
-    li.setAttribute("role", "button");
-    li.tabIndex = 0;
-    li.setAttribute(
-      "aria-label",
-      `Open ${describe(s, s.title || "untitled conversation")}`,
-    );
-    const go = () => {
-      window.location.href = `/chat?session=${encodeURIComponent(s.id)}`;
-    };
-    li.addEventListener("click", go);
-    li.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        go();
-      }
-    });
+    const link = document.createElement("a");
+    link.className = "cloud-chat-list-link";
+    link.href = `/chat?session=${encodeURIComponent(s.id)}`;
+    link.title = describe(s, s.title || `Untitled · ${s.id}`);
+    link.setAttribute("aria-label", describe(s, s.title || "Untitled chat"));
+    li.appendChild(link);
 
     // WHO answered. Same component chat.js uses, so the row this file draws on
     // /library and the row chat.js draws on /chat are the same row — which is
     // the whole reason the mark is a shared component and the monogram is
     // derived on the server (js/components/agent_mark.js).
     const mark = window.agentMark && window.agentMark.el(s);
-    if (mark) li.appendChild(mark);
+    if (mark) link.appendChild(mark);
 
     const label = document.createElement("span");
     label.className = "cloud-chat-list-label";
     label.textContent = s.title || "Untitled chat";
-    li.appendChild(label);
+    link.appendChild(label);
 
     // Live status dot, from the same owner chat.js's copy of this renderer
     // calls (js/chat_session_status.js) — the whole point of having one owner
@@ -266,7 +255,7 @@
       badge.className = "cloud-chat-surface-badge";
       badge.textContent = "Slack";
       badge.setAttribute("aria-hidden", "true");
-      li.appendChild(badge);
+      link.appendChild(badge);
     } else if (s.unattended) {
       // "You didn't start this" — a scheduled run or a delegation. These are
       // filtered out of the recent feed below; the pill is for the ones that
@@ -275,7 +264,7 @@
       badge.className = "chat-origin-badge";
       badge.textContent = "Automated";
       badge.setAttribute("aria-hidden", "true");
-      li.appendChild(badge);
+      link.appendChild(badge);
     }
 
     // Pinned-state indicator. NOT a control — the pin ACTION lives in the row
@@ -287,7 +276,7 @@
       flag.className = "cloud-chat-pin-flag";
       flag.setAttribute("aria-hidden", "true");
       flag.innerHTML = PIN_SVG;
-      li.appendChild(flag);
+      link.appendChild(flag);
     }
 
     // One "⋮" for all three row actions (Pin/Unpin · Rename · Archive). Inline

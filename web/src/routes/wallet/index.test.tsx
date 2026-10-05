@@ -149,7 +149,7 @@ describe('WalletPage overview', () => {
 
   it('the truncation banner links to every unresolved notice', async () => {
     renderAt(PAGE, {
-      'GET /api/v1/wallet/overview': () => json({ ...OVERVIEW, attention_truncated: true }),
+      'GET /api/v1/wallet/overview': () => json({ ...OVERVIEW, action_truncated: true }),
     })
     const link = await screen.findByRole('link', { name: 'View unresolved notices' })
     expect(link.getAttribute('href')).toBe('/wallet/notices?status=unresolved')
@@ -270,6 +270,9 @@ const LOW_BALANCE_NOTICE = {
   severity: 'warning',
   status: 'open',
   title: 'Balance low',
+  message: 'The Agent Wallet holds 2.00 USD, below 10.00 USD.',
+  workflow: 'condition',
+  resolved_automatically: false,
   created_at: '2026-10-04T08:00:00Z',
   acknowledged_by: null,
   acknowledged_at: null,
@@ -302,7 +305,7 @@ const OUTFLOW_NOTICE = {
 
 const WITH_QUEUE = {
   ...OVERVIEW,
-  attention: [LOW_BALANCE, LOW_BALANCE_NOTICE, UNRESOLVED_NOTICE, OUTFLOW_NOTICE],
+  action_items: [LOW_BALANCE, LOW_BALANCE_NOTICE, UNRESOLVED_NOTICE, OUTFLOW_NOTICE],
 } satisfies S['WalletOverview']
 
 const TREND = {
@@ -372,7 +375,7 @@ function workspace(overrides: Record<string, Handler> = {}): Record<string, Hand
 }
 
 async function queueItem(name: string) {
-  const queue = await screen.findByRole('region', { name: 'Needs attention' })
+  const queue = await screen.findByRole('region', { name: 'Needs action' })
   return within(queue).findByRole('listitem', { name })
 }
 
@@ -389,7 +392,7 @@ describe('overview attention queue', () => {
     renderAt(
       PAGE,
       workspace({
-        'GET /api/v1/wallet/overview': () => json({ ...OVERVIEW, attention: [LOW_BALANCE] }),
+        'GET /api/v1/wallet/overview': () => json({ ...OVERVIEW, action_items: [LOW_BALANCE] }),
       }),
     )
     const live = await queueItem('Agent Wallet balance is low')
@@ -416,7 +419,7 @@ describe('overview attention queue', () => {
         'PUT /api/v1/wallet/notices/n1/acknowledgement': () => {
           current = {
             ...WITH_QUEUE,
-            attention: [LOW_BALANCE, acknowledged, UNRESOLVED_NOTICE, OUTFLOW_NOTICE],
+            action_items: [LOW_BALANCE, acknowledged, UNRESOLVED_NOTICE, OUTFLOW_NOTICE],
           }
           return json({ before: {}, after: {}, after_is_current: true })
         },
@@ -444,7 +447,10 @@ describe('overview attention queue', () => {
       workspace({
         'GET /api/v1/wallet/overview': () => json(current),
         'PUT /api/v1/wallet/notices/n2/resolution': () => {
-          current = { ...WITH_QUEUE, attention: [LOW_BALANCE, LOW_BALANCE_NOTICE, OUTFLOW_NOTICE] }
+          current = {
+            ...WITH_QUEUE,
+            action_items: [LOW_BALANCE, LOW_BALANCE_NOTICE, OUTFLOW_NOTICE],
+          }
           return json({ before: {}, after: {}, after_is_current: true })
         },
       }),
@@ -466,7 +472,7 @@ describe('overview attention queue', () => {
     })
     await waitFor(() =>
       expect(
-        within(screen.getByRole('region', { name: 'Needs attention' })).queryByRole('listitem', {
+        within(screen.getByRole('region', { name: 'Needs action' })).queryByRole('listitem', {
           name: 'Unresolved purchase',
         }),
       ).toBeNull(),
@@ -479,22 +485,23 @@ describe('overview attention queue', () => {
     renderAt(
       PAGE,
       workspace({
-        'GET /api/v1/wallet/overview': () => json({ ...WITH_QUEUE, can_control: false }),
+        'GET /api/v1/wallet/overview': () =>
+          json({ ...WITH_QUEUE, can_control: false, can_manage_notices: false }),
       }),
     )
     expect(await queueItem('Unresolved purchase')).toBeInTheDocument()
-    const queue = within(screen.getByRole('region', { name: 'Needs attention' }))
+    const queue = within(screen.getByRole('region', { name: 'Needs action' }))
     expect(queue.queryByRole('button', { name: 'Acknowledge' })).toBeNull()
     expect(queue.queryByRole('button', { name: 'Resolve' })).toBeNull()
   })
 
-  it('an empty queue says nothing needs attention', async () => {
+  it('an empty queue says nothing needs action', async () => {
     renderAt(PAGE, workspace())
-    const queue = within(await screen.findByRole('region', { name: 'Needs attention' }))
-    expect(queue.getByText('Nothing needs attention.')).toBeInTheDocument()
+    const queue = within(await screen.findByRole('region', { name: 'Needs action' }))
+    expect(queue.getByText('Nothing needs action.')).toBeInTheDocument()
   })
 
-  it('offers Explain this on attention items when chat is available', async () => {
+  it('offers Explain this on needs-action items when chat is available', async () => {
     renderWithChat(workspace({ 'GET /api/v1/wallet/overview': () => json(WITH_QUEUE) }))
     const live = await queueItem('Agent Wallet balance is low')
     const [link] = within(live).getAllByRole('link', { name: 'Explain this' })
@@ -507,6 +514,185 @@ describe('overview attention queue', () => {
     renderAt(PAGE, workspace({ 'GET /api/v1/wallet/overview': () => json(WITH_QUEUE) }))
     const live = await queueItem('Agent Wallet balance is low')
     expect(within(live).queryByRole('link', { name: 'Explain this' })).toBeNull()
+  })
+})
+
+const MERCHANT_NOTICE = {
+  ...LOW_BALANCE_NOTICE,
+  key: 'notice:n7',
+  incident_key: 'notice:merchant.new:merchant:m1',
+  related: { type: 'merchant', id: 'm1', href: '/wallet/merchants/m1' },
+  notice_id: 'n7',
+  kind: 'merchant.new',
+  severity: 'warning',
+  workflow: 'activity',
+  title: 'New merchant paid',
+  message: 'Agent Ada Bot paid shop.example for the first time.',
+} satisfies S['NoticeItemView']
+
+const TOPUP_NOTICE = {
+  ...LOW_BALANCE_NOTICE,
+  key: 'notice:n8',
+  incident_key: 'notice:wallet.topup:tx:t1',
+  notice_id: 'n8',
+  kind: 'wallet.topup',
+  severity: 'info',
+  workflow: 'activity',
+  status: 'resolved',
+  title: 'Top-up',
+  message: '100.00 USD arrived.',
+  resolved_at: '2026-10-04T09:00:00Z',
+  resolved_automatically: true,
+} satisfies S['NoticeItemView']
+
+const WITH_ACTIVITY = {
+  ...OVERVIEW,
+  activity_items: [MERCHANT_NOTICE, TOPUP_NOTICE],
+} satisfies S['WalletOverview']
+
+async function activityItem(name: string) {
+  const section = await screen.findByRole('region', { name: 'Recent activity' })
+  return within(section).findByRole('listitem', { name })
+}
+
+describe('overview lanes', () => {
+  it('orders the sections: money, funding, spend, where it went, recent activity last', async () => {
+    renderAt(PAGE, workspace({ 'GET /api/v1/wallet/overview': () => json(WITH_ACTIVITY) }))
+    await activityItem('Top-up')
+    const order = [
+      'Money in the wallet',
+      'Funding',
+      'Daily spend',
+      'Where the money went',
+      'Recent activity',
+    ]
+    const headings = Array.from(document.querySelectorAll('h2, h3')).map((h) => h.textContent)
+    const indexes = order.map((name) => headings.findIndex((t) => t === name))
+    expect(indexes.every((i) => i >= 0)).toBe(true)
+    expect([...indexes].sort((a, b) => a - b)).toEqual(indexes)
+  })
+
+  it('renders activity below the money section without ack or resolve', async () => {
+    renderAt(PAGE, workspace({ 'GET /api/v1/wallet/overview': () => json(WITH_ACTIVITY) }))
+    const topup = await activityItem('Top-up')
+    expect(within(topup).getByText('100.00 USD arrived.')).toBeInTheDocument()
+    expect(within(topup).queryByRole('button', { name: 'Acknowledge' })).toBeNull()
+    expect(within(topup).queryByRole('button', { name: 'Resolve' })).toBeNull()
+    const merchant = await activityItem('New merchant paid')
+    expect(within(merchant).queryByRole('button', { name: 'Acknowledge' })).toBeNull()
+    expect(within(merchant).queryByRole('button', { name: 'Resolve' })).toBeNull()
+    const money = screen.getByRole('heading', { name: 'Money in the wallet' })
+    const activity = screen.getByRole('region', { name: 'Recent activity' })
+    expect(money.compareDocumentPosition(activity) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('shows the automatic resolver', async () => {
+    renderAt(PAGE, workspace({ 'GET /api/v1/wallet/overview': () => json(WITH_ACTIVITY) }))
+    const topup = await activityItem('Top-up')
+    expect(within(topup).getByText('Agnes (automatic)')).toBeInTheDocument()
+  })
+
+  it('marks a new merchant reviewed through the resolve endpoint', async () => {
+    renderAt(
+      PAGE,
+      workspace({
+        'GET /api/v1/wallet/overview': () => json(WITH_ACTIVITY),
+        'PUT /api/v1/wallet/notices/n7/resolution': () =>
+          json({ before: {}, after: {}, after_is_current: true }),
+      }),
+    )
+    const merchant = await activityItem('New merchant paid')
+    expect(within(merchant).getByRole('link', { name: 'Block future purchases' })).toHaveAttribute(
+      'href',
+      '/wallet/merchants/m1',
+    )
+    fireEvent.click(within(merchant).getByRole('button', { name: 'Mark reviewed' }))
+    await waitFor(() =>
+      expect(requestsTo('PUT', '/api/v1/wallet/notices/n7/resolution')).toHaveLength(1),
+    )
+    expect(await bodyOf('PUT', '/api/v1/wallet/notices/n7/resolution')).toEqual({
+      note: 'Reviewed',
+    })
+  })
+
+  it('shows who reviewed a resolved merchant notice and hides Mark reviewed', async () => {
+    const reviewed = { ...MERCHANT_NOTICE, status: 'resolved', resolved_by: ADA }
+    renderAt(
+      PAGE,
+      workspace({
+        'GET /api/v1/wallet/overview': () =>
+          json({ ...OVERVIEW, can_control: true, activity_items: [reviewed] }),
+      }),
+    )
+    const merchant = await activityItem('New merchant paid')
+    expect(within(merchant).getByText(/Reviewed by/)).toBeInTheDocument()
+    expect(within(merchant).getByText('Ada Lovelace')).toBeInTheDocument()
+    expect(within(merchant).queryByRole('button', { name: 'Mark reviewed' })).toBeNull()
+    expect(
+      within(merchant).getByRole('link', { name: 'Block future purchases' }),
+    ).toBeInTheDocument()
+  })
+
+  it('gates the merchant actions by role', async () => {
+    renderAt(
+      PAGE,
+      workspace({
+        'GET /api/v1/wallet/overview': () =>
+          json({ ...WITH_ACTIVITY, can_control: false, can_manage_notices: true }),
+      }),
+    )
+    const merchant = await activityItem('New merchant paid')
+    expect(within(merchant).getByRole('button', { name: 'Mark reviewed' })).toBeInTheDocument()
+    expect(within(merchant).queryByRole('link', { name: 'Block future purchases' })).toBeNull()
+  })
+
+  it('hides Mark reviewed without notice management', async () => {
+    renderAt(
+      PAGE,
+      workspace({
+        'GET /api/v1/wallet/overview': () =>
+          json({ ...WITH_ACTIVITY, can_control: true, can_manage_notices: false }),
+      }),
+    )
+    const merchant = await activityItem('New merchant paid')
+    expect(within(merchant).queryByRole('button', { name: 'Mark reviewed' })).toBeNull()
+    expect(
+      within(merchant).getByRole('link', { name: 'Block future purchases' }),
+    ).toBeInTheDocument()
+  })
+
+  it('hints when a lane is truncated', async () => {
+    renderAt(
+      PAGE,
+      workspace({
+        'GET /api/v1/wallet/overview': () =>
+          json({
+            ...WITH_QUEUE,
+            action_truncated: true,
+            ...{ activity_items: [TOPUP_NOTICE], activity_truncated: true },
+          }),
+      }),
+    )
+    const needs = await screen.findByRole('region', { name: 'Needs action' })
+    expect(within(needs).getByText(/Showing the latest 4/)).toBeInTheDocument()
+    const activity = screen.getByRole('region', { name: 'Recent activity' })
+    expect(within(activity).getByText(/Showing the latest 1/)).toBeInTheDocument()
+    expect(within(activity).getByRole('link', { name: 'View all notices' })).toHaveAttribute(
+      'href',
+      '/wallet/notices',
+    )
+  })
+
+  it('falls back to the kind description without a message', async () => {
+    renderAt(
+      PAGE,
+      workspace({
+        'GET /api/v1/wallet/overview': () =>
+          json({ ...OVERVIEW, activity_items: [{ ...TOPUP_NOTICE, message: '' }] }),
+      }),
+    )
+    const topup = await activityItem('Top-up')
+    expect(within(topup).getByText('USDC arrived in the Agent Wallet.')).toBeInTheDocument()
   })
 })
 

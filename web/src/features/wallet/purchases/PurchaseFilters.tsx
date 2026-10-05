@@ -1,6 +1,13 @@
-import { Button, ButtonInline, Checkbox, FormGroup, Label } from '@keboola/design'
+import { Button, ButtonInline, FormGroup, Label } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
+import {
+  FacetChips,
+  FacetFilter,
+  useFacetMenu,
+  type Facet,
+  type FacetSelection,
+} from '../../../patterns'
 import { fundingUsersKeys, type FundingUsersApi } from '../api/fundingUsers'
 import type { Merchant } from '../api/merchants'
 import { searchTerm, type PersonRef } from '../api/people'
@@ -104,6 +111,24 @@ const FILTER_LABEL: Record<PurchaseIdKey, string> = {
   mandate: 'Mandate',
 }
 
+const STATE_ROWS = PAYMENT_STATES.map((state) => ({ state }))
+
+const STATE_FACET: Facet<{ state: PaymentState }> = {
+  key: 'state',
+  label: 'Payment state',
+  values: (row) => [PAYMENT_STATE_TEXT[row.state]],
+}
+
+function stateSelection(states: PaymentState[] | undefined): FacetSelection {
+  return states && states.length > 0 ? { state: states.map((s) => PAYMENT_STATE_TEXT[s]) } : {}
+}
+
+function statesFromSelection(selection: FacetSelection): PaymentState[] | undefined {
+  const labels = selection.state ?? []
+  const next = PAYMENT_STATES.filter((s) => labels.includes(PAYMENT_STATE_TEXT[s]))
+  return next.length > 0 ? next : undefined
+}
+
 interface Chip {
   key: string
   label: string
@@ -121,12 +146,6 @@ function filterChips(search: PurchaseSearch, names: FilterNames): Chip[] {
       remove: { ...search, [key]: undefined },
     })
   }
-  if (search.state && search.state.length > 0)
-    chips.push({
-      key: 'state',
-      label: `Payment state: ${search.state.map((s) => PAYMENT_STATE_TEXT[s]).join(', ')}`,
-      remove: { ...search, state: undefined },
-    })
   if (search.since)
     chips.push({
       key: 'since',
@@ -163,11 +182,11 @@ export function PurchaseFilters({
     merchantQuery === null || !merchants
       ? undefined
       : merchants.filter((m) => merchantMatches(m, merchantQuery)).slice(0, 10)
-  const states = new Set(search.state ?? [])
-  const toggleState = (state: PaymentState, on: boolean) => {
-    const next = PAYMENT_STATES.filter((s) => (s === state ? on : states.has(s)))
-    onChange({ ...search, state: next.length > 0 ? next : undefined })
-  }
+  const menu = useFacetMenu()
+  const stateFacets = [STATE_FACET]
+  const selection = stateSelection(search.state)
+  const onSelection = (next: FacetSelection) =>
+    onChange({ ...search, state: statesFromSelection(next) })
   const setDate = (key: 'since' | 'until') => (value: string) => {
     if (value === '') onChange({ ...search, [key]: undefined })
     else if (validDate(value)) onChange({ ...search, [key]: value })
@@ -176,7 +195,15 @@ export function PurchaseFilters({
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
-      <div role="group" aria-label="Presets" className="tw:flex tw:flex-wrap tw:gap-2">
+      <div role="group" aria-label="Presets" className="fbar" style={{ margin: 0 }}>
+        <FacetFilter
+          label="Filter purchases"
+          facets={stateFacets}
+          rows={STATE_ROWS}
+          selection={selection}
+          onChange={onSelection}
+          menu={menu}
+        />
         {PRESETS.map((preset) => (
           <Button
             key={preset.id}
@@ -229,19 +256,6 @@ export function PurchaseFilters({
             onChange({ ...search, merchant: m.id })
           }}
         />
-        <fieldset className="tw:flex tw:flex-col tw:gap-1">
-          <legend>Payment state</legend>
-          {PAYMENT_STATES.map((state) => (
-            <Checkbox
-              key={state}
-              id={`wallet-purchases-state-${state}`}
-              aria-label={PAYMENT_STATE_TEXT[state]}
-              checked={states.has(state)}
-              onCheckedChange={(checked) => toggleState(state, checked === true)}
-              description={PAYMENT_STATE_TEXT[state]}
-            />
-          ))}
-        </fieldset>
         <FormGroup>
           <Label htmlFor="wallet-purchases-since">From (UTC)</Label>
           <FormGroup.TextInput
@@ -261,6 +275,12 @@ export function PurchaseFilters({
           />
         </FormGroup>
       </div>
+      <FacetChips
+        facets={stateFacets}
+        selection={selection}
+        onChange={onSelection}
+        onEdit={menu.openAt}
+      />
       {chips.length > 0 && (
         <ul aria-label="Active filters" className="tw:flex tw:flex-wrap tw:gap-2">
           {chips.map((chip) => (

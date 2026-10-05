@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+
+pytestmark = pytest.mark.pg
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _pg_client(tmp_path, monkeypatch, pg_engine):
+    from tests.db_pg._parity_sweep_util import build_seeded_client
+
+    return build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+
+
+def _seed():
+    from src.repositories import memory_signals_repo
+
+    memory_signals_repo().replace_for_conversation(
+        source="chat",
+        thread_id="c1",
+        conversation_end=datetime(2026, 10, 1, tzinfo=UTC),
+        prompt_version=2,
+        rows=[
+            {
+                "signal_ordinal": 0,
+                "user_id": "u1",
+                "signal_kind": "user_taught",
+                "subject": "definition of bench",
+                "statement": "Bench means the is_bench flag.",
+                "evidence_quote": "bench is the is_bench flag",
+                "evidence_turn_ids": [2],
+                "audience_hint": "org-wide",
+                "entities": ["is_bench"],
+                "pii_findings": [],
+                "model": "m",
+            }
+        ],
+    )
+
+
+def test_an_admin_lists_signals_with_counts(tmp_path, monkeypatch, pg_engine):
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    _seed()
+    resp = client.get("/api/memory/signals", headers=_auth(token))
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["counts"] == {"user_taught": 1}
+    assert body["signals"][0]["subject"] == "definition of bench"
+    assert body["signals"][0]["evidence_turn_ids"] == [2]
+
+
+def test_an_empty_store_lists_nothing(tmp_path, monkeypatch, pg_engine):
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    resp = client.get("/api/memory/signals", headers=_auth(token))
+    assert resp.status_code == 200
+    assert resp.json() == {"signals": [], "counts": {}}
+
+
+def test_an_unknown_kind_is_rejected(tmp_path, monkeypatch, pg_engine):
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    resp = client.get("/api/memory/signals", params={"kind": "gossip"}, headers=_auth(token))
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["error"] == "unknown_signal_kind"
+
+
+def test_a_non_admin_is_refused(tmp_path, monkeypatch, pg_engine):
+    from app.auth.jwt import create_access_token
+
+    client, _admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    analyst_token = create_access_token("analyst1", "analyst@test.com")
+    assert client.get("/api/memory/signals", headers=_auth(analyst_token)).status_code == 403

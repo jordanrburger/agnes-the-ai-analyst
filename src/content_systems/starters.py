@@ -8,10 +8,11 @@ from pathlib import Path
 import yaml
 
 from src.content_systems.render import Header, render_brief
-from src.content_systems.schema import canonical_json, payload_digest, validate_payload
+from src.content_systems.schema import SLUG_RE, canonical_json, payload_digest, validate_payload
 
 STARTERS_DIR = Path(__file__).resolve().parent / "starters"
 SOURCE_DIR = STARTERS_DIR / "source"
+EXAMPLES_DIR = STARTERS_DIR / "examples"
 FRAGMENTS_FILE = STARTERS_DIR / "fragments.yaml"
 BUILD_DIR = STARTERS_DIR / "versions"
 MANIFEST_FILE = BUILD_DIR / "manifest.json"
@@ -108,6 +109,15 @@ def manifest() -> dict:
     return json.loads(MANIFEST_FILE.read_text(encoding="utf-8"))
 
 
+def example_markdown(slug: str) -> str | None:
+    if not SLUG_RE.match(slug):
+        return None
+    path = EXAMPLES_DIR / f"{slug}.md"
+    if not path.is_file():
+        return None
+    return path.read_text(encoding="utf-8")
+
+
 def latest_versions() -> list[StarterVersion]:
     return [get(entry["slug"], entry["latest"]) for entry in manifest()["starters"]]
 
@@ -132,7 +142,7 @@ def render_plugin_skill(starters: list[StarterVersion]) -> dict[str, str]:
     )
     skill = f"""---
 name: artifact-content-systems
-description: "Write an Agnes Artifact by a content system — a versioned guide to the document's structure and wording (outline, method, voice, checklist). Use when the user names a content system, asks for a document of a kind listed here (design proposal, data report, findings report, strategy brief, living register), or the artifact already carries one."
+description: "Write an Agnes Artifact by a content system — a versioned guide to the document's structure and wording (outline, method, voice, checklist). Use when the user names a content system, asks for a document of a kind listed here (design proposal, data report, findings report, strategy brief, living register, runbook), or the artifact already carries one."
 ---
 
 # Content systems

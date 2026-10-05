@@ -664,6 +664,7 @@ from app.api.jobs import router as jobs_router
 from app.api.data import router as data_router
 from app.api.query import router as query_router
 from app.api.users import router as users_router
+from app.api.memory_signals import router as memory_signals_router
 from app.api.memory import router as memory_router
 from app.api.upload import router as upload_router
 from app.api.web_telemetry import router as web_telemetry_router
@@ -823,6 +824,8 @@ from app.api.activity import router as activity_router
 from app.api.observability import router as observability_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
 from app.api.admin_sessions import router as admin_sessions_router
+from app.api.otlp import router as otlp_router
+from app.api.admin_telemetry_ingest import router as admin_telemetry_ingest_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
 from app.api.admin_usage import router as admin_usage_router
 from app.api.admin_usage_summary import router as admin_usage_summary_router
@@ -3371,6 +3374,7 @@ def create_app() -> FastAPI:
     app.include_router(data_router)
     app.include_router(query_router)
     app.include_router(users_router)
+    app.include_router(memory_signals_router)
     app.include_router(memory_router)
     app.include_router(upload_router)
     app.include_router(web_telemetry_router)
@@ -3590,6 +3594,8 @@ def create_app() -> FastAPI:
     app.include_router(observability_router)
     app.include_router(admin_user_sessions_router)
     app.include_router(admin_sessions_router)
+    app.include_router(otlp_router)
+    app.include_router(admin_telemetry_ingest_router)
     app.include_router(admin_session_analysis_router)
     app.include_router(admin_usage_router)
     app.include_router(admin_usage_summary_router)
