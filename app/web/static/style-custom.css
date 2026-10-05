@@ -3290,6 +3290,10 @@ a.slack-badge:hover {
     background: linear-gradient(135deg, #0f1b3a 0%, #0a1430 100%);
 }
 
+:root[data-theme="dark"] .login-features {
+    background: linear-gradient(135deg, var(--ds-hero-bg) 0%, var(--ds-hero-bg-deep) 100%);
+}
+
 .features-content {
     max-width: 480px;
 }
@@ -3362,7 +3366,7 @@ a.slack-badge:hover {
     text-transform: uppercase;
     vertical-align: middle;
     border-radius: var(--radius-sm);
-    background: rgba(255, 255, 255, 0.2);
+    background: rgba(0, 0, 0, 0.25);
     color: white;
     border: 1px solid rgba(255, 255, 255, 0.35);
 }
@@ -3370,7 +3374,7 @@ a.slack-badge:hover {
 .feature-text p {
     font-size: var(--text-sm);
     line-height: 1.5;
-    color: rgba(255, 255, 255, 0.8);
+    color: white;
     margin: 0;
 }
 
@@ -3382,8 +3386,16 @@ a.slack-badge:hover {
     align-items: center;
     gap: var(--space-2);
     margin-top: var(--space-5);
-    color: rgba(255, 255, 255, 0.8);
+    color: white;
     font-size: var(--text-sm);
+}
+
+.pre-auth-privacy-link a {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--ds-surface);
+    color: var(--ds-text-secondary);
 }
 
 .login-made-by .made-by-logo {
@@ -4846,6 +4858,10 @@ a.news-cta:hover { background: #0056A3; }
 
 .btn:focus { outline: none; }
 .btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.btn-primary:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: var(--ds-focus-outline-offset);
+}
 
 /* =====================================================
    Canonical form controls (Task 5)

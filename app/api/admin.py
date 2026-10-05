@@ -1825,6 +1825,8 @@ _EXTRACTION_TIMEOUT_MAX = 86400  # 24h
 # checkpoints; longer than 24h defeats the point of the signal).
 _EXTRACTION_STALL_AFTER_MIN = 60
 _EXTRACTION_STALL_AFTER_MAX = 86400  # 24h
+_EXTRACTION_WEBHOOK_MIN_INTERVAL_MIN = 0
+_EXTRACTION_WEBHOOK_MIN_INTERVAL_MAX = 86400
 # `extraction.crawler.concurrency` bounds — the SAME clamp the crawler applies
 # (`connectors.sharepoint.crawler._MAX_CONCURRENCY`), pinned by
 # `tests/test_admin_server_config_extraction_section.py` rather than imported:
@@ -2003,6 +2005,19 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                 detail=(
                     f"extraction.stall_after_s must be between {_EXTRACTION_STALL_AFTER_MIN} and "
                     f"{_EXTRACTION_STALL_AFTER_MAX} (got {stall_after_s})"
+                ),
+            )
+
+    webhook_min_interval_s = patch.get("webhook_min_interval_s")
+    if webhook_min_interval_s is not None:
+        if not isinstance(webhook_min_interval_s, int) or isinstance(webhook_min_interval_s, bool):
+            raise HTTPException(status_code=422, detail="extraction.webhook_min_interval_s must be an integer")
+        if not (_EXTRACTION_WEBHOOK_MIN_INTERVAL_MIN <= webhook_min_interval_s <= _EXTRACTION_WEBHOOK_MIN_INTERVAL_MAX):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"extraction.webhook_min_interval_s must be between {_EXTRACTION_WEBHOOK_MIN_INTERVAL_MIN} and "
+                    f"{_EXTRACTION_WEBHOOK_MIN_INTERVAL_MAX} (got {webhook_min_interval_s})"
                 ),
             )
 
@@ -3679,6 +3694,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "POST /api/admin/sharepoint/extraction/runs/{run_id}/cancel."
             ),
         },
+        "webhook_min_interval_s": {
+            "kind": "int",
+            "default": 300,
+            "hint": (
+                "Minimum spacing, in seconds, between webhook-triggered crawls of one SharePoint "
+                "connection. A Graph change notification that can touch one of the connection's "
+                "scopes starts a crawl after a short debounce; while the previous webhook-triggered "
+                "crawl is still inside this interval the new one is deferred to the end of it, "
+                "never dropped. 0 keeps only the debounce. Must be between 0 and 86400 (24h). "
+                "The scheduled sweep (extraction.schedule) is unaffected."
+            ),
+        },
         "crawler": {
             "kind": "object",
             "hint": (
@@ -4055,6 +4082,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "on DuckDB. Hides UI only: /api/issues/* keeps serving, so a "
                 "report already filed stays visible to its author and to admins "
                 "via the API."
+            ),
+        },
+        "chat_data_overview": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_data_overview", False),
+            "hint": (
+                "Chat on the kai-agent provider starts each conversation with a "
+                "data overview in its workspace (.claude/rules/agnes_data.md: the "
+                "caller's tables ordered by their own query history, columns for "
+                "the ones they use, metric SQL) plus the semantic-model files, and "
+                "the agent is told to plan from them instead of calling catalog "
+                "and schema first. OFF by default. Takes effect for conversations "
+                "started after the change; no effect on the docker provider."
             ),
         },
         "chat_user_memory": {

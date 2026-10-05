@@ -4,6 +4,7 @@ import pytest
 
 from cli.commands.mark_private import mark_private_app
 from cli.commands.push import push_app
+from cli.lib.content_export import write_policy
 from cli.lib.private_list import add_private
 from cli.lib.upload_log import mark_uploaded, read_retracted
 from tests._cli import CliRunner
@@ -52,6 +53,7 @@ def _push_env(monkeypatch, workspace, files=(), other=()):
     monkeypatch.setattr("cli.commands.push.get_server_url", lambda: "http://x")
     monkeypatch.setattr("cli.commands.push.get_token", lambda: "pat")
     monkeypatch.setattr("cli.commands.push.get_workspace_root", lambda: str(workspace))
+    write_policy(workspace, enabled=True, recorded_by="test")
     monkeypatch.setattr("cli.commands.push.list_session_files", lambda _ws: list(files))
     monkeypatch.setattr("cli.commands.push._other_client_candidates", lambda *a, **k: (list(other), []))
     monkeypatch.setattr("cli.commands.push.api_get", lambda p, **kw: (_ for _ in ()).throw(RuntimeError("no probe")))

@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0201_artifact_writing_styles"
-_THIS = "0202_cs_example_imports"
+_PREV = "0203_artifact_writing_styles"
+_THIS = "0204_cs_example_imports"
 
 
 def _cfg(db_url: str):

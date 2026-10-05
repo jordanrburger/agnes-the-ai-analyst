@@ -539,3 +539,12 @@ def test_delete_cross_owner_agent_returns_404(other_client, env):
     from src.repositories import agent_memories_repo
 
     assert agent_memories_repo().get(memory_id) is not None
+
+
+def test_list_memories_flags_a_note_with_contact_details(owner_client, env):
+    flagged = _create_memory(env["agent_id"], content="My phone is +420 777 123 456")
+
+    resp = owner_client.get(f"/api/v1/agents/{env['agent_id']}/memories")
+
+    row = next(r for r in resp.json()["data"] if r["id"] == flagged)
+    assert [flag["kind"] for flag in row["flags"]] == ["contact_details"]

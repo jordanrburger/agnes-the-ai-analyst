@@ -7,8 +7,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0200_client_sessions_identity_ix"
-_THIS = "0201_artifact_writing_styles"
+_PREV = "0202_claims_audience_unique"
+_THIS = "0203_artifact_writing_styles"
 
 
 def _cfg(db_url: str):

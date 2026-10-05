@@ -55,7 +55,7 @@ def test_install_creates_settings_file(tmp_path):
     assert not any("agnes push" in c for c in starts), starts
     ends = _commands_for(cfg, "SessionEnd")
     assert len(ends) == 1
-    assert "agnes push --quiet" in ends[0]
+    assert "agnes push --quiet --client claude-code" in ends[0]
 
 
 def test_session_end_has_no_capture_prefix(tmp_path):

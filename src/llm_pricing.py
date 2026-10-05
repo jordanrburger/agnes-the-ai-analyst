@@ -110,6 +110,10 @@ def _resolve(model: str | None) -> tuple[str | None, ModelPrice]:
     return None, DEFAULT_PRICE
 
 
+def known_model(model: str | None) -> bool:
+    return _resolve(model)[0] is not None
+
+
 def resolve_price(model: str | None) -> ModelPrice:
     """Rates for ``model`` — exact match, else longest known prefix, else
     :data:`DEFAULT_PRICE`.
