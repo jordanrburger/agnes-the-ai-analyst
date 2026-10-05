@@ -237,6 +237,26 @@ def test_manifest_withholds_an_unrecorded_service_parquet_without_retracting_it(
     assert "mat_svc" not in body["source_passthrough"]["bigquery"]
 
 
+def test_manifest_retracts_an_unrecorded_parquet_whose_query_names_a_passthrough_table(stored):
+    stored.records["bq.ops.mat_svc"] = None
+    _register(
+        "bq.ops.mat_svc",
+        name="mat_svc",
+        bucket="ops",
+        source_table="mat_svc",
+        connection_id="bq-service",
+        query_mode="materialized",
+        source_query="SELECT * FROM `test-data-prj.fin.ue_src`",
+    )
+
+    body = stored.client.get("/api/sync/manifest", headers=_auth(stored.token)).json()
+
+    entry = body["tables"]["mat_svc"]
+    assert entry["source_passthrough"] is True
+    assert "stored_withheld" not in entry
+    assert "mat_svc" in body["source_passthrough"]["bigquery"]
+
+
 @pytest.mark.parametrize(
     "section", ["_build_data_packages_section", "_build_direct_tables_section"], ids=["packages", "direct-tables"]
 )

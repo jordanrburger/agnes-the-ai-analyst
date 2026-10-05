@@ -189,8 +189,23 @@ def materialized_verdict(row: Mapping[str, Any] | None, *, resolver: Any = None)
         return MATERIALIZED_FROM_PASSTHROUGH
     refs = parse_record(materialized_record(str((row or {}).get("id") or "")))
     if refs is None or gate._targets is None:
+        if _query_names_passthrough(row, gate):
+            return MATERIALIZED_FROM_PASSTHROUGH
         return MATERIALIZED_LINEAGE_UNKNOWN
     return MATERIALIZED_FROM_PASSTHROUGH if gate._targets.passthrough_labels(refs) else None
+
+
+def _query_names_passthrough(row: Mapping[str, Any] | None, gate: StoredResultGate) -> bool:
+    from src.source_access.bq_references import UnparseableStatement, named_references
+
+    sql = (row or {}).get("source_query")
+    if not isinstance(sql, str) or not sql.strip() or gate._targets is None:
+        return False
+    try:
+        refs = named_references(sql, job_project=getattr(gate.resolver, "default_project", None))
+    except UnparseableStatement:
+        return False
+    return bool(gate._targets.passthrough_labels(refs))
 
 
 def materialized_withheld(row: Mapping[str, Any] | None, *, resolver: Any = None) -> bool:

@@ -693,10 +693,12 @@ SQL string built at run time cannot be checked.
 
 The manifest marks every table the caller may read whose local copy would
 hold passthrough data: a passthrough table, and a `materialized` one built
-from a passthrough table (`source_passthrough: true` on its entry, and a
+from a passthrough table, by its lineage record or, when it has none, because
+its query names one (`source_passthrough: true` on its entry, and a
 top-level `source_passthrough: {"bigquery": [ids and names]}`, absent when
 there are none). A `materialized` table that is withheld only because Agnes
-has no record of which tables it was built from is marked separately
+has no record of which tables it was built from, and whose query names no
+passthrough table, is marked separately
 (`stored_withheld: true` on its entry, top-level `withheld_stored: [ids and
 names]`): `agnes pull` does not download it and does not delete the copy it
 already has. On its next run `agnes pull` (also run by `agnes update` at
