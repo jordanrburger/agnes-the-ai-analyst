@@ -338,7 +338,7 @@ ADMIN_NAV_SECTIONS: list[dict] = [
             # list rather than from a connection form.
             {
                 "label": "Publish apps",
-                "href": "/admin/linked-apps",
+                "href": "/admin/linked-apps?from=admin",
                 "gloss": "Apps a connected server lists, granted from here",
                 "match": ["/admin/linked-apps"],
                 # Data apps are off by default and the page 404s when they are,

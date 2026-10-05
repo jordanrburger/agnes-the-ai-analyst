@@ -1463,6 +1463,20 @@ html[data-ui-layout="rail"] .rail-admin-group__label {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+html[data-ui-layout="rail"] .rail-admin-group__link--out {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+}
+html[data-ui-layout="rail"] .rail-admin-group__out {
+    flex: none;
+    color: var(--ds-text-muted);
+    font-size: 12px;
+}
+html[data-ui-layout="rail"] .rail-admin-nav__sections .rail-i:focus-visible,
+html[data-ui-layout="rail"] .rail-admin-nav__sections .rail-admin-group__link:focus-visible {
+    outline-offset: -2px;
+}
 html[data-ui-layout="rail"] .rail-admin-group--docs {
     margin-top: auto;
     padding-top: 8px;
@@ -2382,6 +2396,12 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
 
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-admin-group__body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-admin-nav__label {
+        display: none;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-txt {
+        overflow: hidden;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-chev {
         display: none;
     }
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-admin-group.is-current > .rail-admin-group__hd {

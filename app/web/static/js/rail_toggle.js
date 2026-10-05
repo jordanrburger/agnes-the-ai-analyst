@@ -40,7 +40,7 @@
   // reason). Bail before wiring anything.
   if (rail.classList.contains("rail-topbar")) return;
 
-  const KEY = "agnes.rail.collapsed." + (rail.getAttribute("data-rail-context") || "app");
+  const KEY = "agnes.rail.collapsed";
   const toggle = document.getElementById("rail-toggle");
 
   function isCollapsed() {
@@ -81,14 +81,9 @@
     });
   }
 
-  // Cmd (Mac) / Ctrl (everywhere else) + \ — the VS Code / Slack sidebar
-  // convention. Never hijacked while the caller is typing.
   document.addEventListener("keydown", (e) => {
     if (e.key !== "\\") return;
-    if (!(e.metaKey || e.ctrlKey)) return;
-    const t = e.target;
-    const tag = t && t.tagName;
-    if (t && (t.isContentEditable || tag === "INPUT" || tag === "TEXTAREA")) return;
+    if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
     e.preventDefault();
     setCollapsed(!isCollapsed());
   });

@@ -89,8 +89,9 @@
             <div class="rail-admin-group__body" data-admin-nav-body id="admin-nav-body-docs" hidden>
                 <div class="rail-admin-group__title" aria-hidden="true">API docs</div>
                 {% for item in admin_nav_docs %}
-                <a class="rail-admin-group__link" href="{{ item['href'] }}">
+                <a class="rail-admin-group__link rail-admin-group__link--out" href="{{ item['href'] }}">
                     <span class="rail-admin-group__label">{{ item['label'] }}</span>
+                    <span class="rail-admin-group__out" aria-hidden="true">↗</span>
                 </a>
                 {% endfor %}
             </div>

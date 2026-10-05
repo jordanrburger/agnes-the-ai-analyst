@@ -547,7 +547,7 @@ class TestStoredCollapseCannotReachTheBar:
 
     def test_bootstrap_bails_and_strips_stale_classes(self):
         src = RAIL_TEMPLATE.read_text()
-        boot = src[src.index("var KEY = 'agnes.rail.collapsed.'") - 900 : src.index("var KEY = 'agnes.rail.collapsed.'")]
+        boot = src[src.index("var KEY = 'agnes.rail.collapsed'") - 900 : src.index("var KEY = 'agnes.rail.collapsed'")]
         assert "classList.contains('rail-topbar')" in boot, "bootstrap restores a stored collapse in topbar mode"
         assert "classList.remove('rail-icon-mode')" in boot
         assert boot.index("classList.contains('rail-topbar')") < len(boot), "guard must run before the stored read"
@@ -555,7 +555,7 @@ class TestStoredCollapseCannotReachTheBar:
     def test_toggle_module_bails_in_topbar(self):
         js = (ROOT / "app/web/static/js/rail_toggle.js").read_text()
         guard = js.index('classList.contains("rail-topbar")')
-        wiring = js.index('const KEY = "agnes.rail.collapsed."')
+        wiring = js.index('const KEY = "agnes.rail.collapsed"')
         assert guard < wiring, "rail_toggle.js wires the collapse (and Cmd+\\) before checking for the bar"
 
 

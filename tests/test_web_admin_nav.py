@@ -778,14 +778,15 @@ class TestRailCollapsePreference:
             head = nav[: nav.index(">") + 1]
             assert "rail-icon-mode" not in head, f"{path} renders a collapsed rail"
             assert "rail-admin-mode" not in head, f"{path} renders the admin menu instead of the app rail"
-            # The remembered width is per context, so the wrong context is a
-            # second, quieter version of the same bug: the builder would read
-            # and write the `.admin` preference instead of the `.app` one the
-            # Library uses.
             assert 'data-rail-context="app"' in head, f"{path} is on the admin-scoped remembered width"
             # The admin sidebar is the other half of "treated as an admin
             # page" — a builder must not render it either.
             assert 'class="admin-nav"' not in text, f"{path} renders the admin sidebar"
+            opened = c.get(path + "?from=admin", headers=self._auth(seeded_app["admin_token"])).text
+            opened_head = opened[opened.index("<nav class=") :]
+            opened_head = opened_head[: opened_head.index(">") + 1]
+            assert "rail-admin-mode" in opened_head, f"{path}?from=admin drops the caller out of admin mode"
+            assert 'data-rail-context="admin"' in opened_head
 
     def test_preference_bootstrap_script_renders_on_every_rail_page(self, seeded_app, monkeypatch) -> None:
         """The before-first-paint bootstrap (reads localStorage, applies a
@@ -1031,6 +1032,16 @@ class TestRailCollapseCss:
         icon_mode_section = RAIL_CSS.split("── Collapsed rail")[1].split("Small + tablet screens")[0]
         assert ".rail-icon-mode .rail-history" in icon_mode_section
         assert ".rail-icon-mode .rail-history.is-open .rail-history-panel" in icon_mode_section
+
+    def test_one_collapse_preference_serves_both_modes(self) -> None:
+        assert 'const KEY = "agnes.rail.collapsed";' in RAIL_TOGGLE_JS
+        assert "data-rail-context" not in RAIL_TOGGLE_JS.split("const KEY", 1)[1].split(";", 1)[0]
+        boot = RAIL_HTML.split("var KEY = 'agnes.rail.collapsed';", 1)[1].split("})();", 1)[0]
+        assert "localStorage.getItem(KEY + '.app')" in boot, "an existing app-mode choice carries over"
+
+    def test_the_shortcut_also_works_while_typing(self) -> None:
+        handler = RAIL_TOGGLE_JS.split('document.addEventListener("keydown"', 1)[1]
+        assert "TEXTAREA" not in handler and "isContentEditable" not in handler
 
     def test_admin_sections_open_as_a_flyout_in_the_strip(self) -> None:
         css = re.sub(r"/\*.*?\*/", "", self._desktop_block(), flags=re.S)

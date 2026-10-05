@@ -42,13 +42,6 @@
 {% import "macros/_state.html" as state %}
 {% if session.user %}
 {% set _path = chrome_path(request.url.path) %}
-{# The three JS builders live under /admin/* for routing reasons, but they are
-   authoring surfaces reached from the Library, not administration pages. Being
-   treated as admin gave them the icon-only rail under a SEPARATE remembered
-   width (`agnes.rail.collapsed.admin`), so an author who had expanded the rail
-   on /library watched it collapse the moment they opened a builder — a chrome
-   change nobody asked for, mid-task. They keep the app rail, like /skills and
-   /agents which do exactly the same job from a non-admin path. #}
 {# Two shapes, because the builders do not share a URL shape: the source and
    package builders are the `/new` form of a collection route, while the apps
    builder IS its route (/admin/linked-apps — `/admin/linked-apps/new` only
@@ -60,7 +53,8 @@
      _path.startswith('/admin/mcp-sources')
      or _path.startswith('/admin/data-packages'))
    ) or _path.startswith('/admin/linked-apps') %}
-{% set _admin_page = (_path == '/admin' or _path.startswith('/admin/')) and not _builder_page %}
+{% set _from_admin = request.query_params.get('from') == 'admin' %}
+{% set _admin_page = (_path == '/admin' or _path.startswith('/admin/')) and (_from_admin or not _builder_page) %}
 {# A third PRESENTATION of this exact same DOM: `.rail-topbar` lays every zone
    out in a 56px horizontal bar across the top of the page instead of a 240px
    (or icon-mode-collapsed) column down the left edge. One class on this `<nav>`, the server
@@ -97,9 +91,10 @@
           nav.classList.remove('rail-icon-mode');
           return;
         }
-        var KEY = 'agnes.rail.collapsed.' + (nav.getAttribute('data-rail-context') || 'app');
+        var KEY = 'agnes.rail.collapsed';
         var stored = null;
         try { stored = localStorage.getItem(KEY); } catch (e) { /* storage disabled */ }
+        if (stored === null) { try { stored = localStorage.getItem(KEY + '.app'); } catch (e) { stored = null; } }
         if (stored === '1') { nav.classList.add('rail-icon-mode'); }
         else if (stored === '0') { nav.classList.remove('rail-icon-mode'); }
       })();
