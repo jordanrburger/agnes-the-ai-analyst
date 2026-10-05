@@ -36,6 +36,9 @@ def test_abbreviations_and_initials_stay_one_sentence(text, language):
     ("text", "sentences"),
     [
         ("The U.S. economy grew.", 1),
+        ("We live in the U.S. It is big.", 2),
+        ("We met at 3 p.m. Then we left.", 1),
+        ("The U.K. is far. The e.g. is near.", 2),
         ("We met at 3 p.m. and left.", 1),
         ("The U.K. and the e.g. case.", 1),
         ("Wait... then go.", 1),

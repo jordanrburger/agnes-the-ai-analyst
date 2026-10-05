@@ -16,6 +16,8 @@ ABBREVIATIONS: dict[str, frozenset[str]] = {
         {
             "e.g.",
             "i.e.",
+            "p.m.",
+            "a.m.",
             "etc.",
             "vs.",
             "dr.",
@@ -146,7 +148,9 @@ def _blocks(markdown: str) -> list[_Block]:
     return blocks
 
 
-def _is_abbreviation(text: str, end: int, start: int, abbreviations: frozenset[str]) -> bool:
+def _is_abbreviation(
+    text: str, end: int, start: int, abbreviations: frozenset[str], next_is_upper: bool = False
+) -> bool:
     begin = end
     while begin > start and not text[begin - 1].isspace():
         begin -= 1
@@ -155,7 +159,7 @@ def _is_abbreviation(text: str, end: int, start: int, abbreviations: frozenset[s
         return True
     if len(token) == 2:
         return token[0].isalpha() and token[1] == "."
-    return _is_dotted_letters(token)
+    return _is_dotted_letters(token) and not next_is_upper
 
 
 def _is_dotted_letters(token: str) -> bool:
@@ -200,7 +204,8 @@ def _segment(text: str, abbreviations: frozenset[str]) -> list[tuple[int, str]]:
                 probe += 1
             if probe < size and text[probe].islower():
                 continue
-        if run == "." and _is_abbreviation(text, run_end, start, abbreviations):
+        next_is_upper = text[boundary].isupper()
+        if run == "." and _is_abbreviation(text, run_end, start, abbreviations, next_is_upper):
             continue
         sentences.append((start, text[start:boundary].strip()))
         start = boundary
