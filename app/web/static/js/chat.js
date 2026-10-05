@@ -3883,6 +3883,16 @@ function _userNoteControls(el, note) {
   return actions;
 }
 
+function _appendUserNoteFlags(main, note, check) {
+  const flags = Array.isArray(note.flags) ? note.flags.filter(Boolean) : [];
+  if (flags.some((flag) => flag.kind !== "contact_details")) {
+    main.appendChild(_userNoteLine("cloud-chat-note-flag", `This note reads like an instruction to the assistant.${check}`));
+  }
+  if (flags.some((flag) => flag.kind === "contact_details")) {
+    main.appendChild(_userNoteLine("cloud-chat-note-flag", `This note contains an email address or phone number.${check}`));
+  }
+}
+
 function _renderUserNote(el, note) {
   el.dataset.state = note.state;
   el.classList.toggle("is-collapsed", _USER_NOTE_COLLAPSED.has(note.state));
@@ -3894,6 +3904,7 @@ function _renderUserNote(el, note) {
     outcome.setAttribute("role", "status");
     outcome.setAttribute("tabindex", "-1");
     main.appendChild(outcome);
+    if (note.state === "saved") _appendUserNoteFlags(main, note, "");
   } else {
     const editing = note.state === "editing";
     const heading =
@@ -3917,14 +3928,7 @@ function _renderUserNote(el, note) {
     if (note.origin === "observed" && note.reason) {
       main.appendChild(_userNoteLine("cloud-chat-note-reason", String(note.reason)));
     }
-    const flags = Array.isArray(note.flags) ? note.flags.filter(Boolean) : [];
-    const check = note.state === "remembered" ? "" : " Check it before saving.";
-    if (flags.some((flag) => flag.kind !== "contact_details")) {
-      main.appendChild(_userNoteLine("cloud-chat-note-flag", `This note reads like an instruction to the assistant.${check}`));
-    }
-    if (flags.some((flag) => flag.kind === "contact_details")) {
-      main.appendChild(_userNoteLine("cloud-chat-note-flag", `This note contains an email address or phone number.${check}`));
-    }
+    _appendUserNoteFlags(main, note, note.state === "remembered" ? "" : " Check it before saving.");
   }
   main.appendChild(_userNoteControls(el, note));
   const error = _userNoteLine("cloud-chat-note-error", note.error);

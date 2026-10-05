@@ -907,3 +907,10 @@ def test_write_memory_does_not_flag_a_note_without_contact_details(env):
     out = _write(agent, session, content="Report volumes in hectolitres")
 
     assert out["flags"] == []
+
+
+def test_write_memory_does_not_flag_order_numbers_or_an_iban_as_contact_details(env):
+    agent, session = _notebook()
+    out = _write(agent, session, content="Order 00123456 was paid from CZ65 0800 0000 1920 0014 5399")
+
+    assert [flag for flag in out["flags"] if flag["kind"] == "contact_details"] == []

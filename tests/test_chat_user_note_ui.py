@@ -1483,3 +1483,39 @@ out.flags = [...lines()[0].querySelectorAll(".cloud-chat-note-flag")].map((p) =>
 """
     )
     assert out["flags"] == [FLAG_SENTENCE, CONTACT_SENTENCE]
+
+
+CONTACT_SHORT = "This note contains an email address or phone number."
+
+
+def test_an_edit_that_adds_contact_details_is_flagged_on_the_saved_line_beside_undo():
+    out = _run(
+        f"""
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+const el = lines()[0];
+press(el, "Edit");
+el.querySelector(".cloud-chat-note-input").value = "Use concise answers and email jane@example.com";
+respond = (path, init = {{}}) => (init.method === "PATCH" ? {{ status: "active", flags: [{CONTACT_ROW}] }} : null);
+press(el, "Save"); await flush();
+out.state = el.dataset.state;
+out.flags = [...el.querySelectorAll(".cloud-chat-note-flag")].map((p) => p.textContent);
+out.undo = snap(el).buttons.includes("Undo");
+"""
+    )
+    assert out["state"] == "saved"
+    assert out["flags"] == [CONTACT_SHORT]
+    assert out["undo"] is True
+
+
+def test_a_saved_note_without_flags_shows_no_warning():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+const el = lines()[0];
+press(el, "Save"); await flush();
+out.state = el.dataset.state;
+out.flags = el.querySelectorAll(".cloud-chat-note-flag").length;
+"""
+    )
+    assert out["state"] == "saved"
+    assert out["flags"] == 0
