@@ -293,3 +293,16 @@ def test_unregistered_bigquery_paths_are_listed():
     assert unregistered_bigquery_paths("SELECT * FROM bq.unreg_view", rows) == ["bq.unreg_view"]
     assert unregistered_bigquery_paths("SELECT bq.ops.svc_src.secret FROM bq.ops.svc_src", rows) == []
     assert unregistered_bigquery_paths("SELECT * FROM svc JOIN local_orders USING (id)", rows) == []
+
+
+def test_a_registered_table_named_through_the_bigquery_extract_catalog_is_not_an_unregistered_path():
+    from src.source_access.read_guard import unregistered_bigquery_paths
+
+    mat = {"id": "bq.ops.mat_svc", "name": "mat_svc", "source_type": "bigquery", "query_mode": "materialized"}
+    rows = [PT_ROW, mat]
+    assert unregistered_bigquery_paths("SELECT * FROM bigquery.mat_svc", rows) == []
+    assert unregistered_bigquery_paths('SELECT * FROM "bigquery"."main"."mat_svc"', rows) == []
+    assert unregistered_bigquery_paths("SELECT * FROM bigquery.unreg_view", rows) == ["bigquery.unreg_view"]
+    assert unregistered_bigquery_paths("SELECT * FROM bigquery.main.unreg_view", rows) == ["bigquery.main.unreg_view"]
+    assert unregistered_bigquery_paths("SELECT * FROM bq.mat_svc", rows) == ["bq.mat_svc"]
+    assert unregistered_bigquery_paths("SELECT * FROM bigquery.ops.unreg_view", rows) == ["bigquery.ops.unreg_view"]
