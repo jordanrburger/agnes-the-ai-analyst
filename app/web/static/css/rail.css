@@ -983,11 +983,6 @@ html[data-ui-layout="rail"] .rail-history-body.is-fade-bottom {
     }
 }
 
-/* ── The two render targets (pinned · feed) ────────────────────────────
-   Both live inside the single scroll box above — deliberately NOT one fixed
-   pinned block over a scrolling feed. A second scroll container in a 240px
-   column means two scrollbars, two fade masks and a pinned block whose height
-   has to be capped by guesswork; one scroll box costs no geometry at all. */
 /* The Chats row is the collapsed form of the conversation zone, so its DEFAULT
    is folded: at every width where the lists are on screen, the stand-in is not.
    Only the 56px icon strip unfolds it (see `.rail-i--collapsed-only` inside the
@@ -1076,29 +1071,21 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] {
     border: 1px solid transparent;
 }
 
-html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id].is-over-limit {
-    display: none;
+html[data-ui-layout="rail"] .rail-history #pinned-chat-list {
+    max-height: calc((var(--rail-row-h) + 2px) * 5.5);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    --rail-fade: 16px;
+    --rail-fade-top: 0px;
+    --rail-fade-bottom: 0px;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, black var(--rail-fade-top), black calc(100% - var(--rail-fade-bottom)), transparent 100%);
+            mask-image: linear-gradient(to bottom, transparent 0, black var(--rail-fade-top), black calc(100% - var(--rail-fade-bottom)), transparent 100%);
 }
-
-html[data-ui-layout="rail"] .rail-pins-more {
-    display: flex;
-    align-items: center;
-    min-height: 28px;
-    margin-top: 2px;
-    padding: 0 var(--rail-row-pad-x) 0 var(--rail-label-indent);
-    border-radius: 8px;
-    color: var(--ds-text-secondary);
-    font-size: 12px;
-    font-weight: 500;
-    text-decoration: none;
+html[data-ui-layout="rail"] .rail-history #pinned-chat-list.is-fade-top {
+    --rail-fade-top: var(--rail-fade);
 }
-html[data-ui-layout="rail"] .rail-pins-more:hover {
-    background: var(--rail-hover-bg);
-    color: var(--ds-text-primary);
-}
-html[data-ui-layout="rail"] .rail-pins-more:focus-visible {
-    outline: var(--ds-focus-outline);
-    outline-offset: -2px;
+html[data-ui-layout="rail"] .rail-history #pinned-chat-list.is-fade-bottom {
+    --rail-fade-bottom: var(--rail-fade);
 }
 
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] + li[data-id],
@@ -3462,7 +3449,7 @@ html[data-ui-layout="rail"] .rail-overflow {
     html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-collapsible {
         display: contents;
     }
-    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-collapsible > :not(.rail-nav-top),
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-collapsible > :not(.rail-nav-top, .rail-admin),
     html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-foot,
     html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top > :not(#new-chat, #rail-search-trigger, #rail-back) {
         display: none;
@@ -3475,6 +3462,14 @@ html[data-ui-layout="rail"] .rail-overflow {
         margin-left: auto;
         overflow: visible;
     }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-admin {
+        order: 1;
+        flex: 0 0 auto;
+        margin: 0 0 0 4px;
+        padding: 0;
+        border: 0;
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-admin > .rail-i,
     html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top > .rail-i {
         justify-content: center;
         width: 40px;
@@ -3482,6 +3477,7 @@ html[data-ui-layout="rail"] .rail-overflow {
         margin: 0;
         padding: 0;
     }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-admin .rail-i-label,
     html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top .rail-i-label {
         position: absolute;
         width: 1px;

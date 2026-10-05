@@ -1037,9 +1037,9 @@ class TestRailCollapseCss:
         handler = RAIL_TOGGLE_JS.split('document.addEventListener("keydown"', 1)[1]
         assert "TEXTAREA" not in handler and "isContentEditable" not in handler
 
-    def test_the_closed_phone_bar_holds_new_chat_and_search_only(self) -> None:
+    def test_the_closed_phone_bar_holds_new_chat_search_and_admin_only(self) -> None:
         narrow = re.sub(r"/\*.*?\*/", "", RAIL_CSS[RAIL_CSS.index("@media (max-width: 1024px)") :], flags=re.S)
-        hidden = narrow.split(".rail:not(.is-nav-open) .rail-collapsible > :not(.rail-nav-top),", 1)[1].split("{", 1)[0]
+        hidden = narrow.split(".rail:not(.is-nav-open) .rail-collapsible > :not(.rail-nav-top, .rail-admin),", 1)[1].split("{", 1)[0]
         assert ".rail:not(.is-nav-open) .rail-foot" in hidden, "Help, setup and the account belong in the open menu"
         assert ".rail-nav-top > :not(#new-chat, #rail-search-trigger, #rail-back)" in hidden
         assert ".rail:not(.is-nav-open) .rail-collapsible {\n        display: contents;" in narrow

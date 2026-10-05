@@ -1,9 +1,9 @@
 ### Changed
 - **The sidebar is reorganized around what you do most.** New chat, Search,
   Artifacts, Agents and Library now sit at the top, followed by one **Chats**
-  list: up to five pinned conversations (with a "+N more pinned" link when
-  there are more), then up to eight recent ones, with a **View all** link to
-  the full list. Admin, Help, the
+  list: pinned conversations first (past five they scroll on their own, so
+  recent ones stay in view), then up to eight recent ones, with a **View all**
+  link to the full list. Admin, Help, the
   onboarding row and your account stay at the bottom. "Take Agnes to your
   tools" moved from a sidebar row into the **Help** menu.
 - **Admin is now a mode of the sidebar instead of a second column.** Choosing
@@ -23,7 +23,7 @@
   (`Ctrl+\`, `Cmd+\` on a Mac) works while you are typing in a chat.
 
 - **On phones and tablets the navigation bar is one slim row.** It shows
-  New chat, Search and the menu button. Help, the setup checklist and your
+  New chat, Search, Admin (for admins) and the menu button. Help, the setup checklist and your
   account moved into the menu, so the bar no longer takes a fifth of a phone
   screen.
 - The Library's **Artifacts** group is now called **Files**, so it is no

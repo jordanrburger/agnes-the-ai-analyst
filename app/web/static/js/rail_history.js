@@ -142,30 +142,26 @@
     syncFade();
   }
 
-  const RAIL_PIN_LIMIT = 5;
-
-  function capPins() {
+  function syncPinFade() {
     const pinned = document.getElementById("pinned-chat-list");
     if (!pinned) return;
-    let over = 0;
-    pinned.querySelectorAll(":scope > li[data-id]").forEach((li, i) => {
-      const hide = i >= RAIL_PIN_LIMIT && !li.classList.contains("is-active") && !li.classList.contains("active");
-      li.classList.toggle("is-over-limit", hide);
-      if (hide) over += 1;
-    });
-    let more = document.getElementById("rail-pins-more");
-    if (!over) {
-      if (more) more.remove();
-      return;
+    const max = pinned.scrollHeight - pinned.clientHeight;
+    pinned.classList.toggle("is-fade-top", pinned.scrollTop > 1);
+    pinned.classList.toggle("is-fade-bottom", max > 1 && pinned.scrollTop < max - 1);
+  }
+  const pinnedScroller = document.getElementById("pinned-chat-list");
+  if (pinnedScroller) pinnedScroller.addEventListener("scroll", syncPinFade, { passive: true });
+
+  function keepActivePinInView() {
+    const pinned = document.getElementById("pinned-chat-list");
+    if (!pinned || pinned.scrollHeight <= pinned.clientHeight) return;
+    const active = pinned.querySelector(":scope > li.is-active, :scope > li.active");
+    if (!active) return;
+    const box = pinned.getBoundingClientRect();
+    const row = active.getBoundingClientRect();
+    if (row.top < box.top || row.bottom > box.bottom) {
+      pinned.scrollTop += row.top - box.top - (box.height - row.height) / 2;
     }
-    if (!more) {
-      more = document.createElement("a");
-      more.id = "rail-pins-more";
-      more.className = "rail-pins-more";
-      more.href = "/chats";
-      pinned.after(more);
-    }
-    more.textContent = `+${over} more pinned`;
   }
 
   function railSectionsSync() {
@@ -175,7 +171,8 @@
     };
     const empty = document.getElementById("cloud-chat-empty-state");
     if (empty && rowsIn("pinned-chat-list") > 0) empty.hidden = true;
-    capPins();
+    keepActivePinInView();
+    syncPinFade();
     syncHistoryFade();
   }
 
