@@ -52,10 +52,8 @@ ALLOWLIST: dict[tuple[str, str, str], str] = {
     ),
     ("app/api/sync.py", "_run_sync", "get_bq_access"): "orchestrator rebuild, service identity",
     ("app/chat/data_overview_source.py", "_columns_for", "get_bq_access"): (
-        "chat data overview schema; _detailed skips a passthrough, withheld-materialized or unresolvable BigQuery "
-        "row before reaching it (tests/test_chat_data_overview_source.py::"
-        "test_passthrough_withholds_bigquery_columns_without_a_service_schema_read, "
-        "test_an_unresolvable_enforcement_mode_withholds_bigquery_columns)"
+        "chat data overview schema, gated in _detailed: a passthrough, withheld-materialized or unresolvable "
+        "BigQuery row never reaches it"
     ),
     ("app/api/v2_sample.py", "_fetch_bq_sample", "bigquery_query("): (
         "server-built SELECT over one row's own physical target; build_sample runs the two-layer service-statement "
@@ -160,6 +158,10 @@ BEHAVIOUR: dict[tuple[str, str, str], tuple[str, ...]] = {
     ),
     ("src/remote_query.py", "RemoteQueryEngine._get_bq_client", "get_bq_access"): (
         f"{_REFS}::test_hybrid_registration_refuses_a_passthrough_table_behind_a_comment",
+    ),
+    ("app/chat/data_overview_source.py", "_columns_for", "get_bq_access"): (
+        "tests/test_chat_data_overview_source.py::test_passthrough_withholds_bigquery_columns_without_a_service_schema_read",
+        "tests/test_chat_data_overview_source.py::test_an_unresolvable_enforcement_mode_withholds_bigquery_columns",
     ),
     ("src/db.py", "_reattach_remote_extensions", "get_metadata_token"): (
         "tests/source_access/test_read_guard.py::test_the_guard_never_returns_a_passthrough_row_through_a_comment_split_path",

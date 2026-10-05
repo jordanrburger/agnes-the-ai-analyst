@@ -22,6 +22,7 @@ _CHAIN = re.compile(rf"(?:{_PART})(?:\s*\.\s*(?:{_PART}))*")
 _SPLIT_PART = re.compile(_PART)
 _SQL_TAKING_FUNCTIONS = frozenset({"query", "query_table"})
 _BIGQUERY_CATALOGS = frozenset({"bigquery", "bq"})
+_EXTRACT_CATALOG = "bigquery"
 _CATALOG_WORD = re.compile(r"\b(?:bq|bigquery)\b", re.IGNORECASE)
 
 _PARSE_LOCK = threading.Lock()
@@ -474,14 +475,26 @@ def rows_named_by(sql: str, rows: Iterable[Mapping[str, Any]]) -> list[Mapping[s
     return found
 
 
+def _names_a_registered_extract_view(parts: list[str], names: set[str]) -> bool:
+    if parts[0] != _EXTRACT_CATALOG:
+        return False
+    if len(parts) == 2:
+        return parts[1] in names
+    return len(parts) == 3 and parts[1] == "main" and parts[2] in names
+
+
 def unregistered_bigquery_paths(sql: str, rows: Iterable[Mapping[str, Any]]) -> list[str]:
     registered: set[tuple[str, str]] = set()
+    names: set[str] = set()
     for row in rows:
         registered |= _registry_targets(row)
+        names |= {str(key).lower() for key in (row.get("id"), row.get("name")) if key}
     reading = _duckdb_token_reading(sql, _NESTED_STRING_DEPTH)
     found: list[str] = []
     for parts in reading.chains:
         if len(parts) < 2 or parts[0] not in _BIGQUERY_CATALOGS:
+            continue
+        if _names_a_registered_extract_view(parts, names):
             continue
         if len(parts) < 3 or (parts[1], parts[2]) not in registered:
             spelled = ".".join(parts[:3])
