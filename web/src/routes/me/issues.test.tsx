@@ -67,7 +67,35 @@ const RESOLVED_ONE = {
   external_category: 'performance',
 }
 
-function mount(overrides: Record<string, Handler> = {}) {
+const COMMENT = {
+  id: 'c1',
+  issue_id: 'i1',
+  author_id: 's1',
+  author_email: 'support@example.com',
+  author_display_name: 'Support desk',
+  author_kind: 'support',
+  body: 'Can you share the table name?',
+  created_at: '2026-09-20T11:00:00Z',
+  uploads: [],
+  removed_attachments: [],
+}
+
+const DETAIL = {
+  ...OPEN_ONE,
+  kind: 'bug',
+  body: 'Clicking Export shows a spinner forever.',
+  source_surface: 'web',
+  page_url: 'https://agnes.example.com/catalog',
+  context_json: { app_version: '1.2.3' },
+  comment_count: 1,
+  comments: [COMMENT],
+}
+
+const DETAIL_HANDLERS: Record<string, Handler> = {
+  'GET /api/issues/i1': () => json(DETAIL),
+}
+
+function mount(overrides: Record<string, Handler> = {}, entry = PILOT) {
   handlers.set('GET /api/issues/mine', (req) => {
     const status = new URL(req.url).searchParams.get('status')
     if (status === 'resolved') return json({ data: [RESOLVED_ONE], count: 1, categorizes: true })
@@ -87,7 +115,7 @@ function mount(overrides: Record<string, Handler> = {}) {
     route: PILOT,
     routes: [{ path: PILOT, spa: true }],
   }
-  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PILOT] }))
+  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [entry] }))
   return render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -136,13 +164,13 @@ describe('MyIssuesPage', () => {
     ).toBe(true)
   })
 
-  it("links the title to the Jinja twin's ?report= deep link, not a drawer", async () => {
+  it('links the title to its own ?report= deep link', async () => {
     mount()
     await screen.findByText('Export button does nothing')
     const link = within(rowOf('Export button does nothing')).getByRole('link', {
       name: 'Export button does nothing',
     })
-    expect(link).toHaveAttribute('href', '/_legacy/me/issues?report=i1')
+    expect(link).toHaveAttribute('href', '/me/issues?report=i1')
   })
 
   it('links each report by its row id even when tracker keys collide', async () => {
@@ -159,11 +187,11 @@ describe('MyIssuesPage', () => {
     await screen.findByText('First')
     expect(within(rowOf('First')).getByRole('link', { name: 'First' })).toHaveAttribute(
       'href',
-      '/_legacy/me/issues?report=i2',
+      '/me/issues?report=i2',
     )
     expect(within(rowOf('Second')).getByRole('link', { name: 'Second' })).toHaveAttribute(
       'href',
-      '/_legacy/me/issues?report=i3',
+      '/me/issues?report=i3',
     )
   })
 
@@ -250,6 +278,59 @@ describe('MyIssuesPage', () => {
     await screen.findByText('Export button does nothing')
     await userEvent.click(screen.getByRole('button', { name: 'Report a problem' }))
     expect(window.AgnesIssueReport?.open).toHaveBeenCalled()
+  })
+
+  it('opens the report in a side panel when the row is clicked', async () => {
+    mount(DETAIL_HANDLERS)
+    await screen.findByText('Export button does nothing')
+    await userEvent.click(within(rowOf('Export button does nothing')).getByText('#42'))
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Clicking Export shows a spinner forever.')
+    expect(within(panel).getByText('#42 Export button does nothing')).toBeInTheDocument()
+    expect(within(panel).getByText('Can you share the table name?')).toBeInTheDocument()
+    expect(within(panel).getByText('Support')).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'GET' && c.path === '/api/issues/i1')).toBe(true)
+  })
+
+  it('opens the panel on a plain title click instead of navigating away', async () => {
+    mount(DETAIL_HANDLERS)
+    await screen.findByText('Export button does nothing')
+    await userEvent.click(
+      within(rowOf('Export button does nothing')).getByRole('link', {
+        name: 'Export button does nothing',
+      }),
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Clicking Export shows a spinner forever.')
+  })
+
+  it('opens the panel straight from a ?report= deep link', async () => {
+    mount(DETAIL_HANDLERS, PILOT + '?report=i1')
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Clicking Export shows a spinner forever.')
+  })
+
+  it('posts a comment and refreshes the thread', async () => {
+    let posted: unknown = null
+    mount({
+      ...DETAIL_HANDLERS,
+      'POST /api/issues/i1/comments': async (req) => {
+        posted = await req.json()
+        return json({ ...COMMENT, id: 'c2', body: 'It is the orders table.' }, 201)
+      },
+    })
+    await screen.findByText('Export button does nothing')
+    await userEvent.click(within(rowOf('Export button does nothing')).getByText('#42'))
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Clicking Export shows a spinner forever.')
+    const before = calls.filter((c) => c.path === '/api/issues/i1').length
+    await userEvent.type(within(panel).getByLabelText('Add a comment'), 'It is the orders table.')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
+    await vi.waitFor(() =>
+      expect(calls.filter((c) => c.path === '/api/issues/i1').length).toBeGreaterThan(before),
+    )
+    expect(posted).toEqual({ body: 'It is the orders table.', attachment_count: 0 })
+    expect(within(panel).getByLabelText('Add a comment')).toHaveValue('')
   })
 
   it('reports a load failure through the shared toast', async () => {

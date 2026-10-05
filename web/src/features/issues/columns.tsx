@@ -1,4 +1,5 @@
 import { Link } from '@keboola/design'
+import type { MouseEvent } from 'react'
 import type { Column } from '../../patterns'
 import type { IssueQueueRow } from './types'
 
@@ -21,7 +22,7 @@ export function issueDetailHref(row: IssueQueueRow, basePath: string): string {
 
 export type IssueViewer = 'admin' | 'reporter'
 
-function statusBadge(row: IssueQueueRow, viewer: IssueViewer) {
+export function statusBadge(row: IssueQueueRow, viewer: IssueViewer) {
   const isAdmin = viewer === 'admin'
   const label =
     row.status === 'resolved'
@@ -48,11 +49,16 @@ function statusBadge(row: IssueQueueRow, viewer: IssueViewer) {
 export interface IssueColumnsOptions {
   basePath: string
   viewer?: IssueViewer
+  onOpen?: (row: IssueQueueRow) => void
+}
+
+function isPlainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
+  return event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey
 }
 
 export function issueColumns(
   showCategory: boolean,
-  { basePath, viewer = 'admin' }: IssueColumnsOptions,
+  { basePath, viewer = 'admin', onOpen }: IssueColumnsOptions,
 ): Column<IssueQueueRow>[] {
   const columns: Column<IssueQueueRow>[] = [
     { id: 'id', header: 'ID', cell: (r) => issueRef(r) },
@@ -60,7 +66,18 @@ export function issueColumns(
       id: 'title',
       header: 'Title',
       className: 'iss-title-cell',
-      cell: (r) => <Link href={issueDetailHref(r, basePath)}>{r.title || ''}</Link>,
+      cell: (r) => (
+        <Link
+          href={issueDetailHref(r, basePath)}
+          onClick={(event) => {
+            if (!onOpen || !isPlainClick(event)) return
+            event.preventDefault()
+            onOpen(r)
+          }}
+        >
+          {r.title || ''}
+        </Link>
+      ),
     },
   ]
   if (viewer === 'admin') {

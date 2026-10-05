@@ -1,6 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
-import type { IssueQueueRow, IssueQueueStatus } from './types'
+import type { IssueComment, IssueDetail, IssueQueueRow, IssueQueueStatus } from './types'
 
 export interface IssueQueuePage {
   rows: IssueQueueRow[]
@@ -25,5 +25,14 @@ export function issuesApi(api: ApiClient) {
           params: { query: { status, limit: 200 } },
         }),
       ).then(toPage),
+    detail: (id: string): Promise<IssueDetail> =>
+      unwrap(api.GET('/api/issues/{issue_id}', { params: { path: { issue_id: id } } })),
+    comment: (id: string, body: string): Promise<IssueComment> =>
+      unwrap(
+        api.POST('/api/issues/{issue_id}/comments', {
+          params: { path: { issue_id: id } },
+          body: { body, attachment_count: 0 },
+        }),
+      ),
   }
 }

@@ -1,10 +1,15 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAppToast } from '../../components/Toaster'
-import { ExclusiveFacetFilter, IndexPage, type ExclusiveFacet } from '../../patterns'
+import { ExclusiveFacetFilter, IndexPage, SidePanel, type ExclusiveFacet } from '../../patterns'
 import { issuesApi } from '../../features/issues/api'
 import { issueColumns } from '../../features/issues/columns'
+import {
+  IssueDetailSheetBody,
+  issueDetailSubtitle,
+  issueDetailTitle,
+} from '../../features/issues/IssueDetailSheet'
 import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
 
 declare global {
@@ -32,7 +37,14 @@ const LIST_REFRESH_MS = 30_000
 
 const ISSUE_REPORTED_EVENT = 'agnes:issue-reported'
 
+type MyIssuesSearch = { report?: string }
+
+function validateSearch(raw: Record<string, unknown>): MyIssuesSearch {
+  return typeof raw.report === 'string' && raw.report !== '' ? { report: raw.report } : {}
+}
+
 export const Route = createFileRoute('/me/issues')({
+  validateSearch,
   component: MyIssuesRoute,
 })
 
@@ -42,6 +54,14 @@ function MyIssuesRoute() {
   const toast = useAppToast()
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<IssueQueueStatus>('active')
+  const { report: openId } = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const [draft, setDraft] = useState('')
+
+  const openReport = (id: string | null) => {
+    setDraft('')
+    void navigate({ search: id ? { report: id } : {}, replace: true })
+  }
 
   const issues = useQuery({
     queryKey: [...QUERY_BASE, status],
@@ -54,6 +74,21 @@ function MyIssuesRoute() {
     window.addEventListener(ISSUE_REPORTED_EVENT, refresh)
     return () => window.removeEventListener(ISSUE_REPORTED_EVENT, refresh)
   }, [queryClient])
+
+  const detail = useQuery({
+    queryKey: [...QUERY_BASE, 'detail', openId],
+    queryFn: () => client.detail(openId!),
+    enabled: openId !== undefined,
+  })
+
+  const comment = useMutation({
+    mutationFn: (body: string) => client.comment(openId!, body),
+    onSuccess: () => {
+      setDraft('')
+      return queryClient.invalidateQueries({ queryKey: QUERY_BASE })
+    },
+    onError: (e: Error) => toast('Comment failed: ' + e.message, 'error'),
+  })
 
   useEffect(() => {
     if (issues.error) toast('Failed to load: ' + issues.error.message, 'error')
@@ -86,10 +121,12 @@ function MyIssuesRoute() {
       }}
       body={{
         columns: issueColumns(showCategory, {
-          basePath: '/_legacy/me/issues',
+          basePath: '/me/issues',
           viewer: 'reporter',
+          onOpen: (r) => openReport(r.id),
         }),
         rowKey: (r: IssueQueueRow) => r.id,
+        onRowActivate: (r: IssueQueueRow) => openReport(r.id),
         tableExtraClassName: 'iss-table',
         messages: {
           loading: 'Loading…',
@@ -105,6 +142,23 @@ function MyIssuesRoute() {
           failed: issues.error ? 'Failed to load: ' + issues.error.message : undefined,
         },
       }}
-    />
+    >
+      <SidePanel
+        open={openId !== undefined}
+        onOpenChange={(open) => !open && openReport(null)}
+        title={issueDetailTitle(detail.data)}
+        subtitle={issueDetailSubtitle(detail.data)}
+      >
+        <IssueDetailSheetBody
+          detail={detail.data}
+          loading={detail.isPending}
+          error={detail.isError ? detail.error.message : null}
+          draft={draft}
+          onDraftChange={setDraft}
+          onSubmitComment={() => comment.mutate(draft.trim())}
+          posting={comment.isPending}
+        />
+      </SidePanel>
+    </IndexPage>
   )
 }
