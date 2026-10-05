@@ -503,6 +503,7 @@ def test_the_conversation_aggregate_ranks_writes_above_reads_and_dedupes():
         "version": 5,
         "roles": [ROLE_COMMENTED, ROLE_READ],
         "new_version": None,
+        "head_version": 5,
         "comment_url": "https://a.example.com/p/shr_2/review",
     }
     assert rows[1]["roles"] == [ROLE_READ] and rows[1]["version"] == 2 and rows[1]["comment_url"] is None
