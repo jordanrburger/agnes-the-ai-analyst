@@ -5,9 +5,6 @@ A session is "private" iff its session_id appears (as a line) in
 source of truth: ``agnes push`` consults it while scanning the workspace's
 Claude Code session folder and skips any matching session_id.
 
-Because the list is authoritative, the order of ``/agnes-private`` vs the
-session upload doesn't matter — push re-reads the list every run, and
-``agnes mark-private`` (or the next push) removes a copy already uploaded.
 ``agnes mark-private`` and ``agnes push`` both anchor the list to the same
 ``workspace_root`` config key, so they always agree on which file to read.
 

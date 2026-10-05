@@ -202,20 +202,41 @@ def test_push_private_never_uploaded_makes_no_delete(tmp_path, monkeypatch, dele
     assert deletes == []
 
 
-def test_a_session_uploaded_again_after_its_removal_is_removed_again(tmp_path):
+def test_a_session_uploaded_again_in_the_same_second_as_its_removal_is_removed_again(tmp_path):
     from datetime import UTC, datetime
 
     from cli.lib.session_retract import pending_keys_for
     from cli.lib.upload_log import mark_retracted
 
-    def t(m):
-        return datetime(2026, 10, 5, 12, m, tzinfo=UTC)
-
-    mark_uploaded(tmp_path, "codex-sid-9", 100, when=t(0))
-    mark_retracted(tmp_path, "codex-sid-9", when=t(1))
+    same_second = datetime(2026, 10, 5, 12, 0, tzinfo=UTC)
+    mark_uploaded(tmp_path, "codex-sid-9", 100, when=same_second)
+    mark_retracted(tmp_path, "codex-sid-9", 1, when=same_second)
     assert pending_keys_for(tmp_path, "sid-9") == []
-    mark_uploaded(tmp_path, "codex-sid-9", 200, when=t(2))
+    mark_uploaded(tmp_path, "codex-sid-9", 200, when=same_second)
     assert pending_keys_for(tmp_path, "sid-9") == ["codex-sid-9"]
+
+
+def test_an_upload_landing_during_the_removal_request_keeps_the_session_pending(tmp_path, monkeypatch):
+    from cli.lib import session_retract
+
+    mark_uploaded(tmp_path, "sid-8", 10)
+
+    def delete_while_a_push_uploads(path, **kwargs):
+        mark_uploaded(tmp_path, "sid-8", 20)
+        return _Resp()
+
+    monkeypatch.setattr("cli.client.api_delete", delete_while_a_push_uploads)
+    assert session_retract.retract_uploaded(tmp_path, "sid-8") == session_retract.RETRACTED
+    assert session_retract.pending_keys_for(tmp_path, "sid-8") == ["sid-8"]
+
+
+def test_push_retries_removal_when_the_local_transcript_is_gone(tmp_path, monkeypatch, deletes):
+    _push_env(monkeypatch, tmp_path, files=[])
+    mark_uploaded(tmp_path, "sid-6", 3)
+    add_private(tmp_path, "sid-6")
+    data = json.loads(runner.invoke(push_app, ["--json"]).output)
+    assert data["retracted"] == 1
+    assert deletes == ["/api/upload/sessions/sid-6.jsonl"]
 
 
 def test_a_retraction_the_old_server_refused_runs_once_the_server_supports_it(tmp_path, monkeypatch, deletes):

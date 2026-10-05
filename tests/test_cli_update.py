@@ -1054,6 +1054,26 @@ def test_step_push_reports_uploaded_counts(monkeypatch):
     assert calls == [{"quiet": False, "as_json": True, "dry_run": False}]
 
 
+def test_step_push_reports_private_sessions_still_on_the_server(monkeypatch):
+    _stub_push(
+        monkeypatch,
+        json.dumps(
+            {
+                "sessions": 0,
+                "local_md": False,
+                "errors": [],
+                "private_skipped": 2,
+                "retract_failed": 1,
+                "retract_unsupported": 1,
+            }
+        ),
+    )
+    report: list[dict] = []
+    upd._step_push(report=report)
+    assert report[0]["status"] == "error"
+    assert "2 private session(s) still on the server" in report[0]["detail"]
+
+
 def test_step_push_zero_work_reports_skipped_not_ok(monkeypatch):
     """A push with nothing to upload makes NO HTTP request (the capability
     probe is gated on having work), so it must not report `ok` — the

@@ -148,3 +148,27 @@ def test_one_shot_processing_does_not_resurrect_a_retracted_session(seeded_app, 
     assert not session_processor_state_repo().is_processed("usage", key, "anything")
     state = session_processor_state_repo().delete_for_session_files([key])
     assert state == 0
+
+
+def test_the_scheduled_sweep_does_not_resurrect_a_retracted_session(seeded_app, monkeypatch):
+    from app.utils import get_data_dir
+    from services.session_pipeline import runner
+    from services.session_processors.usage import UsageProcessor
+    from src.repositories import session_processor_state_repo
+
+    _upload(seeded_app, "analyst", "sweeping.jsonl")
+    user_id = _user_id("analyst")
+    key = f"{user_id}/sweeping.jsonl"
+    session_processor_state_repo().delete_for_session_files([key])
+    original = UsageProcessor.process_session
+
+    def retract_while_processing(self, path, *args, **kwargs):
+        result = original(self, path, *args, **kwargs)
+        if Path(path).name == "sweeping.jsonl":
+            _delete(seeded_app, "analyst", "sweeping.jsonl")
+        return result
+
+    monkeypatch.setattr(UsageProcessor, "process_session", retract_while_processing)
+    runner.run_processor(None, UsageProcessor(), session_data_dir=get_data_dir() / "user_sessions")
+    assert not _stored("analyst", "sweeping.jsonl").exists()
+    assert session_processor_state_repo().delete_for_session_files([key]) == 0

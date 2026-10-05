@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from cli.lib.upload_log import last_retracted_at, last_uploaded_at, mark_retracted, read_uploaded
+from cli.lib.upload_log import mark_retracted, read_uploaded, retracted_upload_counts, upload_counts
 
 RETRACT_CAPABILITY = "session-retract"
 
@@ -19,13 +19,9 @@ def uploaded_keys_for(workspace: Path, session_id: str) -> list[str]:
 
 
 def pending_keys_for(workspace: Path, session_id: str) -> list[str]:
-    uploaded = last_uploaded_at(workspace)
-    retracted = last_retracted_at(workspace)
-    return [
-        key
-        for key in uploaded_keys_for(workspace, session_id)
-        if key not in retracted or uploaded.get(key, "") > retracted[key]
-    ]
+    uploads = upload_counts(workspace)
+    removed = retracted_upload_counts(workspace)
+    return [key for key in uploaded_keys_for(workspace, session_id) if uploads.get(key, 0) > removed.get(key, 0)]
 
 
 def server_supports_retract() -> bool:
@@ -37,6 +33,7 @@ def server_supports_retract() -> bool:
 def retract_uploaded(workspace: Path, key: str) -> str:
     from cli.client import api_delete
 
+    uploads_seen = upload_counts(workspace).get(key, 0)
     try:
         resp = api_delete(f"/api/upload/sessions/{key}.jsonl")
     except Exception:  # noqa: BLE001
@@ -51,5 +48,5 @@ def retract_uploaded(workspace: Path, key: str) -> str:
         failed = None
     if failed:
         return FAILED
-    mark_retracted(workspace, key)
+    mark_retracted(workspace, key, uploads_seen)
     return RETRACTED

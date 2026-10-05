@@ -247,8 +247,8 @@ def _partition(
     return to_upload, private_hits, skipped_unchanged, skipped_failed
 
 
-def _retract_private_hits(workspace: Path, private_hits: list[tuple[str, Path]], results: dict) -> None:
-    pending = [key for sid, _p in private_hits for key in pending_keys_for(workspace, sid)]
+def _retract_private_hits(workspace: Path, results: dict) -> None:
+    pending = [key for sid in sorted(read_all_private(workspace)) for key in pending_keys_for(workspace, sid)]
     if not pending:
         return
     if not server_supports_retract():
@@ -466,7 +466,7 @@ def push(
                 mark_private_skipped(workspace, sid, p, now)
                 already_skipped.add(sid)
 
-        _retract_private_hits(workspace, private_hits, results)
+        _retract_private_hits(workspace, results)
 
         # One capability probe per run, and only when there is work — a
         # no-change push (the common SessionEnd case) makes no extra request.

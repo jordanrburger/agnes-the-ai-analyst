@@ -214,8 +214,8 @@ def mark_failed_permanent(
         f.write(line)
 
 
-def mark_retracted(workspace: Path, session_id: str, when: datetime | None = None) -> None:
-    line = f"{_iso(when)}\t{session_id}\n"
+def mark_retracted(workspace: Path, session_id: str, uploads_seen: int, when: datetime | None = None) -> None:
+    line = f"{_iso(when)}\t{session_id}\t{int(uploads_seen)}\n"
     with open(retracted_log_path(workspace), "a", encoding="utf-8") as f:
         f.write(line)
 
@@ -224,25 +224,27 @@ def read_retracted(workspace: Path) -> set[str]:
     return _read_session_ids(retracted_log_path(workspace), index=1)
 
 
-def _latest_by_key(path: Path, key_index: int, when_index: int) -> dict[str, str]:
-    out: dict[str, str] = {}
+def upload_counts(workspace: Path) -> dict[str, int]:
+    counts: dict[str, int] = {}
     try:
-        text = path.read_text(encoding="utf-8")
+        text = uploaded_log_path(workspace).read_text(encoding="utf-8")
     except OSError:
-        return out
+        return counts
     for line in text.splitlines():
         parts = line.split("\t")
-        if len(parts) <= max(key_index, when_index):
-            continue
-        key, when = parts[key_index], parts[when_index]
-        if key and when > out.get(key, ""):
-            out[key] = when
-    return out
+        if len(parts) >= 2 and parts[0] and parts[1].strip().isdigit():
+            counts[parts[0]] = counts.get(parts[0], 0) + 1
+    return counts
 
 
-def last_uploaded_at(workspace: Path) -> dict[str, str]:
-    return _latest_by_key(uploaded_log_path(workspace), 0, 2)
-
-
-def last_retracted_at(workspace: Path) -> dict[str, str]:
-    return _latest_by_key(retracted_log_path(workspace), 1, 0)
+def retracted_upload_counts(workspace: Path) -> dict[str, int]:
+    seen: dict[str, int] = {}
+    try:
+        text = retracted_log_path(workspace).read_text(encoding="utf-8")
+    except OSError:
+        return seen
+    for line in text.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 3 and parts[1] and parts[2].strip().isdigit():
+            seen[parts[1]] = max(seen.get(parts[1], 0), int(parts[2]))
+    return seen
