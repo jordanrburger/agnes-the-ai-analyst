@@ -135,8 +135,10 @@ documents it cites when several truth entities share a name. When that still
 leaves more than one candidate, or the row has no usable name, the `merged_from`
 id `apply_merges` stamps on every node it rewrites decides (when it is a truth
 id), then the row's own id. A row none of these identifies is not scored for
-ER. A unique name match wins over `merged_from`, so a merge that corrects a
-misidentified row does not count as an over-merge. `er_purity` assigns each
+ER. A name match backed by the row's cited documents wins over `merged_from`,
+so a merge that corrects a misidentified row does not count as an over-merge;
+when no name match shares a document with the row but the `merged_from` entity
+does, `merged_from` wins, so a wrong merge of a misnamed row is still seen. `er_purity` assigns each
 predicted entity to the one truth entity most of its rows belong to (ties go
 to the smaller id; a trap variant counts as its canonical), so a cluster that
 holds two truth entities earns credit for only one.

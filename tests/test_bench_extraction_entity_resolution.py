@@ -316,6 +316,22 @@ def test_a_merge_that_corrects_a_misidentified_row_is_not_an_over_merge():
     assert board.er_collapse == 1.0
 
 
+def test_a_wrong_merge_of_a_misnamed_row_is_seen_through_its_evidence():
+    truth = _two_client_truth()
+    alpha = copy.deepcopy(truth["nodes"][0])
+    misnamed_beta = {
+        **copy.deepcopy(truth["nodes"][1]),
+        "id": "engagement:a",
+        "attrs": {"name": "Alpha Corp"},
+        "merged_from": "engagement:b",
+    }
+
+    board = score(_result([alpha, misnamed_beta], []), truth, [])
+
+    assert board.er_over_merge > 0.0
+    assert board.er_collapse < 1.0
+
+
 def test_apply_merges_keeps_the_first_original_id_through_a_chain():
     from scripts.bench_extraction.stages import jev as J
 

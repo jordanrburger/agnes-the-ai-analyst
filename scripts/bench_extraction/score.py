@@ -358,7 +358,11 @@ def _resolve_truth_id(row: dict, index: _TruthIndex) -> str | None:
             for (candidate_type, candidate_slug), ids in index.by_name.items():
                 if candidate_type == node_type and _slugs_overlap(candidate_slug, name):
                     candidates |= ids
-        pool = {c for c in candidates if index.docs[c] & _evidence_docs(row)} or candidates
+        row_docs = _evidence_docs(row)
+        supported = {c for c in candidates if index.docs[c] & row_docs}
+        if not supported and merged_from in index.ids and index.docs[merged_from] & row_docs:
+            return merged_from
+        pool = supported or candidates
         if len(pool) == 1:
             return next(iter(pool))
         if merged_from in pool:
