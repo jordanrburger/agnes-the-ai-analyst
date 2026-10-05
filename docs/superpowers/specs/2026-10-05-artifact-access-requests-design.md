@@ -69,8 +69,9 @@ chars, escaped per channel: HTML-escaped in email, Slack mentions/links/
 unfurls disabled), and a link to the review page. The request persists
 regardless of delivery.
 
-**Owner decision:** pending requests appear in the artifact's share dialog
-and on a review link from the notification. Approve grants **Reader**;
+**Owner decision:** pending requests appear in an "Access requests" panel on
+the artifact detail page (`/artifacts/{id}#access-requests`), which the
+notification links to. Approve grants **Reader**;
 Decline closes it. Requester notification: approval reuses the existing
 "shared with you" notification; decline sends one neutral "Your access
 request was declined" without reviewer identity or reason.
@@ -86,12 +87,15 @@ trashed/purged, requester deactivated) | `withdrawn` (requester).
 - Message is immutable once sent.
 - After decline, a new request is allowed only after 7 days; withdrawal does
   not reset the cooldown.
-- Rate limits: 20 requests per requester per day; owner notifications capped
+- Rate limits: 150 requests per requester per day; owner notifications capped
   at 20 per owner per day (further requests still persist and show in the
   dialog).
-- Routing: always the **current** owner. Ownership transfer moves pending
-  requests with it. A missing/deactivated owner routes to the Admin queue
-  with one notification, not a broadcast to every Admin.
+- Routing: always the **current** owner, resolved at notification and
+  decision time (no stored recipient), so an ownership transfer moves pending
+  requests with it. A missing/deactivated owner sends no push notification
+  in v1; the request waits in the Admin queue (`GET
+  /api/artifacts/access-requests`, Admin sees every pending request), never
+  a broadcast to every Admin.
 - On revisit and on decision, the service rechecks access; if the requester
   already reads the artifact, the request becomes `resolved`.
 
@@ -111,7 +115,7 @@ New Postgres-only table `artifact_access_requests` (Alembic revision only; A3
 ratchet; DuckDB backend returns the typed 501 `requires_postgres_backend`):
 
 `id`, `artifact_id` (FK), `requester_user_id` (FK), `message`, `status`
-(check constraint), `routed_to` (`owner`|`admin`), `created_at`,
+(check constraint), `created_at`,
 `decided_at`, `decided_by`, `granted_level`. Partial unique index on
 (`artifact_id`, `requester_user_id`) where `status='pending'`. Transitions
 are conditional updates from `pending`. Reached through an
@@ -121,8 +125,9 @@ group grant.
 
 ## Surfaces
 
-- Web: request page; pending list + Approve/Decline in the share dialog;
-  review page linked from notifications.
+- Web: request page (`/artifacts/request-access?share=<share_id>`);
+  "Access requests" panel with Approve/Decline on the artifact detail page,
+  linked from notifications.
 - REST: `POST /api/artifacts/access-requests` (by share id),
   `GET /api/artifacts/{id}/access-requests` (owner/Admin),
   `POST /api/artifacts/access-requests/{rid}/approve|decline` (owner/Admin),
