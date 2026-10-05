@@ -1193,7 +1193,11 @@ def _scan_and_mask_sql(
                 for k in range(i, end):
                     out[k] = " "
             i = end
-        elif ch == "$" and (m := _DOLLAR_QUOTE_OPEN_RE.match(sql, i)) is not None:
+        elif (
+            ch == "$"
+            and (i == 0 or not (sql[i - 1].isalnum() or sql[i - 1] in "_$"))
+            and (m := _DOLLAR_QUOTE_OPEN_RE.match(sql, i)) is not None
+        ):
             delim = m.group(0)
             close = sql.find(delim, m.end())
             if close == -1:

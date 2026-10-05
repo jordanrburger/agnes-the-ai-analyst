@@ -99,7 +99,8 @@ ALLOWLIST: dict[tuple[str, str, str], str] = {
     ): "deny-list message, not a transport",
     ("src/db.py", "_reattach_remote_extensions", "get_metadata_token"): (
         "orchestrator rebuild, and read connections while a service-mode BigQuery table exists; the read guard "
-        "refuses a statement naming a passthrough table by catalog name or BigQuery path (comments blanked), and "
+        "refuses a statement naming a passthrough table by catalog name or BigQuery path (read with DuckDB's own "
+        "tokenizer, and refused when a reading cannot be produced and it names a protected part), and "
         "every query path refuses a service row whose BigQuery view reads a passthrough table before execution"
     ),
     ("src/orchestrator.py", "SyncOrchestrator._attach_remote_extensions", "get_metadata_token"): "orchestrator rebuild",
@@ -156,6 +157,7 @@ BEHAVIOUR: dict[tuple[str, str, str], tuple[str, ...]] = {
     ),
     ("src/db.py", "_reattach_remote_extensions", "get_metadata_token"): (
         "tests/source_access/test_read_guard.py::test_the_guard_never_returns_a_passthrough_row_through_a_comment_split_path",
+        "tests/source_access/test_read_guard.py::test_a_statement_that_desyncs_the_text_maskers_is_refused",
         (
             "tests/source_access/test_hybrid_main_sql_guard.py::"
             "test_hybrid_main_sql_never_returns_a_passthrough_row_through_a_comment_split_path"

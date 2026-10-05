@@ -23,7 +23,15 @@
   mode could revert another admin's concurrent mode change; it now reads it
   under the lock. Every `server-config` or setup-wizard save that touches
   `data_source.bigquery` takes the lock, not only one predicted to move the
-  data project, so saves in different processes are serialized.
+  data project.
+- **Saves of the instance configuration overlay in different processes no
+  longer overwrite each other.** Every overlay save (server configuration,
+  setup wizard, artifact summaries, group sources, initial workspace) held
+  only a per-process lock, so a save in another worker or role process could
+  read the file before a concurrent save landed and write it back without
+  that change, including a just-changed BigQuery data project. They now also
+  take an OS file lock beside the overlay, which serializes saves between
+  processes that share the state directory on one host.
 - **Checking a long chain of common table expressions no longer takes
   seconds.** The service-statement check resolved each table name against
   every enclosing `WITH` clause again, so a 4,000-CTE statement took about
@@ -35,14 +43,28 @@
   fin.ue)`) was skipped, so a non-admin's BigQuery path there passed the rule
   (the parser check still refused a passthrough table).
 - **A passthrough table can no longer be read under the service identity
-  through `/api/query/hybrid` by splitting its BigQuery path with comments.**
-  When DuckDB could not serialize a statement (a `PIVOT` inside a subquery or
-  common table expression), the analytics readers fell back to a name scan
-  that did not skip comments, so an admin's hybrid statement naming
-  `bq.<dataset>/**/.<table>` returned the table's rows. The scan now reads the
-  statement with comments blanked, and the hybrid endpoint refuses a main
-  statement that names a passthrough table `passthrough_path_unsupported`
-  before it opens the analytics database.
+  through `/api/query/hybrid` or `/api/query` by splitting its BigQuery path
+  with comments.** When DuckDB could not serialize a statement (a `PIVOT`
+  inside a subquery or common table expression), the analytics readers fell
+  back to a name scan that did not skip comments, so a statement naming
+  `bq.<dataset>/**/.<table>` returned the table's rows. The scan now reads
+  the statement with DuckDB's own tokenizer, and refuses it when one of its
+  readings cannot be produced (a literal BigQuery cannot end, such as `'a\'`)
+  and it mentions a passthrough table, instead of skipping that reading. The
+  hybrid endpoint refuses a main statement that names a passthrough table,
+  and, while any table reads as passthrough, a `bq.<dataset>.<table>` path
+  that is not registered (an unregistered view over a passthrough table read
+  its rows), `passthrough_path_unsupported` before it opens the analytics
+  database.
+- **A `$$` directly after a name no longer hides the rest of a statement
+  from `/api/query`'s checks.** The SQL masker opened a dollar-quoted string
+  at `x$$`, which DuckDB reads as one identifier, so a direct BigQuery path
+  later in the statement was blanked before the path and grant checks, and an
+  analyst could read a registered BigQuery table without a grant. A dollar
+  quote now opens only where DuckDB opens one.
+- **A BigQuery quoted name with escape sequences is read decoded.**
+  `` `fin.ue\x5fsrc` `` names `fin.ue_src` in BigQuery, and the passthrough
+  checks now read it that way.
 - **A service view over a passthrough table is refused on every path, as
   documented.** Only the BigQuery push-down checked what a service view reads;
   a statement DuckDB joined locally, a snapshot from a query, the per-table

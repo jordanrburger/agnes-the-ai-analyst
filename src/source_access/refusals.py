@@ -183,6 +183,32 @@ def refuse_passthrough_statement(user: object, sql: str) -> None:
     assert_service_rows_admissible(user, rows_named_by(sql, service))
 
 
+UNREGISTERED_PATH_HINT = (
+    "While some BigQuery tables read as each person, a hybrid statement reaches BigQuery under the service "
+    "account only through registered tables. Register the table, or name it the way `agnes catalog` lists it."
+)
+
+
+def refuse_unregistered_bigquery_paths(user: object, sql: str) -> None:
+    from src.source_access import modes
+
+    if not modes.bigquery_read_posture().protection:
+        return
+    from src.source_access.read_guard import unregistered_bigquery_paths
+
+    found = unregistered_bigquery_paths(sql, modes.current_snapshot().rows)
+    if not found:
+        return
+    from app.auth.session_binding import acting_user_id
+
+    raise SourceAccessRefusal(
+        "passthrough_path_unsupported",
+        hint=UNREGISTERED_PATH_HINT,
+        user_id=acting_user_id(user),
+        found=", ".join(found[:5]),
+    )
+
+
 def tables_visible_to(user: object, names: Iterable[str]) -> bool:
     wanted = {str(n) for n in names}
     if not wanted or user is None:
