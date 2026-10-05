@@ -13758,6 +13758,14 @@
             ],
             "title": "Agent Slug"
           },
+          "attach_upload_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Attach Upload Ids",
+            "type": "array"
+          },
           "memory_off": {
             "default": false,
             "title": "Memory Off",

@@ -679,10 +679,59 @@ def test_every_upload_dialog_hands_its_chat_to_add_uploaded():
 def test_the_carry_sits_after_the_held_composer_return_and_before_the_send():
     js = CHAT_JS.read_text(encoding="utf-8")
     submit = _function(js, "async function submitUserMessage(")
-    swap = submit.index("await ensureWsReady(swapAgent, releaseLeaving);")
+    swap = submit.index("await ensureWsReady(swapAgent, releaseLeaving, pendingAttachments);")
     held = submit.index("if (holdComposer && submitChatId !== heldChatId)")
     early_return = submit.index("return;", held)
     carry = submit.index("await _carryUploadsToChat(pendingAttachments, submitChatId)")
     send = submit.index("ws.send(", swap)
     assert swap < held < early_return < carry < send
     assert "swapAgent" not in submit[submit.rindex("\n", 0, carry) : carry]
+
+
+def test_new_chat_sends_the_uploads_to_attach_only_when_there_are_some():
+    out = _run(
+        """
+await newChat(undefined, undefined, { attachUploadIds: ["u1", "u2"] });
+out.withIds = apiBodies.pop();
+await newChat();
+out.plain = apiBodies.pop();
+await newChat(undefined, undefined, { attachUploadIds: [] });
+out.empty = apiBodies.pop();
+"""
+    )
+    assert out["withIds"]["attach_upload_ids"] == ["u1", "u2"]
+    assert "attach_upload_ids" not in out["plain"]
+    assert "attach_upload_ids" not in out["empty"]
+
+
+def test_a_swap_resolves_its_uploads_first_and_creates_the_session_with_them():
+    js = CHAT_JS.read_text(encoding="utf-8")
+    script = (
+        r"""
+let ws = { readyState: 3, close() {} };
+let currentChatId = "old";
+let _pendingAgentSlug = "agnes";
+let _pendingUploadChatId = null;
+const events = [];
+const item = { uploadName: "big.csv", uploadChatId: "old", status: "ready" };
+const _releaseSwappedEmptySession = async () => { events.push("release"); };
+const _uploadIdsToCarry = async (items) => { events.push(["resolve", items.map((i) => i.uploadName)]); return [{ item, id: "u9" }]; };
+const newChat = async (slug, artifactId, opts = {}) => {
+  events.push(["create", opts.attachUploadIds]);
+  ws = { readyState: 1, close() {} };
+  return "new";
+};
+const openSession = async () => {};
+"""
+        + _function(js, "async function ensureWsReady(")
+        + """
+(async () => {
+  await ensureWsReady(true, false, [item]);
+  console.log(JSON.stringify({ events, chat: item.uploadChatId }));
+})();"""
+    )
+    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert out["events"] == [["resolve", ["big.csv"]], "release", ["create", ["u9"]]]
+    assert out["chat"] == "new"

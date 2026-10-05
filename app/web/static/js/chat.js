@@ -601,20 +601,27 @@ function _memoryOffForNewChat(agentSlug, artifactId) {
   return _isDefaultAgentSlug(agentSlug);
 }
 
-async function _carryUploadsToChat(attachments, chatId) {
+async function _uploadIdsToCarry(attachments, chatId = null) {
   await Promise.all(attachments.map((item) => item.promise).filter(Boolean));
   const wanted = attachments.filter(
     (item) => item.status === "ready" && item.uploadName && item.uploadChatId && item.uploadChatId !== chatId,
   );
-  if (!wanted.length) return true;
+  if (!wanted.length) return [];
   const uploads = (await api("/api/chat/uploads")) || [];
+  return wanted.map((item) => {
+    const row = uploads.find(
+      (upload) => upload.filename === item.uploadName && (upload.visible_chat_ids || []).includes(item.uploadChatId),
+    );
+    if (!row) throw new Error(`upload ${item.uploadName} not found`);
+    return { item, id: row.id };
+  });
+}
+
+async function _carryUploadsToChat(attachments, chatId) {
+  const carried = await _uploadIdsToCarry(attachments, chatId);
   await Promise.all(
-    wanted.map(async (item) => {
-      const row = uploads.find(
-        (upload) => upload.filename === item.uploadName && (upload.visible_chat_ids || []).includes(item.uploadChatId),
-      );
-      if (!row) throw new Error(`upload ${item.uploadName} not found`);
-      await api(`/api/chat/uploads/${encodeURIComponent(row.id)}/attach`, {
+    carried.map(async ({ item, id }) => {
+      await api(`/api/chat/uploads/${encodeURIComponent(id)}/attach`, {
         method: "POST",
         body: JSON.stringify({ chat_id: chatId }),
       });
@@ -6159,12 +6166,13 @@ async function _releaseEmptyCurrentSession() {
   }
 }
 
-async function newChat(agentSlug, artifactId, { ask = false } = {}) {
+async function newChat(agentSlug, artifactId, { ask = false, attachUploadIds = [] } = {}) {
   _flushUserNoteDismissals();
   await _releaseEmptyCurrentSession();
   const body = { surface: "web" };
   if (agentSlug) body.agent_slug = agentSlug;
   if (_memoryOffForNewChat(agentSlug, artifactId)) body.memory_off = true;
+  if (attachUploadIds.length) body.attach_upload_ids = attachUploadIds;
   if (artifactId) {
     // Seeds a normal, full-tool session that knows which artifact it is
     // about — see `_takeArtifactIdFromUrl` and `app/chat/profile_context.py`.
@@ -12074,7 +12082,7 @@ async function _releaseSwappedEmptySession(confirmedEmpty) {
   }
 }
 
-async function ensureWsReady(swapAgent = false, releaseLeaving = false) {
+async function ensureWsReady(swapAgent = false, releaseLeaving = false, attachments = []) {
   // A pick made on the landing beats an EMPTY session sitting under it.
   //
   // `swapAgent` is DECIDED BY THE CALLER, and it has to be. The condition is
@@ -12104,12 +12112,16 @@ async function ensureWsReady(swapAgent = false, releaseLeaving = false) {
   // session against the cap, where the alternative is archiving a conversation
   // that may have turns nobody managed to load.
   if (swapAgent) {
+    const carried = await _uploadIdsToCarry(attachments);
     if (ws) { ws.close(); ws = null; }
     // Release the session we are leaving BEFORE creating its replacement —
     // `newChat` would try, but its own helper reads `_sessionHasTurns`,
     // which the caller has already set (see `_releaseSwappedEmptySession`).
     await _releaseSwappedEmptySession(releaseLeaving);
-    await newChat(_pendingAgentSlug || undefined);
+    const chatId = await newChat(_pendingAgentSlug || undefined, undefined, {
+      attachUploadIds: carried.map(({ id }) => id),
+    });
+    for (const { item } of carried) item.uploadChatId = chatId;
   } else if (ws && ws.readyState === 1) {
     return;
   } else if (currentChatId) {
@@ -12333,7 +12345,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   const heldChatId = currentChatId;
   try {
     _resetWsReconnect();
-    await ensureWsReady(swapAgent, releaseLeaving);
+    await ensureWsReady(swapAgent, releaseLeaving, pendingAttachments);
     submitChatId = currentChatId;
     afterMessageId = _lastPersistedMessageId();
     if (holdComposer && submitChatId !== heldChatId) {

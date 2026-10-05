@@ -32613,6 +32613,8 @@ export interface components {
         CreateSessionBody: {
             /** Agent Slug */
             agent_slug?: string | null;
+            /** Attach Upload Ids */
+            attach_upload_ids?: string[];
             /**
              * Memory Off
              * @default false
