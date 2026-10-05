@@ -770,7 +770,7 @@ class TestMemoryCreateContradictingFacts:
         found = _contradictions(c, admin)
         assert len(found) == 1
         assert {found[0]["item_a_id"], found[0]["item_b_id"]} == {first_id, body["id"]}
-        assert found[0]["severity"] == "hard"
+        assert found[0]["severity"] == "soft"
         assert "negation" in found[0]["explanation"]
         assert not found[0]["resolved"]
 
@@ -797,6 +797,32 @@ class TestMemoryCreateContradictingFacts:
         assert second.status_code == 201
         assert second.json()["id"] != first.json()["id"]
         assert len(_contradictions(c, admin)) == 1
+
+    def test_swapped_negation_between_subjects_is_flagged(self, seeded_app):
+        c = seeded_app["client"]
+        admin = seeded_app["admin_token"]
+        first = _post_memory(c, admin, "Managers may approve up to 5000 EUR; analysts may not approve up to 5000 EUR.")
+        second = _post_memory(c, admin, "Managers may not approve up to 5000 EUR; analysts may approve up to 5000 EUR.")
+        assert second.json()["id"] != first.json()["id"]
+        assert second.json()["duplicate"] is False
+        assert len(_contradictions(c, admin)) == 1
+
+    def test_equivalent_negation_wording_still_dedups(self, seeded_app):
+        c = seeded_app["client"]
+        admin = seeded_app["admin_token"]
+        spelled = _APPROVAL_FACT.replace("may approve", "may not approve")
+        first = _post_memory(c, admin, spelled)
+        second = _post_memory(c, admin, _APPROVAL_FACT.replace("may approve", "cannot approve"))
+        assert second.json()["id"] == first.json()["id"]
+        assert second.json()["duplicate"] is True
+        assert _contradictions(c, admin) == []
+
+    def test_write_time_contradiction_is_a_soft_flag(self, seeded_app):
+        c = seeded_app["client"]
+        admin = seeded_app["admin_token"]
+        _post_memory(c, admin, _APPROVAL_FACT)
+        _post_memory(c, admin, _APPROVAL_FACT.replace("5000", "7"))
+        assert [x["severity"] for x in _contradictions(c, admin)] == ["soft"]
 
     def test_new_item_follows_the_normal_status_rules(self, seeded_app):
         c = seeded_app["client"]

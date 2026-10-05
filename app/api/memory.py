@@ -1273,17 +1273,15 @@ _WRITE_TIME_REASON_LABELS = {"negation": "negation", "numeric_change": "numeric 
 
 
 def _record_write_time_contradiction(repo, new_item_id: str, existing_item_id: str, reasons: list[str]) -> None:
-    if repo.find_open_contradiction(new_item_id, existing_item_id):
-        return
     labels = " and ".join(_WRITE_TIME_REASON_LABELS.get(r, r) for r in reasons)
-    repo.create_contradiction(
+    repo.create_contradiction_unless_open(
         item_a_id=new_item_id,
         item_b_id=existing_item_id,
         explanation=(
-            f"Detected on write: the new statement is otherwise near-identical to the existing item "
-            f"but differs by {labels}."
+            f"Possible contradiction flagged on write: the new statement is otherwise near-identical "
+            f"to the existing item but differs by {labels}. Review whether they conflict."
         ),
-        severity="hard",
+        severity="soft",
     )
 
 
@@ -1299,20 +1297,19 @@ async def admin_create_contradiction(
         raise HTTPException(status_code=404, detail=f"Item A not found: {request.item_a_id}")
     if not repo.get_by_id(request.item_b_id):
         raise HTTPException(status_code=404, detail=f"Item B not found: {request.item_b_id}")
-    open_record = repo.find_open_contradiction(request.item_a_id, request.item_b_id)
-    if open_record:
-        raise HTTPException(
-            status_code=409,
-            detail=f"An open contradiction already exists for this pair: {open_record['id']}",
-        )
 
-    cid = repo.create_contradiction(
+    cid, created = repo.create_contradiction_unless_open(
         item_a_id=request.item_a_id,
         item_b_id=request.item_b_id,
         explanation=request.explanation,
         severity=request.severity,
         suggested_resolution=request.suggested_resolution,
     )
+    if not created:
+        raise HTTPException(
+            status_code=409,
+            detail=f"An open contradiction already exists for this pair: {cid}",
+        )
     return {"id": cid}
 
 

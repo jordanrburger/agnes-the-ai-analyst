@@ -33,6 +33,54 @@ def test_reasons_flag_negation_and_numeric_change(candidate, expected):
     assert _contradiction_reasons(candidate, BASE) == expected
 
 
+SWAP_BASE = "Managers may approve up to 5000 EUR; analysts may not approve up to 5000 EUR."
+
+
+def test_moved_negation_between_subjects_is_flagged():
+    swapped = "Managers may not approve up to 5000 EUR; analysts may approve up to 5000 EUR."
+    assert _is_duplicate_content(_norm(swapped), _norm(SWAP_BASE))
+    assert "negation" in _contradiction_reasons(swapped, SWAP_BASE)
+
+
+def test_moved_negation_across_a_conjunction_is_flagged():
+    first = "Managers may approve invoices and analysts may not approve invoices without a second signature."
+    swapped = "Managers may not approve invoices and analysts may approve invoices without a second signature."
+    assert _is_duplicate_content(_norm(swapped), _norm(first))
+    assert _contradiction_reasons(swapped, first) == ["negation"]
+
+
+def test_moved_amount_between_subjects_is_flagged():
+    first = "Managers may approve up to 5000 EUR; analysts may approve up to 500 EUR."
+    swapped = "Managers may approve up to 500 EUR; analysts may approve up to 5000 EUR."
+    assert _is_duplicate_content(_norm(swapped), _norm(first))
+    assert "numeric_change" in _contradiction_reasons(swapped, first)
+
+
+@pytest.mark.parametrize(
+    "candidate, existing",
+    [
+        (BASE.replace("may approve", "may not approve"), BASE.replace("may approve", "cannot approve")),
+        (BASE.replace("may approve", "can not approve"), BASE.replace("may approve", "cannot approve")),
+        (BASE.replace("may approve", "can't approve"), BASE.replace("may approve", "cannot approve")),
+        (BASE.replace("may approve", "can\u2019t approve"), BASE.replace("may approve", "can not approve")),
+        (
+            "The gate isn't open before nine in the morning for visitors.",
+            "The gate is not open before nine in the morning for visitors.",
+        ),
+        (
+            "Refunds won't be issued after thirty days from the purchase.",
+            "Refunds will not be issued after thirty days from the purchase.",
+        ),
+        (
+            "Staff mustn't share the badge with anybody else on site.",
+            "Staff must not share the badge with anybody else on site.",
+        ),
+    ],
+)
+def test_equivalent_negation_forms_are_not_a_change(candidate, existing):
+    assert _contradiction_reasons(candidate, existing) == []
+
+
 def test_retention_days_change_is_numeric():
     assert _contradiction_reasons(
         "Log retention is 7 days for all production services.",

@@ -135,21 +135,67 @@ def _find_duplicate_in_category(
     return None
 
 
-_NEGATION_WORDS = frozenset({"not", "no", "never", "cannot", "without", "none", "nobody", "nothing", "neither", "nor"})
-_WORD_PATTERN = re.compile(r"[a-z']+")
-_NUMBER_PATTERN = re.compile(r"\d+(?:[.,]\d+)*")
+_NEGATION_WORDS = frozenset({"not", "no", "never", "without", "none", "nobody", "nothing", "neither", "nor"})
+_TOKEN_PATTERN = re.compile(r"[a-z]+|\d+(?:[.,]\d+)*")
+_CAN_NOT_PATTERN = re.compile(r"\bcan(?:'t|not)\b")
+_WONT_PATTERN = re.compile(r"\bwon't\b")
+_CONTRACTED_NOT_PATTERN = re.compile(r"\b([a-z]+)n't\b")
+_CLAUSE_BOUNDARY_PATTERN = re.compile(r"[;:.!?]\s+|,\s+|\s+(?:and|but|while|whereas)\s+")
+_MAX_DIFF_TOKENS = 400
 
 
-def _negations(normalized: str) -> Counter:
-    return Counter(
-        word
-        for word in _WORD_PATTERN.findall(normalized.replace("\u2019", "'"))
-        if word in _NEGATION_WORDS or word.endswith("n't")
-    )
+def _tokens(normalized: str) -> list[str]:
+    expanded = normalized.replace("\u2019", "'")
+    expanded = _CAN_NOT_PATTERN.sub("can not", expanded)
+    expanded = _WONT_PATTERN.sub("will not", expanded)
+    expanded = _CONTRACTED_NOT_PATTERN.sub(r"\1 not", expanded)
+    return [token.replace(",", "") for token in _TOKEN_PATTERN.findall(expanded)]
 
 
-def _numbers(normalized: str) -> Counter:
-    return Counter(token.replace(",", "") for token in _NUMBER_PATTERN.findall(normalized))
+def _changed_tokens(candidate: list[str], existing: list[str]) -> list[str]:
+    if len(candidate) > _MAX_DIFF_TOKENS or len(existing) > _MAX_DIFF_TOKENS:
+        return list((Counter(candidate) - Counter(existing)) + (Counter(existing) - Counter(candidate)))
+    changed: list[str] = []
+    matcher = SequenceMatcher(None, candidate, existing, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag != "equal":
+            changed.extend(candidate[i1:i2])
+            changed.extend(existing[j1:j2])
+    return changed
+
+
+def _clause_tokens(normalized: str) -> list[list[str]]:
+    clauses = (_tokens(clause) for clause in _CLAUSE_BOUNDARY_PATTERN.split(normalized))
+    return [tokens for tokens in clauses if tokens]
+
+
+def _is_signal(token: str) -> bool:
+    return token in _NEGATION_WORDS or token[0].isdigit()
+
+
+def _signal_reasons(tokens: list[str]) -> set[str]:
+    reasons: set[str] = set()
+    for token in tokens:
+        if token in _NEGATION_WORDS:
+            reasons.add("negation")
+        elif token[0].isdigit():
+            reasons.add("numeric_change")
+    return reasons
+
+
+def _clause_signal_reasons(candidate: str, existing: str) -> set[str]:
+    candidate_clauses = _clause_tokens(candidate)
+    existing_clauses = _clause_tokens(existing)
+    if len(candidate_clauses) != len(existing_clauses):
+        return set()
+    reasons: set[str] = set()
+    for candidate_clause, existing_clause in zip(candidate_clauses, existing_clauses):
+        candidate_signals = Counter(filter(_is_signal, candidate_clause))
+        existing_signals = Counter(filter(_is_signal, existing_clause))
+        reasons |= _signal_reasons(
+            list((candidate_signals - existing_signals) + (existing_signals - candidate_signals))
+        )
+    return reasons
 
 
 def _contradiction_reasons(candidate: str, existing: str) -> list[str]:
@@ -157,12 +203,9 @@ def _contradiction_reasons(candidate: str, existing: str) -> list[str]:
     normalized_existing = _normalize_dedup_text(existing)
     if not normalized_candidate or not normalized_existing:
         return []
-    reasons: list[str] = []
-    if _negations(normalized_candidate) != _negations(normalized_existing):
-        reasons.append("negation")
-    if _numbers(normalized_candidate) != _numbers(normalized_existing):
-        reasons.append("numeric_change")
-    return reasons
+    changed = _changed_tokens(_tokens(normalized_candidate), _tokens(normalized_existing))
+    reasons = _signal_reasons(changed) | _clause_signal_reasons(normalized_candidate, normalized_existing)
+    return [reason for reason in ("negation", "numeric_change") if reason in reasons]
 
 
 def _find_duplicate_or_contradictions(
