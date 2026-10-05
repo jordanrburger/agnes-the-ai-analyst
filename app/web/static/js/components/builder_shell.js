@@ -238,7 +238,7 @@
        reader's eye already is. */
     if (o.cards) html += o.cards;
     if (o.err) html += '<div class="ag-conv-err">' + esc(o.err) + '</div>';
-    return '<div class="ag-conv" id="' + esc(o.id) + '"><div class="ag-conv-in">' + html + '</div></div>';
+    return '<div class="ag-conv" id="' + esc(o.id) + '" role="region" tabindex="0" aria-label="Conversation"><div class="ag-conv-in">' + html + '</div></div>';
   }
 
   /* Which part of a streaming reply to show. The engine-backed builders'
@@ -331,7 +331,7 @@
      is pre-built SVG. */
   function conversationEmpty(o) {
     return (
-      '<div class="ag-conv" id="' + esc(o.id) + '"><div class="ag-conv-in">' +
+      '<div class="ag-conv" id="' + esc(o.id) + '" role="region" tabindex="0" aria-label="Conversation"><div class="ag-conv-in">' +
         '<div class="ag-conv-empty">' +
           '<span class="ag-conv-empty-ring">' + (o.icon || '') + '</span>' +
           '<span>' + esc(o.text) + '</span>' +
@@ -452,6 +452,7 @@
            author is typing in. */
         '<div class="ag-comp-box"' + (state === 'busy' ? ' data-busy' : '') + '>' + clip +
           '<textarea rows="1" data-ag-comp="' + esc(o.kind) + '" ' +
+            'aria-label="' + esc(o.label || 'Message') + '" ' +
             'placeholder="' + esc(o.placeholder) + '"' +
             (state === 'locked' ? ' disabled' : '') + (state === 'readonly' ? ' readonly' : '') + '>' +
             esc(o.value || '') + '</textarea>' +
