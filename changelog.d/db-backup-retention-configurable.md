@@ -1,6 +1,6 @@
 ### Changed
 
-- **Daily-backup retention is an admin setting instead of a hard-coded 7.**
+- **Daily-backup retention is an admin setting instead of a hard-coded sweep.**
   `retention.daily_backups_days` (editable in `/admin/server-config`, at
   least 1) sets how many nightly state backups the VM's `agnes-db-backup.sh`
   job keeps, the new one included — the `system.duckdb` copy and, on a
@@ -8,9 +8,10 @@
   overlay first, then the static `config/instance.yaml`), so a save applies
   at the next backup with no restart. Old backups are now removed before
   the new dump rather than after it, so a lower limit frees space for that
-  night's restore canary, and a sweep that fails alerts. The default is 7.
-  The old sweep kept eight backups, today's plus seven older ones, so an
-  instance on the default now holds one fewer.
+  night's restore canary, and a sweep that fails alerts. The newest
+  earlier backup is always kept until tonight's has passed its restore
+  canary. The default is 8, the number the old `-mtime +7` sweep kept
+  (today's plus seven older), so no instance changes behaviour on upgrade.
 
   A dump's size follows the database, and a schema migration can move it a
   long way in one night: adding a stored tsvector took one instance's dump

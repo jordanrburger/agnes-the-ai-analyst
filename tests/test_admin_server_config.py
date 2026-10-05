@@ -635,7 +635,7 @@ class TestPostServerConfigDailyBackupRetention:
 
         spec = _KNOWN_FIELDS["retention"]["daily_backups_days"]
         assert spec["kind"] == "int"
-        assert spec["default"] == 7
+        assert spec["default"] == 8
 
     @pytest.mark.parametrize("bad", [0, -1, 100000, "lots", True])
     def test_a_value_the_backup_job_would_ignore_is_refused(self, seeded_app, tmp_path, monkeypatch, bad):

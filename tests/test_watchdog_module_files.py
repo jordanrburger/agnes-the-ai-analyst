@@ -105,7 +105,7 @@ def test_backup_script_pg_dump_restore_canary():
     assert "dropdb -U agnes --if-exists" in sh
     # Forward reference to the DuckLake catalog living in the same PG.
     assert "DuckLake" in sh
-    assert sh.count('agnes_sweep_old_backups "$ROOT"') == 1
+    assert sh.count('agnes_sweep_old_backups "$ROOT"') == 2
 
 
 def test_webhook_payloads_are_json_escaped():
@@ -333,6 +333,15 @@ def test_the_sweep_runs_before_the_dump_so_a_lower_limit_frees_space_for_it():
     assert sweep < sh.index('pg_dump_backup "$DEST" &&')
 
 
+def test_the_limit_counts_tonights_backup_only_after_it_is_verified():
+    sh = (FILES / "agnes-db-backup.sh").read_text()
+    second = sh.index('agnes_sweep_old_backups "$ROOT" "$TS" "$((RETENTION_DAYS - 1))"')
+    assert second > sh.index('echo "$STATUS $(date -u +%FT%TZ)" > "$DEST/STATUS"')
+    gate = sh.rindex("\nif ", 0, second)
+    assert '[ "$STATUS" = "OK" ]' in sh[gate:second]
+    assert '[ "$PG_STATUS" = "OK" ]' in sh[gate:second]
+
+
 _RETENTION_READER = re.compile(
     r"^agnes_daily_backup_retention_raw\(\) \{\n.*?^\}\n\nagnes_daily_backup_retention_days\(\) \{\n.*?^\}\n",
     re.MULTILINE | re.DOTALL,
@@ -383,12 +392,12 @@ def _retention_days(tmp_path: Path, text: str | None, *, without_yaml: bool, sta
             "database:\n  backend: side_car\nretention:\n  web_journeys_days: 90\n  daily_backups_days: 14 # grew\n",
             "14",
         ),
-        ("retention:\n  web_journeys_days: 90\n", "7"),
-        ("other:\n  daily_backups_days: 2\n", "7"),
-        ("retention:\n  daily_backups_days: 0\n", "7"),
-        ("retention:\n  daily_backups_days: -3\n", "7"),
-        ("retention:\n  daily_backups_days: '; rm -rf /'\n", "7"),
-        (None, "7"),
+        ("retention:\n  web_journeys_days: 90\n", "8"),
+        ("other:\n  daily_backups_days: 2\n", "8"),
+        ("retention:\n  daily_backups_days: 0\n", "8"),
+        ("retention:\n  daily_backups_days: -3\n", "8"),
+        ("retention:\n  daily_backups_days: '; rm -rf /'\n", "8"),
+        (None, "8"),
     ],
 )
 def test_daily_backup_retention_is_read_from_the_overlay(tmp_path, text, expected, without_yaml):
@@ -402,7 +411,7 @@ def test_daily_backup_retention_is_read_from_the_overlay(tmp_path, text, expecte
         (None, "retention:\n  daily_backups_days: 2\n", "2"),
         ("retention:\n  web_journeys_days: 90\n", "retention:\n  daily_backups_days: 2\n", "2"),
         ("retention:\n  daily_backups_days: 4\n", "retention:\n  daily_backups_days: 2\n", "4"),
-        ("retention:\n  daily_backups_days: 0\n", "retention:\n  daily_backups_days: 2\n", "7"),
+        ("retention:\n  daily_backups_days: 0\n", "retention:\n  daily_backups_days: 2\n", "8"),
     ],
 )
 def test_the_overlay_wins_over_the_static_config_like_load_instance_config(

@@ -3011,13 +3011,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "daily_backups_days": {
             "kind": "int",
-            "default": 7,
+            "default": 8,
             "hint": (
                 "How many daily state backups (the system.duckdb copy and, on a Postgres "
                 "side-car, the pg_dump) the VM's agnes-db-backup job keeps under "
                 "/data/backups/system-duckdb, the one it is about to take included: 1 keeps only "
-                "the newest. Older backups are removed BEFORE the new dump, so lowering it frees "
-                "space for that night's dump and restore canary. At least 1. Read by the job on "
+                "the newest. The default of 8 matches the retention before this setting existed. "
+                "Backups beyond the limit are removed BEFORE the new dump (always keeping the "
+                "newest earlier one), and the limit is applied to the new one only once its "
+                "restore canary passes, so lowering it frees space without ever leaving the "
+                "instance with no verified backup. At least 1. Read by the job on "
                 "every nightly run, so a save applies at the next run without a restart. Applies "
                 "to instances deployed with the Terraform customer-instance module; other "
                 "deployments run their own backups."

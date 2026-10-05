@@ -88,20 +88,25 @@ agnes_daily_backup_retention_days() {
     if [[ "$days" =~ ^[1-9][0-9]{0,4}$ ]]; then
         echo "$days"
     else
-        echo 7
+        echo 8
     fi
 }
 
 agnes_sweep_old_backups() {
-    local root="$1" keep_name="$2" limit="$3" rc=0 kept=1 name
-    while IFS= read -r name; do
-        [ "$name" = "$keep_name" ] && continue
-        if [ "$kept" -lt "$limit" ]; then
+    local root="$1" skip_name="$2" keep="$3" listing sorted name rc=0 kept=0
+    local -a names
+    listing=$(find "$root" -mindepth 1 -maxdepth 1 -type d -name '20[0-9][0-9][0-9][0-9][0-9][0-9]' -printf '%f\n') || return 1
+    sorted=$(printf '%s\n' "$listing" | sort -r) || return 1
+    mapfile -t names <<< "$sorted"
+    for name in "${names[@]}"; do
+        [ -n "$name" ] || continue
+        [ "$name" = "$skip_name" ] && continue
+        if [ "$kept" -lt "$keep" ]; then
             kept=$((kept + 1))
             continue
         fi
         rm -rf -- "${root:?}/$name" || rc=1
-    done < <(find "$root" -mindepth 1 -maxdepth 1 -type d -name '20[0-9][0-9][0-9][0-9][0-9][0-9]' -printf '%f\n' | sort -r)
+    done
     return "$rc"
 }
 
@@ -219,6 +224,10 @@ else
     STATUS=FAILED
 fi
 echo "$STATUS $(date -u +%FT%TZ)" > "$DEST/STATUS"
+
+if { [ "$STATUS" = "OK" ] || [ "$STATUS" = "SKIPPED" ]; } && { [ -z "$PG_STATUS" ] || [ "$PG_STATUS" = "OK" ]; }; then
+    agnes_sweep_old_backups "$ROOT" "$TS" "$((RETENTION_DAYS - 1))" || SWEEP_STATUS=FAILED
+fi
 
 if [ -n "$PG_STATUS" ]; then
     MSG="[agnes-db-backup] $LABEL | $TS verify=$STATUS pg=$PG_STATUS size=$(du -sh "$DEST" | cut -f1)"
