@@ -33,6 +33,7 @@ from pathlib import Path
 _UPLOADED_FILENAME = "agnes-sessions-uploaded.txt"
 _PRIVATE_SKIPPED_FILENAME = "agnes-sessions-private-skipped.txt"
 _FAILED_FILENAME = "agnes-sessions-failed.txt"
+_RETRACTED_FILENAME = "agnes-sessions-retracted.txt"
 
 
 def _claude_dir(workspace: Path) -> Path:
@@ -57,6 +58,10 @@ def private_skipped_log_path(workspace: Path) -> Path:
 
 def failed_log_path(workspace: Path) -> Path:
     return _claude_dir(workspace) / _FAILED_FILENAME
+
+
+def retracted_log_path(workspace: Path) -> Path:
+    return _claude_dir(workspace) / _RETRACTED_FILENAME
 
 
 def _iso(when: datetime | None) -> str:
@@ -207,3 +212,13 @@ def mark_failed_permanent(
     line = f"{_iso(when)}\t{session_id}\t{status_code}\t{transcript_path}\n"
     with open(failed_log_path(workspace), "a", encoding="utf-8") as f:
         f.write(line)
+
+
+def mark_retracted(workspace: Path, session_id: str, when: datetime | None = None) -> None:
+    line = f"{_iso(when)}\t{session_id}\n"
+    with open(retracted_log_path(workspace), "a", encoding="utf-8") as f:
+        f.write(line)
+
+
+def read_retracted(workspace: Path) -> set[str]:
+    return _read_session_ids(retracted_log_path(workspace), index=1)

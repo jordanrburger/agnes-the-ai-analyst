@@ -626,6 +626,10 @@ def process_single_session(dir_name: str, filename: str) -> bool:
             read_at=read_at,
             version=processor_version,
         )
+        if not path.exists():
+            from src.session_purge import purge_session_files
+
+            purge_session_files([session_key])
         logger.info("One-shot usage processing: %s (%d items)", session_key, result.items_count)
         return True
     except Exception:

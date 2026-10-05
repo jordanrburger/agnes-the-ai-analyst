@@ -1,0 +1,202 @@
+import json
+
+import pytest
+
+from cli.commands.mark_private import mark_private_app
+from cli.commands.push import push_app
+from cli.lib.private_list import add_private
+from cli.lib.upload_log import mark_uploaded, read_retracted
+from tests._cli import CliRunner
+
+runner = CliRunner()
+
+
+class _Resp:
+    def __init__(self, status_code=200, body=None):
+        self.status_code = status_code
+        self._body = body if body is not None else {"status": "ok", "failed": []}
+
+    def json(self):
+        return self._body
+
+
+class _Calls(list):
+    def __init__(self):
+        super().__init__()
+        self.outcome = {"resp": _Resp()}
+
+
+@pytest.fixture
+def deletes(monkeypatch):
+    calls = _Calls()
+    outcome = calls.outcome
+
+    def fake_delete(path, **kwargs):
+        calls.append(path)
+        resp = outcome["resp"]
+        if isinstance(resp, Exception):
+            raise resp
+        return resp
+
+    monkeypatch.setattr("cli.client.api_delete", fake_delete)
+    monkeypatch.setattr("cli.lib.session_retract.server_supports_retract", lambda: True)
+    monkeypatch.setattr("cli.commands.push.server_supports_retract", lambda: True)
+    return calls
+
+
+def _anchor(monkeypatch, workspace):
+    monkeypatch.setattr("cli.commands.mark_private.get_workspace_root", lambda: str(workspace))
+
+
+def _push_env(monkeypatch, workspace, files=(), other=()):
+    monkeypatch.setattr("cli.commands.push.get_server_url", lambda: "http://x")
+    monkeypatch.setattr("cli.commands.push.get_token", lambda: "pat")
+    monkeypatch.setattr("cli.commands.push.get_workspace_root", lambda: str(workspace))
+    monkeypatch.setattr("cli.commands.push.list_session_files", lambda _ws: list(files))
+    monkeypatch.setattr("cli.commands.push._other_client_candidates", lambda *a, **k: (list(other), []))
+    monkeypatch.setattr("cli.commands.push.api_get", lambda p, **kw: (_ for _ in ()).throw(RuntimeError("no probe")))
+    monkeypatch.setattr("cli.commands.push.api_post", lambda *a, **k: _Resp())
+
+
+def test_mark_private_removes_uploaded_claude_copy(tmp_path, monkeypatch, deletes):
+    _anchor(monkeypatch, tmp_path)
+    mark_uploaded(tmp_path, "abc-123", 10)
+    result = runner.invoke(mark_private_app, ["--session", "abc-123"])
+    assert result.exit_code == 0
+    assert deletes == ["/api/upload/sessions/abc-123.jsonl"]
+    assert "removed the copy already uploaded" in result.output.lower()
+    assert read_retracted(tmp_path) == {"abc-123"}
+
+
+def test_mark_private_removes_uploaded_codex_copy(tmp_path, monkeypatch, deletes):
+    _anchor(monkeypatch, tmp_path)
+    mark_uploaded(tmp_path, "codex-0199-aa", 10)
+    result = runner.invoke(mark_private_app, ["--session", "0199-aa"])
+    assert result.exit_code == 0
+    assert deletes == ["/api/upload/sessions/codex-0199-aa.jsonl"]
+
+
+def test_mark_private_without_uploaded_copy_calls_nothing(tmp_path, monkeypatch, deletes):
+    _anchor(monkeypatch, tmp_path)
+    result = runner.invoke(mark_private_app, ["--session", "abc-123"])
+    assert result.exit_code == 0
+    assert deletes == []
+
+
+def test_mark_private_server_error_does_not_fail_marking(tmp_path, monkeypatch, deletes):
+    _anchor(monkeypatch, tmp_path)
+    mark_uploaded(tmp_path, "abc-123", 10)
+    deletes.outcome["resp"] = RuntimeError("offline")
+    result = runner.invoke(mark_private_app, ["--session", "abc-123"])
+    assert result.exit_code == 0
+    assert "could not remove the uploaded copy" in result.output.lower()
+    assert "`agnes push` will retry" in result.output
+    assert read_retracted(tmp_path) == set()
+
+
+def test_mark_private_partial_purge_failure_is_not_recorded(tmp_path, monkeypatch, deletes):
+    _anchor(monkeypatch, tmp_path)
+    mark_uploaded(tmp_path, "abc-123", 10)
+    deletes.outcome["resp"] = _Resp(200, {"status": "ok", "failed": ["session_facets"]})
+    result = runner.invoke(mark_private_app, ["--session", "abc-123"])
+    assert result.exit_code == 0
+    assert read_retracted(tmp_path) == set()
+
+
+def test_mark_private_old_server_says_so_and_sends_nothing(tmp_path, monkeypatch, deletes):
+    _anchor(monkeypatch, tmp_path)
+    monkeypatch.setattr("cli.lib.session_retract.server_supports_retract", lambda: False)
+    mark_uploaded(tmp_path, "abc-123", 10)
+    result = runner.invoke(mark_private_app, ["--session", "abc-123"])
+    assert result.exit_code == 0
+    assert "cannot remove" in result.output
+    assert deletes == []
+
+
+def test_mark_private_already_marked_still_retracts(tmp_path, monkeypatch, deletes):
+    _anchor(monkeypatch, tmp_path)
+    add_private(tmp_path, "abc-123")
+    mark_uploaded(tmp_path, "abc-123", 10)
+    result = runner.invoke(mark_private_app, ["--session", "abc-123"])
+    assert "already marked" in result.output.lower()
+    assert deletes == ["/api/upload/sessions/abc-123.jsonl"]
+
+
+def test_push_retries_retraction_for_private_uploaded_session(tmp_path, monkeypatch, deletes):
+    transcript = tmp_path / "sid-1.jsonl"
+    transcript.write_text("{}\n")
+    _push_env(monkeypatch, tmp_path, files=[transcript])
+    mark_uploaded(tmp_path, "sid-1", 3)
+    add_private(tmp_path, "sid-1")
+    result = runner.invoke(push_app, ["--json"])
+    assert result.exit_code == 0
+    data = json.loads(result.output)
+    assert data["retracted"] == 1
+    assert data["retract_failed"] == 0
+    assert deletes == ["/api/upload/sessions/sid-1.jsonl"]
+    assert read_retracted(tmp_path) == {"sid-1"}
+
+    again = json.loads(runner.invoke(push_app, ["--json"]).output)
+    assert again["retracted"] == 0
+    assert deletes == ["/api/upload/sessions/sid-1.jsonl"]
+
+
+def test_push_retracts_codex_private_session(tmp_path, monkeypatch, deletes):
+    rollout = tmp_path / "rollout.jsonl"
+    rollout.write_text("{}\n")
+    _push_env(monkeypatch, tmp_path, other=[("codex-0199-aa", "0199-aa", rollout)])
+    mark_uploaded(tmp_path, "codex-0199-aa", 3)
+    add_private(tmp_path, "0199-aa")
+    data = json.loads(runner.invoke(push_app, ["--json", "--client", "codex"]).output)
+    assert data["retracted"] == 1
+    assert deletes == ["/api/upload/sessions/codex-0199-aa.jsonl"]
+
+
+def test_push_failed_retraction_is_counted_and_retried_next_run(tmp_path, monkeypatch, deletes):
+    transcript = tmp_path / "sid-1.jsonl"
+    transcript.write_text("{}\n")
+    _push_env(monkeypatch, tmp_path, files=[transcript])
+    mark_uploaded(tmp_path, "sid-1", 3)
+    add_private(tmp_path, "sid-1")
+    deletes.outcome["resp"] = _Resp(500, {})
+    data = json.loads(runner.invoke(push_app, ["--json"]).output)
+    assert data["retracted"] == 0
+    assert data["retract_failed"] == 1
+    deletes.outcome["resp"] = _Resp()
+    data = json.loads(runner.invoke(push_app, ["--json"]).output)
+    assert data["retracted"] == 1
+
+
+def test_push_old_server_sends_no_delete_and_reports_unsupported(tmp_path, monkeypatch, deletes):
+    transcript = tmp_path / "sid-1.jsonl"
+    transcript.write_text("{}\n")
+    _push_env(monkeypatch, tmp_path, files=[transcript])
+    monkeypatch.setattr("cli.commands.push.server_supports_retract", lambda: False)
+    mark_uploaded(tmp_path, "sid-1", 3)
+    add_private(tmp_path, "sid-1")
+    data = json.loads(runner.invoke(push_app, ["--json"]).output)
+    assert data["retract_unsupported"] == 1
+    assert data["retracted"] == 0
+    assert deletes == []
+
+
+def test_push_404_from_delete_counts_as_unsupported(tmp_path, monkeypatch, deletes):
+    transcript = tmp_path / "sid-1.jsonl"
+    transcript.write_text("{}\n")
+    _push_env(monkeypatch, tmp_path, files=[transcript])
+    mark_uploaded(tmp_path, "sid-1", 3)
+    add_private(tmp_path, "sid-1")
+    deletes.outcome["resp"] = _Resp(405, {})
+    data = json.loads(runner.invoke(push_app, ["--json"]).output)
+    assert data["retract_unsupported"] == 1
+    assert read_retracted(tmp_path) == set()
+
+
+def test_push_private_never_uploaded_makes_no_delete(tmp_path, monkeypatch, deletes):
+    transcript = tmp_path / "sid-1.jsonl"
+    transcript.write_text("{}\n")
+    _push_env(monkeypatch, tmp_path, files=[transcript])
+    add_private(tmp_path, "sid-1")
+    data = json.loads(runner.invoke(push_app, ["--json"]).output)
+    assert data["private_skipped"] == 1
+    assert deletes == []

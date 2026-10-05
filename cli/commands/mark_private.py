@@ -11,7 +11,7 @@ from cli.lib.private_list import add_private
 
 
 mark_private_app = typer.Typer(
-    help="Mark the current session (Claude Code or Codex) as private — exclude it from `agnes push`.",
+    help="Mark the current session (Claude Code or Codex) as private — exclude it from `agnes push` and remove any copy already uploaded.",
 )
 
 
@@ -27,7 +27,7 @@ def mark_private(
         help="Session id to mark. Default: the session this command runs in (Claude Code or Codex).",
     ),
 ) -> None:
-    """Add a session to the workspace private list, so `agnes push` never uploads it."""
+    """Add a session to the workspace private list, so `agnes push` never uploads it, and remove a copy already uploaded."""
     explicit = session if isinstance(session, str) else None
     session_id = (explicit or "").strip() or next(
         (value for name in _SESSION_ENV if (value := os.environ.get(name, "").strip())), ""
@@ -56,3 +56,30 @@ def mark_private(
         typer.echo(f"Session {session_id} marked as private. Its transcript will not be uploaded by `agnes push`.")
     else:
         typer.echo(f"Session {session_id} is already marked as private. No change.")
+
+    _retract_uploaded_copies(workspace, session_id)
+
+
+def _retract_uploaded_copies(workspace: Path, session_id: str) -> None:
+    from cli.lib.session_retract import (
+        FAILED,
+        RETRACTED,
+        pending_keys_for,
+        retract_uploaded,
+        server_supports_retract,
+    )
+
+    try:
+        pending = pending_keys_for(workspace, session_id)
+        if not pending:
+            return
+        if not server_supports_retract():
+            typer.echo("This server cannot remove an already uploaded copy; ask an admin to delete it.")
+            return
+        outcomes = [retract_uploaded(workspace, key) for key in pending]
+    except Exception:
+        outcomes = [FAILED]
+    if all(outcome == RETRACTED for outcome in outcomes):
+        typer.echo("Removed the copy already uploaded to the server.")
+    else:
+        typer.echo("Could not remove the uploaded copy; `agnes push` will retry.")

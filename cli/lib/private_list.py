@@ -6,8 +6,8 @@ source of truth: ``agnes push`` consults it while scanning the workspace's
 Claude Code session folder and skips any matching session_id.
 
 Because the list is authoritative, the order of ``/agnes-private`` vs the
-session upload doesn't matter — push re-reads the list every run, so marking
-a session private at any point before its next push keeps it off the server.
+session upload doesn't matter — push re-reads the list every run, and
+``agnes mark-private`` (or the next push) removes a copy already uploaded.
 ``agnes mark-private`` and ``agnes push`` both anchor the list to the same
 ``workspace_root`` config key, so they always agree on which file to read.
 

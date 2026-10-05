@@ -34276,6 +34276,40 @@
         "title": "SessionRenamedResponse",
         "type": "object"
       },
+      "SessionRetractResponse": {
+        "properties": {
+          "failed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "removed": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Removed",
+            "type": "object"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "filename",
+          "removed",
+          "failed"
+        ],
+        "title": "SessionRetractResponse",
+        "type": "object"
+      },
       "SetCredentialBody": {
         "properties": {
           "config": {
@@ -105109,6 +105143,71 @@
           }
         },
         "summary": "Upload Session",
+        "tags": [
+          "upload"
+        ]
+      }
+    },
+    "/api/upload/sessions/{filename}": {
+      "delete": {
+        "description": "Delete one of the caller's own uploaded session transcripts.\n\nRemoves the stored file and everything derived from it (facets, usage\nturns, processor state, annotations, usage events). Idempotent: a\ntranscript that is not there answers 200 with zero counts. Only the\ncaller's own directory is ever touched.",
+        "operationId": "retract_session_api_upload_sessions__filename__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "title": "Filename",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionRetractResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retract Session",
         "tags": [
           "upload"
         ]

@@ -1448,6 +1448,7 @@ class TestUploadSmoke:
         "POST /api/upload/artifacts",
         "POST /api/upload/local-md",
         "POST /api/upload/audit-events",
+        "DELETE /api/upload/sessions/{filename}",
     }
 
     def test_upload_session(self, seeded_app_both):
@@ -1459,6 +1460,27 @@ class TestUploadSmoke:
             headers=_admin_headers(seeded_app_both),
         )
         assert r.status_code in (200, 201)
+
+    def test_retract_session(self, seeded_app_both):
+        import io
+
+        client = seeded_app_both["client"]
+        headers = _admin_headers(seeded_app_both)
+        up = client.post(
+            "/api/upload/sessions",
+            files={"file": ("retract-me.jsonl", io.BytesIO(b'{"type":"text"}\n'), "application/octet-stream")},
+            headers=headers,
+        )
+        assert up.status_code == 200
+        r = client.delete("/api/upload/sessions/retract-me.jsonl", headers=headers)
+        assert r.status_code == 200
+        body = r.json()
+        assert body["status"] == "ok"
+        assert body["removed"]["transcript_files"] >= 1
+        assert body["failed"] == []
+        again = client.delete("/api/upload/sessions/retract-me.jsonl", headers=headers)
+        assert again.status_code == 200
+        assert again.json()["removed"]["transcript_files"] == 0
 
     def test_upload_artifact(self, seeded_app_both):
         import io
