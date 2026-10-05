@@ -20,9 +20,9 @@ beforeEach(() => {
   handlers.clear()
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
-    const url = new URL(req.url)
-    const handler = handlers.get(`${req.method} ${url.pathname}`)
-    if (!handler) return json({ detail: `unhandled ${req.method} ${url.pathname}` }, 500)
+    const pathname = decodeURIComponent(new URL(req.url).pathname)
+    const handler = handlers.get(`${req.method} ${pathname}`)
+    if (!handler) return json({ detail: `unhandled ${req.method} ${pathname}` }, 500)
     return handler(req)
   })
 })
@@ -162,7 +162,7 @@ const GLOSSARY_OBJECT = {
 }
 
 function mount({
-  path = '/semantic-layer/acme/orders',
+  path = '/semantic-layer/acme/dataset:orders',
   isAdmin = false,
   handler,
 }: {
@@ -171,22 +171,27 @@ function mount({
   handler?: Handler
 } = {}) {
   handlers.set(
-    'GET /api/semantic-models/acme/objects/orders',
+    'GET /api/semantic-models/acme/objects/dataset:orders',
     handler ?? (() => json(DATASET_OBJECT)),
   )
   if (handler) {
-    for (const objectId of ['revenue', 'orders_to_customers', 'orders_must_have_customer', 'MRR']) {
+    for (const objectId of [
+      'metric:revenue',
+      'relationship:orders_to_customers',
+      'constraint:orders_must_have_customer',
+      'glossary:MRR',
+    ]) {
       handlers.set(`GET /api/semantic-models/acme/objects/${objectId}`, handler)
     }
   } else {
-    handlers.set('GET /api/semantic-models/acme/objects/revenue', () => json(METRIC_OBJECT))
-    handlers.set('GET /api/semantic-models/acme/objects/orders_to_customers', () =>
+    handlers.set('GET /api/semantic-models/acme/objects/metric:revenue', () => json(METRIC_OBJECT))
+    handlers.set('GET /api/semantic-models/acme/objects/relationship:orders_to_customers', () =>
       json(RELATIONSHIP_OBJECT),
     )
-    handlers.set('GET /api/semantic-models/acme/objects/orders_must_have_customer', () =>
+    handlers.set('GET /api/semantic-models/acme/objects/constraint:orders_must_have_customer', () =>
       json(CONSTRAINT_OBJECT),
     )
-    handlers.set('GET /api/semantic-models/acme/objects/MRR', () => json(GLOSSARY_OBJECT))
+    handlers.set('GET /api/semantic-models/acme/objects/glossary:MRR', () => json(GLOSSARY_OBJECT))
   }
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -257,7 +262,7 @@ describe('SemanticObjectDetailRoute', () => {
   })
 
   it('shows the imported-object note and aside facts for an imported, detached object', async () => {
-    mount({ path: '/semantic-layer/acme/revenue' })
+    mount({ path: '/semantic-layer/acme/metric:revenue' })
     await screen.findByRole('heading', { level: 1, name: 'revenue' })
     expect(screen.getByText('Imported from dbt — read-only.', { exact: false })).toBeTruthy()
     const seeModel = screen.getByRole('link', { name: 'See the model' })
@@ -270,7 +275,7 @@ describe('SemanticObjectDetailRoute', () => {
   })
 
   it('renders a metric object with its SQL expression and registry link', async () => {
-    mount({ path: '/semantic-layer/acme/revenue' })
+    mount({ path: '/semantic-layer/acme/metric:revenue' })
     await screen.findByRole('heading', { level: 1, name: 'revenue' })
     expect(screen.getByRole('heading', { level: 3, name: 'SQL expression' })).toBeTruthy()
     expect(screen.getByText('duckdb')).toBeTruthy()
@@ -280,7 +285,7 @@ describe('SemanticObjectDetailRoute', () => {
   })
 
   it('renders a relationship object, linking only the linked side', async () => {
-    mount({ path: '/semantic-layer/acme/orders_to_customers' })
+    mount({ path: '/semantic-layer/acme/relationship:orders_to_customers' })
     await screen.findByRole('heading', { level: 1, name: 'orders_to_customers' })
     expect(screen.getByRole('heading', { level: 3, name: 'Linkage' })).toBeTruthy()
     const fromLink = screen.getByRole('link', { name: 'orders' })
@@ -291,7 +296,7 @@ describe('SemanticObjectDetailRoute', () => {
   })
 
   it('renders a constraint object with its severity and rule', async () => {
-    mount({ path: '/semantic-layer/acme/orders_must_have_customer' })
+    mount({ path: '/semantic-layer/acme/constraint:orders_must_have_customer' })
     await screen.findByRole('heading', { level: 1, name: 'orders_must_have_customer' })
     expect(screen.getByRole('heading', { level: 3, name: 'Rule' })).toBeTruthy()
     expect(document.querySelector('[data-severity="error"]')?.textContent).toBe('error')
@@ -300,7 +305,7 @@ describe('SemanticObjectDetailRoute', () => {
   })
 
   it('renders a glossary object with its definition and see-also line', async () => {
-    mount({ path: '/semantic-layer/acme/MRR' })
+    mount({ path: '/semantic-layer/acme/glossary:MRR' })
     await screen.findByRole('heading', { level: 1, name: 'MRR' })
     expect(screen.getByRole('heading', { level: 3, name: 'Definition' })).toBeTruthy()
     expect(screen.getByText('Monthly recurring revenue.')).toBeTruthy()

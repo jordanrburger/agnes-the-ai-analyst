@@ -29,6 +29,7 @@ from app.web.spa import build_spa_router, load_spa_routes
 from tests.conftest import _seed_users_and_mint_tokens
 from tests.test_admin_mcp_tool_grants_page import mk_mcp_tool
 from tests.test_web_admin_package_detail import _mk_pkg
+from tests.test_web_semantic_layer_browse import _seed_model
 
 # The single-param path template contract `web/spa-routes.json` documents
 # (FastAPI's own `{name}` spelling) — mirrors `app/web/spa.py::_PARAM_RE`
@@ -86,6 +87,9 @@ def _concrete_path(route) -> str:
         return route.path.replace(match.group(0), _mk_pkg())
     if route.entity == "mcp_tool":
         return route.path.replace(match.group(0), mk_mcp_tool())
+    if route.entity == "semantic_model":
+        slug = _seed_model()["slug"]
+        return route.path.replace(match.group(0), slug).removesuffix("$") + "dataset:orders"
     pytest.skip(f"no seed factory registered for entity {route.entity!r}")
 
 

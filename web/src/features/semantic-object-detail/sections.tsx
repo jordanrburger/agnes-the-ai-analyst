@@ -13,6 +13,8 @@ import type { SemanticFieldRow, SemanticObjectDetail } from './types'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
 
+const EXPRESSION = 'tw:whitespace-pre-wrap tw:break-words'
+
 const AI_GROUPS: Array<[keyof NonNullable<SemanticObjectDetail['ai']>, string]> = [
   ['keywords', 'Keywords'],
   ['synonyms', 'Synonyms'],
@@ -125,7 +127,7 @@ function metricSections(detail: SemanticObjectDetail): DetailSection[] {
             metric.expressions.map((e, i) => (
               <div key={i}>
                 <Badge color="gray">{e.dialect}</Badge>
-                <pre>{e.expression}</pre>
+                <pre className={EXPRESSION}>{e.expression}</pre>
               </div>
             ))
           ) : (
@@ -201,7 +203,7 @@ function constraintSections(detail: SemanticObjectDetail): DetailSection[] {
             </Badge>{' '}
             · {constraint.constraint_type || '—'}
           </p>
-          <pre>{constraint.rule}</pre>
+          <pre className={EXPRESSION}>{constraint.rule}</pre>
           <p>Applies to metrics: {constraint.metrics.join(', ')}</p>
           <p>
             Only <code>required_filter</code> constraints are statically checkable today — an
