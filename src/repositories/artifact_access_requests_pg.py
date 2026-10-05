@@ -97,6 +97,7 @@ class ArtifactAccessRequestsPgRepository:
                 conn.execute(
                     sa.text(
                         f"SELECT {_COLUMNS}, a.title AS artifact_title, a.owner_user_id AS artifact_owner_user_id, "
+                        "a.status AS artifact_status, "
                         "u.name AS requester_name, u.email AS requester_email, u.active AS requester_active "
                         "FROM artifact_access_requests r "
                         "JOIN artifacts a ON a.id = r.artifact_id "

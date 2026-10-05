@@ -265,6 +265,21 @@ class MentionNotAllowed(_Coded):
         ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
 
 
+class RequestClosed(_Coded):
+    CODE = "request_closed"
+    STATUS = 409
+
+
+class RequestDeclinedRecently(_Coded):
+    CODE = "request_declined_recently"
+    STATUS = 409
+
+
+class MessageTooLong(_Coded):
+    CODE = "message_too_long"
+    STATUS = 422
+
+
 #: ``code -> HTTP status`` for every cataloged failure, so a router can map a
 #: code it received over a boundary (CLI, MCP) back to a status without
 #: re-deriving the table. Built from the subclasses so the two cannot drift.
@@ -294,5 +309,8 @@ CODE_STATUS: dict[str, int] = {
         BaseNotHead,
         InsufficientLevel,
         MentionNotAllowed,
+        RequestClosed,
+        RequestDeclinedRecently,
+        MessageTooLong,
     )
 }

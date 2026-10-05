@@ -1,0 +1,300 @@
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+from enum import Enum
+from typing import Any
+
+from fastapi import HTTPException
+
+from src.artifacts.errors import (
+    ArtifactError,
+    InsufficientLevel,
+    MessageTooLong,
+    NotFound,
+    QuotaExceeded,
+    RequestClosed,
+    RequestDeclinedRecently,
+)
+
+logger = logging.getLogger(__name__)
+
+MESSAGE_MAX = 1000
+REQUESTER_DAILY_QUOTA = 150
+DECLINE_COOLDOWN = timedelta(days=7)
+REQUEST_LEVEL = "read"
+
+
+class RequestState(str, Enum):
+    FORM = "form"
+    PENDING = "pending"
+    DECLINED = "declined"
+    HAS_ACCESS = "has_access"
+
+
+def _utc_day() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%d")
+
+
+def _gate() -> None:
+    from app.artifacts.access import ensure_artifacts_enabled
+
+    ensure_artifacts_enabled()
+
+
+def _repo():
+    from src.repositories import artifact_access_requests_repo
+
+    return artifact_access_requests_repo()
+
+
+def _artifacts():
+    from src.repositories import artifacts_repo
+
+    return artifacts_repo()
+
+
+def _is_person_account(user: Any) -> bool:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.service_accounts import is_person
+
+    return not isinstance(user, PRINCIPAL_TYPES) and is_person(user) and user.get("active") is not False
+
+
+def _view_as_active() -> bool:
+    from app.auth import view_as
+
+    return view_as.active_ticket() is not None
+
+
+def resolve_link(share_id: str) -> dict | None:
+    _gate()
+    artifact = _artifacts().get_by_share_id(share_id)
+    if artifact is None or artifact.get("status") == "trashed":
+        return None
+    return artifact
+
+
+def request_eligible(artifact: dict, user: Any) -> bool:
+    from app.artifacts.reader_auth import reader_level
+
+    if artifact.get("status") == "trashed":
+        return False
+    if not _is_person_account(user) or _view_as_active():
+        return False
+    return reader_level(user, artifact) is None
+
+
+def _has_access(artifact: dict, requester: dict) -> bool:
+    from app.artifacts.reader_auth import reader_level
+
+    return reader_level(requester, artifact) is not None
+
+
+def _within_cooldown(declined: dict | None) -> bool:
+    if declined is None or declined.get("decided_at") is None:
+        return False
+    return datetime.now(UTC) - declined["decided_at"] < DECLINE_COOLDOWN
+
+
+def page_state(artifact: dict, user: Any) -> tuple[RequestState, dict | None]:
+    from app.artifacts.access import human_id
+    from app.artifacts.reader_auth import reader_level
+
+    if reader_level(user, artifact) is not None:
+        return RequestState.HAS_ACCESS, None
+    repo = _repo()
+    uid = human_id(user)
+    pending = repo.pending_for(artifact["id"], uid)
+    if pending is not None:
+        return RequestState.PENDING, pending
+    declined = repo.latest_for(artifact["id"], uid, status="declined")
+    if _within_cooldown(declined):
+        return RequestState.DECLINED, declined
+    return RequestState.FORM, None
+
+
+def create_request(share_id: str, user: Any, message: str) -> tuple[dict, bool]:
+    artifact = resolve_link(share_id)
+    if artifact is None or not request_eligible(artifact, user):
+        raise NotFound("artifact not found")
+    text = (message or "").strip()
+    if len(text) > MESSAGE_MAX:
+        raise MessageTooLong(f"the message is limited to {MESSAGE_MAX} characters")
+    repo = _repo()
+    artifacts = _artifacts()
+    uid = str(user["id"])
+    created: dict | None = None
+    with artifacts.engine.begin() as conn:
+        existing = repo.pending_for(artifact["id"], uid, conn=conn)
+        if existing is not None:
+            return existing, False
+        if _within_cooldown(repo.latest_for(artifact["id"], uid, status="declined", conn=conn)):
+            raise RequestDeclinedRecently(
+                "this request was declined recently", hint="you can ask again after a few days"
+            )
+        used = artifacts.bump_counter(conn, "access_requests", uid, _utc_day())
+        if used > REQUESTER_DAILY_QUOTA:
+            raise QuotaExceeded("too many access requests today", hint="try again tomorrow")
+        created = repo.create(conn, artifact_id=artifact["id"], requester_user_id=uid, message=text)
+        if created is None:
+            existing = repo.pending_for(artifact["id"], uid, conn=conn)
+            if existing is None:
+                raise RequestClosed("the request could not be created, try again")
+            return existing, False
+    return created, True
+
+
+def _is_admin(user: Any) -> bool:
+    from app.auth.access import is_user_admin
+
+    return is_user_admin(str(user["id"]))
+
+
+def _may_decide(artifact: dict, decider: Any) -> bool:
+    if not _is_person_account(decider):
+        return False
+    return str(artifact.get("owner_user_id")) == str(decider["id"]) or _is_admin(decider)
+
+
+def _effective_pending(row: dict, artifact: dict) -> bool:
+    from src.repositories import users_repo
+
+    if artifact.get("status") == "trashed":
+        return False
+    requester = users_repo().get_by_id(row["requester_user_id"])
+    if requester is None or requester.get("active") is False:
+        return False
+    return not _has_access(artifact, requester)
+
+
+def list_requests(
+    user: Any,
+    *,
+    artifact_id: str | None = None,
+    status: str = "pending",
+    limit: int = 100,
+    offset: int = 0,
+) -> list[dict]:
+    _gate()
+    if not _is_person_account(user) or _view_as_active():
+        raise InsufficientLevel("this action needs a signed-in person")
+    admin = _is_admin(user)
+    owner_filter: str | None = None if admin else str(user["id"])
+    if artifact_id is not None:
+        artifact = _artifacts().get(artifact_id)
+        if artifact is None or not _may_decide(artifact, user):
+            raise NotFound("artifact not found")
+    rows = _repo().list(owner_user_id=owner_filter, artifact_id=artifact_id, status=status, limit=limit, offset=offset)
+    if status != "pending":
+        return rows
+    from src.repositories import users_repo
+
+    users = users_repo()
+    live = []
+    for row in rows:
+        if row.get("artifact_status") == "trashed" or row.get("requester_active") is False:
+            continue
+        artifact = _artifacts().get(row["artifact_id"])
+        requester = users.get_by_id(row["requester_user_id"])
+        if artifact is None or requester is None or _has_access(artifact, requester):
+            continue
+        live.append(row)
+    return live
+
+
+def _load_for_decision(request_id: str, decider: Any) -> tuple[dict, dict]:
+    _gate()
+    row = _repo().get(request_id)
+    if row is None:
+        raise NotFound("request not found")
+    artifact = _artifacts().get(row["artifact_id"])
+    if artifact is None or not _may_decide(artifact, decider):
+        raise NotFound("request not found")
+    if _view_as_active():
+        raise InsufficientLevel("a view-as session cannot decide access requests")
+    if row["status"] != "pending":
+        raise RequestClosed("this request was already answered")
+    return row, artifact
+
+
+def _close(request_id: str, to: str, decider: Any) -> dict:
+    repo = _repo()
+    with _artifacts().engine.begin() as conn:
+        if not repo.transition(conn, request_id, to=to, decided_by=str(decider["id"])):
+            raise RequestClosed("this request was already answered")
+    return repo.get(request_id)
+
+
+def _reconcile(row: dict, artifact: dict, decider: Any) -> dict | None:
+    from src.repositories import users_repo
+
+    requester = users_repo().get_by_id(row["requester_user_id"])
+    if artifact.get("status") == "trashed" or requester is None or requester.get("active") is False:
+        _close(row["id"], "cancelled", decider)
+        raise RequestClosed("this request is no longer open")
+    if _has_access(artifact, requester):
+        return _close(row["id"], "resolved", decider)
+    return None
+
+
+def _as_artifact_error(exc: HTTPException) -> ArtifactError:
+    detail = exc.detail
+    if isinstance(detail, dict):
+        extra = {k: v for k, v in detail.items() if k not in ("error", "message", "hint")}
+        return ArtifactError(
+            str(detail.get("error") or "error"),
+            exc.status_code,
+            str(detail.get("message") or detail.get("error") or ""),
+            hint=detail.get("hint"),
+            extra=extra,
+        )
+    return ArtifactError(str(detail), exc.status_code, str(detail))
+
+
+def approve(request_id: str, decider: Any) -> dict:
+    from app.api.sharing import add_artifact_user_grant
+
+    row, artifact = _load_for_decision(request_id, decider)
+    resolved = _reconcile(row, artifact, decider)
+    if resolved is not None:
+        return resolved
+    repo = _repo()
+
+    def _mark_approved(conn) -> None:
+        if not repo.transition(
+            conn, request_id, to="approved", decided_by=str(decider["id"]), granted_level=REQUEST_LEVEL
+        ):
+            raise RequestClosed("this request was already answered")
+
+    try:
+        diff = add_artifact_user_grant(
+            artifact["id"],
+            row["requester_user_id"],
+            REQUEST_LEVEL,
+            actor=decider,
+            in_transaction=_mark_approved,
+        )
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise NotFound("request not found") from exc
+        if exc.detail == "artifact_trashed":
+            _close(request_id, "cancelled", decider)
+            raise RequestClosed("this request is no longer open") from exc
+        raise _as_artifact_error(exc) from exc
+    updated = repo.get(request_id)
+    try:
+        from src.artifacts.share_notify import notify_new_grantees
+
+        notify_new_grantees(_artifacts().get(artifact["id"]) or artifact, diff, sharer=decider)
+    except Exception:
+        logger.warning("access-request: grantee notification failed for %s", request_id, exc_info=True)
+    return updated
+
+
+def decline(request_id: str, decider: Any) -> dict:
+    row, artifact = _load_for_decision(request_id, decider)
+    resolved = _reconcile(row, artifact, decider)
+    if resolved is not None:
+        return resolved
+    return _close(request_id, "declined", decider)
