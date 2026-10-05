@@ -8435,6 +8435,7 @@ function setTurnInFlight(on, { immediate = false } = {}) {
   // comes and goes many times inside one live turn: clearing the flag on any
   // of those would let a late `ready` frame call off a running turn.
   if (!_turnInFlight) _reattachGuessedTurn = false;
+  if (!_turnInFlight) clearActivityHint();
   syncActivityIndicator({ immediate });
   // Complaint 2 on #2156: the indicator at the foot of the transcript is
   // invisible to the one reader who most needs it — whoever scrolled up to
@@ -8925,6 +8926,7 @@ function _flushStreamingTail() {
  *  turn may never even get a done); all are no-ops after a normal finalize
  *  because the pointers are already null, so nothing double-attaches. */
 function _resetStreamingState() {
+  clearActivityHint();
   _flushStreamingTail();
   const article = currentAssistantArticle;
   const body = currentAssistantBody;

@@ -151,16 +151,10 @@ def _tool_call(call_id: str, name: str, args: dict) -> dict:
 
 
 def _tool_start(call_id: str, name: str) -> dict:
-    """The engine's announcement that the model has begun a tool call, sent
-    before the arguments exist. `_stream` adds one ahead of every
-    `tool-input-available` on its own; script it only to put a wait between
-    the two, as `composing` does."""
     return {"type": "tool-input-start", "toolCallId": call_id, "toolName": name}
 
 
 def _pause(steps: int) -> dict:
-    """Pacing only — `_stream` sleeps this many step delays and emits nothing,
-    the way a real turn goes quiet while the model writes a long argument."""
     return {"type": "stub-pause", "steps": steps}
 
 

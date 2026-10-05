@@ -126,7 +126,6 @@ const armed = () => timers.filter((t) => !t.cleared && !t.fired).map((t) => t.de
 
 // --- helpers ------------------------------------------------------------
 const iconEl = (name) => ({ name });
-/** The card headline a tool gets — the real one lives outside the block. */
 const _toolLabel = (tool) => "label:" + tool;
 const _isPreviewTool = (tool) => tool === "mcp__host__agnes_data_app_preview";
 const labelText = () => (thinkingEl ? thinkingEl.label.textContent : null);
@@ -627,7 +626,6 @@ def test_the_wait_names_itself_thinking_by_default():
 
 
 def test_a_started_tool_call_renames_the_wait_in_place():
-    """The reader sees the word change, not a second element arrive."""
     res = _node(
         """
         setTurnInFlight(true, { immediate: true });
@@ -642,15 +640,14 @@ def test_a_started_tool_call_renames_the_wait_in_place():
         """
     )
     assert res["before"] == "Thinking…"
-    assert res["after"] == "label:mcp__host__query…", "the card's own headline, so the two never disagree"
+    assert res["after"] == "label:mcp__host__query…", "the tool's generic label until its arguments arrive"
     assert res["onScreen"] == 1 and res["sameElement"] is True
 
 
 def test_a_hint_that_arrives_before_the_dots_is_what_they_say():
-    """The settle delay means the frame usually lands first."""
     res = _node(
         """
-        setTurnInFlight(true);                       // arms the settle timer
+        setTurnInFlight(true);
         noteActivityHint({ type: "activity", kind: "tool_input", tool: "Bash" });
         const early = labelText();
         elapse();
@@ -662,8 +659,6 @@ def test_a_hint_that_arrives_before_the_dots_is_what_they_say():
 
 
 def test_the_hint_dies_with_the_gap_it_described():
-    """The next frame of the turn ends the gap. A word left over from it would
-    describe work that is already on screen as a card."""
     res = _node(
         """
         setTurnInFlight(true, { immediate: true });
@@ -676,9 +671,6 @@ def test_the_hint_dies_with_the_gap_it_described():
 
 
 def test_a_call_that_never_becomes_a_card_is_not_announced():
-    """A question card and the data-app preview pane are their tools' whole UI
-    (see `handleFrame`'s `tool_call` case) — naming the tool would announce a
-    row that is not coming."""
     res = _node(
         """
         setTurnInFlight(true, { immediate: true });
@@ -706,8 +698,6 @@ def test_a_frame_that_names_no_tool_changes_nothing():
 
 
 def test_the_tool_name_reaches_the_page_as_text_never_as_markup():
-    """The name comes off an engine frame. It is written with `textContent`;
-    the placeholder's `innerHTML` stays a constant."""
     res = _node(
         """
         setTurnInFlight(true, { immediate: true });
@@ -720,10 +710,6 @@ def test_the_tool_name_reaches_the_page_as_text_never_as_markup():
 
 
 def test_an_activity_frame_seals_the_text_before_it_and_names_the_wait():
-    """Static guard for the wiring outside the block. The engine closes the
-    text stream before it announces the call, so the bubble is finished: left
-    open it keeps its caret for the whole time the arguments take, which reads
-    as a sentence that stopped mid-stream."""
     js = _read()
     body = js[js.index("function handleFrame(frame)") :]
     body = body[: body.index("\n}\n") + 3]
@@ -760,8 +746,6 @@ def test_every_frame_that_ends_the_gap_drops_the_hint():
 
 
 def test_the_word_is_muted_waits_its_turn_and_survives_reduced_motion():
-    """Discreet on purpose: a short hop between frames shows only the dots,
-    the word fades in once the wait is long enough to want an explanation."""
     css = CHAT_CSS.read_text(encoding="utf-8")
     rule = css[css.index(".msg-thinking-label {") :]
     rule = rule[: rule.index("}")]
@@ -771,4 +755,26 @@ def test_the_word_is_muted_waits_its_turn_and_survives_reduced_motion():
     reduced = reduced[reduced.index("prefers-reduced-motion") :]
     assert ".msg-thinking-label { animation: none; opacity: 1; }" in reduced[: reduced.index("\n}\n")], (
         "reduced motion shows the word outright — it is the information, not the decoration"
+    )
+
+
+def test_a_hint_does_not_outlive_its_turn():
+    res = _node(
+        """
+        setTurnInFlight(true, { immediate: true });
+        noteActivityHint({ type: "activity", kind: "tool_input", tool: "Bash" });
+        setTurnInFlight(false, { immediate: true });
+        setTurnInFlight(true, { immediate: true });
+        out({ label: labelText() });
+        """
+    )
+    assert res["label"] == "Thinking…"
+
+
+def test_a_reset_of_the_stream_drops_the_hint():
+    js = _read()
+    body = js[js.index("function _resetStreamingState() {") :]
+    body = body[: body.index("\n}\n")]
+    assert "clearActivityHint();" in body, (
+        "openSession and every new turn reset the stream, so a hint from another conversation or turn is dropped"
     )
