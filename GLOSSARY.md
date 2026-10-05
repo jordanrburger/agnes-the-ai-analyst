@@ -427,6 +427,18 @@ Who may reach what in Agnes, and where the groups that decide it come from.
 A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace or Okta. It only reads; it never changes the directory.
 _Avoid_: Group sync provider, directory connector, source
 
+## Usage
+
+What a person's sessions consumed and what that is worth.
+
+**Estimated Cost**:
+The dollar value of usage, priced from Agnes's price table for each model. It is an estimate, not a bill, and a subscription is not priced per token.
+_Avoid_: Spend, bill, charge
+
+**Unknown Cost**:
+The cost of usage on a model Agnes has no price for. It is shown as unknown, never as zero, and a total that includes it is marked incomplete (`cost_complete: false`).
+_Avoid_: Free, zero-cost, unpriced estimate
+
 ## CLI
 
 The `agnes` command-line tool an analyst runs on their own computer.
