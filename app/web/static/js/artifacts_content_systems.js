@@ -39,8 +39,8 @@
     if (!src || !doc || !window.AgnesMarkdown) return;
     let sections = [];
     try { sections = JSON.parse(doc.getAttribute("data-sections") || "[]"); } catch (_) { sections = []; }
-    const byId = {};
-    sections.forEach(function (s) { byId[s.id] = s; });
+    const byId = new Map();
+    sections.forEach(function (s) { byId.set(s.id, s); });
     const prefix = "CSMARK" + "XQ";
     const text = src.textContent.replace(/^[ \t]*<!--\s*cs:([a-z0-9-]+)\s*-->[ \t]*$/gm, function (_, id) {
       return "\n" + prefix + id + "\n";
@@ -49,7 +49,7 @@
     doc.querySelectorAll("p").forEach(function (p) {
       const t = p.textContent.trim();
       if (t.indexOf(prefix) !== 0) return;
-      const sec = byId[t.slice(prefix.length)];
+      const sec = byId.get(t.slice(prefix.length));
       const label = document.createElement("div");
       label.className = "csg-mark";
       if (sec) {

@@ -77,7 +77,7 @@ user sees there, and when to send them.
   token/component-bundle gallery every signed-in user can browse, and its
   *Content systems* tab opens `/artifacts/content-systems`, the gallery of
   ways to compose and write a document (built-in and Store ones) with a
-  guide and a worked example for each and an *Add content system* dialog. Rows open
+  guide for each (a worked example only for built-in ones, not Store ones) and an *Add content system* dialog. Rows open
   `/artifacts/{id}` — link (copy/rotate/password), People & access (the
   Reader / Commenter / Editor roles, who may comment and who sees the
   comments), versions with pin/delete, the Comments panel (passage and

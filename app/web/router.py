@@ -15630,7 +15630,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
 
     from src.content_systems.resolve import list_available
 
-    content_systems = list_available(str(user["id"]), limit=200)
+    content_systems = list_available(_content_system_viewer(user), limit=_ALL_CONTENT_SYSTEMS)
     return templates.TemplateResponse(
         request,
         "artifacts.html",
@@ -15722,6 +15722,9 @@ async def artifacts_design_systems_page(request: Request, user: dict = Depends(g
     )
 
 
+_ALL_CONTENT_SYSTEMS = 1_000_000
+
+
 def _content_system_viewer(user: dict) -> str:
     from app.artifacts.access import human_id
     from src.artifacts.service import ArtifactsService
@@ -15734,7 +15737,7 @@ def _content_system_cards(user: dict) -> list[dict]:
 
     viewer = _content_system_viewer(user)
     cards = []
-    for summary in resolve.list_available(viewer, limit=200):
+    for summary in resolve.list_available(viewer, limit=_ALL_CONTENT_SYSTEMS):
         try:
             found = resolve.resolve(summary["ref"], viewer)
         except resolve.ContentSystemError:
@@ -15808,8 +15811,11 @@ async def artifacts_content_system_detail_page(ref: str, request: Request, user:
             found = resolve.resolve(ref, viewer)
     except resolve.ContentSystemError as exc:
         raise HTTPException(status_code=404, detail="Content system not found") from exc
+    latest_ref = None
     if found.kind == "starter":
         builtin_slug = found.ref.split("/", 1)[1].split("@", 1)[0]
+        latest_ref = next((s.ref for s in starters.latest_versions() if s.slug == builtin_slug), None)
+    show_example = builtin_slug is not None and latest_ref == found.ref
     return templates.TemplateResponse(
         request,
         "artifacts_content_system_detail.html",
@@ -15821,7 +15827,9 @@ async def artifacts_content_system_detail_page(ref: str, request: Request, user:
             "builtin": found.kind == "starter",
             "publisher": found.header.publisher,
             "provenance": found.header.provenance,
-            "example": starters.example_markdown(builtin_slug) if builtin_slug else None,
+            "example": starters.example_markdown(builtin_slug) if show_example else None,
+            "latest_ref": latest_ref if builtin_slug and not show_example else None,
+            "latest_link": builtin_slug,
             "design_systems_count": len(svc.design_systems.list()),
             "content_systems_count": len(_content_system_cards(user)),
         },

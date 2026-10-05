@@ -17,6 +17,9 @@
 {% block page %}
 <div class="artifacts-content-system-page">
   <p class="csg-note csg-use" id="cs-use">Use it: <code>agnes artifact create … --content-system {{ ref }}</code>, or ask your agent to publish with this content system.</p>
+  {% if latest_ref %}
+  <p class="csg-note" id="cs-older-version">This is an older version. The worked example belongs to the latest version, <a href="/artifacts/content-systems/{{ latest_link }}">{{ latest_ref }}</a>.</p>
+  {% endif %}
   {% if example %}
   {{ ds.tabs(kind='button', aria_label='Content system views', items=[
        {'label': 'Worked example', 'data_tab': 'example', 'active': True},

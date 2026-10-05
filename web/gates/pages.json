@@ -295,7 +295,8 @@
     {
       "path": "/artifacts/content-systems",
       "maxDiffRatio": 0.001,
-      "masks": []
+      "masks": [],
+      "skip": "Behind the same artifacts feature switch as /artifacts, which the gate server cannot enable: validate_artifacts() requires Postgres app-state plus `artifacts.host` and `artifacts.object_store.bucket`. Redirects with the switch off, and is unblocked together with /artifacts."
     },
     {
       "path": "/artifacts/design-systems",
