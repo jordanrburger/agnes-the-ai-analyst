@@ -143,6 +143,57 @@ def test_hybrid_reads_a_materialized_table_built_from_service_tables(stored):
     assert r.json()["rows"] == [["service-copy"]]
 
 
+def _write_bigquery_extract_with_id_relation():
+    _write_bigquery_extract()
+    conn = duckdb.connect(str(Path(os.environ["DATA_DIR"]) / "extracts" / "bigquery" / "extract.duckdb"))
+    try:
+        conn.execute("""CREATE OR REPLACE TABLE "bq.ops.mat_svc" AS SELECT 'id-copy' AS v""")
+    finally:
+        conn.close()
+
+
+def _hybrid(stored, sql):
+    return stored.client.post("/api/query/hybrid", json={"sql": sql}, headers=_auth(stored.token))
+
+
+@pytest.mark.parametrize("sql", ["SELECT * FROM bigquery.mat_svc", "SELECT * FROM bigquery.main.mat_svc"])
+@pytest.mark.parametrize(
+    ("record", "readable"),
+    [([SERVICE_BASE], True), ([PASSTHROUGH_BASE], False), (None, False)],
+    ids=["service-base", "passthrough-base", "unrecorded"],
+)
+def test_hybrid_reads_a_materialized_table_by_its_catalog_name_only_when_its_lineage_allows(
+    stored, record, readable, sql
+):
+    stored.records["bq.ops.mat_svc"] = record
+    _write_bigquery_extract_with_id_relation()
+
+    r = _hybrid(stored, sql)
+
+    if readable:
+        assert r.status_code == 200, r.text
+        assert r.json()["rows"] == [["service-copy"]]
+    else:
+        assert r.status_code == 403, r.text
+        assert r.json()["detail"]["reason"] == "passthrough_path_unsupported"
+        assert "service-copy" not in r.text
+
+
+@pytest.mark.parametrize(
+    "sql", ['SELECT * FROM bigquery."bq.ops.mat_svc"', 'SELECT * FROM bigquery.main."bq.ops.mat_svc"']
+)
+@pytest.mark.parametrize("record", [[SERVICE_BASE], [PASSTHROUGH_BASE]], ids=["service-base", "passthrough-base"])
+def test_hybrid_never_reads_a_materialized_table_under_its_registry_id(stored, record, sql):
+    stored.records["bq.ops.mat_svc"] = record
+    _write_bigquery_extract_with_id_relation()
+
+    r = _hybrid(stored, sql)
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["reason"] == "passthrough_path_unsupported"
+    assert "id-copy" not in r.text
+
+
 def _policied_withheld_row():
     from src.repositories import table_registry_repo
 
