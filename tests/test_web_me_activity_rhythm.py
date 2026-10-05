@@ -234,7 +234,6 @@ def test_all_daily_metrics_match_scoped_period_totals(activity_page, seeded_app,
 
     conn = get_system_db()
     start = act.period_start(days)
-    # Both UTC boundaries, one row just outside, and another account.
     for i, (user, when) in enumerate(
         [
             ("analyst1", start),

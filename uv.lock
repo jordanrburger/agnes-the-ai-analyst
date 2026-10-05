@@ -111,6 +111,7 @@ dependencies = [
 [package.optional-dependencies]
 dev = [
     { name = "aiohttp" },
+    { name = "beautifulsoup4" },
     { name = "boto3" },
     { name = "faker" },
     { name = "fakeredis" },
@@ -227,6 +228,7 @@ requires-dist = [
     { name = "anthropic", extras = ["vertex"], specifier = ">=0.30.0" },
     { name = "argon2-cffi", marker = "extra == 'server'", specifier = ">=23.1.0" },
     { name = "authlib", marker = "extra == 'server'", specifier = ">=1.6.12" },
+    { name = "beautifulsoup4", marker = "extra == 'dev'", specifier = ">=4.12" },
     { name = "boto3", marker = "extra == 'dev'", specifier = ">=1.34" },
     { name = "boto3", marker = "extra == 'distribution'", specifier = ">=1.34" },
     { name = "boto3", marker = "extra == 'server'", specifier = ">=1.34" },

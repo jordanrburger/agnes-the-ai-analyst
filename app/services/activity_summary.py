@@ -290,8 +290,6 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
         logger.warning("could not bucket sessions per day for %s", user_id, exc_info=True)
         by_day = {}
 
-    # Keep the UTC calendar even if session reads fail: the independent token
-    # request still needs every date. Unknown session/prompt counts stay hidden.
     today = datetime.now(UTC).date()
     for offset in range(period_days - 1, -1, -1):
         date_ = today - timedelta(days=offset)
@@ -300,7 +298,6 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
         daily.append(
             {
                 "day": day,
-                # "21 Sep" — the label the chart's hover and axis show.
                 "label": f"{date_.day} {date_.strftime('%b')}",
                 "sessions": bucket.get("sessions", 0),
                 "prompts": bucket.get("prompts", 0),
@@ -384,7 +381,6 @@ def _team_display(name: str) -> tuple[str, str]:
             words[0] = words[0][0].upper() + words[0][1:]
             label = " ".join(words) + " group"
     initials = "".join(word[0] for word in words[:2]) if len(words) > 1 else (words[0][:2] if words else "")
-    # Single-word teams use their first letter; acronyms retain two letters.
     if label != name and len(words) == 1 and not words[0].isupper():
         initials = words[0][0]
     return label, initials.upper()

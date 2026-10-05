@@ -291,9 +291,6 @@
 </noscript>
 {% endblock %}
 
-{# One bar per UTC day. Sessions and prompts are server-drawn; token values
-   are filled from the shared request before their chart and table appear.
-   Each track carries the label and value used by its tooltip. #}
 {% macro day_bars(series, key, unit, uid, short=False, pending=False) %}
 {% set _max = 1 if pending else ((series | map(attribute=key) | max) or 1) %}
 {% set _n = series | length %}

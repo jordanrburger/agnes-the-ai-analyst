@@ -1,5 +1,3 @@
-// Execute the shipped page script against its rendered DOM, with controlled
-// network completion. Layout and native radio keys are checked in a browser.
 const fs = require('fs');
 const vm = require('vm');
 const { El, doc, win } = require('./dom_shim.js');
