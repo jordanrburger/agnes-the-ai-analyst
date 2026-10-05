@@ -57,6 +57,24 @@ class UsersPgRepository:
             row = conn.execute(sa.text("SELECT * FROM users WHERE email = :email"), {"email": email}).mappings().first()
         return dict(row) if row else None
 
+    def get_active_human_by_email_ci(self, email: str) -> Optional[Dict[str, Any]]:
+        from src.service_accounts import HUMAN_KIND
+
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM users WHERE lower(email) = lower(:email) AND active "
+                        "AND COALESCE(kind, :human_kind) = :human_kind "
+                        "ORDER BY created_at NULLS LAST, id LIMIT 1"
+                    ),
+                    {"email": email, "human_kind": HUMAN_KIND},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
     def get_by_email_ci(self, email: str) -> Optional[Dict[str, Any]]:
         """PG sibling of the DuckDB ``get_by_email_ci`` — case-insensitive
         identity lookup, oldest row wins."""

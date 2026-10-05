@@ -117,6 +117,10 @@ class ClientSessionsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
+    @property
+    def engine(self) -> Engine:
+        return self._engine
+
     def ensure_partition(self, conn: Connection, table: str, lower: date, upper: date) -> None:
         if table not in _PARTITIONED:
             raise ValueError(f"not a partitioned table: {table!r}")
@@ -162,6 +166,25 @@ class ClientSessionsPgRepository:
             return self.append_in(
                 conn, events, source=source, owner=owner, received_at=now, replace_source=replace_source
             )
+
+    def insert_batch_in(
+        self,
+        conn: Connection,
+        *,
+        received_at: datetime,
+        signal: str,
+        token_id: str | None,
+        owner_user_id: str | None,
+        body: bytes,
+    ) -> None:
+        at = _utc(received_at)
+        conn.execute(
+            sa.text(
+                "insert into telemetry_batches (received_on, received_at, signal, token_id, owner_user_id, body) "
+                "values (:day, :at, :signal, :token, :owner, :body)"
+            ),
+            {"day": at.date(), "at": at, "signal": signal, "token": token_id, "owner": owner_user_id, "body": body},
+        )
 
     def upsert_identity_in(self, conn: Connection, identity: Any, seen_at: datetime) -> tuple[str, str | None]:
         row = conn.execute(
