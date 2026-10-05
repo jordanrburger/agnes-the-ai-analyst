@@ -1459,3 +1459,27 @@ out.state = el.dataset.state;
     )
     assert out["state"] == "proposal"
     assert out["flag"] is None
+
+
+CONTACT_SENTENCE = "This note contains an email address or phone number. Check it before saving."
+CONTACT_ROW = '{ kind: "contact_details", reason: "email", excerpt: "", line: 0 }'
+
+
+def test_a_note_with_contact_details_says_so_and_not_that_it_is_an_instruction():
+    out = _run(
+        f"""
+newArticle(); deliver("c1", NOTE, ok({{ flags: [{CONTACT_ROW}] }})); _renderTurnUserNotes();
+out.flags = [...lines()[0].querySelectorAll(".cloud-chat-note-flag")].map((p) => p.textContent);
+"""
+    )
+    assert out["flags"] == [CONTACT_SENTENCE]
+
+
+def test_a_note_with_both_kinds_of_flag_shows_both_sentences():
+    out = _run(
+        f"""
+newArticle(); deliver("c1", NOTE, ok({{ flags: [{CONTACT_ROW}, {FLAG_ROW}] }})); _renderTurnUserNotes();
+out.flags = [...lines()[0].querySelectorAll(".cloud-chat-note-flag")].map((p) => p.textContent);
+"""
+    )
+    assert out["flags"] == [FLAG_SENTENCE, CONTACT_SENTENCE]

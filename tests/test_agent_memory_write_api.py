@@ -888,3 +888,22 @@ def test_the_rest_route_still_answers_id_and_status_only_for_a_flagged_note(env)
     )
     assert r.status_code == 201, r.text
     assert set(r.json()) == {"id", "status"}
+
+
+def test_write_memory_flags_contact_details_without_repeating_them(env):
+    from src.repositories import agent_memories_repo
+
+    agent, session = _notebook()
+    out = _write(agent, session, content="Send the weekly summary to jana.novak@example.com or call +420 777 123 456")
+
+    contact = [flag for flag in out["flags"] if flag["kind"] == "contact_details"]
+    assert len(contact) == 1
+    assert "jana.novak@example.com" not in str(contact) and "777" not in str(contact)
+    assert agent_memories_repo().get(out["id"])["status"] == "pending"
+
+
+def test_write_memory_does_not_flag_a_note_without_contact_details(env):
+    agent, session = _notebook()
+    out = _write(agent, session, content="Report volumes in hectolitres")
+
+    assert out["flags"] == []

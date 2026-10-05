@@ -3917,12 +3917,13 @@ function _renderUserNote(el, note) {
     if (note.origin === "observed" && note.reason) {
       main.appendChild(_userNoteLine("cloud-chat-note-reason", String(note.reason)));
     }
-    if (Array.isArray(note.flags) && note.flags.length) {
-      const warning =
-        note.state === "remembered"
-          ? "This note reads like an instruction to the assistant."
-          : "This note reads like an instruction to the assistant. Check it before saving.";
-      main.appendChild(_userNoteLine("cloud-chat-note-flag", warning));
+    const flags = Array.isArray(note.flags) ? note.flags.filter(Boolean) : [];
+    const check = note.state === "remembered" ? "" : " Check it before saving.";
+    if (flags.some((flag) => flag.kind !== "contact_details")) {
+      main.appendChild(_userNoteLine("cloud-chat-note-flag", `This note reads like an instruction to the assistant.${check}`));
+    }
+    if (flags.some((flag) => flag.kind === "contact_details")) {
+      main.appendChild(_userNoteLine("cloud-chat-note-flag", `This note contains an email address or phone number.${check}`));
     }
   }
   main.appendChild(_userNoteControls(el, note));
