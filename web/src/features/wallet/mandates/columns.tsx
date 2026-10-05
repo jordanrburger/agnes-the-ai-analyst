@@ -1,8 +1,8 @@
-import { Badge, Button, ButtonInline } from '@keboola/design'
+import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
 import type { Column } from '../../../patterns'
 import type { FinanceMandate, MandateStatus } from '../api/mandates'
-import { AgentName, PersonName, agentLabel, money, utcText } from '../ui'
+import { AgentName, PersonName, RowMenu, copyText, money, utcText } from '../ui'
 import { mandateHref } from '../detail/hrefs'
 import { SpaLink } from '../purchases/SpaLink'
 import { LimitsPopover } from './LimitsPopover'
@@ -89,12 +89,14 @@ function Status({ mandate }: { mandate: FinanceMandate }) {
 
 export interface MandateColumnOptions {
   canControl: boolean
+  onUser: (userId: string) => void
   onAgent: (agentId: string) => void
   onRevoke: (mandate: FinanceMandate) => void
 }
 
 export function mandateColumns({
   canControl,
+  onUser,
   onAgent,
   onRevoke,
 }: MandateColumnOptions): Column<FinanceMandate>[] {
@@ -102,32 +104,22 @@ export function mandateColumns({
     {
       id: 'funding_user',
       header: 'Funding User',
-      cell: (m) => <PersonName person={m.funding_user} />,
+      cell: (m) => <PersonName person={m.funding_user} detail />,
     },
     {
       id: 'agent',
       header: 'Agent',
-      cell: (m) => (
-        <span className="tw:flex tw:flex-col tw:items-start">
-          <AgentName agent={m.agent} />
-          <ButtonInline
-            type="button"
-            className={MUTED}
-            aria-label={`Show only mandates of ${agentLabel(m.agent)}`}
-            onClick={() => onAgent(m.agent.id)}
-          >
-            Show only
-          </ButtonInline>
-        </span>
-      ),
+      cell: (m) => <AgentName agent={m.agent} />,
     },
     {
       id: 'task',
       header: 'Task',
       cell: (m) => (
-        <span className="tw:flex tw:flex-col">
-          <span className="tw:whitespace-pre-wrap tw:break-words">
-            <SpaLink href={mandateHref(m.id)}>{m.task || m.id}</SpaLink>
+        <span className="tw:flex tw:min-w-56 tw:flex-col">
+          <span className="tw:line-clamp-2 tw:break-words" title={m.task || m.id}>
+            <SpaLink href={mandateHref(m.id)} title={m.task || m.id}>
+              {m.task || m.id}
+            </SpaLink>
           </span>
           <span className={MUTED}>Stated by the agent</span>
         </span>
@@ -152,16 +144,45 @@ export function mandateColumns({
     { id: 'expires', header: 'Expires', cell: (m) => utcText(m.expires_at) ?? 'Unknown' },
     { id: 'status', header: 'Status', cell: (m) => <Status mandate={m} /> },
   ]
-  if (canControl)
-    columns.push({
-      id: 'actions',
-      header: <span className="tw:sr-only">Actions</span>,
-      cell: (m) =>
-        m.status === 'active' ? (
-          <Button type="button" variant="danger" size="small" onClick={() => onRevoke(m)}>
-            Revoke
-          </Button>
-        ) : null,
-    })
+  columns.push({
+    id: 'actions',
+    header: <span className="tw:sr-only">Actions</span>,
+    cell: (m) => {
+      const task = m.task || m.id
+      return (
+        <RowMenu
+          label={`Actions for mandate ${task}`}
+          items={[
+            ...(m.funding_user.deleted
+              ? []
+              : [
+                  {
+                    key: 'user',
+                    label: 'Show only this person’s mandates',
+                    onSelect: () => onUser(m.funding_user.id),
+                  },
+                ]),
+            ...(m.agent.deleted
+              ? []
+              : [
+                  {
+                    key: 'agent',
+                    label: 'Show only this agent’s mandates',
+                    onSelect: () => onAgent(m.agent.id),
+                  },
+                ]),
+            {
+              key: 'copy',
+              label: 'Copy mandate ID',
+              onSelect: () => void copyText(m.id).catch(() => undefined),
+            },
+            ...(canControl && m.status === 'active'
+              ? [{ key: 'revoke', label: 'Revoke', danger: true, onSelect: () => onRevoke(m) }]
+              : []),
+          ]}
+        />
+      )
+    },
+  })
   return columns
 }

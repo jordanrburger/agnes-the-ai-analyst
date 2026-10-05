@@ -158,6 +158,7 @@ export function MandatesPanel({
   const closeRevoke = useCallback(() => setRevoking(null), [])
   const columns = mandateColumns({
     canControl,
+    onUser: (user) => onSearch({ ...search, user }),
     onAgent: (agent) => onSearch({ ...search, agent }),
     onRevoke: setRevoking,
   })
