@@ -81,6 +81,105 @@ def test_equivalent_negation_forms_are_not_a_change(candidate, existing):
     assert _contradiction_reasons(candidate, existing) == []
 
 
+def _long_fact(limits):
+    filler = " ".join(f"policy{chr(97 + i % 26)}{chr(97 + i // 26)}" for i in range(430))
+    return f"{filler} limits {limits}"
+
+
+LONG_LIMITS = "managers 5000 EUR analysts 500 EUR"
+LONG_SWAPPED = "managers 500 EUR analysts 5000 EUR"
+
+
+def test_long_fact_with_swapped_limits_in_one_clause_is_flagged():
+    first, swapped = _long_fact(LONG_LIMITS), _long_fact(LONG_SWAPPED)
+    assert len(_norm(first).split()) > 400
+    assert _is_duplicate_content(_norm(swapped), _norm(first))
+    assert _contradiction_reasons(swapped, first) == ["numeric_change"]
+
+
+def test_long_fact_with_a_moved_negation_is_flagged():
+    first = _long_fact("managers may approve analysts may not approve")
+    swapped = _long_fact("managers may not approve analysts may approve")
+    assert _contradiction_reasons(swapped, first) == ["negation"]
+
+
+def test_long_identical_fact_has_no_reasons():
+    first = _long_fact(LONG_LIMITS)
+    assert _contradiction_reasons(first.upper(), first) == []
+
+
+def test_long_reworded_fact_with_signals_is_kept_as_a_candidate():
+    first = _long_fact(LONG_LIMITS)
+    reworded = first.replace("limits", "caps")
+    assert _contradiction_reasons(reworded, first) == ["numeric_change"]
+
+
+def test_long_reworded_fact_without_signals_has_no_reasons():
+    first = _long_fact("managers may approve")
+    assert _contradiction_reasons(first.replace("limits", "caps"), first) == []
+
+
+def test_pure_clause_reorder_is_not_a_change():
+    first = "Managers may approve up to 5000 EUR; analysts may approve up to 500 EUR."
+    reordered = "Analysts may approve up to 500 EUR; managers may approve up to 5000 EUR."
+    assert _is_duplicate_content(_norm(reordered), _norm(first))
+    assert _contradiction_reasons(reordered, first) == []
+
+
+@pytest.mark.parametrize(
+    "candidate, existing",
+    [
+        (
+            "Limit is 5.000 EUR per invoice for every regional manager.",
+            "Limit is 5000 EUR per invoice for every regional manager.",
+        ),
+        (
+            "Limit is 5,000 EUR per invoice for every regional manager.",
+            "Limit is 5.000 EUR per invoice for every regional manager.",
+        ),
+        (
+            "Budget is 1.250.000 EUR for the whole region this fiscal year.",
+            "Budget is 1250000 EUR for the whole region this fiscal year.",
+        ),
+        (
+            "Budget is 1,250,000 EUR for the whole region this fiscal year.",
+            "Budget is 1.250.000 EUR for the whole region this fiscal year.",
+        ),
+        (
+            "The approval rate threshold is 5,5 percent of all invoices.",
+            "The approval rate threshold is 5.5 percent of all invoices.",
+        ),
+        (
+            "The approval rate threshold is 5.50 percent of all invoices.",
+            "The approval rate threshold is 5.5 percent of all invoices.",
+        ),
+    ],
+)
+def test_equivalent_number_spellings_are_not_a_change(candidate, existing):
+    assert _contradiction_reasons(candidate, existing) == []
+
+
+@pytest.mark.parametrize(
+    "candidate, existing",
+    [
+        (
+            "The approval rate threshold is 5.5 percent of all invoices.",
+            "The approval rate threshold is 55 percent of all invoices.",
+        ),
+        (
+            "Limit is 5.000 EUR per invoice for every regional manager.",
+            "Limit is 500 EUR per invoice for every regional manager.",
+        ),
+        (
+            "The approval rate threshold is 5.5 percent of all invoices.",
+            "The approval rate threshold is 5.6 percent of all invoices.",
+        ),
+    ],
+)
+def test_different_numbers_are_a_change(candidate, existing):
+    assert _contradiction_reasons(candidate, existing) == ["numeric_change"]
+
+
 def test_retention_days_change_is_numeric():
     assert _contradiction_reasons(
         "Log retention is 7 days for all production services.",

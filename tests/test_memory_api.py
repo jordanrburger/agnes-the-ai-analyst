@@ -807,6 +807,26 @@ class TestMemoryCreateContradictingFacts:
         assert second.json()["duplicate"] is False
         assert len(_contradictions(c, admin)) == 1
 
+    def test_long_fact_with_swapped_limits_is_stored_and_flagged(self, seeded_app):
+        c = seeded_app["client"]
+        admin = seeded_app["admin_token"]
+        filler = " ".join(f"policy{chr(97 + i % 26)}{chr(97 + i // 26)}" for i in range(430))
+        first = _post_memory(c, admin, f"{filler} limits managers 5000 EUR analysts 500 EUR")
+        second = _post_memory(c, admin, f"{filler} limits managers 500 EUR analysts 5000 EUR")
+        assert second.status_code == 201
+        assert second.json()["id"] != first.json()["id"]
+        assert second.json()["duplicate"] is False
+        assert len(_contradictions(c, admin)) == 1
+
+    def test_reordered_clauses_still_dedup(self, seeded_app):
+        c = seeded_app["client"]
+        admin = seeded_app["admin_token"]
+        first = _post_memory(c, admin, "Managers may approve up to 5000 EUR; analysts may approve up to 500 EUR.")
+        second = _post_memory(c, admin, "Analysts may approve up to 500 EUR; managers may approve up to 5000 EUR.")
+        assert second.json()["id"] == first.json()["id"]
+        assert second.json()["duplicate"] is True
+        assert _contradictions(c, admin) == []
+
     def test_equivalent_negation_wording_still_dedups(self, seeded_app):
         c = seeded_app["client"]
         admin = seeded_app["admin_token"]
