@@ -2942,7 +2942,9 @@ class _ResolvedBigQueryProject:
         return bool(self.value) and project == bigquery_attach_url_project(self.value)
 
     def matches_url(self, url: str | None) -> bool:
-        return bool(self.value) and url == self.value
+        from connectors.bigquery.access import attach_url_matches, bigquery_attach_url_projects
+
+        return bool(self.value) and attach_url_matches(url, bigquery_attach_url_projects(self.value))
 
 
 def _withhold_stale_bigquery(

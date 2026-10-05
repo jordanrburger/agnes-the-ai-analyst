@@ -19,6 +19,12 @@
   compares the extract's attach target with the resolved data project and
   detaches the service BigQuery source while they differ, so a query on a
   BigQuery service view fails until the rebuild lands.
+- **An extract built before this release keeps serving BigQuery service views
+  after the upgrade and is rewritten at startup.** Its attach target names
+  only the data project; it matches while that project is unchanged, even
+  when a separate billing project resolves, and every process queues an
+  `analytics-rebuild` job at startup that rewrites it with the billing
+  project.
 - **Keboola auto-discovery no longer overwrites a table registered under the
   same id after its plan was built.** The row is skipped and counted in
   `skipped`. Registering a table re-checks its id under the table lock and

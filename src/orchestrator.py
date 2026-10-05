@@ -195,6 +195,57 @@ def _get_extracts_dir() -> Path:
     return data_dir / "extracts"
 
 
+def bigquery_attach_url_drift(extracts_dir: Path) -> tuple[str, str] | None:
+    bq_extract = extracts_dir / "bigquery" / "extract.duckdb"
+    if not bq_extract.exists():
+        return None
+    try:
+        from connectors.bigquery.access import bigquery_attach_url, bigquery_projects
+
+        projects = bigquery_projects()
+    except Exception:
+        return None
+    if projects is None or not str(projects.data or "").strip():
+        return None
+    try:
+        ro = _open_duckdb(str(bq_extract), read_only=True)
+    except Exception:
+        return None
+    try:
+        row = ro.execute("SELECT url FROM _remote_attach WHERE alias='bq'").fetchone()
+    except Exception:
+        row = None
+    finally:
+        try:
+            ro.close()
+        except Exception:
+            pass
+    if not row or not row[0]:
+        return None
+    expected_url = bigquery_attach_url(projects)
+    if row[0] == expected_url:
+        return None
+    return str(row[0]), expected_url
+
+
+def queue_bigquery_attach_rewrite_if_drifted(extracts_dir: Path | None = None) -> bool:
+    drift = bigquery_attach_url_drift(extracts_dir if extracts_dir is not None else _get_extracts_dir())
+    if drift is None:
+        return False
+    from src.repositories import jobs_repo
+
+    row = jobs_repo().enqueue("analytics-rebuild", payload={}, idempotency_key="analytics-rebuild")
+    logger.info(
+        "BigQuery extract records %r but the resolved projects give %r; queued analytics-rebuild job %s "
+        "(deduped=%s) to rewrite it",
+        drift[0],
+        drift[1],
+        row.get("id"),
+        row.get("deduped"),
+    )
+    return True
+
+
 def _parquet_magic_ok(f, size: int) -> bool:
     """Cheap structural check on an ALREADY-OPEN parquet file handle — not a
     full parse. Leaves the handle positioned at offset 0 on return, ready
@@ -495,39 +546,10 @@ class SyncOrchestrator:
                 raise
 
     def _sync_bq_remote_attach_with_overlay(self, extracts_dir: Path) -> None:
-        bq_extract = extracts_dir / "bigquery" / "extract.duckdb"
-        if not bq_extract.exists():
+        drift = bigquery_attach_url_drift(extracts_dir)
+        if drift is None:
             return
-        try:
-            from connectors.bigquery.access import bigquery_attach_url, bigquery_projects
-
-            projects = bigquery_projects()
-        except Exception:
-            return
-        if projects is None or not str(projects.data or "").strip():
-            return
-        # Read-only handle, separate connection — orchestrator's rebuild
-        # connection is per-call and hasn't ATTACHed extracts yet at
-        # this pre-pass point, so this won't fight a file lock.
-        try:
-            ro = _open_duckdb(str(bq_extract), read_only=True)
-        except Exception:
-            return
-        try:
-            row = ro.execute("SELECT url FROM _remote_attach WHERE alias='bq'").fetchone()
-        except Exception:
-            row = None
-        finally:
-            try:
-                ro.close()
-            except Exception:
-                pass
-        if not row or not row[0]:
-            return
-        current_url = row[0]
-        expected_url = bigquery_attach_url(projects)
-        if current_url == expected_url:
-            return
+        current_url, expected_url = drift
         logger.info(
             "BQ remote_attach drift detected: extract.duckdb has %r, "
             "overlay has %r — regenerating extract via "

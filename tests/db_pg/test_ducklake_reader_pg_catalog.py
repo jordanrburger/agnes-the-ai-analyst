@@ -205,3 +205,31 @@ def test_pg_catalog_reader_reopens_without_bigquery_while_the_extract_is_on_a_mo
     assert ds._read_conn.execute("SELECT path FROM duckdb_databases() WHERE database_name = 'bq'").fetchall() == [
         ("new-proj",)
     ]
+
+
+def test_pg_catalog_reader_keeps_bigquery_for_a_pre_upgrade_extract_once_a_billing_project_resolves(
+    ducklake_reader_pg_env, monkeypatch
+):
+    import src.ducklake_session as ds
+    from tests._remote_attach_gate_util import allow_every_remote_source
+    from tests.helpers.bigquery_mode import set_bigquery_connection_mode
+    from tests.test_stale_bigquery_attach import _bigquery_extension_available, _resolve_projects, _write_bq_extract
+
+    if not _bigquery_extension_available():
+        pytest.skip("DuckDB 'bigquery' extension unavailable")
+    data_dir = ducklake_reader_pg_env["data_dir"]
+    monkeypatch.setattr("src.db.get_metadata_token", lambda: "service-token")
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(data_dir / "no-adc.json"))
+    set_bigquery_connection_mode("service")
+    _register_remote("bigquery", "y_service")
+    allow_every_remote_source(monkeypatch)
+    _write_bq_extract(data_dir, "project=data-proj")
+    _resolve_projects(monkeypatch, data="data-proj", billing="bill-proj")
+
+    ds.get_ducklake_read().close()
+
+    assert _bigquery_extension_loaded(ds._read_conn)
+    assert {"bigquery", "bq"} <= _databases(ds._read_conn)
+    assert ds._read_conn.execute("SELECT path FROM duckdb_databases() WHERE database_name = 'bq'").fetchall() == [
+        ("data-proj",)
+    ]

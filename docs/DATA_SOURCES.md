@@ -308,6 +308,15 @@ service BigQuery source while they differ: a query on a BigQuery service view
 fails rather than read the old project. A data project Agnes cannot work out
 withholds it too.
 
+An extract built before the billing project was recorded in its attach target
+(`project=<data>` with no `billing_project`) is not withheld for that alone:
+it matches while its data project equals the resolved one, and keeps billing
+its view queries to the data project until it is rewritten. Every process
+checks the extract at startup and, when its attach target differs from the
+resolved one, queues an `analytics-rebuild` job that rewrites it, so an
+upgrade does not wait for the next sync. A recorded `billing_project` that
+differs from the resolved one is withheld like a data project move.
+
 ### Registering BigQuery tables
 
 Two ways, both API-first (no manual `table_registry` SQL).
