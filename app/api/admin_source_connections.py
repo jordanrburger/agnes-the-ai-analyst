@@ -1564,17 +1564,17 @@ _NOT_BIGQUERY = object()
 def _bigquery_projects_now(source_type: object) -> object:
     if source_type != "bigquery":
         return _NOT_BIGQUERY
-    from app.api.admin import resolved_bigquery_projects
+    from app.api.admin import bigquery_state_now
 
-    return resolved_bigquery_projects()
+    return bigquery_state_now()
 
 
 def _rebuild_bigquery_extract_after(background: BackgroundTasks, projects_before: object) -> None:
     if projects_before is _NOT_BIGQUERY:
         return
-    from app.api.admin import rebuild_bigquery_extract_if_projects_moved
+    from app.api.admin import rebuild_bigquery_extract_if_changed
 
-    rebuild_bigquery_extract_if_projects_moved(background, projects_before)
+    rebuild_bigquery_extract_if_changed(background, projects_before)
 
 
 def _enforcement_write_lease(source_type: object) -> contextlib.AbstractContextManager[None]:

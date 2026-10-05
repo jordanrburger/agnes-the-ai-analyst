@@ -199,6 +199,12 @@ fails rather than read the old project. A data project Agnes cannot work out
 withholds it too. The extract's own jobs and view queries bill to the resolved
 billing project.
 
+A connection or table write that changes which tables read as passthrough
+queues the same rebuild (the `analytics-rebuild` job on a role-split
+deployment), so the analytics database drops the view of a table that became
+passthrough without waiting for the next sync; until it lands, the readers
+refuse statements that name that table.
+
 All of these writes, and every table write, take one lock in turn, so two
 admins cannot each pass the check against a state the other is changing. A
 write that cannot get the lock within 15 seconds answers

@@ -265,3 +265,30 @@ def test_attaching_views_requires_an_explicit_passthrough_set():
     assert parameter.default is inspect.Parameter.empty
     with pytest.raises(TypeError):
         SyncOrchestrator()._attach_and_create_views(None, "bigquery", "unused.duckdb")
+
+
+def test_the_rebuild_a_mode_change_queues_drops_the_master_view(mixed_instance, monkeypatch):
+    import app.api.admin as admin
+    from src.orchestrator import SyncOrchestrator
+
+    set_bigquery_connection_mode("service", connection_id="bq-pt", default=False)
+    SyncOrchestrator().rebuild()
+    assert _read("SELECT v FROM ue") == [("passthrough-row-read-as-service",)]
+    before = admin.bigquery_state_now()
+
+    set_bigquery_connection_mode("passthrough", connection_id="bq-pt", default=False)
+    monkeypatch.setattr("connectors.bigquery.extractor.rebuild_from_registry", lambda conn=None: {})
+
+    class _Inline:
+        def add_task(self, fn, *args, **kwargs):
+            fn(*args, **kwargs)
+
+    assert admin.rebuild_bigquery_extract_if_changed(_Inline(), before) is True
+    from src.db import get_analytics_db_readonly
+
+    conn = get_analytics_db_readonly()
+    try:
+        assert "ue" not in _views(conn)
+        assert "svc" in _views(conn)
+    finally:
+        conn.close()

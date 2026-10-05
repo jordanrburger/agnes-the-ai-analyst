@@ -100,6 +100,9 @@
   dialog, Unregister, the settings page and the setup wizard ask). The audit
   rows record the widened tables. Registry rows carry
   `enforcement_shared_with`.
+- **A write that changes which BigQuery tables read as passthrough queues a
+  rebuild**, so the analytics database drops the view of a table that became
+  passthrough at once instead of at the next sync.
 - **BigQuery enforcement writes take one lock with a 15-second wait.** A
   write that cannot get it answers 409 `enforcement_change_in_progress` and
   changes nothing; retry it.

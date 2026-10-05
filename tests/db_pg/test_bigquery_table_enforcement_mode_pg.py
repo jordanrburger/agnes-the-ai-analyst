@@ -440,3 +440,22 @@ def test_a_mode_write_while_the_modes_are_unresolvable_answers_503_and_writes_no
     assert r.status_code == 503, r.text
     assert r.json()["detail"]["reason"] == "enforcement_unresolvable"
     assert table_registry_repo().get("bq_t")["enforcement_mode"] is None
+
+
+def test_a_table_mode_change_queues_the_rebuild(bq, monkeypatch):
+    import app.api.admin as admin
+
+    if not bq["pg"]:
+        pytest.skip("table overrides are Postgres-only")
+    _seed("bq_t")
+    calls: list[int] = []
+    monkeypatch.setattr(admin, "_schedule_bq_materialize", lambda background: calls.append(1) or False)
+
+    r = _put(bq, "bq_t", {"enforcement_mode": "passthrough"})
+    assert r.status_code == 200, r.text
+    assert calls == [1]
+
+    calls.clear()
+    r = _put(bq, "bq_t", {"description": "same mode"})
+    assert r.status_code == 200, r.text
+    assert calls == []

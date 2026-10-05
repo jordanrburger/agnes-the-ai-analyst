@@ -9134,6 +9134,38 @@ def rebuild_bigquery_extract_if_projects_moved(background: BackgroundTasks, befo
     return True
 
 
+class BigQueryStateBefore(NamedTuple):
+    projects: object
+    protected: frozenset[str] | None
+
+
+def _protected_bigquery_table_ids() -> frozenset[str] | None:
+    from src.source_access.modes import load_snapshot
+    from src.source_access.refusals import EnforcementUnresolvable
+
+    try:
+        return frozenset(str(r.get("id")) for r in load_snapshot().protected_rows())
+    except EnforcementUnresolvable:
+        return None
+
+
+def bigquery_state_now() -> BigQueryStateBefore:
+    return BigQueryStateBefore(projects=resolved_bigquery_projects(), protected=_protected_bigquery_table_ids())
+
+
+def rebuild_bigquery_extract_if_changed(background: BackgroundTasks, before: BigQueryStateBefore) -> bool:
+    if rebuild_bigquery_extract_if_projects_moved(background, before.projects):
+        return True
+    if before.protected is not None and _protected_bigquery_table_ids() == before.protected:
+        return False
+    try:
+        _schedule_bq_materialize(background)
+    except Exception:
+        logger.exception("Could not schedule the BigQuery rebuild after an enforcement mode change")
+        return False
+    return True
+
+
 def _run_bigquery_materialize_with_timeout(
     background: BackgroundTasks,
 ) -> dict[str, Any]:
@@ -10986,6 +11018,7 @@ def update_table(
         from src.source_access.modes import TableModeChange, gate_table_change
 
         _mode_change = TableModeChange()
+        _protected_before: frozenset[str] | None = None
         # Whether this PUT actually CHANGED the stored access policy, and the
         # values it left behind. Computed inside the `if updates:` block below;
         # pre-seeded here because the dedicated `access_policy.set`/`.clear`
@@ -11508,6 +11541,8 @@ def update_table(
                 {**merged, "id": table_id, "enforcement_mode": _final_enforcement_mode},
                 confirm_widen=_confirm_widen,
             )
+            if "bigquery" in ((existing or {}).get("source_type"), merged.get("source_type")):
+                _protected_before = _protected_bigquery_table_ids()
             _clearing_policy = _policy_body_written and not _final_access_policy_sql
             if _clearing_policy:
                 repo.set_access_policy(table_id, sql=None, note=None, updated_by=user.get("email"))
@@ -11606,7 +11641,9 @@ def update_table(
     # policy-only) edit changes nothing the rebuild reads, and on a large
     # registry that rebuild costs minutes — see `_bq_extract_affected`.
     after = repo.get(table_id) or {}
-    if _bq_extract_affected(existing, after):
+    if _bq_extract_affected(existing, after) or (
+        _protected_before is not None and _protected_bigquery_table_ids() != _protected_before
+    ):
         _schedule_bq_materialize(background)
     if after.get("source_type") == "snowflake" and after.get("query_mode") == "remote":
         # The POST-update name, not `existing`'s. `sync_state.table_id ==
