@@ -1,0 +1,118 @@
+import re
+
+from typer.testing import CliRunner
+
+from cli.main import app
+
+runner = CliRunner()
+
+
+def _plain(text):
+    return re.sub(r"\x1b\[[0-9;]*m", "", text)
+
+
+class _Resp:
+    def __init__(self, status, body=None):
+        self.status_code, self._body = status, body or {}
+        self.text = str(self._body)
+
+    def json(self):
+        return self._body
+
+
+def test_ingest_status_json(monkeypatch):
+    import cli.commands.admin_usage as mod
+
+    monkeypatch.setattr(
+        mod,
+        "api_get",
+        lambda path, **kw: _Resp(200, {"unassigned_sessions": 2}) if path == "/api/admin/telemetry/ingest" else _Resp(404),
+    )
+    r = runner.invoke(app, ["admin", "telemetry", "ingest-status", "--json"])
+    assert r.exit_code == 0 and '"unassigned_sessions": 2' in r.output
+
+
+def test_ingest_status_text(monkeypatch):
+    import cli.commands.admin_usage as mod
+
+    body = {
+        "last_received_at": None,
+        "sessions": {"total": 7, "last_24h": 3},
+        "unassigned_sessions": 2,
+        "claimed_sessions": 1,
+        "identities": {"total": 4, "unassigned": 2},
+    }
+    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(200, body))
+    r = runner.invoke(app, ["admin", "telemetry", "ingest-status"])
+    out = _plain(r.output)
+    assert r.exit_code == 0
+    assert "last batch: never" in out
+    assert "sessions: 7 (3 in 24 h), unassigned 2, claimed 1" in out
+    assert "identities: 4 (2 unassigned)" in out
+
+
+def test_identities_passes_filters(monkeypatch):
+    import cli.commands.admin_usage as mod
+
+    seen = {}
+
+    def fake(path, **kw):
+        seen.update(path=path, params=kw.get("params"))
+        return _Resp(200, {"identities": []})
+
+    monkeypatch.setattr(mod, "api_get", fake)
+    r = runner.invoke(app, ["admin", "telemetry", "identities", "--unassigned", "--limit", "5", "--json"])
+    assert r.exit_code == 0 and seen == {
+        "path": "/api/admin/telemetry/identities",
+        "params": {"unassigned": True, "limit": 5},
+    }
+
+
+def test_identities_text(monkeypatch):
+    import cli.commands.admin_usage as mod
+
+    rows = [
+        {"id": "i1", "kind": "email", "value": "a@b.c", "user_email": None, "sessions": 2},
+        {"id": "i2", "kind": "host", "value": "h", "user_email": "anna@example.com", "sessions": 0},
+    ]
+    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(200, {"identities": rows}))
+    out = _plain(runner.invoke(app, ["admin", "telemetry", "identities"]).output)
+    assert "unassigned" in out and "anna@example.com" in out and "(2 sessions)" in out
+
+
+def test_assign_and_unassign(monkeypatch):
+    import cli.commands.admin_usage as mod
+
+    calls = []
+    monkeypatch.setattr(
+        mod,
+        "api_put",
+        lambda path, **kw: calls.append(("put", path, kw.get("json"))) or _Resp(200, {"reowned_sessions": 3}),
+    )
+    monkeypatch.setattr(mod, "api_delete", lambda path, **kw: calls.append(("delete", path, None)) or _Resp(204))
+    assert runner.invoke(app, ["admin", "telemetry", "assign", "id-1", "anna@example.com"]).exit_code == 0
+    assert runner.invoke(app, ["admin", "telemetry", "unassign", "id-1"]).exit_code == 0
+    assert calls == [
+        ("put", "/api/admin/telemetry/identities/id-1", {"user": "anna@example.com"}),
+        ("delete", "/api/admin/telemetry/identities/id-1", None),
+    ]
+
+
+def test_identity_id_is_path_encoded(monkeypatch):
+    import cli.commands.admin_usage as mod
+
+    seen = []
+    monkeypatch.setattr(mod, "api_delete", lambda path, **kw: seen.append(path) or _Resp(204))
+    runner.invoke(app, ["admin", "telemetry", "unassign", "a/b c"])
+    assert seen == ["/api/admin/telemetry/identities/a%2Fb%20c"]
+
+
+def test_not_found_hints_next_step(monkeypatch):
+    import cli.commands.admin_usage as mod
+
+    monkeypatch.setattr(
+        mod, "api_delete", lambda path, **kw: _Resp(404, {"detail": {"code": "identity_not_found"}})
+    )
+    r = runner.invoke(app, ["admin", "telemetry", "unassign", "nope"])
+    assert r.exit_code == 1
+    assert "agnes admin telemetry identities" in _plain(r.output)
