@@ -113,7 +113,7 @@ def page_state(artifact: dict, user: Any) -> tuple[RequestState, dict | None]:
     repo = _repo()
     uid = human_id(user)
     pending = repo.pending_for(artifact["id"], uid)
-    if pending is not None:
+    if pending is not None and not _stale(pending):
         return RequestState.PENDING, pending
     declined = repo.latest_for(artifact["id"], uid, status="declined")
     if _within_cooldown(declined):

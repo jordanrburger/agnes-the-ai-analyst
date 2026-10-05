@@ -460,6 +460,8 @@ def test_stale_pending_is_superseded_by_a_fresh_request(env):
             sa.text("UPDATE artifact_access_requests SET created_at = :t"),
             {"t": datetime.now(UTC) - svc.PENDING_RENOTIFY_AFTER - timedelta(minutes=1)},
         )
+    state, _ = svc.page_state(svc.resolve_link(env["sid"]), _user("req1"))
+    assert state is svc.RequestState.FORM
     fresh, created = svc.create_request(env["sid"], _user("req1"), "new")
     assert created is True and fresh["id"] != row["id"] and fresh["message"] == "new"
     assert svc._repo().get(row["id"])["status"] == "cancelled"
