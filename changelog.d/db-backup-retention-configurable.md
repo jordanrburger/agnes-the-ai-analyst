@@ -11,7 +11,7 @@
   night's restore canary, and a sweep that fails alerts. The newest
   earlier backup is always kept until tonight's has passed its restore
   canary. The default is 8, the number the old `-mtime +7` sweep kept
-  (today's plus seven older), so no instance changes behaviour on upgrade.
+  (today's plus seven older), so no instance changes behavior on upgrade.
 
   A dump's size follows the database, and a schema migration can move it a
   long way in one night: adding a stored tsvector took one instance's dump

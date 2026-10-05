@@ -1136,7 +1136,7 @@ const SECTION_META = {
   },
   retention: {
     title: "Retention",
-    help: "web_journeys_days: how many days to keep web_journey_samples rows (client-measured web-chat journey timings, #2951) before the daily retention-prune sweep deletes them. Default 90; 0 keeps them forever. Read fresh by the sweep, so a save applies at the next run without a restart. daily_backups_days: how many nightly state backups the VM backup job keeps, the new one included (default 8, the pre-setting behaviour; at least 1); older ones are removed before the dump and the limit is applied to the new one once its canary passes; read on every run. The other opt-in retention windows (sync_history_days, llm_usage_days, ...) predate this section and stay instance.yaml/env-only.",
+    help: "web_journeys_days: how many days to keep web_journey_samples rows (client-measured web-chat journey timings, #2951) before the daily retention-prune sweep deletes them. Default 90; 0 keeps them forever. Read fresh by the sweep, so a save applies at the next run without a restart. daily_backups_days: how many nightly state backups the VM backup job keeps, the new one included (default 8, the pre-setting behavior; at least 1); older ones are removed before the dump and the limit is applied to the new one once its canary passes; read on every run. The other opt-in retention windows (sync_history_days, llm_usage_days, ...) predate this section and stay instance.yaml/env-only.",
   },
 };
 // Danger-zone sections (extra confirmation dialog before saving) — driven
