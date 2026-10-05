@@ -1071,21 +1071,8 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] {
     border: 1px solid transparent;
 }
 
-html[data-ui-layout="rail"] .rail-history #pinned-chat-list {
-    max-height: calc((var(--rail-row-h) + 2px) * 5.5);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    --rail-fade: 16px;
-    --rail-fade-top: 0px;
-    --rail-fade-bottom: 0px;
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0, black var(--rail-fade-top), black calc(100% - var(--rail-fade-bottom)), transparent 100%);
-            mask-image: linear-gradient(to bottom, transparent 0, black var(--rail-fade-top), black calc(100% - var(--rail-fade-bottom)), transparent 100%);
-}
-html[data-ui-layout="rail"] .rail-history #pinned-chat-list.is-fade-top {
-    --rail-fade-top: var(--rail-fade);
-}
-html[data-ui-layout="rail"] .rail-history #pinned-chat-list.is-fade-bottom {
-    --rail-fade-bottom: var(--rail-fade);
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id].is-over-limit {
+    display: none;
 }
 
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] + li[data-id],

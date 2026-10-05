@@ -1012,16 +1012,19 @@ class TestRailChatHistory:
         css = web_client.get("/static/css/rail.css").text
         assert "rail-chatsec.is-collapsed" not in css
 
-    def test_every_pin_stays_in_the_sidebar_and_scrolls_past_five(self, web_client):
+    def test_the_sidebar_shows_ten_chats_pins_first(self, web_client):
         js = web_client.get("/static/js/rail_history.js").text
-        for gone in ("RAIL_PIN_LIMIT", "more pinned", "is-over-limit"):
-            assert gone not in js, "pins are never hidden behind a link"
-        assert "function keepActivePinInView()" in js
-        assert "function syncPinFade()" in js
+        assert "const RAIL_RECENT_LIMIT = 10;" in js
+        cap = js.split("function capChats() {", 1)[1].split("\n  }\n", 1)[0]
+        assert cap.index('"pinned-chat-list"') < cap.index('"chat-list"'), "pins spend the budget first"
+        assert "RAIL_RECENT_LIMIT" in cap
+        for gone in ("more pinned", "syncPinFade", "keepActivePinInView"):
+            assert gone not in js, "one list: no separate pin scroll, fade or link"
+        chat_js = web_client.get("/static/js/chat.js").text
+        assert "const RAIL_RECENT_LIMIT = 10;" in chat_js, "keep the two renderers in step"
         css = web_client.get("/static/css/rail.css").text
-        pins = css.split('html[data-ui-layout="rail"] .rail-history #pinned-chat-list {', 1)[1].split("}", 1)[0]
-        assert "max-height: calc((var(--rail-row-h) + 2px) * 5.5);" in pins, "five rows and a half, so the sixth says there is more"
-        assert "overflow-y: auto;" in pins and "overscroll-behavior: contain;" in pins
+        assert ".cloud-chat-list li[data-id].is-over-limit {\n    display: none;" in css
+        assert 'html[data-ui-layout="rail"] .rail-history #pinned-chat-list {' not in css
 
     def test_rail_history_absent_without_chat_grant(self, web_client, admin_cookie, monkeypatch):
         """No chat reachability → no history section, no New chat item, no

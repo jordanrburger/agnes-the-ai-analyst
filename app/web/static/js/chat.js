@@ -3719,7 +3719,7 @@ let _sessionsCache = [];
  *  rail whose recent list is five rows on /library and unbounded on /chat is
  *  one list with two contradictory contracts. Keep the two in step.
  *  Topnav is unaffected — its conversations column is full-height and uncapped. */
-const RAIL_RECENT_LIMIT = 8;
+const RAIL_RECENT_LIMIT = 10;
 
 /** A conversation the caller never started: a scheduled run, or one agent
  *  delegating a sub-request to another. Both create a REAL session owned by
@@ -3785,12 +3785,6 @@ async function loadSidebar() {
     for (const s of shown.filter(s => s.pinned)) pinnedUl.appendChild(_makeSidebarItem(s));
   }
   if (pinnedUl) {
-    // RAIL — the presence of the Pinned section's own list is what identifies
-    // it. A capped, ungrouped "Recent" feed: the server already sorts
-    // pinned-first then most-recent-first, so the head of the list is the most
-    // recent work, and the rest lives on /chats behind the rail's Chats row.
-    // See RAIL_RECENT_LIMIT for why a cap is right here and was wrong before
-    // that page existed. Pins are above and uncapped.
     const recent = shown.filter(s => !s.pinned && !_isBackgroundRun(s)).slice(0, RAIL_RECENT_LIMIT);
     for (const s of recent) ul.appendChild(_makeSidebarItem(s));
   } else {

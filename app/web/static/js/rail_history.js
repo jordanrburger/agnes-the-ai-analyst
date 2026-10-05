@@ -9,11 +9,6 @@
 // other page chat.js isn't loaded, so we fetch the caller's sessions and render
 // the same rows, wiring each to a /chat?session=<id> navigation.
 //
-// The recent feed is CAPPED (RAIL_RECENT_LIMIT); the Chats row ABOVE the lists
-// is the way to the rest of them (/chats). Pins are never capped. See the note
-// further down for why this is not the five-row cap that was deliberately
-// removed.
-//
 // Pinning is server-side state (`chat_sessions.pinned_at`, PUT
 // /api/chat/sessions/{id}/pin). Pinned rows go into their OWN section — the
 // <ul id="pinned-chat-list"> above the feed — on BOTH paths, which is why
@@ -58,10 +53,7 @@
   // handful of rows and the pins — and an uncapped scroll box full of a hundred
   // titles actively works against it, because it reads as the only list there
   //
-  // Pins are NOT capped. The shelf is hand-curated and small by construction,
-  // and hiding a pin would break the one promise pinning makes.
-  //
-  const RAIL_RECENT_LIMIT = 8;
+  const RAIL_RECENT_LIMIT = 10;
 
   const navToggle = document.getElementById("rail-collapse-toggle");
   const railEl = document.querySelector("html[data-ui-layout='rail'] .rail");
@@ -142,25 +134,15 @@
     syncFade();
   }
 
-  function syncPinFade() {
-    const pinned = document.getElementById("pinned-chat-list");
-    if (!pinned) return;
-    const max = pinned.scrollHeight - pinned.clientHeight;
-    pinned.classList.toggle("is-fade-top", pinned.scrollTop > 1);
-    pinned.classList.toggle("is-fade-bottom", max > 1 && pinned.scrollTop < max - 1);
-  }
-  const pinnedScroller = document.getElementById("pinned-chat-list");
-  if (pinnedScroller) pinnedScroller.addEventListener("scroll", syncPinFade, { passive: true });
-
-  function keepActivePinInView() {
-    const pinned = document.getElementById("pinned-chat-list");
-    if (!pinned || pinned.scrollHeight <= pinned.clientHeight) return;
-    const active = pinned.querySelector(":scope > li.is-active, :scope > li.active");
-    if (!active) return;
-    const box = pinned.getBoundingClientRect();
-    const row = active.getBoundingClientRect();
-    if (row.top < box.top || row.bottom > box.bottom) {
-      pinned.scrollTop += row.top - box.top - (box.height - row.height) / 2;
+  function capChats() {
+    let shown = 0;
+    for (const id of ["pinned-chat-list", "chat-list"]) {
+      const list = document.getElementById(id);
+      if (!list) continue;
+      list.querySelectorAll(":scope > li[data-id]").forEach((li) => {
+        li.classList.toggle("is-over-limit", shown >= RAIL_RECENT_LIMIT);
+        shown += 1;
+      });
     }
   }
 
@@ -171,8 +153,7 @@
     };
     const empty = document.getElementById("cloud-chat-empty-state");
     if (empty && rowsIn("pinned-chat-list") > 0) empty.hidden = true;
-    keepActivePinInView();
-    syncPinFade();
+    capChats();
     syncHistoryFade();
   }
 
@@ -360,9 +341,6 @@
       pinnedList.innerHTML = "";
       for (const s of pinned) pinnedList.appendChild(makeRow(s));
     }
-    // The server already sorts pinned-first then most-recent-first, so the head
-    // of this list IS the most recent work — no grouping, no headers, and the
-    // rest is one click away in /chats (see RAIL_RECENT_LIMIT above).
     for (const s of dated.slice(0, RAIL_RECENT_LIMIT)) list.appendChild(makeRow(s));
     if (emptyEl) emptyEl.hidden = shown.length > 0;
     // Reveal/hide each section for what it now holds, and re-apply its state.

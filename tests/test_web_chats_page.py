@@ -1875,16 +1875,14 @@ class TestRailWorkingSet:
         assert "on" not in _classes("/chat")
         assert "on" not in _classes("/library")
 
-    def test_both_renderers_cap_the_recent_feed_but_never_the_pins(self):
+    def test_both_renderers_cap_the_feed_and_pins_share_the_budget(self):
         for path in (RAIL_JS, CHAT_JS):
             js = path.read_text(encoding="utf-8")
             assert "RAIL_RECENT_LIMIT" in js, f"{path.name} must cap the rail's recent feed"
-            assert re.search(r"RAIL_RECENT_LIMIT\s*=\s*8", js), f"{path.name}: same limit in both renderers"
+            assert re.search(r"RAIL_RECENT_LIMIT\s*=\s*10", js), f"{path.name}: same limit in both renderers"
             assert "slice(0, RAIL_RECENT_LIMIT)" in js
-        # The cap is applied to the UNPINNED feed and to nothing else — asserted
-        # on the exact loops rather than on a slice of the file, so a later edit
-        # that moved the cap onto the pinned list would fail here.
         rail_js = RAIL_JS.read_text(encoding="utf-8")
+        assert "function capChats()" in rail_js, "one ten-row budget across pins and recents"
         assert "for (const s of dated.slice(0, RAIL_RECENT_LIMIT))" in rail_js
         assert "for (const s of pinned) pinnedList.appendChild" in rail_js
         chat_js = CHAT_JS.read_text(encoding="utf-8")

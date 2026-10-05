@@ -168,23 +168,14 @@ def test_both_renderers_call_the_pin_endpoint_with_put():
 # --- A pin can never be hidden ------------------------------------------
 
 
-def test_the_recent_cap_never_reaches_the_pins():
-    """The rail's recent feed is capped again (RAIL_RECENT_LIMIT), now that
-    "View all chats" → /chats gives the cap a destination — but the cap applies
-    to the DATED feed only. Pinned rows live in their own uncapped section, and
-    hiding one would break the single promise pinning makes.
-
-    This is not the old apparatus coming back: no truncation pass, no
-    MutationObserver, no persisted expanded-state, and no per-row `hidden` —
-    the renderer simply slices the list it draws. Both absences are asserted so
-    the machinery cannot return under cover of the cap."""
+def test_pins_and_recents_share_one_ten_row_budget():
     js = _read(RAIL_JS)
-    assert "li.hidden" not in js, "no per-row hiding — the cap is a slice, not a truncation pass"
+    assert "li.hidden" not in js, "the cap is a class the stylesheet hides, not per-row hidden"
     assert "new MutationObserver" not in js, "the truncation observer must stay retired"
-    # The cap is applied to the DATED feed and to nothing else; the pinned list
-    # is filled from its own unsliced collection.
+    assert "const RAIL_RECENT_LIMIT = 10;" in js
     assert "for (const s of dated.slice(0, RAIL_RECENT_LIMIT))" in js
-    assert "for (const s of pinned) pinnedList.appendChild" in js, "pins must never be capped"
+    cap = js.split("function capChats() {", 1)[1].split("\n  }\n", 1)[0]
+    assert cap.index('"pinned-chat-list"') < cap.index('"chat-list"'), "pins come first in the budget"
 
 
 # --- Rename / Delete flows ---------------------------------------------
