@@ -290,32 +290,6 @@ def _trust_optin_command(server_url: str = "") -> str:
 
 
 def _unattended_trust_optin_sentence(server_url: str = "") -> str:
-    """The same command, addressed to a person rather than to its reader.
-
-    The unattended branch exists because the reader is an agent relaying a
-    script. Telling *that* reader to "re-run with `<command>`" sent it at a
-    machine-wide settings write — the one Claude Code's auto mode may refuse
-    outright, for the reason the sentence before had just given. So the
-    message offered, as its alternative, a path that is not the reader's to
-    take: the agent relayed the command, the human said "I approve it", and
-    the approval had nowhere to go.
-
-    Naming who runs it costs one clause and removes the wall. The reason is
-    part of the fix, not decoration — an agent told only "run it yourself"
-    still tries, then reports a bare refusal that reads as a broken install.
-
-    Every clause here is a norm or a possibility, never a prediction about the
-    classifier — because the classifier is not predictable from here. Measured
-    on one machine: an interactive session refused the write; one headless
-    `claude -p --permission-mode auto` run refused it too ("This command
-    requires approval"); another, with different allowed directories, did not,
-    and let an agent hand-write its own invented trust line into real
-    user-scope settings. "Auto mode will stop it" and "approving in chat will
-    not help" are both false somewhere in that spread — an agent that asks you
-    to approve its own run of this command has, in fact, handed it back to
-    itself. So the message says whose change it is and what may happen, and
-    leaves the prediction out.
-    """
     return (
         "Declaring it once instead is that same machine-wide settings write, so it is yours to "
         f"make rather than an agent's: run `{_trust_optin_command(server_url)}` yourself at a "

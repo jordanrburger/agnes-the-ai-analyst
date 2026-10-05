@@ -697,22 +697,13 @@ class TestThePruneContractIsStatedHonestly:
         assert self._env(settings) == ["$defaults", *marketplace_trust_entries(self.DEAD)]
 
 
-# --------------------------------------------------------------------------
-# The unattended branch talks to an agent. It must not ask it to do the thing
-# it just said is not done unattended.
-# --------------------------------------------------------------------------
 
-# Phrases that address the reader as the one who will execute the command.
-# In the unattended branch that reader is, by construction, not a person.
 _READER_IMPERATIVES = (
     "re-run with",
     "re-run it with",
     "or re-run",
 )
 
-# A claim about what auto mode DOES needs a hedge; a claim about whose change
-# it is does not. Split on sentence boundaries so one hedged clause elsewhere
-# cannot launder an unhedged promise.
 _HEDGES = ("may", "might", "can refuse", "could", "not guaranteed", "sometimes")
 
 
@@ -728,7 +719,6 @@ def _is_hedged(sentence: str) -> bool:
     return any(re.search(rf"\b{re.escape(h)}\b", sentence.lower()) for h in _HEDGES)
 
 
-# Phrases that hand the command to a human instead.
 _HUMAN_RUN_MARKERS = (
     "yourself",
     "a person",
@@ -738,29 +728,12 @@ _HUMAN_RUN_MARKERS = (
 
 
 class TestTheUnattendedMessageDoesNotSendTheAgentIntoAWall:
-    """Reported from a real install: the agent relayed the opt-in, the human
-    said "I approve it", and the command could not run.
-
-    The unattended branch exists precisely because the reader is an agent
-    relaying a script. Its first half says the write "applies to every project
-    on this machine, so it is not done unattended" — and its second half told
-    that same reader to re-run a command that performs exactly that write.
-    Claude Code's auto mode blocks it for the stated reason, so the path the
-    message offered as the alternative is unreachable from where the message
-    is read. The human then has an approval they cannot spend.
-
-    The command stays in the message — it is the real way to opt in. What
-    changes is who the message says runs it.
-    """
-
     def _sentence(self, url="https://agnes.example.com"):
         from cli.commands.init import _unattended_trust_optin_sentence
 
         return _unattended_trust_optin_sentence(url)
 
     def test_the_sentence_still_carries_the_whole_command(self):
-        """Re-framing must not strip the information, same rule as the
-        trust entries above."""
         sentence = self._sentence()
         assert "agnes init --force --trust-marketplace-host" in sentence
         assert "--server-url https://agnes.example.com" in sentence
@@ -777,30 +750,15 @@ class TestTheUnattendedMessageDoesNotSendTheAgentIntoAWall:
         assert not offenders, f"addressed to the agent as an action: {offenders}"
 
     def test_it_says_why_the_agent_cannot_just_run_it(self):
-        """Without the reason the agent tries anyway and reports a bare
-        refusal, which reads as a broken install rather than a design."""
         lowered = self._sentence().lower()
         assert "auto mode" in lowered
         assert any(w in lowered for w in ("refuse", "block", "cannot run", "will not run"))
 
     def test_the_classifier_is_not_promised_to_stop_it(self):
-        """Measured, not assumed: one interactive session refused the write,
-        one headless `claude -p --permission-mode auto` run refused it too,
-        and another — different allowed directories — did not, and let an
-        agent hand-write its own invented trust line into real user-scope
-        settings. Any indicative claim about what auto mode does is therefore
-        false on some surface we ship, in one direction or the other.
-
-        So the rule is structural rather than a phrase blacklist: a blacklist
-        of the literal first draft ("will block") waves through "auto mode
-        blocks the write" and "auto mode stops it every time", which are the
-        same promise. Every sentence that speaks about auto mode must hedge.
-        """
         for sentence in _auto_mode_sentences(self._sentence()):
             assert _is_hedged(sentence), f"states auto mode's behaviour as certain: {sentence!r}"
 
     def test_the_hedge_rule_rejects_the_promises_a_blacklist_waved_through(self):
-        """Non-vacuity for the rule above, with the cases that motivated it."""
         for promise in (
             "Auto mode blocks the write when an agent attempts it.",
             "Auto mode refuses the write on your behalf.",
@@ -812,8 +770,6 @@ class TestTheUnattendedMessageDoesNotSendTheAgentIntoAWall:
             assert not all(_is_hedged(s) for s in found), f"unhedged promise accepted: {promise!r}"
 
     def test_the_sentence_still_says_whose_change_it_is(self):
-        """The hedge rule alone would accept a message that says nothing. The
-        norm is the half that survived from the first draft."""
         lowered = self._sentence().lower()
         assert "yours to" in lowered or "not an agent" in lowered or "rather than an agent" in lowered
 
@@ -829,14 +785,6 @@ class TestTheUnattendedMessageDoesNotSendTheAgentIntoAWall:
 
 
 class TestTheInteractiveFailurePathStillTalksToAPerson:
-    """Non-vacuity for the class above: the re-framing is scoped, not global.
-
-    When the write fails after someone answered "yes" at the prompt, a human
-    is at the keyboard by construction. Telling *them* to re-run the command
-    is correct, and turning that into "run it yourself" everywhere would be
-    cargo-culting the fix into the one place it does not apply.
-    """
-
     def test_a_failed_write_still_tells_the_operator_to_re_run(self, init_env, monkeypatch):
         monkeypatch.setattr("cli.commands.init._stdin_is_interactive", lambda: True)
         monkeypatch.setattr("typer.confirm", lambda *a, **k: True)
