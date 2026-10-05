@@ -269,6 +269,12 @@ def _send(repo: Any, notice: dict[str, Any], holders: dict[str, dict[str, Any]])
             complete = False
             continue
         if muted:
+            if user["id"] not in delivered:
+                try:
+                    repo.record_notice_delivery(notice["id"], user["id"])
+                except Exception:
+                    logger.exception("wallet notice %s skip for user %s could not be recorded", notice["id"], user["id"])
+                    complete = False
             continue
         if user["id"] not in delivered:
             try:

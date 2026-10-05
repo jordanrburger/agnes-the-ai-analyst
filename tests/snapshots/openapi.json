@@ -114044,7 +114044,7 @@
     },
     "/api/v1/wallet/notice-settings": {
       "get": {
-        "description": "Your own Agent Wallet email preference, which notices you are eligible for, and whether email works here.\n\nThe preference only filters notices you already receive: `wallet_notices` for people who manage the Agent Wallet,\n`addressed_only` for everyone else, such as a Funding User. Any signed-in person may read and set their own\npreference; it never widens which notices they receive. In-app delivery is never turned off.",
+        "description": "Your own Agent Wallet email preference, which notices you are eligible for, and whether email works here.\n\nThe preference only filters notices you already receive: `wallet_notices` for people who manage the Agent Wallet,\n`addressed_only` for everyone else, such as a Funding User. Any signed-in person may read and set their own\npreference; it never widens which notices they receive. In-app delivery is turned off only for the informational\nkinds you hide (`muted_kinds`); urgent kinds and anything in Needs action are always delivered.",
         "operationId": "get_notice_settings_api_v1_wallet_notice_settings_get",
         "parameters": [
           {

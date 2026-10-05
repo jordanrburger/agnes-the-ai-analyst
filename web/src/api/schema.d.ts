@@ -24600,7 +24600,8 @@ export interface paths {
          *
          *     The preference only filters notices you already receive: `wallet_notices` for people who manage the Agent Wallet,
          *     `addressed_only` for everyone else, such as a Funding User. Any signed-in person may read and set their own
-         *     preference; it never widens which notices they receive. In-app delivery is never turned off.
+         *     preference; it never widens which notices they receive. In-app delivery is turned off only for the informational
+         *     kinds you hide (`muted_kinds`); urgent kinds and anything in Needs action are always delivered.
          */
         get: operations["get_notice_settings_api_v1_wallet_notice_settings_get"];
         /**

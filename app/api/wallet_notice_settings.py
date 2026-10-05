@@ -76,7 +76,8 @@ def get_notice_settings(user: dict = Depends(require_human_credential)):
 
     The preference only filters notices you already receive: `wallet_notices` for people who manage the Agent Wallet,
     `addressed_only` for everyone else, such as a Funding User. Any signed-in person may read and set their own
-    preference; it never widens which notices they receive. In-app delivery is never turned off.
+    preference; it never widens which notices they receive. In-app delivery is turned off only for the informational
+    kinds you hide (`muted_kinds`); urgent kinds and anything in Needs action are always delivered.
     """
     repo = wallet_repo()
     return _settings(user, repo.get_notice_settings(user["id"]), repo.get_muted_kinds(user["id"]))
@@ -110,15 +111,13 @@ def set_notice_settings(
                 status_code=422,
                 detail={"code": "notice_kind_not_mutable", "kinds": refused, "allowed": list(MUTABLE_NOTICE_KINDS)},
             )
-    repo = wallet_repo()
-    mode = repo.get_notice_settings(user["id"])
+    (before, before_muted), (mode, muted) = wallet_repo().set_notice_preferences(
+        user["id"], body.email_mode, body.muted_kinds
+    )
     params: dict[str, Any] = {}
     if body.email_mode is not None:
-        before, mode = repo.set_notice_settings(user["id"], body.email_mode)
         params.update(before=before, after=mode)
-    muted = repo.get_muted_kinds(user["id"])
     if body.muted_kinds is not None:
-        before_muted, muted = repo.set_muted_kinds(user["id"], body.muted_kinds)
         params.update(muted_before=before_muted, muted_after=muted)
     log_safe(
         user_id=user["id"],

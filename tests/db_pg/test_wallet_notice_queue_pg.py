@@ -541,6 +541,29 @@ def test_overview_hides_only_the_callers_muted_kinds(env, settings_client):
     assert {topup, merchant, action} <= {n["id"] for n in log}
 
 
+def test_muted_recipient_is_recorded_so_a_later_retry_after_unmute_does_not_send(env, mail, settings_client, monkeypatch):
+    reader = _reader(env)
+    _mute(settings_client, reader, ["wallet.topup"])
+    notice_id = _notice(env, "t3", "wallet.topup", {"amount_atomic": USD})
+    import app.notifications as notifications
+
+    real = notifications.publish_notification
+
+    def flaky(user_id, payload):
+        if user_id == "fin1":
+            raise RuntimeError("down")
+        return real(user_id, payload)
+
+    monkeypatch.setattr(notifications, "publish_notification", flaky)
+    _deliver(env)
+    row = env["repo"].get_notice(notice_id)
+    assert "reader1" in (row["delivered_to"] or [])
+    monkeypatch.setattr(notifications, "publish_notification", real)
+    _mute(settings_client, reader, [])
+    _deliver(env)
+    assert "reader1" not in {u for u, k in mail["sent"] if k == "wallet.topup"}
+
+
 def test_delivery_skips_a_muted_recipient_and_does_not_retry(env, mail, settings_client):
     reader = _reader(env)
     _mute(settings_client, reader, ["wallet.topup"])

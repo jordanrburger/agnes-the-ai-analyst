@@ -10,6 +10,7 @@ import {
   type EmailMode,
   type NoticeSettings,
 } from '../api/noticeSettings'
+import { overviewKeys } from '../api/overview'
 import { errorText } from '../format'
 import { useWalletApi } from '../shell/useWalletOverview'
 
@@ -53,6 +54,7 @@ function EmailForm({ settings }: { settings: NoticeSettings }) {
     mutationFn: (next: { mode: EmailMode; muted: string[] }) => client.set(next.mode, next.muted),
     onSuccess: (data) => {
       queryClient.setQueryData(noticeSettingsKeys.all, data)
+      void queryClient.invalidateQueries({ queryKey: overviewKeys.all })
       setMode(data.email_mode)
       setMuted(data.muted_kinds)
     },

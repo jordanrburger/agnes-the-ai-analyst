@@ -1805,21 +1805,8 @@ class WalletPgRepository:
         return str(mode) if mode else "all"
 
     def set_notice_settings(self, user_id: str, mode: str) -> tuple[str, str]:
-        if mode not in NOTICE_EMAIL_MODES:
-            raise ValueError(f"unknown email mode: {mode}")
-        with self._engine.begin() as conn:
-            before = conn.execute(
-                sa.text("SELECT email_mode FROM wallet_notice_settings WHERE user_id = :u FOR UPDATE"), {"u": user_id}
-            ).scalar()
-            conn.execute(
-                sa.text(
-                    "INSERT INTO wallet_notice_settings (user_id, email_mode) VALUES (:u, :m)"
-                    " ON CONFLICT (user_id) DO UPDATE SET email_mode = EXCLUDED.email_mode,"
-                    " updated_at = CURRENT_TIMESTAMP"
-                ),
-                {"u": user_id, "m": mode},
-            )
-        return str(before) if before else "all", mode
+        (before, _), (after, _) = self.set_notice_preferences(user_id, mode, None)
+        return before, after
 
     def get_muted_kinds(self, user_id: str) -> list[str]:
         with self._engine.connect() as conn:
@@ -1828,23 +1815,30 @@ class WalletPgRepository:
             ).scalar()
         return sorted(kinds or [])
 
-    def set_muted_kinds(self, user_id: str, kinds: Sequence[str]) -> tuple[list[str], list[str]]:
-        after = sorted(set(kinds))
+    def set_notice_preferences(
+        self, user_id: str, mode: str | None, kinds: Sequence[str] | None
+    ) -> tuple[tuple[str, list[str]], tuple[str, list[str]]]:
+        if mode is not None and mode not in NOTICE_EMAIL_MODES:
+            raise ValueError(f"unknown email mode: {mode}")
         with self._engine.begin() as conn:
-            before = conn.execute(
-                sa.text("SELECT muted_kinds FROM wallet_notice_settings WHERE user_id = :u FOR UPDATE"),
+            row = conn.execute(
+                sa.text("SELECT email_mode, muted_kinds FROM wallet_notice_settings WHERE user_id = :u FOR UPDATE"),
                 {"u": user_id},
-            ).scalar()
+            ).first()
+            before_mode = str(row.email_mode) if row and row.email_mode else "all"
+            before_kinds = sorted(row.muted_kinds or []) if row else []
+            after_mode = mode if mode is not None else before_mode
+            after_kinds = sorted(set(kinds)) if kinds is not None else before_kinds
             conn.execute(
                 sa.text(
                     "INSERT INTO wallet_notice_settings (user_id, email_mode, muted_kinds)"
-                    " VALUES (:u, 'all', CAST(:k AS text[]))"
-                    " ON CONFLICT (user_id) DO UPDATE SET muted_kinds = EXCLUDED.muted_kinds,"
-                    " updated_at = CURRENT_TIMESTAMP"
+                    " VALUES (:u, :m, CAST(:k AS text[]))"
+                    " ON CONFLICT (user_id) DO UPDATE SET email_mode = EXCLUDED.email_mode,"
+                    " muted_kinds = EXCLUDED.muted_kinds, updated_at = CURRENT_TIMESTAMP"
                 ),
-                {"u": user_id, "k": after},
+                {"u": user_id, "m": after_mode, "k": after_kinds},
             )
-        return sorted(before or []), after
+        return (before_mode, before_kinds), (after_mode, after_kinds)
 
     def claim_notice(self, notice_id: str) -> bool:
         with self._engine.begin() as conn:
