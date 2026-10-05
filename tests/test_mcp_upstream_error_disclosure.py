@@ -247,7 +247,7 @@ def test_transport_tool_error_hides_the_upstream_address_from_an_agent_session(s
                 source={"id": "src_err"},
                 original_name="lookup",
                 arguments={},
-                caller_user_id="analyst1",
+                caller="analyst1",
                 tool_id="err.lookup",
                 caller_agent_id="agent-err",
             )

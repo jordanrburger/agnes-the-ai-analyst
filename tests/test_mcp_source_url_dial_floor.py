@@ -256,7 +256,7 @@ def test_transport_refusal_raised_at_the_dial_gets_the_seam_message(seeded_app):
                 source={"id": "src_race_mcp"},
                 original_name="lookup",
                 arguments={},
-                caller_user_id="analyst1",
+                caller="analyst1",
                 tool_id="race.mcp",
             )
         )
