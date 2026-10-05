@@ -241,16 +241,16 @@ class TestScopeFilter:
 
 
 class _Items:
-    def __init__(self, bodies: Dict[str, Any]) -> None:
+    def __init__(self, bodies: dict[str, Any]) -> None:
         self.bodies = bodies
-        self.calls: List[str] = []
+        self.calls: list[str] = []
 
-    async def __call__(self, access_token: str, drive_id: str, item_id: str) -> Dict[str, Any]:
+    async def __call__(self, access_token: str, drive_id: str, item_id: str) -> dict[str, Any]:
         self.calls.append(item_id)
         return self.bodies[item_id]
 
 
-def _preexisting_job(connection_id: str, *, running: bool) -> Dict[str, Any]:
+def _preexisting_job(connection_id: str, *, running: bool) -> dict[str, Any]:
     from src.repositories import jobs_repo
 
     job = jobs_repo().enqueue(

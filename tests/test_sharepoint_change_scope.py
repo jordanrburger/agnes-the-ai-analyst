@@ -77,11 +77,11 @@ def _assess(connection: dict[str, Any]) -> change_scope.DriveAssessment:
 
 
 class _FakeItems:
-    def __init__(self, bodies: Dict[str, Any]) -> None:
+    def __init__(self, bodies: dict[str, Any]) -> None:
         self.bodies = bodies
-        self.calls: List[str] = []
+        self.calls: list[str] = []
 
-    async def __call__(self, access_token: str, drive_id: str, item_id: str) -> Dict[str, Any]:
+    async def __call__(self, access_token: str, drive_id: str, item_id: str) -> dict[str, Any]:
         self.calls.append(item_id)
         body = self.bodies[item_id]
         if isinstance(body, Exception):
@@ -91,7 +91,7 @@ class _FakeItems:
 
 @pytest.fixture
 def items_graph(monkeypatch):
-    def install(bodies: Optional[Dict[str, Any]] = None) -> _FakeItems:
+    def install(bodies: dict[str, Any] | None = None) -> _FakeItems:
         fake = _FakeItems(bodies or {})
         monkeypatch.setattr(change_scope.graph_client, "get_drive_item", fake)
         return fake
@@ -99,7 +99,7 @@ def items_graph(monkeypatch):
     return install
 
 
-def _classify(items: List[Dict[str, Any]], folder_ids: Optional[set] = None) -> str:
+def _classify(items: list[dict[str, Any]], folder_ids: set | None = None) -> str:
     return asyncio.run(change_scope.classify_items("tok", DRIVE, items, folder_ids or {FOLDER}))
 
 
