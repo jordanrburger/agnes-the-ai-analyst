@@ -548,6 +548,23 @@ class TestAdminNavDoesNotCollapse:
         assert 'setItem("agnes.adminNav.collapsed"' not in ADMIN_NAV_JS
         assert "is-collapsed" not in ADMIN_NAV_JS
 
+    def test_admin_mode_in_the_rail_does_not_collapse_either(self, seeded_app, monkeypatch) -> None:
+        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
+        c = seeded_app["client"]
+        headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+        admin_text = c.get("/admin/users", headers=headers).text
+        assert '<nav class="rail rail-admin-mode"' in admin_text
+        assert 'id="rail-toggle"' not in admin_text, "admin mode offers a collapse it does not have"
+        assert 'id="rail-toggle"' in c.get("/library", headers=headers).text
+        boot = RAIL_HTML.split("var nav = document.currentScript.parentNode;", 1)[1].split("var KEY", 1)[0]
+        assert "nav.classList.contains('rail-admin-mode')" in boot, "a stored collapse would squeeze admin mode to icons"
+        bail = RAIL_TOGGLE_JS.split('const KEY = "agnes.rail.collapsed";', 1)[0]
+        assert 'rail.classList.contains("rail-admin-mode")) return;' in bail, "the shortcut would collapse admin mode"
+        for gone in ("is-flyout", "rail-icon-mode", "placeFlyout", "stripMode"):
+            assert gone not in ADMIN_NAV_JS, gone
+        assert ".rail-icon-mode .rail-admin" not in RAIL_CSS
+        assert "is-flyout" not in RAIL_CSS
+
     def test_css_carries_no_collapsed_state(self) -> None:
         css = Path("app/web/static/css/admin-nav.css").read_text(encoding="utf-8")
         assert ".admin-nav.is-collapsed" not in css
@@ -745,7 +762,7 @@ class TestRailCollapsePreference:
 
         lib_text = c.get("/library", headers=self._auth(seeded_app["admin_token"])).text
         assert '<nav class="rail"' in lib_text
-        assert "rail-admin-mode" not in lib_text
+        assert "rail-admin-mode" not in lib_text.split("<nav class=", 1)[1].split(">", 1)[0]
 
     def test_every_builder_keeps_the_app_rail_not_the_admin_default(self, seeded_app, monkeypatch) -> None:
         """The JS builders live under /admin/* for routing reasons but are
@@ -803,15 +820,13 @@ class TestRailCollapsePreference:
     def test_one_consolidated_toggle_with_correct_aria(self, seeded_app, monkeypatch) -> None:
         """ONE `#rail-toggle` in the logo row, not two separate controls —
         the old admin-only `#rail-icon-toggle` tap affordance is gone
-        entirely, replaced by this single control everywhere."""
+        entirely, replaced by this single control."""
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
         c = seeded_app["client"]
         admin_text = c.get("/admin/users", headers=self._auth(seeded_app["admin_token"])).text
         assert 'id="rail-icon-toggle"' not in admin_text
         assert "js/rail_icon_mode.js" not in admin_text
-        assert admin_text.count('id="rail-toggle"') == 1
-        assert 'aria-expanded="true"' in admin_text.split('id="rail-toggle"', 1)[1][:200]
-        assert "Collapse navigation" in admin_text.split('id="rail-toggle"', 1)[1][:200]
+        assert 'id="rail-toggle"' not in admin_text
 
         lib_text = c.get("/library", headers=self._auth(seeded_app["admin_token"])).text
         assert 'id="rail-icon-toggle"' not in lib_text
@@ -1006,14 +1021,14 @@ class TestRailCollapseCss:
         chip = re.search(r"\.rail-i:hover \.rail-i-label,\s*[^{]*\.rail-i:focus-visible \.rail-i-label \{([^}]*)\}", css)
         assert chip, "no label chip for a hovered or focused row in the collapsed strip"
         body = chip.group(1)
-        assert "position: fixed;" in body, "the admin list scrolls, and a scroll clip would cut an absolute chip off"
+        assert "position: fixed;" in body, "the rail scrolls, and a scroll clip would cut an absolute chip off"
         assert "left: 62px;" in body
         assert "top: var(--rail-chip-y" in body
         assert "pointer-events: none;" in body
         assert "z-index: var(--rail-z-chip);" in body
         selector = css[: chip.start(1)].rsplit("}", 1)[-1]
         assert ":not(.rail-menu-open)" in selector, "a chip must not paint over an open rail menu"
-        assert ":not(:has(.is-flyout, .rail-getstarted.is-open))" in selector, "a chip must not paint over an open flyout"
+        assert ":not(:has(.rail-getstarted.is-open))" in selector, "a chip must not paint over an open setup card"
         focus = selector.split(",", 1)[1]
         assert ":not(:hover) .rail-i:focus-visible" in focus, "a focused row and a hovered row would show two chips"
         assert '"--rail-chip-y"' in RAIL_MENU_JS
@@ -1067,25 +1082,6 @@ class TestRailCollapseCss:
         assert "admin_nav_docs" not in scroll, "inside the scroll area the menu would be clipped"
         assert 'getElementById("railDocsMenu")' in RAIL_MENU_JS
 
-    def test_admin_sections_open_as_a_flyout_in_the_strip(self) -> None:
-        css = re.sub(r"/\*.*?\*/", "", self._desktop_block(), flags=re.S)
-        flyout = css.split(".rail.rail-icon-mode .rail-admin-group.is-flyout > .rail-admin-group__body {", 1)[1].split("}", 1)[0]
-        assert "display: flex;" in flyout
-        assert "position: fixed;" in flyout, "the admin list scrolls, and its clip would cut an absolute flyout off"
-        assert "left: 62px;" in flyout
-        assert "top: var(--rail-flyout-top" in flyout
-        assert "max-height: calc(100vh - 32px);" in flyout
-        assert "z-index: var(--rail-z-popover);" in flyout
-        sections = css.split(".rail.rail-icon-mode .rail-admin-nav__sections {", 1)[1].split("}", 1)[0]
-        assert "overflow" not in sections, "the strip's admin list must keep scrolling on a short screen"
-        assert "function placeFlyout" in ADMIN_NAV_JS
-        assert "window.innerHeight - 16" in ADMIN_NAV_JS, "the flyout is clamped to the viewport"
-        assert "stripMode() !== wasStrip" in ADMIN_NAV_JS, "an unrelated rail class change must not close a flyout"
-        assert 'document.addEventListener("keydown"' in ADMIN_NAV_JS
-        assert "is-flyout" in ADMIN_NAV_JS
-        assert 'classList.contains("rail-icon-mode")' in ADMIN_NAV_JS
-        assert '"Escape"' in ADMIN_NAV_JS
-        assert ADMIN_NAV_HTML.count('class="rail-admin-group__title" aria-hidden="true"') == 1
     def test_both_widths_animate_and_the_page_moves_with_them(self) -> None:
         """The toggle animates in BOTH directions, and the page's clearance
         travels with the rail rather than snapping ahead of it.

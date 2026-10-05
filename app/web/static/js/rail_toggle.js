@@ -1,6 +1,3 @@
-// rail_toggle.js — the ONE control that collapses/expands the global rail
-// (rail ui_layout), on every rail page, admin included.
-//
 // Self-guards on the rail being present, so loading it on every rail page
 // (not just /admin, unlike its retired predecessor rail_icon_mode.js) is a
 // belt-and-braces no-op on a page with no session.user (no rail rendered).
@@ -38,7 +35,7 @@
   // there and Cmd/Ctrl+\ must not add `rail-icon-mode` to a 56px bar (the
   // inline bootstrap in _app_rail.html strips a stored one for the same
   // reason). Bail before wiring anything.
-  if (rail.classList.contains("rail-topbar")) return;
+  if (rail.classList.contains("rail-topbar") || rail.classList.contains("rail-admin-mode")) return;
 
   const KEY = "agnes.rail.collapsed";
   const toggle = document.getElementById("rail-toggle");

@@ -87,7 +87,7 @@
         // the search box (Devin Review on #2524). A preference saved under
         // the column presentation must not leak into this one, so it is
         // neither restored here nor left behind from the server class.
-        if (nav.classList.contains('rail-topbar')) {
+        if (nav.classList.contains('rail-topbar') || nav.classList.contains('rail-admin-mode')) {
           nav.classList.remove('rail-icon-mode');
           return;
         }
@@ -177,6 +177,7 @@
            default above; js/rail_toggle.js re-syncs both to the ACTUAL class
            on load (a stored preference may have overridden the default
            before this ever paints) and again on every click. #}
+        {% if not _admin_mode %}
         <button type="button" class="rail-toggle" id="rail-toggle"
                 aria-expanded="true"
                 aria-label="Collapse navigation"
@@ -194,6 +195,7 @@
                 <path d="M9.5 4.5v15" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
             </svg>
         </button>
+        {% endif %}
     </div>
 
     <button type="button" class="rail-collapse-toggle" id="rail-collapse-toggle"

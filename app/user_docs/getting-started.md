@@ -105,10 +105,9 @@ its address.
 
 You can shrink the navigation to a column of icons with the **Collapse
 navigation** button, or `Ctrl+\` (`Cmd+\` on a Mac), and bring it back the same
-way. Collapsed, it stays narrow: point at an icon to see its name, and click an
-admin section to open its pages in a small menu. On a phone or tablet the
-navigation is a bar with New chat, Search, Admin (for admins) and a menu
-button; Help and your account are inside the menu.
+way. Collapsed, it stays narrow, and pointing at an icon shows its name. On a
+phone or tablet the navigation is a bar with New chat, Search, Admin (for
+admins) and a menu button; Help and your account are inside the menu.
 
 ### Search
 
@@ -127,7 +126,9 @@ If you are an admin, the **Admin** row in the navigation switches the
 navigation to the admin pages: an overview of what needs your attention, then
 people, data, access and the rest of the instance settings. **API docs**
 opens the API guide and reference in a new tab. **Exit admin** at the top
-returns you to the page you came from.
+returns you to the page you came from. On a computer the admin navigation
+always stays at full width so every section and page keeps its name; if you
+collapsed the navigation, it is collapsed again when you exit admin.
 
 ### The Help menu
 

@@ -112,6 +112,6 @@ def test_the_listing_page_has_one_creation_path():
     no tools — and it was what the admin nav led to, while the builder that
     refuses to register an unreachable server was linked from nowhere here."""
     src = LISTING.read_text(encoding="utf-8")
-    assert 'href=\'/admin/mcp-sources/new\'' in src or 'href="/admin/mcp-sources/new"' in src
+    assert "href='/admin/mcp-sources/new?from=admin'" in src or 'href="/admin/mcp-sources/new?from=admin"' in src
     for dead in ("create-modal", "open-create-btn", "confirm-create-btn", "new-transport"):
         assert dead not in src.replace("the three create-modal", ""), f"{dead} is back on the listing page"

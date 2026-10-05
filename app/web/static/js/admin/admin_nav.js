@@ -48,30 +48,6 @@
 
   const groups = nav.querySelectorAll("[data-admin-nav-group]");
   const storedSections = readSectionState();
-  const rail = nav.closest(".rail");
-  const wide = window.matchMedia("(min-width: 1025px)");
-
-  function stripMode() {
-    return !!rail && rail.classList.contains("rail-icon-mode") && wide.matches;
-  }
-
-  function syncExpanded(group) {
-    const toggle = group.querySelector("[data-admin-nav-toggle]");
-    const body = group.querySelector("[data-admin-nav-body]");
-    if (!toggle || !body) return;
-    const flyout = group.classList.contains("is-flyout");
-    body.hidden = !(flyout || group.classList.contains("is-open"));
-    const open = stripMode() ? flyout : group.classList.contains("is-open");
-    toggle.setAttribute("aria-expanded", open ? "true" : "false");
-  }
-
-  function closeFlyouts(except) {
-    groups.forEach((g) => {
-      if (g === except || !g.classList.contains("is-flyout")) return;
-      g.classList.remove("is-flyout");
-      syncExpanded(g);
-    });
-  }
 
   function revealBody(group) {
     const area = nav.querySelector("[data-admin-nav-scroll]");
@@ -84,22 +60,6 @@
     const room = toggle.getBoundingClientRect().top - box.top;
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     area.scrollBy({ top: Math.max(0, Math.min(overflow, room)), behavior: still ? "auto" : "smooth" });
-  }
-
-  function placeFlyout(group) {
-    const toggle = group.querySelector("[data-admin-nav-toggle]");
-    const body = group.querySelector("[data-admin-nav-body]");
-    if (!toggle || !body) return;
-    const top = toggle.getBoundingClientRect().top - 6;
-    const lowest = window.innerHeight - 16 - body.offsetHeight;
-    body.style.setProperty("--rail-flyout-top", Math.max(16, Math.min(top, lowest)) + "px");
-  }
-
-  function setFlyout(group, open) {
-    closeFlyouts(group);
-    group.classList.toggle("is-flyout", open);
-    syncExpanded(group);
-    if (open) placeFlyout(group);
   }
 
   let oneOpen = Array.prototype.some.call(groups, (g) => g.dataset.adminNavGroup === ACTIVE_KEY);
@@ -116,10 +76,6 @@
     const toggle = group.querySelector("[data-admin-nav-toggle]");
     if (!toggle) return;
     toggle.addEventListener("click", () => {
-      if (stripMode()) {
-        setFlyout(group, !group.classList.contains("is-flyout"));
-        return;
-      }
       const body = group.querySelector("[data-admin-nav-body]");
       const willOpen = !!(body && body.hidden);
       if (willOpen) {
@@ -131,40 +87,7 @@
       if (willOpen) revealBody(group);
       writeSectionState({ [key]: willOpen });
     });
-    group.addEventListener("focusout", (e) => {
-      if (group.classList.contains("is-flyout") && e.relatedTarget && !group.contains(e.relatedTarget)) {
-        setFlyout(group, false);
-      }
-    });
   });
-
-  let wasStrip = stripMode();
-  function resync() {
-    wasStrip = stripMode();
-    closeFlyouts(null);
-    groups.forEach(syncExpanded);
-  }
-  resync();
-  document.addEventListener("click", (e) => {
-    const inside = e.target && e.target.closest && e.target.closest(".is-flyout");
-    if (!inside) closeFlyouts(null);
-  }, true);
-  document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape") return;
-    const open = nav.querySelector(".is-flyout");
-    if (!open) return;
-    e.stopPropagation();
-    setFlyout(open, false);
-    const toggle = open.querySelector("[data-admin-nav-toggle]");
-    if (toggle) toggle.focus();
-  });
-  window.addEventListener("resize", () => closeFlyouts(null));
-  if (rail) {
-    new MutationObserver(() => {
-      if (stripMode() !== wasStrip) resync();
-    }).observe(rail, { attributes: true, attributeFilter: ["class"] });
-  }
-  wide.addEventListener("change", resync);
 
   // ── The column keeps its scroll position across a navigation ──────────
   // `.admin-nav__sections` is its own scroll container (admin-nav.css: it
@@ -193,10 +116,6 @@
   }
   if (scroller) {
     scroller.addEventListener("scroll", syncFade, { passive: true });
-    scroller.addEventListener("scroll", () => {
-      const open = nav.querySelector(".is-flyout");
-      if (open) placeFlyout(open);
-    }, { passive: true });
     window.addEventListener("resize", syncFade);
     nav.addEventListener("click", () => requestAnimationFrame(syncFade));
     try {

@@ -59,7 +59,7 @@
             <span class="rail-i-label">{{ section['label'] }}</span>
         </a>
         {% else %}
-        <div class="rail-admin-group{% if _sec_open %} is-open is-current{% endif %}" data-admin-nav-group="{{ section['key'] }}">
+        <div class="rail-admin-group{% if _sec_open %} is-open{% endif %}" data-admin-nav-group="{{ section['key'] }}">
             <button type="button" class="rail-i rail-admin-group__hd" data-admin-nav-toggle
                     aria-expanded="{{ 'true' if _sec_open else 'false' }}"
                     aria-controls="admin-nav-body-{{ section['key'] }}">
@@ -68,7 +68,6 @@
                 {{ ico.icon('chevron', 14, 'rail-admin-group__chev') }}
             </button>
             <div class="rail-admin-group__body" data-admin-nav-body id="admin-nav-body-{{ section['key'] }}"{% if not _sec_open %} hidden{% endif %}>
-                <div class="rail-admin-group__title" aria-hidden="true">{{ section['label'] }}</div>
                 {% for item in section['items'] %}
                 {% set _item_on = item['href'] == _active_href %}
                 <a class="rail-admin-group__link{% if _item_on %} on{% endif %}" href="{{ item['href'] }}"{% if _item_on %} aria-current="page"{% endif %}>

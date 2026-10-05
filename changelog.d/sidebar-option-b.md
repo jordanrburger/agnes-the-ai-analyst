@@ -11,15 +11,15 @@
   pages get their full width back. Opening one admin section closes the
   others, so the section you are in never scrolls out of view. **API docs** at the foot of the admin
   menu opens a small menu, and its guides open in a new tab so you stay in
-  admin. Instances using the top-bar layout keep the admin column.
+  admin. The admin sidebar always stays at full width, since its sections
+  hold pages of their own. Instances using the top-bar layout keep the admin
+  column.
 - **The collapsed sidebar stays collapsed.** Pointing at it no longer slides
   the full sidebar out over the page. Pointing at an icon shows its name
-  instead, and an admin section opens its pages in a small menu beside the
-  icons. The Chats icon shows a dot when a conversation is waiting for you,
+  instead. The Chats icon shows a dot when a conversation is waiting for you,
   and the counts on Agents and the setup row say what they count ("2
-  schedules need you", "2 steps left"). Collapsing is one choice for the whole product, so switching between
-  the app and admin no longer changes the sidebar's width, and the shortcut
-  (`Ctrl+\`, `Cmd+\` on a Mac) works while you are typing in a chat.
+  schedules need you", "2 steps left"). The shortcut (`Ctrl+\`, `Cmd+\` on a
+  Mac) works while you are typing in a chat.
 
 - **On phones and tablets the navigation bar is one slim row.** It shows
   New chat, Search, Admin (for admins) and the menu button. Help, the setup checklist and your
