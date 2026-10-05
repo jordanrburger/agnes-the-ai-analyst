@@ -70,7 +70,7 @@ Retention, per trail:
 | `chat_messages` | — | no policy | — (privacy decision, deliberately out of scope) |
 | CLI session JSONLs | `retention.session_transcripts_days` | 0 = forever | daily `retention-prune` |
 | Exported chat-session JSONLs (`sessions.include_chat`, default: on; viewer: `/admin/sessions`) | `retention.session_transcripts_days` | 0 = forever | daily `retention-prune` |
-| `client_sessions` and `client_session_events` (sessions received over OTLP or uploaded into the session store) | `retention.session_transcripts_days`, measured from a session's `last_received_at` | 0 = forever | daily `retention-prune`; a past month whose sessions have all expired is dropped as a whole partition, while a month still holding a live session keeps its expired ones until it is 31 days past the window and then deletes them row by row; the current month is never dropped |
+| `client_sessions` and `client_session_events` (sessions received over OTLP or uploaded into the session store) | `retention.session_transcripts_days`, measured from a session's `last_received_at` | 0 = forever | daily `retention-prune`; an expired session and its events are deleted row by row in any month, the current one included; a month that ended before the window and holds no session any more is dropped as a whole partition |
 | `telemetry_batches` (raw OTLP request bodies) | — | 7 days, fixed | daily `retention-prune` drops whole day partitions older than the window |
 
 `sync_state` (current per-table sync status) and the live `agents` table are

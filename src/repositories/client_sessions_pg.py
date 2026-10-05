@@ -592,21 +592,14 @@ class ClientSessionsPgRepository:
     def prune_sessions(self, retention_days: int, *, now: datetime | None = None) -> int:
         if retention_days <= 0:
             return 0
-        current = _utc(now)
-        cutoff = current - timedelta(days=retention_days)
-        late = (cutoff - timedelta(days=31)).date()
+        cutoff = _utc(now) - timedelta(days=retention_days)
         with self._engine.connect() as conn:
             months = conn.execute(
-                sa.text(
-                    "select part, count(*) as total, count(*) filter (where last_received_at < :cutoff) as expired "
-                    "from client_sessions where part < :this_month group by part order by part"
-                ),
-                {"cutoff": cutoff, "this_month": current.date().replace(day=1)},
-            ).all()
-        removed = 0
-        for part, total, expired in months:
-            if expired and (expired == total or part < late):
-                removed += self._prune_month(part, cutoff)
+                sa.text("select distinct part from client_sessions where last_received_at < :cutoff order by part"),
+                {"cutoff": cutoff},
+            ).scalars()
+            parts = list(months)
+        removed = sum(self._prune_month(part, cutoff) for part in parts)
         self._drop_months_ended_before(cutoff.date())
         return removed
 

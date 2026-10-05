@@ -677,11 +677,20 @@ def test_prune_drops_a_fully_expired_month_and_keeps_a_live_one(repo, pg_engine_
     assert _events_in(pg_engine_with_schema, "new") == 5
 
 
-def test_prune_never_drops_the_current_month_even_when_everything_in_it_expired(repo, pg_engine_with_schema):
+def test_prune_deletes_an_expired_session_of_the_current_month_but_keeps_its_partition(repo, pg_engine_with_schema):
     repo.append(_turn("early"), source="telemetry", received_at=datetime(2026, 10, 1, tzinfo=UTC))
-    assert repo.prune_sessions(1, now=T0) == 0
-    assert repo.find("claude_code", "early") is not None
+    early_id = repo.find("claude_code", "early")["id"]
+    assert repo.prune_sessions(1, now=T0) == 1
+    assert repo.find("claude_code", "early") is None and repo.events(early_id) == []
     assert _partition_exists(pg_engine_with_schema, "client_session_events_2026_10")
+
+
+def test_prune_keeps_a_live_session_of_the_current_month(repo, pg_engine_with_schema):
+    repo.append(_turn("dead"), source="telemetry", received_at=datetime(2026, 10, 1, tzinfo=UTC))
+    repo.append(_turn("live"), source="telemetry", received_at=T0)
+    assert repo.prune_sessions(1, now=T0) == 1
+    assert repo.find("claude_code", "dead") is None and repo.find("claude_code", "live") is not None
+    assert _events_in(pg_engine_with_schema, "live") == 5
 
 
 def test_prune_keeps_a_month_whose_sessions_are_not_yet_expired(repo, pg_engine_with_schema):
@@ -691,13 +700,15 @@ def test_prune_keeps_a_month_whose_sessions_are_not_yet_expired(repo, pg_engine_
     assert _partition_exists(pg_engine_with_schema, "client_session_events_2026_09")
 
 
-def test_a_month_held_back_too_recently_keeps_its_expired_sessions(repo, pg_engine_with_schema):
+def test_a_recently_held_back_month_deletes_its_expired_sessions_and_keeps_the_live_one(repo, pg_engine_with_schema):
     old = datetime(2026, 6, 10, tzinfo=UTC)
     repo.append(_turn("dead"), source="telemetry", received_at=old)
+    dead_id = repo.find("claude_code", "dead")["id"]
     repo.append(_turn("alive")[:1], source="telemetry", received_at=old)
     repo.append(_turn("alive")[1:], source="telemetry", received_at=datetime(2026, 7, 20, tzinfo=UTC))
-    assert repo.prune_sessions(30, now=datetime(2026, 7, 25, tzinfo=UTC)) == 0
-    assert repo.find("claude_code", "dead") is not None and repo.find("claude_code", "alive") is not None
+    assert repo.prune_sessions(30, now=datetime(2026, 7, 25, tzinfo=UTC)) == 1
+    assert repo.find("claude_code", "dead") is None and repo.events(dead_id) == []
+    assert repo.find("claude_code", "alive") is not None and _events_in(pg_engine_with_schema, "alive") == 5
     assert _partition_exists(pg_engine_with_schema, "client_session_events_2026_06")
 
 
