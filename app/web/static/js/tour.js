@@ -141,6 +141,7 @@ export const TOURS = {
     // the one the copy asks you to click.
     {
       key: 'in-stack',
+      interactive: true,
       page: NAMED ? '/marketplace' : '/library',
       selector: '[data-add-to-stack]',
       // Every Library group ships collapsed, so the Add controls are all in the
@@ -179,6 +180,7 @@ export const TOURS = {
     // click it.
     {
       key: 'add',
+      interactive: true,
       page: '/library',
       selector: '#lib-new-btn',
       title: 'Bring your own knowledge in',
@@ -202,6 +204,7 @@ export const TOURS = {
     // explainer badge.
     {
       key: 'share',
+      interactive: true,
       page: '/library',
       selector: '[data-share], [data-card-share], [data-share-info]',
       revealHost: { container: '[data-lib-sec]', toggle: '[data-sec-toggle]' },
@@ -1461,11 +1464,19 @@ function _onReflow() {
 
 const FOCUSABLE_SELECTOR = 'a[href], button, input, select, textarea, summary, [tabindex]';
 
+function _isShown(el) {
+  for (let node = el; node && node.getAttribute; node = node.parentElement) {
+    if (node.hidden || node.getAttribute('aria-hidden') === 'true') return false;
+  }
+  if (!el.getClientRects().length) return false;
+  return window.getComputedStyle(el).visibility !== 'hidden';
+}
+
 function _tabbableWithin(root) {
   const found = [];
   if (root.matches && root.matches(FOCUSABLE_SELECTOR)) found.push(root);
   for (const el of root.querySelectorAll(FOCUSABLE_SELECTOR)) found.push(el);
-  return found.filter((el) => !el.disabled && el.getAttribute('tabindex') !== '-1');
+  return found.filter((el) => !el.disabled && el.getAttribute('tabindex') !== '-1' && _isShown(el));
 }
 
 function _trapTargets() {
@@ -1483,21 +1494,43 @@ function _trapTargets() {
 function _trapTab(e) {
   const targets = _trapTargets();
   e.preventDefault();
-  if (!targets.length) {
+  const count = targets.length;
+  if (!count) {
     _active.popover.focus();
     return;
   }
+  const direction = e.shiftKey ? -1 : 1;
   const at = targets.indexOf(document.activeElement);
-  const step = e.shiftKey ? -1 : 1;
-  const next = at < 0
-    ? (e.shiftKey ? targets.length - 1 : 0)
-    : (at + step + targets.length) % targets.length;
-  targets[next].focus();
+  let next = at < 0 ? (e.shiftKey ? count - 1 : 0) : (at + direction + count) % count;
+  for (let tried = 0; tried < count; tried++) {
+    targets[next].focus();
+    if (document.activeElement === targets[next]) return;
+    next = (next + direction + count) % count;
+  }
+  _active.popover.focus();
+}
+
+function _escapeBelongsToPage(e) {
+  const target = e.target;
+  if (!target || !target.getAttribute) return false;
+  if (_active.popover && _active.popover.contains(target)) return false;
+  const step = _active.steps[_active.index];
+  if (step && step.interactive) {
+    const anchors = [_active.spotlight, ...(_active.extraSpotlights || [])];
+    if (anchors.some((anchor) => anchor && anchor.contains(target))) return true;
+  }
+  if (target.getAttribute('aria-expanded') === 'true') return true;
+  for (let node = target; node && node.getAttribute; node = node.parentElement) {
+    if (node.getAttribute('role') === 'menu') return true;
+    if (node.tagName.toLowerCase() === 'details' && node.open) return true;
+  }
+  return false;
 }
 
 function _onKeyDown(e) {
   if (!_active) return;
   if (e.key === 'Escape') {
+    if (e.defaultPrevented || _escapeBelongsToPage(e)) return;
     _endTour(true);
     return;
   }

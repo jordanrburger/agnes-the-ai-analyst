@@ -1,11 +1,3 @@
-"""#3237 W2B-08 / W2B-10 / W2B-12: keyboard reach of the page chrome.
-
-W2B-10  every app page opens with a "Skip to main content" link that lands on
-        the page's ``<main>``.
-W2B-12  the /login/password Sign In / Sign Up switch is a real tablist.
-W2B-08  the primary button variant keeps a focus ring of its own.
-"""
-
 from __future__ import annotations
 
 import re
@@ -67,25 +59,20 @@ def _auth(token):
 
 
 def _seed_package() -> str:
-    from src.db import get_system_db
-    from src.repositories.data_packages import DataPackagesRepository
+    from src.repositories import (
+        data_packages_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+    )
 
     slug = f"p{uuid.uuid4().hex[:6]}"
-    conn = get_system_db()
-    pkg_id = DataPackagesRepository(conn).create(
+    pkg_id = data_packages_repo().create(
         name="Sales bundle", slug=slug, description="d", icon=None, color=None, created_by="admin1"
     )
-    everyone = conn.execute("SELECT id FROM user_groups WHERE name='Everyone'").fetchone()[0]
-    conn.execute(
-        "INSERT INTO user_group_members(user_id, group_id, source) VALUES ('analyst1', ?, 'test') ON CONFLICT DO NOTHING",
-        [everyone],
-    )
-    conn.execute(
-        "INSERT INTO resource_grants(id, group_id, resource_type, resource_id, requirement, assigned_at, assigned_by) "
-        "VALUES (?, ?, 'data_package', ?, 'available', CURRENT_TIMESTAMP, 'test')",
-        [str(uuid.uuid4()), everyone, pkg_id],
-    )
-    conn.close()
+    everyone = user_groups_repo().get_by_name("Everyone")["id"]
+    user_group_members_repo().add_member("analyst1", everyone, source="test")
+    resource_grants_repo().create(everyone, "data_package", pkg_id, assigned_by="test", requirement="available")
     return slug
 
 
@@ -109,6 +96,12 @@ def test_skip_link_is_the_first_tab_stop_on_rail_pages(seeded_app, path):
     assert "Skip to main content" in r.text
 
 
+def test_skip_link_is_the_first_tab_stop_on_the_password_login_page(seeded_app):
+    r = seeded_app["client"].get("/login/password")
+    assert r.status_code == 200, r.text[:300]
+    _assert_skip_link_leads(_parse(r.text), "/login/password")
+
+
 def test_skip_link_on_the_package_page_which_still_extends_the_legacy_base(seeded_app):
     slug = _seed_package()
     r = seeded_app["client"].get(f"/catalog/p/{slug}", headers=_auth(seeded_app["analyst_token"]))
@@ -122,7 +115,7 @@ def test_skip_link_precedes_the_rail(seeded_app):
 
 
 def _jinja_stripped(text: str) -> str:
-    return re.sub(r"\{#.*?#\}", "", text, flags=re.S)
+    return re.sub(r"\{#.*?#\}", "", text, flags=re.DOTALL)
 
 
 def test_every_main_landmark_under_a_rail_base_is_the_skip_target():

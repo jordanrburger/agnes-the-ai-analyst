@@ -1,12 +1,3 @@
-"""#3237 W2B-09 / RC1-UI-01: the onboarding tour card is a real dialog.
-
-The shipped functions of ``app/web/static/js/tour.js`` are lifted verbatim and
-run under node against a minimal fake DOM: the card is named by its title, is
-modal except on the step that invites typing in the page behind it, takes focus,
-keeps Tab and Shift+Tab inside, and hands focus back when it closes. The progress
-dots carry a role so their ``aria-label`` is allowed.
-"""
-
 from __future__ import annotations
 
 import json
@@ -25,6 +16,7 @@ class FakeEl {
     this.tagName = tag; this.attrs = {}; this.children = []; this.parent = null;
     this.className = ''; this.id = ''; this.textContent = ''; this.innerHTML = '';
     this.disabled = false; this.isConnected = true; this.listeners = {};
+    this.hidden = false; this.rendered = true; this.unfocusable = false; this.visibility = 'visible'; this.open = false;
     this.classList = { add: () => {}, remove: () => {} };
   }
   setAttribute(k, v) { this.attrs[k] = String(v); }
@@ -41,10 +33,13 @@ class FakeEl {
     return this.tagName === s;
   }
   querySelectorAll(sel) { return this.descendants().filter((d) => d.matches(sel)); }
-  focus() { document.activeElement = this; }
+  get parentElement() { return this.parent; }
+  getClientRects() { return this.rendered ? [{}] : []; }
+  focus() { if (!this.unfocusable) document.activeElement = this; }
   remove() { this.isConnected = false; }
 }
 const body = new FakeEl('body');
+const window = { getComputedStyle: (el) => ({ visibility: el.visibility }) };
 const document = {
   body, activeElement: body,
   createElement: (t) => new FakeEl(t),
@@ -53,7 +48,7 @@ function btn(label, extra) {
   const b = new FakeEl('button'); b.textContent = label; Object.assign(b, extra || {}); return b;
 }
 function keyEvent(key, shiftKey) {
-  return { key, shiftKey: !!shiftKey, prevented: false, preventDefault() { this.prevented = true; } };
+  return { key, shiftKey: !!shiftKey, prevented: false, defaultPrevented: false, target: null, preventDefault() { this.prevented = true; } };
 }
 """
 
@@ -72,11 +67,11 @@ def _const_source(name: str) -> str:
     return m.group(0)
 
 
-def _run(script: str) -> dict:
+def _run(script: str):
     node = shutil.which("node")
     if node is None:
         pytest.skip("node not installed")
-    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, timeout=30)
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, timeout=30, check=False)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout.strip().splitlines()[-1])
 
@@ -84,9 +79,11 @@ def _run(script: str) -> dict:
 TRAP_SOURCE = "\n".join(
     [
         _const_source("FOCUSABLE_SELECTOR"),
+        _fn_source("_isShown"),
         _fn_source("_tabbableWithin"),
         _fn_source("_trapTargets"),
         _fn_source("_trapTab"),
+        _fn_source("_escapeBelongsToPage"),
         _fn_source("_onKeyDown"),
     ]
 )
@@ -103,9 +100,12 @@ function makeActive(interactive) {
   const anchor = new FakeEl('div');
   const field = anchor.appendChild(new FakeEl('textarea'));
   const hidden = anchor.appendChild(new FakeEl('button')); hidden.setAttribute('tabindex', '-1');
-  const link = new FakeEl('a'); link.setAttribute('href', '/x');
+  const hiddenBtn = anchor.appendChild(btn('send', { hidden: true }));
+  const menu = anchor.appendChild(new FakeEl('ul')); menu.hidden = true; menu.setAttribute('role', 'menu');
+  const menuItem = menu.appendChild(new FakeEl('li')); menuItem.setAttribute('tabindex', '0');
+  const plus = anchor.appendChild(btn('plus'));
   const outside = body.appendChild(new FakeEl('button'));
-  return { pop, end, back, next, anchor, field, hidden, outside,
+  return { pop, end, back, next, anchor, field, hidden, hiddenBtn, menu, menuItem, plus, outside,
     active: { popover: pop, spotlight: anchor, extraSpotlights: [], index: 0, steps: [{ interactive }] } };
 }
 """
@@ -175,22 +175,61 @@ console.log(JSON.stringify({ back: s.pop.contains(document.activeElement) }));
     assert r == {"back": True}
 
 
-def test_an_interactive_step_keeps_its_spotlighted_field_in_the_cycle():
+def test_an_interactive_step_keeps_its_spotlighted_controls_in_the_cycle():
     r = _trap(
         """
 const s = makeActive(true); let _active = s.active;
 s.next.focus();
-_onKeyDown(keyEvent('Tab'));
-const reachesField = document.activeElement === s.field;
-_onKeyDown(keyEvent('Tab'));
-const wrapsToCard = document.activeElement === s.end;
-s.field.focus();
-_onKeyDown(keyEvent('Tab'));
-const skipsNegativeTabindex = document.activeElement !== s.hidden;
-console.log(JSON.stringify({ reachesField, wrapsToCard, skipsNegativeTabindex }));
+const visited = [];
+for (let i = 0; i < 4; i++) { _onKeyDown(keyEvent('Tab')); visited.push(document.activeElement); }
+console.log(JSON.stringify({
+  order: visited.map((el) => [s.field, s.plus, s.end, s.next].indexOf(el)),
+  skippedHiddenButton: !visited.includes(s.hiddenBtn),
+  skippedMenuItem: !visited.includes(s.menuItem),
+  skippedNegativeTabindex: !visited.includes(s.hidden),
+}));
 """
     )
-    assert r == {"reachesField": True, "wrapsToCard": True, "skipsNegativeTabindex": True}
+    assert r == {
+        "order": [0, 1, 2, 3],
+        "skippedHiddenButton": True,
+        "skippedMenuItem": True,
+        "skippedNegativeTabindex": True,
+    }
+
+
+def test_controls_that_are_not_rendered_never_hold_focus():
+    r = _trap(
+        """
+const s = makeActive(true); let _active = s.active;
+const wrapper = new FakeEl('div'); s.anchor.appendChild(wrapper);
+const ariaHidden = wrapper.appendChild(new FakeEl('div')); ariaHidden.setAttribute('aria-hidden', 'true');
+const underAriaHidden = ariaHidden.appendChild(btn('under aria-hidden'));
+const collapsed = s.anchor.appendChild(btn('collapsed', { rendered: false }));
+const invisible = s.anchor.appendChild(btn('invisible', { visibility: 'hidden' }));
+const targets = _trapTargets();
+const bad = [underAriaHidden, collapsed, invisible, s.hiddenBtn, s.menuItem];
+console.log(JSON.stringify({ leaked: bad.filter((el) => targets.includes(el)).length, kept: targets.includes(s.plus) }));
+"""
+    )
+    assert r == {"leaked": 0, "kept": True}
+
+
+def test_a_control_that_refuses_focus_does_not_stall_the_cycle():
+    r = _trap(
+        """
+const s = makeActive(true); let _active = s.active;
+s.field.unfocusable = true;
+s.next.focus();
+_onKeyDown(keyEvent('Tab'));
+const skipped = document.activeElement === s.plus;
+s.plus.unfocusable = true; s.end.unfocusable = true; s.next.unfocusable = true;
+s.outside.focus();
+_onKeyDown(keyEvent('Tab'));
+console.log(JSON.stringify({ skipped, parked: document.activeElement === s.pop }));
+"""
+    )
+    assert r == {"skipped": True, "parked": True}
 
 
 def test_escape_ends_the_tour_and_other_keys_are_ignored():
@@ -199,11 +238,85 @@ def test_escape_ends_the_tour_and_other_keys_are_ignored():
 const s = makeActive(false); let _active = s.active;
 const other = keyEvent('a'); _onKeyDown(other);
 const untouched = endedWith === 'never' && !other.prevented;
-_onKeyDown(keyEvent('Escape'));
+const esc = keyEvent('Escape'); esc.target = s.outside; _onKeyDown(esc);
 console.log(JSON.stringify({ untouched, endedWith }));
 """
     )
     assert r == {"untouched": True, "endedWith": True}
+
+
+def test_escape_closes_from_the_card_and_from_a_page_with_nothing_open():
+    r = _trap(
+        """
+const s = makeActive(false); let _active = s.active;
+const fromCard = keyEvent('Escape'); fromCard.target = s.next; _onKeyDown(fromCard);
+const closedFromCard = endedWith === true;
+endedWith = 'never';
+const fromPage = keyEvent('Escape'); fromPage.target = s.outside; _onKeyDown(fromPage);
+const closedFromPage = endedWith === true;
+endedWith = 'never';
+const fromDocument = keyEvent('Escape'); fromDocument.target = document; _onKeyDown(fromDocument);
+console.log(JSON.stringify({ closedFromCard, closedFromPage, closedFromDocument: endedWith === true }));
+"""
+    )
+    assert r == {"closedFromCard": True, "closedFromPage": True, "closedFromDocument": True}
+
+
+def test_escape_that_closes_a_menu_in_the_spotlighted_composer_leaves_the_tour_open():
+    r = _trap(
+        """
+const s = makeActive(true); let _active = s.active;
+const fromItem = keyEvent('Escape'); fromItem.target = s.menuItem; _onKeyDown(fromItem);
+const fromField = keyEvent('Escape'); fromField.target = s.field; _onKeyDown(fromField);
+console.log(JSON.stringify({ stillOpen: endedWith === 'never' }));
+"""
+    )
+    assert r == {"stillOpen": True}
+
+
+def test_a_non_interactive_spotlight_does_not_swallow_escape():
+    r = _trap(
+        """
+const s = makeActive(false); let _active = s.active;
+const e = keyEvent('Escape'); e.target = s.field; _onKeyDown(e);
+console.log(JSON.stringify({ closed: endedWith === true }));
+"""
+    )
+    assert r == {"closed": True}
+
+
+def test_escape_inside_an_open_popup_elsewhere_on_the_page_leaves_the_tour_open():
+    r = _trap(
+        """
+const s = makeActive(false); let _active = s.active;
+const menu = body.appendChild(new FakeEl('div')); menu.setAttribute('role', 'menu');
+const item = menu.appendChild(btn('item'));
+const details = body.appendChild(new FakeEl('details')); details.open = true;
+const summary = details.appendChild(new FakeEl('summary'));
+const controller = body.appendChild(btn('controller')); controller.setAttribute('aria-expanded', 'true');
+const results = [item, summary, controller].map((el) => {
+  endedWith = 'never';
+  const e = keyEvent('Escape'); e.target = el; _onKeyDown(e);
+  return endedWith === 'never';
+});
+const closedDetails = body.appendChild(new FakeEl('details')); const inner = closedDetails.appendChild(btn('x'));
+endedWith = 'never';
+const e = keyEvent('Escape'); e.target = inner; _onKeyDown(e);
+console.log(JSON.stringify({ results, closedDetailsStillCloses: endedWith === true }));
+"""
+    )
+    assert r == {"results": [True, True, True], "closedDetailsStillCloses": True}
+
+
+def test_escape_another_handler_already_consumed_does_not_close_the_tour():
+    r = _trap(
+        """
+const s = makeActive(false); let _active = s.active;
+const e = keyEvent('Escape'); e.target = s.outside; e.defaultPrevented = true; _onKeyDown(e);
+console.log(JSON.stringify({ stillOpen: endedWith === 'never' }));
+"""
+    )
+    assert r == {"stillOpen": True}
 
 
 def test_with_nothing_focusable_tab_parks_focus_on_the_card():
@@ -349,7 +462,32 @@ def test_progress_dots_carry_a_role_so_their_label_is_allowed():
     assert r["dotsLabel"] == "Step 1 of 3"
 
 
-def test_only_the_ask_step_is_interactive():
-    js = TOUR_JS.read_text(encoding="utf-8")
-    assert len(re.findall(r"^\s*interactive: true,$", js, re.MULTILINE)) == 1
-    assert re.search(r"key: 'ask',\s*interactive: true,", js)
+ASKS_THE_USER_TO_ACT = re.compile(r"\bclick\b|\btype right now\b", re.IGNORECASE)
+
+
+@pytest.mark.parametrize("named", ["true", "false"])
+def test_every_step_that_asks_the_reader_to_act_on_its_target_is_interactive(named):
+    import base64
+
+    source = base64.b64encode(TOUR_JS.read_bytes()).decode()
+    script = (
+        f"globalThis.window = {{ _agNamedDestinations: {named} }};\n"
+        f"import('data:text/javascript;base64,{source}').then((m) => {{\n"
+        "  const out = [];\n"
+        "  for (const [id, steps] of Object.entries(m.TOURS)) for (const s of steps) out.push({\n"
+        "    id, key: s.key, interactive: !!s.interactive, selector: s.selector || null,\n"
+        "    copy: [s.desc, ...(s.points || [])].join(' '),\n"
+        "  });\n"
+        "  console.log(JSON.stringify(out));\n"
+        "});\n"
+    )
+    steps = _run(script)
+    assert steps
+    wrong = [
+        f"{s['id']}/{s['key']}"
+        for s in steps
+        if s["selector"] and bool(ASKS_THE_USER_TO_ACT.search(s["copy"])) != s["interactive"]
+    ]
+    assert not wrong, wrong
+    keys = {s["key"] for s in steps if s["interactive"]}
+    assert {"ask", "in-stack", "add", "share"} <= keys
