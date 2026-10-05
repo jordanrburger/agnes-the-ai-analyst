@@ -430,6 +430,34 @@ def _validate_ai_section(sections: dict[str, dict[str, Any]]) -> None:
     )
 
 
+def _validate_ai_vertex_model_regions(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("ai")
+    vertex = patch.get("vertex") if isinstance(patch, dict) else None
+    if not isinstance(vertex, dict) or vertex.get("model_regions") is None:
+        return
+    model_regions = vertex["model_regions"]
+    if not isinstance(model_regions, dict):
+        raise HTTPException(
+            status_code=422, detail="ai.vertex.model_regions must be a mapping of a Claude model id to a Vertex region"
+        )
+    from connectors.llm.vertex_provider import base_model_id, is_valid_vertex_region
+
+    for model, region in model_regions.items():
+        if not isinstance(model, str) or not base_model_id(model).startswith("claude-"):
+            raise HTTPException(
+                status_code=422,
+                detail=f"ai.vertex.model_regions key {model!r} must be a Claude model id, e.g. claude-haiku-4-5",
+            )
+        if not isinstance(region, str) or not is_valid_vertex_region(region):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"ai.vertex.model_regions[{model!r}] must be a Vertex region: lowercase letters, digits and "
+                    f"dash, e.g. europe-west1 (got {region!r})"
+                ),
+            )
+
+
 def _pinned_endpoint(path: tuple[str, ...]) -> str | None:
     """The value the deployment pins ``path`` to, or ``None`` when it is not
     pinned (#2515).
@@ -4627,6 +4655,35 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "ai": {
+        "vertex": {
+            "kind": "object",
+            "hint": "Google Vertex AI settings, used when provider='vertex'.",
+            "fields": {
+                "project_id": {
+                    "kind": "string",
+                    "hint": "The Google Cloud project the Vertex calls run in and are billed to.",
+                },
+                "region": {
+                    "kind": "string",
+                    "default": "global",
+                    "hint": "Where Vertex calls go: global, a multi-region (eu, us) or a region such as europe-west1.",
+                },
+                "model_regions": {
+                    "kind": "map",
+                    "key_kind": "string",
+                    "value_kind": "string",
+                    "default": {},
+                    "hint": (
+                        "Per-model region, for a model the region above does not serve — the EU and US "
+                        "multi-regions serve only Claude 4.7 and newer, so on eu map claude-haiku-4-5 to "
+                        "europe-west1. Keys match any snapshot of the model. Applies to every server-side "
+                        "Vertex call (vision, scan OCR, anonymization, fact extraction, auto-title, guardrails); "
+                        "an explicit extraction.facts.vertex_region still wins. Chat turns through the broker "
+                        "stay on the chat region."
+                    ),
+                },
+            },
+        },
         "base_url": {
             "kind": "string",
             "hint": (
@@ -6355,6 +6412,7 @@ async def update_server_config(
     # skipping for a field this request cannot write anyway.
     _validate_endpoint_locks_in_patch(request.sections)
     _validate_ai_section(request.sections)
+    _validate_ai_vertex_model_regions(request.sections)
 
     # SSRF protection — same gate the /configure wizard applies to
     # keboola_url, but here it covers any URL-bearing field reachable via

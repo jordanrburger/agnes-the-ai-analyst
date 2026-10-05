@@ -1028,6 +1028,8 @@ ai:
 #   vertex:
 #     project_id: "my-gcp-project"   # or env ANTHROPIC_VERTEX_PROJECT_ID
 #     region: "global"               # or "us-east5", "europe-west1", ...; env CLOUD_ML_REGION
+#     model_regions:                 # per-model region for a model `region` does not serve;
+#       claude-haiku-4-5: "europe-west1"  # eu/us multi-regions serve Claude 4.7+ only
 #   model: "claude-haiku-4-5-20251001"
 
 # --- Maintained digests (optional, K4) ---

@@ -1298,7 +1298,9 @@ def _vertex_region_setting() -> str:
     return ""
 
 
-def resolve_vertex_region(connection: Optional[Dict[str, Any]] = None) -> Tuple[Optional[str], str]:
+def resolve_vertex_region(
+    connection: Optional[Dict[str, Any]] = None, *, model: Optional[str] = None
+) -> Tuple[Optional[str], str]:
     """``(region, source)`` for a PASS's Vertex AI region — THREE levels,
     one more than :func:`resolve_transport`/:func:`resolve_provider`: a
     per-connection override (``connection.config.extraction.facts.
@@ -1324,9 +1326,6 @@ def resolve_vertex_region(connection: Optional[Dict[str, Any]] = None) -> Tuple[
     :func:`_build_facts_client` already turns into a loud
     :class:`FactsExtractionUnavailable` for a pass actually resolved to
     ``provider: vertex``, so a caller here never needs to guess a default.
-    ``source`` is ``"connection"``, ``"instance"`` (the
-    ``extraction.facts.vertex_region`` setting won), ``"instance:ai.vertex"``
-    (both above were unset — ``ai.vertex.region`` won), or ``"none"``.
     """
     if connection:
         raw = (((connection.get("config") or {}).get("extraction") or {}).get("facts") or {}).get("vertex_region")
@@ -1347,6 +1346,11 @@ def resolve_vertex_region(connection: Optional[Dict[str, Any]] = None) -> Tuple[
 
     vertex = vertex_config_or_none()
     if vertex is not None:
+        from connectors.llm.vertex_provider import vertex_region_for_model
+
+        mapped = vertex_region_for_model(model or _model(), vertex[1])
+        if mapped != vertex[1]:
+            return mapped, "instance:ai.vertex.model_regions"
         return vertex[1], "instance:ai.vertex"
     return None, "none"
 
@@ -2624,7 +2628,7 @@ def _build_facts_client(
     """
     if provider == "vertex":
         from connectors.llm.factory import vertex_config_or_none
-        from connectors.llm.vertex_provider import create_vertex_client
+        from connectors.llm.vertex_provider import create_vertex_client, vertex_region_for_model
 
         vertex = vertex_config_or_none()
         if vertex is None:
@@ -2634,7 +2638,7 @@ def _build_facts_client(
                 "ai.vertex.region) in instance.yaml, or the ANTHROPIC_VERTEX_PROJECT_ID env var"
             )
         project_id, default_region = vertex
-        region = vertex_region or default_region
+        region = vertex_region or vertex_region_for_model(model, default_region)
         return create_vertex_client(project_id=project_id, region=region, timeout=timeout_s), _vertex_model_id(model)
 
     from src.anonymization_ner import DetectionUnavailable, build_client
@@ -4941,7 +4945,7 @@ def run_facts_extraction(
     # pass, resolved and reported regardless so the run report always shows
     # what THIS pass would have used had it been vertex.
     resolved_vertex_region, vertex_region_source = (
-        (vertex_region, "caller") if vertex_region is not None else resolve_vertex_region(connection)
+        (vertex_region, "caller") if vertex_region is not None else resolve_vertex_region(connection, model=model)
     )
 
     # Transport dispatch — the ONE branch point between the two transports.
