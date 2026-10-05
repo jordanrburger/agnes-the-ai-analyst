@@ -800,6 +800,42 @@ def test_a_second_ready_during_a_tool_does_not_regress_it():
     assert out["afterToken"] == "thinking", "the next token also ends a tool"
 
 
+def test_ready_while_starting_keeps_starting():
+    out = _run(
+        _TRACE
+        + r"""
+(async () => {
+  let p; p = P({ resolveSlug: () => '', onUpdate: () => trace(p)() });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' });
+  const afterReady = p.state.phase.kind;
+  ws.frame({ type: 'status', kind: 'starting' });
+  ws.frame({ type: 'status', kind: 'thinking' });
+  console.log(JSON.stringify({ afterReady, kinds }));
+})();
+"""
+    )
+    assert out["afterReady"] == "starting"
+    assert out["kinds"] == ["resolving", "opening", "starting", "thinking"], "status starting after ready is no regression"
+
+
+def test_runner_ready_ends_starting():
+    out = _run(
+        r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' });
+  ws.frame({ type: 'runner_ready' });
+  console.log(JSON.stringify({ kind: p.state.phase.kind }));
+})();
+"""
+    )
+    assert out["kind"] == "thinking"
+
+
 def test_status_frames_set_the_phase_one_to_one():
     out = _run(
         r"""

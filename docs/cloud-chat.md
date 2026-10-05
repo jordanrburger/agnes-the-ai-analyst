@@ -1175,9 +1175,10 @@ shows the dots until the next frame. The AG-UI stream and the Slack sink drop
 it.
 
 This provider sends no `runner_ready`: there is no Agnes-side runner to boot,
-and the frame used to fire before the engine's sandbox existed. Clients end
-their socket-open "starting" state on the manager's `ready` frame, which
-every provider sends.
+and the frame used to fire before the engine's sandbox existed. The `/chat`
+page ends its socket-open "starting" state on the manager's `ready` frame,
+which every provider sends; the builder preview pane ends it on the turn's
+`status` frame instead.
 
 ### Sandbox backend: E2B or local Docker
 

@@ -542,11 +542,13 @@
               if (stale()) return;
               var frame;
               try { frame = JSON.parse(ev.data); } catch (e) { return; }
-              /* `ready` (the manager's, once the sandbox has spawned or
-                 resumed) and `runner_ready` (the native runner's) end
-                 `starting` and NOTHING else. The manager broadcasts `ready`
-                 again after a mid-turn re-spawn, and that must not regress
-                 a running tool to "Thinking…".
+              /* `runner_ready` (the docker runner's boot) ends `starting`
+                 and NOTHING else; so do a `status` frame and the first
+                 output, below. `ready` is socket readiness, not a turn
+                 phase, and never ends `starting`: on kai-agent the turn's
+                 own `status starting` lands right after it. The manager
+                 broadcasts `ready` again after a mid-turn re-spawn, and that
+                 must not regress a running tool to "Thinking…" either.
                  The seat's first `ready` also carries `turn_in_flight`, the
                  server's authoritative "an answer is being written right
                  now" — a page that reconnects to a session it adopted (a
@@ -559,7 +561,7 @@
                  here threw that prefix away. */
               if (frame.type === 'ready' || frame.type === 'runner_ready') {
                 var pk = state.phase && state.phase.kind;
-                if (pk === 'starting' || (!pk && frame.type === 'ready' && frame.turn_in_flight === true)) {
+                if ((pk === 'starting' && frame.type === 'runner_ready') || (!pk && frame.type === 'ready' && frame.turn_in_flight === true)) {
                   setPhase({ kind: 'thinking' });
                 } else {
                   onUpdate();

@@ -92,7 +92,7 @@ hidden to make room for a label.
 |---|---|---|---|
 | `resolving` | supplied by the page — `/agents`: "Saving configuration…", `/skills`: "Preparing the preview…" | `send()` calls `resolveSlug` | it resolves |
 | `opening` | "Opening a session…" | `POST /api/chat/sessions`, or the ticket POST on a reconnect | response |
-| `starting` | "Starting the agent…" | socket open | the first `ready` frame (sent by the manager once the sandbox has spawned or resumed) |
+| `starting` | "Starting the agent…" | socket open | `runner_ready`, a `status` frame, or the first output (`token`, `tool_call`) — NOT `ready` |
 | `thinking` | "Thinking…" | `user_msg` sent — after `ready` on a fresh session, immediately on a reused one | first `token`, `assistant_message`, `done` or `error` |
 | `tool_input` | "Preparing *tool*…" | `status` frame with `kind: "tool_input"` (the model is writing the call's arguments) | `tool_call`, the next token or the next `status` frame |
 | `tool` | "Running *tool*…" | `tool_call` | `tool_result` or the next token |
@@ -101,9 +101,16 @@ hidden to make room for a label.
 - The `resolving` label belongs to the page because only the page knows
   what `resolveSlug` does (`/skills` does not save; a template preview POSTs a
   scratch agent). Protocol phases and their labels live in the service.
-- `ready` ends `starting` and nothing else. The manager broadcasts `ready`
-  again after a mid-turn re-spawn; that must not regress a `tool` phase to
-  `thinking`.
+- `ready` does not end `starting`: it is socket readiness, not a turn
+  phase. On kai-agent the turn's own `status starting` lands right after it,
+  and letting `ready` move the phase flipped the label to "Thinking…" and back
+  within a few milliseconds. The manager broadcasts `ready` again after a
+  mid-turn re-spawn; that must not regress a `tool` phase to `thinking`
+  either. Its one effect on the phase is on an idle pane: a seat reporting
+  `turn_in_flight` paints the working state.
+- On the docker provider a reconnected warm session sends no `runner_ready`,
+  so the pane may show "Starting the agent…" until the turn's first output.
+  Accepted.
 - A `status` frame sets the phase to its `kind` one to one: `starting`,
   `thinking` or `tool_input` (with `tool`). The kai-agent provider sends one
   per phase on every turn, so on that provider `starting` and `thinking` are
