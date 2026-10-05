@@ -11,9 +11,17 @@
   and open as their own list, and Design systems opens inside the page, with
   a side panel to create one and, for admins, the starter set. Like the
   Library, it sits on a white page. Selecting a row shows its details beside
-  the list: open, copy link, watch, rename, tags, draft or final, access,
-  comments and recent versions, with Share and All settings leading to the
-  settings page and back. An eye on each row watches an artifact, your own
+  the list: a header to rename, open, copy the link and watch it; a list of
+  properties (status as a draft or final switch, owner, agent, who can open
+  it, live data, created, and your tags as chips with a searchable list to
+  tick tags on or off or create one); sharing in place for the owner or an
+  admin (people and groups as Reader, Commenter or Editor, each change
+  confirmed with Undo, and who can open the link: only them, everyone signed
+  in, or anyone with the link after a confirmation, with an optional
+  password), or for anyone else how they got access; switches for comments,
+  comment visibility, counting readers and Ask Agnes; and the open comments
+  and recent versions. The full settings page stays one link away and returns
+  to the same list. Selecting a row keeps your place in the list. An eye on each row watches an artifact, your own
   included, and ticking rows lets you mark them final or draft, tag, watch or
   trash them together. Each filter becomes a chip you can edit or remove,
   and an empty result names the filter to remove. Rows lead with a status dot, show the

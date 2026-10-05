@@ -1,13 +1,4 @@
-import {
-  Button,
-  ButtonInline,
-  Popover,
-  SearchInput,
-  TextInput,
-  Toaster,
-  TooltipProvider,
-  toast,
-} from '@keboola/design'
+import { Button, ButtonInline, SearchInput, Toaster, TooltipProvider, toast } from '@keboola/design'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -28,10 +19,16 @@ import { isNoDefaultChannel } from '../artifacts-preview/api'
 import { FeedbackButton } from '../artifacts-preview/FeedbackButton'
 import { plural } from '../artifacts-preview/format'
 import { T } from '../artifacts-preview/styles'
-import type { ArtifactRowData, FacetQuery } from '../artifacts-preview/types'
+import type { ArtifactPatch, ArtifactRowData, FacetQuery } from '../artifacts-preview/types'
 import { KEYS, NEW_ARTIFACT_PATH, WATCHES_PATH, artifactsFiltersApi, type FiltersApi } from './api'
 import { ArtifactDrawer } from './ArtifactDrawer'
-import { ArtifactCard, columns, type DetailsFocus, type RowContext } from './columns'
+import {
+  ArtifactCard,
+  columns,
+  type DetailsFocus,
+  type FocusRequest,
+  type RowContext,
+} from './columns'
 import {
   DesignSystemsList,
   NewDesignSystemPanel,
@@ -41,6 +38,7 @@ import {
 import { NewMenu, SortMenu } from './Menus'
 import { PlacesNav, type PlaceCounts, type TagCount } from './Places'
 import { rowFacets } from './rowFacets'
+import { TagPicker } from './TagsField'
 import {
   PLACE_DESCRIPTIONS,
   PLACE_TITLES,
@@ -71,7 +69,7 @@ const COMPACT_TABLE_MAX = 1100
 const SEARCH_DELAY_MS = 300
 const DOCK_MIN = 1100
 const DRAWER_WIDTH = 400
-const SHARE_ANCHOR = '#pd-access-panel'
+const SHARING_QUERIES = new Set(['shares', 'share-groups', 'people'])
 
 type BulkAction = 'final' | 'draft' | 'watch' | 'tag' | 'trash'
 
@@ -403,6 +401,11 @@ export function ArtifactsFiltersPage({
   }
   const [needsChannel, setNeedsChannel] = useState(false)
   const refresh = () => queryClient.invalidateQueries({ queryKey: KEYS.all })
+  const refreshAfterSharing = () =>
+    queryClient.invalidateQueries({
+      queryKey: KEYS.all,
+      predicate: (query) => !SHARING_QUERIES.has(String(query.queryKey[1])),
+    })
   const fail = (error: unknown) => {
     if (isNoDefaultChannel(error)) setNeedsChannel(true)
     else toast.error(readableError(error))
@@ -423,13 +426,14 @@ export function ArtifactsFiltersPage({
     },
     onSuccess: (_d, row) => {
       setNeedsChannel(false)
-      if (row.i_watch) toast.success('Stopped watching')
+      if (row.i_watch) toast.success('Stopped watching', { id: `watch-${row.id}` })
       else
         toast.success('Watching', {
+          id: `watch-${row.id}`,
           description: (
             <span>
               New versions and comments go to your default notification channel.{' '}
-              <a href={WATCHES_PATH} style={{ color: T.link }}>
+              <a href={WATCHES_PATH} style={{ color: 'inherit', textDecoration: 'underline' }}>
                 Change
               </a>
             </span>
@@ -438,6 +442,12 @@ export function ArtifactsFiltersPage({
         })
       return refresh()
     },
+  })
+  const settings = useMutation({
+    mutationFn: ({ row, body }: { row: ArtifactRowData; body: ArtifactPatch }) =>
+      api.patch(row.id, body),
+    onSuccess: () => refresh(),
+    onError: fail,
   })
   const setStatus = useMutation({
     mutationFn: ({ row, status }: { row: ArtifactRowData; status: 'final' | 'draft' }) =>
@@ -495,7 +505,7 @@ export function ArtifactsFiltersPage({
   useEffect(() => {
     setChecked(new Set())
   }, [scopeKey])
-  const [drawerFocus, setDrawerFocus] = useState<DetailsFocus | undefined>()
+  const [focusRequest, setFocusRequest] = useState<FocusRequest | undefined>()
   const selectedFromList = search.sel ? loaded.find((r) => r.id === search.sel) : undefined
   const one = useQuery({
     queryKey: KEYS.one(search.sel ?? ''),
@@ -509,13 +519,12 @@ export function ArtifactsFiltersPage({
     enabled: Boolean(selectedRow),
     staleTime: 30_000,
   })
-  const myTags = tags.map((t) => t.tag)
   const showDetails = (row: ArtifactRowData, focus?: DetailsFocus) => {
-    setDrawerFocus(focus)
+    setFocusRequest((prev) => (focus ? { focus, seq: (prev?.seq ?? 0) + 1 } : prev))
     patch({ sel: row.id })
   }
   const focusDrawerOnOpen = useRef(false)
-  focusDrawerOnOpen.current = docked && drawerFocus !== 'tags'
+  focusDrawerOnOpen.current = docked && focusRequest?.focus !== 'tags'
   useEffect(() => {
     if (search.sel) {
       lastOpened.current = search.sel
@@ -546,6 +555,7 @@ export function ArtifactsFiltersPage({
     onError: fail,
   })
   const editTags = useMutation({
+    scope: { id: 'artifact-tags' },
     mutationFn: ({
       row,
       add,
@@ -555,7 +565,18 @@ export function ArtifactsFiltersPage({
       add?: string[]
       remove?: string[]
     }) => api.setTags(row.id, { add, remove }),
-    onSuccess: () => refresh(),
+    onSuccess: (_d, { row, remove }) => {
+      const removed = remove?.[0]
+      if (removed)
+        toast.success(`Removed tag “${removed}”`, {
+          id: `tags-${row.id}`,
+          action: {
+            label: 'Undo',
+            onClick: () => editTags.mutate({ row, add: [removed] }),
+          },
+        })
+      return refresh()
+    },
     onError: fail,
   })
   const bulk = useMutation({
@@ -623,8 +644,6 @@ export function ArtifactsFiltersPage({
     },
     onError: fail,
   })
-  const [bulkTag, setBulkTag] = useState('')
-  const [bulkTagOpen, setBulkTagOpen] = useState(false)
   const checkedRows = rows.filter((row) => checked.has(row.id))
   const visibleKey = rows.map((row) => row.id).join('|')
   useEffect(() => {
@@ -832,19 +851,21 @@ export function ArtifactsFiltersPage({
         inSheet={inSheet}
         row={selectedRow}
         me={me}
-        focus={drawerFocus}
+        focusRequest={focusRequest}
+        api={api}
         versions={versions.data?.data}
-        myTags={myTags}
+        tagCounts={tags}
         settingsHref={settingsHref(selectedRow)}
-        shareHref={`${settingsHref(selectedRow)}${SHARE_ANCHOR}`}
         busy={watch.isPending}
+        patching={settings.isPending}
+        onPatch={(body) => settings.mutate({ row: selectedRow, body })}
         onClose={() => patch({ sel: undefined })}
         onWatch={() => watch.mutate(selectedRow)}
         onCopyLink={() => copyLink(selectedRow)}
         onRename={(title) => rename.mutate({ row: selectedRow, title })}
         onSetStatus={(status) => setStatus.mutate({ row: selectedRow, status })}
-        onAddTag={(tag) => editTags.mutate({ row: selectedRow, add: [tag] })}
-        onRemoveTag={(tag) => editTags.mutate({ row: selectedRow, remove: [tag] })}
+        onSetTags={({ add, remove }) => editTags.mutateAsync({ row: selectedRow, add, remove })}
+        onSharingChanged={refreshAfterSharing}
         onTrash={() => trash.mutate(selectedRow)}
         onRestore={() => restore.mutate(selectedRow)}
       />
@@ -899,52 +920,17 @@ export function ArtifactsFiltersPage({
               >
                 Mark draft
               </Button>
-              <Popover open={bulkTagOpen} onOpenChange={setBulkTagOpen}>
-                <Popover.Trigger asChild>
+              <TagPicker
+                tagCounts={tags}
+                selected={[]}
+                closeOnPick
+                onToggle={(tag) => runBulk('tag', tag)}
+                trigger={
                   <Button type="button" variant="outline" size="small" disabled={bulk.isPending}>
                     Add tag…
                   </Button>
-                </Popover.Trigger>
-                <Popover.Content align="start">
-                  <form
-                    className="tw:flex tw:flex-col tw:gap-2"
-                    onSubmit={(event) => {
-                      event.preventDefault()
-                      const tag = bulkTag.trim().toLowerCase()
-                      if (!tag) return
-                      runBulk('tag', tag)
-                      setBulkTag('')
-                      setBulkTagOpen(false)
-                    }}
-                  >
-                    <TextInput
-                      aria-label="Tag to add"
-                      placeholder="Tag name, then Enter"
-                      autoFocus
-                      value={bulkTag}
-                      onValueChange={setBulkTag}
-                    />
-                    {myTags.length > 0 && (
-                      <span className="tw:flex tw:flex-wrap tw:gap-1">
-                        {myTags.slice(0, 8).map((tag) => (
-                          <Button
-                            key={tag}
-                            type="button"
-                            variant="outline"
-                            size="small"
-                            onClick={() => {
-                              runBulk('tag', tag)
-                              setBulkTagOpen(false)
-                            }}
-                          >
-                            {tag}
-                          </Button>
-                        ))}
-                      </span>
-                    )}
-                  </form>
-                </Popover.Content>
-              </Popover>
+                }
+              />
               <Button
                 type="button"
                 variant="outline"
@@ -998,6 +984,7 @@ export function ArtifactsFiltersPage({
               : 'minmax(0, 1fr)',
             columnGap: 32,
             rowGap: 16,
+            marginBottom: 'calc(-1 * var(--space-10))',
           }}
         >
           {twoColumn ? (
@@ -1229,6 +1216,7 @@ export function ArtifactsFiltersPage({
                 marginTop: 'calc(-1 * var(--space-4))',
                 padding: 'var(--space-4) var(--space-4) var(--space-6)',
                 borderLeft: `1px solid ${T.border}`,
+                outline: 'none',
               }}
             >
               {renderDrawer(false)}

@@ -15,10 +15,45 @@ export const KEYS = {
   designSystems: ['artifacts-filters', 'design-systems'] as const,
   versions: (id: string) => ['artifacts-filters', 'versions', id] as const,
   one: (id: string) => ['artifacts-filters', 'one', id] as const,
+  shares: (id: string) => ['artifacts-filters', 'shares', id] as const,
+  shareGroups: ['artifacts-filters', 'share-groups'] as const,
+  people: (q: string) => ['artifacts-filters', 'people', q] as const,
   designSystemExamples: ['artifacts-filters', 'design-system-examples'] as const,
 }
 
 const keyPath = { params: { path: { key: FILTERS_PREVIEW_KEY } } }
+
+export type ShareLevel = 'read' | 'contribute' | 'manage'
+
+export interface ShareState {
+  group_ids?: string[]
+  levels?: Record<string, string> | null
+  users?: { user_id: string; email?: string | null; name?: string | null; level: string }[] | null
+}
+
+export interface SharesUpdate {
+  group_ids?: string[]
+  levels?: Record<string, ShareLevel>
+  users?: { email: string; level: ShareLevel }[]
+  remove_group_ids?: string[]
+}
+
+export interface ShareGroup {
+  id: string
+  name: string
+  is_everyone: boolean
+}
+
+export interface PersonMatch {
+  user_id: string
+  email: string
+  name?: string | null
+}
+
+const artifactPath = (id: string) => ({ params: { path: { artifact_id: id } } as never })
+const sharePath = (id: string) => ({
+  params: { path: { resource_type: 'artifact', resource_id: id } } as never,
+})
 
 export function artifactsFiltersApi(api: ApiClient) {
   const base = artifactsPreviewApi(api)
@@ -45,6 +80,41 @@ export function artifactsFiltersApi(api: ApiClient) {
           params: { path: { artifact_id: id } } as never,
         }),
       ),
+    shares: (id: string): Promise<ShareState> =>
+      unwrap(api.GET('/api/sharing/{resource_type}/{resource_id}', sharePath(id))),
+    setShares: (id: string, body: SharesUpdate): Promise<ShareState> =>
+      unwrap(
+        api.PUT('/api/sharing/{resource_type}/{resource_id}', {
+          ...sharePath(id),
+          body: body as never,
+        }),
+      ),
+    shareGroups: (): Promise<ShareGroup[]> => unwrap(api.GET('/api/sharing/groups')),
+    searchPeople: (q: string): Promise<{ data: PersonMatch[] }> =>
+      unwrap(api.GET('/api/artifacts/people', { params: { query: { q, limit: 8 } } })),
+    setAudience: (id: string, audience: 'everyone' | 'shared') =>
+      unwrap(
+        api.PATCH('/api/artifacts/{artifact_id}', {
+          ...artifactPath(id),
+          body: { instance_audience: audience },
+        }),
+      ),
+    setVisibility: (id: string, visibility: 'public' | 'instance') =>
+      unwrap(
+        api.PUT('/api/artifacts/{artifact_id}/visibility', {
+          ...artifactPath(id),
+          body: { visibility },
+        }),
+      ),
+    setPassword: (id: string, password: string) =>
+      unwrap(
+        api.PUT('/api/artifacts/{artifact_id}/password', {
+          ...artifactPath(id),
+          body: { password },
+        }),
+      ),
+    clearPassword: (id: string) =>
+      unwrap(api.DELETE('/api/artifacts/{artifact_id}/password', artifactPath(id))),
     previewState: (): Promise<PreviewState> => unwrap(api.GET('/api/ui-previews/{key}', keyPath)),
     recordVisit: (): Promise<PreviewState> =>
       unwrap(api.POST('/api/ui-previews/{key}/visit', keyPath)),

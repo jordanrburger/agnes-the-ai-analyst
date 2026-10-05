@@ -21,7 +21,12 @@ const EXPIRY_WARNING_DAYS = 14
 const DAY_MS = 86_400_000
 const ICON = 14
 
-export type DetailsFocus = 'tags'
+export type DetailsFocus = 'tags' | 'sharing'
+
+export interface FocusRequest {
+  focus: DetailsFocus
+  seq: number
+}
 
 export interface RowContext {
   me: string | null
@@ -387,6 +392,16 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
             Edit tags…
           </DropdownMenu.Item>
         )}
+        {row.capabilities?.share === true && !trashed && (
+          <DropdownMenu.Item
+            onSelect={() => {
+              keepFocus.current = true
+              ctx.onShowDetails(row, 'sharing')
+            }}
+          >
+            Share…
+          </DropdownMenu.Item>
+        )}
         {canEdit && !trashed && (
           <>
             <DropdownMenu.Separator />
@@ -398,7 +413,7 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
           </>
         )}
         <DropdownMenu.Item asChild>
-          <a href={ctx.settingsHref(row)}>All settings</a>
+          <a href={ctx.settingsHref(row)}>Open full settings</a>
         </DropdownMenu.Item>
         {canEdit && !trashed && (
           <DropdownMenu.Item onSelect={() => ctx.onTrash(row)}>Move to trash</DropdownMenu.Item>

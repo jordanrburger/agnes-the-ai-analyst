@@ -348,18 +348,307 @@ describe('ArtifactsFiltersPage', () => {
     await waitFor(() => expect(history.location.search).toContain('sel=d9'))
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
     expect(within(drawer).getByRole('heading', { level: 2 })).toHaveTextContent('Board pack')
-    expect(await within(drawer).findByText('Added Q3')).toBeInTheDocument()
     await user.click(within(drawer).getByRole('button', { name: 'Rename' }))
     const titleInput = within(drawer).getByRole('textbox', { name: 'Title' })
     await user.clear(titleInput)
     await user.type(titleInput, 'Board pack October{Enter}')
     await waitFor(() => expect(patches).toContainEqual({ title: 'Board pack October' }))
-    await user.type(within(drawer).getByRole('textbox', { name: 'Add a tag' }), 'Board{Enter}')
-    await waitFor(() => expect(tagCalls).toEqual([{ add: ['board'] }]))
+    await user.click(within(drawer).getByRole('button', { name: 'Edit tags' }))
+    await user.type(await screen.findByPlaceholderText('Find or create a tag'), 'Board')
+    await user.click(await screen.findByRole('option', { name: /Create tag “board”/ }))
+    await waitFor(() => expect(tagCalls).toEqual([{ add: ['board'], remove: [] }]))
+    expect(within(drawer).getByRole('button', { name: 'Remove tag board' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(tagCalls).toHaveLength(1)
+    expect(await within(drawer).findByText('Added Q3')).toBeInTheDocument()
     ;(document.activeElement as HTMLElement | null)?.blur()
     await user.keyboard('{Escape}')
     await waitFor(() => expect(history.location.search).not.toContain('sel='))
   }, 20_000)
+
+  it('shares from the details: adds a person, changes a group role and removes an admin-added group', async () => {
+    const user = userEvent.setup()
+    const puts: unknown[] = []
+    let state = {
+      resource_type: 'artifact',
+      resource_id: 's1',
+      visibility: 'shared',
+      group_ids: ['g-fin', 'g-foreign'],
+      levels: {},
+      users: [{ user_id: 'u-bo', email: 'bo@example.com', name: 'Bo Li', level: 'read' }],
+    }
+    mount(
+      {
+        'GET /api/artifacts': listHandler([
+          artifact('s1', 'Pricing deck', 'draft', {
+            owner_user_id: 'u-me',
+            access_label: 'selected',
+            visibility: 'instance',
+            instance_audience: 'shared',
+            capabilities: { edit: true, share: true, ask_agnes: false },
+          }),
+        ]),
+        'GET /api/artifacts/s1/versions': () => json({ data: [], head_version: 1 }),
+        'GET /api/sharing/artifact/s1': () => json(state),
+        'PUT /api/sharing/artifact/s1': async (req) => {
+          const body = (await req.json()) as Record<string, unknown>
+          puts.push(body)
+          if (body.users)
+            state = {
+              ...state,
+              users: [
+                ...state.users,
+                { user_id: 'u-cy', email: 'cy@example.com', name: 'Cy Park', level: 'read' },
+              ],
+            }
+          if (body.levels) state = { ...state, levels: body.levels as Record<string, string> }
+          if (body.remove_group_ids) state = { ...state, group_ids: ['g-fin'] }
+          return json(state)
+        },
+        'GET /api/sharing/groups': () =>
+          json([
+            { id: 'everyone', name: 'Everyone', is_everyone: true },
+            { id: 'g-fin', name: 'Finance', is_everyone: false },
+          ]),
+        'GET /api/artifacts/people': () =>
+          json({ data: [{ user_id: 'u-cy', email: 'cy@example.com', name: 'Cy Park' }] }),
+      },
+      '/artifacts-filters?sel=s1',
+    )
+    const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
+    expect(await within(drawer).findByText('Bo Li')).toBeInTheDocument()
+    expect(within(drawer).getByText('Finance')).toBeInTheDocument()
+    expect(within(drawer).getByText('A group you are not in')).toBeInTheDocument()
+    const add = within(drawer).getByPlaceholderText('Add a person or group')
+    add.focus()
+    await user.keyboard('cy')
+    expect(screen.queryByRole('option', { name: 'Everyone' })).not.toBeInTheDocument()
+    await user.click(await screen.findByRole('option', { name: /Cy Park/ }))
+    await waitFor(() =>
+      expect(puts[0]).toEqual({
+        users: [
+          { email: 'bo@example.com', level: 'read' },
+          { email: 'cy@example.com', level: 'read' },
+        ],
+      }),
+    )
+    await user.click(within(drawer).getByRole('combobox', { name: 'Role for Finance' }))
+    await user.click(await screen.findByRole('option', { name: /Editor/ }))
+    await waitFor(() =>
+      expect(puts[1]).toEqual({ group_ids: ['g-fin'], levels: { 'g-fin': 'manage' } }),
+    )
+    await user.click(within(drawer).getByRole('button', { name: 'Remove A group you are not in' }))
+    const confirm = await screen.findByRole('dialog', { name: 'Remove this group?' })
+    expect(puts).toHaveLength(2)
+    await user.click(within(confirm).getByRole('button', { name: 'Remove group' }))
+    await waitFor(() => expect(puts[2]).toEqual({ remove_group_ids: ['g-foreign'] }))
+  }, 20_000)
+
+  it('asks before making an artifact public, then lets the owner add a password', async () => {
+    const user = userEvent.setup()
+    const calls: string[] = []
+    let row: ReturnType<typeof artifact> & Record<string, unknown> = artifact(
+      'p1',
+      'Launch plan',
+      'draft',
+      {
+        owner_user_id: 'u-me',
+        visibility: 'instance',
+        instance_audience: 'shared',
+        capabilities: { edit: true, share: true, ask_agnes: false },
+      },
+    )
+    mount(
+      {
+        'GET /api/artifacts': (req) => listHandler([row])(req),
+        'GET /api/artifacts/p1/versions': () => json({ data: [], head_version: 1 }),
+        'GET /api/sharing/artifact/p1': () =>
+          json({
+            resource_type: 'artifact',
+            resource_id: 'p1',
+            visibility: 'private',
+            group_ids: [],
+            levels: {},
+            users: [],
+          }),
+        'GET /api/sharing/groups': () => json([]),
+        'PUT /api/artifacts/p1/visibility': async (req) => {
+          calls.push(`visibility ${JSON.stringify(await req.json())}`)
+          row = { ...row, visibility: 'public' }
+          return json({})
+        },
+        'PUT /api/artifacts/p1/password': async (req) => {
+          calls.push(`password ${JSON.stringify(await req.json())}`)
+          row = { ...row, has_password: true }
+          return json({})
+        },
+      },
+      '/artifacts-filters?sel=p1',
+    )
+    const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
+    await user.click(await within(drawer).findByRole('combobox', { name: 'Who can open the link' }))
+    await user.click(await screen.findByRole('option', { name: 'Anyone with the link' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Make it public?' })
+    expect(calls).toEqual([])
+    await user.click(within(dialog).getByRole('button', { name: 'Make public' }))
+    await waitFor(() => expect(calls).toEqual(['visibility {"visibility":"public"}']))
+    await user.click(await within(drawer).findByRole('button', { name: 'Add password' }))
+    await user.type(within(drawer).getByLabelText('New password'), 'hunter22{Enter}')
+    await waitFor(() => expect(calls[1]).toBe('password {"password":"hunter22"}'))
+    expect(await within(drawer).findByText('Asks for a password')).toBeInTheDocument()
+  }, 20_000)
+
+  it('tells someone who cannot share how they got access and who can change it', async () => {
+    mount(
+      {
+        'GET /api/artifacts': listHandler([
+          artifact('r9', 'Team roadmap', 'final', {
+            access_label: 'selected',
+            instance_audience: 'shared',
+            via_group_ids: ['g-eng'],
+          }),
+        ]),
+        'GET /api/artifacts/r9/versions': () => json({ data: [], head_version: 1 }),
+        'GET /api/sharing/groups': () =>
+          json([{ id: 'g-eng', name: 'Engineering', is_everyone: false }]),
+      },
+      '/artifacts-filters?sel=r9',
+    )
+    const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
+    expect(
+      await within(drawer).findByText('You can open it as a member of Engineering.'),
+    ).toBeInTheDocument()
+    expect(
+      within(drawer).getByText(/Only the owner, Grace Hopper, can change who has access/),
+    ).toBeInTheDocument()
+    expect(within(drawer).queryByPlaceholderText('Add a person or group')).not.toBeInTheDocument()
+    expect(requests.some((r) => new URL(r.url).pathname.startsWith('/api/sharing/artifact'))).toBe(
+      false,
+    )
+  })
+
+  it('opens the details at sharing from the row menu, every time', async () => {
+    const user = userEvent.setup()
+    mount({
+      'GET /api/artifacts/f1/versions': () => json({ data: [], head_version: 1 }),
+      'GET /api/sharing/artifact/f1': () =>
+        json({
+          resource_type: 'artifact',
+          resource_id: 'f1',
+          visibility: 'workspace',
+          group_ids: ['everyone'],
+          levels: {},
+          users: [],
+        }),
+      'GET /api/sharing/groups': () =>
+        json([{ id: 'everyone', name: 'Everyone', is_everyone: true }]),
+    })
+    await screen.findByText('Quarterly review')
+    await user.click(screen.getByRole('button', { name: 'Actions for Quarterly review' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Share…' }))
+    const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(drawer).getByPlaceholderText('Add a person or group'),
+      ),
+    )
+    expect(await within(drawer).findByText('Everyone who signs in here')).toBeInTheDocument()
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    await user.click(screen.getByRole('button', { name: 'Actions for Quarterly review' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Share…' }))
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(drawer).getByPlaceholderText('Add a person or group'),
+      ),
+    )
+  })
+
+  it('locks the sharing controls while a change is saving', async () => {
+    const user = userEvent.setup()
+    let release: () => void = () => {}
+    const state = {
+      resource_type: 'artifact',
+      resource_id: 'k1',
+      visibility: 'shared',
+      group_ids: ['g-fin'],
+      levels: {},
+      users: [],
+    }
+    mount(
+      {
+        'GET /api/artifacts': listHandler([
+          artifact('k1', 'Ops review', 'draft', {
+            owner_user_id: 'u-me',
+            capabilities: { edit: true, share: true, ask_agnes: false },
+          }),
+        ]),
+        'GET /api/artifacts/k1/versions': () => json({ data: [], head_version: 1 }),
+        'GET /api/sharing/artifact/k1': () => json(state),
+        'PUT /api/sharing/artifact/k1': () =>
+          new Promise<Response>((resolve) => {
+            release = () => resolve(json({ ...state, group_ids: [] }))
+          }),
+        'GET /api/sharing/groups': () =>
+          json([{ id: 'g-fin', name: 'Finance', is_everyone: false }]),
+      },
+      '/artifacts-filters?sel=k1',
+    )
+    const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
+    await user.click(await within(drawer).findByRole('button', { name: 'Remove Finance' }))
+    await waitFor(() =>
+      expect(within(drawer).getByPlaceholderText('Add a person or group')).toBeDisabled(),
+    )
+    expect(within(drawer).getByRole('button', { name: 'Remove Finance' })).toBeDisabled()
+    release()
+    await waitFor(() => expect(within(drawer).queryByText('Finance')).not.toBeInTheDocument())
+    expect(within(drawer).getByPlaceholderText('Add a person or group')).toBeEnabled()
+  })
+
+  it('puts the cursor in the tag field when Edit tags is chosen, every time', async () => {
+    const user = userEvent.setup()
+    mount({ 'GET /api/artifacts/f1/versions': () => json({ data: [], head_version: 1 }) })
+    await screen.findByText('Quarterly review')
+    for (let i = 0; i < 2; i++) {
+      await user.click(screen.getByRole('button', { name: 'Actions for Quarterly review' }))
+      await user.click(await screen.findByRole('menuitem', { name: 'Edit tags…' }))
+      await screen.findByRole('complementary', { name: 'Artifact details' })
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getByPlaceholderText('Find or create a tag')),
+      )
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByPlaceholderText('Find or create a tag')).toBeNull())
+    }
+  })
+
+  it('changes comment and reader settings from the details', async () => {
+    const user = userEvent.setup()
+    const patches: unknown[] = []
+    mount(
+      {
+        'GET /api/artifacts/f1/versions': () => json({ data: [], head_version: 1 }),
+        'GET /api/sharing/artifact/f1': () =>
+          json({
+            resource_type: 'artifact',
+            resource_id: 'f1',
+            visibility: 'private',
+            group_ids: [],
+            levels: {},
+            users: [],
+          }),
+        'GET /api/sharing/groups': () => json([]),
+        'PATCH /api/artifacts/*': async (req) => {
+          patches.push(await req.json())
+          return json({})
+        },
+      },
+      '/artifacts-filters?sel=f1',
+    )
+    const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
+    await user.click(await within(drawer).findByLabelText(/Count readers/))
+    await waitFor(() => expect(patches).toEqual([{ readership_enabled: true }]))
+    await user.click(within(drawer).getAllByLabelText(/^Comments/)[0] as HTMLElement)
+    await waitFor(() => expect(patches[1]).toEqual({ comments_open: false }))
+  })
 
   it('watches straight from the row with the eye button', async () => {
     const user = userEvent.setup()

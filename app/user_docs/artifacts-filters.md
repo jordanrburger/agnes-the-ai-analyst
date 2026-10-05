@@ -84,17 +84,45 @@ highlighted on everything you watch; select it again to stop.
 
 ## Details beside the list
 
-Select a row to see its details beside the list without leaving it. From
-there you can open the artifact in a new tab, copy its link, watch it, rename
-it if you can edit it, add or remove your tags, mark it final or back to draft,
-and see who can open it, its open comments and its latest versions. **Share…**
-and **All settings** open the artifact's settings page; its **Artifacts** link
-brings you back to the same list with the details still open. Press Escape or
-the close button to hide the details. On a narrow screen the details slide in
-over the list.
+Select a row to see its details beside the list without leaving it. At the
+top are the version, when it was last edited, its title (rename it if you can
+edit it) and summary, and the buttons to open it in a new tab, copy its link
+and watch it.
+
+Below them, one line per property: **Status** (switch between draft and
+final), **Owner**, the agent that made it, **Access** (who can open it, with
+**Manage** to jump to the sharing controls), **Data** (static or live, and for
+live data whether each reader sees their own), when it was created, and **Your
+tags**. Remove a tag with its ×, and **Undo** brings it back; the **+** opens a
+list of the tags you use, most used first, where you tick tags on or off, type
+to find one, or create a new one. Only you see your tags.
+
+**Sharing** is where the owner, or an admin, decides who can open the
+artifact. **Who can open the link** chooses between only the people and groups
+listed, everyone signed in to {{ brand }}, or anyone with the link; making it
+public asks you first, and a public link can ask for a password. Under
+**People and groups**, add a person or one of your groups, give each one a role
+(**Reader** opens it, **Commenter** also comments, **Editor** also changes it
+and its settings) or remove them; every change can be undone from the message
+that confirms it. A group an admin added that you are not in shows as such;
+you can remove it, after confirming, but not change it. If you are not the
+owner, you see how you got access and who can change it.
+
+If you can edit the artifact, **Settings** turns comments on or off, decides
+whether readers see each other's comments, counts how many people open it, and
+lets readers ask {{ brand }} about it where your instance offers that.
+**Activity** lists the open comments and the latest versions. Presentation,
+reminders, webhooks and the details of live data stay on the artifact's full
+settings page, linked at the bottom; its **Artifacts** link brings you back to
+the same list with the details still open.
+
+Press Escape or the close button to hide the details. On a narrow screen the
+details slide in over the list.
 
 The **⋯** menu on a row offers the same actions, plus **Edit tags…**, which
-opens the details with the tag field ready.
+opens the details with the tag list ready, and **Share…**, which opens them at
+the sharing controls. **Add tag…** on the bar for ticked rows uses the same
+tag list.
 
 ## Working on several at once
 

@@ -1,0 +1,172 @@
+import { describe, expect, it } from 'vitest'
+import { ApiError } from '../../api/errors'
+import type { ArtifactRowData } from '../artifacts-preview/types'
+import {
+  groupGrants,
+  groupsUpdate,
+  reachCalls,
+  reachOf,
+  readerAccessText,
+  shareErrorText,
+  shareUpdate,
+} from './ArtifactSharing'
+import { isValidTag, normalizeTag, pickerTags } from './TagsField'
+
+function row(extra: Partial<ArtifactRowData>): ArtifactRowData {
+  return {
+    id: 'a1',
+    title: 'Plan',
+    owner_user_id: 'u-owner',
+    owner_name: 'Grace Hopper',
+    capabilities: { edit: false, share: false, ask_agnes: false },
+    ...extra,
+  } as ArtifactRowData
+}
+
+describe('tags', () => {
+  it('normalizes the way the server does', () => {
+    expect(normalizeTag('  Q4   Review ')).toBe('q4 review')
+  })
+
+  it('accepts only tags the server accepts', () => {
+    expect(isValidTag('Q4 review')).toBe(true)
+    expect(isValidTag('   ')).toBe(false)
+    expect(isValidTag('x'.repeat(41))).toBe(false)
+    expect(isValidTag('bad\u0001tag')).toBe(false)
+  })
+
+  it('lists the tags on the artifact first, then the ones you use, most used first', () => {
+    expect(
+      pickerTags(
+        [
+          { tag: 'finance', count: 4 },
+          { tag: 'board', count: 2 },
+          { tag: 'weekly', count: 1 },
+        ],
+        ['board', 'q4 review'],
+      ),
+    ).toEqual(['q4 review', 'finance', 'board', 'weekly'])
+  })
+})
+
+describe('sharing', () => {
+  it('reads who can open the link from the row', () => {
+    expect(reachOf(row({ visibility: 'public', instance_audience: 'everyone' }))).toBe('public')
+    expect(reachOf(row({ visibility: 'instance', instance_audience: 'everyone' }))).toBe('everyone')
+    expect(reachOf(row({ visibility: 'instance', instance_audience: 'shared' }))).toBe('shared')
+  })
+
+  it('sends only groups the caller may share into, and levels other than Reader', () => {
+    const grants = groupGrants({
+      group_ids: ['g-own', 'g-foreign'],
+      levels: { 'g-editor': 'manage' },
+    })
+    expect(grants).toEqual([
+      { id: 'g-own', level: 'read' },
+      { id: 'g-foreign', level: 'read' },
+      { id: 'g-editor', level: 'manage' },
+    ])
+    expect(groupsUpdate(grants, new Set(['g-own', 'g-editor']))).toEqual({
+      group_ids: ['g-own', 'g-editor'],
+      levels: { 'g-editor': 'manage' },
+    })
+  })
+
+  it('explains how a reader got access', () => {
+    const names = [
+      { id: 'g-eng', name: 'Engineering', is_everyone: false },
+      { id: 'everyone', name: 'Everyone (workspace)', is_everyone: true },
+    ]
+    expect(readerAccessText(row({ shared_directly: true }), 'u-me', names).access).toBe(
+      'It was shared with you directly, so you can open it.',
+    )
+    expect(
+      readerAccessText(
+        row({
+          via_group_ids: ['g-eng'],
+          capabilities: { edit: true, share: false, ask_agnes: false },
+        }),
+        'u-me',
+        names,
+      ).access,
+    ).toBe('You can edit it as a member of Engineering.')
+    expect(readerAccessText(row({ instance_audience: 'everyone' }), 'u-me', names).access).toBe(
+      'You can open it because everyone signed in here can.',
+    )
+    expect(readerAccessText(row({ via_group_ids: ['everyone'] }), 'u-me', names).access).toBe(
+      'You can open it because everyone signed in here can.',
+    )
+  })
+
+  it('turns sharing refusals into sentences', () => {
+    expect(shareErrorText(new ApiError('group_not_shareable', 403))).toMatch(/groups you belong to/)
+    expect(
+      shareErrorText(
+        new ApiError(
+          JSON.stringify({
+            error: 'audience_exceeded',
+            message: 'live data account too narrow',
+            hint: 'Remove that group.',
+          }),
+          409,
+        ),
+      ),
+    ).toBe('Live data account too narrow. Remove that group.')
+    expect(shareErrorText(new ApiError('boom', 500))).toBe('Sharing could not be saved. Try again.')
+  })
+
+  it('changes who can open the link in the same order as the settings page', () => {
+    expect(reachCalls('shared', 'everyone')).toEqual([{ audience: 'everyone' }])
+    expect(reachCalls('everyone', 'shared')).toEqual([{ audience: 'shared' }])
+    expect(reachCalls('shared', 'public')).toEqual([{ visibility: 'public' }])
+    expect(reachCalls('everyone', 'public')).toEqual([{ visibility: 'public' }])
+    expect(reachCalls('public', 'shared')).toEqual([
+      { audience: 'shared' },
+      { visibility: 'instance' },
+    ])
+    expect(reachCalls('public', 'everyone')).toEqual([
+      { audience: 'everyone' },
+      { visibility: 'instance' },
+    ])
+    expect(reachCalls('public', 'public')).toEqual([])
+  })
+
+  it('builds each change on the latest saved state', () => {
+    const state = {
+      group_ids: ['g-own', 'g-foreign'],
+      levels: { 'g-own': 'contribute' },
+      users: [{ user_id: 'u1', email: 'bo@example.com', level: 'manage' }],
+    }
+    const own = new Set(['g-own', 'g-new'])
+    expect(shareUpdate(state, { kind: 'add-person', email: 'cy@example.com' }, own)).toEqual({
+      users: [
+        { email: 'bo@example.com', level: 'manage' },
+        { email: 'cy@example.com', level: 'read' },
+      ],
+    })
+    expect(shareUpdate(state, { kind: 'add-person', email: 'bo@example.com' }, own)).toEqual({
+      users: [{ email: 'bo@example.com', level: 'manage' }],
+    })
+    expect(shareUpdate(state, { kind: 'remove-person', email: 'bo@example.com' }, own)).toEqual({
+      users: [],
+    })
+    expect(shareUpdate(state, { kind: 'add-group', id: 'g-new' }, own)).toEqual({
+      group_ids: ['g-own', 'g-new'],
+      levels: { 'g-own': 'contribute' },
+    })
+    expect(shareUpdate(state, { kind: 'group-level', id: 'g-own', level: 'read' }, own)).toEqual({
+      group_ids: ['g-own'],
+      levels: {},
+    })
+    expect(shareUpdate(state, { kind: 'remove-group', id: 'g-foreign' }, own)).toEqual({
+      remove_group_ids: ['g-foreign'],
+    })
+    expect(() =>
+      shareUpdate(
+        { users: [{ user_id: 'u2', level: 'read' }] },
+        { kind: 'remove-person', email: 'x@example.com' },
+        own,
+      ),
+    ).toThrow('people_unavailable')
+  })
+})

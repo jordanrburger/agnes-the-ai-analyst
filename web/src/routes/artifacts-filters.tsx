@@ -1,6 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { ArtifactsFiltersPage } from '../features/artifacts-filters/ArtifactsFiltersPage'
-import { nextSearch, validateSearch } from '../features/artifacts-filters/state'
+import {
+  nextSearch,
+  onlySelectionChanged,
+  validateSearch,
+} from '../features/artifacts-filters/state'
 
 export const Route = createFileRoute('/artifacts-filters')({
   validateSearch,
@@ -20,7 +24,11 @@ function ArtifactsFiltersRoute() {
       currentUserId={bootstrap.user.id}
       isAdmin={bootstrap.user.is_admin}
       onSearch={(next, options) =>
-        navigate({ search: nextSearch(next), replace: options?.replace ?? false })
+        navigate({
+          search: nextSearch(next),
+          replace: options?.replace ?? false,
+          resetScroll: !onlySelectionChanged(search, next),
+        })
       }
     />
   )
