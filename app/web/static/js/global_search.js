@@ -138,7 +138,10 @@
       return groups;
     }
     const pageHits = titleFirst(
-      (st.pages || []).filter((p) => matches([p.label, p.where, p.keywords, p.sub].join(" "), terms)).map(pageRow),
+      (st.pages || [])
+        .filter((p) => matches([p.label, p.where, p.keywords, p.sub].join(" "), terms))
+        .sort((a, b) => (st.admin ? (b.where === "Admin") - (a.where === "Admin") : 0))
+        .map(pageRow),
       query
     ).slice(0, 6);
     if (pageHits.length) groups.push({ label: "Pages", rows: pageHits });

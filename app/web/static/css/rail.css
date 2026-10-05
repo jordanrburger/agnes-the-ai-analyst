@@ -965,7 +965,7 @@ html[data-ui-layout="rail"] .rail-history-foot:focus-visible {
     outline-offset: var(--ds-focus-outline-offset);
 }
 
-html[data-ui-layout="rail"] .rail-history-body.is-fade-top {
+html[data-ui-layout="rail"] .rail-history-body.is-fade-top:not(:has(.rail-chatsec-hd)) {
     --rail-fade-top: var(--rail-fade);
 }
 
@@ -1026,6 +1026,10 @@ html[data-ui-layout="rail"] .rail-chatsec-title {
 }
 
 html[data-ui-layout="rail"] .rail-chatsec-hd {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--ds-surface);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -2398,7 +2402,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         line-height: 1.25;
         pointer-events: none;
         opacity: 1;
-        visibility: visible;
+        visibility: var(--rail-chip-visibility, hidden);
         transition: none;
     }
 
@@ -3491,6 +3495,21 @@ html[data-ui-layout="rail"] .rail-overflow {
         right: auto;
         width: 280px;
         max-width: calc(100vw - 16px);
+    }
+}
+
+@media (max-width: 600px) {
+    html[data-ui-layout="rail"] .rail.rail-admin-mode:not(.is-nav-open) .rail-nav-top > #rail-back {
+        width: auto;
+        gap: 8px;
+        padding: 0 12px 0 10px;
+    }
+    html[data-ui-layout="rail"] .rail.rail-admin-mode:not(.is-nav-open) #rail-back .rail-i-label {
+        position: static;
+        width: auto;
+        height: auto;
+        overflow: visible;
+        clip-path: none;
     }
 }
 

@@ -40,6 +40,7 @@
   chat page.
 
 ### Fixed
+- An open chat no longer shows as a blank page on phones and tablets.
 - **Publish apps** shows in the admin menu again when hosted data apps are
   enabled; the row's visibility flag was never passed to the menu.
 - **Memory mining** can be found again: its only link was an admin command

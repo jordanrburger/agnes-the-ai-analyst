@@ -569,6 +569,23 @@ class TestAdminNavDoesNotCollapse:
         exit_rule = RAIL_CSS.split('html[data-ui-layout="rail"] .rail-i.rail-exit {', 1)[1].split("}", 1)[0]
         assert "margin" not in exit_rule, "Exit admin must take the same room as New chat, or Search moves"
 
+    def test_the_brand_in_admin_mode_leads_to_the_admin_overview(self, seeded_app, monkeypatch) -> None:
+        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
+        c = seeded_app["client"]
+        headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+        admin_text = c.get("/admin/users", headers=headers).text
+        assert '<a class="rail-logo" href="/admin" aria-label="Admin overview">' in admin_text
+        lib_text = c.get("/library", headers=headers).text
+        assert 'class="rail-logo" href="/admin"' not in lib_text
+        assert 'aria-label="Home"' in lib_text.split('class="rail-logo"', 1)[1][:200]
+
+    def test_exit_admin_keeps_its_label_on_a_phone(self) -> None:
+        selector = ".rail.rail-admin-mode:not(.is-nav-open) #rail-back .rail-i-label {"
+        at = RAIL_CSS.index(selector)
+        assert RAIL_CSS.rindex("@media", 0, at) == RAIL_CSS.rindex("@media (max-width: 600px) {", 0, at)
+        label = RAIL_CSS[at:].split("}", 1)[0]
+        assert "clip-path: none;" in label, "a lone arrow on a phone reads as the browser's back button"
+
     def test_css_carries_no_collapsed_state(self) -> None:
         css = Path("app/web/static/css/admin-nav.css").read_text(encoding="utf-8")
         assert ".admin-nav.is-collapsed" not in css
@@ -1344,3 +1361,40 @@ class TestDataLensFlowStrip:
 # behind. `app/web/admin_nav.py` is read directly by the only surface that
 # renders it, and `TestAdminPageCoverage::test_every_admin_page_route_has_a_nav_entry`
 # above still holds every live admin page to an entry in it.
+
+
+ADMIN_HUB_HTML = Path("app/web/templates/admin_hub.html").read_text(encoding="utf-8")
+CHAT_CSS = Path("app/web/static/css/chat.css").read_text(encoding="utf-8")
+RAIL_MENU_SRC = Path("app/web/static/js/rail_menu.js").read_text(encoding="utf-8")
+RAIL_HISTORY_SRC = Path("app/web/static/js/rail_history.js").read_text(encoding="utf-8")
+
+
+def test_an_open_chat_fills_the_screen_on_phones_and_tablets():
+    narrow = CHAT_CSS.split("@media (max-width: 1024px) {\n  html[data-ui-layout=\"rail\"] body.chat-page-body {", 1)[1]
+    container = narrow.split('html[data-ui-layout="rail"] body.chat-page-body .container {', 1)[1].split("}", 1)[0]
+    assert "width: 100%;" in container, "the auto-margin container shrank to its content and an open chat rendered 0px wide"
+
+
+def test_picking_a_chat_closes_the_menu_it_was_picked_from():
+    flyout = RAIL_MENU_SRC.split("chatsPanel.addEventListener(\"click\"", 1)[1].split("}, true);", 1)[0]
+    assert ".cloud-chat-list-link" in flyout and "flyout.close(false)" in flyout
+    nav = RAIL_HISTORY_SRC.split("const setNavOpen", 1)[1].split("\n  }\n", 1)[0]
+    assert ".cloud-chat-list-link" in nav, "on /chat a picked chat opens in place, so the phone menu stayed over it"
+    assert '"Escape"' in nav and "!railEl.contains(e.target)" in nav, "the phone menu closes on Escape and an outside tap"
+
+
+def test_the_chats_heading_stays_in_view_while_the_list_scrolls():
+    head = RAIL_CSS.split('html[data-ui-layout="rail"] .rail-chatsec-hd {', 1)[1].split("}", 1)[0]
+    assert "position: sticky;" in head and "top: 0;" in head and "background: var(--ds-surface);" in head
+    assert ".rail-history-body.is-fade-top:not(:has(.rail-chatsec-hd))" in RAIL_CSS, "the top fade would wash out the pinned heading"
+
+
+def test_a_name_label_waits_until_it_knows_where_its_row_is():
+    css = re.sub(r"/\*.*?\*/", "", RAIL_CSS, flags=re.S)
+    chip = css.split(".rail-i:focus-visible .rail-i-label {", 1)[1].split("}", 1)[0]
+    assert "visibility: var(--rail-chip-visibility, hidden);" in chip, "after a navigation the label painted mid-screen"
+    assert '"--rail-chip-visibility", "visible"' in RAIL_MENU_SRC
+
+
+def test_the_admin_overview_does_not_point_at_a_column():
+    assert "column on the left" not in ADMIN_HUB_HTML, "on a phone or tablet there is no column on the left"

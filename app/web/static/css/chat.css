@@ -3537,6 +3537,7 @@ html[data-ui-layout="rail"] .cloud-chat-shell {
   }
   html[data-ui-layout="rail"] body.chat-page-body .container {
     flex: 1 1 auto;
+    width: 100%;
     min-height: 0;
     height: auto;
   }

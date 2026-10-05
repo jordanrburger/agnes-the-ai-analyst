@@ -243,3 +243,19 @@ def test_idle_questions_come_from_the_page_not_a_request():
     admin_gate = asks.index("{% if session.user.is_admin and 'member' not in dev_preview_on %}")
     assert admin_gate < asks.index("Who can see which data?")
     assert 'id="agnes-search-asks"' in rail
+
+
+def test_admin_mode_puts_admin_pages_first_among_equal_matches():
+    pages = PAGES + [
+        {"label": "API tokens", "href": "/me/profile#tokens", "where": "Account", "keywords": "", "sub": ""},
+        {"label": "People › Tokens", "href": "/admin/tokens", "where": "Admin", "keywords": "", "sub": ""},
+    ]
+    admin = next(g for g in _groups("tokens", admin=True, pages=pages) if g["label"] == "Pages")
+    assert admin["rows"][0]["href"] == "/admin/tokens"
+    app = next(g for g in _groups("tokens", pages=pages) if g["label"] == "Pages")
+    assert app["rows"][0]["href"] == "/me/profile#tokens"
+
+
+def test_a_suggested_question_is_sent_as_written():
+    rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
+    assert "{'label': label, 'text': label, 'area': area}" in rail, "the composer filled with a longer prompt than the row said"

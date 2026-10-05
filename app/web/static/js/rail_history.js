@@ -58,10 +58,22 @@
   const navToggle = document.getElementById("rail-collapse-toggle");
   const railEl = document.querySelector("html[data-ui-layout='rail'] .rail");
   if (navToggle && railEl) {
-    navToggle.addEventListener("click", () => {
-      const open = !railEl.classList.contains("is-nav-open");
+    const setNavOpen = (open) => {
       railEl.classList.toggle("is-nav-open", open);
       navToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    };
+    navToggle.addEventListener("click", () => setNavOpen(!railEl.classList.contains("is-nav-open")));
+    railEl.addEventListener("click", (e) => {
+      if (e.target.closest && e.target.closest(".cloud-chat-list-link")) setNavOpen(false);
+    }, true);
+    document.addEventListener("click", (e) => {
+      if (railEl.classList.contains("is-nav-open") && !railEl.contains(e.target)) setNavOpen(false);
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !railEl.classList.contains("is-nav-open") || e.defaultPrevented) return;
+      if (document.querySelector("dialog[open]") || railEl.querySelector('[aria-expanded="true"]:not(#rail-collapse-toggle)')) return;
+      setNavOpen(false);
+      navToggle.focus();
     });
   }
 

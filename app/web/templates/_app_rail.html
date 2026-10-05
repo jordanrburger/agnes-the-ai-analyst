@@ -117,7 +117,7 @@
        tap affordance the same way it replaces the old always-icon-mode
        derivation. #}
     <div class="rail-logo-row">
-        <a class="rail-logo" href="{{ home_route or '/dashboard' }}" aria-label="Home">
+        <a class="rail-logo" href="{{ '/admin' if _admin_mode else (home_route or '/dashboard') }}" aria-label="{{ 'Admin overview' if _admin_mode else 'Home' }}">
             {# A custom lockup is ONE element, and the collapsed strip is 40px
                wide — so the wordmark used to be clipped mid-glyph there (#1898
                item 5: half of a tenant's wordmark, reading as a rendering bug).
@@ -1333,26 +1333,26 @@
 {% endif %}
 {% set _search_asks = [] %}
 {% set _b = instance_brand_short or 'Agnes' %}
-{% macro _sq(label, text, area='') %}{% set _ = _search_asks.append({'label': label, 'text': text, 'area': area}) %}{% endmacro %}
+{% macro _sq(label, area='') %}{% set _ = _search_asks.append({'label': label, 'text': label, 'area': area}) %}{% endmacro %}
 {% if can_chat %}
-{{ _sq('What can ' ~ _b ~ ' do for me?', 'What can ' ~ _b ~ ' do for me here? Give me a short overview with one concrete example for each thing, based on the ' ~ _b ~ ' documentation and on what I can actually reach in this workspace.') }}
-{{ _sq('What data can I ask about?', 'What data, documents and metrics can I ask about here? Group what I can actually reach by topic and give one example question for each. If I cannot reach anything yet, tell me how to get access.') }}
-{{ _sq('How do I ask a good question?', 'How do I ask ' ~ _b ~ ' a good question? Give me the main tips from the ' ~ _b ~ ' documentation, with a weak and a better version of one question.') }}
-{{ _sq('How do I share a chat?', 'How do I share a chat, or something ' ~ _b ~ ' made in one, with my team? Answer from the ' ~ _b ~ ' documentation.', 'chats') }}
+{{ _sq('What can ' ~ _b ~ ' do for me?') }}
+{{ _sq('What data can I ask about?') }}
+{{ _sq('How do I ask a good question?') }}
+{{ _sq('How do I share a chat?', 'chats') }}
 {% if can_agent_profiles %}
-{{ _sq('How do agents work?', 'How do agents work in ' ~ _b ~ '? Explain what an agent is, how it differs from a normal chat, and how I build one. Answer from the ' ~ _b ~ ' documentation and keep it short.', 'agents') }}
-{{ _sq('How do I run an agent on a schedule?', 'How do I make an agent run on a schedule, and where do I see what each run produced? Answer from the ' ~ _b ~ ' documentation.', 'agents') }}
+{{ _sq('How do agents work?', 'agents') }}
+{{ _sq('How do I run an agent on a schedule?', 'agents') }}
 {% endif %}
 {% if can_artifacts %}
-{{ _sq('How do artifacts work?', 'How do artifacts work in ' ~ _b ~ '? Explain what an artifact is, how I create one, and how versions and comments work. Answer from the ' ~ _b ~ ' documentation and keep it short.', 'artifacts') }}
-{{ _sq('How do I share an artifact?', 'How do I share an artifact, and what can the people I share it with do? Answer from the ' ~ _b ~ ' documentation.', 'artifacts') }}
+{{ _sq('How do artifacts work?', 'artifacts') }}
+{{ _sq('How do I share an artifact?', 'artifacts') }}
 {% endif %}
-{{ _sq('What’s in my Library?', 'What is in my Library right now? Summarise it by type and say what my agents can use from it, based on what I can actually reach.', 'library') }}
-{{ _sq('How do skills work?', 'What are skills and plugins in ' ~ _b ~ ', and how do I add one? Answer from the ' ~ _b ~ ' documentation.', 'library') }}
+{{ _sq('What’s in my Library?', 'library') }}
+{{ _sq('How do skills work?', 'library') }}
 {% if session.user.is_admin and 'member' not in dev_preview_on %}
-{{ _sq('Who can see which data?', 'Give me an access picture of this instance: which data packages exist, which groups each one is granted to, and roughly how many people that reaches. Check the real state and tell me plainly if you cannot read some of it.', 'admin') }}
-{{ _sq('What is shared with no one?', 'Find what nobody can reach here: tables in no data package and packages granted to no group. List what you find and the fix each one needs. If you cannot check, say so.', 'admin') }}
-{{ _sq('How do I give a group access to data?', 'How do I give a group of people access to a set of tables, and how do I check what one person will see before I tell them? Answer from the ' ~ _b ~ ' admin guide.', 'admin') }}
+{{ _sq('Who can see which data?', 'admin') }}
+{{ _sq('Which data is shared with no one?', 'admin') }}
+{{ _sq('How do I give a group access to data?', 'admin') }}
 {% endif %}
 {% endif %}
 <dialog class="agnes-search" id="agnes-search" aria-label="Search"

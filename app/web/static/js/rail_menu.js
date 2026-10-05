@@ -404,6 +404,7 @@
     if (nav) nav.classList.remove("rail-chip-hidden");
     var box = row.getBoundingClientRect();
     row.style.setProperty("--rail-chip-y", box.top + box.height / 2 + "px");
+    row.style.setProperty("--rail-chip-visibility", "visible");
   }
 
   function init() {
@@ -490,6 +491,9 @@
       // to move through it, and per-row "⋮" menus that do their own arrow
       // handling. Announcing a menu and opening a panel of links is a worse
       // failure than announcing nothing.
+      chatsPanel.addEventListener("click", function (e) {
+        if (e.target.closest && e.target.closest(".cloud-chat-list-link")) flyout.close(false);
+      }, true);
       chatsTrigger.setAttribute("aria-haspopup", "dialog");
       chatsTrigger.setAttribute("aria-expanded", "false");
       chatsTrigger.setAttribute("aria-controls", "rail-history-panel");
