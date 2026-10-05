@@ -27,13 +27,13 @@
         {% endif %}
 
         <!-- Tab navigation -->
-        <div class="auth-tabs">
-            <button type="button" class="auth-tab active" data-tab="signin">Sign In</button>
-            <button type="button" class="auth-tab" data-tab="signup">First Time? Sign Up</button>
+        <div class="auth-tabs" role="tablist" aria-label="Sign in or sign up">
+            <button type="button" class="auth-tab active" id="tab-signin" role="tab" aria-selected="true" aria-controls="signin-tab" tabindex="0" data-tab="signin">Sign In</button>
+            <button type="button" class="auth-tab" id="tab-signup" role="tab" aria-selected="false" aria-controls="signup-tab" tabindex="-1" data-tab="signup">First Time? Sign Up</button>
         </div>
 
         <!-- Sign In Tab -->
-        <div id="signin-tab" class="auth-tab-content active">
+        <div id="signin-tab" class="auth-tab-content active" role="tabpanel" aria-labelledby="tab-signin">
             <form method="POST" action="/auth/password/login/web" class="login-form">
                 <input type="hidden" name="next" value="{{ next_path|default('', true) }}">
                 <div class="form-group">
@@ -71,7 +71,7 @@
         </div>
 
         <!-- Sign Up Tab -->
-        <div id="signup-tab" class="auth-tab-content">
+        <div id="signup-tab" class="auth-tab-content" role="tabpanel" aria-labelledby="tab-signup">
             <p class="tab-description">
                 Enter your email to receive a setup link. You must be pre-approved by an administrator.
             </p>
@@ -117,22 +117,32 @@
 </div>
 
 <script>
-// Tab switching
-document.querySelectorAll('.auth-tab').forEach(tab => {
+const authTabs = Array.from(document.querySelectorAll('.auth-tab'));
+
+function selectAuthTab(tab) {
+    authTabs.forEach(t => {
+        const selected = t === tab;
+        t.classList.toggle('active', selected);
+        t.setAttribute('aria-selected', selected ? 'true' : 'false');
+        t.setAttribute('tabindex', selected ? '0' : '-1');
+    });
+    document.querySelectorAll('.auth-tab-content').forEach(c => c.classList.remove('active'));
+    document.getElementById(tab.dataset.tab + '-tab').classList.add('active');
+}
+
+authTabs.forEach((tab, index) => {
     tab.addEventListener('click', function() {
-        const tabId = this.dataset.tab;
-
-        // Update tab buttons
-        document.querySelectorAll('.auth-tab').forEach(t => t.classList.remove('active'));
-        this.classList.add('active');
-
-        // Update tab content
-        document.querySelectorAll('.auth-tab-content').forEach(c => c.classList.remove('active'));
-        document.getElementById(tabId + '-tab').classList.add('active');
-
-        // Focus first input in active tab
-        const firstInput = document.getElementById(tabId + '-tab').querySelector('input');
+        selectAuthTab(this);
+        const firstInput = document.getElementById(this.dataset.tab + '-tab').querySelector('input');
         if (firstInput) firstInput.focus();
+    });
+    tab.addEventListener('keydown', function(e) {
+        const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+        if (!step) return;
+        e.preventDefault();
+        const next = authTabs[(index + step + authTabs.length) % authTabs.length];
+        selectAuthTab(next);
+        next.focus();
     });
 });
 

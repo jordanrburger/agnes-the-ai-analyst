@@ -4846,6 +4846,10 @@ a.news-cta:hover { background: #0056A3; }
 
 .btn:focus { outline: none; }
 .btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.btn-primary:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: var(--ds-focus-outline-offset);
+}
 
 /* =====================================================
    Canonical form controls (Task 5)
