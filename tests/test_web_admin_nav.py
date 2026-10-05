@@ -565,6 +565,10 @@ class TestAdminNavDoesNotCollapse:
         assert ".rail-icon-mode .rail-admin" not in RAIL_CSS
         assert "is-flyout" not in RAIL_CSS
 
+    def test_search_keeps_its_place_when_the_sidebar_switches_modes(self) -> None:
+        exit_rule = RAIL_CSS.split('html[data-ui-layout="rail"] .rail-i.rail-exit {', 1)[1].split("}", 1)[0]
+        assert "margin" not in exit_rule, "Exit admin must take the same room as New chat, or Search moves"
+
     def test_css_carries_no_collapsed_state(self) -> None:
         css = Path("app/web/static/css/admin-nav.css").read_text(encoding="utf-8")
         assert ".admin-nav.is-collapsed" not in css
