@@ -134,6 +134,10 @@ def showcase_renditions() -> dict[str, str]:
     return {path.stem: path.read_text(encoding="utf-8") for path in sorted(SHOWCASE_DIR.glob("*.md"))}
 
 
+def showcase_html() -> str:
+    return (SHOWCASE_DIR / "index.html").read_text(encoding="utf-8")
+
+
 def latest_versions() -> list[StarterVersion]:
     return [get(entry["slug"], entry["latest"]) for entry in manifest()["starters"]]
 
