@@ -78,3 +78,19 @@ action to the code.
 | `SessionFlow__owner_reads.cfg` | `EXPECT: violation NoResultLeak` | pre-fix: the agent owner or its agent PAT read a grantee's transcript |
 | `SessionFlow__join_after_read.cfg` | `EXPECT: violation NoResultLeak` | pre-fix: someone invited after the read saw the rows in the shared transcript |
 | `SessionFlow__memory.cfg` | `EXPECT: violation NoResultLeak` | accepted limit: an agent memory note carries rows to the agent's next caller, private session or not |
+
+## Stored results and local copies (`StoredResultsPull.tla`)
+
+A materialized table built under the service account from one BigQuery base
+table, the read-time stored-result gate, the manifest and `agnes pull` on one
+laptop that also holds a snapshot of another source. The header maps each
+action to the code.
+
+| Config | Verdict | What it pins |
+|---|---|---|
+| `StoredResultsPull.cfg` | clean | the code, for an analyst who sees no passthrough table: lineage written before publish, a typed failure instead of passthrough, a latched first-pull flag, withheld is not deleted (`StoredSafe`, `HealthyServed`, `NoSpuriousLocalDelete`, `NoPurgeWithoutPassthrough`, `NoRepeatPurge`) |
+| `StoredResultsPull__fixed_sees_pt.cfg` | clean | the same, for an analyst who sees a passthrough table |
+| `StoredResultsPull__healthy.cfg` | `EXPECT: violation HealthyServed` | pre-fix: the record was cleared before each run, so a service-only table was withheld while it ran and after a failure |
+| `StoredResultsPull__spurious_delete.cfg` | `EXPECT: violation NoSpuriousLocalDelete` | pre-fix: an unreadable mode or a withheld stored result deleted a laptop copy holding no passthrough data |
+| `StoredResultsPull__purge_no_pt.cfg` | `EXPECT: violation NoPurgeWithoutPassthrough` | pre-fix: an analyst who sees no passthrough table lost unattributed snapshots of other sources |
+| `StoredResultsPull__repeat_purge.cfg` | `EXPECT: violation NoRepeatPurge` | pre-fix: the first-pull flag re-armed, so unattributed snapshots were purged again |
