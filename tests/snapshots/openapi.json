@@ -25368,6 +25368,17 @@
           "action": {
             "title": "Action",
             "type": "string"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
           }
         },
         "required": [

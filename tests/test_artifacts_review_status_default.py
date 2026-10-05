@@ -78,7 +78,16 @@ def _run(threads: list, body: str, setup: str = "") -> dict:
     return json.loads(out.stdout.strip().splitlines()[-1])
 
 
-def test_addressed_and_dismissed_threads_are_hidden_until_asked_for():
+def test_a_new_reader_sees_every_status():
+    result = _run(_MIXED, "console.log(JSON.stringify({ visible: visible(), select: nodes['rv-status-filter'].value, marked: nodes['rv-filter-btn'].classList.contains('is-on') }));")
+    assert result == {
+        "visible": ["rv-thread-t4", "rv-thread-t3", "rv-thread-t2", "rv-thread-t1"],
+        "select": "all",
+        "marked": False,
+    }
+
+
+def test_open_hides_addressed_and_dismissed_threads():
     result = _run(
         _MIXED,
         """
@@ -87,6 +96,7 @@ def test_addressed_and_dismissed_threads_are_hidden_until_asked_for():
           bar: nodes['rv-mcount'].textContent, clearHidden: nodes['rv-clear-filters'].hidden,
           nomatchHidden: nodes['rv-nomatch'].hidden }));
         """,
+        setup=f"saved['{_KEY}'] = 'open';",
     )
     assert result["visible"] == ["rv-thread-t4", "rv-thread-t1"]
     assert result["anchors"] == ["t1"]
@@ -108,6 +118,7 @@ def test_a_page_of_only_resolved_threads_says_how_many_are_hidden_and_clear_show
         console.log(JSON.stringify({ before, after: visible(), anchors: lastAnchors(),
           select: nodes['rv-status-filter'].value, count: nodes['rv-count'].textContent }));
         """,
+        setup=f"saved['{_KEY}'] = 'open';",
     )
     assert result["before"] == {
         "visible": [],
@@ -123,7 +134,11 @@ def test_a_page_of_only_resolved_threads_says_how_many_are_hidden_and_clear_show
 
 
 def test_one_hidden_thread_reads_in_the_singular():
-    result = _run(_RESOLVED[:1], "console.log(JSON.stringify({ nomatch: nodes['rv-nomatch'].textContent }));")
+    result = _run(
+        _RESOLVED[:1],
+        "console.log(JSON.stringify({ nomatch: nodes['rv-nomatch'].textContent }));",
+        setup=f"saved['{_KEY}'] = 'open';",
+    )
     assert result["nomatch"] == "No open threads. 1 addressed or dismissed is hidden."
 
 
@@ -178,22 +193,22 @@ def test_picking_a_status_still_filters_when_storage_refuses_the_write():
     assert result["visible"] == ["rv-thread-t3"]
 
 
-def test_an_unknown_stored_choice_opens_on_open():
+def test_an_unknown_stored_choice_opens_on_all():
     result = _run(
         _MIXED,
         "console.log(JSON.stringify({ visible: visible(), select: nodes['rv-status-filter'].value }));",
         setup=f"saved['{_KEY}'] = 'everything';",
     )
-    assert result == {"visible": ["rv-thread-t4", "rv-thread-t1"], "select": "open"}
+    assert result == {"visible": ["rv-thread-t4", "rv-thread-t3", "rv-thread-t2", "rv-thread-t1"], "select": "all"}
 
 
-def test_unreadable_storage_opens_on_open():
+def test_unreadable_storage_opens_on_all():
     result = _run(
         _MIXED,
         "console.log(JSON.stringify({ visible: visible(), select: nodes['rv-status-filter'].value }));",
         setup="storageBroken = true;",
     )
-    assert result == {"visible": ["rv-thread-t4", "rv-thread-t1"], "select": "open"}
+    assert result == {"visible": ["rv-thread-t4", "rv-thread-t3", "rv-thread-t2", "rv-thread-t1"], "select": "all"}
 
 
 @pytest.mark.parametrize("fragment", ["#rv-thread-t2", "#rv-reply-r2"])
@@ -216,7 +231,7 @@ def test_a_link_to_an_open_thread_leaves_the_resolved_ones_hidden():
     result = _run(
         _MIXED,
         "console.log(JSON.stringify({ visible: visible(), select: nodes['rv-status-filter'].value }));",
-        setup="location.hash = '#rv-thread-t1';",
+        setup=f"saved['{_KEY}'] = 'open'; location.hash = '#rv-thread-t1';",
     )
     assert result == {"visible": ["rv-thread-t4", "rv-thread-t1"], "select": "open"}
 
@@ -278,9 +293,9 @@ def test_threads_list_newest_first_until_the_reader_asks_for_oldest_first():
 
 def test_the_chosen_order_is_read_back_on_the_next_visit_and_an_unknown_one_is_ignored():
     body = "console.log(JSON.stringify({ visible: visible(), select: nodes['rv-sort'].value }));"
-    returning = _run(_MIXED, body, setup=f"saved['{_ORDER_KEY}'] = 'oldest';")
+    returning = _run(_MIXED, body, setup=f"saved['{_ORDER_KEY}'] = 'oldest'; saved['{_KEY}'] = 'open';")
     assert returning == {"visible": ["rv-thread-t1", "rv-thread-t4"], "select": "oldest"}
-    unknown = _run(_MIXED, body, setup=f"saved['{_ORDER_KEY}'] = 'sideways';")
+    unknown = _run(_MIXED, body, setup=f"saved['{_ORDER_KEY}'] = 'sideways'; saved['{_KEY}'] = 'open';")
     assert unknown == {"visible": ["rv-thread-t4", "rv-thread-t1"], "select": "newest"}
 
 
@@ -300,6 +315,72 @@ def test_a_comment_posted_under_oldest_first_is_scrolled_into_view(order, scroll
     )
     expected = ["rv-thread-t0", "rv-thread-t1"] if order == "oldest" else ["rv-thread-t1", "rv-thread-t0"]
     assert result == {"visible": expected, "seen": scrolled}
+
+
+@pytest.mark.parametrize("kind", ["passage", "document"])
+def test_a_comment_posted_while_its_status_is_filtered_out_is_shown(kind):
+    post = (
+        "selectPassage('t0'); nodes['rv-comment'].value = 'raise it'; nodes['rv-post'].fire('click');"
+        if kind == "passage"
+        else "nodes['rv-doc-comment'].value = 'raise it'; nodes['rv-doc-post'].fire('click');"
+    )
+    result = _run(
+        [_thread("t0", "addressed", addressed_in_version=3)],
+        "await settle();\n"
+        + post
+        + """
+        await settle();
+        console.log(JSON.stringify({ visible: visible(), status: nodes['rv-status-filter'].value, kept: saved[KEY] }));
+        """,
+        setup=f"saved['{_KEY}'] = 'addressed';",
+    )
+    assert "rv-thread-t1" in result["visible"]
+    assert result["status"] == "all"
+    assert result["kept"] == "addressed"
+
+
+@pytest.mark.parametrize("created", ["{\"id\": \"t1\"}", "{}"])
+def test_the_posted_thread_is_shown_even_when_someone_else_posts_before_the_refresh(created):
+    result = _run(
+        [_thread("t0", "addressed", addressed_in_version=3)],
+        f"replies = [{{ status: 201, text: '{created}' }}];\n"
+        + """
+        const base = global.fetch;
+        global.fetch = (url, init) => {
+          const r = base(url, init);
+          if (init && init.method === 'POST') stored.push(Object.assign({}, stored[0], { id: 'tX', body: 'other' }));
+          return r;
+        };
+        await settle();
+        nodes['rv-doc-comment'].value = 'raise it';
+        nodes['rv-doc-post'].fire('click');
+        await settle();
+        console.log(JSON.stringify({ visible: visible(), status: nodes['rv-status-filter'].value }));
+        """,
+        setup=f"saved['{_KEY}'] = 'addressed';",
+    )
+    assert "rv-thread-t1" in result["visible"]
+    assert result["status"] == "all"
+
+
+def test_a_chosen_status_is_named_beside_the_filter_button_and_can_be_cleared_there():
+    result = _run(
+        _MIXED,
+        """
+        const chips = () => nodes['rv-chips'].children.map((c) => c.children[0].textContent);
+        const before = chips();
+        nodes['rv-chips'].children[0].children[1].fire('click');
+        console.log(JSON.stringify({ before, after: chips(), select: nodes['rv-status-filter'].value,
+          kept: saved[KEY], visible: visible().length }));
+        """,
+        setup=f"saved['{_KEY}'] = 'addressed';",
+    )
+    assert result == {"before": ["Status: Addressed"], "after": [], "select": "all", "kept": "all", "visible": 4}
+
+
+def test_all_statuses_shows_no_status_chip():
+    result = _run(_MIXED, "console.log(JSON.stringify({ chips: nodes['rv-chips'].children.length }));")
+    assert result == {"chips": 0}
 
 
 def test_status_and_order_sit_in_a_menu_that_is_closed_until_asked_for():
@@ -368,6 +449,7 @@ def test_the_filter_button_is_marked_while_threads_are_hidden():
         pickStatus('all');
         console.log(JSON.stringify({ hiding, showingAll: marked() }));
         """,
+        setup=f"saved['{_KEY}'] = 'open';",
     )
     assert result == {"hiding": True, "showingAll": False}
 

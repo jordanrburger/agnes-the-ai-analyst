@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import time
+import weakref
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from mcp.server.fastmcp import FastMCP
@@ -282,6 +283,20 @@ def passthrough_annotations(mutating: Any) -> ToolAnnotations:
     return ToolAnnotations(readOnlyHint=not is_mutating, destructiveHint=is_mutating)
 
 
+_FALLBACK_OWNED: weakref.WeakKeyDictionary[Any, set[str]] = weakref.WeakKeyDictionary()
+
+
+def _owned_passthrough_names(mcp_instance: Any) -> set[str]:
+    owned = getattr(mcp_instance, "_agnes_passthrough_names", None)
+    if owned is None:
+        owned = set()
+        try:
+            mcp_instance._agnes_passthrough_names = owned
+        except (AttributeError, TypeError):
+            owned = _FALLBACK_OWNED.setdefault(mcp_instance, owned)
+    return owned
+
+
 def register_passthrough_tools(
     mcp_instance: FastMCP,
     caller_id_fn: Optional[Callable[[], Optional[str]]] = None,
@@ -312,6 +327,7 @@ def register_passthrough_tools(
     sources_repo = mcp_sources_repo()
     tools_repo = tool_registry_repo()
 
+    owned = _owned_passthrough_names(mcp_instance)
     from src.wallet.access_classify import SourceClassificationUnavailable, without_purchased
 
     from app.api.mcp.foundation_tools import is_reserved_tool_name
@@ -331,10 +347,10 @@ def register_passthrough_tools(
             )
             continue
 
-        if is_reserved_tool_name(tool["exposed_name"]) or mcp_instance._tool_manager.get_tool(tool["exposed_name"]):
-            logger.warning(
-                "passthrough %s skipped — the name is reserved for an Agnes tool; rename it", tool["exposed_name"]
-            )
+        exposed = tool["exposed_name"]
+        taken = mcp_instance._tool_manager.get_tool(exposed) is not None
+        if is_reserved_tool_name(exposed) or (taken and (exposed in registered or exposed not in owned)):
+            logger.warning("passthrough %s skipped — the name is reserved for an Agnes tool; rename it", exposed)
             continue
 
         input_schema = tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else None
@@ -371,6 +387,7 @@ def register_passthrough_tools(
                     logger.exception("could not patch parameters for %s", tool["exposed_name"])
 
         registered.append(tool["exposed_name"])
+        owned.add(tool["exposed_name"])
 
     if registered:
         logger.info("registered %d passthrough MCP tools: %s", len(registered), ", ".join(registered))
