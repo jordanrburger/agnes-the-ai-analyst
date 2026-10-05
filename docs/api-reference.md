@@ -4397,6 +4397,14 @@ stored with its digest; MCP `clear_content_system=true`, CLI
 refuses with `409 content_system_unavailable`, and an unknown or unauthorised
 ref is `422 content_system_invalid` — see
 [`artifacts.md` → Content systems](artifacts.md#content-systems).
+`writing_style` is a second, independent slot with the same contract (MCP
+`writing_style` / `clear_writing_style`, CLI `--writing-style` /
+`--no-writing-style`, stored as `writing_style_ref` + `writing_style_digest`,
+`409 writing_style_unavailable`, `422 writing_style_invalid`). The kind is
+enforced both ways: `content_system` takes only a document type and
+`writing_style` only a writing style, and a wrong-kind ref is a `422` whose
+`hint` names the right field. The reader-host `/meta` carries `writing_style`
+beside `content_system`.
 `require_head: true`
 (opt-in, also `agnes artifact update --require-head` and MCP
 `artifact_update(require_head=True)`) refuses the publish with `409
@@ -4436,7 +4444,8 @@ translation every surface (REST, reader host, CLI, MCP) shares:
 `invalid_state` 409, `external_access_denied` 403, `password_required` 401,
 `password_wrong` 403, `design_system_invalid` 422,
 `design_system_unavailable` 409, `content_system_invalid` 422,
-`content_system_unavailable` 409, `invalid_content` 400,
+`content_system_unavailable` 409, `writing_style_invalid` 422,
+`writing_style_unavailable` 409, `invalid_content` 400,
 `build_failed` 422, `base_not_head` 409 (`POST …/versions` with
 `require_head: true` and a `base_version` that is no longer the latest;
 the body's `head_version` names the current head), `storage_failed` 503,
@@ -4611,6 +4620,7 @@ owner). Requires Artifacts to be enabled and the Postgres app-state backend
 - /api/content-systems
 - /api/content-systems/{ref}
 - /api/content-systems/check
+- /api/admin/content-systems/import-examples
 
 `GET /api/content-systems?limit=&offset=` returns `{content_systems: [{ref,
 kind, title, purpose, when_to_use, publisher, provenance, digest,
@@ -4618,16 +4628,33 @@ sections}]}`. `GET /api/content-systems/{ref}` adds `payload`, `brief` (fenced
 as untrusted content unless `raw=true`) and `notice`; `404
 content_system_not_found`, `422 content_system_invalid`. `POST
 /api/content-systems/check` takes `{content_system, markdown, variant?,
-has_earlier_version?}` and returns `{content_system, digest,
+has_earlier_version?, language?}` (ISO 639-1; used when the ref is a writing style, which runs the style check instead of the structure check) and returns `{content_system, digest,
 checker_version, draft_sha256, source: "markdown", note, status: checked |
 partial, findings, truncated, checklist}`; a draft over 200,000 characters is
-`413 content_system_too_large`. Nothing about the draft is stored.
+`413 content_system_too_large`. A style result adds `segmenter_version`,
+`effective_language` and `skipped_checks`, and its findings carry `kind`,
+`observed`, `limit` and `suggestion`. Nothing about the draft is stored.
+
+`POST /api/admin/content-systems/import-examples` (Admin) publishes the worked
+examples Agnes ships (one per document type, plus the writing-style showcase)
+as artifacts owned by the calling admin, `visibility=instance`,
+`instance_audience=everyone`, each document type pinned to the starter version
+its example was written for. Identity lives in the Postgres-only
+`content_system_example_imports` table, never in keywords or titles. Imports
+are serialised. The response is `{imported, updated, skipped, conflicts}`: an
+example whose artifact still has the imported version as head is `skipped`, or
+`updated` with a new version when the shipped content changed; an artifact with
+any later version (by anyone), or one that is trashed or final, is a `conflict`
+and untouched; an artifact that no longer exists is imported again. Audit:
+`artifact.create` / `artifact.version.submit` per artifact plus
+`content_system.import_examples`.
 
 **CLI** `agnes content-system list | show REF [--raw] | check REF --markdown
-FILE [--variant V] [--earlier-version/--no-earlier-version] | publish
---payload FILE [--private] | update ID --payload FILE`. **MCP** (read-only)
-`content_system_list`, `content_system_get`, `content_system_check`;
-publishing has no MCP tool.
+FILE [--variant V] [--earlier-version/--no-earlier-version] [--language L] | publish
+--payload FILE [--private] | update ID --payload FILE | import-examples`.
+**MCP** `content_system_list`, `content_system_get`, `content_system_check`
+(read-only) and `content_system_import_examples` (admin only); publishing has no
+MCP tool.
 
 **CLI** (`cli/commands/design_system.py`, plan Task 9): `agnes design-system
 list [--mine] | show REF | register FILE.json | version REF FILE.json |

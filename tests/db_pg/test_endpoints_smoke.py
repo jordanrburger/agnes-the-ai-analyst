@@ -5870,6 +5870,7 @@ KNOWN_UNTESTED = {
     "DELETE /api/design-systems/{ref}/versions/{number}",
     "POST /api/design-systems/{ref}/fork",
     "POST /api/admin/design-systems/import-examples",
+    "POST /api/admin/content-systems/import-examples",
     "GET /api/admin/design-systems/examples",
     "GET /artifacts",
     "GET /artifacts/design-systems",

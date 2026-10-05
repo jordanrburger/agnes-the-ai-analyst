@@ -980,6 +980,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "content_system_list",
     "content_system_get",
     "content_system_check",
+    "content_system_import_examples",
     "admin_artifacts_gc",
     "admin_artifacts_audience",
     # The viewer-data security review: status/re-run, and the admin override.
@@ -8084,6 +8085,7 @@ def register_foundation_tools(
         summary: str | None = None,
         keywords: list[str] | None = None,
         content_system: str | None = None,
+        writing_style: str | None = None,
     ) -> dict:
         """Publish a new self-contained HTML/Markdown document to a stable reader-host link.
 
@@ -8137,7 +8139,15 @@ def register_foundation_tools(
                               ``agnes/<slug>@<n>`` or ``<store item id>@<n>``
                               (see ``content_system_list``). It is recorded
                               with the version; it shapes structure and
-                              wording only and authorises nothing.
+                              wording only and authorises nothing. A
+                              document type only; a writing style goes in
+                              ``writing_style``.
+            writing_style:   The writing style the document follows, as
+                              ``agnes/<slug>@<n>`` or ``<store item id>@<n>``
+                              (``content_system_list`` with ``kind="style"``).
+                              It governs sentence length and word choice
+                              and authorises nothing. A writing style only;
+                              a document type goes in ``content_system``.
 
         Returns the created artifact — ``{"id", "share_id", "status",
         "head_version", "url", "raw_url", "meta_url", "versions_url",
@@ -8155,6 +8165,8 @@ def register_foundation_tools(
             payload["design_system"] = design_system
         if content_system is not None:
             payload["content_system"] = content_system
+        if writing_style is not None:
+            payload["writing_style"] = writing_style
         if queries is not None:
             payload["queries"] = queries
         _artifact_summary_payload(payload, summary, keywords)
@@ -8180,6 +8192,8 @@ def register_foundation_tools(
         require_head: bool = False,
         content_system: str | None = None,
         clear_content_system: bool = False,
+        writing_style: str | None = None,
+        clear_writing_style: bool = False,
     ) -> dict:
         """Publish a new live version of an artifact you edit — Editors only (owner, Editor role, Admin).
 
@@ -8252,6 +8266,14 @@ def register_foundation_tools(
             clear_content_system: Remove the content system from this
                               version. Mutually exclusive with
                               ``content_system``.
+            writing_style:   A new writing style for this version (see
+                              ``artifact_create``). Omit it to keep the base
+                              version's; an inherited one that changed or is
+                              gone is refused with ``409
+                              writing_style_unavailable``.
+            clear_writing_style: Remove the writing style from this
+                              version. Mutually exclusive with
+                              ``writing_style``.
 
         Returns ``{"number", "state": "live", "url", "raw_url", "meta_url",
         "versions_url", "review_url", ...}``. Mirrors
@@ -8272,6 +8294,9 @@ def register_foundation_tools(
         content_change = RefChange.from_tool_args(content_system, clear_content_system, "content_system")
         if content_change.kind != "omitted":
             payload["content_system"] = content_change.value
+        style_change = RefChange.from_tool_args(writing_style, clear_writing_style, "writing_style")
+        if style_change.kind != "omitted":
+            payload["writing_style"] = style_change.value
         if queries is not None:
             payload["queries"] = queries
         if require_head:
@@ -9547,23 +9572,32 @@ def register_foundation_tools(
             return {"ok": True, "removed": watch_id}
 
     @tool(read_only=True)
-    async def content_system_list(limit: int = 50, offset: int = 0) -> dict:
+    async def content_system_list(kind: str | None = None, limit: int = 50, offset: int = 0) -> dict:
         """List the content systems you can write an artifact in — the built-in starters and approved Store ones.
 
         A content system is a way of composing and writing a document: its
         outline, method, voice and checklist. Pick one when the user asks
         for a kind of document (a design proposal, a data report, a findings
-        report, a strategy brief, a living register, a runbook) and pass its ``ref`` as
+        report, a strategy brief, a living register, a runbook, a company strategy, a product feature, an end-to-end test plan) and pass its ``ref`` as
         ``artifact_create``'s ``content_system``.
 
-        Returns ``{"content_systems": [{"ref", "kind", "title", "purpose",
+        Args:
+            kind:   ``structure`` for document types only, ``style`` for
+                    writing styles only; omit for both.
+            limit:  Page size.
+            offset: Rows to skip.
+
+        Returns ``{"content_systems": [{"ref", "kind", "content_kind", "title", "purpose",
         "publisher", "provenance", "digest", "sections"}, ...]}``. Mirrors
         ``GET /api/content-systems`` and ``agnes content-system list``.
         """
+        params: dict[str, Any] = {"limit": limit, "offset": offset}
+        if kind is not None:
+            params["kind"] = kind
         async with httpx.AsyncClient() as c:
             r = await c.get(
                 f"{base_url}/api/content-systems",
-                params={"limit": limit, "offset": offset},
+                params=params,
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -9604,12 +9638,15 @@ def register_foundation_tools(
         markdown: str,
         variant: str | None = None,
         has_earlier_version: bool | None = None,
+        language: str | None = None,
     ) -> dict:
         """Check a Markdown draft against a content system before publishing — deterministic, no model.
 
-        Reports missing, empty, duplicated or out-of-order sections, word
-        budgets that are exceeded, banned phrases, and echoes the checklist
-        for you to confirm. It checks the Markdown source, not the published
+        For a document type: reports missing, empty, duplicated or out-of-order
+        sections, word budgets that are exceeded and banned phrases. For a
+        writing style: reports sentences and paragraphs over the style's limits
+        and avoid-list hits (check the type and the style in two calls). Echoes
+        the checklist for you to confirm. It checks the Markdown source, not the published
         artifact, and stores nothing.
 
         Args:
@@ -9617,6 +9654,7 @@ def register_foundation_tools(
             markdown:            The draft's Markdown source (at most 200,000 characters).
             variant:             The variant the user chose, when any.
             has_earlier_version: Whether an earlier version of the document exists.
+            language:            ISO 639-1 language of the draft (``en``, ``cs``); used by writing-style checks.
 
         Returns ``{"status": "checked" | "partial", "findings", "checklist",
         "digest", "checker_version", "draft_sha256", ...}``. Mirrors ``POST
@@ -9627,10 +9665,27 @@ def register_foundation_tools(
             body["variant"] = variant
         if has_earlier_version is not None:
             body["has_earlier_version"] = has_earlier_version
+        if language is not None:
+            body["language"] = language
         async with httpx.AsyncClient() as c:
             r = await c.post(f"{base_url}/api/content-systems/check", json=body, headers=headers_fn(), timeout=60)
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=False, idempotent=True, title="Add Content System Worked Examples")
+    async def content_system_import_examples() -> dict:
+        """Publish the worked examples Agnes ships for its document types and writing styles — admin only.
+
+        Each example becomes an artifact owned by the caller and visible to everyone on the instance.
+        Idempotent: an unchanged import is skipped, an artifact still at its imported version gets the
+        current shipped text as a new version, and an artifact that gained any later version is a
+        conflict and is never touched.
+
+        Returns ``{"imported": [slug, ...], "updated": [...], "skipped": [...], "conflicts": [...]}``.
+        Mirrors ``POST /api/admin/content-systems/import-examples`` and
+        ``agnes content-system import-examples``.
+        """
+        return await _artifact_call("post", "/api/admin/content-systems/import-examples")
 
     @tool(read_only=True)
     async def design_system_list() -> dict:

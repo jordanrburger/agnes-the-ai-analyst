@@ -228,7 +228,13 @@ def create(
         None,
         "--content-system",
         help="Content system to follow: agnes/<slug>@<n> or <store item id>@<version> "
-        "(see `agnes content-system list`)",
+        "(see `agnes content-system list --kind structure`)",
+    ),
+    writing_style: str | None = typer.Option(
+        None,
+        "--writing-style",
+        help="Writing style to follow: agnes/<slug>@<n> or <store item id>@<version> "
+        "(see `agnes content-system list --kind style`)",
     ),
     queries: Path | None = typer.Option(
         None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
@@ -256,6 +262,8 @@ def create(
         body["design_system"] = design_system
     if content_system is not None:
         body["content_system"] = content_system
+    if writing_style is not None:
+        body["writing_style"] = writing_style
     if password:
         body["password"] = typer.prompt("Password", hide_input=True)
     q = _queries_body(queries)
@@ -286,6 +294,8 @@ def _submit_version(
     require_head: bool = False,
     content_system: str | None = None,
     clear_content_system: bool = False,
+    writing_style: str | None = None,
+    clear_writing_style: bool = False,
     as_json: bool,
 ) -> None:
     body = _content_body(html, markdown, markdown_source)
@@ -310,6 +320,13 @@ def _submit_version(
         body["content_system"] = content_system
     elif clear_content_system:
         body["content_system"] = None
+    if writing_style is not None and clear_writing_style:
+        typer.echo("Error: use either --writing-style or --no-writing-style, not both", err=True)
+        raise typer.Exit(2)
+    if writing_style is not None:
+        body["writing_style"] = writing_style
+    elif clear_writing_style:
+        body["writing_style"] = None
     q = _queries_body(queries)
     if q is not None:
         body["queries"] = q
@@ -354,6 +371,15 @@ def update(
     clear_content_system: bool = typer.Option(
         False, "--no-content-system", help="Remove the content system from this version"
     ),
+    writing_style: str | None = typer.Option(
+        None,
+        "--writing-style",
+        help="Writing style to follow: agnes/<slug>@<n> or <store item id>@<version>. "
+        "Omitted, the base version's writing style is kept.",
+    ),
+    clear_writing_style: bool = typer.Option(
+        False, "--no-writing-style", help="Remove the writing style from this version"
+    ),
     queries: Path | None = typer.Option(
         None,
         "--queries",
@@ -393,6 +419,8 @@ def update(
         require_head=require_head,
         content_system=content_system,
         clear_content_system=clear_content_system,
+        writing_style=writing_style,
+        clear_writing_style=clear_writing_style,
         as_json=as_json,
     )
 

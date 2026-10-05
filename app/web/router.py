@@ -15639,7 +15639,9 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
 
     from src.content_systems.resolve import list_available
 
-    content_systems = list_available(_content_system_viewer(user), limit=_ALL_CONTENT_SYSTEMS)
+    viewer = _content_system_viewer(user)
+    content_systems = list_available(viewer, content_kind="structure", limit=_ALL_CONTENT_SYSTEMS)
+    writing_styles = list_available(viewer, content_kind="style", limit=_ALL_CONTENT_SYSTEMS)
     return templates.TemplateResponse(
         request,
         "artifacts.html",
@@ -15681,6 +15683,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             "design_systems": design_systems,
             "design_systems_count": len(design_systems),
             "content_systems": content_systems,
+            "writing_styles": writing_styles,
             "default_visibility": cfg.get("default_visibility"),
             "external_access": cfg.get("external_access"),
             "host": cfg.get("host"),
@@ -15758,6 +15761,7 @@ def _content_system_cards(user: dict) -> list[dict]:
         example_title = next(
             (line[2:].strip() for line in (example or "").splitlines() if line.startswith("# ")), None
         )
+        is_style = found.content_kind == "style"
         cards.append(
             {
                 "ref": found.ref,
@@ -15765,10 +15769,17 @@ def _content_system_cards(user: dict) -> list[dict]:
                 "example_title": example_title,
                 "title": found.title,
                 "builtin": builtin,
+                "content_kind": found.content_kind,
                 "purpose": payload["purpose"],
                 "when_to_use": payload.get("when_to_use"),
                 "when_not_to_use": payload.get("when_not_to_use"),
-                "sections": payload["sections"],
+                "sections": [] if is_style else payload["sections"],
+                "languages": payload.get("languages", []) if is_style else [],
+                "max_words_in_lists": payload.get("sentence", {}).get("max_words_in_lists") if is_style else None,
+                "max_words_in_paragraphs": (
+                    payload.get("sentence", {}).get("max_words_in_paragraphs") if is_style else None
+                ),
+                "max_sentences": payload.get("paragraph", {}).get("max_sentences") if is_style else None,
             }
         )
     return cards
@@ -15783,14 +15794,27 @@ async def artifacts_content_systems_page(request: Request, user: dict = Depends(
 
     from app.api.artifacts import _service
 
+    from app.api.content_system_examples import example_link_for, missing_example_slugs
+    from app.artifacts.access import human_id
+    from app.auth.access import is_user_admin
+
     svc = _service()
     cards = _content_system_cards(user)
+    for card in cards:
+        card["example_url"] = (
+            example_link_for(card["link"], user) if card["builtin"] and card["content_kind"] != "style" else None
+        )
+    is_admin = is_user_admin(human_id(user))
     return templates.TemplateResponse(
         request,
         "artifacts_content_systems.html",
         {
             **_chrome_ctx(request, user),
+            "is_page_admin": is_admin,
+            "missing_examples": missing_example_slugs() if is_admin else [],
             "content_systems": cards,
+            "document_types": [c for c in cards if c["content_kind"] != "style"],
+            "writing_styles": [c for c in cards if c["content_kind"] == "style"],
             "content_systems_count": len(cards),
             "design_systems_count": len(svc.design_systems.list()),
         },
@@ -15805,7 +15829,7 @@ async def artifacts_content_system_detail_page(ref: str, request: Request, user:
         return RedirectResponse(url="/", status_code=302)
 
     from app.api.artifacts import _service
-    from src.content_systems import resolve, starters
+    from src.content_systems import render, resolve, starters
 
     svc = _service()
     viewer = _content_system_viewer(user)
@@ -15824,20 +15848,31 @@ async def artifacts_content_system_detail_page(ref: str, request: Request, user:
     if found.kind == "starter":
         builtin_slug = found.ref.split("/", 1)[1].split("@", 1)[0]
         latest_ref = next((s.ref for s in starters.latest_versions() if s.slug == builtin_slug), None)
-    show_example = builtin_slug is not None and latest_ref == found.ref
+    is_style = found.content_kind == "style"
+    show_example = builtin_slug is not None and latest_ref == found.ref and not is_style
+    from app.api.content_system_examples import example_link_for
+
+    example_url = example_link_for(builtin_slug, user) if show_example else None
+    showcase_url = example_link_for("showcase", user) if is_style and builtin_slug else None
+    showcase = starters.showcase_renditions().get(builtin_slug) if is_style and builtin_slug else None
     return templates.TemplateResponse(
         request,
         "artifacts_content_system_detail.html",
         {
             **_chrome_ctx(request, user),
             "cs": found.payload,
+            "is_style": is_style,
+            "showcase": showcase,
+            "precedence_rules": render.PRECEDENCE_RULES,
             "ref": found.ref,
             "title": found.title,
             "builtin": found.kind == "starter",
             "publisher": found.header.publisher,
             "provenance": found.header.provenance,
             "example": starters.example_markdown(builtin_slug) if show_example else None,
-            "latest_ref": latest_ref if builtin_slug and not show_example else None,
+            "example_url": example_url,
+            "showcase_url": f"{showcase_url}#style={builtin_slug}" if showcase_url else None,
+            "latest_ref": latest_ref if builtin_slug and latest_ref != found.ref else None,
             "latest_link": builtin_slug,
             "design_systems_count": len(svc.design_systems.list()),
             "content_systems_count": len(_content_system_cards(user)),

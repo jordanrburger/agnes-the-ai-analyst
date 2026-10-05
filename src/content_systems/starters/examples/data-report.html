@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Route-planning pilot: on-time delivery rose 3.8 points, 1.5 beyond matched depots, but not yet distinguishable from chance</title>
+<style>
+:root{color-scheme:light dark;--bg:#fbfaf7;--fg:#1d1c1a;--mu:#5e5a52;--ln:#ddd8cc;--cd:#ffffff;--ac:#1f5fbf;--ac2:#b8500a;--acs:#e9f0fc;--wr:#fdf1e6}
+@media (prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#ecebe8;--mu:#a6a39b;--ln:#34373d;--cd:#1b1e24;--ac:#82b1ff;--ac2:#ffa561;--acs:#1c2a40;--wr:#33261a}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:880px;margin:0 auto;padding:56px 24px 110px}
+h1{font-size:clamp(1.7rem,4.2vw,2.5rem);line-height:1.18;letter-spacing:-.022em;margin:0 0 .6em;padding-top:22px;border-top:6px solid var(--ac);text-wrap:balance}
+h2{font-size:1.45rem;line-height:1.3;letter-spacing:-.012em;margin:2.6em 0 .7em;padding-top:1.1em;border-top:1px solid var(--ln)}
+h3{font-size:1.1rem;margin:2em 0 .6em;padding:.35em .7em;background:var(--acs);border-left:4px solid var(--ac);border-radius:0 6px 6px 0}
+p{margin:.9em 0}
+.fiction{font-style:italic;color:var(--mu);font-size:.9rem;border-left:3px solid var(--ln);padding-left:.8em;margin:0 0 1.2em}
+.meta{font-size:.84rem;color:var(--mu);margin:0 0 1.4em}
+.lead{font-size:1.12rem;line-height:1.6;background:var(--acs);border-left:5px solid var(--ac);border-radius:0 10px 10px 0;padding:1em 1.2em;margin:0 0 1.6em}
+nav.toc{display:flex;flex-wrap:wrap;gap:.4em .5em;margin:0 0 2.2em;padding:0;font-size:.82rem}
+nav.toc a{color:var(--ac);text-decoration:none;border:1px solid var(--ln);border-radius:99px;padding:.15em .8em;background:var(--cd)}
+nav.toc a:hover,nav.toc a:focus{border-color:var(--ac);text-decoration:underline}
+a{color:var(--ac)}
+ul,ol{padding-left:1.4em}
+li{margin:.45em 0}
+ol li::marker{font-weight:700;color:var(--ac)}
+code{font:.86em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--acs);padding:.1em .35em;border-radius:4px}
+pre{background:var(--cd);border:1px solid var(--ln);border-radius:8px;padding:1em;overflow-x:auto;font:.82rem/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+pre code{background:none;padding:0}
+.tw{overflow-x:auto;margin:1.3em 0;border:1px solid var(--ln);border-radius:10px;background:var(--cd)}
+table{border-collapse:collapse;width:100%;font-size:.88rem;min-width:520px}
+table.wide{min-width:980px}
+th,td{padding:.55em .85em;border-bottom:1px solid var(--ln);vertical-align:top;text-align:left}
+th{background:var(--acs);font-weight:650}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:nth-child(even){background:color-mix(in srgb,var(--acs) 35%,transparent)}
+table[data-col="3"] th:nth-child(3),table[data-col="3"] td:nth-child(3){border-left:2px solid var(--ac);border-right:2px solid var(--ac)}
+table[data-col="3"] th:nth-child(3)::after{content:" (recommended)";font-weight:500;color:var(--mu)}
+figure{margin:2em 0;padding:18px 18px 14px;background:var(--cd);border:1px solid var(--ln);border-radius:14px}
+figure svg{width:100%;height:auto;display:block}
+figcaption{font-size:.86rem;color:var(--mu);margin-top:.9em;line-height:1.55}
+figcaption strong{color:var(--fg)}
+figcaption .tx{display:block;margin-top:.35em}
+details{margin-top:.8em;font-size:.86rem}
+summary{cursor:pointer;color:var(--ac)}
+svg text{fill:var(--fg);font:13px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+svg .tm{fill:var(--mu)}
+svg .tb{font-weight:700}
+svg .ts{font-size:11px}
+svg .tl{font-size:15px;font-weight:700}
+svg .grid{stroke:var(--ln);stroke-width:1}
+svg .ax{stroke:var(--mu);stroke-width:1.2}
+svg .zero{stroke:var(--fg);stroke-width:1.5;stroke-dasharray:5 4}
+svg .s1{stroke:var(--ac);fill:var(--ac)}
+svg .s2{stroke:var(--ac2);fill:var(--ac2)}
+svg .l1{stroke:var(--ac);stroke-width:3;fill:none}
+svg .l2{stroke:var(--ac2);stroke-width:3;fill:none;stroke-dasharray:8 5}
+svg .box{fill:var(--bg);stroke:var(--fg);stroke-width:1.5}
+svg .boxa{fill:var(--acs);stroke:var(--ac);stroke-width:2}
+svg .boxw{fill:var(--wr);stroke:var(--ac2);stroke-width:2}
+svg .dbl{fill:none;stroke:var(--ac2);stroke-width:2}
+svg .dash{fill:var(--bg);stroke:var(--fg);stroke-width:1.5;stroke-dasharray:5 3}
+svg .arr{stroke:var(--fg);stroke-width:1.8;fill:none}
+svg .arrh{fill:var(--fg)}
+svg .pbg{fill:var(--cd)}
+svg .pln{stroke:var(--fg);stroke-width:2}
+svg .pdt{fill:var(--fg)}
+svg .out{stroke:var(--fg);stroke-width:1.4}
+svg .bar1{fill:var(--ac)}
+svg .bad{fill:var(--ac2)}
+svg .badge{fill:var(--fg)}
+svg text.badget{fill:var(--bg);font-size:11px;font-weight:700}
+svg text.onbar{fill:#fff;font-weight:700}
+@media print{body{background:#fff}}
+</style>
+</head>
+<body>
+<main>
+<article>
+<h1>Route-planning pilot: on-time delivery rose 3.8 points, 1.5 beyond matched depots, but not yet distinguishable from chance</h1>
+<p class="fiction"><em>Copper Finch Meals and every number here are fictional; this is a worked example of <code>agnes/data-report@2</code>.</em></p>
+<p class="meta">Reader: Head of Dispatch. Owner: Analytics. Status: final. Updated 6 Oct 2026; data as of 5 Oct 2026 06:00.</p>
+<p class="lead">During 24 Aug to 4 Oct 2026, pilot-depot on-time delivery rose from 86.5% to 90.3%, versus a 2.3-point improvement at comparison depots. Adjusted difference: +1.5 points (day-clustered 95% interval -0.9 to +3.9, includes zero).</p>
+<nav class="toc" aria-label="Sections"><a href="#frame">Analysis frame</a><a href="#results">Results</a><a href="#interpretation">Interpretation</a><a href="#limitations">Limitations</a><a href="#method">Method</a><a href="#actions">Actions</a><a href="#appendix">Appendix</a></nav>
+<!-- cs:frame -->
+<h2 id="frame">Analysis frame</h2>
+<ul><li><strong>Question:</strong> did on-time delivery in the pilot depots (North, Harbor) change during the six-week pilot, and does the change survive comparison with similar depots?</li><li><strong>Population:</strong> delivered orders in North and Harbor (pilot) and in Mill and Ridge (comparison: the other two of the four lowest-performing depots). Excluded: orders cancelled before dispatch and customer-requested reschedules (3.1% of orders).</li><li><strong>Period:</strong> baseline Mon 13 Jul to Sun 23 Aug 2026; pilot Mon 24 Aug to Sun 4 Oct 2026. All times are in the depots' shared local timezone, Europe/London.</li><li><strong>Grain and denominator:</strong> one delivered order; the denominator is delivered orders in scope. On time means delivered from the start to the end of the promised two-hour window; early and late deliveries both count as not on time.</li><li><strong>Baseline:</strong> each depot's own six weeks before the pilot.</li></ul>
+<!-- cs:results -->
+<h2 id="results">Results</h2>
+<p><strong>Finding 1: every depot improved, the pilot depots most.</strong> Verified: recomputed on 5 Oct from E1.</p>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Depot"><table><thead><tr><th scope="col">Depot</th><th scope="col">Baseline on-time (orders)</th><th scope="col">Pilot on-time (orders)</th><th scope="col">Change, points</th></tr></thead><tbody><tr><td>North (pilot)</td><td>85.8% (11,020)</td><td>91.4% (11,380)</td><td>+5.6</td></tr><tr><td>Harbor (pilot)</td><td>87.2% (10,820)</td><td>89.2% (11,230)</td><td>+2.0</td></tr><tr><td><strong>Pilot total</strong></td><td><strong>86.5% (21,840)</strong></td><td><strong>90.3% (22,610)</strong></td><td><strong>+3.8</strong></td></tr><tr><td>Mill (comparison)</td><td>86.5% (10,400)</td><td>88.9% (10,610)</td><td>+2.4</td></tr><tr><td>Ridge (comparison)</td><td>87.3% (10,550)</td><td>89.5% (10,770)</td><td>+2.2</td></tr><tr><td><strong>Comparison total</strong></td><td><strong>86.9% (20,950)</strong></td><td><strong>89.2% (21,380)</strong></td><td><strong>+2.3</strong></td></tr></tbody></table></div>
+<p>Table 1. Takeaway: all four depots improved, and the pilot depots improved about 1.5 points more. Text equivalent: the rows above; no colour is used.</p>
+<p><strong>Finding 2: the adjusted difference is +1.5 points, with a wide interval.</strong> The pilot depots' late rate fell from 13.5% to 9.7% (28% relative); the comparison depots' fell from 13.1% to 10.8% (18% relative). The difference between the two changes is +1.5 points. The order-level 95% interval is +0.6 to +2.4. The interval that respects day-to-day clustering (bootstrap over delivery days, 2,000 resamples) is -0.9 to +3.9, so zero is plausible. Confidence: low to moderate, because the sturdier interval spans zero.</p>
+<figure><svg viewBox="0 0 660 230" role="img" aria-labelledby="p1t p1e"><title id="p1t">Adjusted on-time difference with two 95% intervals</title><desc id="p1e">The point estimate is +1.5 points. The order-level interval runs from +0.6 to +2.4. The day-clustered interval runs from -0.9 to +3.9 and includes zero.</desc><defs><pattern id="p1h" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="pbg" width="8" height="8"/><line class="pln" x1="0" y1="0" x2="0" y2="8"/></pattern><pattern id="p1d" width="7" height="7" patternUnits="userSpaceOnUse"><rect class="pbg" width="7" height="7"/><circle class="pdt" cx="3.5" cy="3.5" r="1.4"/></pattern><pattern id="p1x" width="8" height="8" patternUnits="userSpaceOnUse"><rect class="pbg" width="8" height="8"/><path class="pln" d="M0 0L8 8M8 0L0 8" style="stroke-width:1.4"/></pattern><marker id="p1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="arrh" d="M0 0L10 5L0 10z"/></marker></defs><line class="grid" x1="220" y1="40" x2="220" y2="170"/><text x="220" y="190" class="tm ts" text-anchor="middle"><tspan x="220" dy="0">-2</tspan></text><line class="grid" x1="280" y1="40" x2="280" y2="170"/><text x="280" y="190" class="tm ts" text-anchor="middle"><tspan x="280" dy="0">-1</tspan></text><line class="grid" x1="340" y1="40" x2="340" y2="170"/><text x="340" y="190" class="tm ts" text-anchor="middle"><tspan x="340" dy="0">0</tspan></text><line class="grid" x1="400" y1="40" x2="400" y2="170"/><text x="400" y="190" class="tm ts" text-anchor="middle"><tspan x="400" dy="0">+1</tspan></text><line class="grid" x1="460" y1="40" x2="460" y2="170"/><text x="460" y="190" class="tm ts" text-anchor="middle"><tspan x="460" dy="0">+2</tspan></text><line class="grid" x1="520" y1="40" x2="520" y2="170"/><text x="520" y="190" class="tm ts" text-anchor="middle"><tspan x="520" dy="0">+3</tspan></text><line class="grid" x1="580" y1="40" x2="580" y2="170"/><text x="580" y="190" class="tm ts" text-anchor="middle"><tspan x="580" dy="0">+4</tspan></text><line class="grid" x1="640" y1="40" x2="640" y2="170"/><text x="640" y="190" class="tm ts" text-anchor="middle"><tspan x="640" dy="0">+5</tspan></text><line class="zero" x1="340" y1="30" x2="340" y2="170"/><text x="346" y="28" class="ts tb" text-anchor="start"><tspan x="346" dy="0">0 = no difference</tspan></text><text x="8" y="79" class="tb" text-anchor="start"><tspan x="8" dy="0">Order-level 95% interval</tspan></text><line class="arr" x1="376.0" y1="75" x2="484.0" y2="75" style="stroke-width:3"/><line class="arr" x1="376.0" y1="66" x2="376.0" y2="84"/><line class="arr" x1="484.0" y1="66" x2="484.0" y2="84"/><path class="badge" d="M430.0 66l9 9l-9 9l-9 -9z"/><text x="494.0" y="61" class="ts tm" text-anchor="start"><tspan x="494.0" dy="0">+0.6 to +2.4</tspan></text><text x="8" y="134" class="tb" text-anchor="start"><tspan x="8" dy="0">Day-clustered 95% interval</tspan></text><line class="arr" x1="286.0" y1="130" x2="574.0" y2="130" style="stroke-width:3"/><line class="arr" x1="286.0" y1="121" x2="286.0" y2="139"/><line class="arr" x1="574.0" y1="121" x2="574.0" y2="139"/><path class="badge" d="M430.0 121l9 9l-9 9l-9 -9z"/><text x="570.0" y="116" class="ts tm" text-anchor="end"><tspan x="570.0" dy="0">-0.9 to +3.9, includes zero</tspan></text><text x="430.0" y="214" class="ts tm" text-anchor="middle"><tspan x="430.0" dy="0">Adjusted difference, percentage points (point estimate +1.5, diamond)</tspan></text></svg><figcaption><strong>Takeaway:</strong> the order-level interval stays above zero, but the sturdier day-clustered interval does not, so zero is plausible.<span class="tx">Text equivalent: point estimate +1.5 points; order-level 95% interval +0.6 to +2.4; day-clustered 95% interval -0.9 to +3.9, which includes zero. Source: E1, pilot 24 Aug to 4 Oct 2026, delivered orders in scope.</span></figcaption></figure>
+<p><strong>Finding 3: three stale-plan episodes cost the pilot depots part of its gain.</strong> On 12 Sep, 28 Sep and 1 Oct the planner served an outdated plan: 212 orders, 163 of them late (E2). Without those orders the pilot depots reach 90.9% on time (+4.4 points), and the difference against the comparison depots becomes +2.1 points. Inferred: the episodes are a defect, not the idea.</p>
+<p><strong>Finding 4: the depots did not move together.</strong> North gained 5.6 points; Harbor gained 2.0, below the comparison depots' 2.3. Harbor opened a second loading bay on 7 Sep (E3), which also affects its result.</p>
+<!-- cs:interpretation -->
+<h2 id="interpretation">Interpretation</h2>
+<p>This section is interpretation, not result.</p>
+<p>Four explanations compete. The pilot may have helped: hourly re-planning matches the pattern, since North gained most and its dispatchers used the re-plan most (E4). Regression to the mean is possible, since the pilot depots were picked for low scores; Mill and Ridge were picked the same way, which helps but does not prove the effect is equal in both groups. The comparison adjusts for changes shared by both groups; it does not establish that seasonality (the return of school terms in September) or regression to the mean affected them equally. Harbor's new loading bay is not adjusted for and may explain part of its gain.</p>
+<p>The data favour a small positive effect of about 1.5 to 2 points. They do not exclude zero, and the depots were not assigned at random, so this is association with a plausible mechanism, not proven cause. What would settle it: eight more weeks with the stale-plan defect fixed and the comparison rule fixed in advance.</p>
+<!-- cs:limitations -->
+<h2 id="limitations">Limitations</h2>
+<ul><li><strong>Four depots, six weeks.</strong> The sturdier interval is wide because the day-level sample is small. Effect on the conclusion: the sign is uncertain.</li><li><strong>No random assignment.</strong> Pilot depots were chosen for low scores. Effect: the comparison may not be fully comparable. The six baseline weeks show similar slopes (pilot +0.1, comparison +0.2 points a week; inferred from E1).</li><li><strong>Scanner timestamps.</strong> Harbor scanners ran outdated firmware until 25 Sep; the share of misdated deliveries is unverified. Effect: Harbor's baseline may be slightly pessimistic.</li><li><strong>Survey coverage.</strong> 14 of 18 dispatchers answered E4; the four who did not are unknown.</li></ul>
+<!-- cs:method -->
+<h2 id="method">Method</h2>
+<p>Sources, all inspected on 5 Oct 2026: E1, the <code>delivery_events</code> export (as of 5 Oct 06:00; columns <code>order_id</code> for deduplication, <code>depot_id</code> for grouping, <code>delivery_date</code> for day clustering, <code>promised_window_start</code>, <code>promised_window_end</code>, <code>delivered_at</code>, and <code>status</code> plus <code>reschedule_requested</code> for the exclusions); E2, the planner incident log (entries of 12 Sep, 28 Sep, 1 Oct); E3, depot notes from Harbor (entry of 7 Sep); E4, the dispatcher survey (14 of 18 responses).</p>
+<p>An order is on time when <code>delivered_at</code> falls from <code>promised_window_start</code> to <code>promised_window_end</code>. The change per group is pilot minus baseline; the adjusted difference is the pilot group's change minus the comparison group's change. The day-clustered interval resamples whole delivery days, each with its orders, 2,000 times.</p>
+<p>Checks: order counts agree with the operations dashboard within 0.1%; 41 duplicate order records were removed before counting; no late-arriving events after 5 Oct 06:00 are included.</p>
+<!-- cs:actions -->
+<h2 id="actions">Actions</h2>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Action"><table><thead><tr><th scope="col">Action</th><th scope="col">Owner</th><th scope="col">Due</th><th scope="col">Done when</th></tr></thead><tbody><tr><td>Confirm Harbor loading-bay throughput before and after 7 Sep</td><td>Depot manager, Harbor</td><td>9 Oct 2026</td><td>Throughput export attached to this report</td></tr><tr><td>Rerun this analysis after eight more weeks with the stale-plan defect fixed</td><td>Data analyst</td><td>11 Jan 2027</td><td>Version 2 of this report published</td></tr><tr><td>Fix the comparison rule (depots, period, metric) in advance</td><td>Data analyst</td><td>13 Oct 2026</td><td>Rule recorded in the register (P-05)</td></tr></tbody></table></div>
+<!-- cs:appendix -->
+<h2 id="appendix">Appendix</h2>
+<p><strong>Weekly on-time rates.</strong> Pilot depots exceeded comparison depots by 0.7 to 1.6 points each week. These are contemporaneous gaps, not baseline-adjusted effects. Text equivalent: the table; no colour is used.</p>
+<figure><svg viewBox="0 0 740 306" role="img" aria-labelledby="p2t p2e"><title id="p2t">Weekly on-time rate, pilot against comparison depots</title><desc id="p2e">Six weekly points per group. The pilot depots run above the comparison depots in every week.</desc><defs><pattern id="p2h" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="pbg" width="8" height="8"/><line class="pln" x1="0" y1="0" x2="0" y2="8"/></pattern><pattern id="p2d" width="7" height="7" patternUnits="userSpaceOnUse"><rect class="pbg" width="7" height="7"/><circle class="pdt" cx="3.5" cy="3.5" r="1.4"/></pattern><pattern id="p2x" width="8" height="8" patternUnits="userSpaceOnUse"><rect class="pbg" width="8" height="8"/><path class="pln" d="M0 0L8 8M8 0L0 8" style="stroke-width:1.4"/></pattern><marker id="p2a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="arrh" d="M0 0L10 5L0 10z"/></marker></defs><line class="grid" x1="70" y1="270" x2="580" y2="270"/><text x="62" y="274" class="tm ts" text-anchor="end"><tspan x="62" dy="0">87%</tspan></text><line class="grid" x1="70" y1="224" x2="580" y2="224"/><text x="62" y="228" class="tm ts" text-anchor="end"><tspan x="62" dy="0">88%</tspan></text><line class="grid" x1="70" y1="178" x2="580" y2="178"/><text x="62" y="182" class="tm ts" text-anchor="end"><tspan x="62" dy="0">89%</tspan></text><line class="grid" x1="70" y1="132" x2="580" y2="132"/><text x="62" y="136" class="tm ts" text-anchor="end"><tspan x="62" dy="0">90%</tspan></text><line class="grid" x1="70" y1="86" x2="580" y2="86"/><text x="62" y="90" class="tm ts" text-anchor="end"><tspan x="62" dy="0">91%</tspan></text><line class="grid" x1="70" y1="40" x2="580" y2="40"/><text x="62" y="44" class="tm ts" text-anchor="end"><tspan x="62" dy="0">92%</tspan></text><text x="100" y="292" class="tm ts" text-anchor="middle"><tspan x="100" dy="0">Week 1</tspan></text><text x="194" y="292" class="tm ts" text-anchor="middle"><tspan x="194" dy="0">Week 2</tspan></text><text x="288" y="292" class="tm ts" text-anchor="middle"><tspan x="288" dy="0">Week 3</tspan></text><text x="382" y="292" class="tm ts" text-anchor="middle"><tspan x="382" dy="0">Week 4</tspan></text><text x="476" y="292" class="tm ts" text-anchor="middle"><tspan x="476" dy="0">Week 5</tspan></text><text x="570" y="292" class="tm ts" text-anchor="middle"><tspan x="570" dy="0">Week 6</tspan></text><line class="ax" x1="70" y1="270" x2="580" y2="270"/><polyline class="l2" points="100,219.40000000000026 194,191.79999999999987 288,155.0 382,150.40000000000026 476,159.59999999999974 570,136.59999999999974"/><polyline class="l1" points="100,182.59999999999974 194,150.40000000000026 288,90.59999999999974 382,76.79999999999987 476,127.40000000000026 570,81.40000000000026"/><circle cx="100" cy="182.59999999999974" r="6" class="s1"/><text x="100" y="170.59999999999974" class="ts tb" text-anchor="middle"><tspan x="100" dy="0">88.9</tspan></text><circle cx="194" cy="150.40000000000026" r="6" class="s1"/><text x="194" y="138.40000000000026" class="ts tb" text-anchor="middle"><tspan x="194" dy="0">89.6</tspan></text><circle cx="288" cy="90.59999999999974" r="6" class="s1"/><text x="288" y="78.59999999999974" class="ts tb" text-anchor="middle"><tspan x="288" dy="0">90.9</tspan></text><circle cx="382" cy="76.79999999999987" r="6" class="s1"/><text x="382" y="64.79999999999987" class="ts tb" text-anchor="middle"><tspan x="382" dy="0">91.2</tspan></text><circle cx="476" cy="127.40000000000026" r="6" class="s1"/><text x="476" y="115.40000000000026" class="ts tb" text-anchor="middle"><tspan x="476" dy="0">90.1</tspan></text><circle cx="570" cy="81.40000000000026" r="6" class="s1"/><text x="570" y="69.40000000000026" class="ts tb" text-anchor="middle"><tspan x="570" dy="0">91.1</tspan></text><rect x="94.5" y="213.90000000000026" width="11" height="11" class="s2"/><text x="100" y="243.40000000000026" class="ts" text-anchor="middle"><tspan x="100" dy="0">88.1</tspan></text><rect x="188.5" y="186.29999999999987" width="11" height="11" class="s2"/><text x="194" y="215.79999999999987" class="ts" text-anchor="middle"><tspan x="194" dy="0">88.7</tspan></text><rect x="282.5" y="149.5" width="11" height="11" class="s2"/><text x="288" y="179.0" class="ts" text-anchor="middle"><tspan x="288" dy="0">89.5</tspan></text><rect x="376.5" y="144.90000000000026" width="11" height="11" class="s2"/><text x="382" y="174.40000000000026" class="ts" text-anchor="middle"><tspan x="382" dy="0">89.6</tspan></text><rect x="470.5" y="154.09999999999974" width="11" height="11" class="s2"/><text x="476" y="183.59999999999974" class="ts" text-anchor="middle"><tspan x="476" dy="0">89.4</tspan></text><rect x="564.5" y="131.09999999999974" width="11" height="11" class="s2"/><text x="570" y="160.59999999999974" class="ts" text-anchor="middle"><tspan x="570" dy="0">89.9</tspan></text><text x="594" y="85.40000000000026" class="tb ts" text-anchor="start"><tspan x="594" dy="0">Pilot depots</tspan><tspan x="594" dy="16">(circles, solid)</tspan></text><text x="594" y="158.59999999999974" class="tb ts" text-anchor="start"><tspan x="594" dy="0">Comparison depots</tspan><tspan x="594" dy="16">(squares, dashed)</tspan></text><text x="8" y="14" class="ts tm" text-anchor="start"><tspan x="8" dy="0">On-time rate, % (axis starts at 87%)</tspan></text></svg><figcaption><strong>Takeaway:</strong> the pilot depots stayed above the comparison depots in all six weeks, by 0.7 to 1.6 points.<span class="tx">Text equivalent: weekly on-time rate, pilot depots against comparison depots: week 1, 88.9% against 88.1%; week 2, 89.6% against 88.7%; week 3, 90.9% against 89.5%; week 4, 91.2% against 89.6%; week 5, 90.1% against 89.4%; week 6, 91.1% against 89.9%. The vertical axis is truncated at 87% so that gaps of about one point are visible. Source: E1, 24 Aug to 4 Oct 2026, delivered orders in scope.</span></figcaption></figure>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Pilot week"><table><thead><tr><th scope="col">Pilot week</th><th scope="col">Pilot depots</th><th scope="col">Comparison depots</th><th scope="col">Gap, points</th></tr></thead><tbody><tr><td>1 (from 24 Aug)</td><td>88.9%</td><td>88.1%</td><td>+0.8</td></tr><tr><td>2</td><td>89.6%</td><td>88.7%</td><td>+0.9</td></tr><tr><td>3</td><td>90.9%</td><td>89.5%</td><td>+1.4</td></tr><tr><td>4</td><td>91.2%</td><td>89.6%</td><td>+1.6</td></tr><tr><td>5</td><td>90.1%</td><td>89.4%</td><td>+0.7</td></tr><tr><td>6 (to 4 Oct)</td><td>91.1%</td><td>89.9%</td><td>+1.2</td></tr></tbody></table></div>
+<p>The weekly gaps average 1.1 points. The 1.5 headline is larger because the pilot depots started 0.4 points below the comparison depots (86.5% against 86.9%), and the headline adjusts for that.</p>
+<p>Definitions: on time, delivered inside the promised two-hour window; late rate, one minus the on-time rate; comparison depot, a depot in the lowest four by baseline on-time that did not take part in the pilot.</p>
+</article>
+</main>
+</body>
+</html>

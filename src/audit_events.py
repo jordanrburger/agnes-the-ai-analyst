@@ -2373,6 +2373,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A content system's brief and payload were read.",
     ),
+    "content_system.import_examples": AuditEvent(
+        "content_system.import_examples",
+        "mutation",
+        "The worked examples for document types and writing styles were imported as artifacts.",
+    ),
     "design_system.version": AuditEvent(
         "design_system.version", "mutation", "A new version of a design system's token bundle was added."
     ),

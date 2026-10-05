@@ -46,38 +46,62 @@ components. Browse the available ones at
 system of the version it was based on; change it, or remove it, only when
 you publish the version that should differ.
 
-A **content system** says how the document is composed and written: which
-sections it has and in what order, the question each answers, how long each
-may be, the voice to use and a checklist. Six come with {{ brand }} — a
-design proposal, a data report, a findings report, a strategy brief, a
-living register and a runbook — and colleagues can publish their own to the
-[Library](/library). Ask for one by name in a chat ("write this as a findings
-report") or pick it under **Content system** when you choose **New artifact**.
-The artifact records which one it follows; a new version keeps it unless you
-change or remove it. A content system only shapes the writing — it never
-lets {{ brand }} do anything else, such as share or publish on its own.
+A document has three independent axes: a **document type** says how it is
+composed (sections, their order, the question each answers, how long each may
+be, a checklist), a **writing style** says how its sentences are written
+(length limits, rules, words to avoid), and a **design system** says how it
+looks. Document types and writing styles are the two kinds of **content
+system**. Several document types come with {{ brand }} (a design proposal, a
+data report, a findings report, a strategy brief, a living register, a
+runbook, a company strategy, a product feature, an end-to-end test plan and
+more), and so do several writing styles (plain language, simple technical
+English, concise executive and others). Colleagues can publish their own to
+the [Library](/library).
 
-Before publishing, {{ brand }} can check a draft against its content system:
-missing or empty sections, sections out of order, sections over their length
-and phrases the content system bans. From the command line:
+Ask for one by name in a chat ("write this as a findings report, in plain
+language") or pick it under **Document type** and **Writing style** when you
+choose **New artifact**. The artifact records which ones it follows; a new
+version keeps them unless you change or remove them. Choose a writing style by
+the reader and the language: a style lists the languages it covers, and its
+limits are meant for that reader. A document type and a writing style only
+shape the writing; neither lets {{ brand }} do anything else, such as share or
+publish on its own. Where they disagree on wording, the writing style wins, but
+a style never removes a section, relaxes a length budget or changes a fact.
+
+Before publishing, {{ brand }} can check a draft. Against a document type it
+reports missing or empty sections, sections out of order, sections over their
+length and banned phrases. Against a writing style it reports sentences over
+the limit, paragraphs with too many sentences and words from the style's avoid
+list, each with the line, the number observed and a suggested replacement.
+Passive voice and similar advisory checks run only for a language the style
+covers; pass the document's language, or they are skipped and the result says
+so. A clean check means the limits hold, not that the writing is good. From the
+command line:
 
 ```bash
-agnes content-system list                        # what you can use
-agnes content-system show agnes/data-report@1    # read its outline and rules
-agnes content-system check agnes/data-report@1 --markdown report.md
-agnes artifact create --markdown report.md --content-system agnes/data-report@1
+agnes content-system list --kind style           # what you can use
+agnes content-system show agnes/plain-language@1 # read its rules
+agnes content-system check agnes/plain-language@1 --markdown report.md --language en
+agnes artifact create --markdown report.md --content-system agnes/data-report@2 --writing-style agnes/plain-language@1
 ```
 
-Browse them all at [Content systems](/artifacts/content-systems): each card
-shows what the content system is for, when to use it and when not to, and its
-outline, with optional sections marked. **Open guide and example** shows the
-full guide (method, sections with their length budgets, voice rules,
-checklist, variants) and a worked example, a fictional company written in that
-content system, which you can also copy as Markdown.
+Browse them all at [Content systems](/artifacts/content-systems), in two
+groups: **Document types** and **Writing styles**. A document type's card shows
+what it is for, when to use it and when not to, and its outline, with optional
+sections marked; **Open guide and example** shows the full guide and a worked
+example, a fictional company written in that document type, which you can also
+copy as Markdown. A writing style's card shows what it is for, its languages and
+its limits; **Open guide** shows its rules, the words to avoid and what to use
+instead, before-and-after examples and its checklist, and for a built-in style
+the same article written in that style. When an administrator has imported the
+worked examples, a document type's card and page also link **Open the example
+artifact**, and a style's page links the showcase article opened on that style.
+Administrators see an **Import worked examples** button on this page until all
+of them are imported; importing never overwrites an example someone changed.
 
 To add your own, choose **Add content system**. A content system is best
 written with an AI agent (Claude Code, Codex or the {{ brand }} chat): describe
-the kind of document and who reads it, and the agent drafts it following the
+whether you want a document type or a writing style and who reads the result, and the agent drafts it following the
 `artifact-content-systems` skill, checks it, and publishes it to the Store. The
 dialog has a ready prompt to copy. Likewise, **New design system** on
 [Design systems](/artifacts/design-systems) leads with a prompt for building one

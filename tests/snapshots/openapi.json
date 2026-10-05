@@ -3910,7 +3910,7 @@
                 "type": "null"
               }
             ],
-            "description": "The content system this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest.",
+            "description": "The content system this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. Must be a document type; a writing style goes in writing_style.",
             "title": "Content System"
           },
           "design_system": {
@@ -4076,6 +4076,18 @@
               }
             ],
             "title": "Visibility"
+          },
+          "writing_style": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The writing style this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. Must be a writing style; a document type goes in content_system.",
+            "title": "Writing Style"
           }
         },
         "title": "ArtifactCreate",
@@ -5023,6 +5035,17 @@
               }
             ],
             "title": "Visibility"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
           }
         },
         "required": [
@@ -6211,6 +6234,17 @@
               }
             ],
             "title": "Webhook Count"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
           }
         },
         "required": [
@@ -6897,6 +6931,17 @@
               }
             ],
             "title": "Visibility"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
           }
         },
         "required": [
@@ -8109,6 +8154,28 @@
               }
             ],
             "title": "Title"
+          },
+          "writing_style_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Digest"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
           }
         },
         "required": [
@@ -8553,6 +8620,28 @@
               }
             ],
             "title": "Versions Url"
+          },
+          "writing_style_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Digest"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
           }
         },
         "required": [
@@ -11337,6 +11426,28 @@
             ],
             "title": "Count"
           },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
           "line": {
             "anyOf": [
               {
@@ -11363,6 +11474,17 @@
             "title": "Message",
             "type": "string"
           },
+          "observed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed"
+          },
           "phrase": {
             "anyOf": [
               {
@@ -11388,6 +11510,17 @@
           "severity": {
             "title": "Severity",
             "type": "string"
+          },
+          "suggestion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestion"
           },
           "words": {
             "anyOf": [
@@ -11427,6 +11560,19 @@
             ],
             "description": "Whether an earlier version of the document exists, when known.",
             "title": "Has Earlier Version"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z]{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ISO 639-1 language of the draft (e.g. 'en'); used by writing-style checks. Not detected automatically.",
+            "title": "Language"
           },
           "markdown": {
             "description": "The Markdown source of the draft.",
@@ -11475,6 +11621,17 @@
             "title": "Draft Sha256",
             "type": "string"
           },
+          "effective_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Language"
+          },
           "findings": {
             "items": {
               "$ref": "#/components/schemas/CheckFinding"
@@ -11489,6 +11646,31 @@
           "notice": {
             "title": "Notice",
             "type": "string"
+          },
+          "segmenter_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segmenter Version"
+          },
+          "skipped_checks": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Checks"
           },
           "source": {
             "title": "Source",
@@ -12590,6 +12772,10 @@
             "title": "Brief",
             "type": "string"
           },
+          "content_kind": {
+            "title": "Content Kind",
+            "type": "string"
+          },
           "digest": {
             "title": "Digest",
             "type": "string"
@@ -12624,6 +12810,7 @@
             "type": "string"
           },
           "sections": {
+            "default": [],
             "items": {
               "$ref": "#/components/schemas/ContentSystemSection"
             },
@@ -12649,12 +12836,12 @@
         "required": [
           "ref",
           "kind",
+          "content_kind",
           "title",
           "purpose",
           "publisher",
           "provenance",
           "digest",
-          "sections",
           "payload",
           "brief",
           "notice"
@@ -12718,6 +12905,48 @@
         "title": "ContentSystemEntry",
         "type": "object"
       },
+      "ContentSystemImportExamplesResponse": {
+        "properties": {
+          "conflicts": {
+            "description": "Example slugs whose artifact has a later version or is trashed or final; left untouched.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Conflicts",
+            "type": "array"
+          },
+          "imported": {
+            "description": "Example slugs published as new artifacts by this call.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Imported",
+            "type": "array"
+          },
+          "skipped": {
+            "description": "Example slugs already imported and unchanged.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "updated": {
+            "description": "Example slugs whose artifact was still the imported version and got the shipped text as a new version.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Updated",
+            "type": "array"
+          }
+        },
+        "required": [
+          "imported",
+          "skipped"
+        ],
+        "title": "ContentSystemImportExamplesResponse",
+        "type": "object"
+      },
       "ContentSystemList": {
         "properties": {
           "content_systems": {
@@ -12759,6 +12988,10 @@
       },
       "ContentSystemSummary": {
         "properties": {
+          "content_kind": {
+            "title": "Content Kind",
+            "type": "string"
+          },
           "digest": {
             "title": "Digest",
             "type": "string"
@@ -12784,6 +13017,7 @@
             "type": "string"
           },
           "sections": {
+            "default": [],
             "items": {
               "$ref": "#/components/schemas/ContentSystemSection"
             },
@@ -12809,12 +13043,12 @@
         "required": [
           "ref",
           "kind",
+          "content_kind",
           "title",
           "purpose",
           "publisher",
           "provenance",
-          "digest",
-          "sections"
+          "digest"
         ],
         "title": "ContentSystemSummary",
         "type": "object"
@@ -30554,6 +30788,17 @@
               }
             ],
             "title": "Visibility"
+          },
+          "writing_style": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style"
           }
         },
         "title": "PublishFileBody",
@@ -30608,6 +30853,17 @@
               }
             ],
             "title": "Visibility"
+          },
+          "writing_style": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style"
           }
         },
         "required": [
@@ -42192,7 +42448,7 @@
                 "type": "null"
               }
             ],
-            "description": "The content system this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's content system (re-verified against its pinned digest); null removes it; a value replaces it.",
+            "description": "The content system this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's content system (re-verified against its pinned digest); null removes it; a value replaces it. Must be a document type.",
             "title": "Content System"
           },
           "design_system": {
@@ -42312,6 +42568,18 @@
               }
             ],
             "title": "Title"
+          },
+          "writing_style": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The writing style this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's writing style (re-verified against its pinned digest); null removes it; a value replaces it. Must be a writing style.",
+            "title": "Writing Style"
           }
         },
         "required": [
@@ -51680,6 +51948,65 @@
         "summary": "Configure Instance",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/admin/content-systems/import-examples": {
+      "post": {
+        "description": "Publish the worked examples Agnes ships \u2014 one per document type plus the writing-style showcase.\n\nEach becomes an artifact owned by the calling admin, visible to everyone on the instance. Idempotent:\nan example whose newest version is the imported one is skipped, or updated when the shipped text\nchanged. An artifact that gained any later version is a conflict and is never touched. An interrupted\nearlier import is completed rather than duplicated. A second import running at the same time answers\n409 content_system_import_busy.",
+        "operationId": "import_content_system_examples_api_admin_content_systems_import_examples_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentSystemImportExamplesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "409": {
+            "description": "Another import is running; retry shortly."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Content System Examples",
+        "tags": [
+          "content-systems"
         ]
       }
     },
@@ -87912,6 +88239,25 @@
         "operationId": "list_content_systems_api_content_systems_get",
         "parameters": [
           {
+            "description": "Only document types or only styles.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(structure|style)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only document types or only styles.",
+              "title": "Kind"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -87987,7 +88333,7 @@
     },
     "/api/content-systems/check": {
       "post": {
-        "description": "Lint a Markdown draft against a content system's structure.\n\nDeterministic, no model. The result describes the Markdown source, never\nthe published artifact, and nothing about the draft is stored.",
+        "description": "Lint a Markdown draft against a content system: a document type's structure or a writing style's limits.\n\nThe ref's kind picks the check; pass ``language`` for style checks. Deterministic, no model. The result describes the Markdown source, never\nthe published artifact, and nothing about the draft is stored.",
         "operationId": "check_draft_api_content_systems_check_post",
         "parameters": [
           {
