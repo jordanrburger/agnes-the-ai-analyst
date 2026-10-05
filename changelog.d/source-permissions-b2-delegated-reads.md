@@ -22,7 +22,8 @@
   child reads as the person only when its parent is private to the same
   starter, and the answer goes back only while that holds. An admin viewing
   as the starter gets `404` on the private session's transcript, files and
-  `/api/v1/sessions/{id}` routes.
+  `/api/v1/sessions/{id}` routes, and `GET /api/chat/sessions` leaves the
+  private session out of the list.
   A web co-drive participant's turn marks the session `foreign_driver`, as the
   API drive path does. Audit action `source_access.session_private`. Agent
   memory notebooks and artifacts an agent publishes from the rows can still

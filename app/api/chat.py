@@ -590,6 +590,10 @@ def _without_hidden_agents(user_id: str, rows: list[Any]) -> list[Any]:
     return [s for s in rows if s.agent_id not in hidden]
 
 
+def _without_private_under_view_as(rows: list[Any], user: dict) -> list[Any]:
+    return [s for s in rows if not session_audience.hidden_under_view_as(s, user)]
+
+
 def _project_sessions(
     user_id: str,
     rows: list[Any],
@@ -992,7 +996,7 @@ async def list_sessions(
             )
         else:
             found = repo.find_profile_session(user["email"], profile, subject, version=bound)
-        if found is None:
+        if found is None or session_audience.hidden_under_view_as(found, user):
             return []
 
         engine = _provider_cannot_refresh_persona(request)
@@ -1016,7 +1020,9 @@ async def list_sessions(
     agent_label_cache: dict[str, str] = {}
     paged = archived or all_ or limit is not None or cursor is not None
     if not paged:
-        sessions = _without_hidden_agents(user["id"], repo.list_sessions(user["email"]))
+        sessions = _without_private_under_view_as(
+            _without_hidden_agents(user["id"], repo.list_sessions(user["email"])), user
+        )
         subject_map = await asyncio.to_thread(_resolve_session_subjects, sessions, user)
         return _project_sessions(user["id"], sessions, agent_label_cache, _subject_resolver(subject_map))
 
@@ -1059,7 +1065,7 @@ async def list_sessions(
     next_cursor = encode_key_cursor((mode, *_session_sort_key(window[-1]))) if more and window else None
     # Project only the page (task-5-review Important 4): `_session_row` does
     # an agent-label lookup per distinct agent id.
-    window = _without_hidden_agents(user["id"], window)
+    window = _without_private_under_view_as(_without_hidden_agents(user["id"], window), user)
     subject_map = await asyncio.to_thread(_resolve_session_subjects, window, user)
     page = _project_sessions(user["id"], window, agent_label_cache, _subject_resolver(subject_map))
     return {"sessions": page, "next_cursor": next_cursor}

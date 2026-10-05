@@ -92,3 +92,34 @@ def test_a_session_that_is_not_private_stays_readable_under_view_as(env, monkeyp
     _view_as(monkeypatch)
     r = env["client"].get(f"/api/v1/sessions/{session_id}", headers=_auth(grantee_token))
     assert r.status_code == 200, r.text
+
+
+def _private_in_lists(repo, monkeypatch, session_id: str) -> None:
+    real = repo.list_sessions
+
+    def _list(*args, **kwargs):
+        return [
+            dataclasses.replace(s, private_since=datetime.now(UTC)) if s.id == session_id else s
+            for s in real(*args, **kwargs)
+        ]
+
+    monkeypatch.setattr(repo, "list_sessions", _list)
+
+
+@pytest.mark.parametrize("params", [{}, {"limit": 5}, {"all": "true"}])
+@pytest.mark.parametrize(("viewing_as", "listed"), [(True, False), (False, True)])
+def test_a_private_session_is_not_listed_under_view_as(chat_client, monkeypatch, params, viewing_as, listed):
+    repo = chat_client.app.state.chat_repo
+    private = chat_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo.append_message(session_id=private["id"], role="user", content="hello")
+    shared = chat_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo.append_message(session_id=shared["id"], role="user", content="hello")
+    _private_in_lists(repo, monkeypatch, private["id"])
+    if viewing_as:
+        _view_as(monkeypatch)
+    r = chat_client.get("/api/chat/sessions", params=params)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    ids = {row["id"] for row in (body["sessions"] if isinstance(body, dict) else body)}
+    assert shared["id"] in ids
+    assert (private["id"] in ids) is listed
