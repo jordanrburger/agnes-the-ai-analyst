@@ -153,3 +153,31 @@ def test_odd_lines_never_sink_the_file():
 def test_a_file_without_a_session_id_yields_no_events():
     lines = [{"type": "user", "uuid": "u1", "message": {"content": "hi"}}]
     assert events_from_transcript(lines) == ("claude_code", "", [])
+
+
+def test_token_counts_are_clamped_like_telemetry_counts():
+    from src.session_telemetry.events import as_count
+
+    lines = [
+        {
+            "type": "assistant",
+            "sessionId": "s1",
+            "uuid": "a1",
+            "requestId": "req1",
+            "timestamp": "2026-10-03T08:00:00Z",
+            "message": {
+                "id": "msg1",
+                "model": "m",
+                "usage": {
+                    "input_tokens": -5,
+                    "output_tokens": 2**70,
+                    "cache_read_input_tokens": True,
+                    "cache_creation_input_tokens": 7,
+                },
+                "content": [{"type": "text", "text": "x"}],
+            },
+        }
+    ]
+    [usage] = [e for e in events_from_transcript(lines)[2] if e.kind == "usage"]
+    assert usage.input_tokens == 0 and usage.cache_read_tokens == 0 and usage.cache_write_tokens == 7
+    assert usage.output_tokens == as_count(2**70) < 2**63

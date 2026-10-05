@@ -221,6 +221,36 @@ def test_replace_source_drops_the_old_rows_of_that_source(repo):
     assert [e["event_key"] for e in repo.events(row["id"])] == ["p:f"] and row["events"] == 1
 
 
+
+def test_telemetry_may_not_replace_file_events(repo, pg_engine_with_schema):
+    repo.append([make_event("claude_code", "s1", "m:x", "response", T0, content="full")], source="file", received_at=T0)
+    with pytest.raises(ValueError):
+        repo.append(
+            [make_event("claude_code", "s1", "m:x", "response", T0, content="cut")],
+            source="telemetry",
+            received_at=T0,
+            replace_source="file",
+        )
+    with pg_engine_with_schema.begin() as conn, pytest.raises(ValueError):
+        repo.append_in(
+            conn,
+            [make_event("claude_code", "s1", "m:x", "response", T0, content="cut")],
+            source="telemetry",
+            received_at=T0,
+            replace_source="file",
+        )
+    assert _only_event(repo)["content"] == "full"
+
+
+def test_an_owner_change_without_new_events_advances_the_revision(repo):
+    from src.repositories.client_sessions_pg import Owner
+
+    repo.append(_turn(), source="telemetry", owner=Owner("u1", "client", "id1"), received_at=T0)
+    [result] = repo.append(_turn(), source="telemetry", owner=Owner("u2", "token"), received_at=T0)
+    assert result.inserted == 0 and result.changed and result.revision == 2
+    [again] = repo.append(_turn(), source="telemetry", owner=Owner("u2", "token"), received_at=T0)
+    assert not again.changed and again.revision == 2
+
 def _owner_after(repo, *owners, sid="s1"):
     for i, owner in enumerate(owners):
         repo.append(
