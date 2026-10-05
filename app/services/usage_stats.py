@@ -114,7 +114,7 @@ UNPRICED_LABEL = "unknown (no price table)"
 
 
 def has_price_table(model: Optional[str]) -> bool:
-    if not model or known_model(model):
+    if not model or model == "(unknown)" or known_model(model):
         return True
     return model.strip().lower().removeprefix("anthropic.").startswith("claude")
 
@@ -295,10 +295,6 @@ def token_totals(user_id: Optional[str], since_days: Optional[int] = None) -> Di
                        "sessions": int | None, "turns": int | None,
                        "grain": "session" | "turn", "cost_usd": …}, …],
          "tokens_source": "summaries" | "turns" | "unavailable"}
-
-    ``cost_usd`` is ``None`` only when nothing could be priced — an
-    instance-wide read on a backend without ``usage_turns``. It is never a
-    zero standing in for "unknown".
 
     ``sessions`` is meaningful only for a user-scoped read; an instance-wide
     read counts turns, not sessions, and reports ``0`` for it.
@@ -555,10 +551,10 @@ def costs_for_users(user_ids: List[str], since: datetime) -> Dict[str, float]:
             turn_groups = turns.get(uid, {})
             if _reconciles(turn_groups, summary_groups):
                 groups = turn_groups
-        out[uid] = round(
-            sum(price_or_none(model, tokens) or 0.0 for model, tokens in groups.items()),
-            _COST_PLACES,
-        )
+        prices = [price_or_none(model, tokens) for model, tokens in groups.items()]
+        if any(p is None for p in prices):
+            continue
+        out[uid] = round(sum(prices), _COST_PLACES)
     return out
 
 
@@ -567,7 +563,8 @@ def cost_usd_for_user(user_id: Optional[str], since_days: Optional[int] = None) 
     numbers they compute themselves. Never raises: a dashboard must not 500
     because pricing or telemetry is unavailable."""
     try:
-        return token_totals(user_id, since_days)["cost_usd"]
+        totals = token_totals(user_id, since_days)
+        return totals["cost_usd"] if totals.get("cost_complete", True) else None
     except Exception:  # pragma: no cover - defensive
         logger.exception("cost computation failed for user_id=%s", user_id)
         return None
