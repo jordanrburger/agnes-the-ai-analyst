@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("mcp", reason="mcp package not installed")
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from app.api.mcp import foundation_tools
 from app.api.mcp.foundation_tools import register_foundation_tools
@@ -72,7 +72,7 @@ PAGE = {
 
 @pytest.fixture
 def mcp():
-    server = FastMCP("test")
+    server = MCPServer("test")
     register_foundation_tools(server, base_url="http://internal", headers_fn=lambda: {"Authorization": "Bearer tok"})
     return server
 
@@ -203,8 +203,8 @@ def test_no_finance_control_tool_exists(mcp):
     tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
     for name in FINANCE_READ_TOOLS:
         assert name in foundation_tools.FOUNDATION_TOOL_NAMES
-        assert tools[name].annotations.readOnlyHint is True, name
-        assert tools[name].annotations.destructiveHint is False, name
+        assert tools[name].annotations.read_only_hint is True, name
+        assert tools[name].annotations.destructive_hint is False, name
     wallet_tools = {n for n in tools if n.startswith("wallet_")}
     assert wallet_tools == set(FINANCE_READ_TOOLS) | {
         "wallet_paid_fetch",

@@ -83,7 +83,7 @@ def _write_tool_names(server: Any) -> frozenset[str]:
     """Tools registered on a FastMCP ``server`` that do not declare
     ``readOnlyHint=True`` — the ones a gate keyed on that hint asks about."""
     tools = server._tool_manager.list_tools()
-    return frozenset(t.name for t in tools if not (t.annotations and t.annotations.readOnlyHint))
+    return frozenset(t.name for t in tools if not (t.annotations and t.annotations.read_only_hint))
 
 
 @functools.lru_cache(maxsize=2)

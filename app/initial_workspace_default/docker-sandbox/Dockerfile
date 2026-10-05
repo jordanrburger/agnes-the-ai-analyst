@@ -49,7 +49,7 @@ FROM python:3.13-slim
 # `.docx` an agent authored with `python-docx` could not be converted for a
 # visual check the same way a `.pptx` can. An image still reporting "6" or
 # earlier has no Writer/Calc component and such a check silently fails.
-LABEL agnes.chat-sandbox.contract="7"
+LABEL agnes.chat-sandbox.contract="8"
 
 # Node.js is required by claude-agent-sdk: it shells out to the
 # `@anthropic-ai/claude-code` CLI for its MCP handshake, and without that
@@ -125,19 +125,9 @@ RUN npm install -g @anthropic-ai/claude-code
 # plugin asks for would let publishing a plugin change what code runs,
 # unreviewed, in every OTHER user's sandbox on their next spawn — a supply-
 # chain lever this image must not hand a plugin author.
-#
-# `mcp` is pinned here although claude-agent-sdk already requires it: the
-# SDK's requirement is a floor only, so left to it pip resolves mcp 2.x, which
-# removed `mcp.server.fastmcp` — the module the `agnes mcp` stdio server
-# (cli/mcp/server.py) is built on. That server is what the runner registers
-# as the sandbox agent's `agnes` MCP server; when it dies at import Claude
-# Code drops it without a word and the agent keeps only its built-in tools —
-# no Agnes foundation tools, no Universal-MCP passthrough tools. Same range as
-# pyproject; `tests/test_chat_answer_provenance_and_charts.py` keeps this pin
-# (and every other pyproject-capped pin below) identical to pyproject's.
 RUN pip install --no-cache-dir \
-    "claude-agent-sdk>=0.2.87,<0.3.0" \
-    "mcp>=1.28.1,<2" \
+    "claude-agent-sdk>=0.2.140,<0.3.0" \
+    "mcp>=2.3.0,<3" \
     "duckdb>=1.5.2" \
     "httpx>=0.27.0" \
     "pyyaml>=6.0" \

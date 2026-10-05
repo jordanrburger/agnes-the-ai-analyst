@@ -48,9 +48,9 @@ def test_agent_wallet_tools_are_foundation_tools_behind_the_wallet_switch(monkey
 
 def test_only_the_purchase_tool_is_not_read_only():
     tools = _tool_map()
-    assert tools["wallet_paid_fetch"].annotations.readOnlyHint is False
-    assert tools["wallet_status"].annotations.readOnlyHint is True
-    assert tools["wallet_discover"].annotations.readOnlyHint is True
+    assert tools["wallet_paid_fetch"].annotations.read_only_hint is False
+    assert tools["wallet_status"].annotations.read_only_hint is True
+    assert tools["wallet_discover"].annotations.read_only_hint is True
     assert "the mandate is the approval" in tools["wallet_paid_fetch"].description
     assert "quote_only" in tools["wallet_paid_fetch"].description
 
@@ -289,8 +289,8 @@ def test_adapter_tools_never_use_upstream_descriptions():
         listed = tools[adapter_tool.exposed_name]
         assert listed.description == adapter_tool.description
         assert len(listed.description) <= 500
-        assert listed.annotations.readOnlyHint is (not adapter_tool.mutating)
-        assert listed.annotations.openWorldHint is True
+        assert listed.annotations.read_only_hint is (not adapter_tool.mutating)
+        assert listed.annotations.open_world_hint is True
     listed_adapter_tools = {name for name in tools if name.startswith("apify_")}
     assert listed_adapter_tools == {tool.exposed_name for tool in _adapter_tools()}
 
@@ -299,10 +299,10 @@ def test_access_tools_carry_plain_titles_and_behaviour():
     tools = _tool_map()
     assert tools["wallet_buy_access"].annotations.title == "Buy Purchased Access With Company Wallet"
     assert tools["apify_call_actor"].annotations.title == "Run An Apify Actor"
-    assert tools["wallet_buy_access"].annotations.readOnlyHint is False
-    assert tools["wallet_access_share"].annotations.readOnlyHint is False
-    assert tools["wallet_access_list"].annotations.readOnlyHint is True
-    assert tools["wallet_access_usage"].annotations.readOnlyHint is True
+    assert tools["wallet_buy_access"].annotations.read_only_hint is False
+    assert tools["wallet_access_share"].annotations.read_only_hint is False
+    assert tools["wallet_access_list"].annotations.read_only_hint is True
+    assert tools["wallet_access_usage"].annotations.read_only_hint is True
     for name in ACCESS_TOOLS:
         assert len(tools[name].description) <= 500
 
@@ -415,11 +415,11 @@ def _pinned_with_access_id(adapter_tool) -> dict:
 def _assert_pinned_schemas(mcp):
     tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
     for adapter_tool in _adapter_tools():
-        listed = tools[adapter_tool.exposed_name].inputSchema
+        listed = tools[adapter_tool.exposed_name].input_schema
         assert listed == _pinned_with_access_id(adapter_tool), adapter_tool.exposed_name
-    call_options = tools["apify_call_actor"].inputSchema["properties"]["callOptions"]
+    call_options = tools["apify_call_actor"].input_schema["properties"]["callOptions"]
     assert "maxTotalChargeUsd" in call_options["properties"]
-    assert tools["apify_call_actor"].inputSchema["properties"]["waitSecs"]["maximum"] == 45
+    assert tools["apify_call_actor"].input_schema["properties"]["waitSecs"]["maximum"] == 45
 
 
 def test_adapter_tools_advertise_the_pinned_schema_on_sse():
@@ -442,4 +442,4 @@ def test_native_and_mcp_advertise_the_same_adapter_schema():
     tools = {t.name: t for t in asyncio.run(mcp_http.mcp.list_tools())}
     native = {name: schema for name, _description, schema, _ in runner._access_tool_specs()}
     for adapter_tool in _adapter_tools():
-        assert native[adapter_tool.exposed_name] == tools[adapter_tool.exposed_name].inputSchema
+        assert native[adapter_tool.exposed_name] == tools[adapter_tool.exposed_name].input_schema

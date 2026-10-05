@@ -23,6 +23,7 @@ import base64
 import functools
 import hashlib
 import json
+import sys
 from collections.abc import Callable
 from datetime import UTC
 from pathlib import Path
@@ -30,7 +31,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlencode
 
 import httpx
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from pydantic import Field
 
 from app.auth.public_url import pinned_public_base_url
@@ -146,6 +147,8 @@ def _split_marketplace_id(item_id: str) -> tuple[str, str, str]:
         return "curated", head.removeprefix("curated-"), plugin
     return "flea", item_id.removeprefix("flea-"), ""
 
+
+MCP_MAX_REQUEST_BODY_SIZE = sys.maxsize
 
 # Server-level steering, shown to an MCP client BEFORE it calls anything —
 # the one place to say "look the term up before you compute it". Shared by
@@ -1311,7 +1314,7 @@ def _adapter_description(exposed_name: str) -> Callable[[Callable], Callable]:
     return apply
 
 
-def _advertise_pinned_adapter_schemas(mcp: FastMCP) -> None:
+def _advertise_pinned_adapter_schemas(mcp: MCPServer) -> None:
     from app.chat.runner import adapter_tool_schema
     from src.wallet.access_adapters import ADAPTERS
 
@@ -1456,7 +1459,7 @@ def _artifact_summary_payload(payload: dict, summary: str | None, keywords: list
         payload["keywords"] = keywords
 
 
-def _register_retired_alias(mcp: FastMCP, old_name: str, impl: Callable) -> None:
+def _register_retired_alias(mcp: MCPServer, old_name: str, impl: Callable) -> None:
     """Register ``impl`` a second time under a retired tool name.
 
     The alias forwards rather than re-implementing, so a fix to the tool
@@ -1485,7 +1488,7 @@ def _register_retired_alias(mcp: FastMCP, old_name: str, impl: Callable) -> None
 
 
 def register_foundation_tools(
-    mcp: FastMCP,
+    mcp: MCPServer,
     *,
     base_url: str,
     headers_fn: Callable[[], dict[str, str]],

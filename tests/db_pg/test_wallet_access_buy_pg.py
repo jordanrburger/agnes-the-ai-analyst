@@ -6,7 +6,7 @@ import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import httpx
+import httpx2
 import pytest
 import sqlalchemy as sa
 
@@ -111,7 +111,7 @@ def _request(*, key=None, sharing=(), renew=None, amount="1", quote_only=False, 
 
 
 def _inner():
-    return httpx.ASGITransport(app=FakeApify(token=TOKEN))
+    return httpx2.ASGITransport(app=FakeApify(token=TOKEN))
 
 
 async def _abuy(service, req, caller=None):

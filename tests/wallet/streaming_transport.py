@@ -3,10 +3,10 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 
-import httpx
+import httpx2
 
 
-class _GeneratedStream(httpx.AsyncByteStream):
+class _GeneratedStream(httpx2.AsyncByteStream):
     def __init__(self, owner: StreamingTransport) -> None:
         self._owner = owner
 
@@ -28,7 +28,7 @@ class _GeneratedStream(httpx.AsyncByteStream):
         self._owner.closed = True
 
 
-class StreamingTransport(httpx.AsyncBaseTransport):
+class StreamingTransport(httpx2.AsyncBaseTransport):
     def __init__(
         self,
         *,
@@ -45,11 +45,11 @@ class StreamingTransport(httpx.AsyncBaseTransport):
         self.prefix = prefix
         self.pulled = 0
         self.closed = False
-        self.requests: list[httpx.Request] = []
+        self.requests: list[httpx2.Request] = []
 
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
-        return httpx.Response(
+        return httpx2.Response(
             200,
             headers={"content-type": self.content_type, "mcp-session-id": "stream-session"},
             stream=_GeneratedStream(self),

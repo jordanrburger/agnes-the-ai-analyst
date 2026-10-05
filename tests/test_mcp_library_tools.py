@@ -18,7 +18,7 @@ import pytest
 
 pytest.importorskip("mcp", reason="mcp package not installed")
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from app.api.mcp.foundation_tools import register_foundation_tools
 
@@ -40,7 +40,7 @@ def tools():
     """The four library tools' raw callables, registered against a fake
     base_url/headers_fn pair — mirrors what `app/api/mcp_http.py` does with
     real ones."""
-    mcp = FastMCP("test")
+    mcp = MCPServer("test")
     register_foundation_tools(mcp, base_url="http://internal", headers_fn=lambda: {"Authorization": "Bearer tok"})
     manager = mcp._tool_manager
     return {

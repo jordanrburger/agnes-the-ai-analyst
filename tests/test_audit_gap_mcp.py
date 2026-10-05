@@ -56,13 +56,13 @@ def _as_dict(v):
 
 
 def test_tool_call_dispatch_wrapper_logs_one_row(seeded_app):
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
     from app.api.mcp.tools_generator import install_tool_call_audit
     from src import audit_context
     from src.repositories import audit_repo
 
-    mcp = FastMCP("test-dispatch", instructions="t")
+    mcp = MCPServer("test-dispatch", instructions="t")
     seen: dict = {}
 
     @mcp.tool()
@@ -101,13 +101,13 @@ def test_tool_call_dispatch_wrapper_times_and_marks_a_failing_tool(seeded_app):
     """A tool that raises still leaves its row — after the call, with the
     measured duration and an ``error`` result — and the exception propagates
     unchanged (the low-level server turns it into the MCP error result)."""
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
     from app.api.mcp.tools_generator import install_tool_call_audit
     from src.audit_helpers import classify_result
     from src.repositories import audit_repo
 
-    mcp = FastMCP("test-dispatch-err", instructions="t")
+    mcp = MCPServer("test-dispatch-err", instructions="t")
 
     @mcp.tool()
     async def boom(x: int) -> int:
@@ -128,12 +128,12 @@ def test_tool_call_dispatch_wrapper_times_and_marks_a_failing_tool(seeded_app):
 
 
 def test_tool_call_dispatch_wrapper_skips_unresolved_caller(seeded_app):
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
     from app.api.mcp.tools_generator import install_tool_call_audit
     from src.repositories import audit_repo
 
-    mcp = FastMCP("test-dispatch-2", instructions="t")
+    mcp = MCPServer("test-dispatch-2", instructions="t")
 
     @mcp.tool()
     async def echo(x: int) -> int:

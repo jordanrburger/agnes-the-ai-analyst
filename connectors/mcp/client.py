@@ -35,21 +35,12 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple
 
 import anyio
-import httpx
+import httpx2
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.sse import sse_client
 from mcp.client.stdio import stdio_client
-
-# Deliberately the OLD spelling, and deliberately NOT aliased to the SDK's
-# newer `streamable_http_client`. The rename is not a rename — the new entry
-# point takes `http_client: httpx.AsyncClient` where this one takes `headers`,
-# so aliasing it makes the callsite below raise `TypeError` on every HTTP MCP
-# connection and drop the resolved auth headers on the floor. Speaking the new
-# API is a migration (build the client, carry the headers on it, re-check the
-# yield arity), not an import swap; until that happens `mcp<2` in pyproject is
-# what keeps this callable, and `test_mcp_client_transport.py` guards both ends.
-from mcp.client.streamable_http import streamablehttp_client
-from mcp.shared.exceptions import McpError
+from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.exceptions import MCPError
 
 from connectors.mcp.bounded_session import BoundedClientSession
 
@@ -57,6 +48,8 @@ if TYPE_CHECKING:
     from src.wallet.access_network import PinnedConnection
 
 logger = logging.getLogger(__name__)
+
+_STREAMABLE_HTTP_TIMEOUT = httpx2.Timeout(30.0, read=300.0)
 
 
 def exc_summary(exc: BaseException) -> str:
@@ -832,7 +825,7 @@ def _contained_outcome(exc: BaseException, failure: Optional[BaseException]) -> 
 
 
 class _PinnedClientSession(BoundedClientSession):
-    async def _validate_tool_result(self, name: str, result: Any) -> None:
+    async def validate_tool_result(self, name: str, result: Any) -> None:
         return None
 
 
@@ -852,20 +845,20 @@ def _pinned_allowlist() -> frozenset[str]:
 
 
 def _pinned_rpc_failure(code: int, message: str) -> Exception:
-    from mcp.types import CONNECTION_CLOSED
+    from mcp.types import CONNECTION_CLOSED, REQUEST_TIMEOUT
 
     from src.wallet.access_network import UpstreamFailure, UpstreamRpcError
 
-    if code == httpx.codes.REQUEST_TIMEOUT:
+    if code == REQUEST_TIMEOUT:
         return TimeoutError()
     if code == CONNECTION_CLOSED:
-        return UpstreamFailure("McpError")
+        return UpstreamFailure("MCPError")
     return UpstreamRpcError(code, message)
 
 
 @asynccontextmanager
 async def _open_pinned_session(
-    pinned: PinnedConnection, inner: Optional[httpx.AsyncBaseTransport]
+    pinned: PinnedConnection, inner: Optional[httpx2.AsyncBaseTransport]
 ) -> AsyncIterator[ClientSession]:
     from src.wallet.access_network import access_deadline, credential_scope, pinned_http_client_factory
 
@@ -876,16 +869,16 @@ async def _open_pinned_session(
         try:
             with anyio.fail_after(deadline), anyio.CancelScope() as cancel_scope:
                 factory.on_refused = cancel_scope.cancel
-                async with streamablehttp_client(
-                    pinned.endpoint,
-                    headers={"Authorization": f"Bearer {pinned.token}"},
-                    timeout=pinned.timeout_s,
-                    sse_read_timeout=pinned.timeout_s,
-                    httpx_client_factory=factory,
-                ) as (read, write, _get_session_id):
-                    async with _PinnedClientSession(read, write) as session:
-                        await session.initialize()
-                        yield session
+                async with (
+                    factory(headers={"Authorization": f"Bearer {pinned.token}"}) as http_client,
+                    streamable_http_client(pinned.endpoint, http_client=http_client, max_sse_event_size=None) as (
+                        read,
+                        write,
+                    ),
+                    _PinnedClientSession(read, write) as session,
+                ):
+                    await session.initialize()
+                    yield session
         except BaseException as exc:
             outcome = _contained_outcome(exc, factory.failure)
             if outcome is exc:
@@ -903,14 +896,14 @@ async def _open_session(
     caller_user_id: Optional[str] = None,
     caller_agent_id: Optional[str] = None,
     pinned: Optional[PinnedConnection] = None,
-    inner: Optional[httpx.AsyncBaseTransport] = None,
+    inner: Optional[httpx2.AsyncBaseTransport] = None,
 ) -> AsyncIterator[ClientSession]:
     """Open an MCP session for the given source row (see mcp_sources schema).
 
     Routes to one of three SDK transports based on ``source['transport']``:
 
     * ``stdio`` — ``mcp.client.stdio.stdio_client`` with the command/args.
-    * ``http``  — ``mcp.client.streamable_http.streamablehttp_client``
+    * ``http``  — ``mcp.client.streamable_http.streamable_http_client``
       (MCP 2025-03-26+; the recommended transport for new servers).
     * ``sse``   — ``mcp.client.sse.sse_client`` (legacy HTTP+SSE).
 
@@ -999,12 +992,13 @@ async def _open_session(
         )
 
         if transport == "http":
-            # streamablehttp_client yields (read, write, get_session_id) — we
-            # ignore the session-id callable for now (no resume support yet).
-            async with streamablehttp_client(url, headers=headers or None) as (read, write, _get_session_id):
-                async with BoundedClientSession(read, write) as session:
-                    await session.initialize()
-                    yield session
+            async with (
+                httpx2.AsyncClient(headers=headers or None, timeout=_STREAMABLE_HTTP_TIMEOUT) as http_client,
+                streamable_http_client(url, http_client=http_client, max_sse_event_size=None) as (read, write),
+                BoundedClientSession(read, write) as session,
+            ):
+                await session.initialize()
+                yield session
         else:  # sse
             async with sse_client(url, headers=headers or None) as (read, write):
                 async with BoundedClientSession(read, write) as session:
@@ -1021,7 +1015,7 @@ async def list_tools_async(
     caller_user_id: Optional[str] = None,
     caller_agent_id: Optional[str] = None,
     pinned: Optional[PinnedConnection] = None,
-    inner: Optional[httpx.AsyncBaseTransport] = None,
+    inner: Optional[httpx2.AsyncBaseTransport] = None,
 ) -> List[ToolInfo]:
     """List the upstream's tools.
 
@@ -1040,9 +1034,9 @@ async def list_tools_async(
             for t in result.tools:
                 if allowed is not None and t.name not in allowed:
                     continue
-                schema = getattr(t, "inputSchema", None)
-                annotations = getattr(t, "annotations", None)
-                read_only = getattr(annotations, "readOnlyHint", None) if annotations else None
+                schema = t.input_schema
+                annotations = t.annotations
+                read_only = annotations.read_only_hint if annotations else None
                 out.append(
                     ToolInfo(
                         name=t.name,
@@ -1076,7 +1070,7 @@ async def call_tool_async(
     caller_user_id: Optional[str] = None,
     caller_agent_id: Optional[str] = None,
     pinned: Optional[PinnedConnection] = None,
-    inner: Optional[httpx.AsyncBaseTransport] = None,
+    inner: Optional[httpx2.AsyncBaseTransport] = None,
     before_call: Optional[Callable[[], Awaitable[None]]] = None,
 ) -> ToolCallResult:
     """Forward a single ``tool_name`` call to the upstream MCP described
@@ -1098,14 +1092,14 @@ async def call_tool_async(
                     raise _CallerAbort(exc) from None
             try:
                 result = await session.call_tool(tool_name, arguments or {})
-            except McpError as exc:
+            except MCPError as exc:
                 if pinned is None:
                     raise
-                raise _pinned_rpc_failure(exc.error.code, exc.error.message) from None
-            is_error = bool(getattr(result, "isError", False))
+                raise _pinned_rpc_failure(exc.code, exc.message) from None
+            is_error = bool(result.is_error)
             return _to_call_result(
                 result.content,
-                structured=getattr(result, "structuredContent", None),
+                structured=result.structured_content,
                 is_error=is_error,
             )
     except BaseException as exc:

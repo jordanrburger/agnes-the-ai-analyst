@@ -1504,18 +1504,9 @@ def _pyproject_pins() -> dict[str, str]:
 
 
 def test_the_sandbox_image_pins_mcp_exactly_like_pyproject():
-    """`agnes mcp` (cli/mcp/server.py) imports `mcp.server.fastmcp`, which the
-    2.x SDK removed — that is why pyproject caps `mcp<2`. The sandbox image
-    installs `claude-agent-sdk`, whose own requirement on `mcp` is a floor
-    only, so an image with no `mcp` pin of its own resolves 2.x and the
-    runner's `agnes` stdio MCP server dies at import. Claude Code drops a
-    failed server silently: the agent keeps its built-in tools and loses
-    every Agnes foundation tool and every Universal-MCP passthrough tool,
-    with nothing in the sandbox log (live on a docker-provider instance,
-    2026-09-08)."""
     pins = _sandbox_pip_pins()
     assert "mcp" in pins, (
-        f"{DOCKER_SANDBOX} must pin mcp itself — claude-agent-sdk's floor-only requirement resolves to 2.x"
+        f"{DOCKER_SANDBOX} must pin mcp itself — the `agnes mcp` stdio server is written against one SDK major"
     )
     assert pins["mcp"] == _pyproject_pins()["mcp"], (
         f"{DOCKER_SANDBOX} pins mcp{pins['mcp']} but pyproject says mcp{_pyproject_pins()['mcp']} — copy it verbatim"

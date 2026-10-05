@@ -18,11 +18,11 @@ pytest.importorskip("mcp", reason="mcp SDK not installed")
 
 from cli.mcp._dynamic_passthrough import register_passthrough_tools
 from cli.v2_client import V2ClientError
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 
-def _fresh_mcp() -> FastMCP:
-    return FastMCP("AgnesTest", instructions="test")
+def _fresh_mcp() -> MCPServer:
+    return MCPServer("AgnesTest", instructions="test")
 
 
 # ── helper: GET failure paths ─────────────────────────────────────────────
@@ -204,8 +204,8 @@ def test_registered_tools_carry_read_only_hint_from_the_mutating_flag():
         register_passthrough_tools(mcp_inst)
     lookup = mcp_inst._tool_manager.get_tool("test-upstream.lookup")
     weird = mcp_inst._tool_manager.get_tool("test-upstream.weird")
-    assert lookup.annotations.readOnlyHint is True and lookup.annotations.destructiveHint is False
-    assert weird.annotations.readOnlyHint is False and weird.annotations.destructiveHint is True
+    assert lookup.annotations.read_only_hint is True and lookup.annotations.destructive_hint is False
+    assert weird.annotations.read_only_hint is False and weird.annotations.destructive_hint is True
 
 
 def test_a_listing_without_the_mutating_field_yields_tools_that_ask():
@@ -215,7 +215,7 @@ def test_a_listing_without_the_mutating_field_yields_tools_that_ask():
     with patch("cli.mcp._dynamic_passthrough.api_get_json", return_value=_sample_tool_list()):
         register_passthrough_tools(mcp_inst)
     lookup = mcp_inst._tool_manager.get_tool("test-upstream.lookup")
-    assert lookup.annotations.readOnlyHint is False
+    assert lookup.annotations.read_only_hint is False
 
 
 def test_the_two_annotation_helpers_agree():

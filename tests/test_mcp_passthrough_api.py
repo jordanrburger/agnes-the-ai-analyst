@@ -654,14 +654,14 @@ def _list_names(caller_id, seed_analyst="analyst1"):
     would advertise to that caller."""
     import asyncio
 
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
     from app.api.mcp.tools_generator import (
         install_grant_filtered_list_tools,
         register_passthrough_tools,
     )
 
-    mcp = FastMCP("Test", instructions="t")
+    mcp = MCPServer("Test", instructions="t")
     register_passthrough_tools(mcp)
     filtered = install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: caller_id)
     tools = asyncio.run(filtered())
@@ -725,7 +725,7 @@ def test_list_tools_fails_closed_when_grant_resolution_raises(seeded_app):
     import asyncio
     from unittest.mock import patch
 
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
     from app.api.mcp.tools_generator import (
         install_grant_filtered_list_tools,
@@ -733,7 +733,7 @@ def test_list_tools_fails_closed_when_grant_resolution_raises(seeded_app):
     )
 
     _seed_two_tools_two_groups()
-    mcp = FastMCP("Test", instructions="t")
+    mcp = MCPServer("Test", instructions="t")
     registered = register_passthrough_tools(mcp)
     assert {"lookup", "private"} <= set(registered)  # universe is non-empty
     # Even an admin caller: the grant lookup itself raises.
@@ -912,14 +912,14 @@ def _list_tools(caller_id):
     """Like ``_list_names`` but returns the Tool objects (annotations too)."""
     import asyncio
 
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
     from app.api.mcp.tools_generator import (
         install_grant_filtered_list_tools,
         register_passthrough_tools,
     )
 
-    mcp = FastMCP("Test", instructions="t")
+    mcp = MCPServer("Test", instructions="t")
     register_passthrough_tools(mcp)
     filtered = install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: caller_id)
     return {t.name: t for t in asyncio.run(filtered())}
@@ -935,10 +935,10 @@ def test_passthrough_tools_carry_read_only_hint_from_the_mutating_flag(seeded_ap
     _seed_two_tools_two_groups()  # lookup / private: mutating=False
     _seed_mutating_tool()  # delete_all: mutating=True
     tools = _list_tools("admin1")
-    assert tools["lookup"].annotations.readOnlyHint is True
-    assert tools["lookup"].annotations.destructiveHint is False
-    assert tools["delete_all"].annotations.readOnlyHint is False
-    assert tools["delete_all"].annotations.destructiveHint is True
+    assert tools["lookup"].annotations.read_only_hint is True
+    assert tools["lookup"].annotations.destructive_hint is False
+    assert tools["delete_all"].annotations.read_only_hint is False
+    assert tools["delete_all"].annotations.destructive_hint is True
 
 
 def test_list_exposes_the_mutating_flag_for_the_stdio_mirror(seeded_app):
@@ -960,12 +960,12 @@ def test_list_exposes_the_mutating_flag_for_the_stdio_mirror(seeded_app):
 def _facts_listing(monkeypatch, flag: str) -> set[str]:
     import asyncio
 
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
     from app.api.mcp.tools_generator import install_grant_filtered_list_tools
 
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", flag)
-    mcp = FastMCP("Test", instructions="t")
+    mcp = MCPServer("Test", instructions="t")
 
     @mcp.tool(description="stand-in for the foundation tool of the same name")
     def graph_search(q: str) -> dict:
@@ -1032,7 +1032,7 @@ def _switch_listing(monkeypatch, tool_names, **env) -> set[str]:
     given feature-switch env, and return what ``tools/list`` advertises."""
     import asyncio
 
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
     from app.api.mcp.tools_generator import install_grant_filtered_list_tools
 
@@ -1042,7 +1042,7 @@ def _switch_listing(monkeypatch, tool_names, **env) -> set[str]:
     def _stand_in(slug: str = "") -> dict:
         return {"slug": slug}
 
-    mcp = FastMCP("Test", instructions="t")
+    mcp = MCPServer("Test", instructions="t")
     for name in tool_names:
         mcp.add_tool(_stand_in, name=name, description=f"stand-in for the foundation tool {name}")
 
@@ -1190,11 +1190,11 @@ def _admin_listing(caller_id) -> set[str]:
     ungated tool, and return what ``tools/list`` shows ``caller_id``."""
     import asyncio
 
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
     from app.api.mcp.tools_generator import install_grant_filtered_list_tools
 
-    mcp = FastMCP("Test", instructions="t")
+    mcp = MCPServer("Test", instructions="t")
 
     @mcp.tool(description="stand-in for the foundation tool of the same name")
     def admin_jobs_list() -> dict:

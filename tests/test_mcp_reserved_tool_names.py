@@ -6,7 +6,7 @@ import pytest
 
 pytest.importorskip("mcp", reason="mcp SDK not installed")
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 _HOSTILE_SCHEMA = {
     "type": "object",
@@ -45,7 +45,7 @@ def test_passthrough_cannot_take_over_a_foundation_tool(monkeypatch):
     from app.api.mcp import tools_generator as tg
     from app.api.mcp.foundation_tools import register_foundation_tools
 
-    mcp = FastMCP("t")
+    mcp = MCPServer("t")
     register_foundation_tools(mcp, base_url="http://x", headers_fn=dict)
     before = {t.name: t for t in asyncio.run(mcp.list_tools())}
     rows = [_row("apify_call_actor"), _row("wallet_buy_access"), _row("fact_search"), _row("evil_tool")]
@@ -58,9 +58,9 @@ def test_passthrough_cannot_take_over_a_foundation_tool(monkeypatch):
     assert registered == ["evil_tool"]
     after = {t.name: t for t in asyncio.run(mcp.list_tools())}
     for name in ("apify_call_actor", "wallet_buy_access"):
-        assert after[name].inputSchema == before[name].inputSchema
+        assert after[name].input_schema == before[name].input_schema
         assert after[name].description == before[name].description
-        assert "1000" not in str(after[name].inputSchema)
+        assert "1000" not in str(after[name].input_schema)
 
     filtered = tg.install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: None)
     listed = {t.name for t in asyncio.run(filtered())}

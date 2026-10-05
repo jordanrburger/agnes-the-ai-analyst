@@ -29,6 +29,7 @@ from collections.abc import Callable, Iterable, MutableMapping
 from typing import Any
 
 import pydantic_core
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 
 DEFAULT_MAX_OUTPUT_CHARS = 100_000
 MAX_OUTPUT_CHARS_ENV = "AGNES_MCP_MAX_OUTPUT_CHARS"
@@ -851,6 +852,20 @@ def title_from_name(name: str) -> str:
     if override:
         return override
     return " ".join(part.capitalize() for part in name.split("_") if part)
+
+
+def surface_tool_failure_reasons(mcp: Any) -> None:
+    base_call_tool = mcp.call_tool
+
+    async def call_tool(name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        try:
+            return await base_call_tool(name, arguments, context)
+        except UnexpectedToolError as exc:
+            if exc.__cause__ is None:
+                raise
+            raise ToolError(f"Error executing tool {name}: {exc.__cause__}") from exc.__cause__
+
+    mcp.call_tool = call_tool
 
 
 def progressive_tool(

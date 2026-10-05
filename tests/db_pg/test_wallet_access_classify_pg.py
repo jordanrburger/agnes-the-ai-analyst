@@ -73,9 +73,10 @@ class _Spies:
         session_cm.__aexit__ = AsyncMock(return_value=False)
         self.headers: list = []
 
-        def _http(url, headers=None, **kw):
-            spies.headers.append(headers)
-            return _cm("http", (MagicMock(), MagicMock(), MagicMock()))(url, headers=headers, **kw)
+        def _http(url, http_client=None, **kw):
+            authorization = http_client.headers.get("Authorization") if http_client is not None else None
+            spies.headers.append({"Authorization": authorization} if authorization else None)
+            return _cm("http", (MagicMock(), MagicMock()))(url, http_client=http_client, **kw)
 
         def _agent_credential(agent_id, source_id):
             spies.calls.append("agent_credential")
@@ -89,7 +90,7 @@ class _Spies:
             spies.calls.append("stdio_params")
             return MagicMock()
 
-        monkeypatch.setattr(mcp_client, "streamablehttp_client", _http)
+        monkeypatch.setattr(mcp_client, "streamable_http_client", _http)
         monkeypatch.setattr(mcp_client, "sse_client", _cm("sse", (MagicMock(), MagicMock())))
         monkeypatch.setattr(mcp_client, "stdio_client", _cm("stdio", (MagicMock(), MagicMock())))
         monkeypatch.setattr(mcp_client, "StdioServerParameters", _stdio_params)

@@ -13,9 +13,9 @@ def test_remember_is_a_foundation_tool_and_declared_a_write():
     assert "remember" in FOUNDATION_TOOL_NAMES
     assert CHAT_SESSION_TOOL_NAMES == frozenset({"remember"})
     tool = {t.name: t for t in asyncio.run(mcp_http.mcp.list_tools())}["remember"]
-    assert tool.annotations.readOnlyHint is False
-    assert set(tool.inputSchema["properties"]) == {"content", "origin", "reason", "replaces", "scope"}
-    assert tool.inputSchema.get("required") == ["content"]
+    assert tool.annotations.read_only_hint is False
+    assert set(tool.input_schema["properties"]) == {"content", "origin", "reason", "replaces", "scope"}
+    assert tool.input_schema.get("required") == ["content"]
 
 
 def test_remember_has_an_audit_posture():
@@ -85,12 +85,12 @@ def test_remember_is_not_offered_as_an_approvable_tool_while_the_feature_is_unav
 
 def test_a_passthrough_tool_cannot_take_the_name_of_the_remember_tool(monkeypatch):
     pytest.importorskip("mcp", reason="mcp package not installed")
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
     import app.api.mcp.tools_generator as gen
     from app.api.mcp.foundation_tools import register_foundation_tools
 
-    mcp = FastMCP("Test", instructions="t")
+    mcp = MCPServer("Test", instructions="t")
     register_foundation_tools(mcp, base_url="http://localhost", headers_fn=lambda: {})
     before = mcp._tool_manager.get_tool("remember")
     foundation_fn = before.fn
@@ -153,11 +153,11 @@ def _patch_registry(monkeypatch, gen, rows):
 
 def test_a_second_registration_run_returns_its_own_tools_again(monkeypatch):
     pytest.importorskip("mcp", reason="mcp package not installed")
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
     import app.api.mcp.tools_generator as gen
 
-    mcp = FastMCP("Test", instructions="t")
+    mcp = MCPServer("Test", instructions="t")
     _patch_registry(monkeypatch, gen, [_passthrough_row("t1", "s1", "crm_lookup")])
 
     first = gen.register_passthrough_tools(mcp)
@@ -170,12 +170,12 @@ def test_a_second_registration_run_returns_its_own_tools_again(monkeypatch):
 
 def test_a_foundation_name_stays_untouched_on_every_run(monkeypatch):
     pytest.importorskip("mcp", reason="mcp package not installed")
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
     import app.api.mcp.tools_generator as gen
     from app.api.mcp.foundation_tools import register_foundation_tools
 
-    mcp = FastMCP("Test", instructions="t")
+    mcp = MCPServer("Test", instructions="t")
     register_foundation_tools(mcp, base_url="http://localhost", headers_fn=lambda: {})
     foundation_fn = mcp._tool_manager.get_tool("remember").fn
     _patch_registry(monkeypatch, gen, [_passthrough_row("t1", "s1", "remember", "remember")])
@@ -187,11 +187,11 @@ def test_a_foundation_name_stays_untouched_on_every_run(monkeypatch):
 
 def test_two_sources_exposing_one_name_register_only_the_first(monkeypatch):
     pytest.importorskip("mcp", reason="mcp package not installed")
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
     import app.api.mcp.tools_generator as gen
 
-    mcp = FastMCP("Test", instructions="t")
+    mcp = MCPServer("Test", instructions="t")
     _patch_registry(
         monkeypatch,
         gen,

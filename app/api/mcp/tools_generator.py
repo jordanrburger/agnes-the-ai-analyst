@@ -18,8 +18,8 @@ import time
 import weakref
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
-from mcp.server.fastmcp import FastMCP
-from mcp.types import ToolAnnotations
+from mcp.server.mcpserver import MCPServer
+from mcp.types import ListToolsResult, ToolAnnotations
 
 from app.api.mcp_policy import SourceUrlRefused, caller_safe_upstream_error
 from connectors.mcp.client import call_tool_async, exc_summary
@@ -298,7 +298,7 @@ def _owned_passthrough_names(mcp_instance: Any) -> set[str]:
 
 
 def register_passthrough_tools(
-    mcp_instance: FastMCP,
+    mcp_instance: MCPServer,
     caller_id_fn: Optional[Callable[[], Optional[str]]] = None,
     caller_agent_fn: Optional[Callable[[], Optional[str]]] = None,
 ) -> List[str]:
@@ -504,7 +504,7 @@ def _chat_session_hidden_tool_names(caller_may_remember_fn: Optional[Callable[[]
 
 
 def install_grant_filtered_list_tools(
-    mcp_instance: FastMCP,
+    mcp_instance: MCPServer,
     caller_id_fn: Optional[Callable[[], Optional[str]]] = None,
     passthrough_names: Optional[Iterable[str]] = None,
     caller_agent_fn: Optional[Callable[[], Optional[str]]] = None,
@@ -536,9 +536,7 @@ def install_grant_filtered_list_tools(
     unfiltered list). If ``passthrough_names`` is omitted we snapshot it once
     here at install time.
 
-    Re-registering on the low-level server replaces the handler
-    (``request_handlers[ListToolsRequest] = handler``); call this AFTER
-    ``register_passthrough_tools`` so the base handler already exists.
+    Call this AFTER ``register_passthrough_tools``.
     """
     base_list_tools = mcp_instance.list_tools
 
@@ -557,8 +555,7 @@ def install_grant_filtered_list_tools(
 
     universe = {name for name in universe if not is_reserved_tool_name(name)}
 
-    async def _filtered_list_tools():
-        all_tools = await base_list_tools()
+    def _visible(all_tools: list[Any]) -> list[Any]:
         # Resolved once, up front: BOTH filters below key off the caller —
         # the admin one directly, the passthrough one through
         # ``_allowed_passthrough_names``. A resolver that raises is the
@@ -598,20 +595,27 @@ def install_grant_filtered_list_tools(
             allowed = set()
         return [t for t in all_tools if t.name not in universe or t.name in allowed]
 
-    mcp_instance._mcp_server.list_tools()(_filtered_list_tools)
+    async def _filtered_list_tools() -> list[Any]:
+        return _visible(await base_list_tools())
+
+    async def _filter_tools_list_response(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
+        result = await call_next(ctx)
+        if ctx.method != "tools/list" or not isinstance(result, ListToolsResult):
+            return result
+        return result.model_copy(update={"tools": _visible(result.tools)})
+
+    mcp_instance.middleware.append(_filter_tools_list_response)
     return _filtered_list_tools
 
 
 def install_tool_call_audit(
-    mcp_instance: FastMCP,
+    mcp_instance: MCPServer,
     caller_id_fn: Optional[Callable[[], Optional[str]]] = None,
 ) -> Callable[..., Any]:
     """Wrap every ``tools/call`` request with one ``mcp.tool_call`` audit
     row (F2c — audit-full-coverage plan, Task 5).
 
-    Re-registers the low-level ``CallToolRequest`` handler exactly like
-    ``install_grant_filtered_list_tools`` re-registers ``ListToolsRequest``
-    above — the ONE dispatch point every tool invocation (foundation or
+    Wraps the server's ``call_tool`` — the ONE dispatch point every tool invocation (foundation or
     passthrough) passes through on BOTH transports (SSE:
     ``app/api/mcp_http.py``, Streamable-HTTP: ``app/api/mcp_streamable.py``),
     so this is the single place a wrapper belongs instead of instrumenting
@@ -647,7 +651,7 @@ def install_tool_call_audit(
     """
     base_call_tool = mcp_instance.call_tool
 
-    async def _audited_call_tool(name: str, arguments: Dict[str, Any]) -> Any:
+    async def _audited_call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
         from src.audit_context import set_client_kind
         from src.audit_helpers import hash_args, log_safe
 
@@ -657,11 +661,11 @@ def install_tool_call_audit(
         except Exception:
             caller_user_id = None
         if not caller_user_id:
-            return await base_call_tool(name, arguments)
+            return await base_call_tool(name, arguments, context)
         started = time.perf_counter()
         result_marker = "success"
         try:
-            return await base_call_tool(name, arguments)
+            return await base_call_tool(name, arguments, context)
         except BaseException as exc:
             # Includes a cancelled call (client gone mid-tool): that is a
             # call that did not complete, and the row should say so.
@@ -677,5 +681,5 @@ def install_tool_call_audit(
                 duration_ms=int((time.perf_counter() - started) * 1000),
             )
 
-    mcp_instance._mcp_server.call_tool(validate_input=False)(_audited_call_tool)
+    mcp_instance.call_tool = _audited_call_tool  # type: ignore[method-assign]
     return _audited_call_tool

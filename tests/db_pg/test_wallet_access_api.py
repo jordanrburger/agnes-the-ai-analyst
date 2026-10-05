@@ -5,7 +5,7 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import httpx
+import httpx2
 import pytest
 import sqlalchemy as sa
 from eth_account import Account
@@ -80,7 +80,7 @@ def env(tmp_path, monkeypatch, pg_engine):
 
     apify = FakeApify(token=TOKEN)
     monkeypatch.setattr("app.api.wallet_purchases.wallet_service", service)
-    monkeypatch.setattr("src.wallet.access_network._default_inner", lambda: httpx.ASGITransport(app=apify))
+    monkeypatch.setattr("src.wallet.access_network._default_inner", lambda: httpx2.ASGITransport(app=apify))
     monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload: None)
     yield {
         "client": client,

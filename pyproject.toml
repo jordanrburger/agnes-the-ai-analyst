@@ -70,14 +70,8 @@ dependencies = [
     # `agnes mcp` starts a stdio subprocess that Claude Desktop connects to;
     # the subprocess has full network access so tools like catalog/query can
     # reach the Agnes server even though the Bash tool sandbox cannot.
-    # mcp>=1.0 ships FastMCP (mcp.server.fastmcp) — no separate fastmcp dep.
-    # Capped below 2.0: the 2.x SDK removed `mcp.server.fastmcp` (imported by
-    # five modules, incl. `app/api/mcp/foundation_tools.py`) and replaced the
-    # streamable-HTTP entry point with a differently-shaped one. CI installs
-    # from this range and not from uv.lock, so an unbounded `>=` resolved 2.x
-    # and every shard went red on import. Lifting the cap is a migration, not
-    # a version bump — do it with the callsites, not ahead of them.
-    "mcp>=1.28.1,<2",
+    "mcp>=2.3.0,<3",
+    "httpx2>=2.10.0",
     # Transitive dependency hardened directly to dodge 5 dependabot advisories
     # (4 high, 1 medium) flagged on urllib3<2.7.0: cross-origin sensitive
     # header leak on proxied low-level redirects, decompression-bomb bypass
@@ -212,7 +206,7 @@ server = [
     # google-auth, declared explicitly here because we depend on it directly).
     "cachetools>=5.3.0",
     # Claude agent SDK for in-process chat sessions
-    "claude-agent-sdk>=0.2.87,<0.3.0",
+    "claude-agent-sdk>=0.2.140,<0.3.0",
     # Per-IP rate limiting on auth endpoints (#45). In-process counters by
     # default — fine for single-replica deploys. Multi-replica rollouts
     # (`coordination.backend=redis`) automatically point slowapi's
@@ -222,7 +216,7 @@ server = [
     "slowapi>=0.1.9",
     # SSE (Server-Sent Events) transport for the admin cache-warmup progress
     # stream (app/api/cache_warmup.py).
-    "sse-starlette>=2.0",
+    "sse-starlette>=3.0",
     # Rust-backed (ammonia) HTML sanitizer for admin-edited rich content
     # (news intro + body, curated marketplace-metadata.json descriptions).
     # Allowlist-based with per-tag attribute scoping; closes the bypass

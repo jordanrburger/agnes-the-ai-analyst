@@ -12,7 +12,7 @@ with a blocking ``urlopen``, no timeout), and have it read a local JSON file and
 schema (a ``file:`` ``$ref``).
 
 :class:`BoundedClientSession` overrides the SDK's one hook for that check,
-``_validate_tool_result``, and hands the schema and the result to ``src/schema_evaluation.py``
+``validate_tool_result``, and hands the schema and the result to ``src/schema_evaluation.py``
 (a child process under a bound on its CPU time and a memory cap, that resolves nothing outside the
 schema it was given). Everything else the hook does — refreshing the schema cache for a tool it
 has not seen, skipping a tool that declares no schema, refusing a schema'd tool that returned no
@@ -29,7 +29,7 @@ the same way.
 
 Every MCP session Agnes opens is built from this class, never from the SDK's
 (``tests/test_mcp_output_schema_bound.py`` fails on a module that constructs or extends
-``ClientSession`` itself). It leans on two private names of the SDK, ``_validate_tool_result`` and
+``ClientSession`` itself). It leans on the SDK's ``validate_tool_result`` hook and its private
 ``_tool_output_schemas``; that same file drives the real client against hostile upstreams, so an
 SDK upgrade that moves the check is a red test, not a quiet return of the in-process one.
 
@@ -65,7 +65,7 @@ def _reason(message: str) -> str:
 class BoundedClientSession(ClientSession):
     """``ClientSession`` whose tool-result check does not run in this process."""
 
-    async def _validate_tool_result(self, name: str, result: types.CallToolResult) -> None:
+    async def validate_tool_result(self, name: str, result: types.CallToolResult) -> None:
         """The SDK's hook of the same name, with the ``jsonschema.validate`` call replaced by
         :func:`src.schema_evaluation.evaluate_async`. See the module docstring."""
         if name not in self._tool_output_schemas:
@@ -79,11 +79,11 @@ class BoundedClientSession(ClientSession):
         if output_schema is None:
             return
 
-        if result.structuredContent is None:
+        if result.structured_content is None and "structured_content" not in result.model_fields_set:
             raise RuntimeError(f"Tool {name} has an output schema but did not return structured content")
 
         try:
-            verdict = await evaluate_async(result.structuredContent, output_schema)
+            verdict = await evaluate_async(result.structured_content, output_schema)
         except EvaluatorUnavailable as exc:
             # The evaluator itself is down (could not start, crashed): nothing was checked, and the
             # result is not handed on unchecked. Each tool call is its own attempt, so a retry is

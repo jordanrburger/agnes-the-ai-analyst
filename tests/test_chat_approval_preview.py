@@ -1321,7 +1321,7 @@ def _tool_parameters() -> dict[str, set[str]]:
     from app.api import mcp_http
 
     tools = {t.name: t for t in asyncio.run(mcp_http.mcp.list_tools())}
-    return {name: set(tools[name].inputSchema["properties"]) for name in ap._KINDS}
+    return {name: set(tools[name].input_schema["properties"]) for name in ap._KINDS}
 
 
 def test_every_parameter_of_each_previewed_tool_has_a_rendering():

@@ -590,5 +590,5 @@ def test_an_unknown_section_is_refused():
 def test_declares_itself_read_only():
     mod = _import_mod()
     tool = mod.mcp._tool_manager.get_tool("admin_access_picture")
-    assert tool.annotations.readOnlyHint is True
-    assert tool.annotations.destructiveHint is False
+    assert tool.annotations.read_only_hint is True
+    assert tool.annotations.destructive_hint is False

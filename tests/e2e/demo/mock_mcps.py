@@ -34,7 +34,7 @@ import time
 import urllib.request
 from typing import Any
 
-from mcp.server.fastmcp import Context, FastMCP
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from starlette.requests import Request
@@ -70,14 +70,7 @@ _ISSUES = {
 _READ = ToolAnnotations(readOnlyHint=True)
 _WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False)
 
-mcp = FastMCP(
-    f"mock-{KIND}",
-    host="0.0.0.0",
-    port=PORT,
-    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
-    stateless_http=True,
-    json_response=True,
-)
+mcp = MCPServer(f"mock-{KIND}")
 
 
 def _record(ctx: Context, tool: str, arguments: dict[str, Any]) -> None:
@@ -199,4 +192,11 @@ async def _health(_request: Request) -> JSONResponse:
 
 
 if __name__ == "__main__":
-    mcp.run(transport="streamable-http")
+    mcp.run(
+        transport="streamable-http",
+        host="0.0.0.0",
+        port=PORT,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+        stateless_http=True,
+        json_response=True,
+    )

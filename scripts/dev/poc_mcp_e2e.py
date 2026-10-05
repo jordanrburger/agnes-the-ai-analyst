@@ -25,7 +25,7 @@ import tempfile
 from pathlib import Path
 
 import duckdb
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO_ROOT))
@@ -141,7 +141,7 @@ def main() -> int:
     # isolated `conn`/`sources`/`tools_repo` for the rest of the pipeline,
     # so register the passthrough tools inline against those instead of
     # going through the (DATA_DIR-keyed) factory singleton.
-    mcp = FastMCP("agnes-poc-e2e")
+    mcp = MCPServer("agnes-poc-e2e")
     registered: list[str] = []
     for tool in tools_repo.list_by_mode(PASSTHROUGH, enabled_only=True):
         upstream_source = sources.get(tool["source_id"])
@@ -168,7 +168,7 @@ def main() -> int:
         if "crm.searchContacts" not in listed_by_name:
             return 1
         sc = listed_by_name["crm.searchContacts"]
-        req = (sc.inputSchema or {}).get("required", [])
+        req = (sc.input_schema or {}).get("required", [])
         if req != ["query"]:
             print(f"[step 8] FAIL: searchContacts required wrong: {req}")
             return 1

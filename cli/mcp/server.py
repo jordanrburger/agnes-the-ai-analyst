@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from cli import issue_status_filter
 from cli.client import api_get
@@ -61,9 +61,10 @@ from src.mcp_tooling import (
     ensure_output_size,
     ensure_query_output_size,
     progressive_tool,
+    surface_tool_failure_reasons,
 )
 
-mcp = FastMCP(
+mcp = MCPServer(
     "Agnes",
     instructions=(
         "Agnes is a self-hosted AI harness for the organization's data, skills, and memory. "
@@ -72,6 +73,7 @@ mcp = FastMCP(
         "Run `pull` to sync the latest data before a session."
     ),
 )
+surface_tool_failure_reasons(mcp)
 
 # Full docstrings by tool name — wire descriptions carry only the first
 # paragraph; `tool_docs` serves the rest on demand.

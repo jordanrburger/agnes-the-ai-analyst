@@ -1727,10 +1727,14 @@ and `poppler-utils`: the workspace `CLAUDE.md` teaches the agent to render a
 contract `7` the image also carries `libreoffice-writer` and
 `libreoffice-calc`: the same `soffice` conversion now also has the components
 needed to convert a `.docx`/`.xlsx` the agent authored, where an older image
-only had the Impress component installed for `.pptx`. After upgrading Agnes,
+only had the Impress component installed for `.pptx`. Since contract `8` the
+image installs `mcp` 2.x (and `claude-agent-sdk` 0.2.140 or newer, the first
+release that accepts it): the `agnes mcp` stdio server is written against the
+2.x SDK, so on an older image it fails to import and the agent again runs
+without any Agnes tool. After upgrading Agnes,
 rebuild the image —
 `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
-— and confirm the contract label reads `7`:
+— and confirm the contract label reads `8`:
 `docker inspect -f '{{ index .Config.Labels "agnes.chat-sandbox.contract" }}'`.
 
 ### Per-user workspace size

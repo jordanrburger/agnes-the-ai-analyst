@@ -52,7 +52,7 @@ from collections.abc import AsyncIterator
 from mcp.server.auth.handlers.revoke import RevocationHandler, RevocationRequest
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
@@ -60,7 +60,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.api.mcp.foundation_tools import SERVER_INSTRUCTIONS, register_foundation_tools
+from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
 from app.auth.mcp_oauth import AgnesMCPOAuthProvider
 from app.auth.public_url import (
     alias_hosts,
@@ -70,6 +70,7 @@ from app.auth.public_url import (
     pinned_public_base_url,
     public_base_url,
 )
+from src.mcp_tooling import surface_tool_failure_reasons
 
 logger = logging.getLogger(__name__)
 
@@ -645,34 +646,20 @@ def _make_streamable_app() -> ASGIApp:
 
     auth = AuthSettings(
         issuer_url=AnyHttpUrl(mcp_url),
-        # The RFC 8707 audience check lives in load_access_token (which maps
-        # every indicator this server serves onto this canonical URL and refuses
-        # the rest), not in the SDK: the locked SDK has none, and a newer one's
-        # exact-match check then holds for DOMAIN_ALIAS and indicator-less tokens.
         resource_server_url=AnyHttpUrl(mcp_url),
+        validate_token_resource=False,
         client_registration_options=_oauth_client_registration_options(),
         revocation_options=_oauth_revocation_options(),
         required_scopes=["read"],
     )
 
-    mcp = FastMCP(
+    mcp = MCPServer(
         "Agnes",
         instructions=SERVER_INSTRUCTIONS,
-        # DNS-rebinding/Host-header protection is disabled deliberately: this is
-        # a REMOTE connector reached through a TLS-terminating reverse proxy on a
-        # fixed FQDN (operators set AGNES_BASE_URL to that host), and the proxy
-        # rewrites Host. A configured DOMAIN_ALIAS adds a second, equally
-        # legitimate hostname (Caddy proxies the MCP surface from there too — see
-        # the repo-root Caddyfile's alias site block). The SDK's allowed-hosts
-        # check would otherwise reject either proxied Host. Every request is
-        # still OAuth-bearer-gated before reaching a tool, so a rebound origin
-        # gains nothing without a valid token. Mirrors the SSE server's stance in
-        # mcp_http.py.
-        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
         auth=auth,
         auth_server_provider=provider,
-        stateless_http=True,
     )
+    surface_tool_failure_reasons(mcp)
 
     # ── tools ─────────────────────────────────────────────────────────────
     # Shared with the SSE server (mcp_http.py) — see foundation_tools.py.
@@ -684,7 +671,11 @@ def _make_streamable_app() -> ASGIApp:
 
     # Stash the FastMCP instance on the returned app's state so create_app can
     # lift it onto the main app and run its session manager in the lifespan.
-    inner = mcp.streamable_http_app()
+    inner = mcp.streamable_http_app(
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+        stateless_http=True,
+        max_request_body_size=MCP_MAX_REQUEST_BODY_SIZE,
+    )
     inner.state.mcp_streamable_instance = mcp
     # Fix the SDK's /revoke for public clients (RFC 7009) before wrapping —
     # see _PublicClientRevocationHandler.
@@ -702,7 +693,7 @@ def _make_streamable_app() -> ASGIApp:
     return patched
 
 
-def _register_dynamic_tools(mcp: FastMCP) -> None:
+def _register_dynamic_tools(mcp: MCPServer) -> None:
     """Best-effort registration of passthrough tools from tool_registry."""
     try:
         from app.api.mcp.tools_generator import (

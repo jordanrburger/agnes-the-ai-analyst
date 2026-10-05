@@ -35,6 +35,7 @@ from typing import Literal, Optional, Tuple
 from urllib.parse import urlparse
 
 import httpx
+import httpx2
 
 #: Sane default timeout/redirect caps for callers that don't override them.
 DEFAULT_TIMEOUT_SEC = 30
@@ -138,6 +139,17 @@ class SSRFRejected(Exception):
         super().__init__(reason)
 
 
+def _pin_to_validated_ip(request: httpx.Request | httpx2.Request, ip: str) -> None:
+    original_host = request.url.host
+    original_authority = request.url.netloc.decode("ascii")
+    request.url = request.url.copy_with(host=ip)
+    request.headers["Host"] = original_authority
+    request.extensions = {
+        **request.extensions,
+        "sni_hostname": original_host,
+    }
+
+
 class SSRFGuardTransport(httpx.HTTPTransport):
     """Sync transport that re-validates SSRF rules on every outgoing request
     and pins the connection to the IP it just resolved.
@@ -168,20 +180,7 @@ class SSRFGuardTransport(httpx.HTTPTransport):
         ok, reason, ip = self._resolve(str(request.url))
         if not ok:
             raise SSRFRejected(reason)
-        original_host = request.url.host
-        original_authority = request.url.netloc.decode("ascii")
-        # Rewrite the URL host to the validated IP. httpcore opens the
-        # connection to whatever ``request.url.host`` says, so this is what
-        # actually pins the connection.
-        request.url = request.url.copy_with(host=ip)
-        # Preserve the original hostname for vhost routing + TLS SNI / cert
-        # verification. ``sni_hostname`` is a documented httpx extension
-        # honored by the TLS layer in 0.24+.
-        request.headers["Host"] = original_authority
-        request.extensions = {
-            **request.extensions,
-            "sni_hostname": original_host,
-        }
+        _pin_to_validated_ip(request, ip)
         return super().handle_request(request)
 
 
@@ -209,14 +208,24 @@ class SSRFGuardAsyncTransport(httpx.AsyncHTTPTransport):
         ok, reason, ip = await asyncio.to_thread(self._resolve, str(request.url))
         if not ok:
             raise SSRFRejected(reason)
-        original_host = request.url.host
-        original_authority = request.url.netloc.decode("ascii")
-        request.url = request.url.copy_with(host=ip)
-        request.headers["Host"] = original_authority
-        request.extensions = {
-            **request.extensions,
-            "sni_hostname": original_host,
-        }
+        _pin_to_validated_ip(request, ip)
+        return await super().handle_async_request(request)
+
+
+class SSRFGuardHttpx2AsyncTransport(httpx2.AsyncHTTPTransport):
+    def __init__(self, *args, https_only: bool = False, private_networks: PrivateNetworks = "refuse", **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._https_only = https_only
+        self._private_networks = private_networks
+
+    def _resolve(self, url: str) -> tuple[bool, str, str]:
+        return resolve_safe(url, https_only=self._https_only, private_networks=self._private_networks)
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        ok, reason, ip = await asyncio.to_thread(self._resolve, str(request.url))
+        if not ok:
+            raise SSRFRejected(reason)
+        _pin_to_validated_ip(request, ip)
         return await super().handle_async_request(request)
 
 

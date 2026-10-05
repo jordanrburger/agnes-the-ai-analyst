@@ -1621,7 +1621,7 @@ def test_artifact_read_and_query_are_read_only():
 
     tools = {t.name: t for t in asyncio.run(mcp_http.mcp.list_tools())}
     for name in ("artifact_read", "artifact_query"):
-        assert tools[name].annotations.readOnlyHint is True
+        assert tools[name].annotations.read_only_hint is True
 
 
 def test_artifact_read_calls_the_content_route():

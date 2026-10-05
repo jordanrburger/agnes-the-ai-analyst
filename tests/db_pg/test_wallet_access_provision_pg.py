@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 import sqlalchemy as sa
 
@@ -72,8 +72,8 @@ class HookedApify(FakeApify):
         return super()._result(method, params)
 
 
-def _mcp(fake: FakeApify | None = None) -> httpx.ASGITransport:
-    return httpx.ASGITransport(app=fake or FakeApify(token=TOKEN))
+def _mcp(fake: FakeApify | None = None) -> httpx2.ASGITransport:
+    return httpx2.ASGITransport(app=fake or FakeApify(token=TOKEN))
 
 
 def _run(coro):

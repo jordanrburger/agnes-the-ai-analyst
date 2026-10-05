@@ -86,9 +86,9 @@ class TestEnsureOutputSize:
 class TestProgressiveTool:
     def _mcp(self):
         pytest.importorskip("mcp", reason="mcp package not installed")
-        from mcp.server.fastmcp import FastMCP
+        from mcp.server.mcpserver import MCPServer
 
-        return FastMCP("tooling-test")
+        return MCPServer("tooling-test")
 
     def test_wire_description_is_first_paragraph_plus_pointer(self):
         mcp = self._mcp()
@@ -266,7 +266,7 @@ class TestSearchBudget:
         fails here rather than silently letting oversized results through."""
         from datetime import date, datetime
 
-        from mcp.server.fastmcp.utilities.func_metadata import _convert_to_content
+        from mcp.server.mcpserver.utilities.func_metadata import _convert_to_content
 
         payload = _incident_payload(2)
         # Types where json.dumps(default=str) and pydantic_core.to_json disagree.
@@ -865,3 +865,76 @@ class TestCompactGraphResult:
         )
         assert "does-not-exist" not in {n["id"] for n in out["nodes"]}
         assert wire_size(out) <= 3_000
+
+
+class TestSurfaceToolFailureReasons:
+    @staticmethod
+    def _failure_text(mcp, tool: str, arguments: dict) -> tuple[bool, str]:
+        import asyncio
+
+        from mcp.client import Client
+
+        async def run():
+            async with Client(mcp) as client:
+                result = await client.call_tool(tool, arguments)
+                return bool(result.is_error), " ".join(getattr(b, "text", "") for b in result.content)
+
+        return asyncio.run(run())
+
+    def test_the_reason_a_tool_raised_reaches_the_caller(self):
+        from mcp.server.mcpserver import MCPServer
+
+        from src.mcp_tooling import surface_tool_failure_reasons
+
+        mcp = MCPServer("t")
+        surface_tool_failure_reasons(mcp)
+
+        @mcp.tool()
+        def refuses(term_id: str) -> str:
+            raise ValueError(f"term_id {term_id!r} must be a glossary term id")
+
+        is_error, text = self._failure_text(mcp, "refuses", {"term_id": ".."})
+        assert is_error is True
+        assert text == "Error executing tool refuses: term_id '..' must be a glossary term id"
+
+    def test_an_unwrapped_server_would_hide_it(self):
+        from mcp.server.mcpserver import MCPServer
+
+        mcp = MCPServer("t")
+
+        @mcp.tool()
+        def refuses() -> str:
+            raise ValueError("the remedy")
+
+        is_error, text = self._failure_text(mcp, "refuses", {})
+        assert is_error is True
+        assert "the remedy" not in text
+
+    @pytest.mark.parametrize("module", ["app.api.mcp_http", "cli.mcp.server"])
+    def test_every_agnes_server_surfaces_the_reason(self, module):
+        import importlib
+
+        server = importlib.import_module(module).mcp
+        is_error, text = self._failure_text(server, "tool_docs", {"tool_name": "no_such_tool"})
+        assert is_error is True
+        assert "Unknown tool 'no_such_tool'" in text
+
+    def test_the_streamable_server_surfaces_the_reason(self):
+        import asyncio
+        from unittest.mock import patch
+
+        from mcp.server.mcpserver.exceptions import ToolError
+
+        from app.api import mcp_streamable
+
+        built: list = []
+        real = mcp_streamable.MCPServer
+
+        def _capture(*args, **kwargs):
+            built.append(real(*args, **kwargs))
+            return built[-1]
+
+        with patch.object(mcp_streamable, "MCPServer", _capture):
+            mcp_streamable._make_streamable_app()
+        with pytest.raises(ToolError, match="Unknown tool 'no_such_tool'"):
+            asyncio.run(built[0].call_tool("tool_docs", {"tool_name": "no_such_tool"}))

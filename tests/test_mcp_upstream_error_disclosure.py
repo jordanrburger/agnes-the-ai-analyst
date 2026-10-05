@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip("mcp", reason="mcp SDK not installed")
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from src.db import get_system_db
 from src.repositories.mcp_sources import MCPSourceRepository
@@ -70,7 +70,7 @@ def _rest_call(seeded_app, token_key: str, tool_id: str, raise_exc: BaseExceptio
 def _closure(exposed_name: str, caller_id_fn):
     from app.api.mcp.tools_generator import register_passthrough_tools
 
-    mcp = FastMCP("Test", instructions="t")
+    mcp = MCPServer("Test", instructions="t")
     register_passthrough_tools(mcp, caller_id_fn=caller_id_fn)
     return mcp._tool_manager.get_tool(exposed_name).fn
 

@@ -186,7 +186,7 @@ class TestApprovableSetIsPerRuntime:
         from app.api import mcp_http
 
         tools = mcp_http.mcp._tool_manager.list_tools()
-        write = {t.name for t in tools if not (t.annotations and t.annotations.readOnlyHint)}
+        write = {t.name for t in tools if not (t.annotations and t.annotations.read_only_hint)}
         assert ta.approvable_agnes_tool_names(True) <= write
         assert "whoami" not in ta.approvable_agnes_tool_names(True)  # read-only on that surface
 

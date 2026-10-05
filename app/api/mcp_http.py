@@ -59,12 +59,13 @@ import contextvars
 import logging
 import os
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.api.mcp.foundation_tools import SERVER_INSTRUCTIONS, register_foundation_tools
+from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
 from app.auth.session_principal import PRINCIPAL_TYPES
+from src.mcp_tooling import surface_tool_failure_reasons
 
 logger = logging.getLogger(__name__)
 
@@ -91,13 +92,8 @@ _current_user_id: contextvars.ContextVar[str] = contextvars.ContextVar("_mcp_use
 # multiple pods can point this at the in-cluster service URL.
 _BASE = os.environ.get("AGNES_MCP_INTERNAL_URL", "http://localhost:8000").rstrip("/")
 
-mcp = FastMCP(
-    "Agnes",
-    instructions=SERVER_INSTRUCTIONS,
-    # DNS rebinding protection is redundant — _AuthMiddleware validates PAT
-    # before any request reaches FastMCP, so the protection is already in place.
-    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
-)
+mcp = MCPServer("Agnes", instructions=SERVER_INSTRUCTIONS)
+surface_tool_failure_reasons(mcp)
 
 
 def _headers() -> dict[str, str]:
@@ -393,4 +389,9 @@ def _register_dynamic_tools() -> None:
 def make_sse_app() -> ASGIApp:
     """Return the Agnes SSE MCP app wrapped with PAT authentication."""
     _register_dynamic_tools()
-    return _AuthMiddleware(mcp.sse_app())
+    return _AuthMiddleware(
+        mcp.sse_app(
+            transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+            max_request_body_size=MCP_MAX_REQUEST_BODY_SIZE,
+        )
+    )
