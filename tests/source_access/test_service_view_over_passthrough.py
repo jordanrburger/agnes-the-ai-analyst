@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+import pytest
+
+from src.source_access.refusals import SourceAccessRefusal
+from tests.helpers.bq_references import fake_service_dry_run
+from tests.source_access import test_service_bq_references as _refs
+from tests.source_access.passthrough_fixture import _auth, _register, passthrough  # noqa: F401
+from tests.source_access.test_service_bq_references import PROJECT, SVC_REF, UE_REF, _FakeQuota
+
+mixed = _refs.mixed
+with_passthrough_view = _refs.with_passthrough_view
+
+SVC_VIEW_PATH = f"`{PROJECT}.ops.svc_view`"
+
+
+def _svc_view_reads(base):
+    def _referenced(sql):
+        if SVC_VIEW_PATH in sql or "svc_view" in sql:
+            return [base]
+        return [SVC_REF]
+
+    return _referenced
+
+
+@pytest.fixture
+def svc_view_over_ue(with_passthrough_view, monkeypatch):
+    from src.source_access import bq_references
+
+    _register("kb.loc", name="loc", source_type="keboola", bucket="in", source_table="loc", query_mode="local")
+    monkeypatch.setattr(bq_references, "_ADMITTED", {})
+    fake_service_dry_run(monkeypatch, referenced=_svc_view_reads(UE_REF))
+    monkeypatch.setattr("connectors.bigquery.access.get_bq_access", lambda: with_passthrough_view.service)
+    return with_passthrough_view
+
+
+def _assert_refused_before_anything_ran(r, pt):
+    assert r.status_code == 400, r.text
+    detail = r.json()["detail"]
+    assert detail["reason"] == "mixed_enforcement_unsupported"
+    assert detail["passthrough_tables"] == ["ue"]
+    assert pt.analytics.fetched == []
+    assert pt.runner.calls == []
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM svc_view",
+        "SELECT * FROM svc_view -- loc",
+        "SELECT * FROM svc_view /* loc */",
+        "SELECT * FROM svc_view JOIN loc USING (id)",
+        "SELECT * FROM loc WHERE id IN (SELECT id FROM svc_view)",
+    ],
+)
+def test_query_refuses_a_service_view_over_a_passthrough_table_on_every_branch(svc_view_over_ue, sql):
+    r = svc_view_over_ue.client.post("/api/query", json={"sql": sql}, headers=_auth(svc_view_over_ue.token))
+
+    _assert_refused_before_anything_ran(r, svc_view_over_ue)
+
+
+def test_mcp_per_table_refuses_a_service_view_over_a_passthrough_table(svc_view_over_ue, monkeypatch):
+    def _no_analytics():
+        raise AssertionError("the analytics connection was opened for a refused service view")
+
+    monkeypatch.setattr("app.api.mcp_per_table.get_analytics_db_readonly", _no_analytics)
+    r = svc_view_over_ue.client.post(
+        "/api/mcp/query-table/bq.ops.svc_view", json={"filter": {}, "limit": 5}, headers=_auth(svc_view_over_ue.token)
+    )
+
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"]["reason"] == "mixed_enforcement_unsupported"
+
+
+def test_hybrid_main_sql_refuses_a_service_view_over_a_passthrough_table(svc_view_over_ue, monkeypatch):
+    def _no_analytics():
+        raise AssertionError("the analytics connection was opened for a refused hybrid statement")
+
+    monkeypatch.setattr("app.api.query_hybrid.get_analytics_db_readonly", _no_analytics)
+    for sql in ("SELECT * FROM svc_view", "SELECT * FROM bq.ops.svc_view"):
+        r = svc_view_over_ue.client.post(
+            "/api/query/hybrid", json={"sql": sql, "register_bq": {}}, headers=_auth(svc_view_over_ue.token)
+        )
+        assert r.status_code == 400, r.text
+        assert r.json()["detail"]["reason"] == "mixed_enforcement_unsupported"
+
+
+def test_snapshot_from_query_refuses_a_service_view_over_a_passthrough_table_off_the_push_down(svc_view_over_ue):
+    from app.api.query import run_remote_select_to_arrow
+    from src.db import get_system_db
+
+    conn = get_system_db()
+    try:
+        with pytest.raises(SourceAccessRefusal) as exc:
+            run_remote_select_to_arrow(
+                conn,
+                {"id": "admin1", "email": "admin@test.com"},
+                "SELECT * FROM svc_view JOIN loc USING (id)",
+                svc_view_over_ue.service,
+                _FakeQuota(),
+            )
+    finally:
+        conn.close()
+
+    assert exc.value.reason == "mixed_enforcement_unsupported"
+    assert svc_view_over_ue.analytics.fetched == []
+
+
+def test_a_service_view_over_unregistered_tables_still_runs_off_the_push_down(with_passthrough_view, monkeypatch):
+    from src.source_access import bq_references
+
+    _register("kb.loc", name="loc", source_type="keboola", bucket="in", source_table="loc", query_mode="local")
+    monkeypatch.setattr(bq_references, "_ADMITTED", {})
+    fake_service_dry_run(monkeypatch, referenced=_svc_view_reads((PROJECT, "raw", "base_a")))
+
+    r = with_passthrough_view.client.post(
+        "/api/query",
+        json={"sql": "SELECT * FROM svc_view JOIN loc USING (id)"},
+        headers=_auth(with_passthrough_view.token),
+    )
+
+    assert r.status_code == 200, r.text
+    assert with_passthrough_view.analytics.fetched
+
+
+def test_an_admitted_service_view_is_dry_run_once_per_passthrough_set(with_passthrough_view, monkeypatch):
+    from src.source_access import bq_references
+
+    _register("kb.loc", name="loc", source_type="keboola", bucket="in", source_table="loc", query_mode="local")
+    monkeypatch.setattr(bq_references, "_ADMITTED", {})
+    seen = fake_service_dry_run(monkeypatch, referenced=_svc_view_reads((PROJECT, "raw", "base_a")))
+
+    for _ in range(3):
+        r = with_passthrough_view.client.post(
+            "/api/query",
+            json={"sql": "SELECT * FROM svc_view JOIN loc USING (id)"},
+            headers=_auth(with_passthrough_view.token),
+        )
+        assert r.status_code == 200, r.text
+
+    assert seen.count(f"SELECT 1 FROM {SVC_VIEW_PATH}") == 1
+
+
+def test_a_failed_admission_dry_run_refuses_the_service_view(with_passthrough_view, monkeypatch):
+    import src.source_access.bq_references as refs
+
+    _register("kb.loc", name="loc", source_type="keboola", bucket="in", source_table="loc", query_mode="local")
+    monkeypatch.setattr(refs, "_ADMITTED", {})
+
+    def _boom(*_a, **_k):
+        raise RuntimeError("bigquery is down")
+
+    monkeypatch.setattr(refs, "service_dry_run", _boom)
+    r = with_passthrough_view.client.post(
+        "/api/query",
+        json={"sql": "SELECT * FROM svc_view JOIN loc USING (id)"},
+        headers=_auth(with_passthrough_view.token),
+    )
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["reason"] == "passthrough_path_unsupported"
+    assert with_passthrough_view.analytics.fetched == []
+
+
+def test_a_catalog_sample_of_a_service_view_over_a_passthrough_table_is_refused(svc_view_over_ue, monkeypatch):
+    import app.api.v2_sample as sample
+
+    def _no_fetch(*_a, **_k):
+        raise AssertionError("the sample ran under the service identity")
+
+    monkeypatch.setattr(sample, "_fetch_bq_sample", _no_fetch)
+    overrides = svc_view_over_ue.client.app.dependency_overrides
+    overrides[sample.get_bq_access] = lambda: svc_view_over_ue.service
+    try:
+        r = svc_view_over_ue.client.get("/api/v2/sample/bq.ops.svc_view?n=1", headers=_auth(svc_view_over_ue.token))
+    finally:
+        overrides.pop(sample.get_bq_access, None)
+
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"]["reason"] == "mixed_enforcement_unsupported"

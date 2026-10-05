@@ -62,6 +62,7 @@ def _row_to_session(row) -> ChatSession:
         # Delegation-depth migration — same `.get` as chat_sessions_pg._row_to_session.
         delegation_depth=row.get("delegation_depth"),
         origin=row.get("origin"),
+        memory_off=row.get("memory_off"),
     )
 
 

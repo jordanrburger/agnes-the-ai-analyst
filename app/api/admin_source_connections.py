@@ -391,8 +391,13 @@ def _with_secret_status(row: dict[str, Any] | None) -> dict[str, Any] | None:
 def _with_enforcement_mode(row: dict[str, Any]) -> dict[str, Any]:
     if row.get("source_type") == "bigquery":
         from src.source_access.modes import connection_enforcement_mode
+        from src.source_access.refusals import EnforcementUnresolvable
 
-        row["enforcement_mode"] = connection_enforcement_mode(row)
+        try:
+            row["enforcement_mode"] = connection_enforcement_mode(row)
+        except EnforcementUnresolvable as exc:
+            row["enforcement_mode"] = None
+            row["enforcement_error"] = exc.cause
     return row
 
 
@@ -1318,6 +1323,14 @@ def update_connection(
     connection-CREATE time rather than via an ``....update(...)`` call —
     is carried forward the same hand-maintained way, for the same reason.
     """
+    peeked = source_connections_repo().get(connection_id)
+    with _enforcement_write_lease(peeked.get("source_type") if peeked else None):
+        return _update_connection_under_lease(connection_id, body, background, _user)
+
+
+def _update_connection_under_lease(
+    connection_id: str, body: UpdateConnectionBody, background: BackgroundTasks, _user: dict
+) -> dict:
     repo = source_connections_repo()
     existing_row = repo.get(connection_id)
     if existing_row is None:
@@ -1518,23 +1531,22 @@ def update_connection(
             demoted_id = connection_id if current_default_id == connection_id else None
         _guard_default_repoint(source_type, demoted_id, body.confirm_connection_change)
     mode_audit: dict[str, Any] = {}
-    with _enforcement_write_lease(existing_row.get("source_type")):
-        projects_before = _bigquery_projects_now(existing_row.get("source_type"))
-        if existing_row.get("source_type") == "bigquery" and (config is not None or body.is_default is not None):
-            from src.source_access.modes import gate_connection_write
+    projects_before = _bigquery_projects_now(existing_row.get("source_type"))
+    if existing_row.get("source_type") == "bigquery" and (config is not None or body.is_default is not None):
+        from src.source_access.modes import gate_connection_write
 
-            mode_audit = gate_connection_write(
-                {**existing_row, "config": config if config is not None else existing_row.get("config")},
-                make_default=body.is_default,
-                confirm_widen=body.confirm_widen,
-            ).audit_params()
-        repo.update(
-            connection_id,
-            name=body.name,
-            config=config,
-            token_env=body.token_env,
-            is_default=body.is_default,
-        )
+        mode_audit = gate_connection_write(
+            {**existing_row, "config": config if config is not None else existing_row.get("config")},
+            make_default=body.is_default,
+            confirm_widen=body.confirm_widen,
+        ).audit_params()
+    repo.update(
+        connection_id,
+        name=body.name,
+        config=config,
+        token_env=body.token_env,
+        is_default=body.is_default,
+    )
     _rebuild_bigquery_extract_after(background, projects_before)
     _resync_derived_chat_tools(connection_id)
     log_safe(
@@ -1559,17 +1571,17 @@ _NOT_BIGQUERY = object()
 def _bigquery_projects_now(source_type: object) -> object:
     if source_type != "bigquery":
         return _NOT_BIGQUERY
-    from app.api.admin import resolved_bigquery_projects
+    from app.api.admin import bigquery_state_now
 
-    return resolved_bigquery_projects()
+    return bigquery_state_now()
 
 
 def _rebuild_bigquery_extract_after(background: BackgroundTasks, projects_before: object) -> None:
     if projects_before is _NOT_BIGQUERY:
         return
-    from app.api.admin import rebuild_bigquery_extract_if_projects_moved
+    from app.api.admin import rebuild_bigquery_extract_if_changed
 
-    rebuild_bigquery_extract_if_projects_moved(background, projects_before)
+    rebuild_bigquery_extract_if_changed(background, projects_before)
 
 
 def _enforcement_write_lease(source_type: object) -> contextlib.AbstractContextManager[None]:

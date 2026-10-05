@@ -526,8 +526,9 @@ def _run_materialized_pass(
     # due materialized rows".
     target_set: set | None = set(tables) if tables is not None else None
     from src.source_access.modes import ModeResolver
+    from src.source_access.refusals import EnforcementUnresolvable
 
-    mode_resolver = ModeResolver()
+    mode_resolver: ModeResolver | None = None
 
     for row in registry.list_all():
         if row.get("query_mode") != "materialized":
@@ -612,9 +613,17 @@ def _run_materialized_pass(
             summary["skipped"].append({"table": ref_name, "reason": "due_check"})
             continue
 
-        if row_source_type == "bigquery" and mode_resolver.is_passthrough(row):
-            _skip_bigquery_materialize_in_passthrough(ref_name, row, sync_key, sync_kind, state, summary)
-            continue
+        if row_source_type == "bigquery":
+            try:
+                mode_resolver = mode_resolver or ModeResolver()
+                reads_as_person = mode_resolver.is_passthrough(row)
+            except EnforcementUnresolvable:
+                logger.exception("materialize %s: enforcement mode unresolvable; not run", ref_name)
+                summary["skipped"].append({"table": ref_name, "reason": "enforcement_unresolvable"})
+                continue
+            if reads_as_person:
+                _skip_bigquery_materialize_in_passthrough(ref_name, row, sync_key, sync_kind, state, summary)
+                continue
 
         # Dispatch by source_type. BQ rows keep using `_materialize_table`
         # (the existing test seam); Keboola rows use the new Keboola
@@ -3039,6 +3048,7 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
     # after the flat loop, purely to make that OR possible in one pass.
     states_by_table_id = {s["table_id"]: s for s in all_states}
     from src.source_access.modes import ModeResolver
+    from src.source_access.refusals import EnforcementUnresolvable
 
     mode_resolver = ModeResolver()
     try:
@@ -3049,6 +3059,8 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
             states_by_table_id,
             mode_resolver,
         )
+    except EnforcementUnresolvable:
+        raise
     except Exception:
         logger.exception("manifest data_packages section build failed")
         data_packages, packaged_ids, non_download_table_names = [], set(), set()

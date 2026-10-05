@@ -117,18 +117,15 @@ def test_the_instance_project_is_not_gated_while_a_default_connection_answers(ov
 
 
 def test_an_unresolvable_data_project_after_a_connection_change_needs_confirmation(seeded_app, monkeypatch):
-    import connectors.bigquery.access as access
-
     c, token = seeded_app["client"], seeded_app["admin_token"]
     _connection("bq-default", mode="service", is_default=True)
     _connection("bq-pt", mode="passthrough", is_default=False)
     _seed("bq_pinned", connection_id="bq-pt")
     _seed("bq_twin")
 
-    def unresolvable(*_a, **_k):
-        raise RuntimeError("project lookup failed")
+    from src.source_access import modes
 
-    monkeypatch.setattr(access, "bq_projects_for_default_connection", unresolvable)
+    monkeypatch.setattr(modes, "_data_project_for", lambda *_a, **_k: modes._DataProject(None, resolved=False))
     body = {"config": {"project": "other-project", "enforcement_mode": "service"}, "confirm_connection_change": True}
 
     r = c.put(f"{CONNECTIONS}/bq-default", json=body, headers=_auth(token))
@@ -232,14 +229,11 @@ def test_configure_keeping_the_data_project_is_not_gated(overlay):
 
 
 def test_two_unresolvable_data_projects_count_as_a_change(overlay, monkeypatch):
-    import connectors.bigquery.access as access
-
     _passthrough_twin()
 
-    def unresolvable(*_a, **_k):
-        raise RuntimeError("project lookup failed")
+    from src.source_access import modes
 
-    monkeypatch.setattr(access, "bq_projects_for_default_connection", unresolvable)
+    monkeypatch.setattr(modes, "_data_project_for", lambda *_a, **_k: modes._DataProject(None, resolved=False))
 
     r = _save_project(overlay, "other-project")
 

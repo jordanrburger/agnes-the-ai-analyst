@@ -63,6 +63,6 @@
   session `origin` column this release starts using were created by
   `0184_source_user_credentials` and `0185_chat_session_origin` (with
   `0186_merge_source_access`, `0188_merge_agent_wallet` and
-  `0196_merge_source_access_core`). The `source_user_credentials` and
+  `0200_merge_source_access_core`). The `source_user_credentials` and
   `source_oauth_flows` repositories are Postgres-only. The TLA+ model of the
   data-access gateway lives in `formal/source_permissions/`.

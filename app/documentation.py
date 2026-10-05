@@ -102,14 +102,24 @@ def _gate_mcp_connector_ui() -> bool:
 
 def _gate_bigquery_passthrough() -> bool:
     from src.source_access import modes
+    from src.source_access.refusals import EnforcementUnresolvable
 
-    return bool(modes.any_bigquery_passthrough())
+    try:
+        return bool(modes.any_bigquery_passthrough())
+    except EnforcementUnresolvable:
+        return False
 
 
 def _gate_wallet() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("wallet"))
+
+
+def _gate_chat_user_memory() -> bool:
+    from app.chat.user_memory import chat_user_memory_available
+
+    return chat_user_memory_available()
 
 
 def _gate_artifacts_list_preview() -> bool:
@@ -137,6 +147,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "news": _gate_news,
     "bigquery_passthrough": _gate_bigquery_passthrough,
     "wallet": _gate_wallet,
+    "chat_user_memory": _gate_chat_user_memory,
 }
 
 

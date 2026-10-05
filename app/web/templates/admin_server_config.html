@@ -821,6 +821,49 @@
     </div>
   </section>
 
+  <section class="cfg-section" id="group-sources-section">
+    <header>
+      <h3>Group sources</h3>
+      <div class="section-help">
+        Mirror each user's groups from Okta. Groups are read every 15 minutes with a service app; sign-in does not change.
+        <details class="cfg-help">
+          <summary>How to set it up</summary>
+          <ol>
+            <li>Enter the Okta domain and save.</li>
+            <li>Generate a key and send the copied request to your Okta admin.</li>
+            <li>Enter the client ID they send back and save.</li>
+            <li>Test, then turn the source on.</li>
+          </ol>
+        </details>
+      </div>
+    </header>
+    <div class="section-body">
+      <div id="gs-okta-status" class="cfg-loading">Loading</div>
+      <div class="iw-form-field">
+        <label for="gs-okta-domain">Okta domain</label>
+        <input id="gs-okta-domain" type="text" placeholder="acme.okta.com" autocomplete="off">
+      </div>
+      <div class="iw-form-field">
+        <label for="gs-okta-client-id">Client ID</label>
+        <input id="gs-okta-client-id" type="text" autocomplete="off">
+      </div>
+      <div class="iw-form-field">
+        <label for="gs-okta-prefix">Group prefix (optional)</label>
+        <input id="gs-okta-prefix" type="text" placeholder="agnes-" autocomplete="off">
+      </div>
+      <div id="gs-okta-test-result"></div>
+      <div id="gs-okta-conflicts"></div>
+    </div>
+    <div class="section-actions">
+      <button type="button" class="btn btn-primary" id="gs-okta-save">Save</button>
+      <button type="button" class="btn btn-secondary" id="gs-okta-new-key">Generate key</button>
+      <button type="button" class="btn btn-secondary" id="gs-okta-copy-request">Copy request for IT</button>
+      <button type="button" class="btn btn-secondary" id="gs-okta-test">Test</button>
+      <button type="button" class="btn btn-secondary" id="gs-okta-enable">Turn on</button>
+      <button type="button" class="btn btn-secondary" id="gs-okta-disable">Turn off</button>
+    </div>
+  </section>
+
   <!-- Artifact summaries — bespoke panel: ONE leaf of the `artifacts`
        section (`artifacts.summaries.llm_enabled`). The section as a whole is
        not editable here (it holds the reader host and bucket credentials),
@@ -1035,6 +1078,10 @@ const SECTION_META = {
     title: "Session analysis",
     help: "Conversation facet extraction \u2014 distills every conversation (web chat, Slack, Telegram, agent API, and uploaded analyst sessions) into PII-free facets aggregated at /admin/session-analysis. OFF by default: it costs one LLM call per conversation, and enabling it starts a pass over existing history \u2014 price that first from the page's estimate button. Postgres-only. A blank model inherits ai.model above; pinning a small model here is the cost control.",
   },
+  corporate_memory_v2: {
+    title: "Corporate memory (rebuilt)",
+    help: "The rebuilt corporate memory. When on, session analysis records what users teach, correct or find missing as memory signals, listed at GET /api/memory/signals. Costs one LLM call per lesson found, not per conversation. Needs session_analysis on. Postgres-only. Read on every call, so a save needs no restart. Turning it on runs session analysis over existing history once more (facet prompt version 2), which is how signals are captured from past conversations; turning it off again triggers no new analysis.",
+  },
   graph: {
     title: "Node graph",
     help: "Typed nodes and edges extracted from Collections documents, each claim carrying its evidencing document and a verbatim quote. Postgres-only; visibility derives from collection grants. visibility_mode: any_evidence (default) shows a subject when any readable claim evidences it, all_evidence requires every claim to be readable.",
@@ -1058,6 +1105,10 @@ const SECTION_META = {
   support: {
     title: "Support mirror",
     help: "Mirrors issue reports to an external support tracker. Non-secret settings only; the two shared secrets are set in the Support mirror secrets card below, never here. A field an AGNES_SUPPORT_* variable sets renders read-only.",
+  },
+  group_sources: {
+    title: "Group source settings",
+    help: "The non-secret Okta settings stored in instance.yaml. Use the Group sources card below to set them up, test and turn the source on; the signing key is generated there and never appears here.",
   },
   jira: {
     title: "Jira",
@@ -1089,7 +1140,7 @@ const SECTION_META = {
   },
   retention: {
     title: "Retention",
-    help: "web_journeys_days: how many days to keep web_journey_samples rows (client-measured web-chat journey timings, #2951) before the daily retention-prune sweep deletes them. Default 90; 0 keeps them forever. Read fresh by the sweep, so a save applies at the next run without a restart. The other opt-in retention windows (sync_history_days, llm_usage_days, ...) predate this section and stay instance.yaml/env-only.",
+    help: "web_journeys_days: how many days to keep web_journey_samples rows (client-measured web-chat journey timings, #2951) before the daily retention-prune sweep deletes them. Default 90; 0 keeps them forever. Read fresh by the sweep, so a save applies at the next run without a restart. daily_backups_days: how many nightly state backups the VM backup job keeps, the new one included (default 8, the pre-setting behavior; at least 1); older ones are removed before the dump and the limit is applied to the new one once its canary passes; read on every run. The other opt-in retention windows (sync_history_days, llm_usage_days, ...) predate this section and stay instance.yaml/env-only.",
   },
 };
 // Danger-zone sections (extra confirmation dialog before saving) — driven
@@ -1686,7 +1737,7 @@ function renderSection(section, payload, knownForSection) {
 
 const SECTION_GROUPS = [
   { label: "General",      sections: ["instance", "data_source", "email", "theme", "features"] },
-  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability", "data_apps"], bespoke: [
+  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "corporate_memory_v2", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability", "data_apps"], bespoke: [
     { id: "otlp-export-section", title: "Trace export — headers, test & policy" },
   ]},
   // `sections: ["chat"]` alongside `bespoke` — the two aren't mutually
@@ -1694,7 +1745,7 @@ const SECTION_GROUPS = [
   // access" is a real registry section (SECTION_META above) that belongs in
   // the same group as "Cloud chat", just not the same card: it toggles the
   // feature, the bespoke card holds the provider keys the feature needs.
-  { label: "Services",     sections: ["chat", "support", "jira", "artifacts"], bespoke: [
+  { label: "Services",     sections: ["chat", "support", "jira", "artifacts", "group_sources"], bespoke: [
     { id: "chat-section",          title: "Cloud chat" },
     { id: "slack-secrets-section", title: "Slack bot secrets" },
     { id: "support-secrets-section", title: "Support mirror secrets" },
@@ -1702,6 +1753,7 @@ const SECTION_GROUPS = [
     { id: "artifacts-usage-telemetry-section", title: "Usage telemetry — auth headers & status" },
     { id: "artifacts-store-credentials-section", title: "Object store credentials" },
     { id: "sso-section",           title: "External SSO sign-in" },
+    { id: "group-sources-section", title: "Group sources" },
     { id: "artifact-summaries-section", title: "Artifact summaries" },
     { id: "processes-section",     title: "Restart processes" },
     { id: "feature-flags-section", title: "Feature flags" },
@@ -4007,6 +4059,191 @@ document.getElementById("sso-delete-btn").addEventListener("click", (e) =>
     "Delete the SSO configuration? Linked identities are kept; the login button disappears.",
     "SSO configuration deleted."));
 ssoLoad();
+
+  const GS_OKTA_API = "/api/admin/group-sources/okta";
+  let gsOktaState = null;
+
+  function gsOktaRender(status) {
+    gsOktaState = status;
+    const badge = status.enabled
+      ? '<span class="badge badge--success">On</span>'
+      : '<span class="badge badge--warn">Off</span>';
+    const key = status.key_present ? "Signing key present" : "No signing key yet";
+    const health = status.last_failure_outcome
+      ? `Last failure: ${escHtml(status.last_failure_outcome)}`
+      : `Last success: ${escHtml(status.last_success_at || "never")}`;
+    const conflicts = status.conflicts
+      ? ` <span class="badge badge--danger">${escHtml(String(status.conflicts))} identity conflicts</span>`
+      : "";
+    const leftover = !status.enabled && status.okta_memberships
+      ? ` ${escHtml(String(status.okta_memberships))} memberships from Okta remain; Turn off removes them.`
+      : "";
+    const notEligible = status.not_eligible_users
+      ? ` ${escHtml(String(status.not_eligible_users))} accounts get no Okta groups because they have not signed in with Google or SSO since this feature shipped.`
+      : "";
+    const perUser = status.per_user_problems
+      ? ` ${escHtml(String(status.per_user_problems))} accounts could not be matched to one Okta user.`
+      : "";
+    document.getElementById("gs-okta-status").innerHTML =
+      `${badge} ${escHtml(key)}. Bound accounts: ${escHtml(String(status.bound_users))}. ${health}.${conflicts}${leftover}${perUser}${notEligible}`;
+    document.getElementById("gs-okta-status").classList.remove("cfg-loading");
+    document.getElementById("gs-okta-domain").value = status.domain;
+    document.getElementById("gs-okta-client-id").value = status.client_id;
+    document.getElementById("gs-okta-prefix").value = status.group_prefix;
+    document.getElementById("gs-okta-copy-request").disabled = !status.key_present;
+    document.getElementById("gs-okta-disable").disabled = !(status.enabled || status.okta_memberships > 0);
+  }
+
+  function gsOktaRenderTest(result) {
+    const box = document.getElementById("gs-okta-test-result");
+    if (!result.ok) {
+      box.innerHTML = `<span class="badge badge--danger">Failed</span> ${escHtml(result.hint || result.error_code)}`;
+      return;
+    }
+    const rows = result.groups.map((g) =>
+      `<li>${escHtml(g.name)} <span class="badge ${g.mirrored ? "badge--success" : "badge--warn"}">${g.mirrored ? "mirrored" : "skipped"}</span></li>`
+    ).join("");
+    box.innerHTML = `<span class="badge badge--success">Passed</span> ${escHtml(result.login)} is in ${escHtml(String(result.groups.length))} groups.<ul>${rows}</ul>`;
+  }
+
+  async function gsOktaCall(method, path, body) {
+    const options = { method, credentials: "include", headers: { "Content-Type": "application/json" } };
+    if (body !== undefined) options.body = JSON.stringify(body);
+    let resp;
+    try {
+      resp = await fetch(GS_OKTA_API + path, options);
+    } catch (e) {
+      return { ok: false, status: 0, body: null, network: true };
+    }
+    let parsed = null;
+    try {
+      parsed = await resp.json();
+    } catch (e) {
+      parsed = null;
+    }
+    return { ok: resp.ok, status: resp.status, body: parsed, network: false };
+  }
+
+  function gsOktaErrorText(result, fallback) {
+    if (result.network) return "Could not reach the server.";
+    const detail = result.body && result.body.detail;
+    if (typeof detail === "string" && detail) return detail;
+    if (detail && typeof detail === "object") {
+      const text = detail.message || detail.error;
+      if (typeof text === "string" && text) return text;
+    }
+    return fallback;
+  }
+
+  function gsOktaFailed(result, fallback, needsBody) {
+    if (result.ok && (!needsBody || (result.body && typeof result.body === "object"))) return false;
+    showBanner(gsOktaErrorText(result, fallback), "error");
+    return true;
+  }
+
+  async function gsOktaConflicts() {
+    const result = await gsOktaCall("GET", "/bindings?only_conflicts=true");
+    if (gsOktaFailed(result, "Could not load the identity conflicts.", true)) return [];
+    return Array.isArray(result.body.bindings) ? result.body.bindings : [];
+  }
+
+  async function gsOktaRenderConflicts() {
+    const box = document.getElementById("gs-okta-conflicts");
+    const rows = await gsOktaConflicts();
+    const items = rows.map((b) =>
+      b.external_id
+        ? `<li>${escHtml(b.email)} <button type="button" class="btn btn-secondary" data-gs-unlink="${escHtml(b.user_id)}">Unlink</button></li>`
+        : `<li>${escHtml(b.email)} ${escHtml(b.last_outcome || "")}</li>`
+    ).join("");
+    box.innerHTML = rows.length
+      ? "<p>Identity conflicts. Unlinking lets the account match by login again.</p><ul>" + items + "</ul>"
+      : "";
+    box.querySelectorAll("[data-gs-unlink]").forEach((button) => {
+      button.addEventListener("click", () => gsOktaUnlink(button.getAttribute("data-gs-unlink")));
+    });
+  }
+
+  async function gsOktaLoad() {
+    const result = await gsOktaCall("GET", "");
+    if (result.status === 501) {
+      const line = document.getElementById("gs-okta-status");
+      line.classList.remove("cfg-loading");
+      line.textContent = "Group sources need the Postgres app-state backend.";
+      document.querySelectorAll("#group-sources-section input, #group-sources-section button").forEach((el) => { el.disabled = true; });
+      return;
+    }
+    if (gsOktaFailed(result, "Could not load the Okta group source.", true)) return;
+    gsOktaRender(result.body);
+    if (result.body.conflicts || result.body.per_user_problems) await gsOktaRenderConflicts();
+  }
+
+  async function gsOktaUnlink(userId) {
+    if (!(await confirmModal("Remove this account's Okta binding? Its Okta memberships are removed until the next refresh."))) return;
+    const result = await gsOktaCall("DELETE", "/bindings/" + encodeURIComponent(userId));
+    if (gsOktaFailed(result, "Could not unlink the account.", false)) return;
+    showBanner("Unlinked.", "success");
+    await gsOktaLoad();
+  }
+
+  async function gsOktaSave() {
+    const result = await gsOktaCall("PUT", "/config", {
+      domain: document.getElementById("gs-okta-domain").value.trim(),
+      client_id: document.getElementById("gs-okta-client-id").value.trim(),
+      group_prefix: document.getElementById("gs-okta-prefix").value.trim(),
+    });
+    if (gsOktaFailed(result, "Could not save.", true)) return;
+    gsOktaRender(result.body);
+    showBanner("Saved.", "success");
+  }
+
+  async function gsOktaNewKey() {
+    if (gsOktaState && gsOktaState.key_present && !(await confirmModal("Generate a new key? The source is turned off until the new public key is in Okta."))) return;
+    const result = await gsOktaCall("POST", "/key");
+    if (gsOktaFailed(result, "Could not generate a key.", true)) return;
+    gsOktaRender(result.body);
+    showBanner("Key generated. Copy the request for IT.", "success");
+  }
+
+  async function gsOktaCopyRequest() {
+    if (!gsOktaState) return;
+    try {
+      await navigator.clipboard.writeText(gsOktaState.it_request);
+    } catch (e) {
+      showBanner("The request could not be copied.", "error");
+      return;
+    }
+    showBanner("Request copied.", "success");
+  }
+
+  async function gsOktaTest() {
+    const result = await gsOktaCall("POST", "/test", {});
+    if (gsOktaFailed(result, "The test could not run.", true)) return;
+    gsOktaRenderTest(result.body);
+  }
+
+  async function gsOktaEnable() {
+    const result = await gsOktaCall("PUT", "/state", { enabled: true });
+    if (gsOktaFailed(result, "Could not turn the source on.", true)) return;
+    gsOktaRenderTest(result.body.test);
+    if (result.body.test.ok) showBanner("The Okta group source is on.", "success");
+    await gsOktaLoad();
+  }
+
+  async function gsOktaDisable() {
+    if (!(await confirmModal("Turn the source off and remove all memberships that came from Okta?"))) return;
+    const result = await gsOktaCall("PUT", "/state", { enabled: false });
+    if (gsOktaFailed(result, "Could not turn the source off.", true)) return;
+    showBanner(`Removed ${result.body.removed_memberships} memberships. The source is off.`, "success");
+    await gsOktaLoad();
+  }
+
+  document.getElementById("gs-okta-save").addEventListener("click", gsOktaSave);
+  document.getElementById("gs-okta-new-key").addEventListener("click", gsOktaNewKey);
+  document.getElementById("gs-okta-copy-request").addEventListener("click", gsOktaCopyRequest);
+  document.getElementById("gs-okta-test").addEventListener("click", gsOktaTest);
+  document.getElementById("gs-okta-enable").addEventListener("click", gsOktaEnable);
+  document.getElementById("gs-okta-disable").addEventListener("click", gsOktaDisable);
+  gsOktaLoad();
 
 // ════════════════════════════════════════════════════════════════════════
 // Artifact summaries — the one editable leaf `artifacts.summaries.

@@ -30,6 +30,8 @@ class _Resolver:
     def is_passthrough(self, row):
         return row.get("id") in self.passthrough_ids
 
+    is_protected = is_passthrough
+
 
 def _row(table_id, name, bucket, source_table, **extra):
     return {
@@ -708,17 +710,19 @@ def test_a_rebuild_that_cannot_read_the_registry_logs_an_error(monkeypatch, capl
     assert any(r.levelno >= logging.ERROR and "withholding every BigQuery" in r.getMessage() for r in caplog.records)
 
 
-def test_mode_resolver_fails_closed_when_the_registry_is_unreadable(monkeypatch):
+def test_mode_resolver_is_unresolvable_when_the_registry_is_unreadable(monkeypatch):
     from src.source_access import modes
+    from src.source_access.refusals import EnforcementUnresolvable
 
     class _Boom:
         def list_by_source(self, source):
             raise RuntimeError("registry down")
 
-    monkeypatch.setattr(modes, "load_connection_view", lambda: modes.ConnectionView(by_id={}, default=None))
     monkeypatch.setattr("src.repositories.table_registry_repo", lambda: _Boom())
 
-    assert modes.ModeResolver().mode(SVC) == "passthrough"
+    with pytest.raises(EnforcementUnresolvable) as exc:
+        modes.ModeResolver().mode(SVC)
+    assert exc.value.cause == "registry_unreadable"
 
 
 def test_hybrid_lexical_check_fails_closed_when_a_passthrough_table_has_no_path(monkeypatch):
@@ -741,7 +745,7 @@ def test_an_unresolvable_data_project_still_finds_two_rows_over_one_physical_tab
     from src.repositories import table_registry_repo
     from src.source_access import modes
 
-    monkeypatch.setattr(modes, "default_data_project", lambda: None)
+    monkeypatch.setattr(modes, "_default_project", lambda *_a: None)
     _register(
         "bq.ops.pinned",
         name="pinned",
@@ -1071,3 +1075,89 @@ def test_materialize_refuses_information_schema(mixed, monkeypatch, tmp_path, sq
         materialize_query(table_id="mat_t", sql=sql, bq=mixed.service, output_dir=str(tmp_path))
 
     assert exc.value.reason == "passthrough_path_unsupported"
+
+
+def _cte_chain(length: int) -> str:
+    links = ", ".join(f"c{i} AS (SELECT x FROM c{i - 1})" for i in range(1, length))
+    return f"WITH c0 AS (SELECT 1 AS x), {links} SELECT * FROM c{length - 1}"
+
+
+def test_a_four_thousand_cte_chain_is_classified_in_well_under_a_second():
+    import time
+
+    sql = _cte_chain(4000)
+    started = time.perf_counter()
+    found = named_references(sql, job_project=PROJECT)
+    elapsed = time.perf_counter() - started
+
+    assert found == ()
+    assert elapsed < 1.0, elapsed
+
+
+def test_a_cte_chain_still_resolves_its_scopes():
+    sql = _cte_chain(50).replace("SELECT * FROM c49", "SELECT * FROM c49 JOIN fin.ue_src USING (x)")
+    assert named_references(sql, job_project=PROJECT) == ((PROJECT, "fin", "ue_src"),)
+    with pytest.raises(UnparseableStatement):
+        named_references(_cte_chain(50).replace("SELECT * FROM c49", "SELECT * FROM c50"), job_project=PROJECT)
+
+
+def test_a_cte_is_not_visible_outside_the_subquery_that_defines_it():
+    sql = "SELECT * FROM (WITH inner_cte AS (SELECT 1 AS x) SELECT * FROM inner_cte) JOIN inner_cte USING (x)"
+    with pytest.raises(UnparseableStatement):
+        named_references(sql, job_project=PROJECT)
+
+
+def test_a_statement_over_the_size_cap_is_refused_as_too_large():
+    from src.source_access.bq_references import MAX_STATEMENT_BYTES, StatementTooLarge
+
+    sql = "SELECT 1 FROM fin.svc_src WHERE x IN (" + ",".join("1" for _ in range(MAX_STATEMENT_BYTES)) + ")"
+    with pytest.raises(StatementTooLarge):
+        named_references(sql, job_project=PROJECT)
+
+
+def test_a_statement_over_the_size_cap_answers_a_typed_refusal():
+    from src.source_access.bq_references import MAX_STATEMENT_BYTES, TOO_LARGE_HINT
+
+    sql = "SELECT 1 FROM fin.svc_src WHERE x IN (" + ",".join("1" for _ in range(MAX_STATEMENT_BYTES)) + ")"
+    with pytest.raises(SourceAccessRefusal) as exc:
+        _statement(sql, [SVC_REF])
+    assert exc.value.reason == "passthrough_path_unsupported"
+    assert exc.value.hint == TOO_LARGE_HINT
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM fin.__TABLES__",
+        "SELECT * FROM fin.__TABLES_SUMMARY__",
+        "SELECT * FROM `test-data-prj.fin.__TABLES__`",
+        "SELECT * FROM `test-data-prj`.fin.__tables_summary__",
+    ],
+)
+def test_dataset_metadata_tables_are_refused_like_information_schema(sql):
+    with pytest.raises(UnparseableStatement):
+        named_references(sql, job_project=PROJECT, refuse_information_schema=True)
+    with pytest.raises(SourceAccessRefusal) as exc:
+        classify_statement(
+            sql,
+            lambda: DryRun(bytes=0, referenced=[SVC_REF], statement_type="SELECT"),
+            user=None,
+            job_project=PROJECT,
+            targets=_targets(),
+            object_type=_types(),
+            refuse_information_schema=True,
+        )
+    assert exc.value.reason == "passthrough_path_unsupported"
+
+
+def test_dataset_metadata_tables_reported_by_the_dry_run_are_refused_when_strict():
+    with pytest.raises(SourceAccessRefusal):
+        classify_statement(
+            "SELECT * FROM fin.svc_src",
+            lambda: DryRun(bytes=0, referenced=[(PROJECT, "fin", "__TABLES__")], statement_type="SELECT"),
+            user=None,
+            job_project=PROJECT,
+            targets=_targets(),
+            object_type=_types(),
+            refuse_information_schema=True,
+        )

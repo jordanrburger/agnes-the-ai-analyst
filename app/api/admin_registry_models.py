@@ -78,6 +78,7 @@ class TableRegistryRow(BaseModel):
     enforcement_mode: Literal["service", "passthrough"] | None = None
     inherited_enforcement_mode: Literal["service", "passthrough"] | None = None
     effective_enforcement_mode: Literal["service", "passthrough"] | None = None
+    enforcement_error: str | None = None
     enforcement_shared_with: list[str] | None = None
 
     last_sync_status: str

@@ -14,6 +14,7 @@ CONTROL_FIELDS: dict[str, tuple[str, ...]] = {
     "wallet": ("status", "status_changed_by", "status_changed_at", "status_reason", "scan_halted_reason"),
     "allowance": ("daily_atomic", "monthly_atomic", "frozen", "set_by", "frozen_by", "frozen_at", "frozen_reason"),
     "mandate": ("status", "revoked_by", "revoked_at", "revoke_reason"),
+    "notice": ("acknowledged_by", "acknowledged_at", "resolved_by", "resolved_at"),
     "access": ("status", "revoked_by", "revoked_at", "revoked_reason"),
     "access_sharing": ("share_everyone", "group_ids", "sharing_locked_by", "sharing_locked_at"),
     "access_provisioning": ("status", "credential_status"),

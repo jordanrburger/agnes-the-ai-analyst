@@ -59,6 +59,11 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/wallet/finance/exposure": ("admin wallet exposure", "wallet_exposure"),
     "/api/v1/wallet/finance/mandates": ("admin wallet mandates", "wallet_mandates"),
     "/api/v1/wallet/finance/funding-users": ("admin wallet funding-users", "wallet_funding_users"),
+    "/api/v1/wallet/finance/trend": ("admin wallet trend", "wallet_spend_trend"),
+    "/api/v1/wallet/finance/top": ("admin wallet top", "wallet_top_spend"),
+    "/api/v1/wallet/finance/agents": ("admin wallet agents", "wallet_agents"),
+    "/api/v1/wallet/finance/mandates/{mandate_id}": ("admin wallet mandate show", "wallet_mandate"),
+    "/api/v1/wallet/notices/{notice_id}": ("admin wallet notice show", "wallet_notice"),
     "/api/v1/wallet/finance/access": ("admin wallet access list", "wallet_access_overview"),
     "/api/v1/wallet/finance/access/usage": ("admin wallet access usage", "wallet_access_overview"),
     "/api/v1/wallet/purchases": ("wallet buy", "wallet_paid_fetch"),
@@ -970,26 +975,21 @@ _AGENT_QUESTION_REASON = (
     "of one."
 )
 _AGENT_MEMORY_WRITE_REASON = (
-    "the 'remember' tool (agent-api V1c Task 4) — an in-sandbox agent's own "
+    "the 'remember' write (agent-api V1c Task 4) — an in-sandbox agent's own "
     "write into its private memory notebook, called by the agent itself "
     "against ITS OWN running session, never by an interactive human caller "
-    "choosing among agents/sessions. No CLI subcommand: there is no "
-    "analyst-facing 'write a memory for my agent' workflow (memory "
-    "management for owners is the separate admin surface at "
-    "_AGENT_MEMORY_ADMIN_REASON below, not this runtime write path). No MCP "
-    "analogue either, permanently: this route's "
-    "auth model binds the write to `request.state.chat_session_id` (the "
-    "broker-minted claim identifying the CALLING session) and explicitly "
-    "REJECTS a path `{id}` that differs from it (`403 session_mismatch`) — "
-    "an MCP tool invoked by a human operator against an arbitrary session id "
-    "would never carry that claim, so exposing this as a generic MCP tool "
-    "would either be unusable (always 403) or require a different, weaker "
-    "auth path that reopens the exact cross-agent-same-owner memory-"
-    "poisoning gap this design closes. No CLI subcommand: unlike the "
-    "create/messages/cancel legs of `/api/v1/sessions/{id}/*` (see "
-    "_AGENT_SESSION_REASON — `agnes chat` does drive those), the in-sandbox "
-    "agent calls this route itself; there is nothing for a human-facing CLI "
-    "command to do here."
+    "choosing among agents/sessions. Its MCP leg is the `remember` foundation "
+    "tool, which takes no session argument: the session is read from the "
+    "`chat_session_id` claim of a token Agnes minted for that chat session, "
+    "and the tool calls the same write function in-process "
+    "(`app/api/agent_memory.py::write_memory`). A caller without that claim "
+    "is refused, so the cross-agent-same-owner poisoning path the route's "
+    "`403 session_mismatch` check closes stays closed. The route stays here "
+    "rather than in _COHORT because _COHORT requires a CLI command as well, "
+    "and there is none by design: the agent calls this path itself; there is "
+    "nothing for a human-facing CLI command to do here (unlike the "
+    "create/messages/cancel legs of `/api/v1/sessions/{id}/*`, see "
+    "_AGENT_SESSION_REASON)."
 )
 _AGENT_MEMORY_ADMIN_REASON = (
     "owner-facing memory management (agent-api V1c Task 5) — inspect/"
@@ -1512,6 +1512,12 @@ _EXEMPT: dict[str, str] = {
         "'spending-authority writes are human-only' exemption in "
         "CONTRIBUTING.md"
     ),
+    "/api/v1/wallet/finance/people/{user_id}": (
+        "Identity lookup behind the /wallet person page, so a person who "
+        "only acted on a wallet control or notice still resolves — no CLI command "
+        "or MCP tool: every Agent Wallet record the CLI and MCP return "
+        "already carries each person's name and email"
+    ),
     "/api/v1/wallet/allowances/{user_id}": (
         "Spending Allowance write — CLI-reachable via `agnes admin wallet "
         "allowance set`, never MCP-exposed: spending authority; never MCP, "
@@ -1549,6 +1555,23 @@ _EXEMPT: dict[str, str] = {
         "finance people's lasting record of alerts the wallet already "
         "pushed to them in-app and by email; an agent reads its own budget "
         "through `wallet_status`"
+    ),
+    "/api/v1/wallet/notices/{notice_id}/acknowledgement": (
+        "Agent Wallet notice acknowledgement — CLI-reachable via `agnes admin "
+        "wallet notice ack`, never MCP-exposed: a human-only finance workflow "
+        "step that records who took the notice on; an agent reads the notice "
+        "through `wallet_notice`"
+    ),
+    "/api/v1/wallet/notices/{notice_id}/resolution": (
+        "Agent Wallet notice resolution — CLI-reachable via `agnes admin "
+        "wallet notice resolve --note`, never MCP-exposed: a human-only "
+        "finance workflow step that closes the notice with the person's note; "
+        "an agent reads the notice through `wallet_notice`"
+    ),
+    "/api/v1/wallet/notice-settings": (
+        "Personal Agent Wallet email preference — CLI-reachable via `agnes "
+        "admin wallet notice-settings`, never MCP-exposed: a human's own "
+        "delivery preference, read and set only with a human credential"
     ),
     "/api/v1/wallet/merchants/{merchant_id}": (
         "Merchant block, promote and reset — CLI-reachable via `agnes admin "
@@ -1648,6 +1671,52 @@ _EXEMPT: dict[str, str] = {
         "writes' standing exemption in CONTRIBUTING.md), and the GET "
         "enumerates the instance's auth posture (the 'operator "
         "security-posture diagnostics' standing exemption)"
+    ),
+    "/api/admin/group-sources/okta": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta status`, deliberately never MCP-exposed: "
+        "it enumerates the instance's auth posture (the 'operator "
+        "security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/okta/config": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta set`, deliberately never MCP-exposed: "
+        "it reconfigures which directory this instance trusts to assign group "
+        "memberships and the credential it authenticates with (the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/okta/key": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta new-key`, deliberately never MCP-exposed: "
+        "it reconfigures which directory this instance trusts to assign group "
+        "memberships and the credential it authenticates with (the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/okta/test": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta test`, deliberately never MCP-exposed: "
+        "it enumerates the instance's auth posture (the 'operator "
+        "security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/okta/state": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta enable` and `disable`, deliberately never MCP-exposed: "
+        "it reconfigures which directory this instance trusts to assign group "
+        "memberships and the credential it authenticates with (the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/okta/bindings": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta bindings`, deliberately never MCP-exposed: "
+        "it enumerates the instance's auth posture (the 'operator "
+        "security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/okta/bindings/{user_id}": (
+        "Okta group source (design 2026-10-03) — CLI-reachable via "
+        "`agnes admin group-source okta unlink`, deliberately never MCP-exposed: "
+        "it reconfigures which directory this instance trusts to assign group "
+        "memberships and the credential it authenticates with (the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
     ),
     "/api/admin/sso/client-secret": (
         "external SSO client secret (write-only vault write) — CLI-reachable "
@@ -2637,6 +2706,10 @@ _EXEMPT: dict[str, str] = {
         "admin-triggered dry run of the detection pipeline that writes nothing to "
         "knowledge_items — admin maintenance/diagnostic op, mirrors the "
         "run-corporate-memory exemption; no analyst CLI/MCP analogue"
+    ),
+    "/api/memory/signals": (
+        "memory-signal review data for admins, CLI-reachable (agnes admin memory signals list) "
+        "but deliberately not MCP-exposed: an agent never reads the pipeline that curates its own memory"
     ),
     "/api/admin/sharepoint/connections/{connection_id}/extraction/config": (
         "read-only effective extraction configuration with per-leaf origins for the "

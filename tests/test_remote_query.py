@@ -798,6 +798,27 @@ def test_hybrid_blocklist_refuses_sql_string_table_functions(sql):
 
 
 @pytest.mark.parametrize(
+    ("sql", "name"),
+    [
+        ("SELECT * FROM bigquery_query('p', 'SELECT 1')", "bigquery_query"),
+        ("SELECT * FROM bigquery_scan('p.d.t')", "bigquery_scan"),
+        ("SELECT * FROM bigquery_execute('p', 'SELECT 1')", "bigquery_execute"),
+        ("SELECT * FROM BIGQUERY_EXECUTE ('p', 'SELECT 1')", "bigquery_execute"),
+        ("SELECT * FROM bigquery_jobs('p')", "bigquery_jobs"),
+        ("SELECT * FROM \"bigquery_jobs\" ('p')", "bigquery_jobs"),
+        ("SELECT * FROM query_table('wrap')", "query_table"),
+        ("SELECT * FROM query('SELECT 1')", "query"),
+    ],
+)
+def test_hybrid_blocklist_names_the_refused_table_function(sql, name):
+    from src.remote_query import RemoteQueryError, _validate_sql
+
+    with pytest.raises(RemoteQueryError) as exc:
+        _validate_sql(sql)
+    assert exc.value.details == {"blocked_keyword": name}
+
+
+@pytest.mark.parametrize(
     "sql",
     [
         "SELECT query_id FROM t",

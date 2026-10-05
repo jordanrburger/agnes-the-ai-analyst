@@ -28,6 +28,12 @@ ALLOWLIST: dict[tuple[str, str, str], str] = {
     ("app/api/query.py", "_assert_service_bigquery_statement", "get_bq_access"): (
         "dry run only, the service-statement gate itself (src/source_access/bq_references.py)"
     ),
+    ("app/api/query.py", "_assert_service_bigquery_rows", "get_bq_access"): (
+        "dry run only, the service-row admission check itself (src/source_access/bq_references.py)"
+    ),
+    ("src/source_access/bq_references.py", "_service_access", "get_bq_access"): (
+        "dry run only: the service-row admission check asks BigQuery which tables a service row reads"
+    ),
     (
         "app/api/query.py",
         "_bq_remote_execution_plan",
@@ -39,7 +45,7 @@ ALLOWLIST: dict[tuple[str, str, str], str] = {
         "get_bq_access",
     ): "runs in passthrough too; resolves project id / rewrites SQL text only, executes nothing",
     ("app/api/query.py", "run_catalog_query", "bigquery_query("): (
-        "push-down payload gated by _assert_service_bigquery_statement, gated by the two-layer service-statement classifier: no passthrough object named in the parsed text, no passthrough base table in BigQuery's dry run (src/source_access/bq_references.py)"
+        "push-down payload gated by _assert_service_bigquery_statement, gated by the two-layer service-statement classifier: no passthrough object named in the parsed text, no passthrough base table in BigQuery's dry run (src/source_access/bq_references.py); the ATTACH branch is gated by _assert_service_bigquery_rows, which refuses a service row BigQuery reports reading a passthrough table"
     ),
     ("app/api/query.py", "run_catalog_query", "get_bq_access"): (
         "policied jobs-API path gated inside _execute_policied_remote_bq, gated by the two-layer service-statement classifier: no passthrough object named in the parsed text, no passthrough base table in BigQuery's dry run (src/source_access/bq_references.py)"
@@ -92,8 +98,9 @@ ALLOWLIST: dict[tuple[str, str, str], str] = {
         "bigquery_query(",
     ): "deny-list message, not a transport",
     ("src/db.py", "_reattach_remote_extensions", "get_metadata_token"): (
-        "orchestrator rebuild, and read connections while a service-mode BigQuery table exists; "
-        "the read guard refuses every statement touching a passthrough table"
+        "orchestrator rebuild, and read connections while a service-mode BigQuery table exists; the read guard "
+        "refuses a statement naming a passthrough table by catalog name or BigQuery path (comments blanked), and "
+        "every query path refuses a service row whose BigQuery view reads a passthrough table before execution"
     ),
     ("src/orchestrator.py", "SyncOrchestrator._attach_remote_extensions", "get_metadata_token"): "orchestrator rebuild",
     ("src/remote_query.py", "<module>", "bigquery_query("): "deny-list pattern, not a transport",
@@ -119,6 +126,51 @@ ALLOWLIST: dict[tuple[str, str, str], str] = {
         "bigquery.Client",
     ): "person's delegated credential",
 }
+
+_REFS = "tests/source_access/test_service_bq_references.py"
+_VIEWS = "tests/source_access/test_service_view_over_passthrough.py"
+_PUSH_DOWN = f"{_REFS}::test_query_service_path_refuses_a_passthrough_table_bigquery_reports"
+_EVERY_BRANCH = f"{_VIEWS}::test_query_refuses_a_service_view_over_a_passthrough_table_on_every_branch"
+
+BEHAVIOUR: dict[tuple[str, str, str], tuple[str, ...]] = {
+    ("app/api/query.py", "_bq_quota_and_cap_guard", "get_bq_access"): (_PUSH_DOWN,),
+    ("app/api/query.py", "_assert_service_bigquery_statement", "get_bq_access"): (_PUSH_DOWN,),
+    ("app/api/query.py", "_assert_service_bigquery_rows", "get_bq_access"): (_EVERY_BRANCH,),
+    ("src/source_access/bq_references.py", "_service_access", "get_bq_access"): (
+        f"{_VIEWS}::test_mcp_per_table_refuses_a_service_view_over_a_passthrough_table",
+        f"{_VIEWS}::test_hybrid_main_sql_refuses_a_service_view_over_a_passthrough_table",
+    ),
+    ("app/api/query.py", "run_catalog_query", "bigquery_query("): (_PUSH_DOWN, _EVERY_BRANCH),
+    ("app/api/query.py", "run_catalog_query", "get_bq_access"): (
+        f"{_REFS}::test_policied_service_path_refuses_a_passthrough_table",
+    ),
+    ("app/api/v2_sample.py", "_fetch_bq_sample", "bigquery_query("): (
+        f"{_REFS}::test_v2_sample_of_a_service_row_over_a_passthrough_table_is_not_read_as_service",
+        f"{_VIEWS}::test_a_catalog_sample_of_a_service_view_over_a_passthrough_table_is_refused",
+    ),
+    ("app/api/v2_sample.py", "_fetch_bq_sample", "duckdb_session"): (
+        f"{_VIEWS}::test_a_catalog_sample_of_a_service_view_over_a_passthrough_table_is_refused",
+    ),
+    ("connectors/bigquery/extractor.py", "materialize_query", "bigquery_query("): (
+        f"{_REFS}::test_materialize_refuses_admin_sql_over_a_passthrough_table",
+    ),
+    ("connectors/bigquery/extractor.py", "materialize_query._copy_attempt", "duckdb_session"): (
+        f"{_REFS}::test_materialize_refuses_admin_sql_over_a_passthrough_table",
+    ),
+    ("src/remote_query.py", "RemoteQueryEngine._get_bq_client", "get_bq_access"): (
+        f"{_REFS}::test_hybrid_registration_refuses_a_passthrough_table_behind_a_comment",
+    ),
+    ("src/db.py", "_reattach_remote_extensions", "get_metadata_token"): (
+        "tests/source_access/test_read_guard.py::test_the_guard_never_returns_a_passthrough_row_through_a_comment_split_path",
+        (
+            "tests/source_access/test_hybrid_main_sql_guard.py::"
+            "test_hybrid_main_sql_never_returns_a_passthrough_row_through_a_comment_split_path"
+        ),
+        _EVERY_BRANCH,
+    ),
+}
+
+_GATED = re.compile(r"\b(gated|guard|gate|admission|classifier)\b", re.IGNORECASE)
 
 STALE_MESSAGE = (
     "Allowlist entry {entry} no longer matches any call site. Remove it from ALLOWLIST so the list cannot rot."
@@ -330,3 +382,24 @@ def test_scanner_detects_bypass_form(name):
 
 def test_scanner_ignores_unrelated_code():
     assert _scan_source("def f(x):\n    g = len\n    return g(x)\n", "m.py") == set()
+
+
+def _test_functions(relative_file: str) -> set[str]:
+    tree = ast.parse((REPO_ROOT / relative_file).read_text(encoding="utf-8"))
+    return {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+
+
+def test_every_gated_transport_names_the_test_that_proves_its_refusal():
+    unproven = sorted(entry for entry, reason in ALLOWLIST.items() if _GATED.search(reason) and entry not in BEHAVIOUR)
+    assert not unproven, (
+        "An allowlisted service transport claims a gate but names no behavioural test proving a statement over a "
+        f"passthrough table is refused through it; add it to BEHAVIOUR: {unproven}"
+    )
+
+
+@pytest.mark.parametrize("entry", sorted(BEHAVIOUR), ids=lambda e: f"{e[0]}:{e[1]}:{e[2]}")
+def test_each_named_behavioural_test_exists(entry):
+    assert entry in ALLOWLIST, f"{entry} is not an allowlisted transport"
+    for node_id in BEHAVIOUR[entry]:
+        relative_file, _, function = node_id.partition("::")
+        assert function in _test_functions(relative_file), f"{node_id} does not exist"

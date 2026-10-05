@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { json, renderAt, requests, stubFetch } from '../../features/wallet/testing/harness'
+import { OVERVIEW_READER } from '../../features/wallet/testing/fixtures'
+import { bodyOf, json, renderAt, requests, stubFetch } from '../../features/wallet/testing/harness'
 
 stubFetch()
 
@@ -43,11 +44,13 @@ const notice = (over: Record<string, unknown>) => ({
   related: null,
   created_at: '2026-10-02T08:00:00Z',
   delivered_at: null,
+  workflow: 'condition',
+  resolved_automatically: false,
   ...over,
 })
 
 const only = (...notices: Record<string, unknown>[]) => ({
-  'GET /api/v1/wallet/notices': () => json({ notices }),
+  'GET /api/v1/wallet/notices': () => json({ notices, can_manage_notices: true }),
 })
 
 const noticeRequests = () =>
@@ -113,6 +116,16 @@ describe('WalletPage readable notices', () => {
     expect(screen.getByRole('combobox', { name: 'Notice kind' }).textContent).toContain('Top-up')
   })
 
+  it('the unresolved status filter lives in the URL and reaches the API', async () => {
+    renderAt(`${PAGE}?status=unresolved`)
+    await waitFor(() =>
+      expect(noticeRequests().some((p) => p.get('status') === 'unresolved')).toBe(true),
+    )
+    expect(screen.getByRole('combobox', { name: 'Notice status' }).textContent).toContain(
+      'Unresolved',
+    )
+  })
+
   it('drops an unknown kind from the URL', async () => {
     renderAt(`${PAGE}?kind=bogus`)
     await screen.findByText('Newer notice')
@@ -143,6 +156,8 @@ describe('WalletPage notices paging', () => {
       message: 'm',
       created_at: new Date(Date.UTC(2026, 9, 2, 8, 0, 0) - i * 1000).toISOString(),
       delivered_at: null,
+      workflow: 'condition',
+      resolved_automatically: false,
     }))
 
   it('loads the next older page from the cursor and keeps the kind', async () => {
@@ -167,7 +182,7 @@ describe('WalletPage notices paging', () => {
       'GET /api/v1/wallet/notices': (r) =>
         new URL(r.url).searchParams.get('before')
           ? json({ detail: 'boom' }, 500)
-          : json({ notices: page(0, 200) }),
+          : json({ notices: page(0, 200), can_manage_notices: true }),
     })
     await screen.findByText('Notice 0')
     fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
@@ -179,5 +194,121 @@ describe('WalletPage notices paging', () => {
     renderAt(PAGE)
     await screen.findByText('Newer notice')
     expect(screen.queryByRole('button', { name: 'Load older' })).toBeNull()
+  })
+})
+
+const ADA_REF = { id: 'u-ada', name: 'Ada Lovelace', email: 'ada@example.com', deleted: false }
+
+const OPEN = notice({
+  status: 'open',
+  acknowledged_by: null,
+  acknowledged_at: null,
+  resolved_by: null,
+  resolved_at: null,
+  resolution_note: null,
+})
+
+const ACKNOWLEDGED = {
+  ...OPEN,
+  status: 'acknowledged',
+  acknowledged_by: ADA_REF,
+  acknowledged_at: '2026-10-02T09:00:00Z',
+}
+
+const RESOLVED = {
+  ...ACKNOWLEDGED,
+  status: 'resolved',
+  resolved_by: ADA_REF,
+  resolved_at: '2026-10-02T10:00:00Z',
+  resolution_note: 'Topped up from treasury',
+}
+
+describe('WalletPage notice workflow', () => {
+  it('shows the workflow of each notice', async () => {
+    renderAt(PAGE, only(OPEN))
+    expect(await screen.findByText('Workflow: Condition')).toBeInTheDocument()
+  })
+
+  it('an activity notice has no acknowledge or resolve', async () => {
+    renderAt(PAGE, only({ ...OPEN, workflow: 'activity', kind: 'wallet.topup' }))
+    expect(await screen.findByText('Workflow: Activity')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Resolve' })).toBeNull()
+  })
+
+  it('shows the automatic resolver', async () => {
+    renderAt(PAGE, only({ ...RESOLVED, resolved_by: null, resolved_automatically: true }))
+    expect(await screen.findByText('Agnes (automatic)')).toBeInTheDocument()
+  })
+
+  it('an investigator without control can acknowledge', async () => {
+    renderAt(PAGE, {
+      ...only(OPEN),
+      'GET /api/v1/wallet/overview': () => json({ ...OVERVIEW_READER, can_manage_notices: true }),
+    })
+    expect(await screen.findByRole('button', { name: 'Acknowledge' })).toBeInTheDocument()
+  })
+
+  it('acknowledges an open notice and shows who and when', async () => {
+    let current: Record<string, unknown> = OPEN
+    renderAt(PAGE, {
+      'GET /api/v1/wallet/notices': () => json({ notices: [current], can_manage_notices: true }),
+      'PUT /api/v1/wallet/notices/n9/acknowledgement': () => {
+        current = ACKNOWLEDGED
+        return json({ before: OPEN, after: ACKNOWLEDGED, after_is_current: true })
+      },
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Acknowledge' }))
+    expect(await screen.findByText('Notice acknowledged.')).toBeInTheDocument()
+    expect(await screen.findByText('Acknowledged by')).toBeInTheDocument()
+    expect(screen.getByText('Ada Lovelace')).toBeInTheDocument()
+    expect(screen.getByText('2026-10-02 09:00:00 UTC')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull()
+  })
+
+  it('resolves a notice with a required note', async () => {
+    renderAt(PAGE, {
+      ...only(ACKNOWLEDGED),
+      'PUT /api/v1/wallet/notices/n9/resolution': () =>
+        json({ before: ACKNOWLEDGED, after: RESOLVED, after_is_current: true }),
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Resolve' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Resolve notice' }))
+    const submit = dialog.getByRole('button', { name: 'Resolve notice' })
+    expect(submit).toBeDisabled()
+    fireEvent.change(dialog.getByLabelText('What was done (required)'), {
+      target: { value: 'Topped up from treasury' },
+    })
+    fireEvent.click(submit)
+    expect(await screen.findByText('Notice resolved.')).toBeInTheDocument()
+    expect(await bodyOf('PUT', '/api/v1/wallet/notices/n9/resolution')).toEqual({
+      note: 'Topped up from treasury',
+    })
+  })
+
+  it('shows the resolution note as plain text', async () => {
+    renderAt(PAGE, only({ ...RESOLVED, resolution_note: '<b>done</b>' }))
+    expect(await screen.findByText('<b>done</b>')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Resolve' })).toBeNull()
+  })
+
+  it('a reader sees the status without actions', async () => {
+    renderAt(PAGE, {
+      ...only(OPEN),
+      'GET /api/v1/wallet/overview': () => json(OVERVIEW_READER),
+    })
+    expect(await screen.findByText('Open')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Resolve' })).toBeNull()
+  })
+
+  it('reads a refused acknowledgement readably', async () => {
+    renderAt(PAGE, {
+      ...only(OPEN),
+      'PUT /api/v1/wallet/notices/n9/acknowledgement': () =>
+        json({ detail: { code: 'notice_already_acknowledged' } }, 409),
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Acknowledge' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('notice_already_acknowledged')
   })
 })

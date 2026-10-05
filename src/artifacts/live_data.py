@@ -688,14 +688,15 @@ class LiveDataService:
         manifest = self.manifest(artifact)
         if manifest is None or not manifest.queries:
             return set()
-        resolver = modes.ModeResolver()
-        passthrough = {
-            str(row.get("id") or "")
+        candidates = [
+            row
             for row in self.catalog.list_all()
-            if row.get("source_type") == "bigquery"
-            and row.get("query_mode") in ("remote", "materialized")
-            and resolver.is_passthrough(row)
-        }
+            if row.get("source_type") == "bigquery" and row.get("query_mode") in ("remote", "materialized")
+        ]
+        if not candidates:
+            return set()
+        resolver = modes.ModeResolver()
+        passthrough = {str(row.get("id") or "") for row in candidates if resolver.is_protected(row)}
         if not passthrough:
             return set()
         names: set[str] = set()
@@ -1118,10 +1119,12 @@ class LiveDataService:
         return cached
 
     def _stored_gate(self) -> Any:
-        from src.source_access.modes import default_data_project
+        from src.source_access.modes import current_snapshot, is_bigquery_row
         from src.source_access.stored_results import StoredResultGate
 
-        return StoredResultGate(self.catalog.list_all(), default_project=default_data_project())
+        if not any(is_bigquery_row(r) for r in self.catalog.list_all()):
+            return StoredResultGate([])
+        return current_snapshot().stored_gate()
 
     def _reads_bigquery(self, tables: Any) -> bool:
         if not isinstance(tables, list):

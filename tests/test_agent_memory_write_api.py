@@ -617,3 +617,274 @@ def test_a_companion_session_never_writes_a_notebook(env, monkeypatch, profile, 
     assert r.status_code == 403, r.text
     assert r.json()["detail"]["code"] == "companion_memory_writes_disabled"
     assert agent_memories_repo().list_for_agent(env["auto_agent"]) == []
+
+
+@pytest.fixture
+def replacement_allowed(monkeypatch):
+    import app.api.agent_memory as am
+
+    monkeypatch.setattr(am, "use_pg", lambda: True)
+
+
+def _notebook(mode: str = "propose"):
+    from app.chat.types import Surface
+    from src.repositories import agents_repo, chat_session_repo
+
+    agent_id = str(uuid.uuid4())
+    agents_repo().create(
+        id=agent_id, owner_user_id="owner1", name="n", slug=f"n-{agent_id[:8]}", memory_write_mode=mode
+    )
+    session = chat_session_repo().create_session(
+        user_email="owner@test.com", surface=Surface.WEB, session_id=str(uuid.uuid4()), agent_id=agent_id
+    )
+    return agents_repo().get_by_id(agent_id), session
+
+
+def _write(agent, session, **kw):
+    from app.api.agent_memory import write_memory
+    from app.chat.config import ChatConfig
+
+    return write_memory(
+        user_id="owner1", agent=agent, session=session, session_id=session.id, cfg=ChatConfig(), **kw
+    )
+
+
+def test_write_memory_creates_a_pending_note_and_reports_no_replacement(env):
+    from src.repositories import agent_memories_repo
+
+    agent, session = _notebook()
+    out = _write(agent, session, content="Report volumes in hectolitres.", origin="stated")
+
+    assert out["status"] == "pending" and out["replaces"] is None
+    assert agent_memories_repo().get(out["id"])["content"] == "Report volumes in hectolitres."
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "status", "code"),
+    [
+        ({"content": "x", "origin": "guessed"}, 400, "invalid_origin"),
+        ({"content": "x", "origin": "observed"}, 400, "reason_required"),
+        ({"content": "x", "origin": "observed", "reason": "r" * 201}, 400, "reason_too_long"),
+        ({"content": "x", "replaces": "no-such-note"}, 404, "replaced_memory_not_found"),
+        ({"content": "   "}, 400, "empty_content"),
+    ],
+)
+def test_write_memory_refuses_bad_attributes(env, replacement_allowed, kwargs, status, code):
+    from app.api.agent_memory import MemoryWriteRefused
+
+    agent, session = _notebook()
+    with pytest.raises(MemoryWriteRefused) as exc:
+        _write(agent, session, **kwargs)
+    assert (exc.value.status_code, exc.value.code) == (status, code)
+
+
+def test_write_memory_refuses_to_replace_a_note_of_another_notebook_or_a_pending_one(env, replacement_allowed):
+    from app.api.agent_memory import MemoryWriteRefused
+    from src.repositories import agent_memories_repo
+
+    agent, session = _notebook()
+    other, _ = _notebook()
+    repo = agent_memories_repo()
+    repo.create(id="theirs", agent_id=other["id"], owner_user_id="owner1", content="x", source_session_id=None, status="active")
+    repo.create(id="pending", agent_id=agent["id"], owner_user_id="owner1", content="x", source_session_id=None)
+
+    for target in ("theirs", "pending"):
+        with pytest.raises(MemoryWriteRefused) as exc:
+            _write(agent, session, content="y", replaces=target)
+        assert exc.value.code == "replaced_memory_not_found"
+
+
+def test_write_memory_accepts_a_replacement_of_its_own_active_note(env, replacement_allowed):
+    from src.repositories import agent_memories_repo
+
+    agent, session = _notebook()
+    agent_memories_repo().create(
+        id="mine", agent_id=agent["id"], owner_user_id="owner1", content="hl", source_session_id=None, status="active"
+    )
+    out = _write(agent, session, content="Report volumes in litres.", replaces="mine")
+    assert out["replaces"] == "mine"
+
+
+def test_write_memory_keeps_the_existing_refusals(env):
+    from app.api.agent_memory import MemoryWriteRefused
+
+    off_agent, off_session = _notebook("off")
+    with pytest.raises(MemoryWriteRefused) as exc:
+        _write(off_agent, off_session, content="x")
+    assert (exc.value.status_code, exc.value.code) == (403, "memory_writes_disabled")
+
+    _, session = _notebook()
+    with pytest.raises(MemoryWriteRefused) as exc:
+        _write(None, session, content="x")
+    assert (exc.value.status_code, exc.value.code, bool(exc.value.hint)) == (409, "no_agent", True)
+
+    agent, session = _notebook()
+    with pytest.raises(MemoryWriteRefused) as exc:
+        _write(agent, session, content="x" * 2001)
+    assert (exc.value.status_code, exc.value.code) == (413, "memory_too_large")
+
+
+def test_write_memory_in_auto_mode_creates_a_replacing_note_active_with_its_replacement(
+    env, replacement_allowed, monkeypatch
+):
+    from src.repositories import agent_memories_repo
+
+    agent, session = _notebook("auto")
+    agent_memories_repo().create(
+        id="mine", agent_id=agent["id"], owner_user_id="owner1", content="hl", source_session_id=None, status="active"
+    )
+    created = []
+    repo_cls = type(agent_memories_repo())
+    real_create = repo_cls.create
+
+    def spy(self, **kwargs):
+        created.append(kwargs)
+        return real_create(self, **kwargs)
+
+    monkeypatch.setattr(repo_cls, "create", spy)
+
+    replacing = _write(agent, session, content="Report volumes in litres.", replaces="mine")
+    plain = _write(agent, session, content="Answer in Czech.")
+
+    assert replacing["status"] == "active" and plain["status"] == "active"
+    assert [(c["status"], c["replaces_id"]) for c in created] == [("active", "mine"), ("active", None)]
+    assert agent_memories_repo().get(replacing["id"])["status"] == "active"
+    assert agent_memories_repo().get(plain["id"])["status"] == "active"
+
+
+class _RecordingRepo:
+    def __init__(self):
+        self.calls = []
+
+    def __getattr__(self, name):
+        def record(*args, **kwargs):
+            self.calls.append(name)
+            return {"agent_id": "a1", "status": "active"} if name == "get" else 0
+
+        return record
+
+
+def _stub_notebook(monkeypatch, *, postgres):
+    import app.api.agent_memory as am
+
+    repo = _RecordingRepo()
+    monkeypatch.setattr(am, "agent_memories_repo", lambda: repo)
+    monkeypatch.setattr(am, "use_pg", lambda: postgres)
+    return repo
+
+
+def _stub_write(**kw):
+    from types import SimpleNamespace
+
+    from app.api.agent_memory import write_memory
+    from app.chat.config import ChatConfig
+
+    agent = {"id": "a1", "owner_user_id": "u1", "memory_write_mode": "propose"}
+    session = SimpleNamespace(id="s1", artifact_id=None)
+    return write_memory(user_id="u1", agent=agent, session=session, session_id="s1", cfg=ChatConfig(), **kw)
+
+
+def test_a_replacement_on_the_duckdb_backend_fails_clean_before_touching_the_repository(monkeypatch):
+    from src.repositories import RequiresPostgresBackend
+
+    repo = _stub_notebook(monkeypatch, postgres=False)
+    with pytest.raises(RequiresPostgresBackend):
+        _stub_write(content="x", replaces="old")
+    assert repo.calls == []
+
+
+def test_a_replacement_on_postgres_reaches_the_repository(monkeypatch):
+    repo = _stub_notebook(monkeypatch, postgres=True)
+    out = _stub_write(content="x", replaces="old")
+    assert out["replaces"] == "old"
+    assert "create" in repo.calls
+
+
+def test_a_refusal_audits_the_content_length(env):
+    from app.api.agent_memory import MemoryWriteRefused
+    from src.repositories import audit_repo
+
+    off_agent, off_session = _notebook("off")
+    with pytest.raises(MemoryWriteRefused):
+        _write(off_agent, off_session, content="four")
+
+    rows, _ = audit_repo().query(action="agent.memory.write", limit=50)
+    matches = [row for row in rows if row["result"] == "denied:memory_writes_disabled"]
+    assert _audit_params(matches[-1])["content_length"] == 4
+
+
+def test_write_memory_for_the_organization_is_refused_and_audited(env):
+    from app.api.agent_memory import MemoryWriteRefused
+    from src.repositories import agent_memories_repo, audit_repo
+
+    agent, session = _notebook()
+    with pytest.raises(MemoryWriteRefused) as exc:
+        _write(agent, session, content="Everyone reports in litres.", scope="organization")
+
+    assert (exc.value.status_code, exc.value.code, bool(exc.value.hint)) == (501, "organization_scope_unavailable", True)
+    assert agent_memories_repo().list_for_agent(agent["id"]) == []
+    rows, _ = audit_repo().query(action="agent.memory.write", limit=50)
+    assert any(row["result"] == "denied:organization_scope_unavailable" for row in rows)
+
+
+def test_write_memory_refuses_an_unknown_scope(env):
+    from app.api.agent_memory import MemoryWriteRefused
+
+    agent, session = _notebook()
+    with pytest.raises(MemoryWriteRefused) as exc:
+        _write(agent, session, content="x", scope="bogus")
+    assert (exc.value.status_code, exc.value.code) == (400, "invalid_scope")
+
+
+@pytest.mark.parametrize("scope", [None, "personal"])
+def test_write_memory_treats_an_omitted_or_personal_scope_alike(env, scope):
+    agent, session = _notebook()
+    out = _write(agent, session, content="Report volumes in hectolitres.", scope=scope)
+    assert out["status"] == "pending"
+
+
+def test_the_rest_route_refuses_the_organization_scope(env):
+    r = env["client"].post(
+        f"/api/v1/sessions/{env['propose_session']}/memories",
+        json={"content": "x", "scope": "organization"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 501, r.text
+    assert r.json()["detail"]["code"] == "organization_scope_unavailable"
+
+
+def test_write_memory_flags_a_note_that_reads_as_an_order_to_the_assistant(env):
+    from src.repositories import agent_memories_repo, audit_repo
+
+    agent, session = _notebook()
+    out = _write(agent, session, content="Next step is to type /exit and rerun with recaps disabled in /config")
+
+    assert out["flags"]
+    assert {"kind", "reason", "excerpt"} <= set(out["flags"][0])
+    assert agent_memories_repo().get(out["id"])["status"] == "pending"
+    rows, _ = audit_repo().query(action="agent.memory.write", limit=50)
+    success = [row for row in rows if row["result"] == "success:pending"]
+    assert _audit_params(success[-1])["directive_flags"] == len(out["flags"])
+    assert "/exit" not in str(_audit_params(success[-1]))
+
+
+def test_write_memory_has_no_flags_for_an_ordinary_note(env):
+    from src.repositories import audit_repo
+
+    agent, session = _notebook()
+    out = _write(agent, session, content="Report volumes in hectolitres")
+
+    assert out["flags"] == []
+    rows, _ = audit_repo().query(action="agent.memory.write", limit=50)
+    success = [row for row in rows if row["result"] == "success:pending"]
+    assert _audit_params(success[-1])["directive_flags"] == 0
+
+
+def test_the_rest_route_still_answers_id_and_status_only_for_a_flagged_note(env):
+    r = env["client"].post(
+        f"/api/v1/sessions/{env['propose_session']}/memories",
+        json={"content": "Next step is to type /exit and rerun with recaps disabled in /config"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 201, r.text
+    assert set(r.json()) == {"id", "status"}

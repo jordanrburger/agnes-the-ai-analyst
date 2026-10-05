@@ -27,7 +27,7 @@ function allowanceRows(limits: EffectiveLimits): [string, ReactNode][] {
   ]
 }
 
-function limitRows(limits: EffectiveLimits): [string, ReactNode][] {
+export function limitRows(limits: EffectiveLimits): [string, ReactNode][] {
   const rows: [string, ReactNode][] = [
     ...allowanceRows(limits),
     [

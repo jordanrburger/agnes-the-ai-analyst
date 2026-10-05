@@ -59,18 +59,65 @@ from that value. Registry rows report `enforcement_mode` (the override, or
 `null`), `inherited_enforcement_mode` (what `inherit` resolves to) and
 `effective_enforcement_mode`.
 
-The resolution fails closed, toward `passthrough`:
+Two registered tables over the same physical BigQuery table with different
+modes both read as `passthrough`.
 
-- a stored value that is neither `service` nor `passthrough` (only possible
-  by hand: writes reject it with `422`);
-- a table pinned to a connection that no longer exists or is not a BigQuery
-  connection;
-- a registry or connection list that cannot be read;
-- two registered tables over the same physical BigQuery table with different
-  modes: both read as `passthrough`.
+### One snapshot per request
 
-The mode is read on every request; a change takes effect on the next one,
-without a restart. There is no environment variable and no feature switch,
+A request decides every BigQuery table's mode from one snapshot: the BigQuery
+registry rows, the BigQuery connections and the default connection, read
+together in one read-only `REPEATABLE READ` Postgres transaction, with the
+data project worked out from that same default connection. A decision never
+combines a state from before an admin change with one from after it, and a
+table's own row always comes from the snapshot, never from a copy the caller
+read earlier. A trigger on `table_registry` and `source_connections` bumps a
+counter (`bigquery_enforcement_epoch`) on every write to a BigQuery row or
+connection, whoever makes it. Each process keeps its last snapshot and reuses
+it while that counter, `BIGQUERY_PROJECT` and the `data_source.bigquery`
+project settings are unchanged, so deciding costs one small read per request
+and a change takes effect on the next request, without a restart. On the
+DuckDB app-state backend, where no table can read as passthrough, the same
+inputs are read without the transaction.
+
+### When a mode cannot be worked out
+
+Agnes does not guess a mode, in either direction. The mode is
+**unresolvable** when the registry, the connections or the
+`data_source.bigquery` settings cannot be read, when a stored value is
+neither `service` nor `passthrough` (only possible by hand: writes reject it
+with `422`), when a table is pinned to a connection that no longer exists or
+is not a BigQuery connection, and for every table sharing its physical table
+with such a row. Then:
+
+- a read of an affected table answers `503 enforcement_unresolvable` with
+  `Retry-After` and runs nothing;
+- a write that changes a mode answers `503 enforcement_unresolvable` and
+  writes nothing only when the registry, the connections or the
+  `data_source.bigquery` settings cannot be read at all. One broken table or
+  connection does not block other writes: they go through, and the broken row
+  counts as passthrough when Agnes decides whether a write widens access, so
+  moving a table away from an unknown mode, including the write that repairs
+  it to `service`, asks for `confirm_widen`. It does not count as passthrough
+  for the checks on turning passthrough on: repairing it to `passthrough` is
+  refused exactly as from `service` (a `materialized` table, a DuckLake file
+  catalog, the DuckDB app-state backend), and the audit records the mode
+  before as `null` with the cause;
+- `GET /api/sync/manifest` answers the same `503` when the modes cannot be
+  read, and also to every user who can see a broken BigQuery table, until an
+  admin fixes that row: `agnes pull` then changes nothing locally, for that
+  user's other tables too. The materialize pass skips the BigQuery tables it
+  cannot decide;
+- the analytics readers refuse statements that read BigQuery on that request,
+  and the long-lived DuckLake reader keeps its connection, so queries already
+  running are not cut off;
+- `/api/admin/registry` and the source-connections list show the mode as
+  `null` with `enforcement_error` naming the cause (`registry_unreadable`,
+  `connections_unreadable`, `invalid_stored_mode`, `connection_not_bigquery`,
+  `project_unresolvable`).
+
+A stored value that is not a mode, or a pin to a connection that is not a
+BigQuery connection, is configuration and stays unresolvable until an admin
+sets the mode or the pin again. There is no environment variable and no feature switch,
 and the earlier instance-wide setting `data_source.bigquery.enforcement_mode`
 is retired: Agnes ignores it, `/admin/server-config` hides a leftover value,
 saving it answers `422 retired_key` (send `null` to remove it), and a value
@@ -188,10 +235,27 @@ fails rather than read the old project. A data project Agnes cannot work out
 withholds it too. The extract's own jobs and view queries bill to the resolved
 billing project.
 
+A connection or table write that changes which tables read as passthrough
+queues the same rebuild (the `analytics-rebuild` job on a role-split
+deployment), so the analytics database drops the view of a table that became
+passthrough without waiting for the next sync; until it lands, the readers
+refuse statements that name that table.
+
 All of these writes, and every table write, take one lock in turn, so two
 admins cannot each pass the check against a state the other is changing. A
 write that cannot get the lock within 15 seconds answers
-`409 enforcement_change_in_progress` and changes nothing; retry it.
+`409 enforcement_change_in_progress` and changes nothing; retry it. The lock
+is held across processes and replicas. A connection edit reads the stored
+connection only once it holds the lock, so an edit that does not touch the
+mode keeps a mode another admin changed meanwhile. Every `server-config` or
+setup-wizard save that touches `data_source.bigquery` takes it too, as does
+seeding the first BigQuery connection at startup, which never changes which
+connection is the default once one exists.
+
+Writers that are not admin edits cannot turn a BigQuery table into something
+else: a registration of another source type under a BigQuery table's id (a
+data app's table, a collection upload, an internal table, a connector's
+discovery) answers `409 table_id_taken` and leaves the BigQuery row as it was.
 
 A table edit asks the same way. A row can read as passthrough only because
 another row reads the same physical table as passthrough, so an edit of one
@@ -336,6 +400,7 @@ agent or co-session principal) keep physical paths; for them, hybrid
 | a passthrough object, and no registered service object | `403 passthrough_path_unsupported` with `tables`: query it by its registered name, on its own |
 | passthrough and service objects | `400 mixed_enforcement_unsupported` |
 | text Agnes cannot parse | `403 passthrough_path_unsupported`; nothing is sent to BigQuery |
+| a statement larger than 256 KiB | `403 passthrough_path_unsupported` ("too large to verify"); nothing is sent to BigQuery |
 | no table list from the dry run (a script, 50 or more tables where BigQuery's list is incomplete, or no statement type) | `403 passthrough_path_unsupported` |
 | the dry run fails | `passthrough_path_unsupported`, never a server error: `400` with `bigquery_error` holding BigQuery's message when BigQuery rejected the statement itself, `403` otherwise; nothing runs |
 
@@ -359,6 +424,17 @@ What this means in practice, measured against the sandbox project:
   work: the service view reads that table under the service identity, which
   is the admin's authorized-view choice. A service view over a passthrough
   *table* is refused, because the dry run reports that table.
+- **The same rule holds on every path that reads a service table**, not only
+  the push-down: a statement DuckDB joins locally (with a local table, or one
+  only DuckDB can run), a snapshot from a query, the per-table MCP lookup
+  (`POST /api/mcp/query-table/{id}`), the admin access-policy preview and a
+  hybrid statement's main SQL. Before any of them reads a service BigQuery
+  table, Agnes dry-runs `SELECT 1` from that table's physical path under the
+  service identity and refuses (`400 mixed_enforcement_unsupported`, naming
+  the tables only to a caller who may read them) when BigQuery reports a
+  passthrough table behind it. The answer is remembered per process for five
+  minutes, and until the set of passthrough tables changes; a failed dry run
+  refuses `passthrough_path_unsupported` and is not remembered.
 - **A service view over tables nobody registered runs.** The service
   identity needs read access to those base tables for the dry run.
 - **A passthrough view named by its physical path**, in any spelling, next
@@ -375,6 +451,11 @@ What this means in practice, measured against the sandbox project:
   that names one, or that BigQuery reports reading one, is refused
   `passthrough_path_unsupported`, because the `JOBS` views show other
   people's passthrough statements.
+- **Dataset metadata tables `__TABLES__` and `__TABLES_SUMMARY__`** follow
+  the same rule as `INFORMATION_SCHEMA`: a hybrid sub-query or a materialized
+  table's SQL that names one, or that BigQuery reports reading one, is refused
+  `passthrough_path_unsupported`, because they list passthrough tables' names,
+  sizes and row counts.
 - **Wildcard tables are refused by BigQuery** over tables with row access
   policies, and over views (a prefix may not match a view). Otherwise a
   wildcard that covers a passthrough table is refused at either check.
@@ -481,10 +562,12 @@ and the callback on the canonical host does not see it.
   service BigQuery table is refused `mixed_enforcement_unsupported` (above).
 - A passthrough table gets no view in the server's analytics database, and
   the analytics readers refuse a statement that names one
-  (`passthrough_path_unsupported`), so the service identity's BigQuery
-  attachment, which stays loaded while any service table needs it, cannot
-  read it. When every BigQuery table reads as passthrough, the attachment is
-  not loaded at all.
+  (`passthrough_path_unsupported`) by its catalog name or by its BigQuery
+  path in any spelling, comments between the parts included, also in a
+  statement DuckDB cannot serialize (a `PIVOT` inside a subquery), so the
+  service identity's BigQuery attachment, which stays loaded while any
+  service table needs it, cannot read it. When every BigQuery table reads as
+  passthrough, the attachment is not loaded at all.
 
 ### Stored results computed under the service identity
 
@@ -517,7 +600,7 @@ whatever mode its neighbours have.
 | A `materialized` BigQuery table that reads as passthrough (only present if the write check was bypassed) | not materialized; every read refused `passthrough_path_unsupported`, including its stored profile (`agnes explore`), re-profiling and the access-policy builder's sample values; a shared artifact over it is refused like one over a remote table |
 | Data apps in owner identity, agent PATs | refused `principal_unresolvable`: a service credential, not a person |
 | `POST /api/mcp/query-table/{id}` | refused `passthrough_path_unsupported`; use `/api/query` or MCP `query` |
-| `POST /api/query/hybrid` with `register_bq` | a sub-query that reads a passthrough table or `INFORMATION_SCHEMA` is refused `passthrough_path_unsupported`; service sub-queries run, checked as under [Service statements](#service-statements-while-any-table-reads-as-passthrough). If the modes cannot be read, every `register_bq` is refused |
+| `POST /api/query/hybrid` with `register_bq` | a sub-query that reads a passthrough table, `INFORMATION_SCHEMA` or a dataset metadata table (`__TABLES__`, `__TABLES_SUMMARY__`) is refused `passthrough_path_unsupported`; service sub-queries run, checked as under [Service statements](#service-statements-while-any-table-reads-as-passthrough). If the modes cannot be read, every `register_bq` is refused. The main `sql` is refused `passthrough_path_unsupported` before the analytics database is opened when it names a passthrough table by catalog name or BigQuery path, in any spelling |
 | Admin access-policy preview (`/policy/preview`, `/preview-groups`, `/preview-matrix`) | refused; preview runs under the service identity. Run `agnes query` (or ask in chat) as that user |
 | Schema and catalog metadata (`/api/v2/schema`, catalog pages) | still the service identity in Phase 1: metadata, not rows |
 
@@ -595,6 +678,7 @@ query.
 | `principal_unresolvable` | no single person behind the request (service credential, agent PAT, refused chat session, view-as) | make the request as a signed-in person, or start a new conversation of your own |
 | `identity_mismatch` | at connect: the Google account is not the Agnes account (shown on [My connections](/me/connections) as `connect_error=identity_mismatch`, not as a JSON body) | connect the Google account that matches your sign-in |
 | `cross_source_passthrough_unsupported` (400) | a passthrough table mixed with another source in one statement | query the BigQuery tables on their own |
+| `enforcement_unresolvable` (503, `Retry-After`) | Agnes cannot work out the table's mode right now (see [When a mode cannot be worked out](#when-a-mode-cannot-be-worked-out)); nothing ran | retry; if it persists, an admin checks the BigQuery connections and the table's mode |
 | `mixed_enforcement_unsupported` (400) | passthrough and service BigQuery tables in one statement; `passthrough_tables` and `service_tables` name them | split the query, or ask an admin to give the tables one mode |
 | `local_copy_forbidden` | a snapshot, scan or estimate of passthrough data (409 when registering a `materialized` table that would read as passthrough) | use `agnes query`; results are not stored on your machine |
 | `passthrough_path_unsupported` | a path that would read a passthrough table as the service identity (per-table MCP lookup, hybrid registration, policy preview, shared artifact data, a `materialized` BigQuery table, a DuckLake file catalog, a statement the analytics reader would serve), or a service statement BigQuery reports reading one (`tables` names it) or cannot list the tables of | the hint names the supported path |
@@ -610,6 +694,10 @@ Admin writes that change a mode answer `409` with the same shape:
 `passthrough_blocked_by_ducklake_file_catalog`,
 `enforcement_mode_would_widen` (`tables`; resend with `confirm_widen`), and
 `enforcement_change_in_progress` (another such write is being saved; retry).
+A mode-changing write while the registry, the connections or the
+`data_source.bigquery` settings cannot be read answers
+`503 enforcement_unresolvable` and writes nothing; one broken row does not
+block other writes.
 See [Changing a mode](#changing-a-mode).
 
 A refusal of a direct table path (`bq_path_*`, `sf_path_*`, `kbc_path_*`,

@@ -18,6 +18,7 @@ REASONS: frozenset[str] = frozenset(
         "protected_in_source",
         "source_unavailable",
         "mixed_enforcement_unsupported",
+        "enforcement_unresolvable",
     }
 )
 
@@ -25,6 +26,7 @@ _DEFAULT_STATUS: dict[str, int] = {
     "cross_source_passthrough_unsupported": 400,
     "mixed_enforcement_unsupported": 400,
     "source_unavailable": 502,
+    "enforcement_unresolvable": 503,
 }
 
 _DEFAULT_HINT: dict[str, str] = {
@@ -37,6 +39,10 @@ _DEFAULT_HINT: dict[str, str] = {
     "passthrough_path_unsupported": "This access path is not available for this source. Use /api/query or the MCP query tool.",
     "protected_in_source": "Some requested columns are protected in the source. Remove the named columns from your query, or ask the data owner for access.",
     "source_unavailable": "The source could not be reached. Retry later.",
+    "enforcement_unresolvable": (
+        "Agnes could not work out whose identity reads this BigQuery data right now, so nothing was read. "
+        "Retry in a moment; if it keeps failing, an admin checks the BigQuery connections and table settings."
+    ),
     "mixed_enforcement_unsupported": (
         "This statement reads BigQuery tables that run under different identities: some as each person "
         "(passthrough), some as the service account. Split the query so each part reads tables of one mode, "
@@ -103,12 +109,34 @@ class SourceAccessRefusal(Exception):
         return detail
 
 
+UNRESOLVABLE_CAUSES: frozenset[str] = frozenset(
+    {
+        "registry_unreadable",
+        "connections_unreadable",
+        "invalid_stored_mode",
+        "connection_not_bigquery",
+        "project_unresolvable",
+    }
+)
+
+
+class EnforcementUnresolvable(SourceAccessRefusal):
+    def __init__(self, cause: str, *, user_id: str | None = None) -> None:
+        if cause not in UNRESOLVABLE_CAUSES:
+            raise ValueError(f"unknown enforcement resolution failure: {cause!r}")
+        super().__init__("enforcement_unresolvable", user_id=user_id)
+        self.cause = cause
+
+
 def refuse_unsupported_bigquery_path(user: object, *, hint: str, row: dict | None, resolver: object = None) -> None:
     from src.source_access import modes
 
     if not modes.is_bigquery_row(row):
         return
     if not (resolver or modes.ModeResolver()).is_passthrough(row):
+        from src.source_access.bq_references import assert_service_rows_admissible
+
+        assert_service_rows_admissible(user, [row])
         return
     from app.auth.session_binding import acting_user_id
 
@@ -127,6 +155,26 @@ def refuse_passthrough_bigquery_sql(user: object, *, hint: str, statements: Iter
     from app.auth.session_binding import acting_user_id
 
     raise SourceAccessRefusal("passthrough_path_unsupported", hint=hint, user_id=acting_user_id(user))
+
+
+def refuse_passthrough_statement(user: object, sql: str) -> None:
+    from src.source_access import modes
+
+    protection = modes.bigquery_read_posture().protection
+    if protection.touches(sql):
+        from app.auth.session_binding import acting_user_id
+
+        refusal = protection.refusal(sql)
+        refusal.user_id = acting_user_id(user)
+        raise refusal
+    if not protection:
+        return
+    from src.source_access.bq_references import assert_service_rows_admissible
+    from src.source_access.read_guard import rows_named_by
+
+    snapshot = modes.current_snapshot()
+    service = [r for r in snapshot.rows if (r.get("query_mode") or "") == "remote" and not snapshot.is_protected(r)]
+    assert_service_rows_admissible(user, rows_named_by(sql, service))
 
 
 def tables_visible_to(user: object, names: Iterable[str]) -> bool:

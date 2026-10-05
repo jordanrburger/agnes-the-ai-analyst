@@ -109,7 +109,7 @@ def test_overview_unknown_chain_keeps_ledger_figures(env, chain):
     body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
     assert body["chain"] == {"balance_usd": None, "error": "chain_unavailable", "observed_at": None}
     assert body["current"]["ledger_balance_usd"] == "5" and body["current"]["available_usd"] == "5"
-    assert not [a for a in body["attention"] if a["kind"] == "low_balance"]
+    assert not [a for a in body["action_items"] if a["kind"] == "low_balance"]
 
 
 def test_overview_no_journal_available_null(env, chain):
@@ -126,7 +126,9 @@ def test_overview_reader_cannot_control(env, chain):
     r = env["client"].get(f"{API}/overview", headers=reader)
     assert r.status_code == 200, r.text
     assert r.json()["can_control"] is False
+    assert r.json()["can_manage_notices"] is False
     assert env["client"].get(f"{API}/overview", headers=env["fin"]).json()["can_control"] is True
+    assert env["client"].get(f"{API}/overview", headers=env["fin"]).json()["can_manage_notices"] is True
     assert env["client"].get(f"{API}/overview", headers=env["admin"]).json()["can_control"] is True
     assert env["client"].post(f"{API}/freeze", headers=reader, json={"reason": "x"}).status_code == 403
     assert env["client"].get(f"{API}/overview", headers=env["owner"]).status_code == 403
@@ -145,10 +147,10 @@ def test_overview_attention_live_conditions(env, chain, monkeypatch):
     monkeypatch.setattr("app.api.wallet_finance.get_value", fake)
     _halt(env)
     body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
-    kinds = [a["kind"] for a in body["attention"]]
+    kinds = [a["kind"] for a in body["action_items"]]
     assert kinds == ["reconciliation_halted", "low_balance"]
-    assert all(a["source"] == "live" for a in body["attention"])
-    assert body["attention"][0]["key"] == f"reconciliation_halted:wallet:{env['wallet']['id']}"
+    assert all(a["source"] == "live" for a in body["action_items"])
+    assert body["action_items"][0]["key"] == f"reconciliation_halted:wallet:{env['wallet']['id']}"
     assert body["reconciliation"]["status"] == "halted"
     assert body["reconciliation"]["halted_reason"]
     assert body["low_balance_threshold_usd"] == "100"
@@ -591,7 +593,7 @@ def test_overview_bad_settings_fall_back_to_defaults(env, chain, monkeypatch, ca
         with caplog.at_level(logging.WARNING):
             r = env["client"].get(f"{API}/overview", headers=env["fin"])
         assert r.status_code == 200, r.text
-        assert "overdue_settlement" in [a["kind"] for a in r.json()["attention"]]
+        assert "overdue_settlement" in [a["kind"] for a in r.json()["action_items"]]
     assert "unresolved_alert_minutes" in caplog.text
 
 
@@ -652,7 +654,7 @@ def test_merchant_reason_kept_for_limits_and_reset(env):
     )
 
 
-def test_merchant_identities_are_looked_up_once_per_request(env, monkeypatch):
+def test_merchant_identities_are_joined_not_looked_up(env, monkeypatch):
     from src.repositories import users_repo
 
     for i in range(3):
@@ -669,7 +671,7 @@ def test_merchant_identities_are_looked_up_once_per_request(env, monkeypatch):
     monkeypatch.setattr(cls, "get_by_id", counting)
     rows = env["client"].get(f"{API}/merchants", headers=env["fin"]).json()
     assert sum(1 for r in rows if r["status_changed_by"]) == 3
-    assert asked.count("owner1") == 1
+    assert asked.count("owner1") == 0
 
 
 def test_purchase_detail_block_time_falls_back_to_the_chain_event(env):
@@ -718,3 +720,23 @@ def test_notice_of_an_old_wallet_keeps_that_wallets_incident(env):
     assert f"overdue_settlement:wallet:{old}" in keys
     orphan = next(n for n in notices.values() if n["related"] is None)
     assert orphan["incident_key"] == f"notice:{orphan['id']}"
+
+
+def test_person_lookup_only_for_people_on_wallet_records(env):
+    reader = _reader(env)
+
+    def lookup(user_id):
+        return env["client"].get(f"{API}/finance/people/{user_id}", headers=reader)
+
+    holder = lookup("owner1")
+    assert holder.status_code == 200, holder.text
+    assert holder.json() == {"id": "owner1", "name": "Owner", "email": "owner@test.com", "deleted": False}
+    assert lookup("admin1").status_code == 200
+    unrelated = lookup("fin1")
+    assert unrelated.status_code == 404 and unrelated.json()["detail"]["code"] == "user_not_found"
+    assert lookup("nobody").status_code == 404
+    env["repo"].enqueue_notice("p1", "wallet.topup", {"grant": "wallet"}, {"amount_atomic": USD})
+    notice_id = env["client"].get(f"{API}/notices", headers=env["fin"]).json()["notices"][0]["id"]
+    assert env["client"].put(f"{API}/notices/{notice_id}/acknowledgement", headers=env["fin"]).status_code == 200
+    assert lookup("fin1").status_code == 200
+    assert env["client"].get(f"{API}/finance/people/owner1", headers=env["owner"]).status_code == 403

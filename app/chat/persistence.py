@@ -187,6 +187,7 @@ class ChatRepository:
         delegation_depth: int = 0,
         profile_context: Optional[dict] = None,
         origin: Optional[str] = None,
+        memory_off: bool = False,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id instead of taking a
         generated ``chat_<hex>`` one. Needed when an external turn engine
@@ -212,7 +213,12 @@ class ChatRepository:
                 delegation_depth=delegation_depth,
                 profile_context=profile_context,
                 origin=origin,
+                memory_off=memory_off,
             )
+        if memory_off:
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("a conversation without memory (chat_sessions.memory_off)")
         if profile_context is not None:
             # A3: no `profile_context` column here and none coming. Unlike
             # the 0145 marker below, this one cannot be dropped: a companion

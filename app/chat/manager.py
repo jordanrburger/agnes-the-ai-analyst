@@ -2067,6 +2067,7 @@ class ChatManager:
         profile_context: str | None = None,
         delegation_depth: int = 0,
         profile_context_json: dict | None = None,
+        memory_off: bool = False,
         keep_session_ids: set[str] | None = None,
         origin: str | None = None,
     ) -> ChatSession:
@@ -2195,6 +2196,7 @@ class ChatManager:
             delegation_depth=delegation_depth,
             profile_context=profile_context_json,
             origin=origin if origin is not None else _default_origin_for_surface(surface, agent_id),
+            memory_off=memory_off,
         )
         # Record it in-process only where the backend cannot and the
         # fail-closed fallback would get it wrong — in practice an agent-API

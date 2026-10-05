@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import weakref
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -26,8 +25,6 @@ STORED_MATERIALIZED_HINT = (
     "tables it was built from, so it is not served while some BigQuery tables read as each person. It is served "
     "again once no BigQuery table reads as each person."
 )
-
-_GATES: weakref.WeakKeyDictionary[Any, StoredResultGate] = weakref.WeakKeyDictionary()
 
 
 def parse_record(record: Any) -> list[NamedReference] | None:
@@ -55,12 +52,12 @@ class StoredResultGate:
         default_project: str | None = None,
         unreadable: bool = False,
     ) -> None:
-        from src.source_access.modes import ModeResolver, is_bigquery_row
+        from src.source_access.modes import ModeResolver, _FixedModes, is_bigquery_row
 
-        self.resolver = resolver or ModeResolver()
         bigquery = [r for r in rows if is_bigquery_row(r)]
+        self.resolver = resolver or (ModeResolver() if bigquery else _FixedModes(set()))
         self._unreadable = unreadable
-        self.active = unreadable or any(self.resolver.is_passthrough(r) for r in bigquery)
+        self.active = unreadable or any(self.resolver.is_protected(r) for r in bigquery)
         self._targets = (
             RegistryTargets.from_rows(bigquery, resolver=self.resolver, default_project=default_project)
             if self.active and not unreadable
@@ -68,28 +65,10 @@ class StoredResultGate:
         )
 
     @classmethod
-    def load(cls, *, resolver: Any = None, rows: Iterable[Mapping[str, Any]] | None = None) -> StoredResultGate:
-        from src.source_access.modes import default_data_project
-
-        if rows is None:
-            from src.repositories import table_registry_repo
-
-            try:
-                rows = list(table_registry_repo().list_by_source("bigquery"))
-            except Exception:
-                logger.exception("stored service results: registry unreadable; withholding BigQuery results")
-                return cls([], resolver=resolver, unreadable=True)
-        return cls(rows, resolver=resolver, default_project=default_data_project())
-
-    @classmethod
     def for_resolver(cls, resolver: Any) -> StoredResultGate:
-        if resolver is None:
-            return cls.load()
-        gate = _GATES.get(resolver)
-        if gate is None:
-            gate = cls.load(resolver=resolver)
-            _GATES[resolver] = gate
-        return gate
+        from src.source_access.modes import ModeResolver
+
+        return (resolver or ModeResolver()).snapshot.stored_gate()
 
     def withholds(self, record: Any, *, bigquery_sourced: bool = True) -> bool:
         if not self.active:
@@ -102,7 +81,7 @@ class StoredResultGate:
     def materialized_input_withheld(self, row: Mapping[str, Any]) -> bool:
         if not self.active or not _is_materialized_bigquery(row):
             return False
-        if self.resolver.is_passthrough(row):
+        if self.resolver.is_protected(row):
             return True
         return self.withholds(materialized_record(str(row.get("id") or "")))
 
@@ -163,7 +142,7 @@ def materialized_withheld(row: Mapping[str, Any] | None, *, resolver: Any = None
     gate = StoredResultGate.for_resolver(resolver)
     if not gate.active:
         return False
-    if gate.resolver.is_passthrough(row):
+    if gate.resolver.is_protected(row):
         return True
     return gate.withholds(materialized_record(str((row or {}).get("id") or "")))
 

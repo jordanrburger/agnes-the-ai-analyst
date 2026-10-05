@@ -110,9 +110,8 @@ def test_table_override_decides_the_path(pt, connection_mode, override, expected
     from app.api.query import _passthrough_bq_or_none
 
     set_bigquery_connection_mode(connection_mode)
-    result = _passthrough_bq_or_none(
-        {"id": "admin1", "email": "admin@test.com"}, None, rows=[{**UE_ROW, "enforcement_mode": override}]
-    )
+    row = {**UE_ROW, "id": "bq.fin.ue_alt", "source_table": "ue_alt", "enforcement_mode": override}
+    result = _passthrough_bq_or_none({"id": "admin1", "email": "admin@test.com"}, None, rows=[row])
 
     assert ("passthrough" if result is not None else None) == expected
 
@@ -258,3 +257,42 @@ def test_rebuild_withholds_every_bigquery_view_when_the_registry_is_unreadable(m
     assert _view_withheld_for_passthrough("bigquery", "svc", "remote", withheld)
     assert not _view_withheld_for_passthrough("keboola", "orders", "remote", withheld)
     assert not _view_withheld_for_passthrough("bigquery", "svc", "local", withheld)
+
+
+def test_attaching_views_requires_an_explicit_passthrough_set():
+    import inspect
+
+    from src.orchestrator import SyncOrchestrator
+
+    parameter = inspect.signature(SyncOrchestrator._attach_and_create_views).parameters["passthrough_views"]
+    assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
+    assert parameter.default is inspect.Parameter.empty
+    with pytest.raises(TypeError):
+        SyncOrchestrator()._attach_and_create_views(None, "bigquery", "unused.duckdb")
+
+
+def test_the_rebuild_a_mode_change_queues_drops_the_master_view(mixed_instance, monkeypatch):
+    import app.api.admin as admin
+    from src.orchestrator import SyncOrchestrator
+
+    set_bigquery_connection_mode("service", connection_id="bq-pt", default=False)
+    SyncOrchestrator().rebuild()
+    assert _read("SELECT v FROM ue") == [("passthrough-row-read-as-service",)]
+    before = admin.bigquery_state_now()
+
+    set_bigquery_connection_mode("passthrough", connection_id="bq-pt", default=False)
+    monkeypatch.setattr("connectors.bigquery.extractor.rebuild_from_registry", lambda conn=None: {})
+
+    class _Inline:
+        def add_task(self, fn, *args, **kwargs):
+            fn(*args, **kwargs)
+
+    assert admin.rebuild_bigquery_extract_if_changed(_Inline(), before) is True
+    from src.db import get_analytics_db_readonly
+
+    conn = get_analytics_db_readonly()
+    try:
+        assert "ue" not in _views(conn)
+        assert "svc" in _views(conn)
+    finally:
+        conn.close()

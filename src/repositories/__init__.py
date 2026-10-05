@@ -70,7 +70,7 @@ from src.db import get_analytics_db, get_system_db
 # and several test harnesses ``importlib.reload`` this module, which would mint
 # a new class and silently unbind the app-wide 501 handler. See
 # ``src/repository_errors.py``.
-from src.repository_errors import PoliciedRowDistributionError, RequiresPostgresBackend
+from src.repository_errors import BigQueryRegistryIdTaken, PoliciedRowDistributionError, RequiresPostgresBackend
 
 if TYPE_CHECKING:
     from src.repositories.wallet_finance_pg import WalletFinancePgRepository
@@ -80,6 +80,7 @@ __all__ = [
     "get_analytics_db",
     "use_pg",
     "RequiresPostgresBackend",
+    "BigQueryRegistryIdTaken",
     "PoliciedRowDistributionError",
     # Core user / RBAC cluster
     "users_repo",
@@ -213,6 +214,7 @@ __all__ = [
     "chat_uploads_repo",
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
+    "memory_signals_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
     "sharepoint_state_repo",
     # SharePoint crawl per-file state (ctag/failed_items/empty_items) — Postgres-only
@@ -237,6 +239,8 @@ __all__ = [
     "google_group_sync_state_repo",
     "source_user_credentials_repo",
     "source_oauth_flows_repo",
+    "group_sync_state_repo",
+    "source_enforcement_snapshot_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_tables_repo",
@@ -253,6 +257,7 @@ __all__ = [
     "artifact_decisions_repo",
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
+    "client_sessions_repo",
     # Knowledge item follow-ups (0123_knowledge_item_follow_ups) — Postgres-only
     "knowledge_follow_ups_repo",
     # Human annotations on a session (0138_session_annotations) — Postgres-only
@@ -839,6 +844,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "memory_detection_runs": {
         PG: ("src.repositories.memory_detection_runs_pg", "MemoryDetectionRunsPgRepository"),
     },
+    "memory_signals": {
+        PG: ("src.repositories.memory_signals_pg", "MemorySignalsPgRepository"),
+    },
     # SharePoint crawl/facts per-connection state (horizontal-scale
     # extraction workers) — POSTGRES-ONLY, A3 ratchet: no DuckDB backend.
     # Never resolved directly on a DuckDB-backed instance — the caller
@@ -908,6 +916,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "source_oauth_flows": {
         PG: ("src.repositories.source_oauth_flows_pg", "SourceOAuthFlowsPgRepository"),
     },
+    "group_sync_state": {
+        PG: ("src.repositories.group_sync_state_pg", "GroupSyncStatePgRepository"),
+    },
+    "source_enforcement_snapshot": {
+        PG: ("src.repositories.source_enforcement_snapshot_pg", "SourceEnforcementSnapshotPgRepository"),
+    },
     # App-owned tables for hosted data apps (write-back declarations,
     # migration 0120_data_app_tables) — POSTGRES-ONLY, A3 ratchet: brand-new
     # app-state table, no DuckDB backend.
@@ -957,6 +971,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # raises RequiresPostgresBackend, which app/main.py turns into a 501.
     "session_facets": {
         PG: ("src.repositories.session_facets_pg", "SessionFacetsPgRepository"),
+    },
+    "client_sessions": {
+        PG: ("src.repositories.client_sessions_pg", "ClientSessionsPgRepository"),
     },
     # Human annotations on a session (0138_session_annotations) —
     # POSTGRES-ONLY under the A3 ratchet, same shape as session_facets above.
@@ -1520,6 +1537,10 @@ def memory_detection_runs_repo() -> Any:
     return _build("memory_detection_runs")
 
 
+def memory_signals_repo() -> Any:
+    return _build("memory_signals")
+
+
 # SharePoint crawl/facts per-connection state — POSTGRES-ONLY. Callers go
 # through connectors.sharepoint.state_store, which checks use_pg() itself
 # before ever calling this factory, so RequiresPostgresBackend never reaches
@@ -1615,6 +1636,14 @@ def source_oauth_flows_repo() -> Any:
     return _build("source_oauth_flows")
 
 
+def group_sync_state_repo() -> Any:
+    return _build("group_sync_state")
+
+
+def source_enforcement_snapshot_repo() -> Any:
+    return _build("source_enforcement_snapshot")
+
+
 # App-owned tables for hosted data apps (write-back declarations) —
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance;
 # the app tables REST/CLI/MCP surface (a later task) lets that propagate to
@@ -1680,6 +1709,10 @@ def artifact_decisions_repo() -> Any:
 # RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
 def session_facets_repo() -> Any:
     return _build("session_facets")
+
+
+def client_sessions_repo() -> Any:
+    return _build("client_sessions")
 
 
 # Human annotations on a session (0138_session_annotations) — POSTGRES-ONLY.

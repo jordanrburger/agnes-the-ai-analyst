@@ -20,14 +20,17 @@ PRINCIPALS = (
     "admin",
     "manager",
     "reader",
+    "investigator",
     "plain",
     "agent_pat",
     "restricted_agent",
     "chat",
 )
 DENIED = frozenset({401, 403})
-FINANCE_READERS = frozenset({"admin", "manager", "reader", "restricted_agent", "chat"})
+FINANCE_READERS = frozenset({"admin", "manager", "reader", "investigator", "restricted_agent", "chat"})
 HUMAN_MANAGERS = frozenset({"admin", "manager"})
+NOTICE_MANAGERS = frozenset({"admin", "manager", "investigator"})
+HUMANS = frozenset({"admin", "manager", "reader", "investigator", "plain"})
 
 
 def _bearer(token: str) -> dict:
@@ -82,12 +85,14 @@ def env(tmp_path, monkeypatch, pg_engine):
     users_repo().create(id="manager1", email="manager@test.com", name="Manager")
     users_repo().create(id="reader1", email="reader@test.com", name="Reader")
     users_repo().create(id="plain1", email="plain@test.com", name="Plain")
+    users_repo().create(id="investigator1", email="investigator@test.com", name="Investigator")
     everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)["id"]
-    for uid in ("manager1", "reader1", "plain1"):
+    for uid in ("manager1", "reader1", "plain1", "investigator1"):
         user_group_members_repo().add_member(uid, everyone, source="system_seed")
     resource_grants_repo().create(everyone, "chat", "chat", assigned_by="test")
     _grant("manager1", "default")
     _grant("reader1", "finance-read")
+    _grant("investigator1", "finance-investigate")
     agents_repo().create(
         id="ag_mgr",
         owner_user_id="manager1",
@@ -133,12 +138,16 @@ def env(tmp_path, monkeypatch, pg_engine):
         now=datetime.now(UTC),
         settings=ReservationSettings(duplicate_window_s=600, max_purchase_atomic=10 * USD, reserved_lease_s=60),
     )
+    repo.enqueue_notice("matrix", "wallet.low_balance", {"grant": "wallet"}, {"balance_atomic": USD})
+    with pg_engine.begin() as conn:
+        notice_id = conn.execute(sa.text("SELECT id FROM wallet_notices WHERE dedupe_key = 'matrix'")).scalar_one()
     chain = FakeChain(balances={ADDR.lower(): 42 * USD})
     monkeypatch.setattr("app.api.wallet_finance.chain_client", lambda network: chain)
     headers = {
         "admin": _bearer(admin_token),
         "manager": _bearer(create_access_token("manager1", "manager@test.com")),
         "reader": _bearer(create_access_token("reader1", "reader@test.com")),
+        "investigator": _bearer(create_access_token("investigator1", "investigator@test.com")),
         "plain": _bearer(create_access_token("plain1", "plain@test.com")),
         "agent_pat": _agent_pat("manager1", "manager@test.com", "ag_mgr"),
         "restricted_agent": _bearer(mint_agent_session_jwt(agent_session.id)),
@@ -148,7 +157,12 @@ def env(tmp_path, monkeypatch, pg_engine):
         "client": client,
         "engine": pg_engine,
         "headers": headers,
-        "ids": {"purchase": purchase["id"], "mandate": mandate["id"], "merchant": merchant["id"]},
+        "ids": {
+            "purchase": purchase["id"],
+            "mandate": mandate["id"],
+            "merchant": merchant["id"],
+            "notice": notice_id,
+        },
     }
 
 
@@ -166,6 +180,12 @@ READS = {
     "allowances": ("GET", "/allowances", {}),
     "merchants": ("GET", "/merchants", {}),
     "notices": ("GET", "/notices", {}),
+    "notice_detail": ("GET", "/notices/{notice}", {}),
+    "trend": ("GET", "/finance/trend", {}),
+    "trend_chain": ("GET", "/finance/trend", {"params": {"basis": "chain"}}),
+    "top": ("GET", "/finance/top", {"params": {"dimension": "merchant"}}),
+    "agents": ("GET", "/finance/agents", {}),
+    "mandate_detail": ("GET", "/finance/mandates/{mandate}", {}),
 }
 
 CONTROLS = {
@@ -197,6 +217,10 @@ CONTROLS = {
         {"json": {"reason": "matrix"}},
         HUMAN_MANAGERS,
     ),
+    "notice_acknowledgement": ("PUT", "/notices/{notice}/acknowledgement", {}, NOTICE_MANAGERS),
+    "notice_resolution": ("PUT", "/notices/{notice}/resolution", {"json": {"note": "matrix"}}, NOTICE_MANAGERS),
+    "notice_settings_read": ("GET", "/notice-settings", {}, HUMANS),
+    "notice_settings_put": ("PUT", "/notice-settings", {"json": {"email_mode": "urgent"}}, HUMANS),
     "owner_revocation": (
         "DELETE",
         "/mandates/{mandate}",
@@ -263,7 +287,7 @@ def test_access_usage_reads_for_finance_readers(env):
     )
     path = f"/access/{cred['access_id']}/usage"
     outcome = {p: _call(env, "GET", path, {}, p).status_code for p in PRINCIPALS if p != "plain"}
-    finance = {p for p in outcome if p in HUMAN_MANAGERS | {"reader"}}
+    finance = {p for p in outcome if p in HUMAN_MANAGERS | {"reader", "investigator"}}
     assert {p: code for p, code in outcome.items() if p in finance} == dict.fromkeys(finance, 200)
     assert all(code in DENIED | {404} for p, code in outcome.items() if p not in finance)
     assert _call(env, "GET", "/access/nope/usage", {}, "reader").status_code == 404
@@ -272,3 +296,27 @@ def test_access_usage_reads_for_finance_readers(env):
 def test_can_control_matches_what_controls_accept(env):
     flags = {p: _call(env, "GET", "/overview", {}, p).json()["can_control"] for p in FINANCE_READERS}
     assert flags == {p: p in HUMAN_MANAGERS for p in FINANCE_READERS}
+
+
+def test_can_manage_notices_matches_what_the_notice_routes_accept(env):
+    flags = {p: _call(env, "GET", "/overview", {}, p).json()["can_manage_notices"] for p in FINANCE_READERS}
+    assert flags == {p: p in NOTICE_MANAGERS and p not in {"restricted_agent", "chat"} for p in FINANCE_READERS}
+    listed = {p: _call(env, "GET", "/notices", {}, p).json()["can_manage_notices"] for p in FINANCE_READERS}
+    assert listed == flags
+
+
+def test_investigator_has_no_spending_controls(env):
+    assert _call(env, "GET", "/overview", {}, "investigator").json()["can_control"] is False
+    for route in ("freeze", "allowance_put", "merchant_patch", "finance_revocation", "resume_scan"):
+        method, path, kwargs, _allowed = CONTROLS[route]
+        assert _call(env, method, path, kwargs, "investigator").status_code in DENIED, route
+
+
+def test_investigator_and_reader_become_notice_recipients(env):
+    from src.wallet.notices import _grant_holders, notice_eligibility
+
+    holders = _grant_holders()
+    assert {"manager1", "reader1", "investigator1"} <= set(holders)
+    assert "plain1" not in holders
+    assert notice_eligibility("reader1") == "wallet_notices"
+    assert notice_eligibility("plain1") == "addressed_only"

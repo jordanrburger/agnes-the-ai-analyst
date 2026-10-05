@@ -277,6 +277,31 @@ _Avoid_: Beta, experiment, feature flag (a UI preview is one page, and the ratin
 A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
 _Avoid_: Tag, ping
 
+## Agents
+
+The agents people talk to — each person's default agent in web chat and the named, scoped agents they configure — and what an agent keeps between conversations.
+
+**Memory Notebook**:
+An agent's private set of Memory Notes, kept between conversations and used only by that agent; its owner can inspect and curate it. The owner decides whether the agent may write to it: not at all, by proposing notes for approval, or directly.
+_Avoid_: Agent memory (alone), memory (alone; corporate memory is the organization's shared knowledge, a different thing), knowledge base
+
+**Memory Note**:
+One short statement in a Memory Notebook, such as a standing preference for how answers should look or what a person works on. A note the agent proposes is either Stated (the person said it outright) or Observed (the agent noticed it across a conversation and says what it saw). A note counts only once it is active, and it may replace an older note, which is retired when the replacement becomes active.
+_Avoid_: Memory (for one item), fact, preference, Decision
+
+**User Memory**:
+The Memory Notebook of a person's default agent, as their own conversations with it use it: the active notes are read when a conversation starts, and the agent may propose new ones. It exists only on an instance that turned it on; a person can turn it off for themselves, and can start a single conversation without it.
+_Avoid_: Personalization, profile, chat history, long-term memory
+
+**Conversation without memory**:
+A conversation the person started with memory off: it loads none of their Memory Notes and the agent proposes none. The choice is made before the first message and cannot change afterwards.
+_Avoid_: Incognito chat, private chat (it is saved like any other), temporary chat
+
+## Corporate Memory
+
+**Memory Signal**:
+A sign, found by session analysis in a conversation, that knowledge about the organization was taught, corrected, discovered after a long search, or found missing — stored with a verbatim quote as evidence. Input to Corporate Memory, never delivered to agents on its own.
+_Avoid_: Signal (alone), lesson, insight
 ## Source Access
 
 Whose identity a data source sees when Agnes reads it for someone.
@@ -375,6 +400,14 @@ _Avoid_: Unexplained difference, discrepancy
 A recorded alert about the Agent Wallet that a person acknowledges and resolves; it stays until someone resolves it.
 _Avoid_: Alert (alone), notification (the delivery of a notice)
 
+**Needs action**:
+The Overview list of Live Conditions and unresolved Wallet Notices about a condition or an investigation, whatever their age.
+_Avoid_: Attention queue, alerts
+
+**Recent activity**:
+The Overview list of Wallet Notices that only inform, from the attention window, resolved or not.
+_Avoid_: Feed, history
+
 **Live Condition**:
 An ongoing state of the Agent Wallet detected now — low balance, a halted scan, an overdue settlement — that ends by itself when the state ends and cannot be acknowledged.
 _Avoid_: Alert, incident, Wallet Notice
@@ -383,9 +416,21 @@ _Avoid_: Alert, incident, Wallet Notice
 A person who may read and export Agent Wallet records but cannot use any control.
 _Avoid_: Auditor, viewer, controller (as a role name)
 
+**Agent Wallet investigator**:
+A person who may read and export Agent Wallet records and acknowledge or resolve its notices but cannot use any spending control.
+_Avoid_: Analyst, finance operator
+
 **Remaining Exposure**:
 The pending money a control does not stop — signed Wallet Purchases that can still settle after a freeze, block or revocation.
 _Avoid_: Risk, outstanding amount
+
+## Access
+
+Who may reach what in Agnes, and where the groups that decide it come from.
+
+**Group Source**:
+A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace or Okta. It only reads; it never changes the directory.
+_Avoid_: Group sync provider, directory connector, source
 
 ## CLI
 

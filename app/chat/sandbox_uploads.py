@@ -304,6 +304,17 @@ def record_archive_uploads(chat_id: str, entries: list[UploadEntry]) -> None:
         logger.debug("kai workspace: could not record the archive's uploads for %s", chat_id, exc_info=True)
 
 
+def clear_archive_uploads(chat_id: str) -> None:
+    if not chat_id:
+        return
+    try:
+        from app.coordination.factory import coordination
+
+        coordination().kv_delete(_archive_record_key(chat_id))
+    except Exception:
+        logger.debug("kai workspace: could not clear the archive record for %s", chat_id, exc_info=True)
+
+
 def archive_uploads(chat_id: str) -> dict[str, tuple[int, int, int]] | None:
     """What the last workspace tarball served to ``chat_id`` carried, or
     ``None`` when this deployment has no record of one.

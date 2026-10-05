@@ -74,6 +74,7 @@ import threading
 import time
 import uuid
 from base64 import urlsafe_b64encode
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -1462,6 +1463,73 @@ def _memory_rule_members(
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
 
 
+def _user_memory_arcname() -> str:
+    from app.chat.user_memory_rules import USER_MEMORY_FILENAME
+
+    return f"{RULES_SUBDIR}/{USER_MEMORY_FILENAME}"
+
+
+def _chat_user_memory_available() -> bool:
+    from app.chat.user_memory import chat_user_memory_available
+
+    return chat_user_memory_available()
+
+
+def _agent_row(agent_id: str) -> dict[str, Any] | None:
+    from src.repositories import agents_repo
+
+    return agents_repo().get_by_id(agent_id)
+
+
+def _as_utc(moment: datetime) -> datetime:
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+def _active_notes_in_budget(agent_id: str, as_of: datetime | None) -> list[dict[str, Any]]:
+    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
+    from src.repositories import agent_memories_repo
+
+    notes = agent_memories_repo().list_active(agent_id)
+    if as_of is not None:
+        cutoff = _as_utc(as_of)
+        notes = [note for note in notes if note.get("activated_at") is None or _as_utc(note["activated_at"]) <= cutoff]
+    in_budget, _shadowed = select_in_budget(notes, _MEMORY_BUDGET_CHARS)
+    return in_budget
+
+
+def _user_memory_agent(session: Any, owner: dict[str, Any] | None) -> dict[str, Any] | None:
+    from app.chat.user_memory import session_agent_in_scope
+
+    if not _chat_user_memory_available():
+        return None
+    agent_id = getattr(session, "agent_id", None)
+    if session is None or not agent_id:
+        return None
+    try:
+        agent = _agent_row(agent_id)
+    except Exception:
+        logger.exception("kai workspace: user memory agent lookup failed")
+        return None
+    if not session_agent_in_scope(session, agent, owner.get("id") if owner else None):
+        return None
+    return agent
+
+
+def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes]:
+    from app.chat.user_memory import memory_on_for
+
+    if not memory_on_for(session, agent):
+        return {}
+    try:
+        from app.chat.user_memory_rules import render_user_memory_rules
+
+        text = render_user_memory_rules(_active_notes_in_budget(agent["id"], getattr(session, "started_at", None)))
+    except Exception:
+        logger.exception("kai workspace: user memory rule file failed")
+        return {}
+    return {_user_memory_arcname(): text.encode("utf-8")}
+
+
 def _uploads_dir_for(session: Any) -> Path | None:
     """Where this session's chat uploads live, or ``None`` for a session that
     has none. They are packed at ``uploads/<name>``, the path the composer's
@@ -1748,12 +1816,12 @@ def _preview_skill_dir(session: Any) -> Path | None:
     return candidate if candidate.is_dir() else None
 
 
-def _build_workspace_archive(
+def _build_workspace_archive_once(
     session: Any = None,
     *,
     conn: Any = None,
     owner: dict[str, Any] | None = None,
-) -> bytes | None:
+) -> tuple[bytes | None, int]:
     """Pack this caller's workspace into the gzipped tar the engine expects,
     or ``None`` when there is nothing to ship.
 
@@ -1819,7 +1887,7 @@ def _build_workspace_archive(
     if not root.is_dir():
         if companion:
             raise CompanionRefused("companion_workspace_unavailable", 409)
-        return None
+        return None, 0
 
     # The agent overlay first: a persona REPLACES the rendered Workspace
     # Prompt (native parity — `_materialize_profile` writes the profile's
@@ -1846,6 +1914,9 @@ def _build_workspace_archive(
         # pinned agent contributes instructions only, through the profile.
         agent_members = {} if companion else {k: v for k, v in agent_members.items() if k == _AGENT_MEMORY_ARCNAME}
         agent_members.update(profile_members)
+    memory_agent = None if profile_members else _user_memory_agent(session, owner)
+    if memory_agent is not None:
+        agent_members.pop(_AGENT_MEMORY_ARCNAME, None)
     claude_md = None
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
         claude_md = _workspace_prompt_for(session, override_active=override_active)
@@ -1919,6 +1990,10 @@ def _build_workspace_archive(
     # convergence, and "server-managed" has to mean the same thing here.
     paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
     synthesized.update(_memory_rule_members(session, conn, owner))
+    if _chat_user_memory_available():
+        paths.pop(_user_memory_arcname(), None)
+    if memory_agent is not None:
+        synthesized.update(_user_memory_members(session, memory_agent))
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
         # Whatever the CLAUDE.md is — the render, or the template's own file
         # shipped verbatim in override mode — it must ask for the ```sources
@@ -1943,6 +2018,8 @@ def _build_workspace_archive(
         from app.chat.marketplace_payload import plugin_path_hooks
 
         root_members = _plugin_root_members(plugin_roots, overlay, paths, synthesized)
+        if _chat_user_memory_available():
+            root_members.pop(_user_memory_arcname(), None)
         budget = _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES
         if _workspace_member_bytes(paths, {**synthesized, **root_members}) > budget:
             logger.warning("kai workspace: plugin roots do not fit the archive, shipping flattened components only")
@@ -2041,7 +2118,7 @@ def _build_workspace_archive(
             members += 1
 
     if members == 0:
-        return None
+        return None, 0
     archive = buffer.getvalue()
     if len(archive) > _MAX_WORKSPACE_ARCHIVE_BYTES:
         raise HTTPException(status_code=500, detail="kai_workspace_too_large")
@@ -2068,7 +2145,52 @@ def _build_workspace_archive(
         len(archive),
         int((time.monotonic() - started) * 1000),
     )
-    return archive
+    return archive, members
+
+
+def _verify_workspace_archive(archive: bytes, *, expected_members: int) -> None:
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(archive), mode="rb") as gz:
+            with tarfile.open(fileobj=gz, mode="r|") as tar:
+                found = sum(1 for _ in tar)
+            while gz.read(1 << 20):
+                pass
+    except (OSError, EOFError, tarfile.TarError) as exc:
+        raise ValueError(f"unreadable archive: {exc}") from exc
+    if found != expected_members:
+        raise ValueError(f"members {found} != expected {expected_members}")
+
+
+def _build_workspace_archive(
+    session: Any = None,
+    *,
+    conn: Any = None,
+    owner: dict[str, Any] | None = None,
+) -> bytes | None:
+    last: Exception | None = None
+    for attempt in (1, 2):
+        packed = False
+        try:
+            archive, members = _build_workspace_archive_once(session, conn=conn, owner=owner)
+            if archive is None:
+                return None
+            packed = True
+            _verify_workspace_archive(archive, expected_members=members)
+        except (OSError, tarfile.TarError, ValueError) as exc:
+            last = exc
+            logger.warning("kai workspace archive attempt %d failed: %s", attempt, exc)
+            if packed:
+                sandbox_uploads.clear_archive_uploads(str(getattr(session, "id", "") or ""))
+            continue
+        logger.info(
+            "kai workspace archive verified: attempt=%d bytes=%d sha256=%s",
+            attempt,
+            len(archive),
+            hashlib.sha256(archive).hexdigest()[:16],
+        )
+        return archive
+    logger.error("kai workspace archive invalid after retry: %s", last)
+    raise HTTPException(status_code=500, detail="kai_workspace_invalid")
 
 
 @router.get(

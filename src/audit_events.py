@@ -495,7 +495,9 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.mandate.create": AuditEvent(
         "wallet.mandate.create", "mutation", "A Spending Mandate was created for an agent."
     ),
-    "wallet.mandate.read": AuditEvent("wallet.mandate.read", "read", "Spending Mandates were listed."),
+    "wallet.mandate.read": AuditEvent(
+        "wallet.mandate.read", "read", "Spending Mandates were listed, or one was read with its usage."
+    ),
     "wallet.mandate.revoke": AuditEvent("wallet.mandate.revoke", "mutation", "A Spending Mandate was revoked."),
     "wallet.overview.read": AuditEvent(
         "wallet.overview.read", "read", "The Agent Wallet overview (balance, outstanding and settled spend) was read."
@@ -519,11 +521,43 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.people.read": AuditEvent(
         "wallet.people.read", "read", "The people directory was searched to assign a Spending Allowance."
     ),
+    "wallet.person.read": AuditEvent(
+        "wallet.person.read", "read", "One person was looked up by id for an Agent Wallet person page."
+    ),
     "wallet.funding_users.read": AuditEvent(
         "wallet.funding_users.read", "read", "Funding Users were searched to filter Agent Wallet records."
     ),
     "wallet.merchant.read": AuditEvent("wallet.merchant.read", "read", "The Agent Wallet Merchants were listed."),
     "wallet.notices.read": AuditEvent("wallet.notices.read", "read", "The Agent Wallet notices were listed."),
+    "wallet.notice.read": AuditEvent(
+        "wallet.notice.read", "read", "One Agent Wallet notice was read with its workflow state."
+    ),
+    "wallet.notice.acknowledge": AuditEvent(
+        "wallet.notice.acknowledge", "mutation", "An Agent Wallet notice was acknowledged."
+    ),
+    "wallet.notice.resolve": AuditEvent(
+        "wallet.notice.resolve", "mutation", "An Agent Wallet notice was resolved with a note."
+    ),
+    "wallet.notice.auto_resolve": AuditEvent(
+        "wallet.notice.auto_resolve",
+        "mutation",
+        "Agnes resolved an Agent Wallet notice itself because the condition it reported recovered.",
+    ),
+    "wallet.notice_settings.read": AuditEvent(
+        "wallet.notice_settings.read", "read", "A person read their own Agent Wallet email preference."
+    ),
+    "wallet.notice_settings.update": AuditEvent(
+        "wallet.notice_settings.update", "mutation", "A person changed their own Agent Wallet email preference."
+    ),
+    "wallet.trend.read": AuditEvent(
+        "wallet.trend.read", "read", "The Agent Wallet daily spend trend for a period was read."
+    ),
+    "wallet.top.read": AuditEvent(
+        "wallet.top.read", "read", "The Merchants, Funding Users or agents with the most spend were read."
+    ),
+    "wallet.agents.read": AuditEvent(
+        "wallet.agents.read", "read", "The agents that spent or hold a Spending Mandate were searched."
+    ),
     "wallet.merchant.update": AuditEvent(
         "wallet.merchant.update", "mutation", "A Merchant was blocked, promoted or reset."
     ),
@@ -584,7 +618,9 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "Someone searched the x402 discovery catalog for services the Agent Wallet can pay.",
     ),
-    "jira.secret.set": AuditEvent("jira.secret.set", "mutation", "A Jira connector secret was set/rotated in the vault."),
+    "jira.secret.set": AuditEvent(
+        "jira.secret.set", "mutation", "A Jira connector secret was set/rotated in the vault."
+    ),
     "jira.secret.clear": AuditEvent(
         "jira.secret.clear", "mutation", "A Jira connector secret was cleared from the vault."
     ),
@@ -1501,7 +1537,9 @@ CATALOG: dict[str, AuditEvent] = {
         "disk and returns snippets of it, rather than only the summary counters.",
     ),
     "admin.agents_browse": AuditEvent(
-        "admin.agents_browse", "read", "An admin opened the cross-owner agent inventory (/admin/agents or GET /api/admin/agents)."
+        "admin.agents_browse",
+        "read",
+        "An admin opened the cross-owner agent inventory (/admin/agents or GET /api/admin/agents).",
     ),
     "admin.user_sessions_read": AuditEvent(
         "admin.user_sessions_read", "read", "An admin read a specific user's session list."
@@ -1568,6 +1606,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "memory.admin_audit_read": AuditEvent(
         "memory.admin_audit_read", "read", "An admin read the corporate-memory governance audit trail."
+    ),
+    "memory.signals_browse": AuditEvent(
+        "memory.signals_browse",
+        "read",
+        "An admin read memory signals: cross-user verbatim conversation quotes.",
     ),
     "sharepoint_connection.acl_snapshot_read": AuditEvent(
         "sharepoint_connection.acl_snapshot_read",
@@ -1797,8 +1840,7 @@ CATALOG: dict[str, AuditEvent] = {
     "process.restart.ack": AuditEvent(
         "process.restart.ack",
         "mutation",
-        "The scheduler answered a restart request — restarting, or declining because nothing would start "
-        "it again.",
+        "The scheduler answered a restart request — restarting, or declining because nothing would start it again.",
     ),
     # -- Per-connection retry-policy override (cost-levers task, lever A) ----
     "extraction.facts_retry_mode_set": AuditEvent(
@@ -2438,6 +2480,27 @@ CATALOG: dict[str, AuditEvent] = {
         "observability.otlp_status.read",
         "read",
         "An admin read the OTLP trace export status (collector host, header presence, content-export policy).",
+    ),
+    "group_source.read": AuditEvent("group_source.read", "read", "An admin read a group source's settings and health."),
+    "group_source.config_update": AuditEvent(
+        "group_source.config_update", "mutation", "A group source's settings were changed."
+    ),
+    "group_source.key_rotate": AuditEvent(
+        "group_source.key_rotate", "mutation", "A group source's signing key was generated or rotated."
+    ),
+    "group_source.test": AuditEvent("group_source.test", "read", "An admin tested a group source's connection."),
+    "group_source.state_change": AuditEvent(
+        "group_source.state_change", "mutation", "A group source was turned on or off."
+    ),
+    "group_source.enable": AuditEvent("group_source.enable", "mutation", "A group source was turned on."),
+    "group_source.disable": AuditEvent(
+        "group_source.disable", "mutation", "A group source was turned off and its memberships removed."
+    ),
+    "group_source.bindings_read": AuditEvent(
+        "group_source.bindings_read", "read", "An admin listed accounts bound to a group source."
+    ),
+    "group_source.binding_unlink": AuditEvent(
+        "group_source.binding_unlink", "mutation", "An account's binding to a group source was removed."
     ),
 }
 
