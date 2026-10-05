@@ -47,7 +47,6 @@
 .act-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 2px 0 0; }
 .act-head .page-lede { max-width: 62ch; }
 
-/* Shared segmented controls for period, rhythm metric and detail view. */
 .act-seg { display: inline-flex; gap: 4px; flex-wrap: wrap; }
 .act-seg__item {
     padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
@@ -79,7 +78,6 @@
 .act-grid--even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 @media (max-width: 960px) { .act-grid, .act-grid--even { grid-template-columns: 1fr; } }
 
-/* ── Your activity: five numbers, each with a line on what it means ── */
 .act-metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
 .act-metric { min-width: 0; gap: 6px; padding: 16px 18px; }
 .act-metric__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -826,8 +824,6 @@
     async function fetchJSON(url, expectedDay) {
         const r = await fetch(url, { credentials: 'same-origin' });
         if (!r.ok) throw new Error('HTTP ' + r.status);
-        // Use the server's HTTP date, not the browser clock. A midnight
-        // between the page and this read moves every token total's window.
         const responseDate = expectedDay && r.headers.get('Date');
         if (responseDate && new Date(responseDate).toISOString().slice(0, 10) !== expectedDay) {
             window.location.reload();
@@ -946,8 +942,6 @@
         loadSessions();
     });
 
-    // Rhythm is independent of the detail view. Native radios provide arrow
-    // navigation and one Tab stop; each panel keeps its chart and table together.
     const rhythmMetrics = ['sessions', 'tokens', 'prompts'];
     function rhythmFromUrl() {
         const value = new URL(window.location.href).searchParams.get('rhythm');
@@ -956,7 +950,6 @@
     function viewFromUrl() {
         const params = new URL(window.location.href).searchParams;
         const raw = (params.get('view') || params.get('tab') || '').trim().toLowerCase();
-        // Same legacy names as activity_summary.resolve_activity_view.
         const aliases = { token: 'tokens', data: 'queries', syncs: 'sync' };
         const name = Object.hasOwn(aliases, raw) ? aliases[raw] : raw;
         return Object.hasOwn(loaders, name) ? name : 'sessions';
@@ -1013,10 +1006,6 @@
         setReady(panel);
     }
 
-    // ── Tokens & cost ───────────────────────────────────────────────────
-    //    One fetch feeds the KPI, rhythm, and the summary panel up in "Your activity"
-    //    (total + cost + the four kinds) and the full breakdown view in the
-    //    record card.
     function fillTokenSummary(data) {
         const sum = document.getElementById('act-tokens-summary');
         const t = data.totals || {};
@@ -1273,7 +1262,6 @@
         }
     } catch (_) { /* storage off — the page opens at the top, as before */ }
 
-    // Back / Forward restores both independent selections from the URL.
     window.addEventListener('popstate', () => {
         activate(viewFromUrl(), false);
         activateRhythm(rhythmFromUrl(), false);
