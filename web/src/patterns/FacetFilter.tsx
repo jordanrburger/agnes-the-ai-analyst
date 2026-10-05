@@ -247,6 +247,8 @@ export function FacetFilter<T>({
   const button = useRef<HTMLButtonElement>(null)
   const menuEl = useRef<HTMLDivElement>(null)
   const wasOpen = useRef(false)
+  const openedByHover = useRef(false)
+  const focusPop = useRef(false)
   const popEl = useRef<HTMLDivElement>(null)
   const n = appliedCount(selection)
 
@@ -290,6 +292,64 @@ export function FacetFilter<T>({
   }, [open, single, openCat])
 
   useEffect(() => {
+    if (!focusPop.current) return
+    focusPop.current = false
+    popEl.current?.querySelector<HTMLInputElement>('input')?.focus()
+  }, [openCat])
+
+  const onMenuKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const menuNode = menuEl.current
+    const target = event.target as HTMLElement
+    if (!menuNode) return
+    const cats = Array.from(menuNode.querySelectorAll<HTMLButtonElement>('.fbar-cat__btn'))
+    const catIndex = cats.indexOf(target as HTMLButtonElement)
+    const inPop = popEl.current?.contains(target) ?? false
+    const move = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+    if (catIndex >= 0) {
+      if (move !== 0) {
+        event.preventDefault()
+        cats[(catIndex + move + cats.length) % cats.length]?.focus()
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault()
+        const key = target.closest<HTMLElement>('.fbar-cat')?.dataset.cat
+        if (!key) return
+        if (openCat === key) popEl.current?.querySelector<HTMLInputElement>('input')?.focus()
+        else {
+          focusPop.current = true
+          setOpenCat(key)
+        }
+      }
+      return
+    }
+    if (!inPop || !popEl.current) return
+    const isBox = target instanceof HTMLInputElement && target.type === 'checkbox'
+    const boxes = Array.from(
+      popEl.current.querySelectorAll<HTMLInputElement>(
+        '.fbar-menu__opt:not(.fbar-menu__opt--miss) input',
+      ),
+    )
+    if (!isBox) {
+      if (event.key === 'ArrowDown' && boxes[0]) {
+        event.preventDefault()
+        boxes[0].focus()
+      }
+      return
+    }
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      const catButton =
+        popEl.current.parentElement?.querySelector<HTMLButtonElement>('.fbar-cat__btn')
+      setOpenCat(null)
+      catButton?.focus()
+    } else if (move !== 0) {
+      event.preventDefault()
+      const i = boxes.indexOf(target as HTMLInputElement)
+      boxes[(i + move + boxes.length) % boxes.length]?.focus()
+    }
+  }
+
+  useEffect(() => {
+    if (!open) openedByHover.current = false
     const active = document.activeElement
     if (open && !single && !menuEl.current?.contains(active))
       menuEl.current?.querySelector<HTMLButtonElement>('.fbar-cat__btn')?.focus()
@@ -349,6 +409,7 @@ export function FacetFilter<T>({
           role="menu"
           aria-label={label}
           ref={menuEl}
+          onKeyDown={onMenuKey}
         >
           {facets.map((f) => {
             const picked = selection[f.key] ?? []
@@ -372,13 +433,25 @@ export function FacetFilter<T>({
                 className={single && catOpen ? 'fbar-cat is-single' : 'fbar-cat'}
                 data-cat={f.key}
                 key={f.key}
+                onPointerEnter={(event) => {
+                  if (single || event.pointerType !== 'mouse' || catOpen) return
+                  openedByHover.current = true
+                  setOpenCat(f.key)
+                }}
               >
                 <button
                   type="button"
                   className="fbar-cat__btn"
                   aria-haspopup="true"
                   aria-expanded={catOpen}
-                  onClick={() => setOpenCat(catOpen ? null : f.key)}
+                  onPointerDown={(event) => {
+                    if (event.pointerType !== 'mouse') openedByHover.current = false
+                  }}
+                  onClick={() => {
+                    const keepOpen = catOpen && openedByHover.current
+                    openedByHover.current = false
+                    if (!keepOpen) setOpenCat(catOpen ? null : f.key)
+                  }}
                 >
                   <span className="fbar-cat__label">{f.label}</span>
                   <span className="fbar-cat__end">

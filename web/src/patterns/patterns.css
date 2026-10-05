@@ -98,6 +98,15 @@
   border-color: var(--ds-primary);
 }
 
+.index-row--activatable.is-selected,
+.index-row--activatable.is-selected:hover {
+  background: var(--ds-primary-light);
+}
+
+.index-card--activatable.is-selected {
+  border-color: var(--ds-primary);
+}
+
 /* Sections mode: the rhythm between stacked `IndexSection`s, as the legacy
    `.adp-section + .adp-section` (admin_data_packages.html). */
 .index-section + .index-section {

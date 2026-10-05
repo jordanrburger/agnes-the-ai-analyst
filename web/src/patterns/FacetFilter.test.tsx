@@ -590,6 +590,51 @@ describe('FacetFilter options', () => {
   })
 })
 
+describe('FacetFilter pointer and keys', () => {
+  it('opens a category on mouse hover, and a click right after keeps it open', () => {
+    render(<Harness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    const sharing = screen.getByRole('button', { name: /^Sharing/ })
+    fireEvent.pointerEnter(sharing.closest('.fbar-cat') as Element, { pointerType: 'mouse' })
+    expect(sharing).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(sharing)
+    expect(sharing).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(sharing)
+    expect(sharing).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('moves between categories with the arrow keys and into the options with ArrowRight', async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Sharing/ }))
+    await user.keyboard('{ArrowDown}')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Category/ }))
+    await user.keyboard('{ArrowUp}{ArrowRight}')
+    expect(document.activeElement).toBe(screen.getByRole('checkbox', { name: 'Not shared' }))
+    await user.keyboard('{ArrowDown}')
+    expect(document.activeElement).toBe(screen.getByRole('checkbox', { name: 'Shared' }))
+    await user.keyboard('{ArrowLeft}')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Sharing/ }))
+  })
+})
+
+describe('FacetFilter search field keys', () => {
+  it('leaves the arrow keys to the caret inside a category search, and ArrowDown reaches the options', async () => {
+    const user = userEvent.setup()
+    render(<Harness data={manyRows} />)
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    await user.click(screen.getByRole('button', { name: /^Category/ }))
+    const field = screen.getByRole('searchbox', { name: 'Search Category options' })
+    await user.click(field)
+    await user.type(field, 'a{ArrowLeft}{ArrowLeft}')
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    expect(document.activeElement).toBe(field)
+    await user.keyboard('{ArrowDown}')
+    expect(document.activeElement).toBe(screen.getAllByRole('checkbox')[0])
+  })
+})
+
 describe('FacetToggle', () => {
   it('reports its pressed state and flips it', () => {
     const onChange = vi.fn()

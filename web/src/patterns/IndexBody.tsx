@@ -53,6 +53,7 @@ export interface IndexBodyProps<T> {
   /** Classes for one record's `<tr>` or card `<article>`, e.g. a revoked
       token's tint. Added to the pattern's own class, never replacing it. */
   rowClassName?: (row: T) => string | undefined
+  selectedKey?: string | null
   pinnedActions?: boolean
   tableClassName?: 'data-table' | 'ds-table'
   /** Page classes added to the table's, e.g. `adp-table`. */
@@ -153,6 +154,7 @@ export function IndexBody<T>({
   messages,
   rowActions,
   rowClassName,
+  selectedKey,
   pinnedActions,
   tableClassName = 'data-table',
   tableExtraClassName,
@@ -183,6 +185,7 @@ export function IndexBody<T>({
                 className={[
                   'index-card',
                   onRowActivate && 'index-card--activatable',
+                  selectedKey === rowKey(row) && 'is-selected',
                   rowClassName?.(row),
                 ]
                   .filter(Boolean)
@@ -252,7 +255,11 @@ export function IndexBody<T>({
               <Table.Row
                 key={rowKey(row)}
                 className={
-                  [onRowActivate && 'index-row--activatable', rowClassName?.(row)]
+                  [
+                    onRowActivate && 'index-row--activatable',
+                    selectedKey === rowKey(row) && 'is-selected',
+                    rowClassName?.(row),
+                  ]
                     .filter(Boolean)
                     .join(' ') || undefined
                 }
