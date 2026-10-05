@@ -1162,6 +1162,8 @@ def run_pull(
                     materialized_skipped += 1
                 continue
             non_remote_total += 1
+            if info.get("stored_withheld"):
+                continue
             # #607 — server_only tables are kept fresh server-side and stay
             # queryable via `agnes query --remote`, but their parquet is NOT
             # distributed to laptops. Count them as listed (they're part of

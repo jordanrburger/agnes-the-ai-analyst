@@ -122,6 +122,14 @@ def _use_pg() -> bool:
     return bool(use_pg())
 
 
+class _UnreadableRecord:
+    def __repr__(self) -> str:
+        return "UNREADABLE_RECORD"
+
+
+UNREADABLE_RECORD: Any = _UnreadableRecord()
+
+
 def materialized_record(table_id: str) -> Any:
     if not _use_pg():
         return None
@@ -131,7 +139,7 @@ def materialized_record(table_id: str) -> Any:
         found = materialized_result_bases_repo().get(table_id)
     except Exception:
         logger.exception("stored service results: record of %s unreadable", table_id)
-        return None
+        return UNREADABLE_RECORD
     return (found or {}).get("source_bases")
 
 
@@ -174,6 +182,7 @@ class MaterializedLineage:
 
 MATERIALIZED_FROM_PASSTHROUGH = "passthrough"
 MATERIALIZED_LINEAGE_UNKNOWN = "withheld"
+MATERIALIZED_RECORD_UNREADABLE = "unreadable"
 
 
 def materialized_verdict(row: Mapping[str, Any] | None, *, resolver: Any = None) -> str | None:
@@ -187,7 +196,10 @@ def materialized_verdict(row: Mapping[str, Any] | None, *, resolver: Any = None)
         return None
     if gate.resolver.is_protected(row):
         return MATERIALIZED_FROM_PASSTHROUGH
-    refs = parse_record(materialized_record(str((row or {}).get("id") or "")))
+    record = materialized_record(str((row or {}).get("id") or ""))
+    if record is UNREADABLE_RECORD:
+        return MATERIALIZED_RECORD_UNREADABLE
+    refs = parse_record(record)
     if refs is None or gate._targets is None:
         if _query_names_passthrough(row, gate):
             return MATERIALIZED_FROM_PASSTHROUGH
@@ -223,9 +235,17 @@ def distribution_withheld_ids(rows: Iterable[Mapping[str, Any]]) -> set[str] | N
         resolver = ModeResolver()
     except EnforcementUnresolvable:
         return None
-    return {
-        str(r.get("id")) for r in bigquery if resolver.is_protected(r) or materialized_withheld(r, resolver=resolver)
-    }
+    withheld: set[str] = set()
+    for row in bigquery:
+        if resolver.is_protected(row):
+            withheld.add(str(row.get("id")))
+            continue
+        verdict = materialized_verdict(row, resolver=resolver)
+        if verdict == MATERIALIZED_RECORD_UNREADABLE:
+            return None
+        if verdict is not None:
+            withheld.add(str(row.get("id")))
+    return withheld
 
 
 def materialized_hint(table_id: str | None) -> str:

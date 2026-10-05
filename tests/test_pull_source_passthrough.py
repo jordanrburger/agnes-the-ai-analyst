@@ -34,7 +34,7 @@ def _manifest(*, passthrough: bool) -> dict:
 
 def _withheld_manifest() -> dict:
     manifest = _manifest(passthrough=False)
-    manifest["tables"]["mat"]["server_only"] = True
+    manifest["tables"]["mat"]["hash"] = "h_mat_rebuilt"
     manifest["tables"]["mat"]["stored_withheld"] = True
     manifest["withheld_stored"] = ["bq.fin.mat", "mat"]
     return manifest
@@ -44,6 +44,15 @@ def _passthrough_ue_manifest() -> dict:
     manifest = _manifest(passthrough=False)
     manifest["tables"]["ue"]["source_passthrough"] = True
     manifest["source_passthrough"] = {"bigquery": ["bq.fin.ue", "ue"]}
+    return manifest
+
+
+def _without_new_keys(manifest: dict) -> dict:
+    manifest.pop("withheld_stored", None)
+    manifest.pop("source_passthrough", None)
+    for info in manifest["tables"].values():
+        info.pop("stored_withheld", None)
+        info.pop("source_passthrough", None)
     return manifest
 
 
@@ -66,6 +75,9 @@ def _serve(monkeypatch, state: dict) -> None:
     def _stream_download(path, target_path, progress_callback=None):
         from pathlib import Path
 
+        state.setdefault("downloads", []).append(path)
+        if any(f"/{name}/" in path for name in state.get("refused", ())):
+            raise RuntimeError("403 passthrough_path_unsupported")
         Path(target_path).write_bytes(PARQUET)
         return len(PARQUET)
 
@@ -186,9 +198,12 @@ def test_dry_run_removes_nothing(tmp_path, monkeypatch):
 
 def test_a_withheld_stored_result_is_neither_downloaded_nor_deleted(tmp_path, monkeypatch):
     _seed_local_copies(tmp_path)
-    _serve(monkeypatch, {"manifest": _withheld_manifest()})
+    state = {"manifest": _withheld_manifest()}
+    _serve(monkeypatch, state)
 
     result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+    assert not any("/mat/" in path for path in state.get("downloads", []))
 
     snap_dir = tmp_path / "user" / "snapshots"
     assert (tmp_path / "server" / "parquet" / "mat.parquet").exists()
@@ -244,3 +259,16 @@ def test_an_unavailable_manifest_changes_nothing_and_fails(tmp_path, monkeypatch
     assert (tmp_path / "server" / "parquet" / "mat.parquet").exists()
     assert all(read_meta(snap_dir, name) is not None for name in ("cz_recent", "ue", "adhoc", "kb_slice"))
     assert get_sync_state(workspace=tmp_path) == before
+
+
+def test_a_client_that_predates_stored_withheld_keeps_the_local_copy(tmp_path, monkeypatch):
+    _seed_local_copies(tmp_path)
+    state = {"manifest": _without_new_keys(_withheld_manifest()), "refused": ["mat"]}
+    _serve(monkeypatch, state)
+
+    result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+    assert (tmp_path / "server" / "parquet" / "mat.parquet").read_bytes() == PARQUET
+    assert result.server_only_removed == []
+    assert result.tables_removed == 0
+    assert [e for e in result.errors if "mat" in str(e)]

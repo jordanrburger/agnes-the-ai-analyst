@@ -14,6 +14,7 @@ from tests.source_access.test_query_passthrough import _auth
 from tests.source_access.test_service_bq_references import PROJECT, UE_REF, _register
 
 mixed = _refs.mixed
+_REAL_MATERIALIZED_RECORD = stored_results.materialized_record
 passthrough = _qp.passthrough
 
 SERVICE_BASE = [PROJECT, "ops", "svc_src"]
@@ -224,13 +225,19 @@ def test_manifest_retracts_a_service_parquet_built_from_a_passthrough_table(stor
     assert "mat_svc" not in body.get("withheld_stored", [])
 
 
+def _old_cli_prunes(manifest: dict) -> set[str]:
+    return {tid for tid, info in manifest["tables"].items() if info.get("server_only")}
+
+
 def test_manifest_withholds_an_unrecorded_service_parquet_without_retracting_it(stored):
     stored.records["bq.ops.mat_svc"] = WITHHELD["unrecorded"]
 
     body = stored.client.get("/api/sync/manifest", headers=_auth(stored.token)).json()
 
     entry = body["tables"]["mat_svc"]
-    assert entry["server_only"] is True
+    assert entry["server_only"] is False
+    assert "signed_url" not in entry
+    assert "mat_svc" not in _old_cli_prunes(body)
     assert entry["stored_withheld"] is True
     assert "source_passthrough" not in entry
     assert "mat_svc" in body["withheld_stored"]
@@ -255,6 +262,51 @@ def test_manifest_retracts_an_unrecorded_parquet_whose_query_names_a_passthrough
     assert entry["source_passthrough"] is True
     assert "stored_withheld" not in entry
     assert "mat_svc" in body["source_passthrough"]["bigquery"]
+
+
+@pytest.mark.parametrize(
+    "marks, server_only, mark",
+    [((False, True), False, "stored_withheld"), ((True, True), True, "source_passthrough")],
+    ids=["withheld", "retracted"],
+)
+def test_a_typed_section_entry_marks_only_a_retracted_parquet_server_only(monkeypatch, marks, server_only, mark):
+    from app.api import sync
+
+    monkeypatch.setattr(sync, "_bigquery_passthrough_marks", lambda reg, resolver=None: marks)
+    monkeypatch.setattr(sync, "_compute_manifest_policy_fingerprint", lambda reg, principal: None)
+
+    entry = sync._table_manifest_entry(
+        {"table_id": "mat_svc"}, {"id": "bq.ops.mat_svc", "name": "mat_svc", "source_type": "bigquery"}
+    )
+
+    assert entry["server_only"] is server_only
+    assert entry[mark] is True
+
+
+def test_an_unreadable_lineage_record_withholds_without_retracting(stored, monkeypatch):
+    def _unreadable_repo():
+        raise RuntimeError("lineage store down")
+
+    _register(
+        "bq.ops.mat_svc",
+        name="mat_svc",
+        bucket="ops",
+        source_table="mat_svc",
+        connection_id="bq-service",
+        query_mode="materialized",
+        source_query="SELECT * FROM `test-data-prj.fin.ue_src`",
+    )
+    monkeypatch.setattr(stored_results, "materialized_record", _REAL_MATERIALIZED_RECORD)
+    monkeypatch.setattr(stored_results, "_use_pg", lambda: True)
+    monkeypatch.setattr("src.repositories.materialized_result_bases_repo", _unreadable_repo)
+
+    body = stored.client.get("/api/sync/manifest", headers=_auth(stored.token)).json()
+
+    entry = body["tables"]["mat_svc"]
+    assert entry["stored_withheld"] is True
+    assert "source_passthrough" not in entry
+    assert "mat_svc" not in body["source_passthrough"]["bigquery"]
+    assert "mat_svc" not in _old_cli_prunes(body)
 
 
 @pytest.mark.parametrize(

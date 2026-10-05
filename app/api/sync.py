@@ -2579,7 +2579,7 @@ def _table_manifest_entry(state: dict, reg: dict, *, principal=None, mode_resolv
         "query_mode": reg.get("query_mode") or "local",
         # #607 — distribution flag. Listed in the manifest (catalog + RBAC)
         # but `agnes pull` skips its parquet download when true.
-        "server_only": bool(reg.get("server_only")) or withheld,
+        "server_only": bool(reg.get("server_only")) or (passthrough and withheld),
         # Task 11 (§10 item 4) — disclosure marker, not an enforcement gate:
         # `agnes pull` reads this to name policied tables in a
         # `.claude/rules/` entry BEFORE an agent writes a query, the only
@@ -3099,7 +3099,7 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         # the user subscribes to a local copy of the owning data package.
         registry_server_only = bool(reg.get("server_only"))
         passthrough, withheld = _bigquery_passthrough_marks(reg, mode_resolver)
-        server_only = registry_server_only or table_id in non_download_table_names or withheld
+        server_only = registry_server_only or table_id in non_download_table_names or (passthrough and withheld)
         entry = {
             "hash": state.get("hash", ""),
             "updated": state.get("last_sync").isoformat() if state.get("last_sync") else None,
@@ -3139,7 +3139,7 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
             entry,
             table_id,
             query_mode=query_mode,
-            server_only=server_only,
+            server_only=server_only or withheld,
             store=_signed_url_store,
             mirror_index=_mirror_index,
         )

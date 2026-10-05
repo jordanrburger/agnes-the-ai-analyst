@@ -662,3 +662,19 @@ class TestDistributionMirrorWithheldParquets:
         assert bq_mirror_env.objects["bq_mat.parquet"] == b"bq-mat-parquet-v0"
         assert bq_mirror_env.deleted_keys == []
         assert "orders" in _index(bq_mirror_env)
+
+    def test_an_unreadable_lineage_record_keeps_the_mirrored_object(self, bq_mirror_env, monkeypatch):
+        from src.source_access import stored_results
+
+        def _unreadable_repo():
+            raise RuntimeError("lineage store down")
+
+        monkeypatch.setattr(stored_results, "_use_pg", lambda: True)
+        monkeypatch.setattr("src.repositories.materialized_result_bases_repo", _unreadable_repo)
+        from app.worker.kinds import _run_distribution_mirror
+
+        _run_distribution_mirror({})
+
+        assert "bq_mat" not in _index(bq_mirror_env)
+        assert bq_mirror_env.objects["bq_mat.parquet"] == b"bq-mat-parquet-v0"
+        assert bq_mirror_env.deleted_keys == []
