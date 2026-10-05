@@ -185,3 +185,13 @@ def test_a_manual_push_uploads_nothing_when_the_policy_is_off(analyst):
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout.strip())["content_export"]["enabled"] is False
     assert analyst["recorder"].content_uploads() == []
+
+
+def test_an_unreadable_policy_file_reads_as_off_not_an_error(tmp_path):
+    from cli.lib.content_export import UNREADABLE, policy_path, read_policy
+
+    target = policy_path(tmp_path)
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"\xff\xfe\x00not utf-8")
+    policy = read_policy(tmp_path)
+    assert policy.enabled is False and policy.source == UNREADABLE

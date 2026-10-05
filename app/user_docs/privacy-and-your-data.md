@@ -153,7 +153,8 @@ as candidates for shared knowledge. This does not depend on the memory
 mining setting above — opting out of memory mining does not stop it. Your
 admin decides whether it runs and how those candidates are reviewed.
 A session marked private with `/agnes-private` is never uploaded, so it is
-not used for either. Your `CLAUDE.local.md` file is still uploaded. For
+not used for either. Your `CLAUDE.local.md` file is still uploaded unless the
+workspace's export policy is off. For
 more, see [Knowledge and memory](/documentation/corporate-memory).
 
 ## Data on your laptop

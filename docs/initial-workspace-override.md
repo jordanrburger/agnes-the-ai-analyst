@@ -347,7 +347,9 @@ entries; foreign hook entries and a custom statusLine are preserved):
   self-upgrade + template + Agnes-owned hooks/commands + marketplace +
   content-export policy + pull; it never uploads session content), plus a synchronous `agnes statusline --session-start`
   that tells Claude when the previous update run failed, so it tells the user.
-- **SessionEnd** → detached `agnes push`.
+- **SessionEnd** → detached `agnes push --client claude-code` (only Claude Code
+  sessions; Codex runs these hooks too and uploads its own sessions from its
+  own SessionEnd hook).
 - **statusLine** → `agnes statusline` (the `🔒 agnes-private` indicator, or
   the last update's problems and news).
 - **Slash commands** → `/update-agnes-plugins`, `/agnes-private`.
@@ -390,7 +392,7 @@ you don't ship the Agnes entries:
         "hooks": [
           {
             "type": "command",
-            "command": "bash -c \"( nohup agnes push --quiet </dev/null >/dev/null 2>&1 & ) ; true\""
+            "command": "bash -c \"( nohup agnes push --quiet --client claude-code </dev/null >/dev/null 2>&1 & ) ; true\""
           }
         ]
       }

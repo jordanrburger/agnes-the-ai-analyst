@@ -38,7 +38,7 @@ def read_policy(workspace: Path) -> ExportPolicy:
         if predates_policy(workspace):
             return ExportPolicy(enabled=True, source=PREDATES_POLICY)
         return ExportPolicy(enabled=False, source=NOT_A_WORKSPACE)
-    except OSError:
+    except (OSError, UnicodeError):
         return ExportPolicy(enabled=False, source=UNREADABLE)
     try:
         data = json.loads(raw)
