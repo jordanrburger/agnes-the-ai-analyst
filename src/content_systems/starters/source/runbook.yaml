@@ -71,7 +71,7 @@ payload:
   hierarchy: Scope, procedure and recovery carry the document. Background, long outputs and history go into the appendix or a collapsible block.
   voice:
     rules:
-      - Use imperative verbs and exact placeholders such as <depot-id>.
+      - Use imperative verbs and exact placeholders in inline code, such as `<depot-id>`.
       - Never invent commands, and never imply that steps were executed.
       - Write secrets as placeholders, never as values.
     banned_phrases:

@@ -57,7 +57,7 @@ payload:
   visuals: The register is a table. Whatever its size, summarise the urgent, overdue and stale items above it.
   checklist:
     - No item disappeared without a recorded closure.
-    - Every item has an owner.
+    - Every item names an owner or explicitly says Unassigned.
     - Changes lists every update in this version.
     - Counts in the lead reconcile with the register.
     - Stale and unassigned items are visible.

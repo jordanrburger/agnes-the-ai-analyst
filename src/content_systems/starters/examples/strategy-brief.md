@@ -14,25 +14,25 @@ Should Copper Finch Meals expand hourly re-planning to all nine depots, extend t
 <!-- cs:recommendation -->
 ## Recommendation
 
-Extend. The bet: eight more weeks with F-01 and F-02 fixed will show whether the +1.5 point gain is real. Expected outcome: a clear yes or no by 11 Jan 2027. Resources: about 5 person-weeks of engineering and one week of dispatcher training. Opportunity cost: customer delivery estimates move from Q4 to Q1. Reversible in 5 minutes per depot. Not funded: the other seven depots. Reconsider on 11 Jan 2027, or at week 4 if the interval's lower bound is below -1.0 point.
+Extend. The bet: eight more weeks with F-01 and F-02 fixed will show whether the +1.5 point gain is real. Expected outcome: an expansion decision by 11 Jan 2027; the result may remain inconclusive. Resources: about 5 person-weeks of engineering and one week of dispatcher training. Opportunity cost: customer delivery estimates move from Q4 to Q1. Reversible in 5 minutes per depot. Not funded: the other seven depots. Reconsider on 11 Jan 2027, or at week 4 if the adjusted difference is at or below zero.
 
 <!-- cs:decisions -->
 ## Decisions
 
-**D-1.** Approve the extension and 5 person-weeks. Owner: Head of Dispatch. By 16 Oct.
+**SB-D1.** Do we approve the extension and 5 person-weeks? Recommended: yes. Owner: Head of Dispatch. By 16 Oct.
 
-**D-2.** Move delivery-estimate work to Q1. Owner: Head of Product. By 16 Oct.
+**SB-D2.** Do we move delivery-estimate work to Q1? Recommended: yes. Owner: Head of Product. By 16 Oct.
 
 <!-- cs:evidence -->
 ## What we know
 
-**Known.** Pilot depots rose from 86.5% to 90.3% on time; matched depots rose 2.3 points, leaving +1.5 points (E1, verified, 5 Oct). The day-clustered 95% interval is -0.9 to +3.9, so zero is plausible (verified). Three stale-plan episodes touched 212 orders, 163 late; without them the margin is +2.1 points (E2, verified). Findings F-01 and F-02 are reproduced; F-03 is inspection-only (findings report).
+**Known.** Pilot depots rose from 86.5% to 90.3% on time; matched depots rose 2.3 points, leaving +1.5 points (E1, verified, 5 Oct). The day-clustered 95% interval is -0.9 to +3.9, so zero is plausible (verified). Three stale-plan episodes touched 212 orders, 163 late; excluding them gives +2.1 points (E2; the arithmetic is verified, the counterfactual is not). Findings F-01 and F-02 are reproduced; F-03 is inspection-only (findings report).
 
 **Assumed.** A guarded planner delivers about +2 points. The pilot's gain transfers to depots with a better baseline. Both are assumptions.
 
 **Unknown.** Behaviour in the December peak. How much of Harbor's gain comes from its new loading bay (P-06, overdue). Whether the vendor's traffic feed times out more often under load.
 
-**Scale, inferred.** Nine depots handle roughly 17,000 orders a week, so one point of on-time delivery is about 170 fewer late orders a week.
+**Scale assumption, unverified.** Extrapolating pilot volume gives roughly 17,000 orders a week across nine depots. At that volume each percentage point is about 170 fewer late orders a week; actual fleet volume and transferability are unverified.
 
 <!-- cs:options -->
 ## Options
@@ -41,7 +41,7 @@ Criteria, in order: expected outcome, cost, time to evidence, risk, reversibilit
 
 | Criterion | 1. No change (stop, static plans) | 2. Extend 8 weeks at two depots | 3. Expand to nine depots now |
 |---|---|---|---|
-| Expected outcome | Late rate stays at 11.1% | Verdict on a +1.5 to +2 point gain | Up to about 255 fewer late orders a week, if the gain is real and transfers |
+| Expected outcome | Future late rate unknown; 11.1% was the company-wide baseline, not a forecast | Verdict on a +1.5 to +2 point gain | Up to about 255 fewer late orders a week, if the gain is real, transfers and volume is as assumed |
 | Cost | None | 4 to 6 person-weeks, plus 1 week training | 10 to 14 person-weeks, unverified |
 | Time to evidence | Immediate | 11 Jan 2027 | Mid-Feb 2027, without a comparison group |
 | Main risk | Gain forgone | Peak season distorts the result | About 13 stale episodes per six weeks if the defect rate scales (inferred) |

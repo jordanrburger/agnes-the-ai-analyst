@@ -66,7 +66,7 @@ Lead first, then frame and results. Query text, raw tables and definitions go in
 - Cite each consequential claim with the inspected source, its date or version and a precise locator.
 - State confidence with its reason; never invent probabilities.
 - Give each visual a takeaway caption and a text equivalent; never rely on colour alone.
-- Every action names an owner, a due date and completion evidence; an unknown commitment is marked unassigned.
+- Every commitment names an owner, a deadline and completion evidence; an unknown one is marked unassigned. An operational step uses timing relative to its trigger instead of a date.
 - Label the evidence status of a consequential claim (verified, inferred or unverified) and say what it rests on; ordinary statements need no label.
 - Cite what you actually inspected (a query, a file, a page, a person); never cite what you only expect to exist.
 - Write a `changes` section only when an earlier version exists, and a `decisions` section only when you need a real decision from the reader.
