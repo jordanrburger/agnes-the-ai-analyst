@@ -800,6 +800,43 @@ def test_a_second_ready_during_a_tool_does_not_regress_it():
     assert out["afterToken"] == "thinking", "the next token also ends a tool"
 
 
+def test_status_frames_set_the_phase_one_to_one():
+    out = _run(
+        r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' });
+  const seen = [];
+  const look = () => seen.push([p.state.phase.kind, BuilderPreview.phaseLabel(p.state.phase)]);
+  ws.frame({ type: 'status', kind: 'starting' }); look();
+  ws.frame({ type: 'status', kind: 'thinking' }); look();
+  ws.frame({ type: 'status', kind: 'tool_input', tool: 'mcp__agnes__agnes_query' }); look();
+  ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_query' }); look();
+  ws.frame({ type: 'tool_result' }); look();
+  ws.frame({ type: 'status', kind: 'tool_input', tool: 'Bash' }); look();
+  ws.frame({ type: 'token', text: 'x' }); look();
+  console.log(JSON.stringify({ seen }));
+})();
+"""
+    )
+    assert out["seen"] == [
+        ["starting", "Starting the agent…"],
+        ["thinking", "Thinking…"],
+        ["tool_input", "Preparing agnes_query…"],
+        ["tool", "Running agnes_query…"],
+        ["thinking", "Thinking…"],
+        ["tool_input", "Preparing Bash…"],
+        ["thinking", "Thinking…"],
+    ]
+
+
+def test_a_tool_input_phase_without_a_tool_still_reads_as_a_sentence():
+    out = _run("console.log(JSON.stringify({ label: BuilderPreview.phaseLabel({ kind: 'tool_input' }) }));")
+    assert out["label"] == "Preparing a tool…"
+
+
 def test_the_resolving_label_is_the_pages_and_is_required():
     out = _run(
         r"""
@@ -1112,8 +1149,11 @@ AGENTS = ROOT / "app" / "web" / "templates" / "agents.html"
 
 
 def _agents_resolve_slug() -> str:
-    m = re.search(r"    resolveSlug: (function \(\) \{\n      var a = current\(\); if \(!a\) return null;.*?\n    \}),\n",
-                  AGENTS.read_text(encoding="utf-8"), re.DOTALL)
+    m = re.search(
+        r"    resolveSlug: (function \(\) \{\n      var a = current\(\); if \(!a\) return null;.*?\n    \}),\n",
+        AGENTS.read_text(encoding="utf-8"),
+        re.DOTALL,
+    )
     assert m, "the preview's resolveSlug not found in agents.html"
     return m.group(1)
 
@@ -1347,5 +1387,11 @@ def test_the_nack_after_an_artifact_refusal_keeps_the_error_frames_sentence():
     )
     sentence = "One attached artifact could not be read — remove it and send again."
     assert out["afterError"] == {"err": sentence, "kind": "artifact_not_found", "busy": False}
-    assert out["afterNack"] == {"err": sentence, "kind": "artifact_not_found", "busy": False, "pending": False, "refused": ["read this"]}
+    assert out["afterNack"] == {
+        "err": sentence,
+        "kind": "artifact_not_found",
+        "busy": False,
+        "pending": False,
+        "refused": ["read this"],
+    }
     assert out["richer"] == "A richer nack.", "a nack that carries its own sentence still wins"

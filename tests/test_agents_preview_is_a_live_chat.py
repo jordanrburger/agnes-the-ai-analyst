@@ -168,9 +168,7 @@ console.log(JSON.stringify(parts));
         half-built agent is tried in, so this is the likeliest way to meet it."""
         assert "chat_disabled" in preview_js
         assert "an admin turns it on" in preview_js
-        assert "instance.yaml" not in preview_js, (
-            "a config file path reached the screen"
-        )
+        assert "instance.yaml" not in preview_js, "a config file path reached the screen"
 
     def test_missing_chat_access_names_who_can_grant_it(self, preview_js):
         """A dead end is only fair if it says who opens it."""
@@ -386,10 +384,12 @@ class TestTheSnapshotIsWhatTheServerRuns:
         """`saveAgent` re-snapshotted the LIVE object on success, so a field
         typed while the PUT was in flight read as saved. The baseline is now
         what the request sent."""
+
         def fn(name):
             m = re.search(r"(  function " + name + r"\(.*?\n  \})", markup, re.DOTALL)
             assert m, name
             return m.group(1) + "\n"
+
         editable = re.search(r"var EDITABLE = (\[.*?\]);", markup).group(1)
         node = shutil.which("node")
         if not node:
@@ -402,7 +402,9 @@ class TestTheSnapshotIsWhatTheServerRuns:
             " knowledge: [], plugins: [], surfaces: {}, status: 'draft', slug: 'sales' };\n"
             "const current = () => a; const syncHeaderState = () => {}; const agentPayload = (x) => x;\n"
             "let finish; global.fetch = () => new Promise((r) => { finish = r; });\n"
-            + fn("snapshot") + fn("isDirty") + fn("saveAgent")
+            + fn("snapshot")
+            + fn("isDirty")
+            + fn("saveAgent")
             + r"""
 (async () => {
   baseline = snapshot(a);
@@ -434,7 +436,6 @@ class TestTheSnapshotIsWhatTheServerRuns:
         assert "pendingConfigKey = runtimeFingerprint(sent);" in body
 
 
-
 class TestAnOversizedMessageIsNotLost:
     def test_a_refused_send_leaves_the_text_in_the_box(self, markup):
         """`sendBuilderTurn` refuses an oversized message it cannot turn into
@@ -446,7 +447,9 @@ class TestAnOversizedMessageIsNotLost:
         node = shutil.which("node")
         if not node:
             pytest.skip("node not available")
-        script = fn.group(1) + r"""
+        script = (
+            fn.group(1)
+            + r"""
 const box = { value: '  long text  ', style: {} };
 const builderView = { querySelector: () => box };
 let convFile = null, draft = 'long text', accept = false;
@@ -456,6 +459,7 @@ const refused = { box: box.value, draft };
 accept = true; submitComposer('create');
 console.log(JSON.stringify({ refused, accepted: { box: box.value, draft } }));
 """
+        )
         out = subprocess.run([node, "-e", script], capture_output=True, text=True)
         assert out.returncode == 0, out.stderr
         got = json.loads(out.stdout.strip().splitlines()[-1])
@@ -495,6 +499,18 @@ console.log(JSON.stringify({ withText, thinking, noText }));
         assert "Running Bash…" in out["noText"] and "ag-msg-phase" not in out["noText"], (
             "with nothing streamed yet the label is the row itself"
         )
+
+    def test_a_tool_call_being_written_after_streamed_text_keeps_its_label(self):
+        out = _shell_node(
+            r"""
+const pv = blankPv();
+pv.session = { id: 's1' }; pv.busy = true; pv.stream = 'Let me check.';
+pv.phase = { kind: 'tool_input', tool: 'mcp__agnes__agnes_query' };
+const base = { id: 'c', icon: '', emptyText: 'x', greeting: '', noteText: 'n', stale: false, placeholder: 'p', locked: null };
+console.log(JSON.stringify({ withText: BuilderShell.previewPane(Object.assign({ pv }, base)).transcriptHtml }));
+"""
+        )
+        assert '<span class="ag-msg-phase">Preparing agnes_query…</span>' in out["withText"]
 
 
 class TestTheGreeting:

@@ -89,14 +89,17 @@
     starting: 'Starting the agent…',
     thinking: 'Thinking…',
     processing: 'Thinking…',
+    tool_input: function (tool) { return 'Preparing ' + bareTool(tool) + '…'; },
   };
+  function bareTool(tool) { return String(tool || 'a tool').split('__').pop(); }
   function phaseLabel(phase) {
     if (!phase) return '';
     if (phase.kind === 'resolving') return phase.label;
     /* An MCP tool arrives namespaced (`mcp__<server>__<tool>`); the reader
        wants the tool, not the plumbing it came through. */
-    if (phase.kind === 'tool') return 'Running ' + String(phase.tool || 'a tool').split('__').pop() + '…';
-    return PHASE_LABELS[phase.kind];
+    if (phase.kind === 'tool') return 'Running ' + bareTool(phase.tool) + '…';
+    var label = PHASE_LABELS[phase.kind];
+    return typeof label === 'function' ? label(phase.tool) : label;
   }
 
   /* Opaque per-submit id, the same role as the web chat's `client_msg_id`:
@@ -566,7 +569,7 @@
                 /* Text on the wire is proof the agent is past starting, and
                    the tool it was running has returned. */
                 var k = state.phase && state.phase.kind;
-                if (k === 'starting' || k === 'tool') setPhase({ kind: 'thinking' }); else onUpdate();
+                if (k === 'starting' || k === 'tool' || k === 'tool_input') setPhase({ kind: 'thinking' }); else onUpdate();
               } else if (frame.type === 'tool_result') {
                 if (state.phase && state.phase.kind === 'tool') setPhase({ kind: 'thinking' });
               } else if (frame.type === 'assistant_message') {
@@ -616,6 +619,8 @@
                 if (state.phase && state.phase.kind !== 'processing') {
                   state.stream = ''; setPhase(null);
                 }
+              } else if (frame.type === 'status') {
+                setPhase({ kind: frame.kind, tool: frame.tool });
               } else if (frame.type === 'tool_call') {
                 setPhase({ kind: 'tool', tool: frame.tool });
                 /* The builder conversation reads its patch off the

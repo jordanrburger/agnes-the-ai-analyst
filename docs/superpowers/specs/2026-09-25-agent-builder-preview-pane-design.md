@@ -83,9 +83,10 @@ The socket service has one field for "something is happening": `phase`,
 `null` or `{kind, tool?}`. `busy` is derived from it (`phase !== null`), and
 the former `processing` flag is a phase kind. The busy row's text is the
 phase label until tokens arrive, then the streamed text; during a `tool`
-phase the label ("Running *tool*…") stays visible as a muted status line
-under the streamed text, so a tool called after prose has streamed is still
-announced — streamed text is never hidden to make room for a label.
+or `tool_input` phase the label ("Running *tool*…", "Preparing *tool*…")
+stays visible as a muted status line under the streamed text, so a tool
+called after prose has streamed is still announced — streamed text is never
+hidden to make room for a label.
 
 | kind | label | starts | ends |
 |---|---|---|---|
@@ -93,6 +94,7 @@ announced — streamed text is never hidden to make room for a label.
 | `opening` | "Opening a session…" | `POST /api/chat/sessions`, or the ticket POST on a reconnect | response |
 | `starting` | "Starting the agent…" | socket open | the first `ready` frame (sent by the manager once the sandbox has spawned or resumed) |
 | `thinking` | "Thinking…" | `user_msg` sent — after `ready` on a fresh session, immediately on a reused one | first `token`, `assistant_message`, `done` or `error` |
+| `tool_input` | "Preparing *tool*…" | `status` frame with `kind: "tool_input"` (the model is writing the call's arguments) | `tool_call`, the next token or the next `status` frame |
 | `tool` | "Running *tool*…" | `tool_call` | `tool_result` or the next token |
 | `processing` | (busy row stays) | `assistant_message` while the page post-processes the reply | the page is done |
 
@@ -102,6 +104,16 @@ announced — streamed text is never hidden to make room for a label.
 - `ready` ends `starting` and nothing else. The manager broadcasts `ready`
   again after a mid-turn re-spawn; that must not regress a `tool` phase to
   `thinking`.
+- A `status` frame sets the phase to its `kind` one to one: `starting`,
+  `thinking` or `tool_input` (with `tool`). The kai-agent provider sends one
+  per phase on every turn, so on that provider `starting` and `thinking` are
+  also set by `status` frames: `starting` while the engine prepares the turn
+  (the sandbox boot on a cold session), `thinking` once the engine hands the
+  turn to the agent.
+- The providers differ here. The docker provider's runner sends
+  `runner_ready` once it booted and no `status` frames. The kai-agent provider
+  has no Agnes-side runner, so it sends no `runner_ready`; its `status` frames
+  are what moves the phase.
 - After 8 s in one phase the busy row reveals "still working — the first
   start on an instance is the slow one". The reveal is a CSS animation delay
   on the row, which is rebuilt on each phase change, so no timer exists.

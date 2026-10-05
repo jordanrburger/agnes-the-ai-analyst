@@ -571,7 +571,7 @@
       var label = window.BuilderPreview.phaseLabel(pv.phase);
       rows.push(streamed
         ? { role: 'assistant', text: streamed, markdown: true, busy: true,
-            phase: pv.phase.kind === 'tool' ? label : '' }
+            phase: pv.phase.kind === 'tool' || pv.phase.kind === 'tool_input' ? label : '' }
         : { role: 'assistant', text: label, busy: true, slow: true });
     }
     var transcript = rows.length || pv.err
