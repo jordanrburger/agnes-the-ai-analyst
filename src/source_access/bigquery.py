@@ -13,6 +13,7 @@ from src.source_access.session_audience import claim_private
 
 if TYPE_CHECKING:
     import pyarrow as pa
+    from google.oauth2.credentials import Credentials
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +27,7 @@ class UserBqAccess(BqAccess):
         *,
         user_id: str,
         credential_generation: int,
+        delegated_credentials: Credentials,
         person: PassthroughHuman | None = None,
         session_id: str | None = None,
         **kwargs,
@@ -33,6 +35,7 @@ class UserBqAccess(BqAccess):
         super().__init__(projects, **kwargs)
         self.user_id = user_id
         self.credential_generation = credential_generation
+        self.delegated_credentials = delegated_credentials
         self.person = person
         self.session_id = session_id
 
@@ -79,6 +82,7 @@ def user_bq_access(user, *, session_id: str | None) -> BqAccess:
         projects,
         user_id=user_id,
         credential_generation=generation,
+        delegated_credentials=credentials,
         person=human,
         session_id=session_id,
         client_factory=_client_factory,
@@ -373,7 +377,11 @@ def map_user_bigquery_error(
         from src.source_access.credentials import invalidate_access_token
 
         invalidate_access_token(
-            bq.user_id, _CONNECTION, generation=bq.credential_generation, error=_rejection_kind(exc)
+            bq.user_id,
+            _CONNECTION,
+            generation=bq.credential_generation,
+            rejected_token=bq.delegated_credentials.token,
+            error=_rejection_kind(exc),
         )
         return SourceAccessRefusal(
             "source_unavailable", connection=_CONNECTION, hint=_TOKEN_REJECTED_HINT, user_id=user_id

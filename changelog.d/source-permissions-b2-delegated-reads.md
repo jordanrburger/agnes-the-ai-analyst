@@ -76,9 +76,12 @@
 - **A query that outlives its access token keeps running.** A token is handed
   out only with the read deadline plus 60 seconds of life left, and one that
   lapses mid-query is renewed in place while BigQuery keeps polling the same
-  job. A 401 from BigQuery never expires the credential: only Google refusing
+  job; a renewed token has at least 5 minutes of life left, and a renewal for
+  a read that started before a reconnect never takes the new connection's
+  token. A 401 from BigQuery never expires the credential: only Google refusing
   a refresh (`invalid_grant`) does. A 401 that survives the renewal audits
-  `source_access.credential_rejected`, makes the next request refresh, and
+  `source_access.credential_rejected`, makes the next request refresh (unless
+  another replica already stored a newer token), and
   answers `source_unavailable`. Requests waiting on another replica's refresh
   wait up to 15 seconds with backoff (was about 2), and the refresh lease
   lives the token-endpoint timeout plus 10 seconds, renewed while it runs

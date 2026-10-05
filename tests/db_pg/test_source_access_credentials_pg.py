@@ -486,7 +486,7 @@ def test_a_stale_rejection_after_reconnect_leaves_the_new_credential_active(env)
     _save(repo)
     stale = repo.get(CONN, "u1")["generation"]
     _disconnect_and_reconnect(repo)
-    credentials.invalidate_access_token("u1", CONN, generation=stale, error="unauthorized")
+    credentials.invalidate_access_token("u1", CONN, generation=stale, rejected_token="at-1", error="unauthorized")
     assert repo.get(CONN, "u1")["status"] == "active"
     assert credentials.get_valid_access_token("u1", CONN)[0] == "at-NEW"
 
@@ -580,3 +580,77 @@ def test_the_holder_renews_its_lease_while_google_is_slow(env, monkeypatch):
     assert credentials.get_valid_access_token("u1", CONN)[0] == "new-for-rt-1"
     t.join(timeout=10)
     assert stolen == [False]
+
+
+def _reconnect_over_the_existing_row(repo):
+    _save(repo, access="at-NEW", refresh="rt-NEW", expires_in=3600)
+
+
+def _reconnect_soon_expiring(repo):
+    repo.delete(CONN, "u1")
+    _save(repo, access="at-NEW", refresh="rt-NEW", expires_in=10)
+
+
+@pytest.mark.parametrize(
+    "reconnect", [_reconnect_over_the_existing_row, _disconnect_and_reconnect, _reconnect_soon_expiring]
+)
+def test_a_renewal_for_a_read_started_before_a_reconnect_never_gets_the_new_grants_token(env, reconnect):
+    repo, google, _ = env
+    _save(repo)
+    read_started_at = repo.get(CONN, "u1")["generation"]
+    reconnect(repo)
+    assert repo.get(CONN, "u1")["generation"] != read_started_at
+
+    with pytest.raises(SourceAccessRefusal) as refused:
+        credentials.refreshed_access_token("u1", CONN, generation=read_started_at, stale_token="at-1")
+
+    assert refused.value.reason == "source_unavailable"
+    assert "connection was replaced" in refused.value.hint
+    assert google.calls == 0
+    assert repo.get(CONN, "u1")["access_token"] == "at-NEW"
+
+
+def test_a_reconnect_over_a_live_row_then_disconnect_and_reconnect_never_repeats_a_generation(env):
+    repo, _, _ = env
+    _save(repo)
+    inserted = repo.get(CONN, "u1")["generation"]
+    _save(repo, access="at-2", refresh="rt-2")
+    reconnected = repo.get(CONN, "u1")["generation"]
+    repo.delete(CONN, "u1")
+    _save(repo, access="at-3", refresh="rt-3")
+    after_disconnect = repo.get(CONN, "u1")["generation"]
+
+    assert len({inserted, reconnected, after_disconnect}) == 3
+
+
+def test_a_late_rejection_of_an_old_token_leaves_a_fresher_token_from_another_replica_alone(env):
+    repo, google, _ = env
+    _save(repo)
+    generation = repo.get(CONN, "u1")["generation"]
+    assert repo.update_tokens(
+        CONN,
+        "u1",
+        access_token="at-2",
+        expires_at=datetime.now(UTC) + timedelta(seconds=3600),
+        expected_generation=generation,
+    )
+
+    credentials.invalidate_access_token("u1", CONN, generation=generation, rejected_token="at-1", error="unauthorized")
+
+    row = repo.get(CONN, "u1")
+    assert row["access_token"] == "at-2"
+    assert credentials._as_utc(row["expires_at"]) > datetime.now(UTC) + timedelta(seconds=3000)
+    assert credentials.get_valid_access_token("u1", CONN) == ("at-2", generation)
+    assert google.calls == 0
+
+
+def test_a_rejection_of_the_stored_token_moves_its_expiry_to_now(env):
+    repo, _, audits = env
+    _save(repo)
+    generation = repo.get(CONN, "u1")["generation"]
+
+    credentials.invalidate_access_token("u1", CONN, generation=generation, rejected_token="at-1", error="unauthorized")
+
+    row = repo.get(CONN, "u1")
+    assert credentials._as_utc(row["expires_at"]) <= datetime.now(UTC) + timedelta(seconds=1)
+    assert audits[-1]["params"]["invalidated"] is True

@@ -25,6 +25,7 @@ AUDIT_REFRESH_FAILED = "source_access.token_refresh_failed"
 AUDIT_CREDENTIAL_REJECTED = "source_access.credential_rejected"
 
 _REFRESH_SKEW_S = 60
+_RENEWAL_MIN_LIFETIME_S = 300
 _UNBOUNDED_READ_S = 600
 _MAX_HANDOUT_LIFETIME_S = 1800
 _COOLDOWN_S = 60.0
@@ -138,11 +139,11 @@ def _needs_refresh(row: dict, min_lifetime_s: float = _REFRESH_SKEW_S, stale_tok
     return _as_utc(expires_at) - datetime.now(UTC) <= timedelta(seconds=min_lifetime_s)
 
 
-def _still_valid(row: dict, stale_token: str | None = None) -> bool:
+def _still_valid(row: dict, stale_token: str | None = None, min_usable_s: float = 0) -> bool:
     if stale_token is not None and row.get("access_token") == stale_token:
         return False
     expires_at = row.get("expires_at")
-    return expires_at is not None and _as_utc(expires_at) > datetime.now(UTC)
+    return expires_at is not None and _as_utc(expires_at) - datetime.now(UTC) > timedelta(seconds=min_usable_s)
 
 
 def _checked(row: dict | None, user_id: str, connection_key: str) -> dict:
@@ -175,7 +176,14 @@ def refreshed_access_token(
     user_id: str, connection_key: str, *, generation: int, stale_token: str
 ) -> tuple[str, datetime]:
     row = _refresh_single_flight(
-        user_id, connection_key, _Want(_REFRESH_SKEW_S, stale_token=stale_token, generation=generation)
+        user_id,
+        connection_key,
+        _Want(
+            _RENEWAL_MIN_LIFETIME_S,
+            stale_token=stale_token,
+            generation=generation,
+            min_usable_s=_RENEWAL_MIN_LIFETIME_S,
+        ),
     )
     expires_at = row.get("expires_at")
     if expires_at is None:
@@ -184,16 +192,27 @@ def refreshed_access_token(
 
 
 class _Want:
-    def __init__(self, min_lifetime_s: float, *, stale_token: str | None = None, generation: int | None = None):
+    def __init__(
+        self,
+        min_lifetime_s: float,
+        *,
+        stale_token: str | None = None,
+        generation: int | None = None,
+        min_usable_s: float = 0,
+    ):
         self.min_lifetime_s = min_lifetime_s
         self.stale_token = stale_token
         self.generation = generation
+        self.min_usable_s = min_usable_s
 
     def needs_refresh(self, row: dict) -> bool:
         return _needs_refresh(row, self.min_lifetime_s, self.stale_token)
 
     def still_valid(self, row: dict) -> bool:
-        return _still_valid(row, self.stale_token)
+        return _still_valid(row, self.stale_token, self.min_usable_s)
+
+    def waiter_floor_s(self) -> float:
+        return min(self.min_lifetime_s, max(_REFRESH_SKEW_S, self.min_usable_s))
 
 
 def _same_credential(row: dict, want: _Want, user_id: str, connection_key: str) -> dict:
@@ -276,7 +295,7 @@ def _await_other_refresh(repo: Any, user_id: str, connection_key: str, want: _Wa
         row = _same_credential(
             _checked(repo.get(connection_key, user_id), user_id, connection_key), want, user_id, connection_key
         )
-        if not _needs_refresh(row, min(want.min_lifetime_s, _REFRESH_SKEW_S), want.stale_token):
+        if not _needs_refresh(row, want.waiter_floor_s(), want.stale_token):
             return row
     if want.still_valid(row):
         return row
@@ -293,7 +312,9 @@ def _audit_failure(user_id: str, connection_key: str, generation: int, error: st
     )
 
 
-def invalidate_access_token(user_id: str, connection_key: str, *, generation: int, error: str) -> None:
+def invalidate_access_token(
+    user_id: str, connection_key: str, *, generation: int, rejected_token: str, error: str
+) -> None:
     logger.warning(
         "source rejected the delegated access token for connection=%s user=%s (%s); renewing it on next use",
         connection_key,
@@ -301,7 +322,11 @@ def invalidate_access_token(user_id: str, connection_key: str, *, generation: in
         error,
     )
     try:
-        invalidated = bool(_repo().invalidate_access_token(connection_key, user_id, expected_generation=generation))
+        invalidated = bool(
+            _repo().invalidate_access_token(
+                connection_key, user_id, expected_generation=generation, rejected_token=rejected_token
+            )
+        )
     except Exception:
         logger.exception("could not invalidate source access token for connection=%s user=%s", connection_key, user_id)
         invalidated = False

@@ -10,14 +10,16 @@ class _Repo:
     def __init__(self, *, invalidates: bool = True):
         self.marked: list[tuple[str, str, int | None]] = []
         self.invalidated: list[tuple[str, str, int]] = []
+        self.rejected_tokens: list[str] = []
         self.invalidates = invalidates
 
     def mark_expired(self, connection_key, user_id, *, expected_generation=None):
         self.marked.append((connection_key, user_id, expected_generation))
         return True
 
-    def invalidate_access_token(self, connection_key, user_id, *, expected_generation):
+    def invalidate_access_token(self, connection_key, user_id, *, expected_generation, rejected_token):
         self.invalidated.append((connection_key, user_id, expected_generation))
+        self.rejected_tokens.append(rejected_token)
         return self.invalidates
 
 
@@ -64,6 +66,7 @@ def _assert_rejected(repo, audits, user_id):
     from src.source_access import credentials
 
     assert repo.invalidated == [("bigquery", user_id, 1)]
+    assert repo.rejected_tokens == [f"tok-{user_id}"]
     assert repo.marked == []
     [audit] = audits
     assert audit["action"] == credentials.AUDIT_CREDENTIAL_REJECTED
@@ -140,7 +143,7 @@ def test_a_stale_rejection_touches_nothing_and_starts_no_cooldown(rejected):
     repo, audits = rejected
     repo.invalidates = False
 
-    credentials.invalidate_access_token("admin1", "bigquery", generation=1, error="unauthorized")
+    credentials.invalidate_access_token("admin1", "bigquery", generation=1, rejected_token="at-1", error="unauthorized")
 
     assert repo.invalidated == [("bigquery", "admin1", 1)]
     assert repo.marked == []
@@ -158,7 +161,7 @@ def test_a_failed_invalidation_does_not_raise(rejected, monkeypatch):
 
     monkeypatch.setattr(repo, "invalidate_access_token", _boom)
 
-    credentials.invalidate_access_token("admin1", "bigquery", generation=1, error="unauthorized")
+    credentials.invalidate_access_token("admin1", "bigquery", generation=1, rejected_token="at-1", error="unauthorized")
 
     assert audits[0]["params"]["invalidated"] is False
 
@@ -224,15 +227,15 @@ def test_the_audit_records_whether_the_token_was_invalidated(rejected, monkeypat
     from src.source_access import credentials
 
     repo, audits = rejected
-    credentials.invalidate_access_token("admin1", "bigquery", generation=1, error="unauthorized")
+    credentials.invalidate_access_token("admin1", "bigquery", generation=1, rejected_token="at-1", error="unauthorized")
     repo.invalidates = False
-    credentials.invalidate_access_token("admin1", "bigquery", generation=1, error="unauthorized")
+    credentials.invalidate_access_token("admin1", "bigquery", generation=1, rejected_token="at-1", error="unauthorized")
 
     def _boom(*a, **k):
         raise RuntimeError("db down")
 
     monkeypatch.setattr(repo, "invalidate_access_token", _boom)
-    credentials.invalidate_access_token("admin1", "bigquery", generation=1, error="unauthorized")
+    credentials.invalidate_access_token("admin1", "bigquery", generation=1, rejected_token="at-1", error="unauthorized")
 
     assert [a["params"]["invalidated"] for a in audits] == [True, False, False]
 

@@ -183,3 +183,43 @@ def test_a_token_with_less_life_than_the_read_deadline_is_renewed_before_use(env
     token, _generation = credentials.get_valid_access_token("u1", CONN)
     assert token == "new-for-rt-1"
     assert google.calls == 1
+
+
+def test_the_renewal_floor_clears_google_auths_own_expiry_threshold():
+    from google.auth._helpers import REFRESH_THRESHOLD
+
+    assert credentials._RENEWAL_MIN_LIFETIME_S > REFRESH_THRESHOLD.total_seconds()
+
+
+def test_a_renewal_never_hands_google_auth_a_token_it_would_refuse_as_expired(env):  # noqa: F811
+    repo, google, _ = env
+    _save(repo, access="at-2", expires_in=120)
+    generation = repo.get(CONN, "u1")["generation"]
+    held = sa_bq._renewing_credentials("u1", "at-1", generation, PROJECT)
+
+    held.refresh(None)
+
+    assert held.token == "new-for-rt-1"
+    assert google.calls == 1
+
+
+def test_a_failed_renewal_refuses_rather_than_handing_back_a_token_google_auth_would_refuse(env):  # noqa: F811
+    from google.auth.exceptions import RefreshError
+
+    from connectors.mcp.oauth_client import OAuthTransportError
+
+    repo, google, _ = env
+    _save(repo, access="at-2", expires_in=120)
+    generation = repo.get(CONN, "u1")["generation"]
+
+    def unreachable(rt):
+        raise OAuthTransportError("connection reset")
+
+    google.behaviour = unreachable
+    held = sa_bq._renewing_credentials("u1", "at-1", generation, PROJECT)
+
+    with pytest.raises(RefreshError) as failed:
+        held.refresh(None)
+
+    assert isinstance(failed.value.__cause__, SourceAccessRefusal)
+    assert failed.value.__cause__.reason == "source_unavailable"

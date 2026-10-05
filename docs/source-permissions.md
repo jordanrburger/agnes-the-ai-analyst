@@ -560,7 +560,12 @@ and the callback on the canonical host does not see it.
   seconds of life left, capped at 30 minutes; otherwise it is refreshed first.
   A token that still lapses while the query runs is renewed in place: the
   client refreshes it through Agnes's single-flight refresh and keeps polling
-  the same job. One refresh runs at a time per person and connection, across
+  the same job. A renewed token always has at least 5 minutes of life left,
+  because the Google client refuses one with less than 3 minutes 45 seconds;
+  when no such token can be had the read answers `source_unavailable`. A
+  renewal for a read that started before the person reconnected answers
+  `source_unavailable` ("connection was replaced") and never uses the new
+  connection's token. One refresh runs at a time per person and connection, across
   replicas when coordination is shared: the refreshing process holds a lease
   of the token-endpoint timeout plus 10 seconds and renews it while Google
   answers, so a crashed holder blocks the others for at most about 40
@@ -599,7 +604,8 @@ and the callback on the canonical host does not see it.
   person reconnects.
 - A 401 from BigQuery never expires the credential. The client first renews
   the token and retries; a 401 that survives the renewal moves the stored
-  token's expiry to now (compare-and-set on the generation), writes
+  token's expiry to now (compare-and-set on the generation and on the token
+  BigQuery rejected, so a newer token another replica stored is kept), writes
   `source_access.credential_rejected` and answers `source_unavailable`, so the
   next request refreshes the token, and a revoked grant then shows up as
   `invalid_grant`. A transient
@@ -885,7 +891,7 @@ id.
 | `source_access.disconnect` | a person disconnected |
 | `source_access.session_private` | a chat session became private to its starter before its first delegated read (`resource` names the session) |
 | `source_access.token_refresh_failed` | a refresh failed: a revoked grant (the credential is marked expired) or a transient failure (nothing is marked) |
-| `source_access.credential_rejected` | BigQuery rejected the person's token during a read even after renewing it; `params.invalidated` says whether the stored token's expiry was moved to now so the next request refreshes it (false when a reconnect won the race or the write failed). The credential is never marked expired by this |
+| `source_access.credential_rejected` | BigQuery rejected the person's token during a read even after renewing it; `params.invalidated` says whether the stored token's expiry was moved to now so the next request refreshes it (false when a reconnect won the race, another replica had already stored a newer token, or the write failed). The credential is never marked expired by this |
 | `source_access.materialize_skipped` | the materialize pass skipped a `materialized` BigQuery table because it reads as passthrough |
 | `source_connection.create` / `.update` / `.delete` | a BigQuery connection change; `params.enforcement_mode` holds `{before, after}` when the mode changed, `params.tables_widened` how many tables moved from passthrough to service |
 | `instance_config.update` / `instance.configure` | a `/admin/server-config` save or a `/api/admin/configure` call that moved the BigQuery data project and tables from passthrough to service (confirmed with `confirm_widen`) also records `params.tables_widened` |
