@@ -114,9 +114,6 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "session_saved_views_repo() is PG-only (0144_session_saved_views, A3 ratchet) -- DuckDB "
         "has no implementation to resolve; see src/repositories/session_saved_views_pg.py"
     ),
-    "GET /api/admin/sharepoint/extraction/runs": (
-        "the extraction fleet feed reads `extraction_runs`, a PG-only table (fleet view, 2026-09-02)"
-    ),
     "GET /api/admin/semantic-model/coverage": (
         "cross-domain coverage reads `resource_source_tags`, a PG-only table (F4.1)"
     ),
@@ -175,6 +172,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/graph/ingest-runs": (
         "graph_ingest_runs_repo() is PG-only (A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/graph_ingest_runs_pg.py"
+    ),
+    "GET /api/admin/group-sources/okta": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
+    ),
+    "GET /api/admin/group-sources/okta/bindings": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
     ),
     # External SSO login config (design 2026-08-28) — both parameter-free
     # GETs reach a PG-only repo before any other validation.
@@ -240,15 +243,6 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "llm_calls_repo() / chat_message_feedback_repo() are PG-only (A3 ratchet) "
         "-- DuckDB has no implementation to resolve; see src/repositories/llm_calls_pg.py"
     ),
-    # Artifacts (spec 2026-09-15, plan Task 6) -- every route resolves
-    # `_service()`, which builds `artifacts_repo()` (PG-only) FIRST --
-    # DuckDB -> typed 501 before anything else runs.
-    "GET /api/artifacts": "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py",
-    "GET /api/artifacts/tags": (
-        "artifact_user_tags_repo() and artifacts_repo() are PG-only (0156_artifact_user_tags, A3 "
-        "ratchet); the route resolves `_service()` first, so DuckDB answers the typed 501 before the "
-        "tags repo is touched -- see src/repositories/artifact_user_tags_pg.py"
-    ),
     "GET /api/admin/artifacts/usage": (
         "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
@@ -259,21 +253,65 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/artifacts/usage-telemetry/status": (
         "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
-    # Readers' watches (0128) -- `artifact_watches_repo()` is PG-only; DuckDB
-    # answers the typed 501, Postgres the feature-off 503 of a sweep app
-    # without `artifacts.enabled`.
-    "GET /api/me/artifact-watch-channels": (
-        "artifact_watches_repo() is PG-only (0159_artifact_watches, A3 ratchet); "
-        "see src/repositories/artifact_watches_pg.py"
+    "GET /api/admin/wallet/secrets": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
-    "GET /api/me/artifact-watches": (
-        "artifact_watches_repo() is PG-only (0159_artifact_watches, A3 ratchet); "
-        "see src/repositories/artifact_watches_pg.py"
+    "GET /api/v1/wallet/services": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
-    # Design systems (spec §12) -- `_repo` resolves `design_systems_repo()`
-    # (PG-only) before the handler body runs.
-    "GET /api/design-systems": (
-        "design_systems_repo() is PG-only (A3 ratchet); see src/repositories/design_systems_pg.py"
+    "GET /api/v1/wallet/allowances": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/purchases": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/mandates": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/merchants": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/notices": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/funding-users": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/agents": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/trend": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/notice-settings": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/ledger": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/mandates": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/reconciliation": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/people": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/access": (
+        "wallet_access_repo() is PG-only (0189_wallet_purchased_access, A3 ratchet); "
+        "see src/repositories/wallet_access_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/access": (
+        "wallet_access_repo() is PG-only (0189_wallet_purchased_access, A3 ratchet); "
+        "see src/repositories/wallet_access_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/access/usage": (
+        "wallet_access_repo() is PG-only (0189_wallet_purchased_access, A3 ratchet); "
+        "see src/repositories/wallet_access_pg.py"
+    ),
+    "GET /api/v1/wallet/overview": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
 }
 

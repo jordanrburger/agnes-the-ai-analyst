@@ -844,7 +844,7 @@ def _attachable_world(monkeypatch, readable: bool):
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Artifacts())
     monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
     monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read" if readable else None)
-    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": "allow"})
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True, "external_access": "allow"})
 
 
 def test_ws_stream_attaches_artifacts_on_a_plain_session(fake_provider_client: TestClient, monkeypatch):
@@ -934,6 +934,7 @@ def test_ws_stream_answers_a_typed_501_frame_for_artifacts_on_the_duckdb_backend
     closed the conversation. Answered instead as an `error` naming the
     submit (`requires_postgres_backend`, `persisted: false`) plus a nack;
     the socket stays, a plain frame still goes through."""
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     app = fake_provider_client.app
     mgr = app.state.chat_manager
     created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
@@ -1067,6 +1068,7 @@ def test_compose_user_msg_answers_a_lost_reader_as_a_companion_refusal(monkeypat
     assert out is None
     assert [f["type"] for f in ws.sent] == ["error", "user_message_nack"]
     assert ws.sent[0]["kind"] == "companion_access"
+    assert ws.sent[0]["reason"] == "artifact_not_found"
     assert ws.sent[1] == {"type": "user_message_nack", "client_msg_id": "s3", "reason": "companion_access"}
 
 
@@ -2356,6 +2358,7 @@ def test_ws_stream_closes_4409_when_a_companion_cannot_be_made_live(fake_provide
         frame = ws.receive_json()
         assert frame["type"] == "error" and frame["kind"] == "companion_access"
         assert frame["message"]
+        assert frame["reason"] == "artifact_chat_disabled"
         ws.receive_json()
     assert excinfo.value.code == 4409
     assert excinfo.value.reason == "companion_access_revoked"
@@ -2386,7 +2389,7 @@ def test_ws_stream_nacks_a_companion_refusal_raised_by_the_send_path_spawn(
         ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-life"})
         frames = [ws.receive_json(), ws.receive_json()]
         kinds = {(f.get("type"), f.get("kind"), f.get("reason")) for f in frames}
-        assert ("error", "companion_access", None) in kinds
+        assert ("error", "companion_access", "companion_pin_changed") in kinds
         assert ("user_message_nack", None, "companion_access") in kinds
         assert not any(f.get("kind") == "delivery_failed" for f in frames)
         nack = next(f for f in frames if f["type"] == "user_message_nack")
@@ -2540,6 +2543,103 @@ def test_the_sessions_own_subject_is_listed_as_discussed(monkeypatch):
     )
     (row,) = _message_rows([m], TEST_USER, subject_ref="shr_1")
     assert [(a["artifact_id"], a["roles"], a["version"]) for a in row["artifacts"]] == [("art1", ["discussed"], 2)]
+
+
+def test_files_by_turn_groups_harvested_rows_by_turn(monkeypatch):
+    from types import SimpleNamespace
+
+    import app.api.chat as chat_api
+
+    rows = [
+        {"filename": "report.docx", "size_bytes": 42, "turn_id": "t1"},
+        {"filename": "chart.png", "size_bytes": 7, "turn_id": "t1"},
+        {"filename": "old.csv", "size_bytes": 3, "turn_id": None},
+    ]
+    monkeypatch.setattr(
+        "app.api.chat_session_files.agent_artifacts_repo",
+        lambda: SimpleNamespace(list_for_session=lambda chat_id: rows),
+    )
+
+    by_turn = chat_api._files_by_turn("c1")
+
+    assert set(by_turn.keys()) == {"t1"}
+    assert {f["name"] for f in by_turn["t1"]} == {"report.docx", "chart.png"}
+    assert all(f["path"].startswith("outputs/") for f in by_turn["t1"])
+    assert all("size_bytes" in f for f in by_turn["t1"])
+
+
+def test_message_rows_attaches_files_for_the_assistant_rows_own_turn():
+    from types import SimpleNamespace
+
+    from app.api.chat import _message_rows
+
+    m_assistant = SimpleNamespace(
+        id="m1",
+        role="assistant",
+        content="here",
+        tool_calls=None,
+        parts=None,
+        sender_email=None,
+        created_at=None,
+        turn_id="t1",
+    )
+    m_other_turn = SimpleNamespace(
+        id="m2",
+        role="assistant",
+        content="later",
+        tool_calls=None,
+        parts=None,
+        sender_email=None,
+        created_at=None,
+        turn_id="t2",
+    )
+    m_user = SimpleNamespace(
+        id="m0",
+        role="user",
+        content="hi",
+        tool_calls=None,
+        parts=None,
+        sender_email=None,
+        created_at=None,
+    )
+    files_by_turn = {"t1": [{"path": "outputs/report.docx", "name": "report.docx", "size_bytes": 42}]}
+
+    rows = _message_rows([m_user, m_assistant, m_other_turn], TEST_USER, files_by_turn=files_by_turn)
+
+    assert "files" not in rows[0]
+    assert rows[1]["files"] == files_by_turn["t1"]
+    assert rows[2]["files"] == []
+
+
+def test_message_rows_omits_files_when_no_map_is_given():
+    from types import SimpleNamespace
+
+    from app.api.chat import _message_rows
+
+    m = SimpleNamespace(
+        id="m1",
+        role="assistant",
+        content="hi",
+        tool_calls=None,
+        parts=None,
+        sender_email=None,
+        created_at=None,
+        turn_id="t1",
+    )
+    (row,) = _message_rows([m], TEST_USER)
+    assert "files" not in row
+
+
+def test_get_messages_carries_a_files_list_on_every_assistant_row(api_client: TestClient, logged_in_user):
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    api_client.app.state.chat_repo.append_message(session_id=c["id"], role="user", content="make me a doc")
+    api_client.app.state.chat_repo.append_message(session_id=c["id"], role="assistant", content="here it is")
+
+    r = api_client.get(f"/api/chat/sessions/{c['id']}/messages")
+    assert r.status_code == 200
+    rows = r.json()
+    assert "files" not in rows[0]
+    assert rows[1]["files"] == []
 
 
 def test_a_reload_resolves_each_artifact_once_per_request(api_client: TestClient, logged_in_user, monkeypatch):

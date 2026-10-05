@@ -487,7 +487,15 @@ function renderMarkdownSafe(text, parseOptions) {
   // The icon pass runs AFTER the sanitizer on purpose (see markdown_safe.js):
   // it builds its <svg><use> nodes itself from allowlisted names, see
   // chat_icons.js.
-  return window.AgnesMarkdown.render(text, applyInlineIcons, parseOptions);
+  return window.AgnesMarkdown.render(text, _markdownDecorator(), parseOptions);
+}
+
+function _markdownDecorator() {
+  if (!window.ArtifactDock || !_isArtifactConversation()) return applyInlineIcons;
+  return (fragment) => {
+    window.ArtifactDock.neutraliseRemoteImages(fragment, window.location.origin);
+    applyInlineIcons(fragment);
+  };
 }
 
 let ws = null;
@@ -545,13 +553,12 @@ let _currentTurnToolCards = [];
 // ends a run: a text token, an approval/question card, or the turn itself.
 let _currentToolGroup = null;
 let _looseToolCard = null;
-// tool_use_ids of in-flight preview tools. tool_result frames carry the call id
-// in `frame.tool` (NOT the tool name — see runner._emit_tool_result), so a
-// non-directive preview result (error / data_apps_disabled) is identified by
-// tracking the ids from the suppressed tool_call, not by matching a name.
-// call id -> bare tool name (tool_result frames carry no tool name)
+// tool_use_id -> bare tool name of in-flight preview tools (their tool_call
+// renders no card). A tool_result now names its tool, but a frame emitted
+// before that (replayed on reconnect, or read back from storage) carries the
+// call id in `frame.tool`, so a non-directive preview result (error /
+// data_apps_disabled) is still recognized through the id remembered here.
 const _previewToolCallIds = new Map();
-
 // Per-session monotonic frame sequence tracking (wave-2F task 2). The
 // server stamps every outbound WS frame with `seq` (monotonic int per
 // chat_id) + `id` (see app.chat.frame_seq.stamp_frame) — this map tracks
@@ -1346,6 +1353,8 @@ function setThreadTitle(title) {
  *  untrusted author text and this is the last place it passes through. */
 const SUBJECT_TITLE_MAX = 120;
 
+const ARTIFACT_BOUND_AGENT_LABEL = "About this artifact";
+
 /** The "Discussing: <title> (vN)" line above a conversation that is ABOUT
  *  something — today an `artifact-discuss` session opened from an artifact
  *  reader's "Discuss in Agnes". `subject` is the `{kind, title, version, url}`
@@ -1356,6 +1365,9 @@ const SUBJECT_TITLE_MAX = 120;
  *  The title is untrusted author text: textContent only, never innerHTML.
  *  The link takes only an http(s) URL, set via `href`. */
 function _syncSubjectLine(subject) {
+  _syncArtifactDock(subject);
+  _syncAgentSelect();
+  _syncAgentIdentity();
   const line = $("chat-subject");
   const link = $("chat-subject-link");
   const version = $("chat-subject-version");
@@ -1377,7 +1389,7 @@ function _syncSubjectLine(subject) {
   const url = typeof subject.url === "string" && /^https?:\/\//.test(subject.url) ? subject.url : "";
   if (url) link.href = url;
   else link.removeAttribute("href");
-  version.textContent = Number.isInteger(subject.version) ? `(v${subject.version})` : "";
+  version.textContent = Number.isInteger(subject.version) ? `\u00b7 v${subject.version}` : "";
   line.hidden = false;
 }
 
@@ -1444,13 +1456,18 @@ function _artifactRow(item) {
     badge.textContent = text;
     row.appendChild(badge);
   }
+  const dockBtn = _showBesideChatButton(item, "cloud-chat-artifact-dock-btn");
+  if (dockBtn) row.appendChild(dockBtn);
   return row;
 }
+
+let _lastArtifactsStrip = null;
 
 /** Draw (or hide) the strip. `items` is the server's list — `null`/empty
  *  hides it, which is also how a conversation that never touched an
  *  artifact, or a freshly opened one, looks. */
 function _syncArtifactsStrip(items) {
+  _lastArtifactsStrip = items;
   const strip = $("chat-artifacts");
   const list = $("chat-artifacts-list");
   const more = $("chat-artifacts-more");
@@ -1495,6 +1512,275 @@ function _artifactsFromHistory(history) {
   return [];
 }
 // ---------- end artifacts strip ------------------------------------------
+
+const _artifactReaderOrigin = document.body ? document.body.dataset.artifactReaderOrigin || "" : "";
+const _artifactDock = window.ArtifactDock && window.ArtifactSelectionPanel && $("chat-artifact-dock")
+  ? window.ArtifactDock.create({
+      frame: $("chat-artifact-dock-frame"),
+      status: $("chat-artifact-dock-status"),
+      title: $("chat-artifact-dock-title"),
+      modeBox: $("chat-artifact-dock-mode"),
+      chip: {
+        box: $("chat-artifact-selection"),
+        label: $("chat-artifact-selection-label"),
+        text: $("chat-artifact-selection-text"),
+        more: $("chat-artifact-selection-more"),
+        full: $("chat-artifact-selection-full"),
+        images: $("chat-artifact-selection-images"),
+        clear: $("chat-artifact-selection-clear"),
+      },
+      readerOrigin: _artifactReaderOrigin,
+      brand: _brandName(),
+    })
+  : null;
+let _dockChatId = null;
+let _dockDismissed = false;
+
+function _boundDiscussMeta() {
+  const meta = currentChatId ? _sessionsCache.find(s => s.id === currentChatId) : null;
+  if (!meta || !meta.artifact_chat || meta.artifact_chat.bound !== true) return null;
+  if (meta.profile_context && meta.profile_context.version !== undefined) return null;
+  return meta;
+}
+
+function _artifactDockAvailable() {
+  return !!(_artifactDock && _artifactReaderOrigin && _boundDiscussMeta());
+}
+
+function _setArtifactDockOpen(open) {
+  const aside = $("chat-artifact-dock");
+  if (!aside) return;
+  aside.hidden = !open;
+  document.body.classList.toggle("chat-artifact-dock-open", !!open);
+  const reopen = $("chat-subject-dock");
+  if (reopen) reopen.hidden = open || !_artifactDockAvailable();
+}
+
+function _showBesideChat(item) {
+  if (!_artifactDockAvailable()) return;
+  const target = window.ArtifactDock.targetFrom(item);
+  if (!target) {
+    showToast("This artifact cannot be shown beside the chat.", "warn");
+    return;
+  }
+  _dockDismissed = false;
+  _setArtifactDockOpen(true);
+  _artifactDock.show(target);
+}
+
+function _syncNewArtifactConversationButton(subject) {
+  const btn = $("chat-subject-new");
+  if (!btn) return;
+  btn.hidden = !(subject && subject.kind === "artifact" && _boundDiscussMeta() && window.ArtifactDock
+    && window.ArtifactDock.targetFrom(subject));
+}
+
+function _legacyCompanionMeta() {
+  const meta = currentChatId ? _sessionsCache.find(s => s.id === currentChatId) : null;
+  if (!meta || !meta.artifact_chat || meta.artifact_chat.bound !== true) return null;
+  return meta.profile_context && meta.profile_context.version !== undefined ? meta : null;
+}
+
+function _syncLegacyCompanionButton() {
+  const legacy = !_legacyCompanionMeta();
+  const btn = $("chat-subject-legacy");
+  if (btn) btn.hidden = legacy;
+  const line = $("chat-legacy-companion");
+  if (line) line.hidden = legacy;
+}
+
+function _errorCode(err) {
+  if (!err) return "";
+  if (err.code) return String(err.code);
+  const d = err.detail;
+  return d && typeof d === "object" && typeof d.error === "string" ? d.error : "";
+}
+
+function _continueLegacyCompanionInNewChat() {
+  const meta = _legacyCompanionMeta();
+  const btn = $("chat-subject-legacy");
+  if (!meta || (btn && btn.disabled)) return;
+  if (btn) btn.disabled = true;
+  api(`/api/chat/sessions/${encodeURIComponent(meta.id)}/open-in-full-chat`, { method: "POST" })
+    .then((res) => {
+      const url = res && typeof res.url === "string" ? res.url : "";
+      if (url.indexOf("/chat?session=") !== 0) throw new Error("open_in_full_chat_failed");
+      window.location.href = url;
+    })
+    .catch((err) => {
+      if (btn) btn.disabled = false;
+      if (handleExpiredSession(err)) return;
+      const busy = _errorCode(err) === "companion_busy";
+      showToast(
+        busy
+          ? "An answer is still being written. Try again once it has finished."
+          : "This conversation could not be continued in a new chat.",
+        "error",
+      );
+    });
+}
+
+let _newBoundConversationPending = null;
+
+function _startNewBoundArtifactConversation() {
+  if (_newBoundConversationPending) return _newBoundConversationPending;
+  const meta = _boundDiscussMeta();
+  const target = meta && meta.subject && window.ArtifactDock ? window.ArtifactDock.targetFrom(meta.subject) : null;
+  if (!target) return null;
+  const btn = $("chat-subject-new");
+  if (btn) btn.disabled = true;
+  _newBoundConversationPending = Promise.resolve()
+    .then(() => newChat(null, target.ref, { ask: true }))
+    .catch((err) => {
+      if (!handleExpiredSession(err)) showToast(_artifactStartMessage(err), "error");
+    })
+    .finally(() => {
+      _newBoundConversationPending = null;
+      if (btn) btn.disabled = false;
+    });
+  return _newBoundConversationPending;
+}
+
+function _syncArtifactDock(subject) {
+  _syncNewArtifactConversationButton(subject);
+  _syncLegacyCompanionButton();
+  if (!_artifactDock) return;
+  const bound = _artifactDockAvailable() && subject && subject.kind === "artifact";
+  if (!bound && !subject && _artifactDockAvailable() && _dockChatId === currentChatId) {
+    _setArtifactDockOpen(!_dockDismissed);
+    return;
+  }
+  if (!bound) {
+    if (_dockChatId !== null || !$("chat-artifact-dock").hidden) {
+      _dockChatId = null;
+      _dockDismissed = false;
+      _artifactDock.hide();
+      _setArtifactDockOpen(false);
+    }
+    return;
+  }
+  if (_dockChatId === currentChatId) {
+    _setArtifactDockOpen(!_dockDismissed);
+    return;
+  }
+  _dockChatId = currentChatId;
+  _dockDismissed = false;
+  const target = window.ArtifactDock.targetFrom(subject);
+  _setArtifactDockOpen(true);
+  _artifactDock.show(target);
+  _syncArtifactsStrip(_lastArtifactsStrip);
+}
+
+function _showBesideChatButton(item, cls) {
+  if (!_artifactDockAvailable() || !window.ArtifactDock.targetFrom(item)) return null;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = cls;
+  btn.textContent = "Show beside chat";
+  btn.addEventListener("click", () => _showBesideChat(item));
+  return btn;
+}
+
+function _takeDockSelection() {
+  if (!_artifactDock || !_boundDiscussMeta()) return null;
+  return _artifactDock.take();
+}
+
+function _restoreDockSelection(entry) {
+  if (!_artifactDock || !entry) return false;
+  return _artifactDock.restore(entry);
+}
+
+function _canRestoreDockSelection(entry) {
+  return !!(_artifactDock && entry && _artifactDock.canRestore(entry));
+}
+
+function _renderArtifactChatClosed(reason) {
+  const meta = _boundDiscussMeta();
+  const subject = meta && meta.subject;
+  const target = subject ? window.ArtifactDock.targetFrom(subject) : null;
+  if (_artifactDock) _artifactDock.clear();
+  renderSystemNote(window.ArtifactDock.refusalCopy(reason, subject && subject.title), "error", {
+    action: {
+      label: "Start a new conversation",
+      onClick: () => {
+        const start = target ? newChat(null, target.ref, { ask: true }) : newChat();
+        Promise.resolve(start).catch((err) => {
+          if (!handleExpiredSession(err)) showToast(_artifactStartMessage(err), "error");
+        });
+      },
+    },
+  });
+}
+
+async function _adoptOrCreateBoundArtifactChat(ref, { fresh = false, version = null } = {}) {
+  let rows = [];
+  if (!fresh) {
+    try {
+      rows = await api(`/api/chat/sessions?profile=artifact-discuss&subject=${encodeURIComponent(ref)}`);
+    } catch (err) {
+      if (err && err.status === 401) throw err;
+      rows = [];
+    }
+  }
+  const row = Array.isArray(rows) ? rows.find(r => r && r.id && r.artifact_chat && r.artifact_chat.bound === true) : null;
+  let result;
+  if (row && !row.artifact_chat.refused) {
+    if (!_sessionsCache.some(s => s.id === row.id)) _sessionsCache.unshift(row);
+    await openSession(row.id);
+    result = { sessionId: row.id, created: false };
+  } else {
+    let sessionId;
+    try {
+      sessionId = await newChat(null, ref, { ask: true });
+    } catch (err) {
+      if (!err || err.status !== 501) throw err;
+      return { sessionId: await newChat(null, ref), created: true };
+    }
+    result = { sessionId, created: true };
+  }
+  _dockRequestedVersion(version, result.sessionId);
+  return result;
+}
+
+function _dockRequestedVersion(version, sessionId) {
+  if (!Number.isInteger(version) || version < 1) return;
+  if (!sessionId || currentChatId !== sessionId) return;
+  const meta = _boundDiscussMeta();
+  if (!meta || !meta.subject || meta.subject.kind !== "artifact") return;
+  _showBesideChat(Object.assign({}, meta.subject, { version }));
+}
+
+{
+  const newBtn = $("chat-subject-new");
+  if (newBtn) newBtn.addEventListener("click", _startNewBoundArtifactConversation);
+  const legacyBtn = $("chat-subject-legacy");
+  if (legacyBtn) legacyBtn.addEventListener("click", _continueLegacyCompanionInNewChat);
+}
+
+if (_artifactDock) {
+  const closeBtn = $("chat-artifact-dock-close");
+  if (closeBtn) {
+    closeBtn.addEventListener("click", () => {
+      _dockDismissed = true;
+      _artifactDock.clear();
+      _setArtifactDockOpen(false);
+    });
+  }
+  const reopen = $("chat-subject-dock");
+  if (reopen) {
+    reopen.addEventListener("click", () => {
+      const meta = _boundDiscussMeta();
+      const current = _artifactDock.target();
+      if (current) {
+        _dockDismissed = false;
+        _setArtifactDockOpen(true);
+      } else if (meta && meta.subject) {
+        _showBesideChat(meta.subject);
+      }
+    });
+  }
+}
 
 //: The first question a Discuss conversation is pre-filled with — when the
 //: artifact's Editor wrote no suggested questions of their own.
@@ -3932,6 +4218,36 @@ function _takeArtifactIdFromUrl() {
   }
 }
 
+function _takeArtifactAskFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    const ask = url.searchParams.get("ask");
+    if (ask === null) return false;
+    url.searchParams.delete("ask");
+    window.history.replaceState({}, "", url.toString());
+    return ask === "1";
+  } catch (_) {
+    return false;
+  }
+}
+
+const ARTIFACT_VERSION_MAX = 2147483647;
+
+function _takeArtifactVersionFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    const raw = url.searchParams.get("v");
+    if (raw === null) return null;
+    url.searchParams.delete("v");
+    window.history.replaceState({}, "", url.toString());
+    if (!/^[1-9][0-9]{0,9}$/.test(raw)) return null;
+    const n = Number(raw);
+    return n <= ARTIFACT_VERSION_MAX ? n : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 /** `&comment=<thread id>` next to `?artifact=` — the detail page's
  * "Incorporate into a new version" on an open comment (#2983). Only the ID is
  * read; the request it pre-fills is built from the comment the page fetches
@@ -4186,6 +4502,13 @@ function _syncAgentIdentity() {
   _renderAgentHero();
   const badge = $("chat-thread-agent");
   if (!badge) return;
+  if (_boundDiscussMeta()) {
+    badge.textContent = ARTIFACT_BOUND_AGENT_LABEL;
+    badge.title = "This conversation answers from the artifact's own instructions";
+    badge.hidden = false;
+    badge.classList.remove("is-plain", "is-gone");
+    return;
+  }
   const agent = _namedAgentForSession();
   const name = _agentLabel(agent);
 
@@ -4399,6 +4722,11 @@ function _syncAgentSelect() {
   const wrap = $("chat-agent-select");
   const label = $("chat-agent-select-label");
   if (!wrap || !label) return;
+  if (_boundDiscussMeta()) {
+    _closeAgentSelect();
+    wrap.hidden = true;
+    return;
+  }
   // ALWAYS rendered — this element is the page's identity as well as its
   // control, and the identity is true whether or not there is an alternative.
   // It used to hide itself below two agents, which was right while "who" and
@@ -4461,6 +4789,7 @@ function _selectedAgent() {
  *  agent the cache cannot resolve reads as "different", which fails towards
  *  honouring the explicit pick rather than silently sending elsewhere. */
 function _pendingPickChangesAgent() {
+  if (_boundDiscussMeta()) return false;
   if (!_pendingAgentPicked) return false;
   const bound = _agentById(_currentAgentId);
   return ((bound && bound.slug) || null) !== (_pendingAgentSlug || null);
@@ -5198,7 +5527,7 @@ async function _releaseEmptyCurrentSession() {
   }
 }
 
-async function newChat(agentSlug, artifactId) {
+async function newChat(agentSlug, artifactId, { ask = false } = {}) {
   await _releaseEmptyCurrentSession();
   const body = { surface: "web" };
   if (agentSlug) body.agent_slug = agentSlug;
@@ -5206,7 +5535,7 @@ async function newChat(agentSlug, artifactId) {
     // Seeds a normal, full-tool session that knows which artifact it is
     // about — see `_takeArtifactIdFromUrl` and `app/chat/profile_context.py`.
     body.profile = "artifact-discuss";
-    body.profile_context = { artifact_id: artifactId };
+    body.profile_context = ask ? { artifact_id: artifactId, ask: true } : { artifact_id: artifactId };
   }
   const created = await api("/api/chat/sessions", {
     method: "POST",
@@ -5348,6 +5677,7 @@ function _historyFingerprint(history) {
       m.role,
       _fnv1a(m.content || ""),
       Array.isArray(m.tool_calls) ? m.tool_calls.length : 0,
+      Array.isArray(m.files) ? m.files.map(f => `${f.path}:${f.size_bytes}`).join("|") : "",
     ]),
   );
 }
@@ -6199,9 +6529,7 @@ function handleFrame(frame) {
       break;
     }
     case "user_message_nack":
-      // A refusal (sender limit) that names its submit: the manager's own
-      // error frame carries the sentence, this only ends the tracking.
-      _settlePendingSubmit(currentChatId, frame.client_msg_id);
+      _handleUserMessageNack(frame);
       break;
     case "token":
       _noteIncomingActivity();
@@ -6212,8 +6540,8 @@ function handleFrame(frame) {
       // Data-app preview/refresh/close/credentials tools drive the split
       // pane instead of the generic "running…" tool block — suppress the
       // usual start-render for them (see handlePreviewDirective below), and
-      // remember the call id so the result frame (which carries no tool name)
-      // can be recognized as a preview result.
+      // remember the call id so a result frame from before results named
+      // their tool can still be recognized as a preview result.
       if (_isPreviewTool(frame.tool)) {
         if (frame.tool_use_id) _previewToolCallIds.set(frame.tool_use_id, _bareToolName(frame.tool));
         clearThinkingPlaceholder();
@@ -6251,13 +6579,15 @@ function handleFrame(frame) {
         break;
       }
       // A preview tool whose result isn't a directive (a raised error, or the
-      // friendly `data_apps_disabled` payload) — matched by the tracked call id
-      // (tool_result's `frame.tool` is the id, not the name). Without this the
-      // pane spinner runs forever (its tool_call start was suppressed, so
+      // friendly `data_apps_disabled` payload) — matched by the tool name the
+      // result frame carries, or, for an older frame whose `tool` is the call
+      // id, by the id tracked from the suppressed tool_call. Without this the
+      // pane spinner runs forever (the tool_call start was suppressed, so
       // renderToolCallEnd has no card to finish).
-      if (frame.tool_use_id && _previewToolCallIds.has(frame.tool_use_id)) {
-        const erroredTool = _previewToolCallIds.get(frame.tool_use_id);
-        _previewToolCallIds.delete(frame.tool_use_id);
+      const trackedTool = frame.tool_use_id ? _previewToolCallIds.get(frame.tool_use_id) : undefined;
+      if (trackedTool !== undefined || _isPreviewTool(frame.tool)) {
+        if (frame.tool_use_id) _previewToolCallIds.delete(frame.tool_use_id);
+        const erroredTool = trackedTool !== undefined ? trackedTool : _bareToolName(frame.tool);
         // Route by WHICH tool errored, not merely whether a pane is open:
         // the credentials tool drives no pane, so its failure must render
         // inline — otherwise it would clobber a live preview the user is
@@ -6345,7 +6675,7 @@ function handleFrame(frame) {
       // submit back — text to the composer, chips re-staged — instead of
       // marking it "not sent" with a Resend that would carry the same
       // unreadable reference again.
-      if (answersSubmit && !frame.persisted && /^artifact/.test(String(frame.kind || ""))) {
+      if (answersSubmit && !frame.persisted && /^(artifact|selection_)/.test(String(frame.kind || ""))) {
         _takeBackRefusedArtifacts(currentChatId, frame.client_msg_id);
       }
       if (answersSubmit) {
@@ -6372,8 +6702,19 @@ function handleFrame(frame) {
       // An older server sends no flag at all, which reads as false and
       // leaves the sentence that tells them to type it.
       const canResume = /human_input_timeout/i.test(String(frame.kind || "")) && frame.resumable === true;
+      if (frame.kind === "companion_access" && _boundDiscussMeta() && window.ArtifactDock) {
+        _renderArtifactChatClosed(frame.reason);
+        setTurnInFlight(false);
+        onboardingNoteTurnEnded();
+        _collapseFinishedToolCalls();
+        break;
+      }
       renderSystemNote(
-        chatErrorCopy(frame.message, frame.kind, { canResume, persisted: !!frame.persisted }),
+        chatErrorCopy(frame.message, frame.kind, {
+          canResume,
+          persisted: !!frame.persisted,
+          retryAfterSeconds: frame.retry_after_seconds,
+        }),
         chatErrorTone(frame.message, frame.kind),
         canResume ? { action: { label: "Continue", onClick: () => submitUserMessage("continue") } } : undefined,
       );
@@ -7043,6 +7384,10 @@ function renderMessage(m) {
   // DuckDB backend, in which case the thumbs simply don't render.
   if (m.role === "assistant" && m.turn_id) tailArticle.dataset.turnId = m.turn_id;
 
+  if (m.role === "assistant" && Array.isArray(m.files) && m.files.length && window.__agnesAttachFileChipsToBubble) {
+    window.__agnesAttachFileChipsToBubble(tailBubble, currentChatId, m.files);
+  }
+
   // Copy keeps the sources fence — provenance is record, hidden from the eye
   // only (see the note on stripSourcesFence) — but drops the next_actions
   // trailer: suggestions are chrome, and a copied transcript loses nothing
@@ -7656,6 +8001,7 @@ function _persistPendingSubmits(chatId) {
       unsent: !!p.unsent,
       ...(p.refused ? { refused: true } : {}),
       ...(Array.isArray(p.artifacts) && p.artifacts.length ? { artifacts: p.artifacts } : {}),
+      ...(p.selection && p.selection.wire ? { selection: _persistableSelection(p.selection) } : {}),
       ...(_persistableAttachments(p.attachments).length ? { attachments: _persistableAttachments(p.attachments) } : {}),
     }));
     if (rows.length) sessionStorage.setItem(key, JSON.stringify(rows));
@@ -7663,6 +8009,25 @@ function _persistPendingSubmits(chatId) {
   } catch (_) {
     /* storage unavailable (private browsing, quota) — the tracker still works for this page's life */
   }
+}
+
+function _withoutImageData(sel) {
+  if (!sel || typeof sel !== "object") return sel;
+  const out = { ...sel };
+  const lost = (out.image ? 1 : 0) + (Array.isArray(out.images) ? out.images.length : 0);
+  delete out.image;
+  delete out.images;
+  if (!lost) return out;
+  if (out.kind === "pick") {
+    out.image_error = "failed";
+  } else {
+    out.image_errors = [...(Array.isArray(out.image_errors) ? out.image_errors : []), ...Array(lost).fill("failed")].slice(0, 3);
+  }
+  return out;
+}
+
+function _persistableSelection(selection) {
+  return { ...selection, staged: _withoutImageData(selection.staged), wire: _withoutImageData(selection.wire) };
 }
 
 /** The files a row can carry across a refresh: the ones that finished
@@ -7694,6 +8059,7 @@ function _rehydratePendingSubmits(chatId) {
       ...(r.refused ? { refused: true } : {}),
       ...(Array.isArray(r.artifacts) && r.artifacts.length ? { artifacts: r.artifacts } : {}),
       ...(Array.isArray(r.attachments) && r.attachments.length ? { attachments: r.attachments.map((a) => ({ ...a, status: "ready" })) } : {}),
+      ...(r.selection && typeof r.selection === "object" && r.selection.wire && r.selection.staged ? { selection: r.selection } : {}),
     });
   }
 }
@@ -7921,6 +8287,7 @@ async function _resendUnsentSubmit(id) {
   _unmarkUnsent(p);
   if (Array.isArray(p.artifacts) && p.artifacts.length) _resendArtifacts.set(id, p.artifacts);
   if (Array.isArray(p.attachments) && p.attachments.length) _resendAttachments.set(id, p.attachments);
+  if (p.selection) _resendSelections.set(id, p.selection);
   await submitUserMessage(p.text, { echo: false, submitId: id, el: p.el, keepComposer: true });
   if (_pendingUndeliveredSubmits.get(id) === p) _markUnsent(id, p);
 }
@@ -7969,6 +8336,16 @@ function _settlePendingSubmit(chatId, clientMsgId) {
   }
   for (const [id, p] of _pendingSubmitsFor(chatId)) if (!p.unsent) _pendingUndeliveredSubmits.delete(id);
   _persistPendingSubmits(chatId);
+}
+
+function _handleUserMessageNack(frame) {
+  const p = frame && frame.client_msg_id ? _pendingUndeliveredSubmits.get(frame.client_msg_id) : null;
+  if (p && !p.refused && p.selection && window.ArtifactDock && window.ArtifactDock.isSelectionRefusal(frame.reason)) {
+    _takeBackRefusedArtifacts(currentChatId, frame.client_msg_id);
+    renderSystemNote(window.ArtifactDock.selectionRefusalCopy(frame.reason), "warn");
+    return;
+  }
+  _settlePendingSubmit(currentChatId, frame && frame.client_msg_id);
 }
 
 /** Gap A (TEAG-126): after a reconnect — or any open of a chat with
@@ -8826,8 +9203,9 @@ function _toolCallId(frame) {
   // frame.id is NOT usable — the server's frame envelope overwrites it
   // with "chat_id:seq", which differs between the call and result frames,
   // so pairing on it left every tool block stuck on "running…" forever.
-  // Fall back to id (pre-envelope runners) then tool name.
-  return frame.tool_use_id || frame.id || frame.tool;
+  // Fall back to id (pre-envelope runners). Never `frame.tool`: that is the
+  // tool NAME, shared by every call to the same tool.
+  return frame.tool_use_id || frame.id;
 }
 
 // ---------- Tool labels -----------------------------------------------------
@@ -8887,6 +9265,10 @@ const _TOOL_LABELS = {
   // tool_call/tool_result pair, already AG-UI-mapped) — this label is
   // the whole of the "agent badge" for this MVP.
   delegate_to_agent: "Delegating to another agent",
+  wallet_discover: "Search paid services (x402 catalog)",
+  wallet_paid_fetch: "Buy with company wallet",
+  paid_fetch: "Buy with company wallet",
+  wallet_status: "Check my spending budget",
 };
 
 const _BASH_COMMAND_LABELS = [
@@ -9897,10 +10279,9 @@ function renderToolCallEnd(frame) {
   // → JSON code block. Full payload is always reachable via the
   // "Show full result" toggle even if the preview is truncated.
   //
-  // `wrap.dataset.tool` (not `frame.tool`, which for a tool_result frame is
-  // often the CALL ID, not the name — see the tool_result case's own
-  // comment) is the reliable tool name: `_buildToolCard` stamped it at
-  // tool_call time. Facts-graph evidence (graph_claims only — search/
+  // `wrap.dataset.tool` is the tool name: `_buildToolCard` stamped it at
+  // tool_call time (a stored pre-#3040 result frame may carry the call id in
+  // `frame.tool`, so the card's stamp stays the source here). Facts-graph evidence (graph_claims only — search/
   // neighbors carry no document identifiers) is recorded here too, once per
   // result, for the end-of-turn scope-line footer (see
   // _recordFactClaimsEvidence / finalizeAssistantMessage).
@@ -11189,6 +11570,11 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // implied by sending it) — so is a document ("read this") — so an empty box
   // is only empty when nothing came with it.
   if (!text && !pendingAttachments.length && !pendingArtifacts.length) return;
+  const pendingSelection = _resendSelections.get(submitId) || (!keepComposer && text ? _takeDockSelection() : null);
+  _resendSelections.delete(submitId);
+  const _restoreSelection = () => {
+    if (!keepComposer && pendingSelection) _restoreDockSelection(pendingSelection);
+  };
   // The wait the reader feels starts at the submit. It counts only once the
   // message has actually gone down a socket (tagged below); a submit that
   // returns early never tags it, so no later paint can end it.
@@ -11293,6 +11679,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
       // chips came from its not-sent row, which still owns them.
       if (!keepComposer) ChatAttachments.restore(pendingAttachments);
       _restoreArtifacts();
+      _restoreSelection();
       return;
     }
     if (holdComposer) _releaseComposer(ta, text);
@@ -11366,6 +11753,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // rode along with the next, unrelated message while the row kept them.
     if (!keepComposer) ChatAttachments.restore(pendingAttachments);
     _restoreArtifacts();
+    _restoreSelection();
     // The turn never started, so nothing is settled — hand the empty state
     // back with the dashboard. Otherwise a chat backend that is down strands
     // the reader in thread chrome for a conversation that never began.
@@ -11460,6 +11848,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     _pendingUndeliveredSubmits.set(submitId, { chatId: submitChatId, text, el: null, afterMessageId, unsent: true });
     _persistPendingSubmits(submitChatId);
     _attachSubmitArtifacts(submitId, pendingArtifacts);
+    _attachSubmitSelection(submitId, pendingSelection);
     return;
   }
   // Still this conversation: read the anchor again from the transcript as
@@ -11483,6 +11872,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // The chips the composer showed ride on the echo too (the persisted row
   // carries them server-composed; the echo is drawn before that exists).
   if (echo && echoedBubble) _decorateArtifactChips(echoedBubble, pendingArtifacts);
+  if (echo && echoedBubble && pendingSelection) _decorateSelectionQuote(echoedBubble, pendingSelection);
   // A submit that never leaves this tab AFTER its bubble is on screen and
   // the composer emptied — the readiness wait timing out, the socket gone
   // before the send, the send itself throwing — is tracked under its own id
@@ -11497,6 +11887,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     _pendingUndeliveredSubmits.set(submitId, { chatId: submitChatId, text, el: echoedBubble, afterMessageId });
     _persistPendingSubmits(submitChatId);
     _attachSubmitArtifacts(submitId, pendingArtifacts);
+    _attachSubmitSelection(submitId, pendingSelection);
     _restoreUndeliveredSubmits(submitChatId, { only: submitId, note: false });
   };
   lastUserText = text;
@@ -11526,8 +11917,10 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // send that then fails marks THIS bubble not sent instead of drawing
     // the text a second time, and two cards open at once each keep their
     // own (review on #2701, rounds 12-13).
-    if (await onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble, artifacts: pendingArtifacts })) {
+    const onboardingTook = await onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble, artifacts: pendingArtifacts, selection: pendingSelection });
+    if (onboardingTook) {
       _dropDraft();
+      if (onboardingTook !== "resubmit") _restoreSelection();
       setTurnInFlight(false);
       return;
     }
@@ -11589,7 +11982,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // the server resolves each as the sender and refuses the whole message
     // (an `error` frame naming this submit) when one is not readable — see
     // `_takeBackRefusedArtifacts`.
-    ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, ..._artifactsField(picker, pendingArtifacts) }));
+    ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, ..._artifactsField(picker, pendingArtifacts), ...(pendingSelection ? { selection: pendingSelection.wire } : {}) }));
     _dropDraft();
   } catch (_) {
     // Closed between the readiness check and the send: nothing left.
@@ -11612,6 +12005,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   _persistPendingSubmits(submitChatId);
   _attachSubmitArtifacts(submitId, pendingArtifacts);
   _attachSubmitAttachments(submitId, pendingAttachments);
+  _attachSubmitSelection(submitId, pendingSelection);
 }
 
 /** Artifacts a resend hands back to `submitUserMessage`, keyed by the
@@ -11624,6 +12018,25 @@ const _resendArtifacts = new Map();
  *  files it was sent with, and its Resend is what sends them again — so a
  *  refusal of the resent message still finds them on the new entry. */
 const _resendAttachments = new Map();
+
+const _resendSelections = new Map();
+
+function _attachSubmitSelection(submitId, selection) {
+  const p = _pendingUndeliveredSubmits.get(submitId);
+  if (!p || !selection || !selection.wire) return;
+  p.selection = selection;
+  _persistPendingSubmits(p.chatId);
+}
+
+function _decorateSelectionQuote(el, selection) {
+  if (!el || !selection || !selection.staged || el.querySelector(".msg-selection-quote")) return;
+  const body = el.querySelector(".msg-body") || el;
+  const quote = document.createElement("span");
+  quote.className = "msg-selection-quote";
+  const d = window.ArtifactSelectionPanel ? window.ArtifactSelectionPanel.describe(selection.staged) : null;
+  quote.textContent = (d && d.text) || "";
+  if (quote.textContent) body.insertBefore(quote, body.firstChild);
+}
 
 /** The send is refused client-side while the picker holds more chips than
  *  the cap — only a restore that must not drop anything puts it there.
@@ -11661,9 +12074,10 @@ function _attachSubmitAttachments(submitId, attachments) {
 /** A resubmit that carries artifacts (the onboarding gap resolver's card,
  *  which re-sends the message it interrupted): a fresh submit id with the
  *  chips parked for `submitUserMessage` to pick up. */
-function _submitIdCarrying(artifacts) {
+function _submitIdCarrying(artifacts, selection) {
   const id = _newSubmitId();
   if (Array.isArray(artifacts) && artifacts.length) _resendArtifacts.set(id, artifacts);
+  if (selection && selection.wire) _resendSelections.set(id, selection);
   return id;
 }
 
@@ -11761,6 +12175,10 @@ function _restoreRefusedSubmit(id) {
     _noteOnUnsentRow(p.el, "Remove some attached files first.");
     return false;
   }
+  if (p.selection && !_canRestoreDockSelection(p.selection)) {
+    _noteOnUnsentRow(p.el, "Show the same artifact version beside the chat, or clear the current selection, then Restore.");
+    return false;
+  }
   _pendingUndeliveredSubmits.delete(id);
   _persistPendingSubmits(p.chatId);
   if (p.el && p.el.isConnected) p.el.remove();
@@ -11772,6 +12190,7 @@ function _restoreRefusedSubmit(id) {
   }
   for (const f of files) ChatAttachments.addUploaded({ uploadName: f.uploadName, path: f.path, kind: f.kind });
   if (picker && arts.length) picker.restore(arts);
+  if (p.selection) _restoreDockSelection(p.selection);
   return true;
 }
 
@@ -11857,6 +12276,26 @@ function autosizeComposer() {
 if (typeof ResizeObserver === "function") {
   const _composerForm = $("chat-form");
   if (_composerForm) new ResizeObserver(_syncComposerHeightVar).observe(_composerForm);
+}
+
+const _THREAD_TOP_ROW_SELECTOR =
+  ".cloud-chat-main > .cloud-chat-subject, .cloud-chat-main > .cloud-chat-artifacts, .cloud-chat-main > .cloud-chat-artifact-questions";
+
+function _syncThreadTopHeightVar() {
+  const shell = document.querySelector(".cloud-chat-shell");
+  if (!shell) return;
+  let total = 0;
+  document.querySelectorAll(_THREAD_TOP_ROW_SELECTOR).forEach((row) => {
+    if (!row.hidden) total += Math.ceil(row.offsetHeight);
+  });
+  const next = `${total}px`;
+  if (shell.style.getPropertyValue("--chat-thread-top-h") === next) return;
+  shell.style.setProperty("--chat-thread-top-h", next);
+}
+
+if (typeof ResizeObserver === "function") {
+  const _threadTopObserver = new ResizeObserver(_syncThreadTopHeightVar);
+  document.querySelectorAll(_THREAD_TOP_ROW_SELECTOR).forEach((row) => _threadTopObserver.observe(row));
 }
 
 // #new-chat is the sidebar's +New chat button (topnav) OR the rail's
@@ -13297,7 +13736,13 @@ ChatAttachments.setChatIdResolver(_ensureUploadChatId);
 // Artifacts staged from "+ → Artifact" (#2983 PR D) show as chips in their
 // own strip beside the attachments; the classic script owns the list, this
 // module lends it the inline-icon factory.
-if (window.ChatArtifactPicker) window.ChatArtifactPicker.bindStrip($("chat-artifact-chips"), (name) => iconEl(name));
+if (window.ChatArtifactPicker) {
+  window.ChatArtifactPicker.bindStrip(
+    $("chat-artifact-chips"),
+    (name) => iconEl(name),
+    (item) => _showBesideChatButton(item, "cloud-chat-artifact-dock-btn is-chip"),
+  );
+}
 // Gap C (TEAG-126) for the chips: a 401 mid-submit stashed them with the
 // draft; re-staged here, after the strip exists.
 if (_recoveredDraftArtifacts.length && window.ChatArtifactPicker) {
@@ -13682,9 +14127,14 @@ if (_recoveredDraftAttachments.length) {
 
         if (res.ok) {
           const data = await res.json();
+          const tableRequested = !!(dataRegisterCb && dataRegisterCb.checked);
           closeOverlay(DATA_OVERLAY);
           resetDataDialog();
-          showToast(data.hint || "File uploaded to your workspace.", "ok", { durationMs: 5000 });
+          if (tableRequested && !data.table_name) {
+            showToast(data.hint || "File uploaded, but it could not be registered as a table.", "warn", { durationMs: 9000 });
+          } else {
+            showToast(data.hint || "File uploaded to your workspace.", "ok", { durationMs: 5000 });
+          }
           // Same sentence the composer chip shows: on an engine-backed instance
           // a file over the per-turn ceiling cannot reach a conversation that is
           // already running. The green toast alone read as "delivered".
@@ -15134,7 +15584,7 @@ if (_recoveredDraftAttachments.length) {
     // on the answer that first made it), but its slides changed, so it is
     // shown again.
     const rewritten = deliverables.filter(
-      (f) => isDeck(f) && _knownOutputs.has(f.path) && savedAgain(_knownOutputs.get(f.path), f),
+      (f) => (isDeck(f) || isGalleryImage(f)) && _knownOutputs.has(f.path) && savedAgain(_knownOutputs.get(f.path), f),
     );
     _knownOutputs = knownFrom(files);
     _chatDecks = decksFrom(files);
@@ -15153,7 +15603,7 @@ if (_recoveredDraftAttachments.length) {
     renderFileChips(chatId, [...fresh, ...rewritten]);
     // A deck the turn just wrote is shown, not only mentioned — unless the
     // user closed the pane in this chat (the island ignores `auto` then).
-    const newestDeck = [...rewritten, ...fresh.filter(isDeck)].pop();
+    const newestDeck = [...rewritten.filter(isDeck), ...fresh.filter(isDeck)].pop();
     if (newestDeck) openDeckPreview(chatId, newestDeck, true);
   });
 
@@ -15231,8 +15681,195 @@ if (_recoveredDraftAttachments.length) {
     markPreviewingChip();
   });
 
-  function attachFileChips(bubble, chatId, files) {
-    if (!bubble || !files.length) return;
+  const HELPER_SCRIPT_RE = /\.(py|sh|bash|js|mjs|ts|rb|pl|ps1|bat)$/i;
+
+  function withoutHelperScripts(files) {
+    const deliverables = files.filter(f => !HELPER_SCRIPT_RE.test(f.name || f.path || ""));
+    return deliverables.length ? deliverables : files;
+  }
+
+  const GALLERY_IMAGE_EXT = /\.(png|jpe?g|webp|gif)$/i;
+  const GALLERY_MAX_TILES = 12;
+  const GALLERY_MAX_LOADS = 4;
+
+  function isGalleryImage(f) {
+    return isDeliverable(f) && GALLERY_IMAGE_EXT.test(f.name || f.path || "");
+  }
+
+  function galleryThumbUrl(chatId, path) {
+    return (
+      "/api/chat/sessions/" + encodeURIComponent(chatId) +
+      "/files/thumb?path=" + encodeURIComponent(path)
+    );
+  }
+
+  function createLoadQueue(limit) {
+    let active = 0;
+    const waiting = [];
+    function pump() {
+      while (active < limit && waiting.length) {
+        active += 1;
+        const start = waiting.shift();
+        let released = false;
+        start(() => {
+          if (released) return;
+          released = true;
+          active -= 1;
+          pump();
+        });
+      }
+    }
+    return {
+      enqueue(start) {
+        waiting.push(start);
+        pump();
+      },
+    };
+  }
+
+  const _galleryQueue = createLoadQueue(GALLERY_MAX_LOADS);
+  const _galleryOverflow = new WeakMap();
+  const _galleryObserver =
+    typeof IntersectionObserver === "function"
+      ? new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            _galleryObserver.unobserve(entry.target);
+            if (entry.target._loadThumb) entry.target._loadThumb();
+          }
+        }, { rootMargin: "200px" })
+      : null;
+
+  function buildGalleryTile(chatId, f) {
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.className = "cloud-chat-gallery-tile is-loading";
+    tile.dataset.path = f.path;
+    tile.setAttribute("aria-label", f.name);
+
+    const img = document.createElement("img");
+    img.className = "cloud-chat-gallery-img";
+    img.decoding = "async";
+    img.alt = f.name;
+
+    const note = document.createElement("span");
+    note.className = "cloud-chat-gallery-note";
+
+    let state = "loading";
+
+    function setState(next, text) {
+      state = next;
+      tile.classList.remove("is-loading", "is-failed", "is-animated");
+      if (next !== "ok") tile.classList.add("is-" + next);
+      note.textContent = text || "";
+    }
+
+    function showFailure(status, detail) {
+      if (status === 415 && detail === "animated") setState("animated", "Animated \u2014 open");
+      else setState("failed", "Preview unavailable \u2014 retry");
+    }
+
+    function load() {
+      setState("loading", "");
+      _galleryQueue.enqueue((done) => {
+        if (!tile.isConnected) {
+          setState("failed", "Preview unavailable \u2014 retry");
+          done();
+          return;
+        }
+        fetch(galleryThumbUrl(chatId, f.path), { credentials: "same-origin" })
+          .then((r) => {
+            if (!r.ok) {
+              return r
+                .json()
+                .catch(() => ({}))
+                .then((b) => showFailure(r.status, b && b.detail));
+            }
+            return r.blob().then(
+              (blob) =>
+                new Promise((resolve) => {
+                  const url = URL.createObjectURL(blob);
+                  img.onload = () => {
+                    URL.revokeObjectURL(url);
+                    setState("ok", "");
+                    resolve();
+                  };
+                  img.onerror = () => {
+                    URL.revokeObjectURL(url);
+                    img.removeAttribute("src");
+                    showFailure(0);
+                    resolve();
+                  };
+                  img.src = url;
+                }),
+            );
+          })
+          .catch(() => showFailure(0))
+          .finally(done);
+      });
+    }
+
+    tile.addEventListener("click", () => {
+      if (state === "failed") load();
+      else if (state !== "loading") openPreview(chatId, f);
+    });
+
+    tile._loadThumb = load;
+    tile.appendChild(img);
+    tile.appendChild(note);
+    if (_galleryObserver) _galleryObserver.observe(tile);
+    else setTimeout(load, 0);
+    return tile;
+  }
+
+  function placeGalleryTile(gallery, tile) {
+    const more = gallery.querySelector(":scope > .cloud-chat-gallery-more");
+    if (more) gallery.insertBefore(tile, more);
+    else gallery.appendChild(tile);
+  }
+
+  function refreshGalleryMore(gallery, chatId) {
+    const existing = gallery.querySelector(":scope > .cloud-chat-gallery-more");
+    if (existing) existing.remove();
+    const rest = _galleryOverflow.get(gallery) || [];
+    if (!rest.length) return;
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "cloud-chat-gallery-more";
+    more.textContent = "+" + rest.length + " more";
+    more.addEventListener("click", () => {
+      const pending = _galleryOverflow.get(gallery) || [];
+      _galleryOverflow.set(gallery, []);
+      more.remove();
+      for (const f of pending) placeGalleryTile(gallery, buildGalleryTile(chatId, f));
+    });
+    gallery.appendChild(more);
+  }
+
+  function attachGallery(bubble, chipsRow, chatId, files) {
+    const images = files.filter(isGalleryImage);
+    if (!images.length) return;
+    let gallery = bubble.querySelector(":scope > .cloud-chat-gallery");
+    if (!gallery) {
+      gallery = document.createElement("div");
+      gallery.className = "cloud-chat-gallery";
+      bubble.insertBefore(gallery, chipsRow);
+      _galleryOverflow.set(gallery, []);
+    }
+    const overflow = _galleryOverflow.get(gallery);
+    for (const f of images) {
+      if (gallery.querySelector(`[data-path="${CSS.escape(f.path)}"]`)) continue;
+      if (overflow.some((o) => o.path === f.path)) continue;
+      const shown = gallery.querySelectorAll(":scope > .cloud-chat-gallery-tile").length;
+      if (shown < GALLERY_MAX_TILES && !overflow.length) placeGalleryTile(gallery, buildGalleryTile(chatId, f));
+      else overflow.push(f);
+    }
+    refreshGalleryMore(gallery, chatId);
+  }
+
+  function attachFileChips(bubble, chatId, allFiles) {
+    if (!bubble || !allFiles.length) return;
+    const files = withoutHelperScripts(allFiles);
 
     let row = bubble.querySelector(":scope > .cloud-chat-file-chips");
     if (!row) {
@@ -15249,8 +15886,11 @@ if (_recoveredDraftAttachments.length) {
       if (row.querySelector(`[data-path="${CSS.escape(f.path)}"]`)) continue;
       row.appendChild(buildFileChip(chatId, f));
     }
+    attachGallery(bubble, row, chatId, files);
     markPreviewingChip();
   }
+
+  if (typeof window !== "undefined") window.__agnesAttachFileChipsToBubble = attachFileChips;
 
   function buildFileChip(chatId, f) {
     const chip = document.createElement("div");
@@ -15453,35 +16093,39 @@ if (_recoveredDraftAttachments.length) {
   // `&comment=<thread id>` — "Incorporate into a new version" on an open
   // comment: the same session, a different pre-filled (never sent) request.
   const _foldCommentId = _takeFoldCommentIdFromUrl();
+  const _artifactAsk = _takeArtifactAskFromUrl();
+  const _artifactVersion = _artifactId ? _takeArtifactVersionFromUrl() : null;
   if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
-    hideCapabilities();
-    // Captured before `newChat` starts: anything typed or sent during its
-    // awaits moves the composer's input generation, and the prefill below
-    // then stands down instead of overwriting the person's conversation.
-    const _composerGenAtStart = _composerInputGen;
-    newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)
-      // The conversation is open and its "Discussing" line drawn (from the
-      // created row); offer the first question without sending it.
-      // Pinned to the session `newChat` created, not to whatever is current
-      // once its awaits settle — the reader may have opened another chat.
-      // (Whether the Editor's suggested questions stand in for the generic
-      // starter is `_prefillArtifactStarter`'s own decision, issue #2983.)
-      .then((sessionId) => { if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart); })
-      .catch((err) => {
-        console.error("chat: could not start a session for this deep link", err);
-        if (!handleExpiredSession(err) && window.appToast) {
-          const msg = _artifactId ? _artifactStartMessage(err) : _agentStartMessage(err);
-          window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg });
-        }
-        // Put the page back. The dashboard was hidden one line up in anticipation
-        // of a conversation that never opened, and nothing else was going to
-        // restore it — so a stale link (a renamed or deleted agent, which answers
-        // 404, or the concurrency cap, which answers 429) left a BLANK chat page
-        // behind a toast that fades. Same posture as submitUserMessage's own
-        // failure path: nothing started, so hand back the state we came from.
-        showCapabilities();
-        _syncAgentIdentity();
-      });
+    if (_artifactId && _artifactAsk) {
+      hideCapabilities();
+      const _composerGenAtStart = _composerInputGen;
+      _adoptOrCreateBoundArtifactChat(_artifactId, { fresh: !!_foldCommentId, version: _artifactVersion })
+        .then(({ sessionId, created }) => {
+          if (created && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart);
+        })
+        .catch((err) => {
+          console.error("chat: could not open the conversation for this artifact", err);
+          if (!handleExpiredSession(err) && window.appToast) {
+            window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _artifactStartMessage(err) });
+          }
+          showCapabilities();
+          _syncAgentIdentity();
+        });
+    } else {
+      hideCapabilities();
+      const _composerGenAtStart = _composerInputGen;
+      newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)
+        .then((sessionId) => { if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart); })
+        .catch((err) => {
+          console.error("chat: could not start a session for this deep link", err);
+          if (!handleExpiredSession(err) && window.appToast) {
+            const msg = _artifactId ? _artifactStartMessage(err) : _agentStartMessage(err);
+            window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg });
+          }
+          showCapabilities();
+          _syncAgentIdentity();
+        });
+    }
   }
   // Chat-driven onboarding — render the journey panel and prime the greeting/
   // gap-resolver hooks. Best-effort: a failure here never blocks the chat.
@@ -15494,7 +16138,7 @@ if (_recoveredDraftAttachments.length) {
     // The first pass drew the bubble and stopped at the takeover: the card
     // sends for real now, with ITS bubble as the echo (one bubble, one
     // tracker entry — and the one a failure marks not sent).
-    resubmit: (text, el, artifacts) => submitUserMessage(text, { echo: false, el: el || null, submitId: _submitIdCarrying(artifacts) }),
+    resubmit: (text, el, artifacts, selection) => submitUserMessage(text, { echo: false, el: el || null, submitId: _submitIdCarrying(artifacts, selection) }),
     scrollToBottom: () => maybeScrollToBottom(),
     // Unconditionally bring the newest message into view — used as a fallback
     // when maybeScrollToBottom() no-ops (user scrolled up, or the thread was

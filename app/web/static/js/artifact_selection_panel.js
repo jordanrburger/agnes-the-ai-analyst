@@ -2,9 +2,6 @@
  * artifact_selection_panel.js — the trusted, parent-side half of "Ask
  * Agnes" selections (design spec 2026-09-27 §5.6), as one reusable module.
  *
- * The companion page (`artifact_ask.js`) uses it today; the unified /chat
- * page with a docked artifact pane will use the same object, so nothing
- * here touches a specific page's DOM. What it owns:
  *
  *  - the MODE the reader chose — Off, Text, Pick or Region — which is the
  *    gate every frame message passes: the mode check inside the frame runs
@@ -34,13 +31,6 @@
  *    chip is never replaced until the reader removes it;
  *  - the `selection` PAYLOAD the reader's next `user_msg` carries. Staging
  *    never sends: nothing leaves the page until the reader presses Send.
- *
- * A text selection is sent in the phase-2 shape ({exact, prefix, suffix})
- * so a companion server of either phase grounds it; a pick or a region
- * carries its `kind`. No image of any kind rides: a chart pick carries the
- * chart's series, label and value and its binding. Classic script (no
- * module syntax): the companion page loads plain scripts and reads
- * `window.ArtifactSelectionPanel`.
  * ===================================================================== */
 
 (function (window) {
@@ -53,8 +43,10 @@
   var CAPS = {
     exact: 2000, context: 64,
     pickText: 2000, regionText: 4000, query: 64, queries: 10, keys: 20, key: 200, section: 200,
-    chartField: 200, chartValue: 64, rect: 65535, queriesOmitted: 10000
+    chartField: 200, chartValue: 64, rect: 65535, queriesOmitted: 10000, regionImages: 3, imageChars: 2100000
   };
+  var IMAGE_PREFIX = "data:image/png;base64,";
+  var IMAGE_ERRORS = ["blank", "tainted", "too_large", "failed", "svg_not_captured"];
   var CHART_KINDS = ["chartjs", "echarts", "svg", "canvas"];
   var EXCERPT = 160;
   /* How long a capture announced by `ask-capture-start` stays acceptable:
@@ -80,6 +72,21 @@
       if (v[i].replace(/\s+/g, "")) out.push(v[i]);
     }
     return out;
+  }
+
+  function isImage(v) {
+    return typeof v === "string" && v.indexOf(IMAGE_PREFIX) === 0 && v.length <= CAPS.imageChars;
+  }
+
+  function isImageError(v) {
+    return typeof v === "string" && IMAGE_ERRORS.indexOf(v) >= 0;
+  }
+
+  function boundedList(v, ok) {
+    if (v === undefined || v === null) return [];
+    if (!Array.isArray(v) || v.length > CAPS.regionImages) return null;
+    for (var i = 0; i < v.length; i++) { if (!ok(v[i])) return null; }
+    return v.slice();
   }
 
   function readChart(v) {
@@ -149,11 +156,19 @@
     if (!chart.ok) return null;
     var section = data.section === undefined || data.section === null ? "" : data.section;
     if (!isText(section, CAPS.section, true)) return null;
+    var image = data.image === undefined ? null : data.image;
+    var imageError = data.image_error === undefined ? null : data.image_error;
+    if (image !== null && !isImage(image)) return null;
+    if (imageError !== null && !isImageError(imageError)) return null;
+    if (image !== null && imageError !== null) return null;
     /* Words are optional when something else was selected — a canvas
        chart has none. Keys or a section alone are not a selection. Same
        rule as the server's parser. */
-    if (!text.replace(/\s+/g, "") && !query && !chart.value) return null;
-    return { kind: "pick", text: text, query: query, keys: keys, chart: chart.value, section: section };
+    if (!text.replace(/\s+/g, "") && !query && !chart.value && !image && !imageError) return null;
+    var sel = { kind: "pick", text: text, query: query, keys: keys, chart: chart.value, section: section };
+    if (image) sel.image = image;
+    if (imageError) sel.image_error = imageError;
+    return sel;
   }
 
   function readRegion(data) {
@@ -167,8 +182,14 @@
     if (queries === null || keys === null) return null;
     var omitted = data.queries_omitted === undefined || data.queries_omitted === null ? 0 : data.queries_omitted;
     if (typeof omitted !== "number" || !isFinite(omitted) || omitted < 0 || omitted > CAPS.queriesOmitted || Math.floor(omitted) !== omitted) return null;
-    if (!text.replace(/\s+/g, "") && !queries.length) return null;
-    return { kind: "region", rect: rect, text: text, queries: queries, queries_omitted: omitted, keys: keys };
+    var images = boundedList(data.images, isImage);
+    var imageErrors = boundedList(data.image_errors, isImageError);
+    if (images === null || imageErrors === null) return null;
+    if (!text.replace(/\s+/g, "") && !queries.length && !images.length && !imageErrors.length) return null;
+    var sel = { kind: "region", rect: rect, text: text, queries: queries, queries_omitted: omitted, keys: keys };
+    if (images.length) sel.images = images;
+    if (imageErrors.length) sel.image_errors = imageErrors;
+    return sel;
   }
 
   /* The mode a message kind needs — the gate. */
@@ -182,8 +203,17 @@
 
   /* What a selection without words is: the description that stands in
      for its text (the server renders the same as the block's `quote`). */
+  function charts(n) { return n + (n === 1 ? " chart" : " charts"); }
+
   function wordless(sel) {
-    if (sel.kind === "pick") return sel.chart && sel.chart.kind ? "chart element" : "picked element";
+    if (sel.kind === "pick") {
+      if (sel.image) return "chart image";
+      if (sel.chart && sel.chart.kind) return "chart element";
+      return sel.image_error ? "chart image (not captured)" : "picked element";
+    }
+    var images = sel.images || [], errors = sel.image_errors || [];
+    if (images.length) return "region with " + charts(images.length);
+    if (!sel.queries.length && errors.length) return "region with " + charts(errors.length) + " (not captured)";
     var n = sel.queries.length;
     return "region with " + n + (n === 1 ? " query" : " queries");
   }
@@ -191,32 +221,48 @@
   /* The chip's label, its text-only body (an excerpt) and the FULL text
      behind it — `textContent` material, never markup. The bound query
      names are the document's own declarations and are shown before Send. */
+  function overExcerpt(text) {
+    return String(text || "").replace(/\s+/g, " ").trim().length > EXCERPT;
+  }
+
   function describe(sel) {
+    var d = describeParts(sel);
+    d.truncated = !!sel && overExcerpt(d.full);
+    return d;
+  }
+
+  function describeParts(sel) {
     if (!sel) return { label: "", text: "", full: "" };
     if (sel.kind === "pick") {
       var parts = [excerpt(sel.text) || wordless(sel)];
       if (sel.chart && sel.chart.dataset !== undefined) parts.push("chart: " + excerpt(sel.chart.dataset));
       if (sel.query) parts.push("query: " + sel.query);
       if (sel.section) parts.push("under “" + excerpt(sel.section) + "”");
-      return { label: "Picked", text: parts.join(" · "), full: sel.text };
+      if (sel.image) parts.push("chart image attached");
+      else if (sel.image_error) parts.push("image unavailable (" + sel.image_error + ")");
+      var picked = { label: "Picked", text: parts.join(" · "), full: sel.text };
+      if (sel.image) picked.images = [sel.image];
+      return picked;
     }
     if (sel.kind === "region") {
       var bits = [excerpt(sel.text) || wordless(sel)];
       if (sel.queries.length) bits.push("queries: " + sel.queries.join(", ") + (sel.queries_omitted ? " (+" + sel.queries_omitted + " more " + (sel.queries_omitted === 1 ? "query" : "queries") + " omitted)" : ""));
-      return { label: "Region", text: bits.join(" · "), full: sel.text };
+      var shots = sel.images || [], missing = sel.image_errors || [];
+      if (shots.length) bits.push(shots.length + (shots.length === 1 ? " chart image" : " chart images") + " attached");
+      if (missing.length) bits.push(missing.length + (missing.length === 1 ? " image" : " images") + " unavailable");
+      var described = { label: "Region", text: bits.join(" · "), full: sel.text };
+      if (shots.length) described.images = shots.slice();
+      return described;
     }
-    return { label: "Selected", text: sel.exact || "", full: sel.exact || "" };
+    return { label: "Selected", text: excerpt(sel.exact), full: sel.exact || "" };
   }
 
-  /* Whether the reader is acting right now — the click or drag that made
-     the frame post. `navigator.userActivation` where the browser has it;
-     without it nothing can be known, so `replacing` decides (see above). */
-  function readerActing(replacing) {
+  function readerActing() {
     var nav = typeof navigator !== "undefined" ? navigator : null;
     if (nav && nav.userActivation && typeof nav.userActivation.isActive === "boolean") {
       return nav.userActivation.isActive;
     }
-    return !replacing;
+    return false;
   }
 
   /* What the `user_msg` frame carries as `selection`. */
@@ -224,10 +270,16 @@
     if (!sel) return undefined;
     if (sel.kind === "text") return { exact: sel.exact, prefix: sel.prefix, suffix: sel.suffix };
     if (sel.kind === "pick") {
-      return { kind: "pick", text: sel.text, query: sel.query, keys: sel.keys.slice(), chart: sel.chart, section: sel.section };
+      var picked = { kind: "pick", text: sel.text, query: sel.query, keys: sel.keys.slice(), chart: sel.chart, section: sel.section };
+      if (sel.image) picked.image = sel.image;
+      if (sel.image_error) picked.image_error = sel.image_error;
+      return picked;
     }
-    return { kind: "region", rect: sel.rect, text: sel.text, queries: sel.queries.slice(), queries_omitted: sel.queries_omitted || 0,
+    var region = { kind: "region", rect: sel.rect, text: sel.text, queries: sel.queries.slice(), queries_omitted: sel.queries_omitted || 0,
       keys: sel.keys.slice() };
+    if (sel.images && sel.images.length) region.images = sel.images.slice();
+    if (sel.image_errors && sel.image_errors.length) region.image_errors = sel.image_errors.slice();
+    return region;
   }
 
   function create(options) {
@@ -242,11 +294,10 @@
     var now = typeof opts.now === "function" ? opts.now : function () { return Date.now(); };
     /* Captures the frame announced during a gesture: id -> start time. */
     var pending = [];
-    function acting(replacing) {
-      if (!probe) return readerActing(replacing);
+    function acting() {
+      if (!probe) return readerActing();
       var state = probe();
-      if (state === true || state === false) return state;
-      return !replacing;
+      return state === true;
     }
     function rememberCapture(id) {
       var t = now();
@@ -285,12 +336,8 @@
       accept: function (data) {
         if (!data || typeof data !== "object") return null;
         if (data.type === "ask-capture-start") {
-          /* The gesture check for a pick/region happens HERE, at gesture
-             time; the capture's result may arrive later. Only a mode that
-             captures, only while the reader is acting, and — replacing a
-             staged chip — only then too. */
           if ((mode !== "pick" && mode !== "region") || typeof data.id !== "string" || !data.id || data.id.length > 64) return null;
-          if (!acting(!!staged)) return null;
+          if (staged || !acting()) return null;
           rememberCapture(data.id);
           return null;
         }
@@ -299,13 +346,14 @@
         if (data.type === "ask-select") {
           /* Consent: only while the reader is acting; never a swap of a
              staged chip behind their back. */
-          if (!acting(!!staged)) return null;
+          if (staged || !acting()) return null;
         } else if (typeof data.capture_id !== "string" || !takeCapture(data.capture_id)) {
           /* A pick/region is accepted only with the id of a capture the
              reader started (announced during their gesture, within the
              window, under this mode, not yet used). */
           return null;
         }
+        if (staged) return null;
         var sel = READERS[data.type](data);
         if (!sel) return null;
         staged = sel;
@@ -327,6 +375,7 @@
     payloadOf: payloadOf,
     MODES: MODES.slice(),
     CAPS: CAPS,
+    IMAGE_ERRORS: IMAGE_ERRORS.slice(),
     CAPTURE_WINDOW_MS: CAPTURE_WINDOW_MS
   };
 })(window);

@@ -1,26 +1,7 @@
-"""`agnes mark-private` — mark the current Claude Code session as private.
-
-Invoked by the `/agnes-private` slash command (deterministic ``!``-prefix
-direct bash, no AI in the loop). Reads ``CLAUDE_CODE_SESSION_ID`` from the
-environment — Claude Code sets this variable in every Bash/PowerShell
-subprocess it spawns (documented stable API).
-
-Adds the session_id to ``<workspace_root>/.claude/agnes-sessions-private.txt``.
-That file is the authoritative source for "do not upload" — ``agnes push``
-consults it and skips any matching session_id. The workspace is anchored to
-the ``workspace_root`` config key (the same anchor ``push`` uses) so the
-private list and the upload scan always agree on which workspace they mean.
-Falls back to the current directory only when ``workspace_root`` is unset
-(a fresh client before the first ``agnes init`` / self-upgrade back-fill),
-where cwd equals the workspace root anyway.
-
-Refuses to run outside a Claude Code session (no ``CLAUDE_CODE_SESSION_ID``)
-to make accidental CLI invocations from a regular terminal obvious.
-"""
-
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 import typer
@@ -30,20 +11,37 @@ from cli.lib.private_list import add_private
 
 
 mark_private_app = typer.Typer(
-    help="Mark the current Claude Code session as private — exclude it from `agnes push`.",
+    help="Mark the current session (Claude Code or Codex) as private — exclude it from `agnes push`.",
 )
 
 
+_SESSION_ID = re.compile(r"[A-Za-z0-9_\-]{1,150}")
+_SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")
+
+
 @mark_private_app.callback(invoke_without_command=True)
-def mark_private() -> None:
-    """Add CLAUDE_CODE_SESSION_ID to the workspace private list."""
-    session_id = os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
+def mark_private(
+    session: str = typer.Option(
+        None,
+        "--session",
+        help="Session id to mark. Default: the session this command runs in (Claude Code or Codex).",
+    ),
+) -> None:
+    """Add a session to the workspace private list, so `agnes push` never uploads it."""
+    explicit = session if isinstance(session, str) else None
+    session_id = (explicit or "").strip() or next(
+        (value for name in _SESSION_ENV if (value := os.environ.get(name, "").strip())), ""
+    )
     if not session_id:
         typer.echo(
-            "Error: CLAUDE_CODE_SESSION_ID is not set. Run this inside a Claude Code session (via /agnes-private).",
+            "Error: no session to mark. Run this inside a Claude Code session (via /agnes-private; "
+            "CLAUDE_CODE_SESSION_ID) or a Codex session (CODEX_THREAD_ID), or pass --session <id>.",
             err=True,
         )
         raise typer.Exit(1)
+    if not _SESSION_ID.fullmatch(session_id):
+        typer.echo(f"Error: {session_id!r} is not a session id.", err=True)
+        raise typer.Exit(2)
 
     from cli.lib.workspace_resolve import resolve_data_workspace
 

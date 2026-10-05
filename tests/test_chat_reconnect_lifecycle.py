@@ -1598,18 +1598,18 @@ def test_the_onboarding_resubmit_reuses_the_bubble_the_takeover_left_on_screen()
     # The bubble drawn on the first pass rides with the card (no shared slot:
     # two cards open at once each keep their own — round 13)…
     assert (
-        "onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble, artifacts: pendingArtifacts })"
+        "onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble, artifacts: pendingArtifacts, selection: pendingSelection })"
         in submit
     )
     assert "_onboardingTakeoverBubble" not in js
     # …and the card's CTA hands it back as the resend's echo.
     assert (
-        "resubmit: (text, el, artifacts) => submitUserMessage(text, { echo: false, el: el || null, submitId: _submitIdCarrying(artifacts) }),"
+        "resubmit: (text, el, artifacts, selection) => submitUserMessage(text, { echo: false, el: el || null, submitId: _submitIdCarrying(artifacts, selection) }),"
         in js
     )
     onboarding = Path("app/web/static/js/chat_onboarding.js").read_text(encoding="utf-8")
-    assert "hooks.resubmit(composedText, bubble, artifacts);" in onboarding
-    assert "maybeShowGapResolver(text, composedText, bubble, artifacts)" in onboarding
+    assert "hooks.resubmit(composedText, bubble, artifacts, selection);" in onboarding
+    assert "maybeShowGapResolver(text, composedText, bubble, artifacts, selection)" in onboarding
 
 
 def _error_case_block() -> str:
@@ -1834,6 +1834,6 @@ def test_submit_tracks_in_flight_only_after_the_send_and_marks_earlier_exits_not
     assert switched_exit < refreshed
     assert "_neverLeft();" in submit[send_idx:pending_idx], "a throwing send"
     takeover = submit[
-        submit.index("if (await onboardingOnUserMessage(") : submit.index("_reattachGuessedTurn = false;")
+        submit.index("const onboardingTook = await onboardingOnUserMessage(") : submit.index("_reattachGuessedTurn = false;")
     ]
     assert "_neverLeft" not in takeover

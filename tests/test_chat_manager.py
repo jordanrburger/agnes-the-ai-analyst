@@ -6403,6 +6403,7 @@ async def _pump_one_question_request(mgr: ChatManager, live, *, request_id: str 
         }
     )
     await _wait_until(lambda: bool(live.pending_questions))
+    await _wait_until(lambda: pump.done() or live.handle.pump_parked)
     pump.cancel()
     try:
         await pump
@@ -7353,3 +7354,24 @@ def test_unattended_resolution_still_works_when_delivery_reports(manager: ChatMa
         ]
 
     asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    ("reason", "exported"),
+    [("idle_ttl", True), ("user_archive", True), ("user_delete", False)],
+)
+def test_only_a_permanent_delete_tears_down_without_exporting_a_transcript(
+    manager: ChatManager, monkeypatch, reason, exported
+):
+    calls: list[str] = []
+    monkeypatch.setattr("app.chat.session_export.export_chat_session_jsonl", lambda chat_id: calls.append(chat_id))
+
+    async def _run() -> str:
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        await manager.kill(s.id, reason=reason)
+        return s.id
+
+    chat_id = asyncio.run(_run())
+
+    assert calls == ([chat_id] if exported else [])

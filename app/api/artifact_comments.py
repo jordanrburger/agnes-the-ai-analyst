@@ -33,7 +33,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.api.artifacts import _actor, _service, _translate
@@ -42,14 +42,15 @@ from app.api.artifacts_models import (
     ArtifactCommentReply,
     ArtifactCommentsResponse,
     ArtifactCommentThread,
+    ArtifactMentionablePeopleResponse,
 )
-from app.artifacts.access import effective_level, human_id, require_artifact_level
+from app.artifacts.access import effective_level, human_id, require_artifact_level, require_artifacts_enabled
 from app.auth.dependencies import get_current_user
 from src.artifacts.errors import ArtifactError
 from src.artifacts.selectors import MAX_BODY_CHARS as _MAX_REPLY_CHARS
 from src.audit_helpers import log_safe
 
-router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
+router = APIRouter(prefix="/api/artifacts", tags=["artifacts"], dependencies=[Depends(require_artifacts_enabled)])
 
 _require_read = require_artifact_level("read")
 
@@ -72,12 +73,20 @@ class CommentCreate(BaseModel):
         default=None, description="The version it is about; required with a selector, the head otherwise."
     )
     title: str | None = Field(default=None, max_length=200, description="A one-line label (document comments).")
+    mentions: list[str] | None = Field(
+        default=None,
+        description="People to notify: user ids or emails of people who can read the new thread (422 mention_not_allowed otherwise).",
+    )
 
 
 class ReplyCreate(BaseModel):
     # The service's own reply limit (``validate_body``), shared with the reader
     # host's reply form, so the two surfaces can never disagree again.
     body: str = Field(max_length=_MAX_REPLY_CHARS)
+    mentions: list[str] | None = Field(
+        default=None,
+        description="People to notify: user ids or emails of people who can read this thread (422 mention_not_allowed otherwise).",
+    )
 
 
 class CommentStatusUpdate(BaseModel):
@@ -88,6 +97,16 @@ class CommentStatusUpdate(BaseModel):
 
 def _with_mine(row: dict, user_id: str) -> dict:
     return {**row, "mine": row.get("author_user_id") == user_id}
+
+
+def _with_urls(row: dict, pub: dict, svc: Any) -> dict:
+    thread_id = row["id"]
+    out = {**row, "url": svc.comment_url(pub, thread_id)}
+    if row.get("replies") is not None:
+        out["replies"] = [
+            {**reply, "url": svc.comment_url(pub, thread_id, reply["id"])} for reply in row["replies"]
+        ]
+    return out
 
 
 @router.get("/by-share/{share_id}", response_model=ArtifactByShareResponse, response_model_exclude_unset=True)
@@ -112,6 +131,7 @@ def list_comments(
     version: int | None = None,
     status: Literal["open", "addressed", "dismissed"] | None = None,
     kind: Literal["passage", "document"] | None = None,
+    origin: Literal["comment", "form"] | None = None,
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
 ) -> dict:
@@ -121,13 +141,35 @@ def list_comments(
     user, pub, level = ctx
     try:
         out = svc.list_comments(
-            actor=_actor(user, level=level), artifact_id=pub["id"], version_number=version, status=status, kind=kind
+            actor=_actor(user, level=level), artifact_id=pub["id"], version_number=version, status=status, kind=kind, origin=origin
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
     uid = human_id(user)
-    out["data"] = [_with_mine(row, uid) for row in out["data"]]
+    out["data"] = [_with_urls(_with_mine(row, uid), pub, svc) for row in out["data"]]
     return out
+
+
+@router.get(
+    "/{artifact_id}/comments/mentionable",
+    response_model=ArtifactMentionablePeopleResponse,
+    response_model_exclude_unset=True,
+)
+def mentionable_people(
+    q: str = Query(..., min_length=1, max_length=64),
+    thread: str | None = Query(default=None, max_length=64),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> dict:
+    """People matching ``q`` who can read ``thread`` (or a new thread). Backs the ``@`` autocomplete."""
+    user, pub, level = ctx
+    try:
+        people = svc.mentionable_people(
+            actor=_actor(user, level=level), artifact_id=pub["id"], query=q, thread_id=thread
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    return {"data": people}
 
 
 @router.post(
@@ -143,6 +185,7 @@ def create_comment(body: CommentCreate, ctx: Any = Depends(_require_read), svc: 
             selector=body.selector,
             version_number=body.version,
             title=body.title,
+            mentions=body.mentions,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -157,6 +200,7 @@ def create_comment(body: CommentCreate, ctx: Any = Depends(_require_read), svc: 
             "kind": thread["kind"],
             "version": thread["version_number"],
             "bytes": len(body.body.encode("utf-8")),
+            "mentions": len(thread.get("mentions") or []),
         },
     )
     # Where it landed, by title and link: an agent confirming "thread pct_…"
@@ -178,7 +222,7 @@ def get_comment(thread_id: str, ctx: Any = Depends(_require_read), svc: Any = De
         thread = svc.get_comment(actor=_actor(user, level=level), artifact_id=pub["id"], thread_id=thread_id)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    return _with_mine(thread, human_id(user))
+    return _with_urls(_with_mine(thread, human_id(user)), pub, svc)
 
 
 @router.post(
@@ -192,11 +236,20 @@ def reply_to_thread(
 ) -> dict:
     user, pub, level = ctx
     try:
-        reply = svc.reply(actor=_actor(user, level=level), artifact_id=pub["id"], thread_id=thread_id, body=body.body)
+        reply = svc.reply(
+            actor=_actor(user, level=level),
+            artifact_id=pub["id"],
+            thread_id=thread_id,
+            body=body.body,
+            mentions=body.mentions,
+        )
     except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
-        user_id=human_id(user), action="artifact.comment.reply", resource=pub["id"], params={"thread_id": thread_id}
+        user_id=human_id(user),
+        action="artifact.comment.reply",
+        resource=pub["id"],
+        params={"thread_id": thread_id, "mentions": len(reply.get("mentions") or [])},
     )
     # Where it landed: the head's review page focused on the thread (the
     # composer there posts to the head, so the link never opens an older
@@ -204,7 +257,7 @@ def reply_to_thread(
     return {
         **reply,
         "artifact_title": pub.get("title"),
-        "url": svc.comment_url(pub, thread_id),
+        "url": svc.comment_url(pub, thread_id, reply["id"]),
     }
 
 

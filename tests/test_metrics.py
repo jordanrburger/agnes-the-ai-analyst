@@ -931,3 +931,17 @@ def test_reconcile_reports_unreadable_files(db_conn, tmp_path):
     report = repo.reconcile_from_yaml(tmp_path / "in")
     assert report["written"] == ["revenue/ok"]
     assert [pathlib.Path(x).name for x in report["unreadable"]] == ["broken.yml"]
+
+
+class TestMetricReconcileReportsSkippedFiles:
+    def test_files_outside_the_one_level_shape_are_reported_not_silently_ignored(self, db_conn, metrics_dir):
+        from src.repositories.metrics import MetricRepository
+
+        (metrics_dir / "metrics.yml").write_text("name: top\nsql: SELECT 1\n")
+        (metrics_dir / "revenue" / "nested").mkdir()
+        (metrics_dir / "revenue" / "nested" / "deep.yml").write_text("name: deep\nsql: SELECT 1\n")
+
+        report = MetricRepository(db_conn).reconcile_from_yaml(metrics_dir, dry_run=True)
+
+        assert sorted(pathlib.Path(p).name for p in report["skipped"]) == ["deep.yml", "metrics.yml"]
+        assert len(report["written"]) == 2

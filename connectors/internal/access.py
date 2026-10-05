@@ -30,9 +30,8 @@ from bisect import bisect_left
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.remote_engines import strip_one_trailing_semicolon
 from src.sql_ident import quote_ident
-from src.sql_masking import terminate_subquery_body
+from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
 
 logger = logging.getLogger(__name__)
 
@@ -211,7 +210,12 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "session_id": "UUID of the owning session.",
             "user_id": "Canonical owner key (users.id); the row-level filter keys on this.",
             "surface": "Where the turn happened: claude_code, web, slack_dm, slack_thread, telegram, …",
-            "turn_uuid": "Unique id of the turn within its session file (idempotency key with session_file).",
+            "turn_uuid": (
+                "Unique id of the turn within its session file (idempotency key with session_file). "
+                "A Claude Code message written over several transcript lines is one turn, "
+                "keyed by the uuid of its first line. A message copied into a forked session "
+                "is recorded once, under the session file that was recorded first."
+            ),
             "parent_uuid": "UUID of the parent transcript event, when known.",
             "model": "Model that served this turn.",
             "input_tokens": "Uncached input tokens for this turn.",

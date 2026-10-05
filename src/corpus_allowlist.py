@@ -28,8 +28,12 @@ from typing import Optional
 TIER1_EXTENSIONS: frozenset[str] = frozenset(
     {
         "txt",
+        "text",
         "md",
+        "markdown",
+        "log",
         "html",
+        "htm",
         "rtf",
         "csv",
         "tsv",
@@ -79,6 +83,20 @@ TIER2_EXTENSIONS: frozenset[str] = frozenset(
 # document dumps. tar/7z/rar stay rejected — no streaming-unpack guarantees.
 BUNDLE_EXTENSIONS: frozenset[str] = frozenset({"zip"})
 
+LIBRARY_REFUSAL_REASONS: dict[str, str] = {
+    "doc": (
+        "Legacy .doc files are not indexed by the Library, so no searchable copy was saved. "
+        "Save the document as .docx to keep one."
+    ),
+    "xls": (
+        "Legacy .xls spreadsheets cannot be read by the Library, so no copy was saved. Save the workbook as .xlsx to keep one."
+    ),
+    "svg": (
+        "SVG images are not indexed by the Library, which reads PNG, JPEG, GIF and WebP, "
+        "so no copy was saved. Export the image as PNG to keep one."
+    ),
+}
+
 # 100 MiB — roomy enough for realistic document uploads; blocks accidental
 # camera dumps and large binary assets that would swamp the ingestion queue.
 MAX_UPLOAD_BYTES: int = 100 * 1024 * 1024
@@ -119,3 +137,14 @@ def classify(filename: str) -> Optional[str]:
     if ext in BUNDLE_EXTENSIONS:
         return "bundle"
     return None
+
+
+def library_refusal(filename: str) -> str | None:
+    if classify(filename) is not None:
+        return None
+    ext = Path(filename).suffix.lstrip(".").lower() if filename else ""
+    reason = LIBRARY_REFUSAL_REASONS.get(ext)
+    if reason:
+        return reason
+    label = f".{ext}" if ext else "This file type"
+    return f"{label} files are not a type the Library can store, so no copy was saved."

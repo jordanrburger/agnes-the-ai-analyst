@@ -29,6 +29,7 @@ caller invoked from.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -43,12 +44,11 @@ import typer
 from cli.config import get_server_url, get_token
 from cli.error_render import render_error
 from cli.lib.marketplace import (
-    CLONE_DIR,
-    MARKETPLACE_NAME,
+    clone_dir,
     configured_marketplace_host,
     configured_marketplace_origin,
+    marketplace_name,
 )
-
 
 refresh_marketplace_app = typer.Typer(help="Reconcile the workspace plugins with the user's current Agnes stack.")
 
@@ -163,7 +163,7 @@ def _origin_url() -> Optional[str]:
     """
     try:
         result = subprocess.run(
-            ["git", "-C", str(CLONE_DIR), "config", "--get", "remote.origin.url"],
+            ["git", "-C", str(clone_dir()), "config", "--get", "remote.origin.url"],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -294,7 +294,7 @@ def refresh_marketplace(
         )
         raise typer.Exit(2)
 
-    clone_exists = (CLONE_DIR / ".git").is_dir()
+    clone_exists = (clone_dir() / ".git").is_dir()
 
     # Hook contexts hit the no-clone path on every workspace that didn't
     # bootstrap; silent exit keeps logs clean. Don't read the token here —
@@ -303,7 +303,7 @@ def refresh_marketplace(
     if not clone_exists and not bootstrap:
         if not check:
             typer.echo(
-                f"No marketplace clone at {CLONE_DIR} — nothing to refresh. "
+                f"No marketplace clone at {clone_dir()} — nothing to refresh. "
                 "Re-run setup with `agnes refresh-marketplace --bootstrap` "
                 "(or re-run setup from the dashboard) to clone it."
             )
@@ -336,7 +336,7 @@ def refresh_marketplace(
                 # Install flow is authoritative about which server this
                 # workspace belongs to — replace the stale clone outright.
                 typer.echo(
-                    f"Marketplace clone at {CLONE_DIR} tracks {origin_host}, "
+                    f"Marketplace clone at {clone_dir()} tracks {origin_host}, "
                     f"but this workspace's server is {expected_host} — re-cloning."
                 )
                 if not _bootstrap_clone(token):
@@ -347,7 +347,7 @@ def refresh_marketplace(
                 # at worst hang on a dead endpoint. Fail fast with the repair
                 # command instead.
                 typer.echo(
-                    f"error: marketplace clone at {CLONE_DIR} tracks {origin_host}, "
+                    f"error: marketplace clone at {clone_dir()} tracks {origin_host}, "
                     f"but the configured server is {expected_host}. Run "
                     "`agnes refresh-marketplace --bootstrap` to re-clone from "
                     "the current server.",
@@ -387,26 +387,52 @@ def refresh_marketplace(
 
     events: dict[str, list[str]] = {"installed": [], "updated": [], "enabled": [], "removed": []}
 
-    if not _git_fetch_and_reset(token):
-        raise typer.Exit(1)
+    plugin_lock = contextlib.ExitStack()
+    if target == "user":
+        from cli.commands.global_scope import _user_scope_plugin_owner, user_plugins_lock
+        from cli.profile import active_profile
 
-    # Snapshot installed versions BEFORE `claude plugin marketplace update`.
-    # On local-path marketplaces Claude silently auto-applies version bumps
-    # (re-reads the manifest off disk and updates the installed cache), so
-    # an after-snapshot would always match the manifest on real version-bump
-    # scenarios — `events["updated"]` would stay empty and no notification
-    # would fire despite the plugin having actually changed.
-    installed_pre = _list_installed_agnes_plugins(target)
+        if not plugin_lock.enter_context(user_plugins_lock()):
+            plugin_lock.close()
+            typer.echo("another profile is converging user-scope plugins; the next run picks this up")
+            raise typer.Exit(0)
+        owner = _user_scope_plugin_owner()
+        if owner is not None and owner != active_profile():
+            plugin_lock.close()
+            typer.echo(
+                f"warn: user-scope plugins already come from profile '{owner}' — only one profile can own them; "
+                f"run agnes --profile {owner} global disable first.",
+                err=True,
+            )
+            raise typer.Exit(0)
 
-    _claude_marketplace_update()
+    with plugin_lock:
+        if not _git_fetch_and_reset(token):
+            raise typer.Exit(1)
 
-    _reconcile_with_manifest(events=events, installed_pre=installed_pre, target=target)
+        if not profile_marketplace_ready():
+            raise typer.Exit(0)
 
-    if events["installed"] or events["updated"] or events["enabled"] or events["removed"]:
-        typer.echo(
-            "\nRun `/reload-plugins` in Claude Code to load the "
-            "new/updated plugins into the running session — no restart needed."
-        )
+        installed_pre = _list_installed_agnes_plugins(target)
+
+        _claude_marketplace_update()
+
+        _reconcile_with_manifest(events=events, installed_pre=installed_pre, target=target)
+
+        if events["installed"] or events["updated"] or events["enabled"] or events["removed"]:
+            typer.echo(
+                "\nRun `/reload-plugins` in Claude Code to load the "
+                "new/updated plugins into the running session — no restart needed."
+            )
+
+
+def ensure_clone() -> str | None:
+    token = get_token()
+    if not token:
+        return "no Agnes token; run `agnes auth login`"
+    if not (clone_dir() / ".git").is_dir() or _origin_host_mismatch() is not None:
+        return None if _bootstrap_clone(token) else f"could not clone the marketplace into {clone_dir()}"
+    return None if _git_fetch_and_reset(token) else f"could not refresh the marketplace clone at {clone_dir()}"
 
 
 def _bootstrap_clone(token: str) -> bool:
@@ -460,16 +486,16 @@ def _bootstrap_clone(token: str) -> bool:
 
     # Stale dir without a `.git/` subdir means an interrupted prior install;
     # remove it so the fresh clone has somewhere to land.
-    if CLONE_DIR.exists():
+    if clone_dir().exists():
         try:
-            shutil.rmtree(CLONE_DIR, ignore_errors=False)
+            shutil.rmtree(clone_dir(), ignore_errors=False)
         except OSError as exc:
-            typer.echo(f"error: could not remove stale {CLONE_DIR}: {exc}", err=True)
+            typer.echo(f"error: could not remove stale {clone_dir()}: {exc}", err=True)
             return False
 
-    CLONE_DIR.parent.mkdir(parents=True, exist_ok=True)
+    clone_dir().parent.mkdir(parents=True, exist_ok=True)
 
-    typer.echo(f"Cloning marketplace from {clean_url} into {CLONE_DIR}...")
+    typer.echo(f"Cloning marketplace from {clean_url} into {clone_dir()}...")
 
     try:
         # Security audit F7: never place the PAT in the clone URL — it would be
@@ -483,7 +509,7 @@ def _bootstrap_clone(token: str) -> bool:
                 *_credential_args(),
                 "clone",
                 clean_url,
-                str(CLONE_DIR),
+                str(clone_dir()),
             ],
             env=_git_env(token),
             timeout=_GIT_NETWORK_TIMEOUT_S,
@@ -514,9 +540,9 @@ def _bootstrap_clone(token: str) -> bool:
     # Best-effort chmod — no-op on Windows NTFS via Git Bash, tightens 700/600
     # on POSIX so other users on the box can't read `.git/config`.
     for path, mode in (
-        (CLONE_DIR, 0o700),
-        (CLONE_DIR / ".git", 0o700),
-        (CLONE_DIR / ".git" / "config", 0o600),
+        (clone_dir(), 0o700),
+        (clone_dir() / ".git", 0o700),
+        (clone_dir() / ".git" / "config", 0o600),
     ):
         try:
             path.chmod(mode)
@@ -525,10 +551,36 @@ def _bootstrap_clone(token: str) -> bool:
 
     _chmod_clone_sh_files()
 
-    if not _register_clone_with_claude(CLONE_DIR):
+    if not _rename_marketplace_manifest(clone_dir(), marketplace_name()):
+        typer.echo(f"error: marketplace manifest missing or unreadable in {clone_dir()}", err=True)
         return False
 
-    typer.echo(f"Marketplace bootstrapped at {CLONE_DIR}.")
+    if not _register_clone_with_claude(clone_dir()):
+        return False
+
+    typer.echo(f"Marketplace bootstrapped at {clone_dir()}.")
+    return True
+
+
+def _rename_marketplace_manifest(clone: Path, name: str) -> bool:
+    if name == "agnes":
+        return True
+    path = clone / ".claude-plugin" / "marketplace.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    if data.get("name") == name:
+        return True
+    data["name"] = name
+    from cli.profile import atomic_write_text
+
+    try:
+        atomic_write_text(path, json.dumps(data, indent=2) + "\n")
+    except OSError:
+        return False
     return True
 
 
@@ -545,6 +597,12 @@ def _register_clone_with_claude(clone_dir: Path) -> bool:
     caller exit non-zero with the actual `add` stderr, which is the signal
     the operator needs to fix their machine state.
     """
+    if not _rename_marketplace_manifest(clone_dir, marketplace_name()):
+        typer.echo(
+            f"error: marketplace manifest missing or unreadable in {clone_dir}; not registering it with Claude Code.",
+            err=True,
+        )
+        return False
     base = _claude_base_cmd()
     if base is None:
         return True
@@ -569,46 +627,132 @@ def _register_clone_with_claude(clone_dir: Path) -> bool:
     return True
 
 
-def _claude_marketplace_is_registered() -> bool:
-    """Return True iff Claude Code already has MARKETPLACE_NAME in its registry.
-
-    Parses `claude plugin marketplace list` text output. The CLI doesn't
-    expose a --json flag for that subcommand at time of writing, so we
-    match the marketplace name as a whole word in stdout. Returns False
-    when `claude` is missing or the command itself fails — callers treat
-    that as "not registered" and run the add path, which is the correct
-    fail-safe (worst case: a redundant add that itself errors out cleanly).
-    """
-    base = _claude_base_cmd()
-    if base is None:
-        return False
+def _run_marketplace_list(base: list[str], *extra: str) -> subprocess.CompletedProcess | None:
     try:
-        result = subprocess.run(
-            [*base, "plugin", "marketplace", "list"],
+        return subprocess.run(
+            [*base, "plugin", "marketplace", "list", *extra],
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             check=False,
         )
-    except FileNotFoundError:
-        return False
-    if result.returncode != 0:
-        return False
-    # Filter out `Source: …` lines before matching: the CLI prints the
-    # local clone path there (e.g. `Source: Local path (~/.agnes/marketplace)`),
-    # so a naive `\bagnes\b` over the full stdout false-positives whenever
-    # ANY registered marketplace happens to live under a path containing
-    # the marketplace name. We only care about the registry headers.
-    relevant = "\n".join(line for line in (result.stdout or "").splitlines() if not line.lstrip().startswith("Source:"))
-    pattern = re.compile(rf"\b{re.escape(MARKETPLACE_NAME)}\b")
-    return bool(pattern.search(relevant))
+    except OSError:
+        return None
+
+
+_LIST_HEADER_RE = re.compile(r"^\s*(?:[❯*\-]\s*)?(\S+)\s*$")
+_LIST_LOCAL_PATH_RE = re.compile(r"^\s*Source:\s*(?:Local path|Folder) \((.*)\)\s*$")
+
+
+def _parse_marketplace_list_text(text: str) -> dict[str, str | None]:
+    entries: dict[str, str | None] = {}
+    current: str | None = None
+    for line in text.splitlines():
+        if line.lstrip().startswith("Source:"):
+            match = _LIST_LOCAL_PATH_RE.match(line)
+            if current is not None and match:
+                entries[current] = match.group(1)
+            continue
+        header = _LIST_HEADER_RE.match(line)
+        if header and not line.rstrip().endswith(":"):
+            current = header.group(1)
+            entries.setdefault(current, None)
+    return entries
+
+
+def _registered_marketplaces() -> dict[str, str | None] | None:
+    base = _claude_base_cmd()
+    if base is None:
+        return None
+    result = _run_marketplace_list(base, "--json")
+    if result is not None and result.returncode == 0:
+        try:
+            payload = json.loads(result.stdout or "")
+        except ValueError:
+            payload = None
+        if isinstance(payload, list):
+            entries: dict[str, str | None] = {}
+            for entry in payload:
+                if isinstance(entry, dict) and isinstance(entry.get("name"), str):
+                    path = entry.get("path") or entry.get("installLocation")
+                    entries[entry["name"]] = path if isinstance(path, str) else None
+            return entries
+    result = _run_marketplace_list(base)
+    if result is None or result.returncode != 0:
+        return None
+    return _parse_marketplace_list_text(result.stdout or "")
+
+
+def _claude_marketplace_is_registered() -> bool:
+    """Return True iff Claude Code's registry lists exactly `marketplace_name()`.
+
+    Reads `claude plugin marketplace list --json`, falling back to the text
+    listing on a `claude` without it. False when `claude` is missing or both
+    forms fail — callers then run the add path.
+    """
+    return marketplace_name() in (_registered_marketplaces() or {})
+
+
+def _default_marketplace_hijacked() -> str | None:
+    from cli.profile import agnes_home
+
+    registered = _registered_marketplaces() or {}
+    path = registered.get(marketplace_name())
+    if not path:
+        return None
+    try:
+        resolved = Path(path).expanduser().resolve()
+        profiles_root = (agnes_home() / "profiles").resolve()
+    except OSError:
+        return None
+    if resolved.is_relative_to(profiles_root):
+        return f"listed at {path}, another profile's clone"
+    return None
+
+
+def _verify_profile_marketplace() -> str | None:
+    from cli.profile import is_default
+
+    if _claude_base_cmd() is None:
+        return None
+    if is_default():
+        return _default_marketplace_hijacked()
+    registered = _registered_marketplaces()
+    if registered is None:
+        return "`claude plugin marketplace list` gave no usable answer"
+    name = marketplace_name()
+    if name not in registered:
+        return "not listed"
+    path = registered[name]
+    if not path:
+        return "listed without a local path"
+    try:
+        same = Path(path).expanduser().resolve() == clone_dir().resolve()
+    except OSError:
+        same = False
+    return None if same else f"listed at {path}"
+
+
+def profile_marketplace_ready() -> bool:
+    from cli.profile import active_profile, display
+
+    reason = _verify_profile_marketplace()
+    if reason is None:
+        return True
+    typer.echo(
+        f"warn: Claude Code did not register marketplace '{marketplace_name()}' for {display(clone_dir())} "
+        f"({display(reason)}) — plugin sync skipped for profile '{active_profile()}'; data commands "
+        "(pull, push, query, MCP) are unaffected",
+        err=True,
+    )
+    return False
 
 
 def _ensure_marketplace_registered() -> bool:
     """Make sure Claude Code has the cloned marketplace registered.
 
-    Used by the `--bootstrap` recovery path when CLONE_DIR already exists
+    Used by the `--bootstrap` recovery path when clone_dir() already exists
     but the Claude Code marketplace registry doesn't list `agnes` (fresh
     Claude Code install on the same machine, manual `claude plugin
     marketplace remove agnes`, or any other state where the clone survived
@@ -621,13 +765,13 @@ def _ensure_marketplace_registered() -> bool:
     """
     if _claude_base_cmd() is None:
         return True
-    if _claude_marketplace_is_registered():
+    if _claude_marketplace_is_registered() and _verify_profile_marketplace() is None:
         return True
     typer.echo(
-        f"Claude Code does not have `{MARKETPLACE_NAME}` registered; "
-        f"running `claude plugin marketplace add {CLONE_DIR}`..."
+        f"Claude Code does not have `{marketplace_name()}` registered for this clone; "
+        f"running `claude plugin marketplace add {clone_dir()}`..."
     )
-    return _register_clone_with_claude(CLONE_DIR)
+    return _register_clone_with_claude(clone_dir())
 
 
 def _git_fetch_only(token: str) -> bool:
@@ -644,7 +788,7 @@ def _git_fetch_only(token: str) -> bool:
         "git",
         *_credential_args(),
         "-C",
-        str(CLONE_DIR),
+        str(clone_dir()),
         "fetch",
         "origin",
     ]
@@ -692,7 +836,7 @@ def _remote_head_sha(token: str) -> Optional[str]:
         "git",
         *_credential_args(),
         "-C",
-        str(CLONE_DIR),
+        str(clone_dir()),
         "ls-remote",
         "origin",
         "HEAD",
@@ -739,7 +883,7 @@ def _local_head_sha() -> Optional[str]:
     """
     try:
         result = subprocess.run(
-            ["git", "-C", str(CLONE_DIR), "rev-parse", "HEAD"],
+            ["git", "-C", str(clone_dir()), "rev-parse", "HEAD"],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -755,7 +899,7 @@ def _local_head_sha() -> Optional[str]:
 
 
 def _chmod_clone_sh_files() -> None:
-    """Add execute bit to every `.sh` under CLONE_DIR.
+    """Add execute bit to every `.sh` under clone_dir().
 
     Git's checkout doesn't always preserve the file-mode bit (filemode=false
     repos, archive extractions, FUSE/NFS mounts with filemode detection
@@ -771,7 +915,7 @@ def _chmod_clone_sh_files() -> None:
     can't silently strip the bit. Best-effort: no-op on Windows NTFS,
     swallows per-file errors.
     """
-    for sh in CLONE_DIR.rglob("*.sh"):
+    for sh in clone_dir().rglob("*.sh"):
         try:
             sh.chmod(sh.stat().st_mode | 0o111)
         except OSError:
@@ -794,7 +938,7 @@ def _git_fetch_and_reset(token: str) -> bool:
         return False
 
     reset = subprocess.run(
-        ["git", "-C", str(CLONE_DIR), "reset", "--hard", "FETCH_HEAD"],
+        ["git", "-C", str(clone_dir()), "reset", "--hard", "FETCH_HEAD"],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -809,6 +953,14 @@ def _git_fetch_and_reset(token: str) -> bool:
         return False
 
     _chmod_clone_sh_files()
+
+    if not _rename_marketplace_manifest(clone_dir(), marketplace_name()):
+        typer.echo(
+            f"warn: marketplace manifest missing or unreadable in {clone_dir()}; could not name it "
+            f"'{marketplace_name()}'.",
+            err=True,
+        )
+        return False
 
     if reset.stdout:
         typer.echo(reset.stdout.rstrip())
@@ -826,7 +978,7 @@ def _claude_marketplace_update() -> None:
         )
         return
     result = subprocess.run(
-        [*base, "plugin", "marketplace", "update", MARKETPLACE_NAME],
+        [*base, "plugin", "marketplace", "update", marketplace_name()],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -835,7 +987,7 @@ def _claude_marketplace_update() -> None:
     )
     if result.returncode != 0:
         typer.echo(
-            f"warn: `claude plugin marketplace update {MARKETPLACE_NAME}` exited {result.returncode}.",
+            f"warn: `claude plugin marketplace update {marketplace_name()}` exited {result.returncode}.",
             err=True,
         )
         if result.stderr:
@@ -920,7 +1072,7 @@ def _reconcile_with_manifest(
         typer.echo(f"Removing {len(to_remove)} plugin(s) no longer in your stack: " + ", ".join(to_remove))
 
     for name in to_install:
-        plugin_ref = f"{name}@{MARKETPLACE_NAME}"
+        plugin_ref = f"{name}@{marketplace_name()}"
         result = subprocess.run(
             [*base, "plugin", "install", plugin_ref, "--scope", target],
             capture_output=True,
@@ -942,7 +1094,7 @@ def _reconcile_with_manifest(
             typer.echo(result.stdout.rstrip())
 
     for name in to_update:
-        plugin_ref = f"{name}@{MARKETPLACE_NAME}"
+        plugin_ref = f"{name}@{marketplace_name()}"
         result = subprocess.run(
             [*base, "plugin", "update", plugin_ref, "--scope", target],
             capture_output=True,
@@ -964,7 +1116,7 @@ def _reconcile_with_manifest(
             typer.echo(result.stdout.rstrip())
 
     for name in to_remove:
-        plugin_ref = f"{name}@{MARKETPLACE_NAME}"
+        plugin_ref = f"{name}@{marketplace_name()}"
         result = subprocess.run(
             [*base, "plugin", "uninstall", plugin_ref, "--scope", target],
             capture_output=True,
@@ -1039,7 +1191,7 @@ def _read_marketplace_plugin_versions() -> Optional[dict[str, str]]:
     None on missing/unreadable/malformed manifest. Empty dict means a
     valid manifest with no plugins (RBAC-empty, no /store installs).
     """
-    manifest_path = CLONE_DIR / ".claude-plugin" / "marketplace.json"
+    manifest_path = clone_dir() / ".claude-plugin" / "marketplace.json"
     try:
         raw = manifest_path.read_text(encoding="utf-8")
     except OSError:
@@ -1096,7 +1248,7 @@ def _list_installed_agnes_plugins(target: str = "project") -> Optional[dict[str,
         return None
 
     cwd = Path.cwd().resolve()
-    suffix = f"@{MARKETPLACE_NAME}"
+    suffix = f"@{marketplace_name()}"
     versions: dict[str, str] = {}
     for entry in payload:
         if not isinstance(entry, dict):
@@ -1141,6 +1293,8 @@ def run_user_scope_reconcile(*, quiet: bool = False) -> dict[str, list[str]]:
     import contextlib
     import io
 
+    if not profile_marketplace_ready():
+        return {}
     events: dict[str, list[str]] = {"installed": [], "updated": [], "enabled": [], "removed": []}
     sink = contextlib.redirect_stdout(io.StringIO()) if quiet else contextlib.nullcontext()
     with sink:
@@ -1213,7 +1367,7 @@ def _enable_plugins_in_workspace_settings(
 
     newly_enabled: list[str] = []
     for name in manifest:
-        key = f"{name}@{MARKETPLACE_NAME}"
+        key = f"{name}@{marketplace_name()}"
         if enabled.get(key) is not True:
             enabled[key] = True
             newly_enabled.append(name)
@@ -1223,7 +1377,7 @@ def _enable_plugins_in_workspace_settings(
     # don't accumulate enabled-but-gone plugins. Entries from OTHER
     # marketplaces (e.g. `superpowers@claude-plugins-official`) are never
     # touched — only the Agnes marketplace suffix is ours to manage.
-    suffix = f"@{MARKETPLACE_NAME}"
+    suffix = f"@{marketplace_name()}"
     manifest_keys = {f"{name}{suffix}" for name in manifest}
     stale = sorted(k[: -len(suffix)] for k in list(enabled) if k.endswith(suffix) and k not in manifest_keys)
     for name in stale:

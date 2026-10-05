@@ -224,9 +224,18 @@
 	# Served when the app is restarting (502) or temporarily overloaded
 	# (503). The page auto-refreshes every 12 s so users need not act.
 	handle_errors 502 503 {
-		root * /caddy-static
-		rewrite * /maintenance.html
-		file_server
+		header Retry-After 15
+		header X-Agnes-Maintenance upgrading
+		@maintenance_html header Accept *text/html*
+		handle @maintenance_html {
+			root * /caddy-static
+			rewrite * /maintenance.html
+			file_server
+		}
+		handle {
+			header Content-Type application/json
+			respond `{"error":"server_upgrading","detail":"Agnes is upgrading or restarting. Retry in about a minute.","retry_after":15}` 503
+		}
 	}
 }
 
@@ -434,10 +443,7 @@
 
 	# NO `tls` directive, for the same reason as the alias block: automatic
 	# HTTPS picks the issuer per name — a normal public ACME certificate for a
-	# real hostname, the internal issuer for the inert default. One fixed
-	# hostname needs no on-demand issuance. A corporate-PKI deployment
-	# (CADDY_TLS unset, certs on disk) should instead put the reader host on
-	# its own SAN cert — this block would try public ACME for it.
+	# real hostname, the internal issuer for the inert default.
 
 	# Security headers: deliberately NOT the primary block's set. The reader
 	# host serves author-controlled HTML under a header posture the app owns
@@ -470,8 +476,17 @@
 	}
 
 	handle_errors 502 503 {
-		root * /caddy-static
-		rewrite * /maintenance.html
-		file_server
+		header Retry-After 15
+		header X-Agnes-Maintenance upgrading
+		@maintenance_html header Accept *text/html*
+		handle @maintenance_html {
+			root * /caddy-static
+			rewrite * /maintenance.html
+			file_server
+		}
+		handle {
+			header Content-Type application/json
+			respond `{"error":"server_upgrading","detail":"Agnes is upgrading or restarting. Retry in about a minute.","retry_after":15}` 503
+		}
 	}
 }

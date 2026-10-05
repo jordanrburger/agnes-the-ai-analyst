@@ -1,0 +1,74 @@
+include: [evidence-status, cite-inspected, conditional-sections, no-filler, bilingual-on-request]
+payload:
+  schema: 1
+  skill:
+    name: content-system-design-proposal
+    title: Design proposal
+    description: Helps reviewers decide whether and how to change a system.
+  purpose: Help reviewers decide whether and how to change a system. A reader who skips to the decisions must find what is asked of them, and a reader who doubts the proposal must find the evidence and the alternatives.
+  when_to_use: An RFC, a design doc or a proposal to change software, a process or an organisation.
+  when_not_to_use: A report of what data shows (use data-report) or of what a review found (use findings-report).
+  method:
+    - step: Inspect the evidence
+      instruction: Read how the system works today from its source (code, configuration, documentation, the people who run it). Label what you could not access.
+    - step: Compare alternatives
+      instruction: Name at least two plausible alternatives to the proposal, including doing nothing, and say why the proposal wins.
+    - step: Turn open choices into asks
+      instruction: Every choice you cannot settle becomes an explicit question in the decisions section, with who decides.
+  lead:
+    guidance: One paragraph saying what is proposed, for whom, and what the reader is asked to do.
+    max_words: 120
+  sections:
+    - id: "changes"
+      title: "What changed"
+      answers: "What is different from the previous version?"
+      presence: "when-earlier-version"
+      max_words: 150
+    - id: "problem"
+      title: "Problem"
+      answers: "What needs fixing, and for whom?"
+      presence: "required"
+      max_words: 250
+    - id: "current-state"
+      title: "How it works today"
+      answers: "What happens today, and what verifies it?"
+      presence: "required"
+      max_words: 400
+    - id: "gaps"
+      title: "Gaps"
+      answers: "Where does today's behaviour fall short of what is needed?"
+      presence: "required"
+      max_words: 300
+    - id: "proposal"
+      title: "Proposal"
+      answers: "What should change, and why over the alternatives?"
+      presence: "required"
+      max_words: 600
+    - id: "delivery"
+      title: "Delivery"
+      answers: "How do we deliver and validate it?"
+      presence: "required"
+      max_words: 300
+    - id: "challenge"
+      title: "What could invalidate this"
+      answers: "What would make the proposal wrong, and how would we notice?"
+      presence: "required"
+      max_words: 250
+    - id: "decisions"
+      title: "Decisions"
+      answers: "What must be decided, and by whom?"
+      presence: "when-real-ask"
+      max_words: 250
+    - id: "evidence"
+      title: "Evidence"
+      answers: "What sources back this, and what remains uncertain?"
+      presence: "required"
+  hierarchy: The lead and the decisions carry the document. Detailed evidence, data dumps and long code excerpts go into the evidence section or a collapsible block, never into the problem or proposal.
+  voice:
+    rules:
+      - Do not prescribe a length beyond the section budgets.
+  visuals: Draw a diagram only for a mechanism or flow that prose would need more than a paragraph to explain; show today and the proposal side by side when they differ structurally.
+  checklist:
+    - The lead says what is asked of the reader.
+    - At least two alternatives are compared with the proposal.
+    - Every open choice is a question in Decisions with who decides.

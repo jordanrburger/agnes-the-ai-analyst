@@ -83,8 +83,9 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.api.broker import _require_scope, require_broker_ticket
-from app.auth.access import can_access, require_resource_access
+from app.auth.access import can_access, require_chat_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
+from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID
 from app.chat import sandbox_uploads
 from app.chat.artifact_chat import is_artifact_bound
 from app.chat.artifact_chat import validate_bound_session as validate_companion_session
@@ -102,20 +103,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/kai", tags=["kai"])
-
-#: The SAME gate every native chat route carries (`app/api/chat.py`, 13 call
-#: sites): cloud chat is an RBAC resource, denied to everyone by default and
-#: granted to a group on `/admin/access`. `POST /api/kai/sessions` creates an
-#: ordinary `chat_sessions` row and hands back a 12 h session token plus the
-#: `kai_session` credential behind it — which mints `llm` tickets and drives
-#: `/api/broker/anthropic/*` on the instance's LLM budget. So it decides who
-#: may run an agent at all, and an authenticated user an admin deliberately
-#: left out of the chat grant must not reach it merely because this instance
-#: sets `KAI_HOST_JWT_SECRET`. Not a cross-user escalation either way (the
-#: turn runs as the caller and downstream RBAC still applies) — it is the
-#: entry gate itself. The resource is a singleton, so the path template is
-#: the fixed id "chat"; admins short-circuit via god-mode.
-require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
 
 #: Lifetime of a Kai session token *and* of the credential it carries. The
 #: engine hard-caps ``exp`` at 24 h and rejects anything longer (there is no
@@ -210,27 +197,6 @@ def _broker_mcp_enabled() -> bool:
     from app.instance_config import feature_enabled
 
     return feature_enabled("kai", "broker_mcp_enabled", env_var="KAI_BROKER_MCP_ENABLED", default=False)
-
-
-def _broker_otlp_enabled() -> bool:
-    """Whether this instance issues the ``kai_otlp`` ticket scope.
-
-    Not a switch of its own: the scope exists exactly when
-    ``src.observability.otel.collector`` names somewhere to forward to — the
-    SAME function ``POST /api/broker/otlp/v1/{signal}`` resolves its target
-    from — so a ticket can never exist for a route that would answer 503.
-    (Deliberately not ``endpoint_configured()``: a per-signal
-    ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`` alone runs this process's own
-    exporter but is no base for a relay's ``/v1/metrics`` or ``/v1/logs``.)
-    The engine side is the mirror image: the sandbox only initializes OTel
-    when its host declares an ``otlp`` upstream (``HOST_BROKER_OTLP_URL``), and
-    an ACTIVE scope with no ticket fails every turn before the prompt is sent,
-    which is why the URL must never reach an engine ahead of the app version
-    carrying the route.
-    """
-    from src.observability.otel import collector
-
-    return collector() is not None
 
 
 def _b64url(raw: bytes) -> str:
@@ -643,6 +609,12 @@ async def issue_kai_tickets(
     brokers no MCP upstream simply omits it — here that means
     ``KAI_BROKER_MCP_ENABLED`` unset.
 
+    ``otlp`` is always issued. The engine fails every turn when its ``otlp``
+    relay scope is active (``HOST_BROKER_OTLP_URL``) and no ticket arrives,
+    while the collector is a runtime setting an admin may clear at any time;
+    without one, ``POST /api/broker/otlp/v1/{signal}`` accepts and drops the
+    batch, so "export off" never takes chat down.
+
     Minting retires the session's previous egress tickets, so one live set
     exists per chat and a stale turn's ticket cannot be replayed — mirroring
     the engine's own contract ("minting retires the chat's previous set").
@@ -650,8 +622,6 @@ async def issue_kai_tickets(
     scopes = dict(_EGRESS_SCOPES)
     if not _broker_mcp_enabled():
         scopes.pop("mcp", None)
-    if not _broker_otlp_enabled():
-        scopes.pop("otlp", None)
     # Git broker (§D): a `git` ticket (broker scope `kai_git`, which only
     # `/api/broker/git/*` accepts) exists only when the session's agent holds a
     # git credential — the same condition that puts `git: true` in the
@@ -721,7 +691,7 @@ _MCP_ACCESS_TOKEN_REFRESH_MARGIN_SECONDS = 60
 #: client — nothing in the verify path requires one — but it labels the rows
 #: so an operator reading `oauth_access_tokens` can tell brokered engine
 #: traffic from a real connector.
-_MCP_CLIENT_ID = "kai-agent-broker"
+_MCP_CLIENT_ID = KAI_BROKER_CLIENT_ID
 
 #: Scopes the brokered token carries. Must be exactly the MCP app's own
 #: vocabulary — `AuthSettings(required_scopes=["read"])` in
@@ -1101,7 +1071,7 @@ async def kai_mcp(
 #: than how to work inside one. They are meaningless in another engine's
 #: sandbox — it has its own image — so they are not shipped. Everything else in
 #: the template is workspace content and goes as-is.
-_WORKSPACE_EXCLUDED_TOPLEVEL = frozenset({"docker-sandbox"})
+_WORKSPACE_EXCLUDED_TOPLEVEL = frozenset({"docker-sandbox", "uploads"})
 
 #: Directory names dropped at ANY depth, and the suffix that goes with them.
 #: ``__pycache__`` is not workspace content: it is bytecode the SERVER's
@@ -1533,23 +1503,23 @@ def _uploads_dir_for(session: Any) -> Path | None:
     return user_uploads_dir(user_email)
 
 
-def _visible_upload_names_for(session: Any) -> frozenset[str]:
+def _visible_upload_names_for(session: Any) -> dict[str, Path]:
     """This session's chat-scoped subset of ``_uploads_dir_for`` (TEAG-212).
 
     Same co-session / missing-email short-circuit as :func:`_uploads_dir_for`
-    (an empty set either way, so the archive carries no uploads for a session
+    (an empty mapping either way, so the archive carries no uploads for a session
     that has none by design) — the chat id is what narrows the shared
     directory down to what THIS chat may see.
     """
     if session is None or getattr(session, "is_co_session", False):
-        return frozenset()
+        return {}
     user_email = getattr(session, "user_email", None)
     chat_id = getattr(session, "id", None)
     if not user_email or not chat_id:
-        return frozenset()
-    from app.chat.sandbox_uploads import visible_upload_names
+        return {}
+    from app.chat.sandbox_uploads import visible_upload_paths
 
-    return visible_upload_names(user_email, chat_id)
+    return visible_upload_paths(user_email, chat_id)
 
 
 #: Project-scope settings file inside the shipped tree — where a plugin's hooks
@@ -1743,17 +1713,18 @@ def _preview_skill_dir(session: Any) -> Path | None:
     contract is 200-or-204, so a missing directory is a None and never a
     raise.
     """
-    from pathlib import Path as _Path
-
     sid = getattr(session, "id", None)
     email = getattr(session, "user_email", None)
     if not sid or not email:
         return None
     # Same derivation WorkdirManager uses — imported rather than reimplemented,
     # so a change to the on-disk layout cannot leave these two disagreeing.
-    from app.chat.workdir import _safe_email_dir
+    from app.chat.workdir import session_dir_for
 
-    root = _Path(os.getenv("DATA_DIR", "data")) / "users" / _safe_email_dir(email) / "sessions" / str(sid)
+    try:
+        root = session_dir_for(email, str(sid))
+    except ValueError:
+        return None
     skills = root / ".claude" / "skills"
     if not skills.is_dir():
         return None

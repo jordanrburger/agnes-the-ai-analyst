@@ -13,7 +13,7 @@ config_version: 1
 
 # --- Instance branding ---
 instance:
-  name: "AI Harness"
+  name: "Your Organization Analytics"
   subtitle: "Your Organization"
   copyright: "Your Organization"   # Footer credit, rendered "Deployed by <this>".
                                      # Leave unset and the footer shows only the
@@ -401,9 +401,8 @@ auth:
 # the embedded engine's telemetry relay) only under a recorded decision. Sizes
 # and token counts are always exported; text never is unless `mode` is set AND
 # the consent fields below are filled in — a mode without a basis is treated as
-# `off` and logged at startup. `AGNES_OTEL_CAPTURE_CONTENT` is deprecated and
-# no longer enables content on its own. The effective policy is written to the
-# audit trail once per start (`observability.content_export`).
+# `off` and logged at startup. The effective policy is written to the audit
+# trail once per start (`observability.content_export`).
 # observability:
 #   otlp:
 #     endpoint: ""          # OTLP/HTTP trace collector base URL (/v1/traces is
@@ -411,8 +410,7 @@ auth:
 #                           # /admin/server-config, read per span and per batch,
 #                           # so no restart. Its auth headers are the vault row
 #                           # `otlp/headers` (`agnes admin telemetry otlp-headers
-#                           # set`), never a key here. Wins over the deprecated
-#                           # OTEL_EXPORTER_OTLP_* env fallback.
+#                           # set`), never a key here.
 #   content_export:
 #     mode: off             # off | pseudonymized | full
 #                           # pseudonymized = every exported text goes through
@@ -545,8 +543,7 @@ auth:
 # key below defaults to 0 = keep forever = the daily retention-prune
 # scheduler job is a no-op for that trail — nothing is deleted unless you
 # set a window explicitly. See docs/observability.md for the full trail
-# inventory (chat transcripts and CLI session JSONLs still have no
-# retention policy — deliberately out of scope).
+# inventory and for what deleting a chat or purging an account removes.
 # retention:
 #   sync_history_days: 0              # sync_history rows, by synced_at. Never
 #                                      # touches sync_state (current per-table
@@ -555,6 +552,13 @@ auth:
 #   llm_calls_days: 0                 # llm_calls rows (the LLM observability ledger), by created_at.
 #   agent_scope_snapshots_days: 0     # agent_scope_snapshots rows, by created_at.
 #                                      # Never touches the live agents table.
+#   session_transcripts_days: 0       # Transcript files in the session store
+#                                      # (uploaded Claude Code sessions and the
+#                                      # exported copies of chat conversations),
+#                                      # by last activity. Each file goes together
+#                                      # with the usage, review and analysis rows
+#                                      # derived from it; the chat conversation
+#                                      # itself stays in its owner's history.
 #   usage_events_days: 0              # usage_events rows, by occurred_at. The
 #                                      # USAGE_EVENTS_RETENTION_DAYS env var wins
 #                                      # over this key when both are set
@@ -919,14 +923,24 @@ issues:
 #                                  # Env override: AGNES_SUPPORT_RETRY_INTERVAL.
 
 # --- Jira integration (optional) ---
-# NOT configured here. connectors/jira/service.py reads JIRA_* environment
-# variables directly (os.environ) — there is no instance.yaml wiring for this
-# connector at all. Set in .env: JIRA_DOMAIN, JIRA_EMAIL, JIRA_API_TOKEN,
-# JIRA_WEBHOOK_SECRET, JIRA_REFRESH_FIELDS (custom fields to refresh onto
-# tickets — field_id or field_id:column, comma-separated; discover with
-# `python -m connectors.jira.scripts.verify_sla_access --list-fields`),
-# JIRA_CLOUD_ID (only for a scoped API token / gateway URL). See
-# docs/CONFIGURATION.md's ".env infrastructure variables".
+# Non-secret settings, editable in /admin/server-config and read on every
+# call (no restart). The API token and the webhook secret are NOT set here:
+# they live in the server vault (`agnes admin jira-secret set api_token|
+# webhook_secret`, or the Jira secrets card in /admin/server-config).
+# While a key is empty here (or the vault holds nothing), the legacy JIRA_*
+# environment variable of the same meaning is read as a fallback; that
+# fallback is being retired.
+# jira:
+#   domain: your-org.atlassian.net   # Atlassian site host. Env fallback: JIRA_DOMAIN.
+#   email: integration@example.com   # Account the API token belongs to. Env fallback: JIRA_EMAIL.
+#   cloud_id: ""                     # Only for a scoped API token (api.atlassian.com
+#                                    # gateway). Env fallback: JIRA_CLOUD_ID.
+#   refresh_fields: ""               # Custom fields refreshed onto tickets: field_id or
+#                                    # field_id:column, comma-separated; discover with
+#                                    # `python -m connectors.jira.scripts.verify_sla_access --list-fields`.
+#                                    # Env fallback: JIRA_REFRESH_FIELDS.
+#   org_detail_fields: ""            # JSM organization details: detail_key or
+#                                    # detail_key:column. Env fallback: JIRA_ORG_DETAIL_FIELDS.
 
 # --- Corporate Memory AI (optional) ---
 # Extracts shared knowledge from team members' CLAUDE.local.md files.
@@ -1571,6 +1585,13 @@ data_apps:
   # Agnes, so it can't be scanned — `block` refuses those deploys too
   # rather than silently exempting them from the operator's own policy.
   deploy_checks: warn          # warn | block | off
+  # How long `POST .../deploy` waits for the new container's healthcheck
+  # before answering (seconds, clamped to 0-120; 0 = do not wait). Within the
+  # wait the deploy answers 200 `running` (serving) or 502 (the container
+  # exited); if the app is still starting when it runs out (a first deploy
+  # clones, installs and builds, ~90 s) it answers 202 `deploying` and the
+  # app becomes `running` once /readiness sees it healthy.
+  deploy_wait_seconds: 30
   # App-owned tables (data-apps write-back path) — flat integer caps read by
   # `src.data_apps.tables_service.TableLimits.from_config`. Postgres app-state
   # only (A3 PG-first ratchet); on a DuckDB-backed instance every table route
@@ -1750,9 +1771,7 @@ extraction:
   # `interrupted_reason: "timeout"` and fails the job. Nothing is lost: the
   # next run resumes from the persisted deltaLinks and cTags. (An exhausted
   # 429 budget stops a run the same way, as `"throttled"`.) The job's own
-  # lease is derived from this value plus a margin. 0 = unbounded (a
-  # deliberate choice for an operator who would rather a first full crawl
-  # of a large estate finish than restart).
+  # lease is derived from this value plus a margin.
   timeout_s: 3600
   # Built-in crawler tuning.
   crawler:
@@ -2546,9 +2565,9 @@ studio:
 # Self-contained HTML/Markdown documents published at a stable link on a
 # DEDICATED host (`artifacts.host`), with versions, comments (Reader /
 # Commenter / Editor roles), passwords and design systems. Blobs live in
-# an S3-compatible bucket (GCS through its S3-interop endpoint works);
+# an S3-compatible bucket (or on local disk for a single host);
 # metadata in Postgres (PG-only feature). Both `host` and
-# `object_store.bucket` are REQUIRED when `enabled: true` — the server
+# `object_store.bucket` (on the `s3` backend) are REQUIRED when `enabled: true` — the server
 # refuses to start otherwise. Full reference: docs/artifacts.md.
 #
 # artifacts:
@@ -2558,6 +2577,7 @@ studio:
 #   default_visibility: instance      # instance | public
 #   reader_menu_default: true
 #   upload_grace_seconds: 900
+#   download_mode: redirect           # redirect | stream
 #   summaries:
 #     # Ask the server-side LLM (`ai:` block) for a summary + keywords when a
 #     # version is published without an author summary. Sends the document's
@@ -2618,16 +2638,21 @@ studio:
 #     # restart). Each artifact is then opted in by its Editors.
 #     enabled: false
 #   object_store:
+#     backend: s3                    # s3 | local | gcs
 #     bucket: my-agnes-artifacts
 #     prefix: agnes/artifacts
-#     endpoint_url: https://storage.googleapis.com   # GCS S3-interop; unset for AWS S3
-#     region: auto
-#     access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
-#     secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
+#     endpoint_url: https://s3.example.internal
+#     region: us-east-1
+#     # backend: local
+#     # root: /data/artifacts-store
+#     # backend: gcs
+#     # access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
+#     # secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
 #   limits:
 #     max_html_bytes: 31457280
 #     max_versions_per_day: 200
 #     max_comments_per_hour: 100
+#     form_response_max_bytes: 32768
 #     max_live_versions: 50
 #     max_concurrent_streams: 32
 #     max_exports_per_hour: 20
@@ -2723,3 +2748,38 @@ studio:
 # agents:
 #   inbound_triggers:
 #     enabled: false
+
+# ---------------------------------------------------------------------------
+# Agents pay x402 services from one company wallet within a Spending Mandate a
+# user gives them. The operating key and the chain RPC URL are never set here:
+# an admin stores them in the vault (`agnes admin wallet key|rpc`). Every key
+# below is editable in /admin/server-config and read on every call.
+#
+# wallet:
+#   enabled: false
+#   network: base-sepolia
+#   intent_check_enabled: true
+#   authorization_validity_seconds: 120
+#   reserved_lease_seconds: 60
+#   duplicate_window_seconds: 600
+#   max_purchase_usd: "5"
+#   request_timeout_seconds: 30
+#   low_balance_usd: "10"
+#   unresolved_alert_minutes: 15
+#   reconciliation_stale_minutes: 30
+#   attention_window_days: 7
+#   intent_check_timeout_seconds: 15
+#   discovery_url: https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources
+#   access_call_timeout_seconds: 60
+#   access_provision_timeout_seconds: 30
+#   access_max_result_bytes: 1048576
+#   access_max_receive_bytes: 4194304
+#   access_rate_limit_per_minute: 30
+#   access_expiry_notice_hours: 48
+#   access_low_balance_usd: "0.5"
+#   access_balance_poll_minutes: 60
+#   access_recovery_retention_days: 15
+#   access_usage_unknown_after_seconds: 300
+#   access_operation_lease_seconds: 120
+#   export_max_concurrent: 4
+#   export_timeout_seconds: 120

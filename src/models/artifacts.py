@@ -38,7 +38,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -104,7 +104,9 @@ class Artifact(Base):
     comments_open: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     comments_visible: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     reader_menu: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    form_responses: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     design_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    content_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
     # -- wave 2: live data, readership (migration 0154_artifacts_live_data) --
     # ``data_mode`` is the switch the whole live-data feature hangs off; it
     # defaults to 'none' so every pre-existing artifact stays exactly as
@@ -200,6 +202,9 @@ class ArtifactVersion(Base):
     source_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     html_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
     design_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    design_system_ref_state: Mapped[str | None] = mapped_column(String, nullable=True)
+    content_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    content_system_digest: Mapped[str | None] = mapped_column(String, nullable=True)
     # -- wave 2 -- the ``queries.json`` that travels with this version's
     # content. Queries are immutable with the version they were published
     # with; ``queries_hash`` is what a data token is bound to, so promoting
@@ -241,6 +246,14 @@ class ArtifactVersion(Base):
         CheckConstraint(
             "code_review_state IS NULL OR code_review_state IN ('pending', 'approved', 'flagged', 'needs_admin', 'error')",
             name="ck_artifact_versions_code_review_state",
+        ),
+        CheckConstraint(
+            "design_system_ref_state IS NULL OR design_system_ref_state IN ('resolved', 'unresolved')",
+            name="ck_artifact_versions_design_system_ref_state",
+        ),
+        CheckConstraint(
+            "(content_system_ref IS NULL) = (content_system_digest IS NULL)",
+            name="ck_artifact_versions_content_system_pinned",
         ),
     )
 
@@ -316,6 +329,7 @@ class ArtifactCommentThread(Base):
     selector: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     title: Mapped[str | None] = mapped_column(Text, nullable=True)
     body: Mapped[str] = mapped_column(Text, nullable=False)
+    origin: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'comment'"))
     author_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'open'"))
     addressed_in_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -330,6 +344,7 @@ class ArtifactCommentThread(Base):
         Index("ix_pub_comment_threads_pub_version", "artifact_id", "version_number"),
         Index("ix_pub_comment_threads_pub_status", "artifact_id", "status", "created_at"),
         CheckConstraint("status IN ('open', 'addressed', 'dismissed')", name="ck_pub_comment_threads_status"),
+        CheckConstraint("origin IN ('comment', 'form')", name="ck_pub_comment_threads_origin"),
         CheckConstraint(
             "(status = 'addressed') = (addressed_in_version IS NOT NULL)", name="ck_pub_comment_threads_addressed"
         ),
@@ -350,6 +365,29 @@ class ArtifactCommentReply(Base):
     )
 
     __table_args__ = (Index("ix_pub_comment_replies_thread", "thread_id"),)
+
+
+class ArtifactCommentMention(Base):
+    __tablename__ = "artifact_comment_mentions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    thread_id: Mapped[str] = mapped_column(
+        String, ForeignKey("artifact_comment_threads.id", ondelete="CASCADE"), nullable=False
+    )
+    target_id: Mapped[str] = mapped_column(String, nullable=False)
+    mentioned_user_id: Mapped[str] = mapped_column(String, nullable=False)
+    mentioned_by_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    email_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        UniqueConstraint("target_id", "mentioned_user_id", name="uq_artifact_comment_mentions_target_user"),
+        Index("ix_artifact_comment_mentions_thread", "thread_id"),
+    )
 
 
 class ArtifactCounter(Base):
@@ -615,6 +653,52 @@ class ArtifactWatch(Base):
     )
 
 
+DECISION_OUTCOMES: tuple[str, ...] = ("accepted", "rejected", "deferred")
+
+
+class ArtifactDecision(Base):
+    """One recorded decision about an artifact (migration ``0180``).
+
+    ``supersedes_id`` names the earlier decision this one replaces; the older
+    row is "superseded" by derivation, never by a stored flag.
+    """
+
+    __tablename__ = "artifact_decisions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    statement: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
+    rationale: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
+    outcome: Mapped[str] = mapped_column(String, nullable=False)
+    decided_by_user_id: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"))
+    decided_by_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    version_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_thread_ids: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    supersedes_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("artifact_decisions.id", ondelete="SET NULL"), nullable=True
+    )
+    recorded_by: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        CheckConstraint("outcome IN ('accepted', 'rejected', 'deferred')", name="ck_artifact_decisions_outcome"),
+        Index("ix_artifact_decisions_artifact", "artifact_id", "decided_at"),
+        Index(
+            "uq_artifact_decisions_supersedes",
+            "supersedes_id",
+            unique=True,
+            postgresql_where=text("supersedes_id IS NOT NULL"),
+        ),
+    )
+
+
 #: Phase of an expiry reminder (migration ``0168``): ``expiring`` fires
 #: ``expiry_reminder_days`` before ``expires_at``, ``expired`` fires once the
 #: artifact has actually expired.
@@ -700,4 +784,43 @@ class ArtifactUsageTelemetryState(Base):
     rejected_records: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+
+ARTIFACT_LINK_KINDS: tuple[str, ...] = ("reference", "related")
+
+
+class ArtifactSearchIndex(Base):
+    __tablename__ = "artifact_search_index"
+
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    tsv: Mapped[Any] = mapped_column(TSVECTOR, nullable=False)
+    indexed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+    __table_args__ = (Index("ix_artifact_search_index_tsv", "tsv", postgresql_using="gin"),)
+
+
+class ArtifactLink(Base):
+    __tablename__ = "artifact_links"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    source_artifact_id: Mapped[str] = mapped_column(
+        String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False
+    )
+    target_artifact_id: Mapped[str] = mapped_column(
+        String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    source_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+    __table_args__ = (
+        CheckConstraint("kind IN ('reference', 'related')", name="ck_artifact_links_kind"),
+        CheckConstraint("source_artifact_id <> target_artifact_id", name="ck_artifact_links_not_self"),
+        UniqueConstraint("source_artifact_id", "target_artifact_id", "kind", name="uq_artifact_links_edge"),
+        Index("ix_artifact_links_source", "source_artifact_id"),
+        Index("ix_artifact_links_target", "target_artifact_id"),
     )

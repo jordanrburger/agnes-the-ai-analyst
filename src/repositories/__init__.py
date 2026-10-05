@@ -59,7 +59,7 @@ from __future__ import annotations
 
 import os
 from importlib import import_module
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 # Re-exports of the legacy DuckDB connection helpers — many callers
 # still ``from src.repositories import get_system_db``. Keep them here
@@ -71,6 +71,9 @@ from src.db import get_analytics_db, get_system_db
 # a new class and silently unbind the app-wide 501 handler. See
 # ``src/repository_errors.py``.
 from src.repository_errors import PoliciedRowDistributionError, RequiresPostgresBackend
+
+if TYPE_CHECKING:
+    from src.repositories.wallet_finance_pg import WalletFinancePgRepository
 
 __all__ = [
     "get_system_db",
@@ -232,6 +235,7 @@ __all__ = [
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
     "google_group_sync_state_repo",
+    "group_sync_state_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_tables_repo",
@@ -245,6 +249,7 @@ __all__ = [
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
     "artifact_watches_repo",
+    "artifact_decisions_repo",
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
     # Knowledge item follow-ups (0123_knowledge_item_follow_ups) — Postgres-only
@@ -259,6 +264,10 @@ __all__ = [
     "agent_execution_profiles_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
+    "wallet_repo",
+    "wallet_finance_repo",
+    "wallet_access_repo",
+    "ui_preview_feedback_repo",
     # Session-analysis clustering (0146_session_topics) — Postgres-only
     "session_facet_embeddings_repo",
     "session_topics_repo",
@@ -892,6 +901,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "google_group_sync_state": {
         PG: ("src.repositories.google_group_sync_state_pg", "GoogleGroupSyncStatePgRepository"),
     },
+    "group_sync_state": {
+        PG: ("src.repositories.group_sync_state_pg", "GroupSyncStatePgRepository"),
+    },
     # App-owned tables for hosted data apps (write-back declarations,
     # migration 0120_data_app_tables) — POSTGRES-ONLY, A3 ratchet: brand-new
     # app-state table, no DuckDB backend.
@@ -933,6 +945,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_watches": {
         PG: ("src.repositories.artifact_watches_pg", "ArtifactWatchesPgRepository"),
     },
+    "artifact_decisions": {
+        PG: ("src.repositories.artifact_decisions_pg", "ArtifactDecisionsPgRepository"),
+    },
     # Session facets (0122_session_facets) — POSTGRES-ONLY under the A3
     # ratchet. No DuckDB sibling; resolving this on a DuckDB-backed instance
     # raises RequiresPostgresBackend, which app/main.py turns into a 501.
@@ -965,6 +980,18 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # the management routes answer the typed 501.
     "agent_credentials": {
         PG: ("src.repositories.agent_credentials_pg", "AgentCredentialsPgRepository"),
+    },
+    "wallet": {
+        PG: ("src.repositories.wallet_pg", "WalletPgRepository"),
+    },
+    "wallet_finance": {
+        PG: ("src.repositories.wallet_finance_pg", "WalletFinancePgRepository"),
+    },
+    "wallet_access": {
+        PG: ("src.repositories.wallet_access_pg", "WalletAccessPgRepository"),
+    },
+    "ui_preview_feedback": {
+        PG: ("src.repositories.ui_preview_feedback_pg", "UiPreviewFeedbackPgRepository"),
     },
     # Session-analysis clustering (0146_session_topics) — POSTGRES-ONLY under
     # the A3 ratchet, same as session_facets above. No DuckDB siblings.
@@ -1576,6 +1603,10 @@ def google_group_sync_state_repo() -> Any:
     return _build("google_group_sync_state")
 
 
+def group_sync_state_repo() -> Any:
+    return _build("group_sync_state")
+
+
 # App-owned tables for hosted data apps (write-back declarations) —
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance;
 # the app tables REST/CLI/MCP surface (a later task) lets that propagate to
@@ -1632,6 +1663,11 @@ def artifact_watches_repo() -> Any:
     return _build("artifact_watches")
 
 
+def artifact_decisions_repo() -> Any:
+    """Decisions recorded against an artifact (PG-only)."""
+    return _build("artifact_decisions")
+
+
 # Session facets (0122_session_facets) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
 def session_facets_repo() -> Any:
@@ -1668,6 +1704,23 @@ def agent_execution_profiles_repo() -> Any:
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
 def agent_credentials_repo() -> Any:
     return _build("agent_credentials")
+
+
+def wallet_repo() -> Any:
+    return _build("wallet")
+
+
+def wallet_finance_repo() -> WalletFinancePgRepository:
+    repo: WalletFinancePgRepository = _build("wallet_finance")
+    return repo
+
+
+def wallet_access_repo() -> Any:
+    return _build("wallet_access")
+
+
+def ui_preview_feedback_repo() -> Any:
+    return _build("ui_preview_feedback")
 
 
 # Session-analysis clustering (0146_session_topics) — POSTGRES-ONLY, same as

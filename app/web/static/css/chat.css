@@ -541,7 +541,7 @@ a.cloud-chat-artifact-title[href] { color: var(--ds-primary); }
 .cloud-chat-artifact-role.is-role-commented,
 .cloud-chat-artifact-role.is-role-new-version {
   background: var(--ds-assistant-soft);
-  color: var(--ds-assistant-dark);
+  color: var(--ds-assistant-ink);
   border-color: var(--ds-assistant-line, var(--ds-border));
 }
 a.cloud-chat-artifact-role[href]:hover { text-decoration: underline; }
@@ -3513,6 +3513,24 @@ html[data-ui-layout="rail"] .cloud-chat-shell {
   height: 100%;
   box-sizing: border-box;
 }
+@media (max-width: 1024px) {
+  html[data-ui-layout="rail"] body.chat-page-body {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+  html[data-ui-layout="rail"] body.chat-page-body .container {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto;
+  }
+  html[data-ui-layout="rail"] body.chat-page-body .cloud-chat-shell.has-thread:not(.has-preview-pane) {
+    height: 100%;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+
 
 /* ============================================================ "+" upload menu
    A small circular button that sits to the left of the textarea and opens a
@@ -4071,6 +4089,58 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-top: var(--space-3);
+}
+.cloud-chat-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.cloud-chat-gallery-tile,
+.cloud-chat-gallery-more {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1 / 1;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-sunken);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  overflow: hidden;
+}
+.cloud-chat-gallery-tile:hover,
+.cloud-chat-gallery-more:hover {
+  border-color: var(--ds-primary);
+}
+.cloud-chat-gallery-tile:focus-visible,
+.cloud-chat-gallery-more:focus-visible {
+  outline: 2px solid var(--ds-primary);
+  outline-offset: 2px;
+}
+.cloud-chat-gallery-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.cloud-chat-gallery-tile.is-loading .cloud-chat-gallery-img,
+.cloud-chat-gallery-tile.is-failed .cloud-chat-gallery-img,
+.cloud-chat-gallery-tile.is-animated .cloud-chat-gallery-img {
+  visibility: hidden;
+}
+.cloud-chat-gallery-note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-2);
+  text-align: center;
+  color: var(--ds-text-muted);
 }
 .cloud-chat-file-chip {
   display: inline-flex;
@@ -4647,7 +4717,7 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-messages {
      now shrinks the scroll region instead. The fallback reproduces the old
      value for the frame before the first measurement: 56px of resting
      composer + 64px of clearance. */
-  padding: 88px var(--space-6) calc(var(--chat-composer-h, 56px) + var(--space-12));
+  padding: calc(88px + var(--chat-thread-top-h, 0px)) var(--space-6) calc(var(--chat-composer-h, 56px) + var(--space-12));
 }
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > #chat-form {
   position: absolute; left: 0; right: 0; bottom: 0; z-index: 3;
@@ -4660,7 +4730,8 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > #cha
    drawer overlays and there is nothing to make room in). */
 @media (min-width: 1100px) {
   html[data-ui-layout="rail"] body.chat-files-open .cloud-chat-shell.has-thread .cloud-chat-main > #chat-form,
-  html[data-ui-layout="rail"] body.chat-citation-open .cloud-chat-shell.has-thread .cloud-chat-main > #chat-form {
+  html[data-ui-layout="rail"] body.chat-citation-open .cloud-chat-shell.has-thread .cloud-chat-main > #chat-form,
+  html[data-ui-layout="rail"] body.chat-artifact-dock-open .cloud-chat-shell.has-thread .cloud-chat-main > #chat-form {
     right: var(--chat-side-panel-w, 0px);
     /* `left: 0` + the reading-width `max-width` + `right` is over-constrained,
        and CSS resolves that by DROPPING `right` — the composer kept its full
@@ -4680,7 +4751,7 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::befor
   /* Compact, but capped to a slice of the viewport so it never dominates a
      short desktop. The smoothness comes from the % mask ramp below (which
      scales with whatever height wins), not the absolute height. */
-  top: 0; height: min(104px, 15vh);
+  top: 0; height: calc(min(104px, 15vh) + var(--chat-thread-top-h, 0px));
   /* Solid surface directly behind the title, then a fade to clear — so the
      band never shows a color seam. */
   background: linear-gradient(
@@ -4695,6 +4766,13 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::befor
   -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
   -webkit-mask-image: linear-gradient(to bottom, black 0%, black 34%, rgba(0,0,0,0.5) 64%, transparent 100%);
           mask-image: linear-gradient(to bottom, black 0%, black 34%, rgba(0,0,0,0.5) 64%, transparent 100%);
+}
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main { padding-top: 68px; }
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .cloud-chat-subject,
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .cloud-chat-artifacts,
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .cloud-chat-artifact-questions {
+  position: relative; z-index: 3;
+  background: var(--ds-surface);
 }
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after {
   bottom: 0; height: min(120px, 17vh);
@@ -4728,6 +4806,7 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
 @media (min-width: 1100px) {
   body.chat-files-open { --chat-side-panel-w: 380px; }
   body.chat-citation-open { --chat-side-panel-w: 440px; }
+  body.chat-artifact-dock-open { --chat-side-panel-w: min(46vw, 760px); }
 }
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-thread-header,
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-messages,
@@ -6667,3 +6746,126 @@ span.cloud-chat-cite-ref.is-dead {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
 }
+
+.cloud-chat-artifact-dock {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(760px, 92vw);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--ds-surface);
+  border-left: 1px solid var(--ds-border);
+  box-shadow: var(--ds-shadow-lg);
+}
+.cloud-chat-artifact-dock[hidden] { display: none; }
+@media (min-width: 1100px) {
+  .cloud-chat-artifact-dock { width: min(46vw, 760px); }
+  body.chat-artifact-dock-open .cloud-chat-main { padding-right: min(46vw, 760px); }
+}
+.cloud-chat-artifact-dock-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  margin: 0;
+  border-bottom: none;
+}
+.cloud-chat-artifact-dock-title {
+  flex: 1 1 auto;
+  margin: 0;
+  min-width: 0;
+  font-size: var(--text-md);
+  font-weight: var(--font-semibold);
+  color: var(--ds-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cloud-chat-artifact-dock-mode {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--text-sm);
+}
+.cloud-chat-artifact-dock-mode legend {
+  float: left;
+  padding: 0;
+  margin-right: var(--space-1);
+  color: var(--ds-text-muted);
+}
+.cloud-chat-artifact-dock-mode label { display: inline-flex; align-items: center; gap: var(--space-1); cursor: pointer; }
+.cloud-chat-artifact-dock-status {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-artifact-dock-status[hidden] { display: none; }
+.cloud-chat-artifact-dock-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface);
+}
+.cloud-chat-artifact-dock-frame[hidden] { display: none; }
+.cloud-chat-artifact-dock-btn {
+  border: none;
+  background: transparent;
+  padding: 0 var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--ds-primary);
+  cursor: pointer;
+  text-decoration: underline;
+}
+.cloud-chat-artifact-dock-btn:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+.cloud-chat-artifact-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface-dim);
+}
+.cloud-chat-artifact-selection[hidden] { display: none; }
+.cloud-chat-artifact-selection-label { flex-shrink: 0; font-weight: var(--font-semibold); color: var(--ds-text-muted); }
+.cloud-chat-artifact-selection-text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ds-text-primary);
+}
+.cloud-chat-artifact-selection-full {
+  flex-basis: 100%;
+  margin: 0;
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cloud-chat-artifact-selection-full[hidden] { display: none; }
+.cloud-chat-artifact-selection-images { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.cloud-chat-artifact-selection-images[hidden] { display: none; }
+.cloud-chat-artifact-selection-thumb {
+  max-height: 120px;
+  max-width: 240px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface);
+}
+.msg-image-link { overflow-wrap: anywhere; }

@@ -993,6 +993,12 @@
     <ul class="doc-link-list" id="doc-link-list"></ul>
   {{ detail.section_close() }}
 
+  {{ detail.section_open('Content systems', icon='book', id='panel-content-systems', hidden=True) }}
+    <p>Ways of composing and writing an artifact. The built-in ones are available to everyone; ask for one by name when you publish, or pass its reference as <code>--content-system</code>.</p>
+    <p id="content-system-stack"></p>
+    <ul class="doc-link-list" id="content-system-list"></ul>
+  {{ detail.section_close() }}
+
   {# What is inside the bundle — the same role "Tables in this package" plays
      on the reference page, so under the redesign it is a section like any
      other rather than a bare `.structure` div with its own heading idiom.
@@ -1577,6 +1583,22 @@
       </li>`;
     }).join('');
     document.getElementById('panel-docs').hidden = false;
+  }
+
+  const contentSystems = (d.content_systems && d.content_systems.length) ? d.content_systems : [];
+  if (contentSystems.length) {
+    const originLabel = { built_in: 'Built in', added: {{ words.has | tojson }} };
+    document.getElementById('content-system-list').innerHTML = contentSystems.map(cs => `<li>
+        <strong>${esc(cs.title)}</strong> <span class="ds-badge">${esc(originLabel[cs.origin] || cs.origin)}</span>
+        <code>${esc(cs.ref)}</code>
+        <div>${esc(cs.purpose)}</div>
+        ${cs.when_to_use ? `<div>When to use: ${esc(cs.when_to_use)}</div>` : ''}
+        ${(cs.outline || []).length ? `<div>Outline: ${cs.outline.map(esc).join(' → ')}</div>` : ''}
+      </li>`).join('');
+    document.getElementById('content-system-stack').textContent = d.installed
+      ? {{ (words.has ~ ': your local Claude Code has these guides too.') | tojson }}
+      : {{ ('Use “' ~ words.add ~ '” on this plugin to get these guides in your local Claude Code too.') | tojson }};
+    document.getElementById('panel-content-systems').hidden = false;
   }
 
   // ── Details ─────────────────────────────────────────────────────

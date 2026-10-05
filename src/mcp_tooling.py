@@ -753,6 +753,32 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 TITLE_OVERRIDES: dict[str, str] = {
     "agent_builder_propose": "Update The Agent Builder Draft",
     "catalog": "List Available Tables",
+    "wallet_overview": "Read The Agent Wallet Overview",
+    "wallet_purchases": "List Wallet Purchases",
+    "wallet_purchase": "Get A Wallet Purchase",
+    "wallet_reconciliation": "Read The Wallet Reconciliation",
+    "wallet_ledger": "List Wallet Ledger Entries",
+    "wallet_exposure": "Read Remaining Exposure",
+    "wallet_mandates": "List Spending Mandates",
+    "wallet_funding_users": "Search Funding Users",
+    "wallet_spend_trend": "Read The Wallet Spend Trend",
+    "wallet_top_spend": "List Top Wallet Spenders",
+    "wallet_agents": "Search Wallet Agents",
+    "wallet_mandate": "Get A Spending Mandate",
+    "wallet_notice": "Get A Wallet Notice",
+    "wallet_access_overview": "List Purchased Access And Its Usage",
+    "wallet_paid_fetch": "Buy With Company Wallet",
+    "wallet_status": "Check My Spending Budget",
+    "wallet_discover": "Search Paid Services (x402 Catalog)",
+    "wallet_buy_access": "Buy Purchased Access With Company Wallet",
+    "wallet_access_list": "List Purchased Access I Can Use",
+    "wallet_access_share": "Update Purchased Access Sharing",
+    "wallet_access_usage": "Get Purchased Access Usage",
+    "apify_search_actors": "Search Apify Actors",
+    "apify_fetch_actor_details": "Read Apify Actor Details",
+    "apify_call_actor": "Run An Apify Actor",
+    "apify_get_actor_run": "Check An Apify Actor Run",
+    "apify_get_dataset_items": "Read Apify Dataset Items",
     "agent_runs": "List An Agent's Runs",
     "agent_attention": "List Runs Waiting On You",
     "agent_schedules": "List Your Scheduled Runs",
@@ -806,6 +832,11 @@ TITLE_OVERRIDES: dict[str, str] = {
     "issue_comment": "Add Issue Comment",
     "issue_reply": "Add Issue Reply",
     "issue_resolve": "Close Issue Report",
+    # An agent run's generated output files (TEAG-234) — "files" and
+    # "download" are bare nouns/verbs the derived-title scheme alone
+    # wouldn't flag as an action clearly enough on their own for the first.
+    "agent_job_files": "List Agent Job Files",
+    "agent_job_file_download": "Download Agent Job File",
 }
 
 

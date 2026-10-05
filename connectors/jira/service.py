@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from connectors.jira import config as jira_config
 from connectors.jira.validation import is_valid_issue_key, safe_join_under
 
 logger = logging.getLogger(__name__)
@@ -66,14 +67,13 @@ def _retry_after_seconds(response: Any) -> int:
 
 
 class _JiraConfig:
-    """Jira configuration from environment variables."""
+    """Jira deployment paths from environment variables.
 
-    JIRA_DOMAIN = os.environ.get("JIRA_DOMAIN", "")
-    JIRA_EMAIL = os.environ.get("JIRA_EMAIL", "")
-    JIRA_API_TOKEN = os.environ.get("JIRA_API_TOKEN", "")
+    Credentials and settings are not here: they resolve per call from
+    ``instance.yaml`` and the vault through ``connectors.jira.config``.
+    """
+
     JIRA_DATA_DIR = Path(os.environ.get("JIRA_DATA_DIR", "/data/src_data/raw/jira"))
-    JIRA_CLOUD_ID = os.environ.get("JIRA_CLOUD_ID", "")
-    JIRA_WEBHOOK_SECRET = os.environ.get("JIRA_WEBHOOK_SECRET", "")
     DEBUG = os.environ.get("DEBUG", "").lower() in ("1", "true")
 
 
@@ -81,31 +81,14 @@ Config = _JiraConfig
 
 
 def reload_config_from_env() -> None:
-    """Re-read ``Config`` from ``os.environ`` and drop the service singleton.
+    """Re-read ``Config.JIRA_DATA_DIR`` from ``os.environ`` and drop the service singleton.
 
-    ``_JiraConfig`` evaluates every value in its **class body**, so the credentials
-    freeze when this module is imported. A CLI that calls ``load_dotenv()`` in
-    ``main()`` therefore populates ``os.environ`` far too late: the module was
-    already imported at the top of the file, ``Config.JIRA_DOMAIN`` is still empty,
-    and ``JiraService`` copies those empty values — so the command reports "Jira is
-    not configured" and exits 0 having done nothing (Devin Review on #1274).
-
-    Scripts that load a ``.env`` at runtime must call this immediately afterwards.
-    Deliberately not solved by making ``_JiraConfig`` lazy: its attributes are
-    monkeypatched directly across the test suite, and properties would break every
-    one of those call sites for no gain on the deployed paths, where the values are
-    exported into the environment before the process starts.
+    ``JIRA_DATA_DIR`` is evaluated in the class body, so a CLI that calls
+    ``load_dotenv()`` in ``main()`` must call this afterwards to see it.
     """
     global _jira_service
 
-    Config.JIRA_DOMAIN = os.environ.get("JIRA_DOMAIN", "")
-    Config.JIRA_EMAIL = os.environ.get("JIRA_EMAIL", "")
-    Config.JIRA_API_TOKEN = os.environ.get("JIRA_API_TOKEN", "")
-    Config.JIRA_CLOUD_ID = os.environ.get("JIRA_CLOUD_ID", "")
-    Config.JIRA_WEBHOOK_SECRET = os.environ.get("JIRA_WEBHOOK_SECRET", "")
     Config.JIRA_DATA_DIR = Path(os.environ.get("JIRA_DATA_DIR", "/data/src_data/raw/jira"))
-
-    # The singleton captured the stale values in __init__; rebuild it on next use.
     _jira_service = None
 
 
@@ -137,18 +120,17 @@ def _parse_field_spec(raw: str) -> list[tuple[str, str]]:
 
 
 def refresh_fields() -> list[tuple[str, str]]:
-    """``[(field_id, column_name), ...]`` parsed from ``JIRA_REFRESH_FIELDS``.
+    """``[(field_id, column_name), ...]`` parsed from ``jira.refresh_fields``.
 
     Format: comma-separated ``field_id`` or ``field_id:column_name``. There are no
     defaults — field ids are assigned per Jira instance, so a hard-coded value would
     be wrong for any other deployment. A ``column_name`` that is not a valid
     SQL/parquet identifier falls back to the field id; entries without an id are
-    skipped. Lazy (read at call time, not import) so CLI scripts that load ``.env``
-    via ``load_dotenv()`` at runtime see the value. Discover field ids with
+    skipped. Read at call time, so a save in ``/admin/server-config`` applies to the next call. Discover field ids with
     ``verify_sla_access --list-fields``.
     """
     out: list[tuple[str, str]] = []
-    for field_id, alias in _parse_field_spec(os.environ.get("JIRA_REFRESH_FIELDS", "")):
+    for field_id, alias in _parse_field_spec(jira_config.setting("refresh_fields")):
         column = alias if alias and _VALID_COLUMN.match(alias) else field_id
         out.append((field_id, column))
     return out
@@ -197,9 +179,9 @@ def _organization_reserved_columns() -> frozenset[str]:
 
 
 def organization_detail_fields() -> list[tuple[str, str]]:
-    """``[(detail_key, column_name), ...]`` parsed from ``JIRA_ORG_DETAIL_FIELDS``.
+    """``[(detail_key, column_name), ...]`` parsed from ``jira.org_detail_fields``.
 
-    Format mirrors ``JIRA_REFRESH_FIELDS``: comma-separated ``detail_key`` or
+    Format mirrors ``jira.refresh_fields``: comma-separated ``detail_key`` or
     ``detail_key:column_name``. ``detail_key`` is matched against a JSM organization
     detail's ``id`` first and its ``name`` second (see
     ``transform.extract_organization_details``), so an operator can configure either
@@ -210,13 +192,12 @@ def organization_detail_fields() -> list[tuple[str, str]]:
     a detail id such as ``38`` is not a legal SQL/parquet identifier — so an entry
     with no usable alias becomes ``detail_<key>``. An alias colliding with a built-in
     column is prefixed the same way rather than silently shadowing it, and a column
-    already claimed by an earlier entry is skipped. Read at call time so scripts that
-    ``load_dotenv()`` at runtime see the value.
+    already claimed by an earlier entry is skipped. Read at call time.
     """
     reserved = _organization_reserved_columns()
     seen: set[str] = set()
     out: list[tuple[str, str]] = []
-    for detail_key, alias in _parse_field_spec(os.environ.get("JIRA_ORG_DETAIL_FIELDS", "")):
+    for detail_key, alias in _parse_field_spec(jira_config.setting("org_detail_fields")):
         if alias and _VALID_COLUMN.match(alias):
             column = alias
             if column in reserved:
@@ -692,11 +673,13 @@ class JiraService:
     # Max attachment size to download (50 MB)
     MAX_ATTACHMENT_SIZE = 50 * 1024 * 1024
 
-    def __init__(self) -> None:
+    def __init__(self, settings: jira_config.JiraSettings | None = None) -> None:
         """Initialize Jira service with configuration."""
-        self.domain = Config.JIRA_DOMAIN
-        self.email = Config.JIRA_EMAIL
-        self.api_token = Config.JIRA_API_TOKEN
+        self.settings = settings if settings is not None else jira_config.load_settings()
+        self.domain = self.settings.domain
+        self.email = self.settings.email
+        self.api_token = self.settings.api_token
+        self.cloud_id = self.settings.cloud_id
         self.data_dir = Config.JIRA_DATA_DIR
         self.attachments_dir = self.data_dir / "attachments"
         # Memoized tenant_info lookup — see resolve_cloud_id(). Per-instance, so a
@@ -806,13 +789,13 @@ class JiraService:
         """
         Fetch the configured refresh fields for an issue using the primary token.
 
-        The field ids come from ``refresh_fields()`` (``JIRA_REFRESH_FIELDS``, no
+        The field ids come from ``refresh_fields()`` (``jira.refresh_fields``, no
         defaults); when none are configured this returns ``None`` (nothing to
         fetch). These are ordinary issue custom fields, readable via the regular
         issue REST API with the same primary credentials as ``fetch_issue`` (the
         account needs whatever read permission the field requires — e.g. a JSM
         Agent licence for SLA fields). The base URL is the site domain by default;
-        when ``JIRA_CLOUD_ID`` is set (required for a *scoped* API token) the
+        when ``jira.cloud_id`` is set (required for a *scoped* API token) the
         ``api.atlassian.com`` gateway is used instead, on the same primary auth.
 
         Args:
@@ -830,7 +813,7 @@ class JiraService:
             logger.error("Jira service not configured, cannot fetch refresh fields")
             return None
 
-        cloud_id = Config.JIRA_CLOUD_ID
+        cloud_id = self.cloud_id
         if cloud_id:
             base_url = f"https://api.atlassian.com/ex/jira/{cloud_id}/rest/api/3"
         else:
@@ -913,7 +896,7 @@ class JiraService:
     def resolve_cloud_id(self) -> str:
         """The site's cloud id, needed to address the Customer Service Management API.
 
-        ``JIRA_CLOUD_ID`` wins when set (it is already the documented switch for a
+        ``jira.cloud_id`` wins when set (it is already the documented switch for a
         *scoped* API token). Otherwise it is read from the site's public
         ``/_edge/tenant_info`` document, which needs no authentication. Unlike the
         issue REST API, the CSM API is only reachable through the
@@ -927,13 +910,13 @@ class JiraService:
         Raises:
             JiraFetchError: if the id is unset and tenant_info cannot be read.
         """
-        configured = Config.JIRA_CLOUD_ID
+        configured = self.cloud_id
         if configured:
             return configured
         if self._cloud_id:
             return self._cloud_id
         if not self.domain:
-            raise JiraFetchError("Cannot resolve cloud id: JIRA_DOMAIN is not set and JIRA_CLOUD_ID is empty")
+            raise JiraFetchError("Cannot resolve cloud id: jira.domain is not set and jira.cloud_id is empty")
 
         url = f"https://{self.domain}/_edge/tenant_info"
         try:
@@ -945,7 +928,7 @@ class JiraService:
         if response.status_code != 200:
             raise JiraFetchError(
                 f"tenant_info lookup for {self.domain} failed: status {response.status_code}. "
-                "Set JIRA_CLOUD_ID explicitly to skip this lookup."
+                "Set jira.cloud_id explicitly to skip this lookup."
             )
         cloud_id = _organization_json(response, f"tenant_info lookup for {self.domain}").get("cloudId")
         if not cloud_id:
@@ -957,14 +940,14 @@ class JiraService:
     def _servicedesk_url(self) -> str:
         """Base URL for the Service Desk API (a sibling of ``/rest/api/3``).
 
-        Switches to the ``api.atlassian.com`` gateway when ``JIRA_CLOUD_ID`` is set,
+        Switches to the ``api.atlassian.com`` gateway when ``jira.cloud_id`` is set,
         mirroring ``fetch_refresh_fields``: a *scoped* API token cannot authenticate
         against the site domain at all. Without this, an instance on a scoped token
         could read an organization through the CSM API (which is gateway-only) but
         not enumerate them here, so the whole refresh aborted on the first call
         (Devin Review on #1274).
         """
-        cloud_id = Config.JIRA_CLOUD_ID
+        cloud_id = self.cloud_id
         if cloud_id:
             return f"https://api.atlassian.com/ex/jira/{cloud_id}/rest/servicedeskapi"
         return f"https://{self.domain}/rest/servicedeskapi"
@@ -1595,8 +1578,11 @@ _jira_service: JiraService | None = None
 
 
 def get_jira_service() -> JiraService:
-    """Get or create Jira service singleton."""
+    """The Jira service for the current settings, rebuilt when they or ``JIRA_DATA_DIR`` changed."""
     global _jira_service
-    if _jira_service is None:
-        _jira_service = JiraService()
-    return _jira_service
+    settings = jira_config.load_settings()
+    current = _jira_service
+    if current is None or current.settings != settings or current.data_dir != Config.JIRA_DATA_DIR:
+        current = JiraService(settings)
+        _jira_service = current
+    return current

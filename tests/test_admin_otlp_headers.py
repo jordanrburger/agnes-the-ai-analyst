@@ -60,7 +60,7 @@ def test_delete_clears(seeded_app, monkeypatch):
     client.put(PATH, headers=admin, json={"value": "k=v"})
     assert client.delete(PATH, headers=admin).status_code == 204
     assert client.get(PATH, headers=admin).json() == {"has_value": False}
-    assert otel.collector() == otel.ExportTarget("instance", "https://collector.example")
+    assert otel.collector() == otel.ExportTarget("https://collector.example")
 
 
 def test_a_row_that_no_longer_decrypts_pauses_export(seeded_app, monkeypatch):
