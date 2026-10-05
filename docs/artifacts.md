@@ -577,6 +577,30 @@ existing `--group`/`--remove`. MCP: `artifact_share`/`artifact_unshare`
 take a `users` argument of emails, and `artifact_share_get` returns the
 direct grants.
 
+### Access requests
+
+A signed-in person who opens a link they cannot read can ask the owner for
+Reader access (`/artifacts-access`, `POST /api/artifacts/access-requests`).
+Existence disclosure is a deliberate decision: the request page confirms the
+artifact exists and shows its title only to a signed-in person who holds the
+current share link. Anonymous visitors and holders of a rotated link get the
+same generic not-found as for an artifact that does not exist.
+
+Lifecycle: `pending` becomes `approved` or `declined` by the owner (or an
+Admin), `resolved` when access arrives by another route, or `cancelled`.
+Approval always grants Reader, never a higher level. There is no withdraw in
+this version.
+
+Limits: the message is at most 1000 characters; a requester may send 150
+requests a day; an owner receives at most 20 notifications a day (further
+requests still queue and show in the panel); a declined requester waits seven
+days before asking again. A deactivated owner's requests go to the Admin
+queue without a push notification.
+
+Surfaces: the owner panel on the artifact page (`#access-requests`),
+`agnes artifact access-requests`, and the MCP tools `artifact_access_requests`
+and `artifact_access_request_decide`.
+
 ## Live data
 
 Wave 2 (spec §2). An artifact's `data_mode` (`none` default, `shared`, or

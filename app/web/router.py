@@ -15018,6 +15018,10 @@ def artifacts_handoff(
     if artifact is None or artifact.get("status") == "trashed":
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     if reader_level(user, artifact) is None:
+        from src.artifacts import access_requests as _access_requests
+
+        if _access_requests.request_eligible(artifact, user):
+            return RedirectResponse(url=f"/artifacts-access?share={quote(share, safe='')}", status_code=302)
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
 
     # The view-as ticket cookie is `SameSite=Strict`, so it never rides the

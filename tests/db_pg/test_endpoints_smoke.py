@@ -313,6 +313,45 @@ class TestArtifactsStoreProbeSmoke:
         assert c.post("/api/admin/artifacts/store-probe", headers=_analyst_headers(seeded_app_both)).status_code == 403
 
 
+class TestArtifactAccessRequestsSmoke:
+    COVERED_ROUTES = {
+        "POST /api/artifacts/access-requests",
+        "GET /api/artifacts/access-requests",
+        "GET /api/artifacts/access-requests/mine",
+        "POST /api/artifacts/access-requests/{request_id}/decision",
+    }
+    _BASE = "/api/artifacts/access-requests"
+
+    @pytest.fixture(autouse=True)
+    def _artifacts_on(self, monkeypatch):
+        from tests.artifacts.fakes import FakeObjectStore
+
+        monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: FakeObjectStore())
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+
+    def test_duckdb_answers_typed_501_and_pg_round_trips(self, seeded_app_both):
+        c, owner = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        calls = (
+            ("post", self._BASE, {"json": {"share_id": "abc"}}),
+            ("get", self._BASE, {}),
+            ("get", f"{self._BASE}/mine?share_id=abc", {}),
+            ("post", f"{self._BASE}/x/decision", {"json": {"decision": "approve"}}),
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            for method, path, kwargs in calls:
+                r = getattr(c, method)(path, headers=owner, **kwargs)
+                assert r.status_code == 501, (path, r.text)
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert c.get(self._BASE, headers=owner).json() == {"items": []}
+        for decision in ("approve", "decline"):
+            r = c.post(f"{self._BASE}/x/decision", json={"decision": decision}, headers=owner)
+            assert r.status_code == 404
+        assert c.get(f"{self._BASE}/mine?share_id=abc", headers=owner).status_code == 404
+        assert c.post(self._BASE, json={"share_id": "abc"}, headers=owner).status_code == 404
+
+
 class TestArtifactsStoreCredentialsSmoke:
     COVERED_ROUTES = {
         "GET /api/admin/artifacts/store-credentials",

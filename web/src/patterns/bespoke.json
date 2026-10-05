@@ -1,5 +1,6 @@
 {
   "routes": {
-    "artifacts-preview.tsx": "Three-pane library browser (sidebar, grouped list, inspector) that no IndexPage or DetailPage layout expresses"
+    "artifacts-preview.tsx": "Three-pane library browser (sidebar, grouped list, inspector) that no IndexPage or DetailPage layout expresses",
+    "artifacts-access.tsx": "Single-purpose request form whose states (form, pending, declined) are server-computed and whose textarea needs a length cap with a live counter, which FormPage's field kinds do not carry"
   }
 }

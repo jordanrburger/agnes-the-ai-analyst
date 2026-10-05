@@ -12595,6 +12595,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/access-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Access Requests
+         * @description Access requests for artifacts the caller owns; an Admin sees every
+         *     artifact's. Pending requests whose requester already has access, was
+         *     deactivated, or whose artifact is in the bin are left out.
+         */
+        get: operations["list_access_requests_api_artifacts_access_requests_get"];
+        put?: never;
+        /**
+         * Create Access Request
+         * @description Ask the owner of the artifact behind a share link for Reader access.
+         *
+         *     Answers `201` for a new request and `200` with the existing one when a
+         *     request from the caller is already pending. `404 not_found` when the link
+         *     is not current or the caller may not ask (nothing about the artifact is
+         *     revealed), `409 request_declined_recently` inside the 7-day cooldown after
+         *     a decline, `422 message_too_long` past 1000 characters, `429
+         *     quota_exceeded` past 150 requests a day.
+         */
+        post: operations["create_access_request_api_artifacts_access_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/access-requests/mine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Access Request State
+         * @description The caller's own state for a share link: `form` (may ask), `pending`,
+         *     `declined` (inside the cooldown) or `has_access` (with the `reader_url` to open). `404 not_found` when the
+         *     link is not current or the caller may not ask.
+         */
+        get: operations["my_access_request_state_api_artifacts_access_requests_mine_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/access-requests/{request_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Access Request
+         * @description Approve or decline the request (owner or Admin).
+         *
+         *     `approve` grants the requester Reader access: it adds one grant and keeps
+         *     every other. `decline` tells the requester once, neutrally, with no
+         *     reviewer identity. `404 not_found` for anyone who may not decide, `409
+         *     request_closed` when the request was already answered or is no longer
+         *     open, `409 audience_exceeded` when the artifact's audience rule forbids
+         *     the grant.
+         */
+        post: operations["decide_access_request_api_artifacts_access_requests__request_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/by-share/{share_id}": {
         parameters: {
             query?: never;
@@ -28646,6 +28728,123 @@ export interface components {
             accesses: components["schemas"]["AccessView"][];
             /** Next Offset */
             next_offset?: number | null;
+        };
+        /** AccessRequestCreate */
+        AccessRequestCreate: {
+            /**
+             * Message
+             * @description Optional note for the owner, at most 1000 characters.
+             * @default
+             */
+            message: string;
+            /**
+             * Share Id
+             * @description The share id of the link that could not be opened.
+             */
+            share_id: string;
+        };
+        /** AccessRequestCreated */
+        AccessRequestCreated: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "declined" | "resolved" | "cancelled";
+        };
+        /** AccessRequestDecided */
+        AccessRequestDecided: {
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Decided At */
+            decided_at?: string | null;
+            /** Granted Level */
+            granted_level?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "declined" | "resolved" | "cancelled";
+        };
+        /** AccessRequestDecision */
+        AccessRequestDecision: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approve" | "decline";
+        };
+        /** AccessRequestItem */
+        AccessRequestItem: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Artifact Title */
+            artifact_title?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Decided At */
+            decided_at?: string | null;
+            /** Id */
+            id: string;
+            /** Message */
+            message: string;
+            requester: components["schemas"]["AccessRequester"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "declined" | "resolved" | "cancelled";
+        };
+        /** AccessRequestList */
+        AccessRequestList: {
+            /** Items */
+            items: components["schemas"]["AccessRequestItem"][];
+        };
+        /** AccessRequestMine */
+        AccessRequestMine: {
+            /** Reader Url */
+            reader_url?: string | null;
+            request?: components["schemas"]["AccessRequestRef"] | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "form" | "pending" | "declined" | "has_access";
+        };
+        /** AccessRequestRef */
+        AccessRequestRef: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+        };
+        /** AccessRequester */
+        AccessRequester: {
+            /** Email */
+            email?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
         };
         /** AccessSharing */
         AccessSharing: {
@@ -66271,6 +66470,204 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_access_requests_api_artifacts_access_requests_get: {
+        parameters: {
+            query?: {
+                /** @description Only requests for this artifact. */
+                artifact_id?: string | null;
+                status?: "pending" | "approved" | "declined" | "resolved" | "cancelled";
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequestList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_access_request_api_artifacts_access_requests_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessRequestCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequestCreated"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_access_request_state_api_artifacts_access_requests_mine_get: {
+        parameters: {
+            query: {
+                share_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequestMine"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_access_request_api_artifacts_access_requests__request_id__decision_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessRequestDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequestDecided"];
                 };
             };
             /** @description Not authenticated */

@@ -111,6 +111,27 @@ Only the owner can share, make the link public, set a password or
 add directly can be notified — by email, or in their linked Slack or
 Telegram — when your instance has those set up.
 
+### Requesting access
+
+If you open an artifact's link and {{ brand }} tells you that you do not have
+access, you can ask the owner for it. Sign in, then use the request page at
+[/artifacts-access](/artifacts-access) that the link sends you to, add a short
+message if you like (up to 1000 characters) and send it. The owner is told
+by their usual channels, and you see on the same page when the request is
+decided. Access is granted as **Reader**. A declined request cannot be sent
+again for seven days. You can only ask while you are signed in and hold the
+current link; a link that was rotated no longer works for this.
+
+### Answering access requests
+
+As the owner you see pending requests in the **Access requests** section of the
+artifact's page, which opens directly from the notification. Each row shows who
+asked, their message and when. **Approve as Reader** gives them Reader access;
+**Decline** closes the request. If you change the artifact's sharing so the
+person can already open it, the request closes by itself. Admins see and can
+answer the requests of artifacts whose owner has been deactivated.
+From a terminal, use `agnes artifact access-requests`.
+
 Two more switches control comments: whether anyone who can open the
 artifact may comment, and whether everyone sees all comments or each person
 sees only their own.

@@ -233,6 +233,10 @@ _Avoid_: Stuck review, paused review
 A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments.
 _Avoid_: Publication, page, report (as the name of the thing)
 
+**Access request**:
+A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
+_Avoid_: Permission request, share request, invite (the owner's side of sharing)
+
 **Artifact Object Store**:
 Where an instance keeps the files of every Artifact: an S3-compatible bucket, a Google Cloud Storage bucket or a directory on the server's disk. Its access keys, when it needs any, are its object store credentials: an admin sets them and Agnes never shows them again.
 _Avoid_: Store (the community marketplace), artifact storage, blob store
