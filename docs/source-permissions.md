@@ -88,13 +88,22 @@ with such a row. Then:
 
 - a read of an affected table answers `503 enforcement_unresolvable` with
   `Retry-After` and runs nothing;
-- a write that changes a mode answers the same and writes nothing, except a
-  write that repairs the broken row or connection itself: moving a table away
-  from an unknown mode counts as a possible widening and asks for
-  `confirm_widen`;
-- `GET /api/sync/manifest` answers the same `503`, so `agnes pull` changes
-  nothing locally; the materialize pass skips the BigQuery tables it cannot
-  decide;
+- a write that changes a mode answers `503 enforcement_unresolvable` and
+  writes nothing only when the registry, the connections or the
+  `data_source.bigquery` settings cannot be read at all. One broken table or
+  connection does not block other writes: they go through, and the broken row
+  counts as passthrough when Agnes decides whether a write widens access, so
+  moving a table away from an unknown mode, including the write that repairs
+  it to `service`, asks for `confirm_widen`. It does not count as passthrough
+  for the checks on turning passthrough on: repairing it to `passthrough` is
+  refused exactly as from `service` (a `materialized` table, a DuckLake file
+  catalog, the DuckDB app-state backend), and the audit records the mode
+  before as `null` with the cause;
+- `GET /api/sync/manifest` answers the same `503` when the modes cannot be
+  read, and also to every user who can see a broken BigQuery table, until an
+  admin fixes that row: `agnes pull` then changes nothing locally, for that
+  user's other tables too. The materialize pass skips the BigQuery tables it
+  cannot decide;
 - the analytics readers refuse statements that read BigQuery on that request,
   and the long-lived DuckLake reader keeps its connection, so queries already
   running are not cut off;
@@ -476,8 +485,10 @@ Admin writes that change a mode answer `409` with the same shape:
 `passthrough_blocked_by_ducklake_file_catalog`,
 `enforcement_mode_would_widen` (`tables`; resend with `confirm_widen`), and
 `enforcement_change_in_progress` (another such write is being saved; retry).
-A mode-changing write while the current modes cannot be worked out answers
-`503 enforcement_unresolvable` and writes nothing.
+A mode-changing write while the registry, the connections or the
+`data_source.bigquery` settings cannot be read answers
+`503 enforcement_unresolvable` and writes nothing; one broken row does not
+block other writes.
 See [Changing a mode](#changing-a-mode).
 
 A refusal of a direct table path (`bq_path_*`, `sf_path_*`, `kbc_path_*`,
