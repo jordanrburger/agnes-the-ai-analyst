@@ -1,6 +1,6 @@
-import { Button, DropdownMenu } from '@keboola/design'
 import { useRouter } from '@tanstack/react-router'
 import type { Merchant } from '../api/merchants'
+import { RowMenu, type RowMenuItem } from '../ui'
 import { purchasesHref } from './search'
 import { merchantName, merchantStatus } from './status'
 
@@ -30,32 +30,23 @@ export interface MerchantMenuProps {
 
 export function MerchantMenu({ merchant, canControl, disabled, onAction }: MerchantMenuProps) {
   const router = useRouter()
-  const actions = merchantActions(merchant, canControl)
   const href = purchasesHref(merchant.id)
-  return (
-    <DropdownMenu modal={false}>
-      <DropdownMenu.Trigger asChild>
-        <Button
-          type="button"
-          size="small"
-          variant="outline"
-          aria-label={`Actions for ${merchantName(merchant)}`}
-        >
-          Actions
-        </Button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end">
-        {actions.map((action) => (
-          <DropdownMenu.Item key={action} disabled={disabled} onSelect={() => onAction(action)}>
-            {MERCHANT_ACTION_LABEL[action]}
-          </DropdownMenu.Item>
-        ))}
-        {href && (
-          <DropdownMenu.Item onSelect={() => void router.navigate({ href })}>
-            View purchases
-          </DropdownMenu.Item>
-        )}
-      </DropdownMenu.Content>
-    </DropdownMenu>
-  )
+  const items: RowMenuItem[] = [
+    ...merchantActions(merchant, canControl).map((action) => ({
+      key: action,
+      label: MERCHANT_ACTION_LABEL[action],
+      disabled,
+      onSelect: () => onAction(action),
+    })),
+    ...(href
+      ? [
+          {
+            key: 'purchases',
+            label: 'View purchases',
+            onSelect: () => void router.navigate({ href }),
+          },
+        ]
+      : []),
+  ]
+  return <RowMenu label={`Actions for ${merchantName(merchant)}`} items={items} />
 }

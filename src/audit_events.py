@@ -2498,6 +2498,18 @@ CATALOG: dict[str, AuditEvent] = {
     "group_source.binding_unlink": AuditEvent(
         "group_source.binding_unlink", "mutation", "An account's binding to a group source was removed."
     ),
+    "telemetry.ingest_status.read": AuditEvent(
+        "telemetry.ingest_status.read", "read", "An admin read the session telemetry ingest status."
+    ),
+    "telemetry.identities.read": AuditEvent(
+        "telemetry.identities.read", "read", "An admin listed client identities seen by session telemetry."
+    ),
+    "telemetry.identity.assign": AuditEvent(
+        "telemetry.identity.assign", "mutation", "An admin assigned a client identity to an account."
+    ),
+    "telemetry.identity.unassign": AuditEvent(
+        "telemetry.identity.unassign", "mutation", "An admin removed a client identity's assignment."
+    ),
 }
 
 

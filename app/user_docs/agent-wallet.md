@@ -368,7 +368,7 @@ shows what changed afterwards.
 | Freeze a person (Allowances) | New purchases by that person's agents | Signed payments already on their way | A manager, by unfreezing |
 | Revoke a mandate (Mandates, purchase detail) | New purchases under that mandate | Signed payments already on their way; the person's other mandates | The person creates a new mandate |
 | Block a merchant (Merchants) | New purchases from that merchant, for everyone | Signed payments already on their way | A manager, by unblocking |
-| Freeze the wallet (header, Settings) | Every new purchase and re-sending of signed payments to merchants | A payment the merchant already received can still settle | A manager, by unfreezing |
+| Freeze the wallet (header button) | Every new purchase and re-sending of signed payments to merchants | A payment the merchant already received can still settle | A manager, by unfreezing |
 | Revoke access (Access) | Further calls to that prepaid access | Credit already paid at the merchant, which is not refunded | A new purchase of access |
 
 The limit of all of them: nobody can pull money out of the wallet from the

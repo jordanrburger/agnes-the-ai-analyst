@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -12,6 +13,8 @@ from sqlalchemy.engine import Connection, Engine
 
 from src.session_telemetry.events import SessionEvent
 from src.sql_ident import quote_ident
+
+logger = logging.getLogger(__name__)
 
 _EVENT_COLUMNS = (
     "occurred_at",
@@ -43,6 +46,9 @@ _FILLABLE = (
     "content",
 )
 _PARTITIONED = frozenset({"client_session_events", "telemetry_batches"})
+_PARTITION_FORMAT = {"client_session_events": "%Y_%m", "telemetry_batches": "%Y_%m_%d"}
+_DROP_LOCK_TIMEOUT = "5s"
+_LOCK_NOT_AVAILABLE = "55P03"
 _ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
 VERIFIED_SOURCES = frozenset({"token", "upload"})
 CLAIMED_SOURCES = frozenset({"management", "client"})
@@ -85,6 +91,44 @@ def _utc(received_at: datetime | None) -> datetime:
     return (received_at or datetime.now(UTC)).astimezone(UTC)
 
 
+def _partition_name(table: str, lower: date) -> str:
+    return f"{table}_{lower.strftime(_PARTITION_FORMAT[table])}"
+
+
+def _partition_lower(table: str, name: str) -> date | None:
+    try:
+        lower = datetime.strptime(name.removeprefix(f"{table}_"), _PARTITION_FORMAT[table]).date()
+    except ValueError:
+        return None
+    return lower if _partition_name(table, lower) == name else None
+
+
+def _lock_unavailable(exc: sa.exc.DBAPIError) -> bool:
+    return getattr(exc.orig, "sqlstate", None) == _LOCK_NOT_AVAILABLE
+
+
+def _delete_session_events(conn: Connection, sessions: Sequence[Any]) -> None:
+    by_part: dict[date, list[str]] = {}
+    for sid, part in sessions:
+        by_part.setdefault(part, []).append(sid)
+    for part, ids in by_part.items():
+        conn.execute(
+            sa.text("delete from client_session_events where part = :p and session_id = any(:ids)"),
+            {"p": part, "ids": ids},
+        )
+
+
+def _email_identities(conn: Connection, email: str) -> list[str]:
+    return list(
+        conn.execute(
+            sa.text(
+                "select id from client_identities where kind = 'email' and value = lower(:e) order by id for update"
+            ),
+            {"e": email.strip()},
+        ).scalars()
+    )
+
+
 def _resolve_owner(client: str, client_session_id: str, current: Owner, new: Owner | None) -> Owner:
     if new is None or (new.user_id is None and new.source is None):
         return current
@@ -117,11 +161,14 @@ class ClientSessionsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
+    @property
+    def engine(self) -> Engine:
+        return self._engine
+
     def ensure_partition(self, conn: Connection, table: str, lower: date, upper: date) -> None:
         if table not in _PARTITIONED:
             raise ValueError(f"not a partitioned table: {table!r}")
-        suffix = lower.strftime("%Y_%m") if table == "client_session_events" else lower.strftime("%Y_%m_%d")
-        name = f"{table}_{suffix}"
+        name = _partition_name(table, lower)
         if conn.execute(sa.text("select to_regclass(:n)"), {"n": name}).scalar() is not None:
             return
         conn.execute(sa.text("select pg_advisory_xact_lock(hashtext(:n))"), {"n": name})
@@ -162,6 +209,37 @@ class ClientSessionsPgRepository:
             return self.append_in(
                 conn, events, source=source, owner=owner, received_at=now, replace_source=replace_source
             )
+
+    def insert_batch_in(
+        self,
+        conn: Connection,
+        *,
+        received_at: datetime,
+        signal: str,
+        token_id: str | None,
+        owner_user_id: str | None,
+        body: bytes,
+    ) -> None:
+        at = _utc(received_at)
+        conn.execute(
+            sa.text(
+                "insert into telemetry_batches (received_on, received_at, signal, token_id, owner_user_id, body) "
+                "values (:day, :at, :signal, :token, :owner, :body)"
+            ),
+            {"day": at.date(), "at": at, "signal": signal, "token": token_id, "owner": owner_user_id, "body": body},
+        )
+
+    def upsert_identity_in(self, conn: Connection, identity: Any, seen_at: datetime) -> tuple[str, str | None]:
+        row = conn.execute(
+            sa.text(
+                "insert into client_identities (id, kind, value, first_seen_at, last_seen_at) "
+                "values (:id, :kind, :value, :at, :at) "
+                "on conflict (kind, value) do update set last_seen_at = greatest(client_identities.last_seen_at, excluded.last_seen_at) "
+                "returning id, user_id"
+            ),
+            {"id": str(uuid.uuid4()), "kind": identity.kind, "value": identity.value, "at": _utc(seen_at)},
+        ).one()
+        return row.id, row.user_id
 
     def append_in(
         self,
@@ -371,3 +449,217 @@ class ClientSessionsPgRepository:
                 .all()
             )
         return [dict(r) for r in rows]
+
+    def ingest_status(self) -> dict:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "select max(last_received_at) as last_received_at, count(*) as total, "
+                        "count(*) filter (where last_received_at > now() - interval '24 hours') as last_24h, "
+                        "count(*) filter (where owner_user_id is null) as unassigned, "
+                        "count(*) filter (where owner_source in ('management', 'client')) as claimed "
+                        "from client_sessions"
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            batches = conn.execute(
+                sa.text(
+                    "select count(*) from telemetry_batches where received_on >= current_date - 1 "
+                    "and received_at > now() - interval '24 hours'"
+                )
+            ).scalar_one()
+            identities = (
+                conn.execute(
+                    sa.text(
+                        "select count(*) as total, count(*) filter (where user_id is null) as unassigned "
+                        "from client_identities"
+                    )
+                )
+                .mappings()
+                .one()
+            )
+        return {
+            "last_received_at": row["last_received_at"],
+            "sessions": {"total": row["total"], "last_24h": row["last_24h"]},
+            "batches_last_24h": batches,
+            "unassigned_sessions": row["unassigned"],
+            "claimed_sessions": row["claimed"],
+            "identities": {"total": identities["total"], "unassigned": identities["unassigned"]},
+            "duplicate_summaries": 0,
+        }
+
+    def list_identities(self, *, unassigned_only: bool, limit: int) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "select i.*, (select count(*) from client_sessions s where s.identity_id = i.id) as sessions "
+                        "from client_identities i where (:all or i.user_id is null) "
+                        "order by i.last_seen_at desc, i.id limit :limit"
+                    ),
+                    {"all": not unassigned_only, "limit": limit},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def get_identity(self, identity_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "select i.*, (select count(*) from client_sessions s where s.identity_id = i.id) as sessions "
+                        "from client_identities i where i.id = :id"
+                    ),
+                    {"id": identity_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def assign_identity(self, identity_id: str, user_id: str, by_user_id: str) -> int | None:
+        with self._engine.begin() as conn:
+            found = conn.execute(
+                sa.text(
+                    "update client_identities set user_id = :u, assigned_by = :by, assigned_at = now() "
+                    "where id = :id returning id"
+                ),
+                {"u": user_id, "by": by_user_id, "id": identity_id},
+            ).first()
+            if found is None:
+                return None
+            return conn.execute(
+                sa.text(
+                    "update client_sessions set owner_user_id = :u, owner_source = 'admin', revision = revision + 1 "
+                    "where identity_id = :id and (owner_source is null or owner_source = 'admin') "
+                    "and owner_user_id is distinct from :u"
+                ),
+                {"u": user_id, "id": identity_id},
+            ).rowcount
+
+    def unassign_identity(self, identity_id: str) -> bool:
+        with self._engine.begin() as conn:
+            found = conn.execute(
+                sa.text(
+                    "update client_identities set user_id = null, assigned_by = null, assigned_at = null "
+                    "where id = :id returning id"
+                ),
+                {"id": identity_id},
+            ).first()
+            if found is None:
+                return False
+            conn.execute(
+                sa.text(
+                    "update client_sessions set owner_user_id = null, owner_source = null, revision = revision + 1 "
+                    "where identity_id = :id and owner_source = 'admin'"
+                ),
+                {"id": identity_id},
+            )
+            return True
+
+    def purge_owner(self, user_id: str, email: str | None = None) -> int:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "update client_identities set user_id = null, assigned_by = null, assigned_at = null "
+                    "where user_id = :u"
+                ),
+                {"u": user_id},
+            )
+            conn.execute(
+                sa.text("update client_identities set assigned_by = null where assigned_by = :u"), {"u": user_id}
+            )
+            personal = _email_identities(conn, email) if email else []
+            if personal:
+                conn.execute(
+                    sa.text("update client_sessions set identity_id = null where identity_id = any(:ids)"),
+                    {"ids": personal},
+                )
+            sessions = conn.execute(
+                sa.text("delete from client_sessions where owner_user_id = :u returning id, part"), {"u": user_id}
+            ).all()
+            _delete_session_events(conn, sessions)
+            if personal:
+                conn.execute(sa.text("delete from client_identities where id = any(:ids)"), {"ids": personal})
+            conn.execute(sa.text("delete from telemetry_batches where owner_user_id = :u"), {"u": user_id})
+        return len(sessions)
+
+    def prune_sessions(self, retention_days: int, *, now: datetime | None = None) -> int:
+        if retention_days <= 0:
+            return 0
+        cutoff = _utc(now) - timedelta(days=retention_days)
+        with self._engine.connect() as conn:
+            months = conn.execute(
+                sa.text("select distinct part from client_sessions where last_received_at < :cutoff order by part"),
+                {"cutoff": cutoff},
+            ).scalars()
+            parts = list(months)
+        removed = sum(self._prune_month(part, cutoff) for part in parts)
+        self._drop_months_ended_before(cutoff.date())
+        return removed
+
+    def drop_batches_before(self, day: date) -> int:
+        return sum(
+            self._drop_partition("telemetry_batches", lower, None)
+            for lower in self._partitions("telemetry_batches")
+            if lower < day
+        )
+
+    def _prune_month(self, part: date, cutoff: datetime) -> int:
+        with self._engine.begin() as conn:
+            ids = [
+                row[0]
+                for row in conn.execute(
+                    sa.text("delete from client_sessions where part = :p and last_received_at < :cutoff returning id"),
+                    {"p": part, "cutoff": cutoff},
+                )
+            ]
+            remaining = conn.execute(
+                sa.text("select exists (select 1 from client_sessions where part = :p)"), {"p": part}
+            ).scalar_one()
+            if remaining or _month(part)[1] > cutoff.date():
+                _delete_session_events(conn, [(sid, part) for sid in ids])
+        return len(ids)
+
+    def _drop_months_ended_before(self, day: date) -> None:
+        for lower in self._partitions("client_session_events"):
+            if _month(lower)[1] <= day:
+                self._drop_partition("client_session_events", lower, "client_sessions")
+
+    def _partitions(self, table: str) -> list[date]:
+        with self._engine.connect() as conn:
+            names = conn.execute(
+                sa.text(
+                    "select c.relname from pg_inherits i join pg_class c on c.oid = i.inhrelid "
+                    "where i.inhparent = to_regclass(:t)"
+                ),
+                {"t": table},
+            ).scalars()
+            return sorted(lower for lower in (_partition_lower(table, name) for name in names) if lower)
+
+    def _drop_partition(self, table: str, lower: date, owner_table: str | None) -> int:
+        name = _partition_name(table, lower)
+        try:
+            with self._engine.begin() as conn:
+                conn.execute(sa.text(f"set local lock_timeout = '{_DROP_LOCK_TIMEOUT}'"))
+                conn.execute(sa.text("select pg_advisory_xact_lock(hashtext(:n))"), {"n": name})
+                if (
+                    owner_table
+                    and conn.execute(
+                        sa.text(f"select exists (select 1 from {quote_ident(owner_table)} where part = :p)"),
+                        {"p": lower},
+                    ).scalar_one()
+                ):
+                    return 0
+                conn.execute(sa.text(f"drop table if exists {quote_ident(name)}"))
+        except sa.exc.DBAPIError as exc:
+            if not _lock_unavailable(exc):
+                raise
+            logger.warning("session telemetry retention: %s is busy, dropping it on the next run", name)
+            return 0
+        return 1
