@@ -241,6 +241,7 @@ __all__ = [
     "data_app_tables_repo",
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
+    "artifact_access_requests_repo",
     "artifact_comments_repo",
     "design_systems_repo",
     # Artifacts wave 2 (live data, readership, change webhooks) — Postgres-only
@@ -919,6 +920,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_comments": {
         PG: ("src.repositories.artifact_comments_pg", "ArtifactCommentsPgRepository"),
+    },
+    "artifact_access_requests": {
+        PG: ("src.repositories.artifact_access_requests_pg", "ArtifactAccessRequestsPgRepository"),
     },
     "design_systems": {
         PG: ("src.repositories.design_systems_pg", "DesignSystemsPgRepository"),
@@ -1622,6 +1626,11 @@ def data_app_tables_repo() -> Any:
 def artifacts_repo() -> Any:
     """Artifacts metadata (PG-only)."""
     return _build("artifacts")
+
+
+def artifact_access_requests_repo() -> Any:
+    """Artifact access requests (PG-only)."""
+    return _build("artifact_access_requests")
 
 
 def artifact_comments_repo() -> Any:
