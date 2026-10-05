@@ -430,6 +430,32 @@ def _validate_ai_section(sections: dict[str, dict[str, Any]]) -> None:
     )
 
 
+def _refuse_ambiguous_model_regions(patch: dict) -> None:
+    from connectors.llm.vertex_provider import base_model_id
+
+    current_ai = _load_current_instance_yaml().get("ai")
+    current_vertex = current_ai.get("vertex") if isinstance(current_ai, dict) else None
+    current = current_vertex.get("model_regions") if isinstance(current_vertex, dict) else None
+    merged = dict(current) if isinstance(current, dict) else {}
+    for model, region in patch.items():
+        if region is None:
+            merged.pop(model, None)
+        else:
+            merged[model] = region
+    seen: dict[str, str] = {}
+    for model in merged:
+        base = base_model_id(str(model))
+        if base in seen:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"ai.vertex.model_regions would hold both {seen[base]!r} and {model!r}, which name the same "
+                    f"model; remove one of them (send null for it)"
+                ),
+            )
+        seen[base] = str(model)
+
+
 def _validate_ai_vertex_model_regions(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("ai")
     vertex = patch.get("vertex") if isinstance(patch, dict) else None
@@ -442,6 +468,7 @@ def _validate_ai_vertex_model_regions(sections: dict[str, dict[str, Any]]) -> No
         )
     from connectors.llm.vertex_provider import base_model_id, is_valid_vertex_region
 
+    _refuse_ambiguous_model_regions(model_regions)
     for model, region in model_regions.items():
         if region is None:
             continue
@@ -4667,8 +4694,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
                 "region": {
                     "kind": "string",
-                    "default": "global",
-                    "hint": "Where Vertex calls go: global, a multi-region (eu, us) or a region such as europe-west1.",
+                    "hint": (
+                        "Where Vertex calls go: global, a multi-region (eu, us) or a region such as "
+                        "europe-west1. Empty falls back to CLOUD_ML_REGION, then global."
+                    ),
                 },
                 "model_regions": {
                     "kind": "map",

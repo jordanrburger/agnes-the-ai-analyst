@@ -286,6 +286,24 @@ def test_server_config_removes_a_model_region_with_null(seeded_app):
     assert "claude-haiku-4-5" not in ((loaded.get("ai") or {}).get("vertex") or {}).get("model_regions", {})
 
 
+def test_server_config_refuses_two_spellings_of_one_model(seeded_app):
+    assert (
+        _post_ai(seeded_app, {"vertex": {"model_regions": {"claude-haiku-4-5-20251001": "us-east5"}}}).status_code
+        == 200
+    )
+    resp = _post_ai(seeded_app, {"vertex": {"model_regions": HAIKU_EU}})
+    assert resp.status_code == 422, resp.text
+    assert "name the same model" in resp.json()["detail"]
+    replaced = _post_ai(seeded_app, {"vertex": {"model_regions": {"claude-haiku-4-5-20251001": None, **HAIKU_EU}}})
+    assert replaced.status_code == 200, replaced.text
+
+
+def test_an_unset_vertex_region_is_not_saved_as_a_default():
+    from app.api.admin import _KNOWN_FIELDS
+
+    assert "default" not in _KNOWN_FIELDS["ai"]["vertex"]["fields"]["region"]
+
+
 @pytest.mark.parametrize(
     ("model_regions", "fragment"),
     [
