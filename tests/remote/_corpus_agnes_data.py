@@ -5,6 +5,7 @@ import mimetypes
 import re
 import time
 import weakref
+from collections.abc import Iterable
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
@@ -287,6 +288,31 @@ class LoadedSet:
 
     def corpus_ids(self) -> dict[str, str]:
         return {k: t.bucket for k, t in self.indexed().items() if t.bucket}
+
+
+def table_problem(table: LoadedTable) -> str | None:
+    if table.status != "indexed":
+        return f"{table.status}: {table.detail.get('reason') or 'no reason given'}"
+    if not table.table_id:
+        return "no derived table"
+    if not table.registry_name or not table.bucket:
+        return "no registry row"
+    return None
+
+
+def missing_tables(loaded: LoadedSet, tables: Iterable[str]) -> list[str]:
+    problems: list[str] = []
+    for name in sorted(set(tables)):
+        table = loaded.tables.get(name)
+        problem = "not in the loaded set" if table is None else table_problem(table)
+        if problem:
+            problems.append(f"{name} ({problem})")
+    return problems
+
+
+def first_loaded_model(models: list[dict], loaded: LoadedSet, preferred: str) -> dict | None:
+    ordered = sorted(models, key=lambda entry: entry["slug"] != preferred)
+    return next((e for e in ordered if not missing_tables(loaded, semantic_tables(e))), None)
 
 
 _LOADED: weakref.WeakKeyDictionary[Seeder, dict[str, LoadedSet]] = weakref.WeakKeyDictionary()

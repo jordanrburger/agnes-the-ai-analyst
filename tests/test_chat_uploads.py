@@ -1290,3 +1290,38 @@ def test_register_unreadable_keeps_the_previous_table(client: TestClient, data_d
         assert conn.execute("SELECT COUNT(*) FROM sheet").fetchone()[0] == 2
     finally:
         conn.close()
+
+
+def test_an_upload_answers_with_the_id_it_was_recorded_under(data_dir: Path, monkeypatch) -> None:
+    import src.repositories as repos_module
+
+    seen: dict = {}
+
+    class _RecordingRepo:
+        def record_upload(self, *, owner_email, chat_id, filename, upload_id=None, storage="flat"):
+            seen["id"] = upload_id
+            return {"id": upload_id, "filename": filename}
+
+    monkeypatch.setattr(repos_module, "chat_uploads_repo", lambda: _RecordingRepo())
+    client = TestClient(_make_app(data_dir=data_dir))
+
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "chat_id": "chat-test"},
+        files={"file": ("small.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert seen["id"]
+    assert resp.json()["upload_id"] == seen["id"]
+
+
+def test_an_upload_that_was_not_recorded_answers_without_an_id(client: TestClient) -> None:
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data", "chat_id": "chat-test"},
+        files={"file": ("small.csv", io.BytesIO(b"a,b\n1,2\n"), "text/csv")},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["upload_id"] is None

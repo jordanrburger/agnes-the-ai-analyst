@@ -149,13 +149,15 @@ section of the same document still scroll to it.
 The side panel lists comments newest first, so a comment you just posted
 appears right below the box you wrote it in.
 
-The side panel opens on the comments that are still **open**. Comments already
-addressed in a version, and dismissed ones, are hidden along with their
-highlights in the document, and the thread count reads "3 of 12 threads" while
-any are hidden. The **Filter and sort threads** button, marked with a dot
-while it hides something, opens a small menu: choose **All statuses**,
-**Addressed** or **Dismissed** under *Status*, or use **Clear filters**, to
-see the rest. The highlights in the document always match the threads the
+The side panel shows comments of every status until you pick one. The
+**Filter and sort threads** button, marked with a dot while it hides
+something, opens a small menu: choose **Open**, **Addressed** or
+**Dismissed** under *Status* to see only those. While a status is chosen, the
+others are hidden along with their highlights in the document, the thread
+count reads "3 of 12 threads", and a **Status: …** label under the button
+names the choice; its × or **Clear filters** shows everything again. Your
+choice is remembered in this browser. A comment you post is always shown, even
+when the chosen status would hide it. The highlights in the document always match the threads the
 list shows. Under *Order*, switch to **Oldest first** to read the comments in
 the order they were written; a comment you post then lands at the end of the
 list and the panel scrolls to it. A link to one comment always shows that

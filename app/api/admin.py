@@ -893,6 +893,31 @@ def _validate_materialize_section(sections: dict[str, dict[str, Any]]) -> None:
 #: here instead of being silently dropped at read time.
 _CHAT_CONCURRENCY_MIN = 1
 
+_DAILY_BACKUPS_DAYS_MIN = 1
+_DAILY_BACKUPS_DAYS_MAX = 99999
+
+
+def _validate_retention_section(sections: dict[str, dict[str, Any]]) -> None:
+    retention = sections.get("retention")
+    if not isinstance(retention, dict):
+        return
+    days = retention.get("daily_backups_days")
+    if days is None:
+        return
+    if not isinstance(days, int) or isinstance(days, bool):
+        raise HTTPException(
+            status_code=422,
+            detail="retention.daily_backups_days must be an integer",
+        )
+    if days < _DAILY_BACKUPS_DAYS_MIN or days > _DAILY_BACKUPS_DAYS_MAX:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"retention.daily_backups_days must be between {_DAILY_BACKUPS_DAYS_MIN} and "
+                f"{_DAILY_BACKUPS_DAYS_MAX} (got {days}) — the newest daily backup is always kept"
+            ),
+        )
+
 
 def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> None:
     """Reject a cadence the resolver would not be able to read.
@@ -2417,6 +2442,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "jira": "live",
     "group_sources": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
+    "corporate_memory_v2": "live",
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
     "session_analysis": "live",  # every reader resolves it per call (get_session_analysis_config() / get_session_analysis_clustering_config() over get_value: the admin pages, the worker kinds, the analyst processor, and the scheduler, which re-derives its job rows every minute, services/scheduler/__main__.py::reconcile_tick, #2855), so a save that flips `enabled` or changes `interval_minutes` registers or re-times its rows within a minute with no restart. An AGNES_SESSION_ANALYSIS_* or SCHEDULER_SESSION_* environment override still needs a restart, but locks the field read-only in the editor
@@ -2984,6 +3010,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "run without a restart."
             ),
         },
+        "daily_backups_days": {
+            "kind": "int",
+            "default": 8,
+            "hint": (
+                "How many daily state backups (the system.duckdb copy and, on a Postgres "
+                "side-car, the pg_dump) the VM's agnes-db-backup job keeps under "
+                "/data/backups/system-duckdb, the one it is about to take included: 1 keeps only "
+                "the newest. The default of 8 matches the retention before this setting existed. "
+                "Backups beyond the limit are removed BEFORE the new dump (always keeping the "
+                "newest earlier one), and the limit is applied to the new one only once its "
+                "restore canary passes, so lowering it frees space without ever leaving the "
+                "instance with no verified backup. At least 1. Read by the job on "
+                "every nightly run, so a save applies at the next run without a restart. Applies "
+                "to instances deployed with the Terraform customer-instance module; other "
+                "deployments run their own backups."
+            ),
+        },
     },
     # Only `code_review.model` and `status_bars.*`: `_validate_artifacts_section`
     # refuses every other `artifacts` key on save, and `enabled` (a locked
@@ -3296,6 +3339,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     ),
                 },
             },
+        },
+    },
+    "corporate_memory_v2": {
+        "enabled": {
+            "kind": "bool",
+            "default": _flag_default("corporate_memory_v2", "enabled", False),
+            "hint": (
+                "The rebuilt corporate memory. When on, session analysis records what users "
+                "teach, correct or find missing as memory signals, listed at "
+                "GET /api/memory/signals. Costs one LLM call per lesson found. Needs session "
+                "analysis on. Postgres-only. Takes effect on the next extraction, no restart. "
+                "Turning it on runs session analysis over existing history once more (facet "
+                "prompt version 2), which is how signals are captured from past conversations; "
+                "turning it off again triggers no new analysis."
+            ),
         },
     },
     "wallet": {
@@ -3936,6 +3994,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "on DuckDB. Hides UI only: /api/issues/* keeps serving, so a "
                 "report already filed stays visible to its author and to admins "
                 "via the API."
+            ),
+        },
+        "chat_user_memory": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_user_memory", False),
+            "hint": (
+                "Web chat on the kai-agent provider remembers its user between "
+                "conversations: the agent proposes a note, nothing is saved until "
+                "the user approves it, and approved notes load into every later "
+                "conversation. OFF by default. Requires a Postgres-backed instance "
+                "and agent profiles. Turning it off keeps saved notes and stops "
+                "using them."
             ),
         },
     },
@@ -6360,6 +6430,8 @@ async def update_server_config(
     # lower, so storing it would leave the panel and the enforcement
     # disagreeing with nothing on screen to explain it.
     _validate_chat_section(request.sections)
+
+    _validate_retention_section(request.sections)
 
     # session_analysis.interval: a duration the resolver can actually read.
     # The resolver falls back silently by design, so this is the only place a
@@ -15921,6 +15993,8 @@ async def run_retention_prune(
     observability ledger, design 2026-09-08); its pruner reports nothing
     pruned on a DuckDB-backed instance rather than raising.
     """
+    from starlette.concurrency import run_in_threadpool
+
     from app.instance_config import (
         get_agent_scope_snapshots_retention_days,
         get_chat_feedback_retention_days,
@@ -15930,8 +16004,6 @@ async def run_retention_prune(
         get_sync_history_retention_days,
         get_web_journey_retention_days,
     )
-    from starlette.concurrency import run_in_threadpool
-
     from src.audit_retention import run_retention_sweep
 
     windows = {

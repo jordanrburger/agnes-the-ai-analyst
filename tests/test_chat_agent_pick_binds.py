@@ -32,7 +32,8 @@ _SLICES = (
     "function _selectedAgent() {",
     "function _pendingPickChangesAgent() {",
     "async function _releaseSwappedEmptySession(confirmedEmpty) {",
-    "async function ensureWsReady(swapAgent = false, releaseLeaving = false) {",
+    "function _readyUploadIds(attachments) {",
+    "async function ensureWsReady(swapAgent = false, releaseLeaving = false, attachments = []) {",
 )
 
 AGENTS = [
@@ -240,7 +241,7 @@ class TestTheOrderIsTheContract:
         capture = body.index("const releaseLeaving = swapAgent && _sessionEmptyConfirmed;")
         mark = body.index("_markConversationStarted()")
         assert capture < mark, "the emptiness proof is read after the line that resets it"
-        assert "ensureWsReady(swapAgent, releaseLeaving)" in body
+        assert "ensureWsReady(swapAgent, releaseLeaving, pendingAttachments)" in body
 
     def test_the_decision_is_passed_in_rather_than_remade(self):
         """`ensureWsReady` must not re-derive it: by the time it runs, the flag

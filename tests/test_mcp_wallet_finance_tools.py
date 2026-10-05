@@ -193,7 +193,7 @@ def test_docstrings_mark_untrusted_text(mcp):
 
 def test_overview_docstring_names_the_current_fields(mcp):
     doc = _doc(mcp, "wallet_overview")
-    for field in ("current", "available_usd", "pending_usd", "chain", "observed_at", "reconciliation", "attention"):
+    for field in ("current", "available_usd", "pending_usd", "chain", "observed_at", "reconciliation", "action_items", "activity_items"):
         assert field in doc
     for removed in ("outstanding_usd", "scan_cursor_block", "balance_error"):
         assert removed not in doc
@@ -230,7 +230,7 @@ def test_overview_names_attention_text_untrusted(mcp):
     tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
     first_paragraph = tools["wallet_overview"].description.split("\n\n")[0]
     sentence = next(s for s in first_paragraph.split(". ") if "untrusted" in s)
-    assert "attention" in sentence and "title" in sentence and "detail" in sentence
+    assert "action" in sentence and "activity" in sentence and "title" in sentence and "detail" in sentence
 
 
 def test_funding_users_short_query_is_not_complete(monkeypatch, mcp):

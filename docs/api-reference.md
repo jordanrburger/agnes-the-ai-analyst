@@ -3127,8 +3127,9 @@ on MCP as `wallet_mandates` and `wallet_funding_users`; `/people`,
 ### `/api/v1/wallet/overview`, `/finance/*`, `/merchants`, `/notices`, `/freeze` - Agent Wallet finance
 
 Reads and exports need a wallet manager (an admin or a holder of the Agent
-Wallet `default` grant) or a Finance Reader (the `finance-read` grant); the
-controls need a manager with a human credential. None is gated by the `wallet`
+Wallet `default` grant), an investigator (the `finance-investigate` grant) or a Finance Reader (the `finance-read`
+grant); the controls need a manager with a human credential. Acknowledging and resolving a notice needs a manager or an
+investigator with a human credential (`403 wallet_grant_required` otherwise); an investigator has no spending control. None is gated by the `wallet`
 switch, and every route answers `501 requires_postgres_backend` on DuckDB. All
 dates are UTC ISO-8601 and `until` is exclusive. A figure that cannot be
 computed is `null` with a reason, never zero.
@@ -3139,8 +3140,12 @@ available, all from one snapshot with its `as_of`), `chain` (the on-chain USDC
 balance with its `observed_at`, or `null` with `error` `not_configured`,
 `chain_unavailable` or `chain_mismatch`), `reconciliation` (`current`,
 `delayed` or `halted`), `settled_today_usd` and `settled_month_usd` (by
-reservation date), `last_deposit`, live `attention` conditions and
-`can_control`.
+reservation date), `last_deposit`, `action_items` (live conditions first, then every unresolved notice of a condition or an
+investigation, any age, capped, with `action_truncated`), `activity_items` (notices that only inform, resolved or
+not, from the attention window, capped separately, with `activity_truncated`), `can_control` and `can_manage_notices`.
+This replaces the earlier single `attention` list and `attention_truncated`. A notice item carries `kind`, `severity`,
+`workflow` (`condition|investigation|activity`), `status`, `title`, a plain-text `message` that may quote untrusted text,
+`resolved_automatically` and the usual acknowledged and resolved fields.
 
 `GET /finance/purchases` (`user_id`, `agent_id`, `merchant_id`, `mandate_id`,
 repeatable `state`, `since`, `until`, `sort` `reserved_at|amount`, `order`,
@@ -3240,15 +3245,17 @@ that made a purchase or hold a Spending Mandate as `{id, name, deleted}`. `GET
 the current window (`404 mandate_not_found`).
 
 `GET /notices/{notice_id}` returns one notice with `status`
-(`open|acknowledged|resolved`), who acknowledged and resolved it and when, the
+(`open|acknowledged|resolved`), `workflow` and `resolved_automatically` (true when Agnes closed it itself after the
+condition recovered: `resolved_by` is null and the note starts "Resolved automatically"), who acknowledged and resolved it and when, the
 resolution note and `incident_key` (`404 notice_not_found`); `GET /notices`
 also takes `status`. `PUT /notices/{notice_id}/acknowledgement` and `PUT
 /notices/{notice_id}/resolution` (`{note}`, 1..1000 characters, `422
 note_required` / `note_too_long`) return `{before, after, after_is_current}`,
 answer `409 notice_already_acknowledged` / `notice_already_resolved`, and are
 audited with the actor and the before and after state; neither hides the live
-condition a notice reports. The overview's `attention_truncated` says when
-older open notices were left out of `attention`. `GET`/`PUT /notice-settings`
+condition a notice reports. The overview's `action_truncated` says when
+older unresolved notices were left out of `action_items`. `GET /notices` also returns `can_manage_notices`, and
+`status=unresolved` lists open and acknowledged notices together. `GET`/`PUT /notice-settings`
 (`{email_mode: all|urgent|none}`, `422 invalid_email_mode`) read and set the
 caller's own email preference and return `{email_mode, eligible_for,
 email_available, explanation}`. Reads are on MCP as `wallet_spend_trend`,
@@ -6363,6 +6370,7 @@ which instance it is talking to.
 - /api/memory/my-contributions
 - /api/memory/my-votes
 - /api/memory/overview
+- /api/memory/signals
 - /api/memory/stats
 - /api/memory/tree
 - /api/memory/{item_id}/dismiss
@@ -6379,6 +6387,13 @@ list of `{text, applies_to}` where `applies_to` holds typed catalog refs
 Postgres-only: supplying `follow_ups` on a DuckDB-backed instance is the typed
 `501`, raised before any other field is written. List reads carry
 `follow_ups` on every item (`[]` on DuckDB).
+
+`GET /api/memory/signals` lists the memory signals session analysis records
+when `corporate_memory_v2.enabled` is on — admin only. Query params: `limit` (1-200,
+default 50) and `kind` (one of `user_taught`, `user_corrected`,
+`agent_discovered`, `knowledge_missing`; an unknown value is a `422`).
+Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
+`501` on the DuckDB app-state backend.
 
 ### `/api/metrics` — Metric catalog (user-facing)
 
@@ -6461,6 +6476,19 @@ session. Both delivery paths carry it: native providers mount the session
 directory, and the kai-agent provider packs the same bytes into its workspace
 tarball, so the preview cannot work on one provider and silently do nothing on
 the other.
+
+`POST /api/chat/sessions` accepts an optional `attach_upload_ids` (at most 8
+of the caller's own upload ids, as `POST /api/chat/uploads` returns them in
+`upload_id` or `GET /api/chat/uploads` lists them) and answers with
+`attached_upload_ids`, the ids it actually attached. The uploads are made visible in the new conversation
+before the response, so they are part of the workspace its sandbox is built
+from, whatever their size; attaching them after the conversation opened would
+limit them to the per-turn upload cap. Each id is checked like
+`POST /api/chat/uploads/{id}/attach`: an upload that is not the caller's, or
+whose file is gone, is a `404`, and two uploads with the same file name are a
+`409`. Nothing is created when any id is refused. The web chat uses it when a
+message moves to a new conversation (an agent pick on an empty one) with files
+attached.
 
 `POST /api/chat/sessions` and every row of `GET /api/chat/sessions` carry a
 nullable `subject` — what the conversation is about. Today only an
@@ -6714,6 +6742,7 @@ fanned out into group members' installs and cannot be uninstalled
 - /api/upload/audit-events
 - /api/upload/local-md
 - /api/upload/sessions
+- /api/upload/sessions/{filename}
 
 ### `/api/user` — User setup tokens
 
@@ -6776,13 +6805,13 @@ Owner-facing inspect/approve/archive/delete over an agent's private memory noteb
 
 **C4 — "active" ≠ "in effect".** `materialize_memories` packs an agent's active memories (newest-first) into a spawned session's workdir up to a ~6000-token budget (`app.chat.agent_profile._MEMORY_BUDGET_CHARS`); with enough active memories, older ones — including a just-approved one sitting behind newer content — never actually materialize. `GET` marks every `active` row with `in_budget: bool`, computed via the same `select_in_budget` split `materialize_memories` uses at spawn time, so this list can never drift from what a live spawn would actually see. The key is omitted entirely for `pending`/`archived` rows (neither ever materializes, budget or not).
 
-`GET /api/v1/agents/{agent_id}/memories?status=` — `200 {data: [{id, agent_id, content, status, source_session_id, created_at, activated_at, archived_at, in_budget?}], has_more, next_cursor}`. `status` (optional) filters to one value (`pending`/`active`/`archived`); omitted returns all statuses, newest-first.
+`GET /api/v1/agents/{agent_id}/memories?status=` — `200 {data: [{id, agent_id, content, status, source_session_id, created_at, activated_at, archived_at, flags, in_budget?}], has_more, next_cursor}`. `status` (optional) filters to one value (`pending`/`active`/`archived`); omitted returns all statuses, newest-first.
 
-`PATCH /api/v1/agents/{agent_id}/memories/{memory_id}` — `{action: "approve" | "archive"}` → `200` (the updated memory, same shape as a `GET` row). `approve` flips a `pending` row to `active` (no-op if it isn't currently `pending` — mirrors `agent_memories_repo().approve`'s semantics); `archive` moves any row to `archived`. An unrecognized `action` is `400 {"code": "invalid_action"}`.
+`PATCH /api/v1/agents/{agent_id}/memories/{memory_id}` — `{action: "approve" | "archive" | "revert", content?: string}` → `200` (the updated memory, same shape as a `GET` row). `approve` flips a `pending` row to `active` (no-op if it isn't currently `pending` — mirrors `agent_memories_repo().approve`'s semantics); `archive` moves any row to `archived`. An unrecognized `action` is `400 {"code": "invalid_action"}`. `content` is accepted only with `approve`: the note is stored with that text (as sent, not trimmed) in the same write that activates it and retires a note it replaces. `content` with any other action is `400 content_not_allowed`; `approve` with `content` on a note that is not `pending` is `409 memory_not_pending`; blank text is `400 empty_content`; text over the instance's note size limit is `413 memory_too_large`. The audit row of an edited approval carries `edited` and `content_length`, never the text. `revert` takes an `active` note back to `pending` (clearing `activated_at`) and, in the same write, makes the note it replaced `active` again only when that note is still archived, belongs to the same agent, and was retired by this note's approval; `revert` of a note that is not `active` is `409 memory_not_active`.
 
 `DELETE /api/v1/agents/{agent_id}/memories/{memory_id}` — `204`.
 
-Mirrored by `agnes agent memory list [--status pending|active|archived] [--json]`, `agnes agent memory approve/archive <slug> <memory_id>`, and `agnes agent memory delete <slug> <memory_id> [--yes]` (V1c Task 7). No MCP analogue, permanently — see `tests/test_documentation_api_triple_surface.py`'s `_AGENT_MEMORY_ADMIN_REASON`.
+Mirrored by `agnes agent memory list [--status pending|active|archived] [--json]`, `agnes agent memory approve [--content TEXT]/archive/revert <slug> <memory_id>`, and `agnes agent memory delete <slug> <memory_id> [--yes]` (V1c Task 7). No MCP analogue, permanently — see `tests/test_documentation_api_triple_surface.py`'s `_AGENT_MEMORY_ADMIN_REASON`.
 
 - /api/v1/agents/{agent_id}/memories
 - /api/v1/agents/{agent_id}/memories/{memory_id}
@@ -6931,7 +6960,7 @@ The chat sandbox is a separate per-session environment (a container under the do
 
 ### `POST /api/v1/sessions/{id}/memories` — the "remember" tool (V1c Task 4)
 
-In-sandbox write side of the per-agent memory notebook (`app/api/agent_memory.py`); the read side is the pre-spawn materialization into `.claude/agent-memory.md` (`app.chat.agent_profile.materialize_memories`, V1c Task 3). `{content: str (required)}` → `201 {id, status}`.
+In-sandbox write side of the per-agent memory notebook (`app/api/agent_memory.py`); the read side is the pre-spawn materialization into `.claude/agent-memory.md` (`app.chat.agent_profile.materialize_memories`, V1c Task 3). `{content: str (required), scope?: "personal" | "organization"}` → `201 {id, status}`; `scope` omitted or `personal` saves the note for the owner, `organization` is reserved and answers `501 {"code": "organization_scope_unavailable"}` before anything is written, and any other value is `400 {"code": "invalid_scope"}`.
 
 Behavior is governed by the CALLING agent's `memory_write_mode`:
 

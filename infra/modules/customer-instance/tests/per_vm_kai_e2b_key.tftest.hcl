@@ -114,7 +114,31 @@ run "a_disabled_engine_vm_key_is_not_granted" {
   }
 }
 
-run "a_key_shared_with_the_dispatcher_is_granted_once" {
+run "a_module_key_shared_with_the_dispatcher_is_granted_once" {
+  command = plan
+
+  variables {
+    kai_agent_e2b_key_secret    = "example-shared-key"
+    dispatcher_image            = "example.registry/dispatcher:1"
+    dispatcher_policies         = "example"
+    dispatcher_key_secret       = "example-shared-key"
+    dispatcher_vertex_sa_secret = "example-dispatcher-sa"
+    dev_instances = [
+      {
+        name               = "agnes-dev"
+        kai_agent_enabled  = true
+        dispatcher_enabled = true
+      },
+    ]
+  }
+
+  assert {
+    condition     = contains(local.dispatcher_secrets, "example-shared-key") && !contains(local.kai_agent_secrets, "example-shared-key")
+    error_message = "a secret the dispatcher already grants must not get a second identical binding from the engine"
+  }
+}
+
+run "a_per_vm_key_shared_with_the_dispatcher_is_refused" {
   command = plan
 
   variables {
@@ -132,8 +156,74 @@ run "a_key_shared_with_the_dispatcher_is_granted_once" {
     ]
   }
 
-  assert {
-    condition     = contains(local.dispatcher_secrets, "example-dev-kai-e2b") && !contains(local.kai_agent_secrets, "example-dev-kai-e2b")
-    error_message = "a secret the dispatcher already grants must not get a second identical binding from the engine"
+  expect_failures = [google_compute_instance.vm]
+}
+
+run "a_per_vm_key_shared_with_a_runtime_secret_is_refused" {
+  command = plan
+
+  variables {
+    runtime_secret_env = { "example-dev-kai-e2b" = "SOME_APP_SECRET" }
   }
+
+  expect_failures = [google_compute_instance.vm]
+}
+
+run "a_per_vm_key_shared_with_another_vm_runtime_secret_is_refused" {
+  command = plan
+
+  variables {
+    dev_instances = [
+      {
+        name                     = "agnes-dev"
+        kai_agent_enabled        = true
+        kai_agent_e2b_key_secret = "example-dev-kai-e2b"
+      },
+      {
+        name               = "agnes-other"
+        runtime_secret_env = { "example-dev-kai-e2b" = "SOME_APP_SECRET" }
+      },
+    ]
+  }
+
+  expect_failures = [google_compute_instance.vm]
+}
+
+run "a_per_vm_key_shared_with_the_engine_jwt_is_refused" {
+  command = plan
+
+  variables {
+    dev_instances = [
+      {
+        name                     = "agnes-dev"
+        kai_agent_enabled        = true
+        kai_agent_e2b_key_secret = "example-kai-jwt"
+      },
+    ]
+  }
+
+  expect_failures = [google_compute_instance.vm]
+}
+
+run "a_per_vm_key_shared_with_an_artifacts_hmac_secret_is_refused" {
+  command = plan
+
+  variables {
+    artifacts_enabled = true
+    artifacts_host    = "hub.agnes.example.com"
+    prod_instance = {
+      name              = "agnes-prod"
+      domain            = "agnes.example.com"
+      kai_agent_enabled = true
+    }
+    dev_instances = [
+      {
+        name                     = "agnes-dev"
+        kai_agent_enabled        = true
+        kai_agent_e2b_key_secret = "agnes-example-artifacts-access-key"
+      },
+    ]
+  }
+
+  expect_failures = [google_compute_instance.vm]
 }

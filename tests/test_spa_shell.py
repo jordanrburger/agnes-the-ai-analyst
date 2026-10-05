@@ -19,6 +19,7 @@ from app.web.spa import (
     ENTITIES,
     EntityLookup,
     SpaRoute,
+    anchor_literal_routes,
     anchor_param_routes,
     build_spa_router,
     load_spa_routes,
@@ -229,6 +230,50 @@ def test_anchor_puts_param_route_after_literal_siblings() -> None:
     # shadowed), and the spa route sits immediately before its own twin.
     jinja_at = next(i for i, r in enumerate(app.router.routes) if getattr(r, "name", "") == "detail")
     assert paths.index("/admin/things/new") < spa_at < jinja_at
+
+
+def _first_full_match(app: FastAPI, path: str):
+    from starlette.routing import Match
+
+    scope = {"type": "http", "method": "GET", "path": path, "root_path": "", "query_string": b"", "headers": []}
+    return next(r for r in app.router.routes if r.matches(scope)[0] == Match.FULL)
+
+
+def test_param_route_without_twin_stays_ahead_of_the_catch_all() -> None:
+    from fastapi.responses import PlainTextResponse
+
+    web = APIRouter()
+
+    @web.get("/x/new", response_class=PlainTextResponse)
+    def new():
+        return "builder"
+
+    @web.get("/{full_path:path}", response_class=PlainTextResponse)
+    def _catch_all_404(full_path: str):
+        return "missing"
+
+    route = SpaRoute(path="/x/{item_id}", spa=True, entity="always_exists")
+    app = FastAPI()
+    app.include_router(build_spa_router([route]))
+    app.include_router(web)
+    anchor_param_routes(app)
+    anchor_literal_routes(app)
+    assert _first_full_match(app, "/x/new").name == "new"
+    assert _first_full_match(app, "/x/123").name.startswith("spa:")
+    assert _first_full_match(app, "/unknown").name == "_catch_all_404"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/wallet/purchases/p_1",
+        "/wallet/mandates/md_1",
+        "/wallet/merchants/m_1",
+        "/wallet/allowances/u_1",
+    ],
+)
+def test_wallet_detail_routes_are_reachable(shared_app, path: str) -> None:
+    assert _first_full_match(shared_app, path).name.startswith("spa:")
 
 
 def test_missing_id_answers_the_same_404_as_jinja(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
