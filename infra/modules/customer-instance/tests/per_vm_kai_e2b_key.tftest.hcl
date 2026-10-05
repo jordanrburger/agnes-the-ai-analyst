@@ -204,3 +204,26 @@ run "a_per_vm_key_shared_with_the_engine_jwt_is_refused" {
 
   expect_failures = [google_compute_instance.vm]
 }
+
+run "a_per_vm_key_shared_with_an_artifacts_hmac_secret_is_refused" {
+  command = plan
+
+  variables {
+    artifacts_enabled = true
+    artifacts_host    = "hub.agnes.example.com"
+    prod_instance = {
+      name              = "agnes-prod"
+      domain            = "agnes.example.com"
+      kai_agent_enabled = true
+    }
+    dev_instances = [
+      {
+        name                     = "agnes-dev"
+        kai_agent_enabled        = true
+        kai_agent_e2b_key_secret = "agnes-example-artifacts-access-key"
+      },
+    ]
+  }
+
+  expect_failures = [google_compute_instance.vm]
+}

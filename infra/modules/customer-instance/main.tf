@@ -220,7 +220,7 @@ locals {
   ], [for inst in local.all_instances : inst.kai_agent_e2b_key_secret if inst.kai_agent_enabled]))), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), local.dispatcher_secrets, local.per_instance_oauth_secrets)) : toset([])
 
   kai_e2b_key_reserved_secrets = setunion(
-    toset(keys(var.runtime_secret_env)),
+    toset(keys(local.runtime_secret_env_effective)),
     toset(keys(var.runtime_secret_env_multiline)),
     toset(var.runtime_secrets),
     toset(flatten([for inst in local.all_instances : keys(inst.runtime_secret_env)])),
