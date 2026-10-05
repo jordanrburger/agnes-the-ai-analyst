@@ -732,6 +732,64 @@ def require_graph_enabled() -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="facts_disabled")
 
 
+def require_wallet_spending_enabled() -> None:
+    from app.switches import switch_value
+
+    if not switch_value("wallet"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"kind": "wallet_disabled"})
+
+
+WALLET_READ_IDS: tuple[str, ...] = ("default", "finance-read")
+
+
+def wallet_can_control(user) -> bool:
+    from src.wallet.notices import WALLET_GRANT_ID
+
+    if isinstance(user, PRINCIPAL_TYPES):
+        return False
+    return has_resource_access(user, ResourceType.WALLET, WALLET_GRANT_ID)
+
+
+def wallet_page_visible(user: dict | None) -> bool:
+    from app.switches import switch_value
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+
+    if not isinstance(user, dict) or not user.get("id"):
+        return False
+    if not any(has_resource_access(user, ResourceType.WALLET, rid) for rid in WALLET_READ_IDS):
+        return False
+    try:
+        repo = wallet_repo()
+    except RequiresPostgresBackend:
+        return False
+    if switch_value("wallet"):
+        return True
+    return repo.any_wallet_exists()
+
+
+def wallet_settings_visible(user: dict | None) -> bool:
+    from app.switches import switch_value
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+
+    if wallet_page_visible(user):
+        return True
+    if not isinstance(user, dict) or not user.get("id"):
+        return False
+    try:
+        repo = wallet_repo()
+    except RequiresPostgresBackend:
+        return False
+    if not (switch_value("wallet") or repo.any_wallet_exists()):
+        return False
+    return repo.get_allowance(user["id"]) is not None or repo.has_addressed_notice(user["id"])
+
+
+def wallet_intent_check_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("wallet_intent_check"))
+
+
 def require_sharepoint_enabled() -> None:
     """Dependency: 404 the whole request when the ``sharepoint`` switch is off.
 
@@ -785,7 +843,7 @@ def access_denied_detail(resource_type: ResourceType, resource_id: str) -> str:
     # whose id differs from its type name still gets it. (Devin Review on
     # #1263.)
     id_format = (getattr(spec, "id_format", "") or "").strip()
-    if id_format and "<" not in id_format and resource_id == id_format:
+    if id_format and "<" not in id_format and resource_id in {part.strip() for part in id_format.split("|")}:
         label = getattr(spec, "display_name", None) or resource_type.value
         return f"Access denied to {label} — it is not enabled for your account."
     return f"Access denied to {resource_type.value} {resource_id!r}"
@@ -870,6 +928,19 @@ def require_resource_access(
                 detail=access_denied_detail(resource_type, resource_id),
             )
         return user
+
+    return dep
+
+
+def require_any_resource_access(resource_type: ResourceType, resource_ids: tuple[str, ...]):
+    def dep(user=Depends(get_current_user)):
+        if any(has_resource_access(user, resource_type, rid) for rid in resource_ids):
+            return user
+        if resource_type == ResourceType.WALLET:
+            detail: dict[str, str] | str = {"code": "wallet_grant_required"}
+        else:
+            detail = access_denied_detail(resource_type, resource_ids[0])
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
 
     return dep
 

@@ -43,6 +43,7 @@ way, so existence never leaks. Handle both codes.
 | `refresh_too_soon` | 429 | Inside the refresh cadence; `next_allowed_at` says when | Wait; show the existing snapshot. |
 | `base_not_head` | 409 | `artifact_update(..., require_head=True)`: `base_version` is no longer the latest version; `head_version` names the current head | Re-read that head, re-apply your change on it, publish against it. Never re-send the same call. |
 | `storage_failed` | 503 | The object store refused the upload; nothing was published | Retry once. |
+| `storage_unavailable` | 503 | The object store cannot be reached or read right now; nothing changed | Retry once later; if it persists, tell the user an admin should check `artifacts_store` in health. |
 | `queries_unavailable` | 503 | `artifact_update` without `queries` inherits the base version's bundle, and the object store could not return it; nothing was published | Retry once, or send the version's `queries` bundle. |
 | `requires_postgres_backend` | 501 | Artifacts is not available on this instance | Tell the user; do not retry. |
 

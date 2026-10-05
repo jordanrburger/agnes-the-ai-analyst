@@ -41,6 +41,7 @@ from app.auth_context import AuthContext, build_auth_context
 from app.chat.agent_display import initials as agent_initials
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
+from src.knowledge_directive_scan import scan_for_agent_directives
 from src.object_store import object_store
 from src.repositories import (
     RequiresPostgresBackend,
@@ -144,6 +145,7 @@ class CreateAgentRequest(BaseModel):
     greeting: str | None = None
     knowledge: list[str] | None = None
     plugins: list[str] | None = None
+    connections: list[str] | None = None
     surfaces: dict[str, bool] | None = None
     #: 'draft' | 'ready'. Omitted keeps the pre-existing v1 default
     #: ('ready') — a v1 client that never mentions status is unaffected.
@@ -175,6 +177,7 @@ class UpdateAgentRequest(BaseModel):
     greeting: str | None = None
     knowledge: list[str] | None = None
     plugins: list[str] | None = None
+    connections: list[str] | None = None
     surfaces: dict[str, bool] | None = None
     status: str | None = None
 
@@ -318,6 +321,18 @@ def _policied_tables_disclosure(knowledge: list[str], owner_user_id: str | None)
     return policy_disclosure_for_knowledge(knowledge, {"id": owner["id"], "email": owner.get("email")})
 
 
+def _serialized_connections(agent_id: str, scope_rows: list[dict[str, Any]] | None) -> list[str]:
+    from app.api.agents_builder_shared import _connection_ids
+
+    if scope_rows is None:
+        try:
+            scope_rows = agents_repo().get_scope(agent_id)
+        except Exception as e:
+            logger.warning("agents: could not read connections for %s: %s", agent_id, e)
+            return []
+    return _connection_ids(scope_rows)
+
+
 def _serialize(
     row: dict[str, Any],
     *,
@@ -397,6 +412,7 @@ def _serialize(
     )
     out["knowledge"] = knowledge
     out["plugins"] = plugins
+    out["connections"] = _serialized_connections(row["id"], scope_rows)
     out["surfaces"] = _decode(row.get("surfaces"), {})
     # Design doc §12 disclosure — computed from the HYDRATED `knowledge`
     # above (not the raw JSON column), so a governance-scoped agent whose
@@ -624,6 +640,10 @@ async def create_agent(
     system_prompt_given = payload.system_prompt if payload.system_prompt is not None else payload.instructions
     system_prompt = _field("instructions", system_prompt_given, "") or None
 
+    from app.api.agents_builder_shared import _validated_connections
+
+    _validated_connections(payload.connections, user["id"])
+
     agent_id = str(uuid.uuid4())
     try:
         # API-created agents default all four scope modes to 'selected'
@@ -668,7 +688,9 @@ async def create_agent(
     # no existing `agent_scope` rows to replace.
     from app.api.agents_builder_shared import _sync_builder_scope
 
-    _sync_builder_scope(agent_id, payload.knowledge or [], payload.plugins or [], user["id"])
+    _sync_builder_scope(
+        agent_id, payload.knowledge or [], payload.plugins or [], user["id"], connections=payload.connections
+    )
 
     row = repo.get_by_id(agent_id)
     _audit(user["id"], "agent.create", agent_id, {"slug": slug})
@@ -796,7 +818,7 @@ async def update_agent(
     # same payload wins); `knowledge`/`plugins`/`surfaces` are opaque JSON
     # text on the row, encoded here exactly like the retired `/agents`
     # builder router encoded them.
-    updates: dict[str, Any] = {k: v for k, v in supplied.items() if k != "instructions"}
+    updates: dict[str, Any] = {k: v for k, v in supplied.items() if k not in ("instructions", "connections")}
     if "instructions" in supplied and "system_prompt" not in updates:
         updates["system_prompt"] = supplied["instructions"]
 
@@ -839,7 +861,7 @@ async def update_agent(
     # DID set explicitly in this same request (`setdefault` no-ops) is left
     # alone — explicit is intentional, `_validate_mode_values` below still
     # gates it and the widen-to-'all' guard below still applies to it.
-    rescope = "knowledge" in supplied or "plugins" in supplied
+    rescope = "knowledge" in supplied or "plugins" in supplied or "connections" in supplied
     if rescope:
         for field in _SELECTED_MODE_FIELDS:
             updates.setdefault(field, "selected")
@@ -902,6 +924,11 @@ async def update_agent(
     if new_slug:
         updates["slug"] = new_slug
 
+    if "connections" in supplied:
+        from app.api.agents_builder_shared import _validated_connections
+
+        _validated_connections(supplied["connections"], user["id"])
+
     if updates:
         agents_repo().update(agent_id, **updates)
         _audit(user["id"], "agent.update", agent_id, {"fields": sorted(updates)})
@@ -947,6 +974,7 @@ async def update_agent(
             supplied.get("knowledge", held_knowledge),
             supplied.get("plugins", held_plugins),
             user["id"],
+            connections=supplied.get("connections"),
         )
 
     return _serialize(agents_repo().get_by_id(agent_id), uid=user["id"], auth=build_auth_context(user, conn=conn))  # type: ignore[arg-type]
@@ -1392,6 +1420,10 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
         "created_at": str(row["created_at"]) if row.get("created_at") is not None else None,
         "activated_at": str(row["activated_at"]) if row.get("activated_at") is not None else None,
         "archived_at": str(row["archived_at"]) if row.get("archived_at") is not None else None,
+        "origin": row.get("origin"),
+        "reason": row.get("reason"),
+        "replaces_id": row.get("replaces_id"),
+        "flags": [finding.to_dict() for finding in scan_for_agent_directives(row["content"])],
     }
     # Only meaningful for active rows — pending/archived memories never
     # materialize into a spawn regardless of budget, so the key is omitted
@@ -1441,7 +1473,7 @@ async def update_agent_memory(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     _load_agent(agent_id, user, conn, require_owner=True)
-    _load_agent_memory(agent_id, memory_id)
+    target = _load_agent_memory(agent_id, memory_id)
 
     if payload.action not in _MEMORY_ACTIONS:
         raise _err(
@@ -1451,11 +1483,14 @@ async def update_agent_memory(
         )
 
     repo = agent_memories_repo()
+    audit_params: dict[str, Any] = {"agent_id": agent_id}
     if payload.action == "approve":
         repo.approve(memory_id)
+        if target.get("replaces_id"):
+            audit_params["replaces_id"] = target["replaces_id"]
     else:
         repo.archive(memory_id)
-    _audit(user["id"], f"agent.memory.{payload.action}", memory_id, {"agent_id": agent_id})
+    _audit(user["id"], f"agent.memory.{payload.action}", memory_id, audit_params)
 
     updated = repo.get(memory_id)
     assert updated is not None  # just mutated above, same transaction/connection

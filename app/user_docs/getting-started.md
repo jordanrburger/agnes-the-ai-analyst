@@ -122,7 +122,10 @@ are typing):
 Your account menu (your name or picture) holds your personal pages:
 
 - [Profile](/me/profile) — your details, the groups you belong to, and your
-  access tokens for connecting other tools.
+  access tokens for connecting other tools. Your display name — the name
+  other people see next to your work — is edited there, or from the
+  terminal with `agnes auth set-name "Your Name"`. Your email address stays
+  the same, and signing in again does not undo the change.
 - [My connections](/me/connections) — your own connections to data sources
   and tools.
 - [Activity center](/me/activity) — your recent sessions, usage and data
@@ -131,6 +134,12 @@ Your account menu (your name or picture) holds your personal pages:
   password sign-in.
 - **My watches**, if your instance has artifacts turned on.
 - **Logout**.
+
+The menu also has a **Theme** switch: light, dark, or the system setting.
+Until you pick one, {{ brand }} follows your operating system, so a computer
+set to dark mode gets the dark theme. The exception is an instance your
+admin has set to dark: it starts dark whatever your operating system says.
+Your choice is remembered in this browser.
 
 ## Tips for your first week
 

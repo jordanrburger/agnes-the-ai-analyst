@@ -1,0 +1,55 @@
+import { Badge } from '@keboola/design'
+import { personHref } from '../detail/hrefs'
+import { CopyButton } from './CopyButton'
+import type { AgentRef, PersonRef } from './types'
+
+const ROW = 'tw:inline-flex tw:flex-wrap tw:items-center tw:gap-2'
+const MUTED = 'tw:text-muted-foreground'
+
+export function personLabel(person: PersonRef): string {
+  if (person.deleted) return `Deleted user · ${person.id}`
+  return person.name || person.email || person.id
+}
+
+export function agentLabel(agent: AgentRef): string {
+  if (agent.deleted) return `Deleted agent · ${agent.id}`
+  return agent.name || agent.id
+}
+
+export interface PersonNameProps {
+  person: PersonRef | null | undefined
+}
+
+export function PersonName({ person }: PersonNameProps) {
+  if (!person) return <span className={MUTED}>Nobody</span>
+  return (
+    <span className={ROW} data-person-id={person.id}>
+      {person.deleted ? (
+        <Badge color="gray-inverse">{personLabel(person)}</Badge>
+      ) : (
+        <a href={personHref(person.id)} title={person.email ?? undefined}>
+          {personLabel(person)}
+        </a>
+      )}
+      <CopyButton value={person.id} label={`Copy user ID ${person.id}`} />
+    </span>
+  )
+}
+
+export interface AgentNameProps {
+  agent: AgentRef | null | undefined
+}
+
+export function AgentName({ agent }: AgentNameProps) {
+  if (!agent) return <span className={MUTED}>No agent</span>
+  return (
+    <span className={ROW} data-agent-id={agent.id}>
+      {agent.deleted ? (
+        <Badge color="gray-inverse">{agentLabel(agent)}</Badge>
+      ) : (
+        <span>{agentLabel(agent)}</span>
+      )}
+      <CopyButton value={agent.id} label={`Copy agent ID ${agent.id}`} />
+    </span>
+  )
+}

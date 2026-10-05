@@ -91,6 +91,8 @@ from app.services.package_overview import (
     resolve_access_group_ctx,
     resolve_simulate_preview_ctx,
 )
+from app.services.semantic_object_detail import SemanticObjectNotFound, build_semantic_object_detail
+from app.services.stack_resolver import UNDELIVERABLE_STATUSES
 from app.web import vocabulary
 from app.web.catalog_view import table_columns
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
@@ -125,6 +127,7 @@ from src.repositories import (
     users_repo,
 )
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
+from src.store_guardrails import review_marker
 from src.sync_state_key import fetch_sync_state_row_for_registry_row, sync_state_row_for_registry_row
 
 
@@ -792,7 +795,7 @@ templates.env.globals["admin_nav_tabs"] = resolve_section_tabs
 # navigation blanked out, so the parity comparison was between two different
 # chromes. Strips the prefix for the nav only — the URL the browser shows is
 # untouched.
-from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX, canonical_chrome_path
+from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX, canonical_chrome_path, is_legacy_mirror_path
 
 templates.env.globals["chrome_path"] = canonical_chrome_path
 
@@ -1841,6 +1844,11 @@ async def how_it_works_page(
     return templates.TemplateResponse(request, "how_it_works.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/connections/{{source_id}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/connections/{source_id}", response_class=HTMLResponse)
 async def connection_detail_page(
     source_id: str,
@@ -3515,8 +3523,45 @@ async def agents_page(
         # badge lands here, so this page has to show where the problem is).
         agent_attention_by_agent=attention_by_agent(user["id"]) if get_agent_profiles_enabled() else {},
         daily_spend_limit=_daily_spend_limit(request, user.get("email") or ""),
+        wallet_spending=_wallet_spending(user["id"]),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _wallet_spending(user_id: str) -> dict[str, Any] | None:
+    from app.switches import switch_value
+
+    if not switch_value("wallet"):
+        return None
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+    from src.wallet.limits import day_bounds, month_bounds
+    from src.wallet.units import atomic_to_usd
+
+    try:
+        repo = wallet_repo()
+        allowance = repo.get_allowance(user_id)
+        now = datetime.now(UTC)
+        day_start, day_end = day_bounds(now)
+        month_start, month_end = month_bounds(now)
+        today = repo.usage_for(funding_user_id=user_id, since=day_start, until=day_end)
+        month = repo.usage_for(funding_user_id=user_id, since=month_start, until=month_end)
+    except RequiresPostgresBackend:
+        return {"allowance": None, "available": False}
+    except Exception:
+        logger.warning("agents page: wallet allowance read failed for %s", user_id, exc_info=True)
+        return {"allowance": None, "available": True}
+    if allowance is None:
+        return {"allowance": None, "available": True}
+    return {
+        "available": True,
+        "allowance": {
+            "daily_usd": atomic_to_usd(allowance["daily_atomic"]),
+            "monthly_usd": atomic_to_usd(allowance["monthly_atomic"]),
+            "frozen": bool(allowance["frozen"]),
+            "spent_today_usd": atomic_to_usd(today.settled + today.outstanding),
+            "spent_month_usd": atomic_to_usd(month.settled + month.outstanding),
+        },
+    }
 
 
 def _daily_spend_limit(request: Request, email: str) -> dict[str, Any] | None:
@@ -4770,6 +4815,11 @@ async def semantic_layer_detail(
     return response
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/semantic-layer/{{slug}}/{{object_id:path}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/semantic-layer/{slug}/{object_id:path}", response_class=HTMLResponse)
 async def semantic_layer_object(
     slug: str,
@@ -4802,100 +4852,58 @@ async def semantic_layer_object(
     silently resolve back to the NEWEST row instead, opening a different
     source's document or 404ing.
     """
-    from app.web.semantic_layer_view import (
-        OBJECT_TYPE_LABELS,
-        OBJECT_TYPE_TAB,
-        ai_groups,
-        ai_instructions_and_examples,
-        dataset_field_rows,
-        find_object,
-        is_imported,
-        metric_expressions,
-        model_of,
-        source_label,
-    )
+    try:
+        detail = build_semantic_object_detail(slug, object_id, model_id=model_id, user=user, conn=conn)
+    except SemanticObjectNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
 
-    row = _readable_model_for_link(slug, model_id, user, conn)
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"Semantic model '{slug}' not found")
-
-    object_type, _, object_name = object_id.partition(":")
-    if object_type not in OBJECT_TYPE_LABELS or not object_name:
-        raise HTTPException(status_code=404, detail=f"Unknown semantic object '{object_id}'")
-
-    model = model_of(row)
-    obj = find_object(model, object_type, object_name)
-    if obj is None:
-        raise HTTPException(status_code=404, detail=f"{object_type} '{object_name}' not found in '{slug}'")
-
-    # Relationships render the AI-context panel too (see `ai=` below), so their
-    # instructions/examples must be read alongside the five groups — otherwise a
-    # relationship carrying `ai_context.instructions` shows a panel that says
-    # "None declared." while its prose is silently dropped (Devin #1398).
-    instructions, examples = (
-        ai_instructions_and_examples(obj) if object_type in ("dataset", "metric", "relationship") else (None, [])
-    )
-
-    # The way back to the flat registry (#1707): this page renders the
-    # document object, the All-metrics tab renders the projected row (the
-    # composed SQL, synonyms, source badge). Offered only when the metric
-    # actually projected — the projector skips a metric with no usable
-    # expression or an unresolvable binding, and a link to a registry that
-    # never received the row lands on an empty filter. `?q=` is the filter
-    # prefill that page's client-side search reads; `#metrics` selects the tab.
-    registry_href = None
-    if object_type == "metric":
-        registry_href = _registry_href_for_metric(row, obj.get("name") or object_name, user, conn)
-
-    # Keyed case-insensitively to match find_object's resolution — otherwise a
-    # relationship spelling a dataset with different casing renders as unlinked
-    # text even though its target page resolves fine (Devin #1398).
-    datasets_by_name = {
-        str(d.get("name")).casefold(): d for d in model.get("datasets") or [] if isinstance(d, dict) and d.get("name")
+    obj = {
+        "description": detail.description,
+        "source": detail.dataset.source if detail.dataset else None,
+        "from": detail.relationship.from_name if detail.relationship else None,
+        "to": detail.relationship.to_name if detail.relationship else None,
+        "from_columns": detail.relationship.from_columns if detail.relationship else [],
+        "to_columns": detail.relationship.to_columns if detail.relationship else [],
+        "severity": detail.constraint.severity if detail.constraint else None,
+        "constraint_type": detail.constraint.constraint_type if detail.constraint else None,
+        "rule": detail.constraint.rule if detail.constraint else None,
+        "metrics": detail.constraint.metrics if detail.constraint else [],
+        "definition": detail.glossary.definition if detail.glossary else None,
+        "see_also": detail.glossary.see_also if detail.glossary else [],
     }
 
     ctx = _build_context(
         request,
         user=user,
-        slug=slug,
-        model_name=row.get("name") or model.get("name") or slug,
-        is_imported=is_imported(row.get("source")),
-        source_label=source_label(row.get("source")),
-        # A5 (#1707): this page renders through the shared detail scaffold, so
-        # the model's provenance sits in the right rail the way every other
-        # detail page carries its facts. `sync_mode` is a Postgres-only column
-        # (A3 ratchet) — a DuckDB-backed instance reads back as "synced", the
-        # same fail-quiet state the model detail page settles on.
-        source_ref=row.get("source_ref"),
-        sync_mode=row.get("sync_mode") or "synced",
-        object_type=object_type,
-        object_type_label=OBJECT_TYPE_LABELS[object_type],
-        back_tab=OBJECT_TYPE_TAB[object_type],
-        # The RAW `model_id` query param this route itself resolved through
-        # — same reasoning as the level-2 page's own `model_id` context key:
-        # additive only, threaded into this page's own links (the back link,
-        # "see the model", a relationship's dataset links, the provenance
-        # rail's Model link) so a reader who arrived pinned does not lose it
-        # one hop further in. Never invented from the resolved row's own id,
-        # which is always set and would otherwise pin every link even where
-        # the slug already identifies one row (Devin review, #2534).
+        slug=detail.slug,
+        model_name=detail.model_name,
+        is_imported=detail.is_imported,
+        source_label=detail.source_label,
+        source_ref=detail.source_ref,
+        sync_mode=detail.sync_mode,
+        object_type=detail.object_type,
+        object_type_label=detail.object_type_label,
+        back_tab=detail.back_tab,
         model_id=model_id,
         obj=obj,
-        object_name=obj.get("name") or obj.get("term") or object_name,
-        fields=dataset_field_rows(obj) if object_type == "dataset" else None,
-        ai=ai_groups(obj) if object_type in ("dataset", "metric", "relationship") else None,
-        ai_instructions=instructions,
-        ai_examples=examples,
-        expressions=metric_expressions(obj) if object_type == "metric" else None,
-        registry_href=registry_href,
-        from_dataset=datasets_by_name.get(str(obj.get("from") or "").casefold())
-        if object_type == "relationship"
-        else None,
-        to_dataset=datasets_by_name.get(str(obj.get("to") or "").casefold()) if object_type == "relationship" else None,
+        object_name=detail.object_name,
+        fields=[f.model_dump() for f in detail.dataset.fields] if detail.dataset else None,
+        ai=detail.ai.model_dump() if detail.ai else None,
+        ai_instructions=detail.ai.instructions if detail.ai else None,
+        ai_examples=detail.ai.examples if detail.ai else [],
+        expressions=[e.model_dump() for e in detail.metric.expressions] if detail.metric else None,
+        registry_href=detail.registry_href,
+        from_dataset=detail.relationship.from_linked if detail.relationship else None,
+        to_dataset=detail.relationship.to_linked if detail.relationship else None,
     )
     return templates.TemplateResponse(request, "semantic_layer_object.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/catalog/p/{{slug}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/catalog/p/{slug}", response_class=HTMLResponse)
 async def catalog_package_detail(
     slug: str,
@@ -5003,6 +5011,7 @@ async def catalog_package_detail(
         tables=tables,
         effective_requirement="required" if effective_required else "available",
         in_stack=materialized,
+        deliverable=(pkg.get("status") or "prod") not in UNDELIVERABLE_STATUSES,
         total_size_bytes=total_size,
         total_size_display=_human_size(total_size) if total_size else None,
         badges=badges,
@@ -5841,6 +5850,11 @@ def library_graph_section(
     return templates.TemplateResponse(request, template, ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/catalog/t/{{table_id}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/catalog/t/{table_id}", response_class=HTMLResponse)
 async def catalog_table_detail(
     table_id: str,
@@ -6131,12 +6145,17 @@ async def corporate_memory(
     # Per-domain counts (items + required) computed once and indexed by id.
     dom_meta: dict[str, dict] = {}
     try:
+        from app.api.memory import _is_privileged_viewer
+
+        counts = domains_repo.count_items_by_domain(
+            privileged=bool(_is_privileged_viewer(user, conn)),
+            viewer_email=user.get("email"),
+        )
         for d in domains_repo.list(limit=10000):
-            summaries = domains_repo.list_items_of_domain(d["id"], limit=10000)
-            required = sum(1 for s in summaries if s.get("is_required"))
+            items_count, required_count = counts.get(d["id"], (0, 0))
             dom_meta[d["id"]] = {
-                "items_count": len(summaries),
-                "required_count": required,
+                "items_count": items_count,
+                "required_count": required_count,
                 "slug": d["slug"],
             }
     except Exception as e:
@@ -6431,6 +6450,16 @@ def _chat_return(request: Request) -> dict[str, str] | None:
     return {"href": f"/chat?session={quote(raw)}", "label": "Back to the conversation"}
 
 
+def _wallet_nav_enabled(user: dict | None) -> bool:
+    try:
+        from app.auth.access import wallet_page_visible
+
+        return wallet_page_visible(user)
+    except Exception:
+        logger.warning("wallet nav visibility could not be resolved", exc_info=True)
+        return False
+
+
 def _chrome_ctx(request: Request, user: dict | None) -> dict:
     """Single owner of every chrome-level template-context key (#996).
 
@@ -6531,6 +6560,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # each `/artifacts*` page route's own redirect-to-`/` when the
         # switch is off.
         "can_artifacts": _artifacts_nav_enabled(),
+        "can_wallet": _wallet_nav_enabled(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
         # DuckDB-backed instance shows no button rather than one that 501s.
@@ -6612,6 +6642,11 @@ def _state_badge_class(state: str) -> str:
     return _STATE_BADGE_CLASS.get(state, "")
 
 
+@apps_web_router.get(
+    f"{LEGACY_MIRROR_PREFIX}/apps",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @apps_web_router.get("/apps", response_class=HTMLResponse)
 async def data_apps_list_page(
     request: Request,
@@ -6644,7 +6679,7 @@ async def data_apps_list_page(
     # explicit empty state instead (Devin review on this PR). Feature off →
     # same reasoning, page renders its explanatory note. 302, not 308
     # (layout/visibility flips must not be cached).
-    if enabled and get_ui_layout() == "rail":
+    if enabled and get_ui_layout() == "rail" and not is_legacy_mirror_path(request.url.path):
         from app.resource_types import ResourceType
 
         # Same grant-scoped visibility as the Library band (owner or explicit
@@ -6787,9 +6822,16 @@ async def me_artifact_watches_page(
     every artifact they watch, and a form for a new channel. A static shell —
     js/artifact_watch.js fetches everything from
     ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``."""
+    if not _artifacts_nav_enabled():
+        return RedirectResponse(url="/", status_code=302)
     return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/me/issues",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/me/issues", response_class=HTMLResponse)
 async def me_issues_page(
     request: Request,
@@ -6806,7 +6848,8 @@ async def me_issues_page(
     "Report a problem" button and dialog are: issue reports are a
     Postgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed
     instance redirects home rather than rendering a page that fetches a
-    501 on load.
+    501 on load. Also answers at ``/_legacy/me/issues`` — same mirror
+    pattern as ``admin_issues_page`` below.
     """
     if not _issue_reporting_available():
         return RedirectResponse("/", status_code=302)
@@ -8406,6 +8449,11 @@ async def documentation_api(
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/documentation",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/documentation", response_class=HTMLResponse)
 async def documentation_index(
     request: Request,
@@ -8561,8 +8609,10 @@ async def admin_mcp_builder_edit(
     connections, OAuth registration, classification, materialize); what moved
     here is the part the builder created, so it is edited where it was made.
     """
+    from app.api.mcp_policy import refuse_purchased_access_source
     from src.repositories import mcp_sources_repo
 
+    refuse_purchased_access_source(source_id, user_id=user.get("id"), surface="admin_mcp_builder_edit")
     if mcp_sources_repo().get(source_id) is None:
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
     ctx = _build_context(request, user=user)
@@ -9194,6 +9244,11 @@ async def admin_extraction_fleet_page(
     return templates.TemplateResponse(request, "admin_extraction.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/sync",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/sync", response_class=HTMLResponse)
 async def admin_sync_page(
     request: Request,
@@ -10800,6 +10855,11 @@ async def admin_semantic_layer_page(
 # feedback); this one manages WHERE it comes from — `semantic_source` rows of
 # any kind (git/upload/connection) and any registered adapter (native/
 # keboola_metastore/snowflake_semantic/databricks_metric_views).
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/semantic-sources",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/semantic-sources", response_class=HTMLResponse)
 async def admin_semantic_sources_page(
     request: Request,
@@ -10844,6 +10904,11 @@ async def admin_ontology_page(
     return templates.TemplateResponse(request, "ontology_builder.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/database",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/database", response_class=HTMLResponse)
 async def admin_database_page(
     request: Request,
@@ -11012,6 +11077,11 @@ def _shares_owned_by(owner_id: str) -> dict:
     }
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/agents",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/agents", response_class=HTMLResponse)
 def admin_agents_page(
     request: Request,
@@ -11263,6 +11333,11 @@ async def admin_grants_redirect(request: Request, user: dict = Depends(require_a
     return RedirectResponse(url=target, status_code=308)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/marketplaces",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/marketplaces", response_class=HTMLResponse)
 async def admin_marketplaces_page(
     request: Request,
@@ -11538,6 +11613,11 @@ async def admin_mcp_source_detail_page(
     return templates.TemplateResponse(request, "admin_mcp_source_detail.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/mcp-tools/{{tool_id}}/grants",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/mcp-tools/{tool_id}/grants", response_class=HTMLResponse)
 async def admin_mcp_tool_grants_page(
     tool_id: str,
@@ -11599,6 +11679,11 @@ SCHEDULER_AUDIT_ACTIONS = [
 ]
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/store",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/store", response_class=HTMLResponse)
 async def admin_moderation_hub_page(
     request: Request,
@@ -12158,6 +12243,7 @@ async def admin_store_submission_detail_page(
         delete_blocked_reason=delete_blocked_reason,
         sibling_submissions=sibling_submissions,
         guardrails_llm_ready=get_guardrails_enabled() and get_guardrails_llm_provider_ready(),
+        review_state=review_marker.review_state(sub),
     )
     return templates.TemplateResponse(request, "admin_store_submission_detail.html", ctx)
 
@@ -15228,7 +15314,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     from app.artifacts.access import require_person
     from app.auth.access import is_user_admin
     from app.services.library_sharing import share_group_ids_by_resource, visibility_from_group_ids
-    from src.artifacts.links import enqueue_index, snippet_html
+    from src.artifacts.links import enqueue_index, highlight_terms, snippet_html
     from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL
     from src.repositories import RequiresPostgresBackend
 
@@ -15308,6 +15394,10 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     for row in rows:
         escaped = snippet_html(row.get("search_snippet"))
         row["search_snippet"] = Markup(escaped) if escaped else None
+        if q and q.strip():
+            for field in ("title", "head_summary"):
+                marked = highlight_terms(row.get(field), q)
+                row[f"{field}_html"] = Markup(marked) if marked else None
 
     # The caller's tag cloud (the sidebar "folders"). Decorative next to the
     # list itself: a backend without the table renders the list untagged
@@ -15520,11 +15610,32 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
                     break
 
     design_systems = svc.design_systems.list()
+    from app.api.ui_previews import preview_enabled
+
+    preview_banner = preview_enabled("artifacts-list")
+    preview_url = "/artifacts-preview"
+    if preview_banner:
+        from urllib.parse import urlencode
+
+        carried = (
+            {"q": q, "view": "trash"} if status == "trashed" else {"q": q, "status": status, "view": view}
+        )
+        if watching and status != "trashed":
+            carried["view"] = "watching"
+        carried.update({"label": tag, "topic": keyword, "owner": owner})
+        qs = urlencode({k: v for k, v in carried.items() if v})
+        preview_url = f"/artifacts-preview?{qs}" if qs else preview_url
+
+    from src.content_systems.resolve import list_available
+
+    content_systems = list_available(str(user["id"]), limit=200)
     return templates.TemplateResponse(
         request,
         "artifacts.html",
         {
             **_chrome_ctx(request, user),
+            "preview_banner": preview_banner,
+            "preview_url": preview_url,
             "artifacts": artifacts,
             "groups": groups,
             "grouped": grouped,
@@ -15558,6 +15669,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             "list_url": _url,
             "design_systems": design_systems,
             "design_systems_count": len(design_systems),
+            "content_systems": content_systems,
             "default_visibility": cfg.get("default_visibility"),
             "external_access": cfg.get("external_access"),
             "host": cfg.get("host"),

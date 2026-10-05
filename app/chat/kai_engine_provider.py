@@ -99,6 +99,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
+import re
 import time
 import uuid
 from collections.abc import Callable
@@ -121,6 +123,7 @@ from app.chat import runner, sandbox_uploads
 # the same cross-provider imports docker_provider.py already makes, so all
 # three providers' handle streams behave identically for host-side readers.
 from app.chat.provider import _coerce_to_bytes, _StreamReaderAdapter
+from app.chat.tool_approvals import KAI_HOST_MCP_SERVER
 from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
 
 logger = logging.getLogger(__name__)
@@ -155,6 +158,50 @@ _QUESTION_TIMEOUT_FALLBACK_SECONDS = 1800
 _STOP_BUDGET_SECONDS = 5.0
 #: The engine's refusal when a chat already has a message in flight.
 _CONFLICT_STATUS = 409
+_RATE_LIMITED_STATUS = 429
+_RATE_LIMIT_REFUSAL = "rate_limit"
+_RUN_BUDGET_REFUSAL = "run_budget_exhausted"
+_RETRY_SECONDS_IN_TEXT = re.compile(r"(\d{1,4})(?:\s*-\s*(\d{1,4}))?\s*seconds?", re.IGNORECASE)
+_RUN_BUDGET_MESSAGE = (
+    "This run reached its run budget, so the agent was stopped. "
+    "The agent's owner can raise the run budget in the agent's execution settings."
+)
+
+
+def _refusal_names(body: Any) -> set[str]:
+    names: set[str] = set()
+    if isinstance(body, dict):
+        for key in ("type", "code"):
+            if isinstance(body.get(key), str):
+                names.add(body[key])
+        for key in ("detail", "error"):
+            value = body.get(key)
+            if isinstance(value, str):
+                names.add(value)
+            elif isinstance(value, dict):
+                names |= _refusal_names(value)
+    return names
+
+
+def _retry_after_seconds(resp: httpx.Response, body: Any) -> int | None:
+    header = resp.headers.get("retry-after", "").strip()
+    try:
+        seconds = float(header)
+    except ValueError:
+        seconds = -1.0
+    if 0 <= seconds < 86400:
+        return max(1, math.ceil(seconds))
+    message = body.get("message") if isinstance(body, dict) else None
+    named = [int(m.group(2) or m.group(1)) for m in _RETRY_SECONDS_IN_TEXT.finditer(str(message or ""))]
+    return max(named) if named else None
+
+
+def _rate_limited_message(retry_after: int | None) -> str:
+    if retry_after is None:
+        return "You're sending messages too quickly. Wait a moment and try again."
+    unit = "second" if retry_after == 1 else "seconds"
+    return f"You're sending messages too quickly. Wait {retry_after} {unit} and try again."
+
 
 #: How long a pre-warm may take before Agnes stops waiting on it. Generous,
 #: because the engine does the whole pre-model envelope behind this route (a
@@ -196,6 +243,24 @@ _PLAN_EXIT_TOOL = "ExitPlanMode"
 #: two drift apart the next time one of them changes. A plan over it is
 #: refused, never shown truncated (`_refuse_plan`).
 _PLAN_MAX_CHARS = runner._PLAN_MAX_CHARS
+
+_MANDATE_AUTHORIZED_TOOLS = frozenset(
+    f"mcp__{KAI_HOST_MCP_SERVER}__{name}"
+    for name in (
+        "wallet_paid_fetch",
+        "wallet_status",
+        "wallet_discover",
+        "wallet_buy_access",
+        "wallet_access_list",
+        "wallet_access_share",
+        "wallet_access_usage",
+        "apify_search_actors",
+        "apify_fetch_actor_details",
+        "apify_call_actor",
+        "apify_get_actor_run",
+        "apify_get_dataset_items",
+    )
+)
 
 
 def _session_key(tool_name: str, args: Any) -> str:
@@ -1261,7 +1326,7 @@ class KaiEngineHandle:
             return [], text, [], []
         archived = sandbox_uploads.archive_uploads(self._chat_id)
         delivered = {**(archived or {}), **self._delivered_uploads}
-        visible_names = sandbox_uploads.visible_upload_names(self._user_email, self._chat_id)
+        visible_names = sandbox_uploads.visible_upload_paths(self._user_email, self._chat_id)
         try:
             ship, too_big = sandbox_uploads.pending_turn_uploads(
                 self._uploads_dir,
@@ -1283,14 +1348,6 @@ class KaiEngineHandle:
             )
         unreported: list = []
         if archived is not None:
-            # Said in the message, not only in a log: the composer's line
-            # already named the path, and an agent that cannot find it looks
-            # like it is lying about its own attachments (#2589). Nothing is
-            # marked delivered — the next fresh spawn re-reads the tarball,
-            # which does carry it, and the sandbox is then genuinely holding
-            # it. Said ONCE per file, though: this scan sees the whole uploads
-            # directory every turn, so repeating it would attach a note about
-            # last week's deck to every unrelated question after it.
             unreported = [e for e in too_big if self._reported_undeliverable.get(e.name) != e.stamp]
             if unreported:
                 logger.warning(
@@ -1299,7 +1356,17 @@ class KaiEngineHandle:
                     self._chat_id,
                     ", ".join(e.name for e in unreported),
                 )
-                text = f"{text}\n\n{sandbox_uploads.undeliverable_note([e.name for e in unreported])}"
+                remaining = sandbox_uploads.turn_upload_budget(text) - sum(e.size for e in ship)
+                plan = sandbox_uploads.text_sidecars(unreported, remaining, visible_names)
+                notes = []
+                if plan.sidecars:
+                    parts.extend(sandbox_uploads.sidecar_part(s) for s in plan.sidecars)
+                    notes.append(sandbox_uploads.sidecar_note(plan.sidecars))
+                if plan.failed:
+                    notes.append(sandbox_uploads.undeliverable_note([e.name for e in plan.failed]))
+                if notes:
+                    text = "\n\n".join([text, *notes])
+                unreported = [*(s.source for s in plan.sidecars), *plan.failed]
         return parts, text, ship, unreported
 
     async def _run_turn(self, text: str) -> None:
@@ -1339,6 +1406,7 @@ class KaiEngineHandle:
             attachments, text, attached_entries, reported_entries = await asyncio.to_thread(
                 self._attachment_parts, text
             )
+            await self._forget_stale_run_budget_refusal()
             while True:
                 token = await self._bearer()
                 body = {
@@ -1381,7 +1449,7 @@ class KaiEngineHandle:
                         continue
                     if resp.status_code >= 400:
                         await resp.aread()
-                        self._emit_turn_failure(state, self._engine_error_message(resp))
+                        await self._emit_engine_refusal(state, resp)
                         return
                     # The engine has the message, so the attachments on it are
                     # in the sandbox and the next turn need not re-send them.
@@ -1401,7 +1469,7 @@ class KaiEngineHandle:
                     # record, dispatched at the blank line (the CLI's SSE consumer
                     # documents the same rules) — a proxy that reflows a long
                     # payload across lines must not turn it into parse failures.
-                    def _dispatch_record(lines: list[str]) -> None:
+                    async def _dispatch_record(lines: list[str]) -> None:
                         payload = "\n".join(lines)
                         if not payload or payload == "[DONE]":
                             return
@@ -1410,7 +1478,11 @@ class KaiEngineHandle:
                         except json.JSONDecodeError:
                             state.dropped_events += 1
                             return
-                        if isinstance(event, dict):
+                        if not isinstance(event, dict):
+                            return
+                        if event.get("type") == "error":
+                            await self._emit_engine_error(str(event.get("errorText", "") or "engine error"))
+                        else:
                             self._translate(state, event)
 
                     data_lines: list[str] = []
@@ -1422,12 +1494,12 @@ class KaiEngineHandle:
                             continue  # id:/event: fields — not record boundaries
                         if not line.strip() and data_lines:
                             record, data_lines = data_lines, []
-                            _dispatch_record(record)
+                            await _dispatch_record(record)
                     if data_lines:
                         # Stream closed mid-record (no trailing blank line): the
                         # final record still counts — dropping it here would lose
                         # whatever the engine said last.
-                        _dispatch_record(data_lines)
+                        await _dispatch_record(data_lines)
                 break
         except asyncio.CancelledError:
             raise
@@ -1449,6 +1521,11 @@ class KaiEngineHandle:
             return
         self._finish_turn(state)
 
+    async def _forget_stale_run_budget_refusal(self) -> None:
+        from app.api.broker_agent_policy import consume_run_budget_refusal
+
+        await asyncio.to_thread(consume_run_budget_refusal, self._chat_id)
+
     @staticmethod
     def _engine_error_message(resp: httpx.Response) -> str:
         if resp.status_code == _CONFLICT_STATUS:
@@ -1467,9 +1544,37 @@ class KaiEngineHandle:
             message = resp.text
         return f"engine refused the turn ({resp.status_code}): {str(message)[:500]}"
 
-    def _emit_turn_failure(self, state: _TurnState, message: str) -> None:
-        self.stdout.feed_frame({"type": "error", "kind": "engine_error", "message": message})
+    def _emit_turn_failure(self, state: _TurnState, message: str, *, kind: str = "engine_error", **extra: Any) -> None:
+        self.stdout.feed_frame({"type": "error", "kind": kind, "message": message, **extra})
         self._finish_turn(state)
+
+    async def _emit_engine_refusal(self, state: _TurnState, resp: httpx.Response) -> None:
+        try:
+            body = resp.json()
+        except ValueError:
+            body = None
+        names = _refusal_names(body) if resp.status_code == _RATE_LIMITED_STATUS else set()
+        if _RUN_BUDGET_REFUSAL in names:
+            from app.api.broker_agent_policy import consume_run_budget_refusal
+
+            await asyncio.to_thread(consume_run_budget_refusal, self._chat_id)
+            self._emit_turn_failure(state, _RUN_BUDGET_MESSAGE, kind=_RUN_BUDGET_REFUSAL)
+        elif _RATE_LIMIT_REFUSAL in names:
+            retry_after = _retry_after_seconds(resp, body)
+            extra = {} if retry_after is None else {"retry_after_seconds": retry_after}
+            self._emit_turn_failure(state, _rate_limited_message(retry_after), kind="rate_limited", **extra)
+        else:
+            self._emit_turn_failure(state, self._engine_error_message(resp))
+
+    async def _emit_engine_error(self, text: str) -> None:
+        if self._stop_requested:
+            return
+        from app.api.broker_agent_policy import consume_run_budget_refusal
+
+        if await asyncio.to_thread(consume_run_budget_refusal, self._chat_id):
+            self.stdout.feed_frame({"type": "error", "kind": _RUN_BUDGET_REFUSAL, "message": _RUN_BUDGET_MESSAGE})
+        else:
+            self.stdout.feed_frame({"type": "error", "kind": "engine_error", "message": text})
 
     def _finish_turn(self, state: _TurnState) -> None:
         self._turn_state = None
@@ -1576,6 +1681,9 @@ class KaiEngineHandle:
                 self._raise_question(state, tool_call_id)
                 return
             tool_name = state.tool_names.get(tool_call_id, "tool")
+            if tool_name in _MANDATE_AUTHORIZED_TOOLS:
+                self._spawn_side_task(self._post_approval(tool_call_id, "allow", silent=True))
+                return
             args = state.tool_args.get(tool_call_id, {})
             key = _session_key(tool_name, args)
             state.approval_keys[tool_call_id] = key
@@ -1695,9 +1803,9 @@ class KaiEngineHandle:
                     "type": "tool_result",
                     "id": tool_call_id,
                     "tool_use_id": tool_call_id,
-                    # Runner parity: the frame's `tool` slot carries the
-                    # pairing id (the manager's envelope overwrites `id`).
-                    "tool": tool_call_id,
+                    # The tool NAME, same as the paired tool_call's `tool`
+                    # (the pairing id is `tool_use_id`, above). Runner parity.
+                    "tool": state.tool_names.get(tool_call_id, "tool"),
                     "result": result,
                     # The event type IS the verdict — forward it instead of
                     # making the client sniff the payload for a leading
@@ -1708,15 +1816,6 @@ class KaiEngineHandle:
                     "emitted_at": time.monotonic(),
                 }
             )
-        elif etype == "error":
-            if not self._stop_requested:
-                self.stdout.feed_frame(
-                    {
-                        "type": "error",
-                        "kind": "engine_error",
-                        "message": str(event.get("errorText", "") or "engine error"),
-                    }
-                )
         # start / start-step / finish-step / finish / text-start / text-end /
         # reasoning-* / tool-input-start / tool-input-delta / data-*: no frame
         # equivalent (text segmentation is derived from the deltas' part ids).

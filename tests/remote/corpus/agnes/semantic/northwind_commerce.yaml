@@ -1,0 +1,231 @@
+version: '0.2.0.dev0'
+semantic_model:
+  - name: northwind_commerce
+    description: "Northwind Outfitters online store: customers, orders, order lines, products and payments, modeled by Kestrel Analytics."
+    ai_context:
+      instructions: "Use this model for revenue, order and payment questions about Northwind Outfitters. Amounts are in EUR."
+      synonyms: ["northwind shop", "store sales"]
+      examples: ["What was net revenue last month?", "Which channel has the highest average order value?"]
+    datasets:
+      - name: customers
+        source: kestrel.customers
+        description: "One row per registered Northwind Outfitters customer account."
+        primary_key: [customer_id]
+        ai_context:
+          synonyms: ["accounts", "shoppers"]
+        fields:
+          - name: customer_id
+            datatype: String
+            description: "Customer key, format C-000123."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: customer_id}]}
+          - name: segment
+            datatype: String
+            description: "b2c, b2b_small or b2b_enterprise."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: segment}]}
+          - name: country
+            datatype: String
+            description: "Billing country name."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: country}]}
+          - name: registration_date
+            datatype: Date
+            description: "Date the account was created."
+            dimension: {is_time: true}
+            expression: {dialects: [{dialect: ANSI_SQL, expression: registration_date}]}
+          - name: is_active
+            datatype: Integer
+            description: "1 when the CRM marks the account active, else 0."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: is_active}]}
+      - name: orders
+        source: kestrel.orders
+        description: "One row per order header."
+        primary_key: [order_id]
+        ai_context:
+          instructions: "Exclude cancelled and returned orders for revenue; keep returned orders for GMV."
+          synonyms: ["purchases", "sales orders"]
+        fields:
+          - name: order_id
+            datatype: String
+            description: "Order key, format ORD-0000001."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: order_id}]}
+          - name: customer_id
+            datatype: String
+            description: "Customer who placed the order."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: customer_id}]}
+          - name: created_at
+            datatype: DateTime
+            description: "Order timestamp."
+            dimension: {is_time: true}
+            expression: {dialects: [{dialect: ANSI_SQL, expression: created_at}]}
+          - name: status
+            datatype: String
+            description: "pending, confirmed, shipped, delivered, cancelled or returned."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: status}]}
+          - name: channel
+            datatype: String
+            description: "web, mobile_app, phone or api."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: channel}]}
+          - name: items_total
+            datatype: Decimal
+            description: "Merchandise value before discount and shipping."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: items_total}]}
+          - name: discount_amount
+            datatype: Decimal
+            description: "Discount granted on the order."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: discount_amount}]}
+          - name: total_amount
+            datatype: Decimal
+            description: "Amount charged: items minus discount plus shipping."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: total_amount}]}
+      - name: order_items
+        source: kestrel.order_items
+        description: "One row per order line."
+        primary_key: [order_item_id]
+        fields:
+          - name: order_item_id
+            datatype: String
+            expression: {dialects: [{dialect: ANSI_SQL, expression: order_item_id}]}
+          - name: order_id
+            datatype: String
+            expression: {dialects: [{dialect: ANSI_SQL, expression: order_id}]}
+          - name: product_id
+            datatype: String
+            expression: {dialects: [{dialect: ANSI_SQL, expression: product_id}]}
+          - name: quantity
+            datatype: Integer
+            description: "Units on the line."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: quantity}]}
+          - name: line_total
+            datatype: Decimal
+            description: "Line value after the line discount."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: line_total}]}
+      - name: products
+        source: kestrel.products
+        description: "Product catalogue."
+        primary_key: [product_id]
+        fields:
+          - name: product_id
+            datatype: String
+            expression: {dialects: [{dialect: ANSI_SQL, expression: product_id}]}
+          - name: category
+            datatype: String
+            description: "Top-level merchandise category."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: category}]}
+          - name: price
+            datatype: Decimal
+            description: "List price in EUR."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: price}]}
+      - name: payments
+        source: kestrel.payments
+        description: "Payment attempts, one or more per order."
+        primary_key: [payment_id]
+        fields:
+          - name: payment_id
+            datatype: String
+            expression: {dialects: [{dialect: ANSI_SQL, expression: payment_id}]}
+          - name: order_id
+            datatype: String
+            expression: {dialects: [{dialect: ANSI_SQL, expression: order_id}]}
+          - name: amount
+            datatype: Decimal
+            description: "Payment amount in EUR."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: amount}]}
+          - name: method
+            datatype: String
+            description: "credit_card, debit_card, paypal, bank_transfer, apple_pay or invoice."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: method}]}
+          - name: status
+            datatype: String
+            description: "completed, failed, cancelled or refunded."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: status}]}
+    relationships:
+      - name: orders_to_customers
+        from: orders
+        to: customers
+        from_columns: [customer_id]
+        to_columns: [customer_id]
+      - name: order_items_to_orders
+        from: order_items
+        to: orders
+        from_columns: [order_id]
+        to_columns: [order_id]
+      - name: order_items_to_products
+        from: order_items
+        to: products
+        from_columns: [product_id]
+        to_columns: [product_id]
+      - name: payments_to_orders
+        from: payments
+        to: orders
+        from_columns: [order_id]
+        to_columns: [order_id]
+    metrics:
+      - name: net_revenue
+        description: "Order totals excluding cancelled and returned orders, in EUR."
+        datatype: Decimal
+        expression:
+          dialects:
+            - {dialect: ANSI_SQL, expression: "ROUND(SUM(CASE WHEN status NOT IN ('cancelled', 'returned') THEN total_amount ELSE 0 END), 2)"}
+        custom_extensions:
+          - vendor_name: AGNES
+            data: '{"dataset": "kestrel.orders", "display_name": "Net Revenue"}'
+      - name: order_count
+        description: "Number of orders that were not cancelled."
+        datatype: Integer
+        expression:
+          dialects:
+            - {dialect: ANSI_SQL, expression: "COUNT(*) FILTER (WHERE status <> 'cancelled')"}
+        custom_extensions:
+          - vendor_name: AGNES
+            data: '{"dataset": "kestrel.orders"}'
+      - name: average_order_value
+        description: "Mean order total of orders that were neither cancelled nor returned."
+        datatype: Decimal
+        expression:
+          dialects:
+            - {dialect: ANSI_SQL, expression: "ROUND(AVG(total_amount) FILTER (WHERE status NOT IN ('cancelled', 'returned')), 2)"}
+        custom_extensions:
+          - vendor_name: AGNES
+            data: '{"dataset": "kestrel.orders", "display_name": "Average Order Value"}'
+      - name: units_sold
+        description: "Units across all order lines."
+        datatype: Integer
+        expression:
+          dialects:
+            - {dialect: ANSI_SQL, expression: "SUM(quantity)"}
+        custom_extensions:
+          - vendor_name: AGNES
+            data: '{"dataset": "kestrel.order_items"}'
+      - name: refunded_amount
+        description: "Sum of refunded payments, in EUR."
+        datatype: Decimal
+        expression:
+          dialects:
+            - {dialect: ANSI_SQL, expression: "ROUND(SUM(amount) FILTER (WHERE status = 'refunded'), 2)"}
+        custom_extensions:
+          - vendor_name: AGNES
+            data: '{"dataset": "kestrel.payments"}'
+    custom_extensions:
+      - vendor_name: AGNES
+        data: |
+          {
+            "glossary": [
+              {"term": "Net Revenue", "definition": "Order totals after discounts, including shipping, excluding cancelled and returned orders. Ledger code AGNX-4201.", "see_also": ["Gross Merchandise Value"]},
+              {"term": "Gross Merchandise Value", "definition": "Merchandise value of non-cancelled orders before discounts and shipping; returned orders stay in.", "see_also": ["Net Revenue"]},
+              {"term": "Average Order Value", "definition": "Net revenue divided by the number of orders that were neither cancelled nor returned."},
+              {"term": "Order Status", "definition": "Lifecycle state of an order: pending, confirmed, shipped, delivered, cancelled or returned."},
+              {"term": "Returned Order", "definition": "A delivered order sent back by the customer; its payment is refunded within 14 days."},
+              {"term": "Cancelled Order", "definition": "An order stopped before shipping; its payment is voided and never counted as revenue."},
+              {"term": "Order Channel", "definition": "Where an order was placed: web, mobile_app, phone or api."},
+              {"term": "Customer Segment", "definition": "b2c for consumers, b2b_small for small businesses and b2b_enterprise for accounts with a framework contract."},
+              {"term": "Enterprise Account", "definition": "A b2b_enterprise customer. Northwind Outfitters invoices these accounts on 30-day terms, reference AGNX-4202."},
+              {"term": "Active Customer", "definition": "A customer whose CRM flag is_active equals 1."},
+              {"term": "Order Line", "definition": "One product on an order, with quantity, unit price and line discount."},
+              {"term": "Units Sold", "definition": "Sum of quantity across order lines."},
+              {"term": "Refund", "definition": "A payment in status refunded that returns money for a returned order."},
+              {"term": "Failed Payment", "definition": "A payment attempt that was declined; the customer usually retries with the same method."},
+              {"term": "Invoice Payment", "definition": "Payment method reserved for business customers; settled by bank transfer against an invoice."}
+            ],
+            "constraints": [
+              {"name": "exclude_cancelled_orders", "constraint_type": "required_filter", "rule": "status <> 'cancelled'", "severity": "warning", "metrics": ["order_count"]}
+            ]
+          }

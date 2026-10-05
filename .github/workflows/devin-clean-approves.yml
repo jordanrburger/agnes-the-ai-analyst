@@ -192,6 +192,19 @@ jobs:
           issues_re='found [1-9][0-9]* (new )?potential issue|Devin Review: [1-9][0-9]* security issue'
           verdict_re='Devin Review: No Issues Found|found [0-9]+ (new )?potential issue|Devin Review: [0-9]+ security issue'
 
+          verdict_still_holds() {
+            local latest
+            latest=$(gh api --paginate "repos/$REPO/pulls/$1/reviews?per_page=100" --jq '.[] | @json' \
+              | jq -cs --arg re "$verdict_re" '[.[]
+                  | select(.user.login == "devin-ai-integration[bot]")
+                  | select((.body // "") | test("This report is out of date") | not)
+                  | select((.body // "") | test($re))] | last // {}') || return 1
+            [ "$(jq -r '.id // ""' <<<"$latest")" = "$verdict_id" ] && return 0
+            jq -e --arg clean "$clean_re" --arg head "$head" \
+              '((.body // "") | test($clean)) and .commit_id == $head' <<<"$latest" >/dev/null
+          }
+
+          stale_approvals=$(mktemp)
           printf '%s\n' "$prs" | while read -r pr; do
             [ -n "$pr" ] || continue   # an empty poll is a valid, quiet run — not a failure
             n=$(jq -r '.number' <<<"$pr")
@@ -217,6 +230,7 @@ jobs:
                 | select((.body // "") | test($re))] | last // {}')
             verdict=$(jq -r '.body // ""' <<<"$verdict_review")
             verdict_sha=$(jq -r '.commit_id // ""' <<<"$verdict_review")
+            verdict_id=$(jq -r '.id // ""' <<<"$verdict_review")
             # Our own active approval (whichever identity approves: the bot token's
             # login or github-actions[bot]); an old one must never outlive a later
             # issue verdict, so it is looked up over all pages, never a window.
@@ -224,18 +238,42 @@ jobs:
                 | select(.state == "APPROVED" and (.user.login == $me or .user.login == "github-actions[bot]")) | .id] | last // ""')
             headline=$(printf '%s' "$verdict" | grep -oE 'Devin Review: No Issues Found|found [0-9]+ (new )?potential issues?|Devin Review: [0-9]+ security issues?' | head -1 || true)
 
-            # Findings fixed but never re-verdicted: all of Devin's threads resolved
-            # and commits after the reviewed one. Not for security verdicts (no threads).
             if printf '%s' "$verdict" | grep -Eq 'found [1-9][0-9]* (new )?potential issue' \
-               && [ -n "$verdict_sha" ] && [ "$verdict_sha" != "$head" ]; then
+               && [ -n "$verdict_sha" ]; then
               # "Moved past" means the head DESCENDS from the reviewed commit (compare
               # status "ahead"). A rewound or rewritten branch ("behind", "diverged", or
               # a commit GitHub no longer knows) proves nothing and keeps the findings open.
-              relation=$(GH_TOKEN="$ACTIONS_TOKEN" gh api "repos/$REPO/compare/$verdict_sha...$head" --jq '.status' 2>/dev/null || true)
-              case "$relation" in ahead|behind|identical|diverged) ;; *) relation="unknown" ;; esac
+              if [ "$verdict_sha" = "$head" ]; then
+                relation="identical"
+              else
+                relation=$(GH_TOKEN="$ACTIONS_TOKEN" gh api "repos/$REPO/compare/$verdict_sha...$head" --jq '.status' 2>/dev/null || true)
+                case "$relation" in ahead|behind|identical|diverged) ;; *) relation="unknown" ;; esac
+              fi
               witness="head moved on"
               open_threads=""   # per-PR; never inherit the previous PR's verdict
-              if [ "$relation" != "ahead" ]; then
+              if [ "$relation" = "identical" ]; then
+                claimed=$(printf '%s' "$headline" | grep -oE '[0-9]+' | head -1)
+                answered=""
+                if [[ "$verdict_id" =~ ^[0-9]+$ ]]; then
+                  answered=$(gh api graphql -f owner="$owner" -f name="$name" -F number="$n" -f query='
+                    query($owner: String!, $name: String!, $number: Int!) {
+                      repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+                        reviewThreads(first: 100) { totalCount nodes { isResolved comments(first: 1) {
+                          nodes { author { login } body pullRequestReview { databaseId } } } } } } } }' \
+                    --jq ".data.repository.pullRequest.reviewThreads
+                          | if .totalCount > (.nodes | length) then \"unknown\"
+                            else ([.nodes[] | select(.isResolved
+                                     and .comments.nodes[0].pullRequestReview.databaseId == $verdict_id
+                                     and (.comments.nodes[0].body // \"\" | startswith(\"<!-- devin-review-comment \")))] | length | tostring)
+                            end")
+                fi
+                if [[ "$answered" =~ ^[0-9]+$ ]] && [ "$answered" -ge "$claimed" ]; then
+                  witness="head is the reviewed commit and each of its $claimed finding(s) has a resolved thread"
+                else
+                  echo "#$n: Devin said \"$headline\" at the head ${head:0:9}; ${answered:-no} resolved thread(s) of that review answer its $claimed finding(s) — findings stay open"
+                  open_threads="n/a"
+                fi
+              elif [ "$relation" != "ahead" ]; then
                 # Not provably moved past (a rebase makes the head "diverged" although
                 # every fix is still in it). Fall back to Devin's own analysis of THIS
                 # head: a "Devin Review" success status at least two minutes old and no
@@ -312,10 +350,34 @@ jobs:
               fi
             elif printf '%s' "$verdict" | grep -Eq "$clean_re"; then
               if [ -n "$ours" ]; then echo "#$n: Devin says \"$headline\"; already approved ($ours)"; continue; fi
-              gh pr review "$n" --repo "$REPO" --approve --body \
-                "Approved for an organization member's pull request on Devin's verdict \"$headline\" (PR head ${head:0:9}; see .github/workflows/devin-clean-approves.yml). Dismissed again if a later Devin review lists issues."
+              if ! verdict_still_holds "$n"; then
+                echo "#$n: Devin's latest verdict changed while this run decided; the next poll decides again"
+                continue
+              fi
+              approval=$(gh api -X POST "repos/$REPO/pulls/$n/reviews" -f event=APPROVE -f body="Approved for an organization member's pull request on Devin's verdict \"$headline\" (PR head ${head:0:9}; see .github/workflows/devin-clean-approves.yml). Dismissed again if a later Devin review lists issues." --jq '.id')
+              if ! verdict_still_holds "$n"; then
+                dismissed=""
+                for attempt in 1 2 3; do
+                  if gh api -X PUT "repos/$REPO/pulls/$n/reviews/$approval/dismissals" \
+                       -f message="Dismissed: Devin posted a newer verdict while this approval was being granted. The next poll decides again." >/dev/null; then
+                    dismissed="yes"; break
+                  fi
+                  sleep "$attempt"
+                done
+                if [ -n "$dismissed" ]; then
+                  echo "#$n: Devin's latest verdict changed while approving; dismissed our approval $approval"
+                else
+                  echo "::error::#$n: Devin's latest verdict changed while approving and approval $approval could not be dismissed; it stays active until a poll dismisses it"
+                  echo "$n" >> "$stale_approvals"
+                fi
+                continue
+              fi
               echo "#$n: Devin says \"$headline\"; approved"
             else
               echo "#$n: no Devin verdict yet; nothing to do"
             fi
           done
+          if [ -s "$stale_approvals" ]; then
+            echo "stale approvals left active on: $(tr '\n' ' ' < "$stale_approvals")"
+            exit 1
+          fi

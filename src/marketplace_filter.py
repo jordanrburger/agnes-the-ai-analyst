@@ -46,6 +46,7 @@ import duckdb
 from app.auth.access import _user_group_ids
 from app.utils import get_marketplaces_dir, get_store_dir
 from src.marketplace import (
+    BUILTIN_MARKETPLACE_SLUG,
     is_external_plugin_source,
     is_safe_plugin_name,
     is_safe_plugin_source,
@@ -83,6 +84,20 @@ MAX_MANIFEST_NAME_LEN = 64
 # v3: executable files keep their exec bit (ZIP external_attr 755 / git tree
 #     mode 100755) — same bytes, different packaging, so caches must roll.
 SERVED_FORMAT_VERSION = 3
+
+
+_FEATURE_GATED_PLUGINS: dict[tuple[str, str], str] = {
+    (BUILTIN_MARKETPLACE_SLUG, "artifact-publisher"): "artifacts",
+}
+
+
+def plugin_disabled_on_this_instance(marketplace_id: str, plugin_name: str) -> bool:
+    from app.switches import switch_value
+
+    switch_name = _FEATURE_GATED_PLUGINS.get((marketplace_id, plugin_name))
+    if switch_name is None:
+        return False
+    return not switch_value(switch_name)
 
 
 def _contained_plugin_dir(root: Path, slug: str, name: str, source: Any = None) -> Optional[Path]:
@@ -419,6 +434,8 @@ def resolve_allowed_plugins(conn: duckdb.DuckDBPyConnection, user: dict) -> List
     for row in rows:
         marketplace_id = row["marketplace_id"]
         name = row["name"]
+        if plugin_disabled_on_this_instance(marketplace_id, name):
+            continue
         slug = marketplace_id  # registry.id IS the slug (see src/marketplace.py)
         raw = _resolve_raw(row.get("raw"))
         plugin_dir = _contained_plugin_dir(root, slug, name, source=raw.get("source"))
@@ -645,6 +662,8 @@ def _entries_for_grant_keys(keys: frozenset[str]) -> List[dict]:
         slug = row["marketplace_id"]
         name = row["name"]
         if f"{slug}/{name}" not in keys or row.get("admin_disabled"):
+            continue
+        if plugin_disabled_on_this_instance(slug, name):
             continue
         raw = _resolve_raw(row.get("raw"))
         plugin_dir = _contained_plugin_dir(root, slug, name, source=raw.get("source"))

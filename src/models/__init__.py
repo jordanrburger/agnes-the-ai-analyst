@@ -72,6 +72,7 @@ from src.models.graph_collection_stats import (
 from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasSource, IngestRun
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_group_sync_state import GoogleGroupSyncState
+from src.models.group_sync_state import GroupSyncState
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.jobs import Job
 from src.models.knowledge import (
@@ -166,9 +167,33 @@ from src.models.telemetry import (
 )
 from src.models.user_journey import UserJourneyState
 from src.models.vault import SystemSecret
+from src.models.wallet import (
+    Merchant,
+    SpendingMandate,
+    Wallet,
+    WalletAllowance,
+    WalletChainEvent,
+    WalletJournalEntry,
+    WalletNotice,
+    WalletPurchase,
+)
+from src.models.wallet_access import AccessCredential, AccessUsage, PurchasedAccess, PurchasedAccessGroup
 from src.models.web_journeys import WebJourneySample
+from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "AccessCredential",
+    "AccessUsage",
+    "PurchasedAccess",
+    "PurchasedAccessGroup",
+    "Merchant",
+    "SpendingMandate",
+    "Wallet",
+    "WalletAllowance",
+    "WalletChainEvent",
+    "WalletJournalEntry",
+    "WalletNotice",
+    "WalletPurchase",
     "AccessPolicyRevision",
     "Agent",
     "AgentArtifact",
@@ -242,6 +267,7 @@ __all__ = [
     "FileCorpus",
     "GlossaryTerm",
     "GoogleGroupSyncState",
+    "GroupSyncState",
     "IdempotencyKey",
     "IngestRun",
     "InstanceTemplate",
@@ -293,6 +319,7 @@ __all__ = [
     "SessionFacetEmbedding",
     "SessionProcessorState",
     "SessionSavedView",
+    "UiPreviewFeedback",
     "SessionTopic",
     "SessionTopicAssignment",
     "SessionTopicRun",

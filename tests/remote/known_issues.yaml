@@ -1,0 +1,372 @@
+test_chat_stream.py::test_long_answer_turn_completes:
+  finding: C4-001
+  issue: '#3222'
+  note: long streamed chat answers are cut at about 1.5k chars with engine_error
+test_boundaries.py::test_group_rename_names[R5-G11-rename_blank]:
+  finding: W2A-001
+  issue: ''
+  note: group PATCH accepts a whitespace-only name and stores ""
+test_boundaries.py::test_group_rename_names[R5-G13-rename_empty]:
+  finding: W2A-001
+  issue: ''
+  note: group PATCH accepts an empty name and stores ""
+test_boundaries.py::test_group_rename_names[R5-G16-rename_single_space]:
+  finding: W2A-001
+  issue: ''
+  note: group PATCH accepts a single-space name and stores ""
+test_boundaries.py::test_group_rename_collision_wording[R5-G14-rename_blank_while_another_is_blank]:
+  finding: W2A-002
+  issue: ''
+  note: group rename collision on Postgres answers 409 with the DuckDB-only members/grants message
+test_boundaries.py::test_group_rename_collision_wording[R5-G17-rename_collides_with_blank_name]:
+  finding: W2A-002
+  issue: ''
+  note: group rename collision on Postgres answers 409 with the DuckDB-only members/grants message
+test_boundaries.py::test_collection_create_names[R5-C14-name_padded_trimmed]:
+  finding: W2A-004
+  issue: ''
+  note: POST /api/collections stores the name untrimmed while PATCH trims
+test_boundaries.py::test_collection_create_names[R5-C16-name_padded_trimmed_again]:
+  finding: W2A-004
+  issue: ''
+  note: POST /api/collections stores the name untrimmed while PATCH trims
+test_boundaries.py::test_agent_create_names[R5-A13-auto_slug_from_70_char_name]:
+  finding: W2A-003
+  issue: ''
+  note: agent slug auto-derived from a long name exceeds the 64-char slug grammar
+test_boundaries.py::test_agent_create_names[R5-A14-auto_slug_from_120_char_name]:
+  finding: W2A-003
+  issue: ''
+  note: agent slug auto-derived from a long name exceeds the 64-char slug grammar
+test_boundaries.py::test_agent_create_names[R5-A17-auto_slug_from_80_char_name]:
+  finding: W2A-003
+  issue: ''
+  note: agent slug auto-derived from a long name exceeds the 64-char slug grammar
+test_findings.py::test_sample_renders_dates_as_dates:
+  finding: C6-005
+  issue: ''
+  note: ''
+test_findings.py::test_graph_off_rest_speaks_graph_vocabulary:
+  finding: C6-007
+  issue: ''
+  note: ''
+test_findings.py::test_graph_off_mcp_speaks_graph_vocabulary:
+  finding: C6-007
+  issue: ''
+  note: ''
+test_findings.py::test_memory_contradicting_facts_are_not_swallowed:
+  finding: C8-005
+  issue: '#3226'
+  note: ''
+test_findings.py::test_access_policy_on_collection_table_serves_schema:
+  finding: C2-F2
+  issue: '#3223'
+  note: ''
+test_findings.py::test_new_token_reveal_is_visible:
+  finding: W2B-01
+  issue: '#3227'
+  note: ''
+test_findings.py::test_token_reveal_gives_cli_guidance:
+  finding: W2B-22
+  issue: '#3227'
+  note: ''
+test_findings.py::test_whats_new_links_resolve:
+  finding: W2B-18
+  issue: ''
+  note: ''
+test_findings.py::test_library_search_finds_tables_by_name:
+  finding: W2B-19
+  issue: ''
+  note: ''
+test_findings.py::test_catalog_description_names_no_internal_id:
+  finding: W2B-20
+  issue: ''
+  note: ''
+test_findings.py::test_table_page_offers_route_to_full_data:
+  finding: W2B-21
+  issue: ''
+  note: ''
+test_chat_turns.py::test_f2_stop_with_queued_turn_still_answers_queued:
+  finding: C5-001
+  issue: ''
+  note: ''
+test_chat_turns.py::test_f3_targeted_cancel_drops_only_the_queued_turn:
+  finding: C5-002
+  issue: ''
+  note: ''
+test_chat_turns.py::test_c5_003_late_cancel_after_answer_is_silent:
+  finding: C5-003
+  issue: ''
+  note: ''
+test_cli.py::test_whoami_with_a_revoked_token_says_rejected:
+  finding: C6-004
+  issue: ''
+  note: ''
+test_cli.py::test_snapshot_estimate_does_not_print_zero_for_an_unknown_estimate:
+  finding: C6-006
+  issue: ''
+  note: ''
+test_cli.py::test_pull_outside_a_workspace_names_the_problem:
+  finding: C6-008
+  issue: ''
+  note: ''
+ui/test_pages.py::test_no_horizontal_scroll[chromium-768-library]:
+  finding: W2B-13
+  issue: '#3236'
+  note: library page scrolls sideways
+ui/test_pages.py::test_no_horizontal_scroll[webkit-375-library]:
+  finding: W2B-13
+  issue: '#3236'
+  note: library page scrolls sideways
+ui/test_pages.py::test_no_horizontal_scroll[webkit-768-library]:
+  finding: W2B-13
+  issue: '#3236'
+  note: library page scrolls sideways
+ui/test_pages.py::test_no_horizontal_scroll[chromium-375-whats_new]:
+  finding: W2B-14
+  issue: ''
+  note: what's new page scrolls sideways
+ui/test_pages.py::test_no_horizontal_scroll[webkit-375-whats_new]:
+  finding: W2B-14
+  issue: ''
+  note: what's new page scrolls sideways
+ui/test_pages.py::test_no_horizontal_scroll[chromium-375-admin_activity]:
+  finding: W2B-15
+  issue: '#3236'
+  note: admin activity KPI row wider than the screen
+ui/test_pages.py::test_no_horizontal_scroll[chromium-375-agent_builder]:
+  finding: RC1-UI-03
+  issue: '#3236'
+  note: agent builder scrolls 6px sideways at 375px
+ui/test_pages.py::test_no_serious_axe_violations[chromium-375-admin_users]:
+  finding: RC1-UI-02
+  issue: '#3237'
+  note: admin users page has a region the keyboard cannot scroll at 375px
+ui/test_pages.py::test_no_serious_axe_violations[chromium-375-chat]:
+  finding: RC1-UI-01
+  issue: '#3237'
+  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
+ui/test_pages.py::test_no_serious_axe_violations[chromium-768-chat]:
+  finding: RC1-UI-01
+  issue: '#3237'
+  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
+ui/test_pages.py::test_no_serious_axe_violations[chromium-1440-chat]:
+  finding: RC1-UI-01
+  issue: '#3237'
+  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
+ui/test_pages.py::test_no_horizontal_scroll[firefox-375-admin_activity]:
+  finding: W2B-15
+  issue: '#3236'
+  note: admin activity KPI row wider than the screen
+ui/test_pages.py::test_no_horizontal_scroll[firefox-375-agent_builder]:
+  finding: RC1-UI-03
+  issue: '#3236'
+  note: agent builder scrolls 6px sideways at 375px
+ui/test_pages.py::test_no_serious_axe_violations[firefox-375-admin_users]:
+  finding: RC1-UI-02
+  issue: '#3237'
+  note: admin users page has a region the keyboard cannot scroll at 375px
+ui/test_pages.py::test_no_serious_axe_violations[firefox-375-chat]:
+  finding: RC1-UI-01
+  issue: '#3237'
+  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
+ui/test_pages.py::test_no_serious_axe_violations[firefox-768-chat]:
+  finding: RC1-UI-01
+  issue: '#3237'
+  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
+ui/test_pages.py::test_no_serious_axe_violations[firefox-1440-chat]:
+  finding: RC1-UI-01
+  issue: '#3237'
+  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
+ui/test_pages.py::test_no_horizontal_scroll[webkit-375-admin_activity]:
+  finding: W2B-15
+  issue: '#3236'
+  note: admin activity KPI row wider than the screen
+ui/test_pages.py::test_no_horizontal_scroll[webkit-375-agent_builder]:
+  finding: RC1-UI-03
+  issue: '#3236'
+  note: agent builder scrolls 6px sideways at 375px
+ui/test_pages.py::test_no_serious_axe_violations[webkit-375-admin_users]:
+  finding: RC1-UI-02
+  issue: '#3237'
+  note: admin users page has a region the keyboard cannot scroll at 375px
+ui/test_pages.py::test_no_serious_axe_violations[webkit-375-chat]:
+  finding: RC1-UI-01
+  issue: '#3237'
+  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
+ui/test_pages.py::test_no_serious_axe_violations[webkit-768-chat]:
+  finding: RC1-UI-01
+  issue: '#3237'
+  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
+ui/test_pages.py::test_no_serious_axe_violations[webkit-1440-chat]:
+  finding: RC1-UI-01
+  issue: '#3237'
+  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
+test_content_store.py::test_put_replaces_docs:
+  finding: N07
+  issue: ''
+  note: PUT /api/store/entities/{id} ignores docs; doc_paths unchanged after a docs upload
+test_content_issues.py::test_comment_uploads_have_cli_and_mcp_equivalents:
+  finding: N07
+  issue: ''
+  note: issue comment uploads have no CLI command and no MCP tool
+test_content_collections.py::test_corpus_file_is_processed[kestrel-operations-workbook.xlsx]:
+  finding: NEW-INGEST-3
+  issue: '#3243'
+  note: read_xlsx type inference rejects a workbook whose sparse text column starts empty
+test_content_collections.py::test_tabular_file_becomes_a_queryable_table[kestrel-operations-workbook.xlsx]:
+  finding: NEW-INGEST-3
+  issue: '#3243'
+  note: xlsx with a sparse text column is rejected, no derived table
+test_content_collections.py::test_bulk_zip_members:
+  finding: NEW-INGEST-4
+  issue: '#3231'
+  note: tabular bundle members race on the collection extract.duckdb and are rejected
+test_content_collections.py::test_tabular_planted_token_is_searchable[audit-events-2026-09.jsonl::KESTREL-6486]:
+  finding: N01
+  issue: '#3239'
+  note: tabular uploads get no text chunks, contents not searchable
+test_content_collections.py::test_tabular_planted_token_is_searchable[audit-events-2026-09.jsonl::KESTREL-1856]:
+  finding: N01
+  issue: '#3239'
+  note: tabular uploads get no text chunks, contents not searchable
+test_content_collections.py::test_tabular_planted_token_is_searchable[support-tickets-2026-09.json::KESTREL-3179]:
+  finding: N01
+  issue: '#3239'
+  note: tabular uploads get no text chunks, contents not searchable
+test_content_collections.py::test_tabular_planted_token_is_searchable[support-tickets-2026-09.json::KESTREL-5859]:
+  finding: N01
+  issue: '#3239'
+  note: tabular uploads get no text chunks, contents not searchable
+test_content_collections.py::test_tabular_planted_token_is_searchable[kestrel-operations-workbook.xlsx::KESTREL-7758]:
+  finding: N01
+  issue: '#3239'
+  note: xlsx sheets beyond the first and tabular text are not indexed
+test_content_collections.py::test_tabular_planted_token_is_searchable[kestrel-operations-workbook.xlsx::KESTREL-1575]:
+  finding: N01
+  issue: '#3239'
+  note: tabular uploads get no text chunks, contents not searchable
+test_content_collections.py::test_planted_token_is_searchable[northwind-renewal-thread.eml::KESTREL-2364]:
+  finding: N01
+  issue: '#3239'
+  note: eml attachments are skipped without telling the uploader
+test_content_collections.py::test_planted_token_is_in_preview[northwind-renewal-thread.eml::KESTREL-2364]:
+  finding: N01
+  issue: '#3239'
+  note: eml attachment text is not extracted
+test_content_collections.py::test_chat_accepted_format_is_accepted_by_collections[platform-architecture.svg]:
+  finding: N02
+  issue: '#3240'
+  note: chat accepts it, collections reject it (422)
+test_content_collections.py::test_chat_accepted_format_is_accepted_by_collections[regional-targets-2026.xls]:
+  finding: N02
+  issue: '#3240'
+  note: chat accepts it, collections reject it (422)
+test_content_collections.py::test_cli_offers_collection_move_and_publish:
+  finding: N07
+  issue: ''
+  note: no agnes collections move/publish
+test_content_collections.py::test_mcp_offers_collection_move_and_publish:
+  finding: N07
+  issue: ''
+  note: no MCP collection move/publish tool
+test_content_tables.py::test_sample_tables_load_with_expected_rows[xs]:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
+test_content_tables.py::test_sample_tables_load_with_expected_rows[s]:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
+test_content_tables.py::test_tabular_file_loads_and_passes_checks[tabular/store_kpis_wide.parquet]:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
+test_content_tables.py::test_unregister_removes_sample_tables:
+  finding: NEW-TABLES-2
+  issue: '#3244'
+  note: unregistered collection table stays queryable by admin
+test_content_memory.py::test_memory_create_has_cli_and_mcp_equivalent:
+  finding: N07
+  issue: ''
+  note: POST /api/memory has no CLI or MCP equivalent
+test_content_chat.py::test_n07_cli_offers_chat_upload_attach:
+  finding: N07
+  issue: ''
+  note: no CLI for POST /api/chat/uploads/{id}/attach
+test_content_chat.py::test_n07_cli_offers_session_file_save_or_publish:
+  finding: N07
+  issue: ''
+  note: no CLI for Files drawer save-artefact/publish
+test_content_chat.py::test_n07_mcp_offers_chat_attach_and_save:
+  finding: N07
+  issue: ''
+  note: no MCP tool for chat upload attach or session-file save
+test_content_chat.py::test_register_as_table[regional-targets-2026]:
+  finding: NEW-CHAT-2
+  issue: '#3243'
+  note: register_as_table on .xls answers 500; read_xlsx cannot open BIFF
+test_content_sessions.py::test_listed_session_file_downloads_as_listed:
+  finding: NEW-SESS-1
+  issue: ''
+  note: processed rows list session_file as <uid>/<file>; the admin user page download link built from it gets 400
+test_content_metrics.py::test_metric_import_read_back_and_value[support/csat_score]:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
+test_content_metrics.py::test_metric_import_read_back_and_value[support/median_first_response_hours]:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
+test_content_metrics.py::test_metric_import_read_back_and_value[support/ticket_resolution_rate]:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
+test_content_semantic.py::test_projected_metric_values_match_manifest[northwind_commerce]:
+  finding: C2-F1/BUG-1
+  issue: '#3223'
+  note: projection composes metric SQL against the registry name; the collection view is named by table_id (400 for admin)
+test_content_semantic.py::test_projected_metric_values_match_manifest[northwind_marketing]:
+  finding: C2-F1/BUG-1
+  issue: '#3223'
+  note: projection composes metric SQL against the registry name; the collection view is named by table_id (400 for admin)
+test_content_semantic.py::test_projected_metric_values_match_manifest[northwind_support]:
+  finding: C2-F1/BUG-1
+  issue: '#3223'
+  note: projection composes metric SQL against the registry name; the collection view is named by table_id (400 for admin)
+test_content_store.py::test_upload_keeps_private_item_owner_only[plugin]:
+  finding: NEW-STORE-2
+  issue: ''
+  note: name-by-username over 64 chars fails the plugin.json name check (422 validation_failed)
+test_content_store.py::test_bundle_roundtrip_matches_upload[plugin]:
+  finding: NEW-STORE-2
+  issue: ''
+  note: name-by-username over 64 chars fails the plugin.json name check (422 validation_failed)
+test_content_store.py::test_archive_delete[plugin]:
+  finding: NEW-STORE-2
+  issue: ''
+  note: name-by-username over 64 chars fails the plugin.json name check (422 validation_failed)
+test_content_collections.py::test_sample_tables_load_with_expected_row_counts:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
+test_content_semantic.py::test_model_reads_back[northwind_support]:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
+test_content_semantic.py::test_model_projects_metrics[northwind_support]:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
+test_content_semantic.py::test_model_projects_glossary[northwind_support]:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
+test_content_semantic.py::test_model_projects_columns[northwind_support]:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
+test_content_semantic.py::test_model_links_to_package_and_gates_readers[northwind_support]:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable

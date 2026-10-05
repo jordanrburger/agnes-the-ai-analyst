@@ -153,6 +153,13 @@ def test_empty_queue_uses_the_shared_empty_state(web_client, monkeypatch):
     assert "state-panel--neutral" in block
 
 
+def test_legacy_mirror_answers_the_same_page(web_client):
+    _, admin_cookies = _create_admin(web_client)
+    r = web_client.get("/_legacy/admin/store", cookies=admin_cookies)
+    assert r.status_code == 200
+    assert 'href="/admin/store/submissions"' in r.text
+
+
 def test_agent_share_requests_zone_disabled_on_duckdb_backend(web_client):
     """Track C6's approval queue is PG-only (A3 ratchet) — on this DuckDB-
     backed fixture the zone must say so rather than 501ing the whole page

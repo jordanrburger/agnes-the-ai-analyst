@@ -106,6 +106,31 @@ examples of good submissions are at [Submission examples](/store/examples).
 Already have a packaged plugin (a `.zip`)? Upload it at
 [/store/new](/store/new), or attach it in the Builder's plugin flow.
 
+A skill with supporting files — a `SKILL.md` and, say, a `reference/` folder
+beside it — is also uploaded as a `.zip`, because the Builder's skill flow
+takes one Markdown file. Zip the folder that holds `SKILL.md`, open
+[/store/new](/store/new) and keep the type on **Skill**. The supporting files
+ship with the skill, and it needs no `plugin.json` — that file belongs to
+plugins only.
+
+### Publishing a content system
+
+A content system — a guide to how a kind of document is composed and
+written, used when publishing [Artifacts](/artifacts) — is a skill with a
+fixed shape: one `content-system.json` file describing the outline, method,
+voice and checklist. {{ brand }} writes the skill's instructions from that
+file for you, so you never edit them by hand, and the skill carries no other
+files. Publish it from the command line:
+
+```bash
+agnes content-system publish --payload content-system.json            # for everyone, after review
+agnes content-system publish --payload content-system.json --private  # only you
+agnes content-system update <id> --payload content-system.json        # a new version
+```
+
+A content system keeps the name it was published with. It can be published
+or changed only by you, not by an agent working inside a chat.
+
 ### Updating what you published
 
 A skill, agent template or plugin you published can be updated in place:
@@ -123,6 +148,7 @@ agnes library list --filter kind=skill   # the skills in your Library
 agnes library add skill <id>             # add one to your stack
 agnes marketplace search -q "pdf"        # search curated and community items
 agnes store publish-md my-skill ./SKILL.md --type skill   # publish from one Markdown file
+agnes store upload skill ./my-skill.zip  # publish a skill folder with supporting files
 agnes store status <id> --wait           # follow the review
 agnes store mine                         # download a copy of what you have published
 ```
@@ -138,7 +164,8 @@ agnes store mine                         # download a copy of what you have publ
   one or two sentences.
 - **Keep the body lean.** Give the steps, the rules and one good example.
   Very long skills are flagged by the review; move background material into
-  a separate reference file inside a plugin.
+  reference files beside `SKILL.md` and upload the folder as a `.zip` (see
+  *Building your own* above).
 - **Be concrete about your data.** Name the tables, metrics and definitions
   to use, and the ones to avoid. Point at the organization's metric
   definitions rather than restating formulas that may drift.

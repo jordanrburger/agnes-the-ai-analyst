@@ -230,3 +230,28 @@ class TestCaseFoldingDoesNotLoseOrMisquoteMatches:
 
         assert not _line_may_hide_a_match('{"type":"user","message":{"content":"plain ascii\\nwith a newline"}}')
         assert _line_may_hide_a_match('{"content":"Stra\\u00dfe"}')
+
+
+def test_codex_tool_output_and_arguments_are_searchable():
+    from src.session_search import _texts
+
+    output = {"type": "response_item", "payload": {"type": "function_call_output", "output": "total invoice-784"}}
+    assert list(_texts(output)) == [("tool", "total invoice-784")]
+    structured = {
+        "type": "response_item",
+        "payload": {"type": "function_call_output", "output": {"content": "exit 0\ninvoice-785"}},
+    }
+    assert ("tool", "exit 0\ninvoice-785") in list(_texts(structured))
+    message = {
+        "type": "response_item",
+        "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "hi"}]},
+    }
+    assert list(_texts(message)) == [("assistant", "hi")]
+    assert list(_texts({"type": "response_item", "payload": {"type": "function_call_output", "output": 7}})) == []
+    custom = {
+        "type": "response_item",
+        "payload": {"type": "custom_tool_call_output", "output": [{"type": "input_text", "text": "invoice-786"}]},
+    }
+    assert list(_texts(custom)) == [("tool", "invoice-786")]
+    strings = {"type": "response_item", "payload": {"type": "function_call_output", "output": ["a", "invoice-787"]}}
+    assert list(_texts(strings)) == [("tool", "a"), ("tool", "invoice-787")]

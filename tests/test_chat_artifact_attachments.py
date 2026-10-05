@@ -46,10 +46,14 @@ def world(monkeypatch):
         # The grant resolver, keyed by artifact id: only the granted one.
         "levels": {"art_granted": "read"},
         "external_access": "allow",
+        "enabled": True,
     }
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: state["repo"])
     monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: state["levels"].get(pub["id"]))
-    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": state["external_access"]})
+    monkeypatch.setattr(
+        "app.instance_config.artifacts_config",
+        lambda: {"external_access": state["external_access"], "enabled": state["enabled"]},
+    )
     return state
 
 
@@ -166,6 +170,19 @@ def test_an_unknown_ref_or_an_artifact_with_no_published_version_is_refused(worl
     with pytest.raises(AttachmentRefused) as exc:
         resolve_attachments(USER, [ref])
     assert exc.value.reason == "artifact_not_found"
+
+
+def test_no_artifact_attaches_while_the_switch_is_off(world):
+    from app.chat.artifact_attachments import AttachmentRefused, resolve_attachments
+
+    world["enabled"] = False
+    with pytest.raises(AttachmentRefused) as exc:
+        resolve_attachments(USER, ["art_granted"])
+    assert exc.value.reason == "artifact_not_found"
+    assert resolve_attachments(USER, []) == []
+
+    world["enabled"] = True
+    assert resolve_attachments(USER, ["art_granted"])[0].artifact_id == "art_granted"
 
 
 def test_one_unreadable_ref_refuses_the_whole_message(world):
@@ -393,6 +410,43 @@ def test_compose_user_msg_refuses_an_unreadable_ref_with_an_error_and_a_nack(wor
     assert err["kind"] == "artifact_not_found" and err["client_msg_id"] == "s2" and err["persisted"] is False
     assert "art_public" not in json.dumps(ws.sent) and "Q3" not in json.dumps(ws.sent)
     assert ws.sent[1] == {"type": "user_message_nack", "client_msg_id": "s2", "reason": "artifact_not_found"}
+
+
+def test_compose_user_msg_refuses_a_staged_artifact_once_the_switch_is_off(world, monkeypatch):
+    import asyncio
+
+    from app.api import chat as chat_mod
+
+    _users(monkeypatch)
+    monkeypatch.setattr(chat_mod, "log_safe", lambda **kw: None)
+
+    def send() -> tuple[object, _Ws]:
+        ws = _Ws()
+        out = asyncio.run(
+            chat_mod._compose_user_msg(
+                ws,
+                _SessionRepo(),
+                "chat-1",
+                USER["email"],
+                "Compare.",
+                None,
+                raw_artifacts=[{"ref": "art_granted"}],
+                client_msg_id="s9",
+            )
+        )
+        return out, ws
+
+    out, ws = send()
+    assert out is not None and ws.sent == []
+
+    world["enabled"] = False
+    out, ws = send()
+    assert out is None
+    assert ws.sent[1] == {"type": "user_message_nack", "client_msg_id": "s9", "reason": "artifact_not_found"}
+
+    world["enabled"] = True
+    out, ws = send()
+    assert out is not None and ws.sent == []
 
 
 def test_compose_user_msg_refuses_more_than_five_as_invalid(world, monkeypatch):

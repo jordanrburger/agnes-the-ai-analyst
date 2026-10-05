@@ -1,2 +1,0 @@
-### Changed
-- The artifact Context map is redrawn: small typed nodes (current artifact, final and draft artifacts, decisions coloured by outcome), thin edges per link kind, wrapped labels, a card-coloured canvas and an always-visible side panel with a Force/Rings switch, neighbours, legend and totals. Selecting a node keeps its neighbours in focus and fades the rest. Zooming needs Ctrl/Cmd+scroll or the zoom buttons, so the map no longer captures page scrolling.

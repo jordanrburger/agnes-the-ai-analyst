@@ -133,8 +133,8 @@ user sees there, and when to send them.
 
 ## Account & help (user menu)
 
-- `/me/profile` — profile, API tokens, group memberships, and (for admins)
-  the admin-mode toggle.
+- `/me/profile` — profile (including the editable display name), API tokens,
+  group memberships, and (for admins) the admin-mode toggle.
 - `/auth/password/change` — self-serve password change (user menu →
   *Change password*); only present when password sign-in is enabled.
 - `/me/connections` — the user's own data-source and MCP connections.

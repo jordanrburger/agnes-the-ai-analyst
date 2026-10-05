@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+import hashlib
+import uuid
+
+import pytest
+from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
+
+from app.auth.dependencies import get_current_user, require_human_credential
+from app.auth.jwt import create_access_token
+from app.auth.session_principal import AgentPrincipal
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
+
+    from src.db import get_system_db
+    from src.repositories import agents_repo
+    from src.repositories.users import UserRepository
+
+    conn = get_system_db()
+    UserRepository(conn).create(id="owner1", email="owner@test.com", name="Owner")
+    conn.close()
+    agent = agents_repo().get_or_create_default("owner1")
+
+    app = FastAPI()
+
+    @app.get("/api/v1/agents/probe")
+    @app.get("/probe")
+    def probe(user=Depends(require_human_credential)):
+        return {"ok": True}
+
+    return {"app": app, "client": TestClient(app), "agent_id": agent["id"]}
+
+
+def _headers(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _pat(surface: str = "all", typ: str = "pat", agent_id: str | None = None) -> str:
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    extra = {"agent_id": agent_id} if agent_id else None
+    token = create_access_token(
+        user_id="owner1", email="owner@test.com", token_id=token_id, typ=typ, extra_claims=extra
+    )
+    access_token_repo().create(
+        id=token_id,
+        user_id="owner1",
+        name="t",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        **({"agent_id": agent_id} if agent_id else {"surface": surface}),
+    )
+    return token
+
+
+def test_interactive_session_allowed(env):
+    token = create_access_token(user_id="owner1", email="owner@test.com")
+    assert env["client"].get("/probe", headers=_headers(token)).status_code == 200
+
+
+def test_full_surface_pat_allowed(env):
+    assert env["client"].get("/probe", headers=_headers(_pat("all"))).status_code == 200
+
+
+def test_stack_pat_forbidden(env):
+    assert env["client"].get("/probe", headers=_headers(_pat("stack"))).status_code == 403
+
+
+def test_agent_pat_forbidden(env):
+    token = _pat("all", typ="agent_pat", agent_id=env["agent_id"])
+    assert env["client"].get("/api/v1/agents/probe", headers=_headers(token)).status_code == 403
+
+
+def test_agent_principal_forbidden(env):
+    principal = AgentPrincipal.__new__(AgentPrincipal)
+    env["app"].dependency_overrides[get_current_user] = lambda: principal
+    assert env["client"].get("/probe").status_code == 403
+
+
+def test_chat_scoped_jwt_forbidden(env):
+    token = create_access_token(
+        user_id="owner1",
+        email="owner@test.com",
+        extra_claims={"scope": "chat", "chat_session_id": "sess-1"},
+    )
+    assert env["client"].get("/probe", headers=_headers(token)).status_code == 403

@@ -401,6 +401,118 @@ def _maybe_declare_marketplace_trust(host: str, decision: bool | None, server_ur
 init_app = typer.Typer(help="Bootstrap an analyst workspace in this directory")
 
 
+def _validate_client_ids(ids: list[str]) -> None:
+    from src.clients import client_ids
+
+    unknown = [c for c in ids if c not in client_ids()]
+    if unknown:
+        typer.echo(f"Unknown client: {', '.join(unknown)} (known: {', '.join(client_ids())})", err=True)
+        raise typer.Exit(2)
+
+
+def _finalize_clients(workspace: Path, server_url: str, selected: list[str], agnes_version: str) -> list[str]:
+    from cli import clients as client_registry
+    from cli.lib.workspace_manifest import ensure_manifest, write_manifest
+
+    chosen = list(dict.fromkeys(selected))
+    if chosen in ([], ["claude-code"]):
+        return []
+    try:
+        manifest = ensure_manifest(workspace, server=server_url, clients=chosen, version=agnes_version)
+        if manifest.clients != chosen:
+            manifest.clients = chosen
+            write_manifest(workspace, manifest)
+    except (OSError, ValueError) as e:
+        return [f"workspace manifest: {e}"]
+    problems: list[str] = []
+    for cid in manifest.clients:
+        if cid == "claude-code":
+            continue
+        try:
+            report = client_registry.get(cid).converge_workspace(workspace, server_url=server_url)
+        except Exception as e:  # noqa: BLE001
+            problems.append(f"{cid}: {type(e).__name__}: {e}")
+            continue
+        for row in report.rows:
+            typer.echo(f"  {cid}/{row.capability}: {row.state} {row.detail}".rstrip())
+            if row.state in ("error", "unknown"):
+                problems.append(f"{cid}/{row.capability}: {row.detail}")
+    return problems
+
+
+def _report_client_problems(problems: list[str]) -> None:
+    for problem in problems:
+        typer.echo(f"  Error: {problem}", err=True)
+    typer.echo("The workspace is not fully set up for the selected client(s); fix the above and re-run.", err=True)
+
+
+def _workspace_server(workspace: Path, manifest) -> str:
+    from cli.config import get_server_url
+    from cli.lib.override import read_override_metadata
+
+    if manifest is not None and manifest.server:
+        return manifest.server
+    recorded = (read_override_metadata(workspace) or {}).get("server_url")
+    if isinstance(recorded, str) and recorded.strip():
+        return recorded.strip()
+    return get_server_url() or ""
+
+
+def _add_clients(workspace: Path, ids: list[str]) -> None:
+    from importlib import metadata as _md
+
+    from cli.lib.workspace_manifest import read_manifest
+
+    try:
+        manifest = read_manifest(workspace)
+    except ValueError as e:
+        typer.echo(f"Cannot read the workspace manifest: {e}", err=True)
+        raise typer.Exit(1)
+    existing = manifest.clients if manifest is not None else ["claude-code"]
+    try:
+        agnes_version = _md.version("agnes-the-ai-analyst")
+    except _md.PackageNotFoundError:
+        agnes_version = "unknown"
+    problems = _finalize_clients(workspace, _workspace_server(workspace, manifest), [*existing, *ids], agnes_version)
+    if problems:
+        _report_client_problems(problems)
+        raise typer.Exit(1)
+
+
+def _remove_clients(workspace: Path, ids: list[str]) -> None:
+    from cli import clients as client_registry
+    from cli.lib.workspace_manifest import delete_manifest, read_manifest, remove_client
+
+    try:
+        manifest = read_manifest(workspace)
+    except ValueError as e:
+        typer.echo(f"Cannot read the workspace manifest: {e}", err=True)
+        raise typer.Exit(1)
+    if manifest is None:
+        typer.echo(f"{workspace} has no .agnes/workspace.json; nothing to remove.", err=True)
+        raise typer.Exit(1)
+    failed: list[str] = []
+    for cid in ids:
+        if cid == "claude-code":
+            typer.echo("claude-code is the base client; it is not removed here.", err=True)
+            continue
+        report = client_registry.get(cid).remove_workspace(workspace)
+        for row in report.rows:
+            typer.echo(f"  {cid}/{row.capability}: {row.state} {row.detail}".rstrip())
+        if report.errors:
+            failed.append(cid)
+            continue
+        remaining = remove_client(workspace, cid)
+        if not [c for c in remaining.clients if c != "claude-code"]:
+            delete_manifest(workspace)
+    if failed:
+        typer.echo(
+            f"Could not fully remove: {', '.join(failed)}. The workspace still lists it; fix the above and re-run.",
+            err=True,
+        )
+        raise typer.Exit(1)
+
+
 @init_app.callback(invoke_without_command=True)
 def init(
     server_url: str | None = typer.Option(
@@ -503,9 +615,28 @@ def init(
             "workspace folder so you can launch from any terminal."
         ),
     ),
+    client: list[str] | None = typer.Option(
+        None,
+        "--client",
+        help=(
+            "Local client(s) to set the workspace up for (repeatable): "
+            "`claude-code` (default) and/or `codex`. `codex` adds AGENTS.md, "
+            ".agents/skills and a .codex/config.toml with CLI access."
+        ),
+    ),
+    remove_client: list[str] | None = typer.Option(
+        None,
+        "--remove-client",
+        help=(
+            "Remove a client's files from an existing workspace (repeatable) and exit; "
+            "no authentication or network needed."
+        ),
+    ),
 ):
     """Bootstrap workspace: auth, CLAUDE.md, hooks, first pull, AGNES_WORKSPACE.md."""
     workspace = Path(workspace_str).resolve() if workspace_str else Path.cwd()
+
+    _validate_client_ids([*(client or []), *(remove_client or [])])
 
     # ------------------------------------------------------------------
     # Unsafe-workspace guard — FIRST, before the bundle exchange (which
@@ -533,6 +664,13 @@ def init(
             err=True,
         )
         raise typer.Exit(code=1)
+
+    if remove_client:
+        _remove_clients(workspace, remove_client)
+        raise typer.Exit(0)
+    if client and not force and (workspace / _INIT_COMPLETE_FILE).exists():
+        _add_clients(workspace, client)
+        raise typer.Exit(0)
 
     # ------------------------------------------------------------------
     # Bundle flow (M4): when --bundle is provided, exchange the embedded
@@ -1171,6 +1309,11 @@ def init(
         welcome_content = welcome_resp.json().get("content", "")
         claude_md.write_text(welcome_content, encoding="utf-8")
 
+    from cli.profile import active_profile, sync_workspace_claude_md_block
+
+    _bind_workspace_to_profile(workspace, server_url)
+    sync_workspace_claude_md_block(workspace, active_profile(), server_url)
+
     if not override_active:
         # ------------------------------------------------------------------
         # Step 5 (DEFAULT mode only): seed first-run model + permissions when
@@ -1397,6 +1540,8 @@ def init(
             encoding="utf-8",
         )
 
+    client_problems = _finalize_clients(workspace, server_url, client or [], agnes_version)
+
     # ------------------------------------------------------------------
     # Step final-1: clear the transient bootstrap token file.
     #
@@ -1409,13 +1554,7 @@ def init(
     # delete it once init has consumed it. Best-effort: a removal failure
     # must never fail an otherwise-successful init. (#580, Finding 1.)
     # ------------------------------------------------------------------
-    _bootstrap_token = Path(os.path.expanduser("~/.agnes/token"))
-    try:
-        _bootstrap_token.unlink()
-    except FileNotFoundError:
-        pass
-    except OSError:
-        pass
+    _remove_bootstrap_token()
 
     # NOTE: the bootstrap session is deliberately NOT auto-marked private.
     # An earlier revision did that (#753/#771) to keep the PAT pasted by the
@@ -1438,7 +1577,7 @@ def init(
     # ------------------------------------------------------------------
     # Final: human-readable summary.
     # ------------------------------------------------------------------
-    typer.echo("Workspace ready.")
+    typer.echo("Workspace ready." if not client_problems else "Workspace initialized; client setup incomplete.")
     typer.echo(f"  Server   : {server_url}")
     if override_active and override_result is not None:
         typer.echo(
@@ -1474,4 +1613,32 @@ def init(
     typer.echo(f"  Rules    : {result.rules_count}")
     typer.echo(f"  Workspace: {workspace}")
     typer.echo("")
+    if client_problems:
+        _report_client_problems(client_problems)
+        raise typer.Exit(1)
     typer.echo("Try: agnes catalog")
+
+
+def _remove_bootstrap_token() -> None:
+    from cli.profile import bootstrap_token_path
+
+    try:
+        bootstrap_token_path().unlink()
+    except OSError:
+        pass
+
+
+def _bind_workspace_to_profile(workspace: Path, server_url: str) -> None:
+    from cli.profile import WorkspaceProfileMismatch, active_profile, bind_workspace, display, read_marker
+
+    name = active_profile()
+    try:
+        previous = read_marker(workspace)
+    except WorkspaceProfileMismatch:
+        previous = None
+    if previous and (previous["profile"], previous["server"]) != (name, server_url):
+        typer.echo(
+            f"Rebinding workspace: profile {display(previous['profile'])} ({display(previous['server'])}) "
+            f"-> {name} ({display(server_url)})"
+        )
+    bind_workspace(workspace, name, server_url)

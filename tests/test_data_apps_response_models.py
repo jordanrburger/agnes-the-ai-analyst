@@ -102,6 +102,8 @@ def test_data_app_patch_out_allows_no_redeploy_key():
 def test_data_app_deploy_out_keeps_tables_and_deploy_check():
     expected = {
         "state": "running",
+        "state_label": "running",
+        "ready": True,
         "deployed_sha": "abc123",
         "tables": {"status": "applied", "created": ["t1"]},
         "deploy_check": {"status": "clean", "findings": []},
@@ -113,7 +115,13 @@ def test_data_app_deploy_out_keeps_tables_and_deploy_check():
 
 
 def test_data_app_deploy_out_allows_no_deploy_check_key():
-    expected = {"state": "running", "deployed_sha": "abc123", "tables": {"status": "skipped"}}
+    expected = {
+        "state": "running",
+        "state_label": "running",
+        "ready": True,
+        "deployed_sha": "abc123",
+        "tables": {"status": "skipped"},
+    }
 
     dumped = DataAppDeployOut.model_validate(expected).model_dump(exclude_unset=True)
 
