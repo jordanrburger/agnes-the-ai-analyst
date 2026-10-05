@@ -547,10 +547,10 @@ CATALOG: dict[str, AuditEvent] = {
         "Agnes resolved an Agent Wallet notice itself because the condition it reported recovered.",
     ),
     "wallet.notice_settings.read": AuditEvent(
-        "wallet.notice_settings.read", "read", "A person read their own Agent Wallet email preference."
+        "wallet.notice_settings.read", "read", "A person read their own Agent Wallet email preference and hidden notice kinds."
     ),
     "wallet.notice_settings.update": AuditEvent(
-        "wallet.notice_settings.update", "mutation", "A person changed their own Agent Wallet email preference."
+        "wallet.notice_settings.update", "mutation", "A person changed their own Agent Wallet email preference or the notice kinds they hide."
     ),
     "wallet.trend.read": AuditEvent(
         "wallet.trend.read", "read", "The Agent Wallet daily spend trend for a period was read."

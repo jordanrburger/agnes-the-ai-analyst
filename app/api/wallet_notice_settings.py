@@ -11,7 +11,8 @@ from app.instance_config import get_instance_brand_short
 from src.audit_helpers import log_safe
 from src.repositories import wallet_repo
 from src.repositories.wallet_pg import NOTICE_EMAIL_MODES
-from src.wallet.notices import notice_eligibility
+from src.wallet.attention import MUTABLE_NOTICE_KINDS
+from src.wallet.notices import mutable_notice_kinds, notice_eligibility
 
 router = APIRouter(prefix="/api/v1/wallet", tags=["wallet-finance"])
 
@@ -31,8 +32,15 @@ _MODES = {
 }
 
 
+class MutableNoticeKind(BaseModel):
+    kind: str
+    label: str
+
+
 class NoticeSettings(BaseModel):
     email_mode: Literal["all", "urgent", "none"]
+    muted_kinds: list[str]
+    mutable_kinds: list[MutableNoticeKind]
     eligible_for: Literal["wallet_notices", "addressed_only"]
     email_available: bool
     explanation: str
@@ -40,9 +48,10 @@ class NoticeSettings(BaseModel):
 
 class NoticeSettingsBody(BaseModel):
     email_mode: Any = None
+    muted_kinds: Any = None
 
 
-def _settings(user: dict, mode: str) -> dict:
+def _settings(user: dict, mode: str, muted_kinds: list[str]) -> dict:
     eligible_for = notice_eligibility(user["id"])
     email_available = _common.smtp_configured()
     brand = get_instance_brand_short()
@@ -53,6 +62,8 @@ def _settings(user: dict, mode: str) -> dict:
         parts.append(f"Your account has no email address, so notices arrive in {brand} only.")
     return {
         "email_mode": mode,
+        "muted_kinds": muted_kinds,
+        "mutable_kinds": mutable_notice_kinds(),
         "eligible_for": eligible_for,
         "email_available": email_available,
         "explanation": " ".join(parts),
@@ -67,7 +78,8 @@ def get_notice_settings(user: dict = Depends(require_human_credential)):
     `addressed_only` for everyone else, such as a Funding User. Any signed-in person may read and set their own
     preference; it never widens which notices they receive. In-app delivery is never turned off.
     """
-    return _settings(user, wallet_repo().get_notice_settings(user["id"]))
+    repo = wallet_repo()
+    return _settings(user, repo.get_notice_settings(user["id"]), repo.get_muted_kinds(user["id"]))
 
 
 @router.put("/notice-settings", response_model=NoticeSettings)
@@ -75,17 +87,43 @@ def set_notice_settings(
     body: NoticeSettingsBody,
     user: dict = Depends(require_human_credential),
 ):
-    """Set your own Agent Wallet email preference: `all`, `urgent` or `none`.
+    """Set your own Agent Wallet email preference (`all`, `urgent` or `none`) and the informational notice kinds you hide.
 
-    Delivery reads the preference at every attempt, so a change applies to notices still waiting to be sent.
+    `muted_kinds` replaces the whole list. Only informational kinds listed in `mutable_kinds` can be hidden; a kind
+    in the Needs action lane or an urgent kind is refused with `notice_kind_not_mutable`. Hiding removes a kind from
+    your own Recent activity and your own in-app and email delivery; the Notices log keeps every notice.
+    Delivery reads both settings at every attempt, so a change applies to notices still waiting to be sent.
     """
-    if not isinstance(body.email_mode, str) or body.email_mode not in NOTICE_EMAIL_MODES:
+    if body.email_mode is None and body.muted_kinds is None:
         raise HTTPException(status_code=422, detail={"code": "invalid_email_mode", "allowed": list(NOTICE_EMAIL_MODES)})
-    before, after = wallet_repo().set_notice_settings(user["id"], body.email_mode)
+    if body.email_mode is not None and (
+        not isinstance(body.email_mode, str) or body.email_mode not in NOTICE_EMAIL_MODES
+    ):
+        raise HTTPException(status_code=422, detail={"code": "invalid_email_mode", "allowed": list(NOTICE_EMAIL_MODES)})
+    if body.muted_kinds is not None:
+        kinds = body.muted_kinds
+        if not isinstance(kinds, list) or not all(isinstance(k, str) for k in kinds):
+            raise HTTPException(status_code=422, detail={"code": "invalid_muted_kinds"})
+        refused = sorted({k for k in kinds if k not in MUTABLE_NOTICE_KINDS})
+        if refused:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "notice_kind_not_mutable", "kinds": refused, "allowed": list(MUTABLE_NOTICE_KINDS)},
+            )
+    repo = wallet_repo()
+    mode = repo.get_notice_settings(user["id"])
+    params: dict[str, Any] = {}
+    if body.email_mode is not None:
+        before, mode = repo.set_notice_settings(user["id"], body.email_mode)
+        params.update(before=before, after=mode)
+    muted = repo.get_muted_kinds(user["id"])
+    if body.muted_kinds is not None:
+        before_muted, muted = repo.set_muted_kinds(user["id"], body.muted_kinds)
+        params.update(muted_before=before_muted, muted_after=muted)
     log_safe(
         user_id=user["id"],
         action="wallet.notice_settings.update",
         resource=f"user:{user['id']}",
-        params={"before": before, "after": after},
+        params=params,
     )
-    return _settings(user, after)
+    return _settings(user, mode, muted)

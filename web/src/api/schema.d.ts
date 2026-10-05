@@ -24605,9 +24605,12 @@ export interface paths {
         get: operations["get_notice_settings_api_v1_wallet_notice_settings_get"];
         /**
          * Set Notice Settings
-         * @description Set your own Agent Wallet email preference: `all`, `urgent` or `none`.
+         * @description Set your own Agent Wallet email preference (`all`, `urgent` or `none`) and the informational notice kinds you hide.
          *
-         *     Delivery reads the preference at every attempt, so a change applies to notices still waiting to be sent.
+         *     `muted_kinds` replaces the whole list. Only informational kinds listed in `mutable_kinds` can be hidden; a kind
+         *     in the Needs action lane or an urgent kind is refused with `notice_kind_not_mutable`. Hiding removes a kind from
+         *     your own Recent activity and your own in-app and email delivery; the Notices log keeps every notice.
+         *     Delivery reads both settings at every attempt, so a change applies to notices still waiting to be sent.
          */
         put: operations["set_notice_settings_api_v1_wallet_notice_settings_put"];
         post?: never;
@@ -37329,6 +37332,13 @@ export interface components {
             /** Target Collection Id */
             target_collection_id: string;
         };
+        /** MutableNoticeKind */
+        MutableNoticeKind: {
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+        };
         /**
          * MuteCreate
          * @description One mute. ``muted_by`` is deliberately NOT a field — it is taken from the
@@ -37481,11 +37491,17 @@ export interface components {
             email_mode: "all" | "urgent" | "none";
             /** Explanation */
             explanation: string;
+            /** Mutable Kinds */
+            mutable_kinds: components["schemas"]["MutableNoticeKind"][];
+            /** Muted Kinds */
+            muted_kinds: string[];
         };
         /** NoticeSettingsBody */
         NoticeSettingsBody: {
             /** Email Mode */
             email_mode?: unknown;
+            /** Muted Kinds */
+            muted_kinds?: unknown;
         };
         /**
          * OAuthClientConfigRequest

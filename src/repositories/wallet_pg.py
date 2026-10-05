@@ -1821,6 +1821,31 @@ class WalletPgRepository:
             )
         return str(before) if before else "all", mode
 
+    def get_muted_kinds(self, user_id: str) -> list[str]:
+        with self._engine.connect() as conn:
+            kinds = conn.execute(
+                sa.text("SELECT muted_kinds FROM wallet_notice_settings WHERE user_id = :u"), {"u": user_id}
+            ).scalar()
+        return sorted(kinds or [])
+
+    def set_muted_kinds(self, user_id: str, kinds: Sequence[str]) -> tuple[list[str], list[str]]:
+        after = sorted(set(kinds))
+        with self._engine.begin() as conn:
+            before = conn.execute(
+                sa.text("SELECT muted_kinds FROM wallet_notice_settings WHERE user_id = :u FOR UPDATE"),
+                {"u": user_id},
+            ).scalar()
+            conn.execute(
+                sa.text(
+                    "INSERT INTO wallet_notice_settings (user_id, email_mode, muted_kinds)"
+                    " VALUES (:u, 'all', CAST(:k AS text[]))"
+                    " ON CONFLICT (user_id) DO UPDATE SET muted_kinds = EXCLUDED.muted_kinds,"
+                    " updated_at = CURRENT_TIMESTAMP"
+                ),
+                {"u": user_id, "k": after},
+            )
+        return sorted(before or []), after
+
     def claim_notice(self, notice_id: str) -> bool:
         with self._engine.begin() as conn:
             row = conn.execute(

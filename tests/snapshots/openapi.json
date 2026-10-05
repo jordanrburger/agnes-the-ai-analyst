@@ -26717,6 +26717,24 @@
         "title": "MoveFileBody",
         "type": "object"
       },
+      "MutableNoticeKind": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ],
+        "title": "MutableNoticeKind",
+        "type": "object"
+      },
       "MuteCreate": {
         "description": "One mute. ``muted_by`` is deliberately NOT a field \u2014 it is taken from the\nauthenticated caller, because a signature you can address to somebody else\nis not a signature.\n\nThe caps matter for the same reason they do on feedback: the columns are\n``TEXT``/``VARCHAR`` and generous enough that no genuine mute hits them.",
         "properties": {
@@ -27118,10 +27136,26 @@
           "explanation": {
             "title": "Explanation",
             "type": "string"
+          },
+          "mutable_kinds": {
+            "items": {
+              "$ref": "#/components/schemas/MutableNoticeKind"
+            },
+            "title": "Mutable Kinds",
+            "type": "array"
+          },
+          "muted_kinds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Muted Kinds",
+            "type": "array"
           }
         },
         "required": [
           "email_mode",
+          "muted_kinds",
+          "mutable_kinds",
           "eligible_for",
           "email_available",
           "explanation"
@@ -27133,6 +27167,9 @@
         "properties": {
           "email_mode": {
             "title": "Email Mode"
+          },
+          "muted_kinds": {
+            "title": "Muted Kinds"
           }
         },
         "title": "NoticeSettingsBody",
@@ -114061,7 +114098,7 @@
         ]
       },
       "put": {
-        "description": "Set your own Agent Wallet email preference: `all`, `urgent` or `none`.\n\nDelivery reads the preference at every attempt, so a change applies to notices still waiting to be sent.",
+        "description": "Set your own Agent Wallet email preference (`all`, `urgent` or `none`) and the informational notice kinds you hide.\n\n`muted_kinds` replaces the whole list. Only informational kinds listed in `mutable_kinds` can be hidden; a kind\nin the Needs action lane or an urgent kind is refused with `notice_kind_not_mutable`. Hiding removes a kind from\nyour own Recent activity and your own in-app and email delivery; the Notices log keeps every notice.\nDelivery reads both settings at every attempt, so a change applies to notices still waiting to be sent.",
         "operationId": "set_notice_settings_api_v1_wallet_notice_settings_put",
         "parameters": [
           {
