@@ -91,6 +91,36 @@ run "the_quoted_helper_collision_is_named_in_the_offender_list" {
   }
 }
 
+run "two_multiline_destinations_create_no_quoted_helper_and_plan" {
+  command = plan
+
+  variables {
+    runtime_secret_env_multiline = {
+      "pem-a" = "TOKEN"
+      "pem-b" = "TOKEN_QUOTED"
+    }
+  }
+
+  assert {
+    condition     = length(local.runtime_env_quoted_helper_collisions["agnes-prod"]) == 0
+    error_message = "multiline destinations get no _QUOTED helper, so TOKEN beside TOKEN_QUOTED in the multiline map must plan"
+  }
+}
+
+run "a_plain_quoted_named_destination_beside_a_multiline_base_name_plans" {
+  command = plan
+
+  variables {
+    runtime_secret_env           = { "a-secret" = "TOKEN_QUOTED" }
+    runtime_secret_env_multiline = { "pem-secret" = "TOKEN" }
+  }
+
+  assert {
+    condition     = length(local.runtime_env_quoted_helper_collisions["agnes-prod"]) == 0
+    error_message = "only a plain destination owns a _QUOTED helper; a multiline TOKEN beside a plain TOKEN_QUOTED does not collide"
+  }
+}
+
 run "a_multiline_destination_named_after_a_plain_quoted_helper_is_refused" {
   command = plan
 

@@ -276,8 +276,11 @@ locals {
   }
 
   runtime_env_quoted_helper_collisions = {
-    for name, destinations in local.runtime_env_destinations :
-    name => sort([for d in distinct(destinations) : d if contains(destinations, "${d}_QUOTED")])
+    for inst in local.all_instances :
+    inst.name => sort([
+      for d in distinct(values(local.merged_runtime_secret_env[inst.name])) : d
+      if contains(local.runtime_env_destinations[inst.name], "${d}_QUOTED")
+    ])
   }
 
   runtime_env_invalid_destinations = {
