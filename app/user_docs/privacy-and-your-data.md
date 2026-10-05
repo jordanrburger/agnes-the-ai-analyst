@@ -45,8 +45,18 @@ Your admin decides who gets access to what. To ask for more data, see
 If you use {{ brand }} from Claude Code, `agnes push` uploads your session
 transcripts and your `CLAUDE.local.md` notes file to the server. You do not
 usually run it yourself: the workspace runs it automatically when a Claude
-Code session ends, and catches up on anything missed when the next one
-starts.
+Code or Codex session ends, and the next session end uploads anything an
+earlier one missed. Starting a session, `agnes update` and `agnes global
+enable` never upload session content or `CLAUDE.local.md`.
+
+Each workspace has an explicit export policy in
+`.claude/agnes/content-export.json`. `agnes init` and `agnes onboard` write it with
+export on and print it in their summary; `agnes update` records it as on, once,
+for a workspace created before the policy existed. Set
+`"session_content_export"` to `false` in that file and `agnes push` uploads no
+session content and no `CLAUDE.local.md`, whoever runs it. Sessions you mark
+private are never uploaded either way, and `agnes update` still removes a
+server copy of a session you marked private after it was uploaded.
 
 A transcript contains your prompts, the agent's replies and the tools it
 called, with their results. Whatever appeared in the session is part of it,

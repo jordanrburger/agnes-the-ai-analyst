@@ -58,6 +58,8 @@ from cli.client import api_get, api_post
 from cli.config import get_server_url, get_token, get_workspace_root
 from cli.error_render import render_error
 from cli.lib.audit_spool import commit_drain, drain_spool
+from cli.lib.content_export import describe as describe_policy
+from cli.lib.content_export import read_policy
 from cli.lib.private_list import read_all_private
 from cli.lib.push_lock import acquire_or_skip
 from cli.lib.session_paths import list_session_files
@@ -264,6 +266,15 @@ def _retract_private_hits(workspace: Path, results: dict) -> None:
             results["retract_failed"] += 1
 
 
+def retract_pending_private(workspace: Path) -> dict | None:
+    with acquire_or_skip(workspace) as lock:
+        if lock is None:
+            return None
+        results = {"retracted": 0, "retract_failed": 0, "retract_unsupported": 0}
+        _retract_private_hits(workspace, results)
+        return results
+
+
 def _resolve_clients(workspace: Path, clients: list[str] | None, transcript: Path | None) -> list[str]:
     from cli.clients import client_ids, workspace_clients
 
@@ -368,6 +379,7 @@ def push(
                         "skipped_unchanged": 0,
                         "skipped_failed": 0,
                         "workspace_root": None,
+                        "content_export": None,
                     }
                 )
             )
@@ -385,13 +397,21 @@ def push(
     local_md = workspace / ".claude" / "CLAUDE.local.md"
     has_local_md = local_md.exists()
     clients = _resolve_clients(workspace, client, transcript)
+    export_policy = read_policy(workspace)
+    export_on = export_policy.enabled
+    if not export_on:
+        has_local_md = False
 
     # ---- DRY RUN ----------------------------------------------------------
     # Read-only planning; safe to compute outside the push lock.
     if dry_run:
-        to_upload, private_hits, skipped_unchanged, skipped_failed = _partition(workspace, clients, transcript)
+        if export_on:
+            to_upload, private_hits, skipped_unchanged, skipped_failed = _partition(workspace, clients, transcript)
+        else:
+            to_upload, private_hits, skipped_unchanged, skipped_failed = [], [], 0, 0
         plan = {
             "dry_run": True,
+            "content_export": {"enabled": export_on, "source": export_policy.source},
             "would_upload": {
                 "sessions": [str(p) for _sid, p, _sz in to_upload],
                 "local_md": str(local_md) if has_local_md else None,
@@ -412,6 +432,8 @@ def push(
         if quiet:
             return
         typer.echo(f"Dry run - would upload {len(to_upload)} session file(s)")
+        if not export_on:
+            typer.echo(describe_policy(export_policy))
         for _sid, p, _sz in to_upload:
             typer.echo(f"  {p}")
         if private_hits:
@@ -435,10 +457,13 @@ def push(
         # lock while we waited may have uploaded transcripts and grown the
         # ledger (or consulted the private list), so reading before the lock
         # could re-upload an already-handled file or miss a fresh marker.
-        other, session_skips = _other_client_candidates(workspace, clients, transcript)
-        to_upload, private_hits, skipped_unchanged, skipped_failed = _partition(
-            workspace, clients, transcript, other=other
-        )
+        if export_on:
+            other, session_skips = _other_client_candidates(workspace, clients, transcript)
+            to_upload, private_hits, skipped_unchanged, skipped_failed = _partition(
+                workspace, clients, transcript, other=other
+            )
+        else:
+            session_skips, to_upload, private_hits, skipped_unchanged, skipped_failed = [], [], [], 0, 0
 
         results: dict = {
             "sessions": 0,
@@ -452,6 +477,7 @@ def push(
             "skipped_unchanged": skipped_unchanged,
             "skipped_failed": skipped_failed,
             "workspace_root": str(workspace),
+            "content_export": {"enabled": export_on, "source": export_policy.source},
         }
         now = datetime.now(timezone.utc)
 
@@ -528,7 +554,10 @@ def push(
                 typer.echo(f"warn: {e}", err=True)
         return
 
-    typer.echo(f"Uploaded {results['sessions']} sessions")
+    if not export_on:
+        typer.echo(f"{describe_policy(export_policy)}; no session content or CLAUDE.local.md was uploaded.")
+    else:
+        typer.echo(f"Uploaded {results['sessions']} sessions")
     if results["private_skipped"]:
         typer.echo(
             f"Skipped {results['private_skipped']} private session(s) (see .claude/agnes-sessions-private-skipped.txt)"

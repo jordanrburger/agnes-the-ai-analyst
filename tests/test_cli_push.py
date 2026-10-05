@@ -14,6 +14,7 @@ import re
 from contextlib import contextmanager
 
 from cli.commands.push import push_app
+from cli.lib.content_export import write_policy
 from cli.lib.private_list import add_private
 from cli.lib.upload_log import (
     failed_log_path,
@@ -56,6 +57,7 @@ def _stub_config(monkeypatch, workspace) -> None:
     monkeypatch.setattr("cli.commands.push.get_token", lambda: "test-pat")
     monkeypatch.setattr("cli.commands.push.get_workspace_root", lambda: str(workspace))
     monkeypatch.setattr("cli.commands.push.api_get", lambda p, **kw: _FakeProbeResp(None))
+    write_policy(workspace, enabled=True, recorded_by="test")
 
 
 def _stub_sessions(monkeypatch, files) -> None:
@@ -234,7 +236,7 @@ def test_push_uploads_local_md_from_workspace_root(tmp_path, monkeypatch):
     calls = _record_uploads(monkeypatch)
 
     claude = tmp_path / ".claude"
-    claude.mkdir()
+    claude.mkdir(exist_ok=True)
     (claude / "CLAUDE.local.md").write_text("notes")
 
     result = runner.invoke(push_app, ["--quiet"])
@@ -293,7 +295,7 @@ def test_push_redacts_jwt_in_local_md(tmp_path, monkeypatch):
     calls = _record_uploads(monkeypatch)
 
     claude = tmp_path / ".claude"
-    claude.mkdir()
+    claude.mkdir(exist_ok=True)
     (claude / "CLAUDE.local.md").write_text(f"my token is {_JWT}", encoding="utf-8")
 
     result = runner.invoke(push_app, ["--quiet"])
@@ -541,6 +543,7 @@ def test_push_real_scan_uses_workspace_root_folder(tmp_path, monkeypatch):
     monkeypatch.setattr("cli.commands.push.get_server_url", lambda: "http://x")
     monkeypatch.setattr("cli.commands.push.get_token", lambda: "test-pat")
     monkeypatch.setattr("cli.commands.push.get_workspace_root", lambda: str(workspace))
+    write_policy(workspace, enabled=True, recorded_by="test")
     # Sandbox the gzip-capability probe (see `_stub_config`'s docstring) —
     # this test hand-rolls its config stubs instead of calling `_stub_config`
     # so it can leave `list_session_files` real; still needs this patch.

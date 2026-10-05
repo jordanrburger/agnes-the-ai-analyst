@@ -759,7 +759,7 @@ laptop-workspace commands — skip them. Data on the server refreshes every
 {{ sync_interval }}.
 {% else %}
 - `agnes pull` — download current data from server
-- `agnes push` — upload sessions and local notes to server
+- `agnes push` — upload sessions and local notes to server; it runs when a session ends and only while the workspace export policy (`.claude/agnes/content-export.json`) is on. `agnes update` and `agnes global enable` never upload them
 - Data on the server refreshes every {{ sync_interval }}
 {% endif %}
 
@@ -787,8 +787,8 @@ private:
 - `agnes push` scans the Claude Code session folder and re-checks the
   private list before uploading each transcript, so marking a session
   private keeps it off the server, and removes any copy that already
-  uploaded (`agnes mark-private` deletes it; `agnes push` retries if the
-  server was unreachable).
+  uploaded (`agnes mark-private` deletes it; `agnes push` and `agnes update`
+  retry if the server was unreachable).
 {% endif %}
 
 ## Discovering tables — never enumerate from memory

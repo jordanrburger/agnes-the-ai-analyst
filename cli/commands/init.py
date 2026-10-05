@@ -1549,6 +1549,12 @@ def init(
             encoding="utf-8",
         )
 
+    from cli.lib.content_export import describe as describe_export_policy
+    from cli.lib.content_export import ensure_policy, read_policy
+
+    ensure_policy(workspace, recorded_by="agnes init")
+    export_line = describe_export_policy(read_policy(workspace))
+
     client_problems = _finalize_clients(workspace, server_url, client or [], agnes_version)
 
     # ------------------------------------------------------------------
@@ -1621,6 +1627,7 @@ def init(
         typer.echo(f"  Tables   : {fetched}")
     typer.echo(f"  Rules    : {result.rules_count}")
     typer.echo(f"  Workspace: {workspace}")
+    typer.echo(f"  Export   : {export_line}")
     typer.echo("")
     if client_problems:
         _report_client_problems(client_problems)
