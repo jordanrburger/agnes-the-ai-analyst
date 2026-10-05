@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 import pytest
@@ -9,6 +10,7 @@ from cli.lib.pull import run_pull
 from cli.snapshot_meta import SnapshotMeta, read_meta, write_meta
 
 PARQUET = b"PAR1" + b"\x00" * 100 + b"PAR1"
+_FROZEN = datetime(2026, 10, 5, 12, 0, 0, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)
@@ -272,3 +274,23 @@ def test_a_client_that_predates_stored_withheld_keeps_the_local_copy(tmp_path, m
     assert result.server_only_removed == []
     assert result.tables_removed == 0
     assert [e for e in result.errors if "mat" in str(e)]
+
+
+def test_a_second_quarantine_never_overwrites_the_first(tmp_path, monkeypatch):
+    from cli.lib import pull
+
+    snap_dir = tmp_path / "user" / "snapshots"
+    tokens = iter(["same", "same", "next"])
+    monkeypatch.setattr(pull.secrets, "token_hex", lambda n: next(tokens))
+    monkeypatch.setattr(pull, "datetime", type("_Frozen", (), {"now": staticmethod(lambda tz: _FROZEN)}))
+
+    _snapshot(snap_dir, "adhoc", "adhoc")
+    (snap_dir / "adhoc.parquet").write_bytes(b"first")
+    _, first = pull._quarantine_snapshots(snap_dir, ["adhoc"])
+    _snapshot(snap_dir, "adhoc", "adhoc")
+    (snap_dir / "adhoc.parquet").write_bytes(b"second")
+    _, second = pull._quarantine_snapshots(snap_dir, ["adhoc"])
+
+    assert first != second
+    assert (tmp_path / first / "adhoc.parquet").read_bytes() == b"first"
+    assert (tmp_path / second / "adhoc.parquet").read_bytes() == b"second"

@@ -32,6 +32,7 @@ import hashlib
 import logging
 import os
 import re
+import secrets
 import shutil
 import time
 from collections.abc import Iterator
@@ -2328,21 +2329,33 @@ class ManifestUnavailable(Exception):
 def _quarantine_snapshots(snap_dir: Path, names: list[str]) -> tuple[list[str], str | None]:
     if not names:
         return [], None
-    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    target = snap_dir / PASSTHROUGH_QUARANTINE_DIR / stamp
+    target: Path | None = None
     moved: list[str] = []
     with snapshot_lock(snap_dir):
         for name in names:
             files = [p for p in (snap_dir / f"{name}.parquet", snap_dir / f"{name}.meta.json") if p.exists()]
             if not files:
                 continue
-            target.mkdir(parents=True, exist_ok=True)
+            if target is None:
+                target = _new_quarantine_dir(snap_dir / PASSTHROUGH_QUARANTINE_DIR)
             for path in files:
                 shutil.move(str(path), str(target / path.name))
             moved.append(name)
-    if not moved:
+    if target is None:
         return [], None
     return moved, str(target.relative_to(snap_dir.parent.parent))
+
+
+def _new_quarantine_dir(base: Path) -> Path:
+    base.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    while True:
+        target = base / f"{stamp}-{secrets.token_hex(4)}"
+        try:
+            target.mkdir()
+        except FileExistsError:
+            continue
+        return target
 
 
 def _remove_passthrough_local_copies(
