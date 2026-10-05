@@ -126,11 +126,12 @@ def _heal(repo: Any, user: Any, example: ShippedExample, artifact_id: str, numbe
 def _outcome(svc: Any, repo: Any, user: Any, example: ShippedExample, row: dict | None) -> tuple[str, dict | None]:
     artifact = svc.repo.get(row["artifact_id"]) if row else None
     if artifact is None:
-        for candidate_id in repo.find_live_artifacts_by_keyword(f"agnes-example:{example.slug}"):
+        for candidate_id in repo.find_live_artifacts_by_keyword(f"agnes-example:{example.slug}", _html_sha(example)):
             number, sha = _newest(svc, candidate_id)
             if number is not None and sha == _html_sha(example):
                 _heal(repo, user, example, candidate_id, number)
                 return "skip", None
+            return "conflict", None
         return "publish", None
     number, sha = _newest(svc, artifact["id"])
     if number != row["imported_version_number"]:

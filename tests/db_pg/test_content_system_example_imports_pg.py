@@ -384,3 +384,41 @@ def test_content_changed_in_place_under_the_recorded_version_is_a_conflict(state
 
     body = c.post(ENDPOINT, headers=admin).json()
     assert body["conflicts"] == ["runbook"] and "runbook" not in body["skipped"]
+
+
+def test_a_crash_then_an_editor_version_is_a_conflict_not_a_duplicate(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    from src.repositories import content_system_example_imports_repo
+
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    repo = content_system_example_imports_repo()
+    original = type(repo).upsert
+
+    def fail_runbook(self, example_slug, *args, **kwargs):
+        if example_slug == "runbook":
+            raise RuntimeError("injected")
+        return original(self, example_slug, *args, **kwargs)
+
+    monkeypatch.setattr(type(repo), "upsert", fail_runbook)
+    assert _post_ignoring_crash(c, admin) is None
+    monkeypatch.setattr(type(repo), "upsert", original)
+    assert repo.get("runbook") is None
+    import hashlib
+
+    from src.content_systems.examples import shipped_examples
+
+    runbook = next(e for e in shipped_examples() if e.slug == "runbook")
+    (runbook_id,) = repo.find_live_artifacts_by_keyword(
+        "agnes-example:runbook", hashlib.sha256(runbook.html.encode("utf-8")).hexdigest()
+    )
+    edited = c.post(
+        f"/api/artifacts/{runbook_id}/versions",
+        json={"html": "<h1>Edited runbook</h1>", "base_version": 1},
+        headers=admin,
+    )
+    assert edited.status_code == 201, edited.text
+    before = len(c.get("/api/artifacts", headers=admin).json()["data"])
+
+    body = c.post(ENDPOINT, headers=admin).json()
+    assert "runbook" in body["conflicts"] and "runbook" not in body["imported"]
+    assert len(c.get("/api/artifacts", headers=admin).json()["data"]) == before + len(body["imported"])

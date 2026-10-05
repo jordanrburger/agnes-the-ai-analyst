@@ -33,15 +33,15 @@ class ContentSystemExampleImportsPgRepository:
                 raise ImportBusy(_LOCK_NAME)
             yield
 
-    def find_live_artifacts_by_keyword(self, keyword: str) -> list[str]:
+    def find_live_artifacts_by_keyword(self, keyword: str, html_sha256: str) -> list[str]:
         with self._engine.connect() as conn:
             found = conn.execute(
                 sa.text(
                     "SELECT DISTINCT a.id FROM artifacts a JOIN artifact_versions v ON v.artifact_id = a.id "
                     "WHERE v.state = 'live' AND a.status <> 'trashed' "
-                    "AND v.keywords @> CAST(:kw AS jsonb) ORDER BY a.id"
+                    "AND v.html_sha256 = :sha AND v.keywords @> CAST(:kw AS jsonb) ORDER BY a.id"
                 ),
-                {"kw": json.dumps([keyword])},
+                {"kw": json.dumps([keyword]), "sha": html_sha256},
             ).scalars()
             return [str(i) for i in found]
 
