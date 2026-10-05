@@ -155,7 +155,7 @@
       "path": "/admin/mcp-sources",
       "maxDiffRatio": 0.001,
       "masks": [".index-toolbar__end", ".mcp-toolbar .btn", ".state-panel button", "#mcp-empty .btn"],
-      "reason": "The React page's connect button opens the server catalog in a side panel; the Jinja twin has no panel and its button links to the guided builder. Same label and same place, a button against a link, so the two connect controls (toolbar and empty state) are the one pair of actions the twins differ on by design."
+      "reason": "The React page's connect button opens the server catalog in a side panel; the Jinja twin has no panel and its button links to the guided builder. Same label and same place, a button against a link, so the two connect controls (toolbar and empty state) are masked. The gate registers no MCP sources, so rows are not compared at all: the twin keeps its old Enabled/Disabled rows, while the React rows show the logo, the derived status and the duplicate flag."
     },
     {
       "path": "/admin/mcp-sources/new",

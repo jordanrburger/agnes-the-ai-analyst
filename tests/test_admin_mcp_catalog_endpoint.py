@@ -27,6 +27,17 @@ def test_catalog_entries_start_unconnected(seeded_app):
     assert "endpoint" in github and "auth_type" in github and "category" in github
 
 
+def test_catalog_entries_say_whether_a_logo_exists(seeded_app):
+    from pathlib import Path
+
+    r = seeded_app["client"].get("/api/admin/mcp-catalog", headers=_hdr(seeded_app))
+    icon_dir = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "icons" / "mcp"
+    for entry in r.json()["entries"]:
+        assert entry["has_icon"] is (icon_dir / f"{entry['slug']}.svg").is_file(), entry["slug"]
+    assert any(e["has_icon"] for e in r.json()["entries"])
+    assert any(not e["has_icon"] for e in r.json()["entries"])
+
+
 def test_registering_a_catalog_endpoint_marks_it_connected(seeded_app):
     _register("cat_gh", "My GitHub connection", "https://api.githubcopilot.com/mcp/")
     client = seeded_app["client"]

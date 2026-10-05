@@ -34,8 +34,8 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
     id: 'name',
     header: 'Name',
     cell: (s) => (
-      <span className="tw:flex tw:items-center tw:gap-2">
-        <McpIcon slug={s.catalog_slug} name={s.name || s.id} />
+      <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+        <McpIcon slug={s.catalog_slug} name={s.catalog_icon_name || s.name || s.id} />
         <a className="mcp-name" href={`/admin/mcp-sources/${encodeURIComponent(s.id)}`}>
           {s.name || s.id}
         </a>

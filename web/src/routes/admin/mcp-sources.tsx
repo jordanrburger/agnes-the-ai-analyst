@@ -1,5 +1,5 @@
-import { createFileRoute } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { createFileRoute, useRouter } from '@tanstack/react-router'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ToastStack, useToasts } from '../../components/Toaster'
 import { ConfirmAction, IndexPage, Note } from '../../patterns'
@@ -45,6 +45,8 @@ function MCPSourcesRoute() {
   const client = useMemo(() => mcpSourcesApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
+  const router = useRouter()
+  const openedInApp = useRef(false)
   const connecting = validateSearch(Route.useSearch()).add === 1
   const { toasts, toast } = useToasts()
   const [filter, setFilter] = useState('')
@@ -69,8 +71,18 @@ function MCPSourcesRoute() {
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
   const refreshAfterConnect = () =>
     Promise.all([invalidate(), queryClient.invalidateQueries({ queryKey: CATALOG_QUERY_KEY })])
-  const openCatalog = useCallback(() => navigate({ search: { add: 1 } }), [navigate])
-  const closeCatalog = useCallback(() => navigate({ search: {}, replace: true }), [navigate])
+  const openCatalog = useCallback(() => {
+    openedInApp.current = true
+    void navigate({ search: { add: 1 } })
+  }, [navigate])
+  const closeCatalog = useCallback(() => {
+    if (openedInApp.current) {
+      openedInApp.current = false
+      router.history.back()
+      return
+    }
+    void navigate({ search: {}, replace: true })
+  }, [navigate, router])
   const duplicates = duplicateNames(sources.data)
   const brand = bootstrap.instance.brand || 'Agnes'
 
@@ -169,6 +181,7 @@ function MCPSourcesRoute() {
         onClose={closeCatalog}
         client={client}
         brand={brand}
+        sources={sources.data}
         notify={toast}
         onChanged={refreshAfterConnect}
       />

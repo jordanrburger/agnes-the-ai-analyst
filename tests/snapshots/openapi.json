@@ -24318,6 +24318,10 @@
             "title": "Endpoint",
             "type": "string"
           },
+          "has_icon": {
+            "title": "Has Icon",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -24351,6 +24355,7 @@
           "transport",
           "auth_type",
           "docs_url",
+          "has_icon",
           "connected"
         ],
         "title": "MCPCatalogEntryResponse",

@@ -26,4 +26,5 @@ export interface OAuthDiscoveryDetail {
   authorizationEndpoint: string
   tokenEndpoint: string
   issuer: string
+  redirectUri: string
 }

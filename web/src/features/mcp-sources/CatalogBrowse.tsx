@@ -1,6 +1,5 @@
-import { Badge, Button, Select, SearchInput } from '@keboola/design'
-import { Check } from '@keboola/design/icons'
-import { useMemo, useState } from 'react'
+import { Badge, Button, SearchInput, Select, StatusDot } from '@keboola/design'
+import { useMemo } from 'react'
 import { StateView } from '../../patterns'
 import {
   ALL_CATEGORIES,
@@ -11,9 +10,18 @@ import {
   type CatalogSort,
 } from './catalog'
 import { McpIcon } from './McpIcon'
-import type { CatalogEntry } from './types'
+import { sourceStatus } from './status'
+import type { CatalogEntry, MCPSource } from './types'
 
 export const CUSTOM_MCP_HREF = '/admin/mcp-sources/new'
+
+export interface BrowseState {
+  term: string
+  category: string
+  sort: CatalogSort
+}
+
+export const INITIAL_BROWSE: BrowseState = { term: '', category: ALL_CATEGORIES, sort: 'name' }
 
 const GRID = {
   display: 'grid',
@@ -42,17 +50,35 @@ const CARD = {
 
 const MUTED = { color: 'var(--ds-text-muted)', fontSize: 12 } as const
 
+function ConnectedLink({ entry, source }: { entry: CatalogEntry; source: MCPSource | undefined }) {
+  const status = source ? sourceStatus(source) : null
+  const label = status ? status.label : 'Connected'
+  return (
+    <Button asChild variant="invisible" size="small">
+      <a
+        href={`/admin/mcp-sources/${encodeURIComponent(entry.connected_source_id ?? '')}`}
+        aria-label={`${entry.name} is ${label.toLowerCase()}, open it`}
+      >
+        <StatusDot status={status ? status.dot : 'success'} />
+        {label}
+      </a>
+    </Button>
+  )
+}
+
 function CatalogCard({
   entry,
+  source,
   onConnect,
 }: {
   entry: CatalogEntry
+  source: MCPSource | undefined
   onConnect: (e: CatalogEntry) => void
 }) {
   return (
     <li style={CARD}>
       <div className="tw:flex tw:items-center tw:gap-2">
-        <McpIcon slug={entry.slug} name={entry.name} size={36} />
+        <McpIcon slug={entry.slug} hasIcon={entry.has_icon} name={entry.name} size={36} />
         <div className="tw:min-w-0">
           <div style={{ fontWeight: 600 }}>{entry.name}</div>
           <div style={MUTED}>{entry.category}</div>
@@ -62,15 +88,7 @@ function CatalogCard({
       <div className="tw:mt-auto tw:flex tw:items-center tw:justify-between tw:gap-2">
         <Badge color="gray">{authLabel(entry.auth_type)}</Badge>
         {entry.connected && entry.connected_source_id ? (
-          <Button asChild variant="invisible" size="small">
-            <a
-              href={`/admin/mcp-sources/${encodeURIComponent(entry.connected_source_id)}`}
-              aria-label={`${entry.name} is connected, open it`}
-            >
-              <Check aria-hidden size={14} />
-              {entry.connected_enabled === false ? 'Connected (disabled)' : 'Connected'}
-            </a>
-          </Button>
+          <ConnectedLink entry={entry} source={source} />
         ) : (
           <Button
             type="button"
@@ -89,79 +107,116 @@ function CatalogCard({
 
 export interface CatalogBrowseProps {
   entries: CatalogEntry[] | undefined
+  sources: MCPSource[] | undefined
   isPending: boolean
   error: Error | null
+  browse: BrowseState
+  onBrowseChange: (next: BrowseState) => void
   onConnect: (entry: CatalogEntry) => void
+  onRetry: () => void
 }
 
-export function CatalogBrowse({ entries, isPending, error, onConnect }: CatalogBrowseProps) {
-  const [term, setTerm] = useState('')
-  const [category, setCategory] = useState(ALL_CATEGORIES)
-  const [sort, setSort] = useState<CatalogSort>('name')
-
+export function CatalogBrowse({
+  entries,
+  sources,
+  isPending,
+  error,
+  browse,
+  onBrowseChange,
+  onConnect,
+  onRetry,
+}: CatalogBrowseProps) {
   const categories = useMemo(() => categoriesOf(entries ?? []), [entries])
   const shown = useMemo(
-    () => visibleCatalog(entries ?? [], term, category, sort),
-    [entries, term, category, sort],
+    () => visibleCatalog(entries ?? [], browse.term, browse.category, browse.sort),
+    [entries, browse],
   )
+  const sourceById = useMemo(() => new Map((sources ?? []).map((s) => [s.id, s])), [sources])
 
   if (error) {
-    return <StateView state="failed" message={`Failed to load the catalog: ${error.message}`} />
+    return (
+      <StateView
+        state="failed"
+        message={`Failed to load the catalog: ${error.message}`}
+        action={
+          <Button type="button" variant="outline" size="small" onClick={onRetry}>
+            Try again
+          </Button>
+        }
+      />
+    )
   }
   if (isPending) {
     return <StateView state="loading" message="Loading the catalog…" />
   }
   const total = entries?.length ?? 0
+  if (total === 0) {
+    return (
+      <StateView
+        state="empty"
+        message="The catalog has no servers. You can still add one by its URL."
+      />
+    )
+  }
+  const set = (patch: Partial<BrowseState>) => onBrowseChange({ ...browse, ...patch })
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
-      <SearchInput
-        type="search"
-        aria-label="Search the catalog"
-        placeholder={`Search ${total} MCP servers…`}
-        autoComplete="off"
-        value={term}
-        disableDebounce
-        allowClear
-        onValueChange={setTerm}
-      />
-      <div className="tw:flex tw:items-center tw:gap-2">
-        <Select
-          aria-label="Category"
-          value={category}
-          onValueChange={setCategory}
-          items={[
-            { value: ALL_CATEGORIES, label: 'All categories' },
-            ...categories.map((c) => ({ value: c, label: c })),
-          ]}
+      <div className="tw:sticky tw:top-0 tw:z-10 tw:flex tw:flex-col tw:gap-3 tw:bg-card tw:pb-2">
+        <SearchInput
+          type="text"
+          aria-label="Search the catalog"
+          placeholder={`Search ${total} MCP servers…`}
+          autoComplete="off"
+          value={browse.term}
+          disableDebounce
+          allowClear
+          onValueChange={(term) => set({ term })}
         />
-        <Select
-          aria-label="Sort"
-          value={sort}
-          onValueChange={(v) => setSort(v === 'category' ? 'category' : 'name')}
-          items={(Object.keys(SORT_LABELS) as CatalogSort[]).map((k) => ({
-            value: k,
-            label: SORT_LABELS[k],
-          }))}
-        />
-        <span style={{ ...MUTED, whiteSpace: 'nowrap' }} aria-live="polite">
-          {shown.length === total ? `${total} servers` : `${shown.length} of ${total} servers`}
-        </span>
+        <div className="tw:flex tw:items-center tw:gap-2">
+          <Select
+            aria-label="Category"
+            value={browse.category}
+            onValueChange={(category) => set({ category })}
+            items={[
+              { value: ALL_CATEGORIES, label: 'All categories' },
+              ...categories.map((c) => ({ value: c, label: c })),
+            ]}
+          />
+          <Select
+            aria-label="Sort"
+            value={browse.sort}
+            onValueChange={(v) => set({ sort: v === 'category' ? 'category' : 'name' })}
+            items={(Object.keys(SORT_LABELS) as CatalogSort[]).map((k) => ({
+              value: k,
+              label: SORT_LABELS[k],
+            }))}
+          />
+          <span style={{ ...MUTED, whiteSpace: 'nowrap' }} aria-live="polite">
+            {shown.length === total ? `${total} servers` : `${shown.length} of ${total} servers`}
+          </span>
+        </div>
       </div>
       {shown.length === 0 ? (
         <StateView
           state="nothing_found"
-          message={`No servers match "${term}". Try another word, or add one that isn't listed.`}
-          action={
-            <Button asChild variant="outline" size="small">
-              <a href={CUSTOM_MCP_HREF}>Add a custom MCP server</a>
-            </Button>
+          message={
+            browse.term
+              ? `No servers match "${browse.term}". Try another word, or add one that isn't listed.`
+              : 'No servers in this category.'
           }
         />
       ) : (
         <ul style={{ ...GRID, listStyle: 'none', margin: 0, padding: 0 }}>
           {shown.map((entry) => (
-            <CatalogCard key={entry.slug} entry={entry} onConnect={onConnect} />
+            <CatalogCard
+              key={entry.slug}
+              entry={entry}
+              source={
+                entry.connected_source_id ? sourceById.get(entry.connected_source_id) : undefined
+              }
+              onConnect={onConnect}
+            />
           ))}
         </ul>
       )}

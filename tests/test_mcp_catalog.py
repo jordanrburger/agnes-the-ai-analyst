@@ -19,6 +19,27 @@ def test_load_catalog_entries_have_required_fields():
         assert entry["auth_type"] in ("none", "bearer", "oauth")
 
 
+def test_every_catalog_docs_url_is_https():
+    for entry in mcp_catalog.load_catalog():
+        assert entry["docs_url"].startswith("https://"), entry["slug"]
+
+
+@pytest.mark.parametrize("docs_url", ["http://example.com/docs", "javascript:alert(1)", "//example.com/docs"])
+def test_validate_entry_rejects_a_docs_url_that_is_not_https(docs_url):
+    entry = {
+        "name": "X",
+        "slug": "x",
+        "description": "d",
+        "category": "c",
+        "endpoint": "https://example.com/mcp",
+        "transport": "http",
+        "auth_type": "none",
+        "docs_url": docs_url,
+    }
+    with pytest.raises(ValueError, match="docs_url"):
+        mcp_catalog._validate_entry(entry)
+
+
 @pytest.mark.parametrize(
     "url,expected",
     [

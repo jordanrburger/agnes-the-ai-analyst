@@ -48,16 +48,43 @@ export function toGrantOutcome(response: unknown): GrantOutcome {
   }
 }
 
+const DISCOVERY_PREFIX = /^oauth_discovery_failed:\s*(OAuthDiscoveryError:\s*)?/
+
+const API_HINT = /[;,]?\s*(configure|use)\s+PUT\s+\S+/i
+
+const STATUS_REASONS: [RegExp, string][] = [
+  [/\b401\b|unauthori[sz]ed/i, 'the server rejected the credentials (401 Unauthorized)'],
+  [/\b403\b|forbidden/i, 'the server refused access (403 Forbidden)'],
+  [/\b404\b|not found/i, 'the server has nothing at that address (404 Not Found)'],
+]
+
+export function connectionReason(raw: string): string {
+  for (const [pattern, reason] of STATUS_REASONS) {
+    if (pattern.test(raw)) return reason
+  }
+  return raw.replace(/^introspect_failed:\s*/, '')
+}
+
+export function errorMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) {
+    const detail = asRecord(error.detail)
+    const message = asString(detail.message)
+    if (message) return message.replace(DISCOVERY_PREFIX, '').replace(API_HINT, '')
+  }
+  return error instanceof Error && error.message ? error.message : fallback
+}
+
 export function oauthDiscoveryDetail(error: unknown): OAuthDiscoveryDetail | null {
   if (!(error instanceof ApiError)) return null
   const detail = asRecord(error.detail)
-  const message = asString(detail.message) || error.message
-  if (!message.includes('oauth/client')) return null
+  const raw = asString(detail.message) || error.message
+  if (!raw.includes('oauth/client')) return null
   return {
-    message: message.replace(/^oauth_discovery_failed:\s*/, ''),
+    message: errorMessage(error, raw),
     authorizationEndpoint: asString(detail.authorization_endpoint),
     tokenEndpoint: asString(detail.token_endpoint),
     issuer: asString(detail.issuer),
+    redirectUri: asString(detail.redirect_uri),
   }
 }
 

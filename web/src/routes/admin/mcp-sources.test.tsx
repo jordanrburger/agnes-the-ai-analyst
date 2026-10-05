@@ -210,6 +210,25 @@ describe('MCPSourcesPage', () => {
     expect(await screen.findByRole('dialog', { name: 'Connect an MCP server' })).toBeInTheDocument()
   })
 
+  it('links the empty state to the guided builder for a server that is not in the catalog', async () => {
+    mount({ 'GET /api/admin/mcp-sources': () => json([]) })
+    await screen.findByText('No MCP sources registered')
+    expect(screen.getByRole('link', { name: 'add one by its URL' })).toHaveAttribute(
+      'href',
+      '/admin/mcp-sources/new',
+    )
+  })
+
+  it('closes the panel on Escape and drops ?add=1 from the address', async () => {
+    mount({ 'GET /api/admin/mcp-catalog': () => json({ entries: [] }) }, `${PILOT}?add=1`)
+    await screen.findByRole('dialog', { name: 'Connect an MCP server' })
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Connect an MCP server' })).toBeNull(),
+    )
+    await screen.findByText('Local tools')
+  })
+
   it('opens the catalog straight from a ?add=1 link', async () => {
     mount({ 'GET /api/admin/mcp-catalog': () => json({ entries: [] }) }, `${PILOT}?add=1`)
     expect(await screen.findByRole('dialog', { name: 'Connect an MCP server' })).toBeInTheDocument()

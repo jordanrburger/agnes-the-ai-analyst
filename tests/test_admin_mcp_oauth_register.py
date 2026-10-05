@@ -222,6 +222,7 @@ def test_register_no_dcr_support_returns_discovered_endpoints(seeded_app, monkey
     assert detail["authorization_endpoint"] == _AS_METADATA["authorization_endpoint"]
     assert detail["token_endpoint"] == _AS_METADATA["token_endpoint"]
     assert detail["issuer"] == _AS_METADATA["issuer"]
+    assert detail["redirect_uri"].startswith("https://agnes.example.com/")
 
 
 def test_register_idempotent_revokes_old_registration(seeded_app, monkeypatch):

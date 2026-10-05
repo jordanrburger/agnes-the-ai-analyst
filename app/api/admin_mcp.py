@@ -36,6 +36,7 @@ import base64
 import logging
 import re
 import uuid
+from pathlib import Path
 from typing import Any
 
 import duckdb
@@ -93,6 +94,7 @@ router = APIRouter(prefix="/api/admin", tags=["admin-mcp"])
 # ---------------------------------------------------------------------------
 
 _VALID_TRANSPORTS = ("stdio", "http", "sse")
+_CATALOG_ICON_DIR = Path(__file__).resolve().parents[1] / "web" / "static" / "icons" / "mcp"
 _VALID_MODES = (MATERIALIZE, PASSTHROUGH)
 
 
@@ -167,6 +169,7 @@ class MCPCatalogEntryResponse(BaseModel):
     auth_type: str
     docs_url: str
     verified_note: str | None = None
+    has_icon: bool
     connected: bool
     connected_source_id: str | None = None
     connected_enabled: bool | None = None
@@ -615,7 +618,6 @@ def _serialize_source(
         "catalog_slug": catalog_match["slug"] if catalog_match else None,
         "catalog_icon_name": catalog_match["name"] if catalog_match else None,
         "url_policy_verdict": _url_policy_report(row),
-        "tool_count": tool_count,
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
         "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None,
         "purchased_access_id": purchased_access_id,
@@ -1030,6 +1032,7 @@ async def list_mcp_catalog(
         entries.append(
             {
                 **entry,
+                "has_icon": (_CATALOG_ICON_DIR / f"{entry['slug']}.svg").is_file(),
                 "connected": matched is not None,
                 "connected_source_id": matched["id"] if matched else None,
                 "connected_enabled": bool(matched.get("enabled")) if matched else None,
@@ -1628,6 +1631,7 @@ async def register_oauth_client(
         detail: dict[str, Any] = {
             "error": "oauth_discovery_failed",
             "message": f"oauth_discovery_failed: {_exc_summary(exc)}",
+            "redirect_uri": redirect_uri,
         }
         if as_metadata:
             for key in ("authorization_endpoint", "token_endpoint", "issuer"):

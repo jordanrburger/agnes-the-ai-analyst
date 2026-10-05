@@ -42,6 +42,8 @@ def _validate_entry(entry: dict[str, Any]) -> None:
         raise ValueError(f"mcp catalog entry {entry['slug']!r} has unsupported transport {entry['transport']!r}")
     if entry["auth_type"] not in _VALID_AUTH_TYPES:
         raise ValueError(f"mcp catalog entry {entry['slug']!r} has unsupported auth_type {entry['auth_type']!r}")
+    if not str(entry["docs_url"]).startswith("https://"):
+        raise ValueError(f"mcp catalog entry {entry['slug']!r} has a docs_url that is not https")
     if not normalize_endpoint(entry["endpoint"]):
         raise ValueError(f"mcp catalog entry {entry['slug']!r} has an unparseable endpoint {entry['endpoint']!r}")
 

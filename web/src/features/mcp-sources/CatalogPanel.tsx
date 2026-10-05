@@ -1,20 +1,23 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { SidePanel } from '../../patterns'
-import { CatalogBrowse, CUSTOM_MCP_HREF } from './CatalogBrowse'
+import { CatalogBrowse, CUSTOM_MCP_HREF, INITIAL_BROWSE, type BrowseState } from './CatalogBrowse'
 import {
   CONNECT_FORM_ID,
   ConnectForm,
   GrantStep,
+  LeavingNotice,
   OAUTH_MANUAL_FORM_ID,
   OAuthDone,
   OAuthManual,
+  ResultStep,
   StepError,
   ToolCuration,
 } from './ConnectSteps'
 import type { McpSourcesApi } from './api'
 import { useConnectFlow, type Notify } from './useConnectFlow'
+import type { MCPSource } from './types'
 
 export const CATALOG_QUERY_KEY = ['mcp-catalog'] as const
 export const GROUPS_QUERY_KEY = ['mcp-connect-groups'] as const
@@ -24,6 +27,7 @@ export interface CatalogPanelProps {
   onClose: () => void
   client: McpSourcesApi
   brand: string
+  sources: MCPSource[] | undefined
   notify: Notify
   onChanged: () => Promise<unknown> | void
 }
@@ -39,11 +43,16 @@ export function CatalogPanel({
   onClose,
   client,
   brand,
+  sources,
   notify,
   onChanged,
 }: CatalogPanelProps) {
   const flow = useConnectFlow({ client, notify, onChanged, onClose })
   const { phase } = flow
+  const [browse, setBrowse] = useState<BrowseState>(INITIAL_BROWSE)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const wasOpen = useRef(open)
+  const lastKind = useRef(phase.kind)
 
   const catalog = useQuery({
     queryKey: CATALOG_QUERY_KEY,
@@ -56,17 +65,34 @@ export function CatalogPanel({
     enabled: open && phase.kind === 'grant',
   })
 
+  const { settle } = flow
+  useEffect(() => {
+    if (wasOpen.current && !open) void settle()
+    wasOpen.current = open
+  }, [open, settle])
+
+  useEffect(() => {
+    if (lastKind.current === phase.kind) return
+    lastKind.current = phase.kind
+    const body = bodyRef.current
+    if (body && !body.contains(document.activeElement)) body.focus({ preventScroll: true })
+  }, [phase.kind])
+
   let title = 'Connect an MCP server'
   let subtitle: string | undefined = 'Pick a server to connect, or add your own.'
-  let body = (
+  let body: ReactNode = (
     <CatalogBrowse
       entries={catalog.data}
+      sources={sources}
       isPending={catalog.isPending}
       error={catalog.error}
+      browse={browse}
+      onBrowseChange={setBrowse}
       onConnect={flow.choose}
+      onRetry={() => void catalog.refetch()}
     />
   )
-  let footer = (
+  let footer: ReactNode = (
     <div className="tw:flex tw:items-center tw:justify-between tw:gap-3">
       <span style={{ color: 'var(--ds-text-muted)', fontSize: 13 }}>Don't see yours?</span>
       <Button asChild variant="outline">
@@ -77,6 +103,7 @@ export function CatalogPanel({
 
   if (phase.kind === 'form') {
     const { entry } = phase
+    const oauth = entry.auth_type === 'oauth'
     title = `Connect ${entry.name}`
     subtitle = undefined
     body = (
@@ -91,19 +118,19 @@ export function CatalogPanel({
         <ConnectForm entry={entry} brand={brand} onSubmit={flow.submit} />
       </>
     )
-    footer = (
+    footer = flow.leaving ? null : (
       <Actions>
-        {flow.hasSource ? (
-          <Button type="button" variant="secondary" onClick={flow.dismiss}>
-            {phase.failure ? 'Remove and close' : 'Cancel'}
-          </Button>
-        ) : (
-          <Button type="button" variant="secondary" onClick={flow.dismiss}>
-            Cancel
-          </Button>
-        )}
+        <Button type="button" variant="secondary" disabled={flow.busy} onClick={flow.discard}>
+          {flow.hasSource ? 'Remove and close' : 'Cancel'}
+        </Button>
         <Button type="submit" form={CONNECT_FORM_ID} isLoading={flow.busy} disabled={flow.busy}>
-          {flow.busy ? 'Connecting…' : 'Connect'}
+          {oauth
+            ? flow.busy
+              ? 'Setting up…'
+              : 'Set up sign-in'
+            : flow.busy
+              ? 'Connecting…'
+              : 'Connect'}
         </Button>
       </Actions>
     )
@@ -118,23 +145,23 @@ export function CatalogPanel({
       />
     )
     footer = (
-      <>
+      <Actions>
+        <Button type="button" variant="secondary" disabled={flow.busy} onClick={flow.dismiss}>
+          Finish later
+        </Button>
         <Button
           type="button"
           isLoading={flow.busy}
           disabled={flow.busy}
           onClick={flow.registerTools}
         >
-          {flow.busy ? 'Registering…' : 'Continue'}
+          {flow.busy ? (flow.progress ?? 'Registering…') : 'Continue'}
         </Button>
-        <Button type="button" variant="secondary" onClick={flow.dismiss}>
-          Cancel
-        </Button>
-      </>
+      </Actions>
     )
   } else if (phase.kind === 'grant') {
-    title = `${phase.entry.name} connected`
-    subtitle = `${plural(phase.registered, 'tool')} registered. Who can use ${phase.entry.name}?`
+    title = `${phase.entry.name}: who can use it?`
+    subtitle = `${plural(phase.registered, 'tool')} registered. Pick the groups that may call ${phase.entry.name}.`
     body = (
       <GrantStep
         entry={phase.entry}
@@ -147,7 +174,7 @@ export function CatalogPanel({
     )
     footer = (
       <Actions>
-        <Button type="button" variant="secondary" onClick={flow.skipGrant}>
+        <Button type="button" variant="secondary" disabled={flow.busy} onClick={flow.skipGrant}>
           Skip for now
         </Button>
         <Button type="button" isLoading={flow.busy} disabled={flow.busy} onClick={flow.grant}>
@@ -156,7 +183,7 @@ export function CatalogPanel({
       </Actions>
     )
   } else if (phase.kind === 'oauth-done') {
-    title = `${phase.entry.name} registered`
+    title = `${phase.entry.name} is set up`
     subtitle = undefined
     body = <OAuthDone entry={phase.entry} />
     footer = (
@@ -173,8 +200,11 @@ export function CatalogPanel({
     title = `${phase.entry.name}: enter OAuth client details`
     subtitle = undefined
     body = <OAuthManual entry={phase.entry} detail={phase.detail} onSave={flow.saveManualClient} />
-    footer = (
-      <>
+    footer = flow.leaving ? null : (
+      <Actions>
+        <Button type="button" variant="secondary" disabled={flow.busy} onClick={flow.discard}>
+          Remove and close
+        </Button>
         <Button
           type="submit"
           form={OAUTH_MANUAL_FORM_ID}
@@ -183,10 +213,36 @@ export function CatalogPanel({
         >
           {flow.busy ? 'Saving…' : 'Save and continue'}
         </Button>
-        <Button type="button" variant="secondary" onClick={flow.dismiss}>
+      </Actions>
+    )
+  } else if (phase.kind === 'result') {
+    title = phase.title
+    subtitle = undefined
+    body = <ResultStep entry={phase.entry} lines={phase.lines} />
+    footer = (
+      <Actions>
+        <Button asChild variant="secondary">
+          <a href={`/admin/mcp-sources/${encodeURIComponent(phase.sourceId)}`}>
+            Open {phase.entry.name}
+          </a>
+        </Button>
+        <Button type="button" onClick={flow.dismiss}>
+          Done
+        </Button>
+      </Actions>
+    )
+  }
+
+  if (flow.leaving && flow.abandonable && phase.kind !== 'browse') {
+    footer = (
+      <Actions>
+        <Button type="button" variant="secondary" onClick={flow.keepEditing}>
+          Keep editing
+        </Button>
+        <Button type="button" onClick={flow.discard}>
           Remove and close
         </Button>
-      </>
+      </Actions>
     )
   }
 
@@ -201,8 +257,13 @@ export function CatalogPanel({
       footer={footer}
       size="wide"
     >
-      <div className="tw:flex tw:flex-col tw:gap-3 tw:pb-4">
-        <StepError message={flow.error} link={flow.errorLink} />
+      <div ref={bodyRef} tabIndex={-1} className="tw:flex tw:flex-col tw:gap-3 tw:pb-4">
+        {flow.leaving && flow.abandonable && phase.kind !== 'browse' && (
+          <LeavingNotice name={phase.entry.name} />
+        )}
+        {!(flow.leaving && flow.abandonable) && (
+          <StepError message={flow.error} link={flow.errorLink} />
+        )}
         {body}
       </div>
     </SidePanel>

@@ -21,13 +21,15 @@ export function McpIcon({
   slug,
   name,
   size = 28,
+  hasIcon,
 }: {
   slug: string | null | undefined
   name: string
   size?: number
+  hasIcon?: boolean
 }) {
   const [failed, setFailed] = useState(false)
-  if (slug && !failed) {
+  if (slug && hasIcon !== false && !failed) {
     const glyph = Math.round(size * 0.6)
     return (
       <span

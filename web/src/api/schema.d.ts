@@ -36613,6 +36613,8 @@ export interface components {
             docs_url: string;
             /** Endpoint */
             endpoint: string;
+            /** Has Icon */
+            has_icon: boolean;
             /** Name */
             name: string;
             /** Slug */
