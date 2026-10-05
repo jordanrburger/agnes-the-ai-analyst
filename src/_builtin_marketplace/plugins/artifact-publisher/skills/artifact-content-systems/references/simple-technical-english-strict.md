@@ -31,7 +31,7 @@ Explanations, rationale, strategy and any text that is not an instruction or a s
 
 ## Limits
 
-- A list item has at most 20 words.
+- A sentence in a list item has at most 20 words.
 - A sentence in a paragraph has at most 25 words.
 - A paragraph has at most 6 sentences.
 

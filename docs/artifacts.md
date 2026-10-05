@@ -2422,8 +2422,9 @@ and markers and does not split on abbreviations or decimals; list items use
 the list limit, paragraphs the paragraph limit. It reports
 `sentence_too_long`, `paragraph_too_long` and `avoid_word` (with the style's
 replacement as `suggestion`), and `passive_voice` / `progressive` only when
-the document's language is one the style covers: otherwise those checks are
-listed in `skipped_checks` and `effective_language` is `unknown`. Findings are
+the style lists them and `language` is `en`: otherwise they are listed in
+`skipped_checks` (an explicit `cs` stays `effective_language: cs`; no
+`language` is `unknown`). Always pass the document's language when you know it. Findings are
 warnings. Writing styles and document types combine under the precedence rules
 in `src/content_systems/render.py` (`PRECEDENCE_RULES`): facts are preserved,
 the type owns structure and budgets, the style owns sentence wording and wins

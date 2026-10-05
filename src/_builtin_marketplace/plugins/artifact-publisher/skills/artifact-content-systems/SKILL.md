@@ -79,8 +79,8 @@ Community content systems are Store skills; list every one you may use with
 5. **Check** with `content_system_check` (MCP) or
    `agnes content-system check <ref> --markdown page.md` on the Markdown
    source, once for the document type (structure) and once for the writing
-   style (pass `--language` for a style that lists several languages), fix
-   what it reports, then walk the checklists yourself. A clean check means the
+   style (always pass the document's language, e.g. `--language en`; the
+   advisory checks run for `en` only), fix what it reports, then walk the checklists yourself. A clean check means the
    skeleton or the limits hold, not that the writing is good.
 6. **Publish** with `content_system="<ref>"` and `writing_style="<ref>"`
    alongside any `design_system`. A later version keeps the base version's
