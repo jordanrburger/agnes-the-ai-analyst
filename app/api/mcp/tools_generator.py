@@ -403,7 +403,9 @@ def _allowed_passthrough_names(caller: Any, caller_agent_id: Optional[str] = Non
 
     if caller_agent_id is None:
         caller_agent_id = credential_agent_id(caller)
-    return {t["exposed_name"] for t in _visible_passthrough_tools(agent_call_authority(caller, caller_agent_id))}
+    visible = _visible_passthrough_tools(agent_call_authority(caller, caller_agent_id))
+    enabled_sources = {s["id"] for s in mcp_sources_repo().list_all(enabled_only=True)}
+    return {t["exposed_name"] for t in visible if t.get("source_id") in enabled_sources}
 
 
 def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
@@ -569,7 +571,7 @@ def install_grant_filtered_list_tools(
 
 def install_tool_call_audit(
     mcp_instance: FastMCP,
-    caller_id_fn: Optional[Callable[[], Optional[str]]] = None,
+    caller_id_fn: Optional[Callable[[], Any]] = None,
 ) -> Callable[..., Any]:
     """Wrap every ``tools/call`` request with one ``mcp.tool_call`` audit
     row (F2c — audit-full-coverage plan, Task 5).
@@ -614,11 +616,12 @@ def install_tool_call_audit(
 
     async def _audited_call_tool(name: str, arguments: Dict[str, Any]) -> Any:
         from src.audit_context import set_client_kind
-        from src.audit_helpers import hash_args, log_safe
+        from src.audit_helpers import hash_args, identity_for_audit, log_safe
 
         set_client_kind("mcp")
         try:
-            caller_user_id = caller_id_fn() if caller_id_fn else None
+            caller = caller_id_fn() if caller_id_fn else None
+            caller_user_id = caller if caller is None or isinstance(caller, str) else identity_for_audit(caller)[0]
         except Exception:
             caller_user_id = None
         if not caller_user_id:

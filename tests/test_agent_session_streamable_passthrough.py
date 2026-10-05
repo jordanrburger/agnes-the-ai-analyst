@@ -190,3 +190,43 @@ def test_missing_token_resolves_no_caller(monkeypatch):
     monkeypatch.setattr(ms, "get_access_token", lambda: None)
 
     assert ms._current_passthrough_caller() is None
+
+
+def test_a_disabled_source_is_not_listed_for_an_agent_session(seeded_app, monkeypatch):
+    from app.api.mcp.tools_generator import _allowed_passthrough_names
+
+    seed = _seed(uuid.uuid4().hex[:8])
+    _, token = _agent_session(seed)
+    monkeypatch.setattr(ms, "get_access_token", lambda: _Access(token))
+    principal = ms._current_passthrough_caller()
+    assert seed["exposed"] in _allowed_passthrough_names(principal)
+
+    conn = get_system_db()
+    MCPSourceRepository(conn).upsert(
+        id=seed["source_id"],
+        name=f"up-{seed['exposed']}",
+        transport="stdio",
+        command="/bin/true",
+        args=[],
+        enabled=False,
+    )
+    conn.close()
+
+    assert seed["exposed"] not in _allowed_passthrough_names(principal)
+
+
+def test_agent_session_tool_calls_are_audited_under_the_agent_owner(seeded_app, monkeypatch):
+    from app.api.mcp.tools_generator import install_tool_call_audit, register_passthrough_tools
+
+    seed = _seed(uuid.uuid4().hex[:8])
+    _, token = _agent_session(seed)
+    monkeypatch.setattr(ms, "get_access_token", lambda: _Access(token))
+    mcp = FastMCP("t")
+    register_passthrough_tools(mcp, caller_id_fn=ms._current_passthrough_caller)
+    audited = install_tool_call_audit(mcp, caller_id_fn=ms._current_passthrough_caller)
+
+    with _upstream(), patch("src.audit_helpers.log_safe") as log_safe:
+        asyncio.run(audited(seed["exposed"], {}))
+
+    assert log_safe.call_args.kwargs["user_id"] == seed["owner_id"]
+    assert log_safe.call_args.kwargs["result"] == "success"
