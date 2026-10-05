@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:subagent-driven-development.
 
-**Status:** executed in PR #3150. It supersedes the spec on how the mode is chosen: a connection without a mode reads as `service`, and a table may override its connection. `docs/source-permissions.md` describes the shipped behaviour.
+**Status:** implemented in PR #3150, which is still open when this plan lands. It supersedes the spec on how the mode is chosen: a connection without a mode reads as `service`, and a table may override its connection. `docs/source-permissions.md`, added by PR #3150 and absent from `main` until it merges, describes that behaviour.
 
 **Goal:** Replace the single instance-wide BigQuery enforcement switch with a mode on each BigQuery source connection plus an optional per-table override, decided per table at every read.
 

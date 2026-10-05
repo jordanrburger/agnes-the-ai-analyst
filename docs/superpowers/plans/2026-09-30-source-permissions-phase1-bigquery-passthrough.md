@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** executed in PR #3150. The plan is kept as written; where it differs from the merged code (migration ids, the read-only token path, the mode switch amended by the 2026-10-02 plan), the code and `docs/source-permissions.md` are authoritative.
+**Status:** implemented in PR #3150, which is still open when this plan lands; `docs/source-permissions.md` arrives with that PR and is not on `main` until it merges. The plan is kept as written; where it differs from the code in PR #3150 (migration ids, the read-only token path, the mode switch amended by the 2026-10-02 plan), that code and, once merged, `docs/source-permissions.md` are authoritative.
 
 **Goal:** When the BigQuery connection is switched to `passthrough`, every BigQuery row a person receives through Agnes is read with that person's own Google credential, so BigQuery's own IAM, row access policies, policy tags and masking decide what they get — and nothing falls back to the service identity.
 
