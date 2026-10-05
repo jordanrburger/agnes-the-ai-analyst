@@ -984,9 +984,10 @@ the agent loop, the conversation transcript (its own Postgres) and the remote
 execution sandbox, so Agnes spawns nothing per session: the provider
 (`app/chat/kai_engine_provider.py`) translates the engine's SSE turn stream
 into the same runner frame protocol the native provider speaks, and the web
-client renders it over the existing WebSocket with no frontend changes —
-history, mid-turn reconnect replay, message-rate limits and the per-user
-concurrency cap all behave as with the native provider. (Token-derived caps
+client renders it over the existing WebSocket — history, mid-turn reconnect
+replay, message-rate limits and the per-user concurrency cap all behave as
+with the native provider. The one frame only this provider sends is `status`,
+described under *Which engine events reach the client* below. (Token-derived caps
 apply too, metered from broker-observed usage — see the limitations below.)
 
 ```yaml
@@ -1126,6 +1127,57 @@ docstring):
   hides dotfile trees (`.claude`, `.git`, …), so a skill must write
   deliverables to the workspace root or an `outputs/` directory to make
   them downloadable.
+
+### Which engine events reach the client
+
+The provider translates each engine SSE event into at most one runner frame.
+
+| engine event | runner frame |
+|---|---|
+| (turn accepted, before the `POST /api/chat`) | `status`, `kind: "starting"` |
+| `start` | `status`, `kind: "thinking"` |
+| `text-delta` | `token` |
+| `tool-input-start` | `status`, `kind: "tool_input"`, `tool` |
+| `tool-input-available` | `tool_call` |
+| `tool-approval-request` | `approval_request`, or `question_request` for `AskUserQuestion` |
+| `tool-output-available`, `tool-output-error` | `tool_result` |
+| `error` | `error` |
+
+Dropped on purpose:
+
+| engine event | why |
+|---|---|
+| `data-status` | it only ever carries `requesting`, which the thinking dots already say |
+| `data-usage` | usage is metered from the broker, see the limitations above |
+| `data-chat` | engine-side session bookkeeping |
+| `step-start`, `start-step`, `finish-step` | step boundaries; the frames already follow them |
+| `text-start`, `text-end` | text segments are derived from the deltas' part ids |
+| `reasoning-*` | folded into `thinking`; the reasoning text is not shown |
+| `tool-input-delta` | the arguments arrive whole on `tool_call` |
+| `finish` | the stream ending already ends the turn |
+
+**The `status` frame** says which phase the agent is in during a turn. Its
+`kind` is a closed vocabulary, declared once as `STATUS_KINDS` in
+`app/chat/kai_engine_provider.py` and pinned against both web surfaces by
+`tests/test_status_frame_vocabulary.py`:
+
+| kind | means | `/chat` label | preview pane label |
+|---|---|---|---|
+| `starting` | the turn is handed to the engine, the agent is not running it yet (a cold session's sandbox boot, or the engine's turn preparation) | "Starting the agent…" | "Starting the agent…" |
+| `thinking` | the agent or the model is working | the dots alone | "Thinking…" |
+| `tool_input` | the model is writing a tool call's arguments; `tool` names the tool | "Preparing *tool*…" | "Preparing *tool*…" |
+
+A phase lasts until the next `status` frame or until any turn-activity frame:
+`token`, `tool_call`, `tool_result`, `assistant_message`, `done`, `cancelled`
+or `error`. There is no "clear" frame. A `status` frame is transient: it is
+not replayed to a client that attaches later, so a page reloaded mid-phase
+shows the dots until the next frame. The AG-UI stream and the Slack sink drop
+it.
+
+This provider sends no `runner_ready`: there is no Agnes-side runner to boot,
+and the frame used to fire before the engine's sandbox existed. Clients end
+their socket-open "starting" state on the manager's `ready` frame, which
+every provider sends.
 
 ### Sandbox backend: E2B or local Docker
 
