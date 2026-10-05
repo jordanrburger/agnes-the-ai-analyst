@@ -2588,6 +2588,8 @@ def test_content_systems_gallery_groups_document_types_and_writing_styles(web_cl
 
 
 def test_writing_style_detail_shows_limits_avoid_list_and_examples(web_client, owner_headers):
+    import html
+
     from src.content_systems import render, starters
 
     payload = starters.get("concise-executive", 1).payload
@@ -2600,7 +2602,7 @@ def test_writing_style_detail_shows_limits_avoid_list_and_examples(web_client, o
     assert payload["examples"][0]["before"] in text
     assert payload["checklist"][0] in text
     for rule in render.PRECEDENCE_RULES:
-        assert rule in text
+        assert rule in html.unescape(text)
     assert 'id="cs-showcase-doc"' in text and 'id="cs-showcase-src"' in text
     assert "after an administrator imports the worked examples" in text
     assert "<h3>Sections</h3>" not in text
