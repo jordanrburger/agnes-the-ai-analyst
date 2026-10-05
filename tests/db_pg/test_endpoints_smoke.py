@@ -4227,6 +4227,7 @@ KNOWN_UNTESTED = {
     # dedicated suites (tests/test_authoring_suggestions_api.py, tests/test_web_studio.py);
     # web-form / admin-moderation flows, not part of the parameter-free smoke sweep.
     "GET /admin/studio",
+    "GET /_legacy/admin/studio",
     "GET /admin/studio/suggestions",
     "GET /admin/studio/{domain}",
     "GET /api/admin/authoring-suggestions",

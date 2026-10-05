@@ -6184,25 +6184,54 @@ async function _releaseEmptyCurrentSession() {
   }
 }
 
+function _chipsThatFollowANewChat() {
+  if (!currentChatId || _sessionHasTurns || !_sessionEmptyConfirmed) return [];
+  return ChatAttachments.readyUploads().filter((item) => item.uploadChatId === currentChatId);
+}
+
+async function _followersStillUploaded(followerIds) {
+  if (!followerIds.length) return followerIds;
+  try {
+    const listed = await api("/api/chat/uploads");
+    const known = new Set((listed || []).map((row) => row.id));
+    return followerIds.filter((id) => known.has(id));
+  } catch (_err) {
+    return followerIds;
+  }
+}
+
 async function newChat(agentSlug, artifactId, { ask = false, attachUploadIds = [], onAttached = null } = {}) {
   _flushUserNoteDismissals();
   await _releaseEmptyCurrentSession();
+  const following = _chipsThatFollowANewChat();
   const body = { surface: "web" };
   if (agentSlug) body.agent_slug = agentSlug;
   if (_memoryOffForNewChat(agentSlug, artifactId)) body.memory_off = true;
-  if (attachUploadIds.length) body.attach_upload_ids = attachUploadIds;
   if (artifactId) {
     // Seeds a normal, full-tool session that knows which artifact it is
     // about — see `_takeArtifactIdFromUrl` and `app/chat/profile_context.py`.
     body.profile = "artifact-discuss";
     body.profile_context = ask ? { artifact_id: artifactId, ask: true } : { artifact_id: artifactId };
   }
-  const created = await api("/api/chat/sessions", {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
+  const followerIds = await _followersStillUploaded(following.map((item) => item.uploadId));
+  let wantedIds = [...new Set([...attachUploadIds, ...followerIds])];
+  let created = null;
+  while (!created) {
+    try {
+      created = await api("/api/chat/sessions", {
+        method: "POST",
+        body: JSON.stringify(wantedIds.length ? { ...body, attach_upload_ids: wantedIds } : body),
+      });
+    } catch (err) {
+      const staleFollower = (err.status === 404 || err.status === 409) && wantedIds.length > attachUploadIds.length;
+      if (!staleFollower) throw err;
+      wantedIds = attachUploadIds;
+    }
+  }
   _pendingMemoryOff = false;
-  if (onAttached) onAttached(created.id, created.attached_upload_ids || []);
+  const attachedIds = created.attached_upload_ids || [];
+  for (const item of following) if (attachedIds.includes(item.uploadId)) item.uploadChatId = created.id;
+  if (onAttached) onAttached(created.id, attachedIds);
   // Reset the thread title — a brand-new session has no real title
   // yet, so the empty-state should show the capability panel and not
   // a stale label from the previous conversation.
@@ -14126,6 +14155,10 @@ const ChatAttachments = (() => {
     _render();
   }
 
+  function readyUploads() {
+    return _items.filter((i) => i.status === "ready" && i.uploadId && i.uploadChatId);
+  }
+
   function count() {
     return _items.length;
   }
@@ -14430,9 +14463,11 @@ const ChatAttachments = (() => {
     // first assignment (`_chatId` still null, e.g. an upload that creates
     // its own session) is exempt, so that upload's own chips survive it.
     if (_chatId && next !== _chatId && _items.length) {
-      _items = [];
+      const kept = next ? _items.filter((item) => item.uploadChatId === next) : [];
+      const dropped = _items.length > kept.length;
+      _items = kept;
       _render();
-      showToast("Attachments from the previous conversation were left behind.", "warn");
+      if (dropped) showToast("Attachments from the previous conversation were left behind.", "warn");
     }
     _chatId = next;
   }
@@ -14500,6 +14535,7 @@ const ChatAttachments = (() => {
     add,
     addUploaded,
     count,
+    readyUploads,
     canAdd,
     stripLines,
     take,
