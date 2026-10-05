@@ -134,10 +134,12 @@ describe('Wallet purchases', () => {
     await waitForParams((p) => p.get('sort') === 'amount' && p.get('order') === 'desc')
   })
 
-  it('shows a visible label for every payment state checkbox', async () => {
+  it('offers every payment state in the Filter menu, not as a bare box of checkboxes', async () => {
     renderAt(PAGE)
     await screen.findByText('Research agent')
-    const group = screen.getByRole('group', { name: 'Payment state' })
+    expect(screen.queryByRole('group', { name: 'Payment state' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Payment state/ }))
     for (const label of [
       'Reserved',
       'Signed, not settled',
@@ -145,9 +147,19 @@ describe('Wallet purchases', () => {
       'Released, nothing paid',
       'Refused',
     ]) {
-      expect(within(group).getByText(label)).toBeVisible()
-      expect(within(group).getByRole('checkbox', { name: label })).toBeInTheDocument()
+      expect(screen.getByRole('checkbox', { name: label })).toBeInTheDocument()
     }
+  })
+
+  it('a ticked payment state filters on the server and shows as a chip', async () => {
+    renderAt(PAGE)
+    await screen.findByText('Research agent')
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Payment state/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Settled' }))
+    await waitForParams((p) => p.getAll('state').join(',') === 'settled')
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear Payment state filter' }))
+    await waitForParams((p) => !p.has('state'))
   })
 
   it('unresolved preset filters reserved and signed', async () => {

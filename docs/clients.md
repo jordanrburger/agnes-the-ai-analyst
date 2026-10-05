@@ -75,7 +75,7 @@ hooks. Until then `agnes global status` and `agnes doctor` show
 can pre-trust through Codex's managed configuration (`requirements.toml`).
 
 The session-end hook is best effort (a 1–3 second budget, not fired when Codex
-is killed); the next session-start update uploads whatever was missed. Claude
+is killed); the next session-end push uploads whatever was missed. Claude
 Code does not receive this plugin, so no hook runs twice.
 
 ### Options

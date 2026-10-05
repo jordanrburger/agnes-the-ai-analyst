@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from src.repositories import client_sessions_repo, users_repo
+from src.repositories.client_sessions_pg import Owner, SessionOwnerConflict
+from src.service_accounts import is_service_account
+from src.session_telemetry import claude_code, codex
+from src.session_telemetry.otlp import decode_logs, decode_traces
+from src.session_telemetry.ownership import SessionClaims, claims_from_logs, claims_from_spans, resolve_owner
+
+SIGNALS = ("logs", "traces", "metrics")
+
+
+@dataclass(frozen=True)
+class IngestResult:
+    stored: int
+    sessions: int
+    changed_sessions: tuple[str, ...]
+    conflicts: int
+
+
+_EMPTY = IngestResult(0, 0, (), 0)
+
+
+def _decode(signal: str, body: bytes):
+    if signal == "logs":
+        records = decode_logs(body)
+        return claude_code.events_from_logs(records) + codex.events_from_logs(records), claims_from_logs(records)
+    spans = decode_traces(body)
+    return claude_code.events_from_spans(spans), claims_from_spans(spans)
+
+
+def _no_claim(key: tuple[str, str]) -> SessionClaims:
+    return SessionClaims(key[0], key[1], None, None, None)
+
+
+def ingest(
+    signal: str,
+    body: bytes,
+    *,
+    token_user: dict,
+    token_id: str | None,
+    received_at: datetime | None = None,
+) -> IngestResult:
+    if signal not in SIGNALS:
+        raise ValueError(f"unknown signal {signal!r}")
+    if signal == "metrics":
+        return _EMPTY
+    events, claims = _decode(signal, body)
+    if not events:
+        return _EMPTY
+    repo = client_sessions_repo()
+    users = users_repo()
+    shared = is_service_account(token_user)
+    at = (received_at or datetime.now(UTC)).astimezone(UTC)
+    repo.ensure_month(at)
+    repo.ensure_day(at)
+    by_session = defaultdict(list)
+    for event in events:
+        by_session[(event.client, event.client_session_id)].append(event)
+    ordered = sorted(by_session.items())
+    stored = conflicts = 0
+    changed: list[str] = []
+    with repo.engine.begin() as conn:
+        conn.exec_driver_sql("set local synchronous_commit = off")
+        repo.insert_batch_in(
+            conn,
+            received_at=at,
+            signal=signal,
+            token_id=token_id,
+            owner_user_id=None if shared else token_user["id"],
+            body=body,
+        )
+        identities: dict = {}
+        if shared:
+            wanted = {claims[key].identity for key, _ in ordered if key in claims and claims[key].identity}
+            for identity in sorted(wanted, key=lambda i: (i.kind, i.value)):
+                identities[identity] = repo.upsert_identity_in(conn, identity, at)
+        for key, group in ordered:
+            claim = claims.get(key) or _no_claim(key)
+            identity_id, assigned = identities.get(claim.identity, (None, None)) if claim.identity else (None, None)
+            resolved = resolve_owner(
+                token_user,
+                claim,
+                user_by_email=users.get_by_email_ci,
+                user_by_id=users.get_by_id,
+                assigned_user_id=assigned,
+            )
+            owner = Owner(resolved.user_id, resolved.source, identity_id) if resolved.user_id or identity_id else None
+            savepoint = conn.begin_nested()
+            try:
+                [result] = repo.append_in(conn, group, source="telemetry", owner=owner, received_at=at)
+            except SessionOwnerConflict:
+                savepoint.rollback()
+                conflicts += 1
+                continue
+            savepoint.commit()
+            stored += result.inserted + result.replaced
+            if result.changed:
+                changed.append(result.session_id)
+    return IngestResult(stored, len(by_session), tuple(changed), conflicts)

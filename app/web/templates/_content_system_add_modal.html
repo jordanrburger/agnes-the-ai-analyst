@@ -1,0 +1,18 @@
+<div id="cs-add-modal" class="modal-backdrop modal-overlay pub-dialog" role="dialog" aria-modal="true" aria-labelledby="cs-add-title">
+  <div class="modal-card" data-preserve-newlines="1">
+    <h3 id="cs-add-title">Add a content system</h3>
+    <p class="sub">A content system is best written with an AI agent: Claude Code, Codex or the {{ config.INSTANCE_NAME }} chat. You describe the document, the agent drafts and checks it.</p>
+    <ol class="csg-steps">
+      <li>Describe the kind of document and who reads it.</li>
+      <li>The agent drafts the payload, following the <code>artifact-content-systems</code> skill from the artifact-publisher plugin.</li>
+      <li>Check it with <code>agnes content-system check</code> against a sample draft.</li>
+      <li>Publish it to the Store with <code>agnes content-system publish --payload content-system.json</code> (<code>POST /api/store/entities/content-system</code>).</li>
+    </ol>
+    <label class="ds-drawer__label" for="cs-add-prompt">Prompt to give your agent</label>
+    <textarea id="cs-add-prompt" class="csg-prompt" rows="5" readonly>Create an Agnes content system for &lt;kind of document&gt; read by &lt;reader&gt;. Follow the artifact-content-systems skill from the artifact-publisher plugin, model it on agnes/design-proposal, validate it with agnes content-system check, and publish it to the Store with agnes content-system publish.</textarea>
+    <div class="modal-actions">
+      {{ ds.button('Copy prompt', variant='primary', id='cs-add-copy', attrs='data-copy-target="cs-add-prompt"') }}
+      {{ ds.button('Close', variant='secondary', id='cs-add-close') }}
+    </div>
+  </div>
+</div>

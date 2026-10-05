@@ -53,7 +53,7 @@ describe('identity', () => {
   it('PersonName shows a deleted user with the id', () => {
     render(<PersonName person={{ id: 'u_42', name: null, email: null, deleted: true }} />)
     expect(screen.getByText('Deleted user · u_42')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Copy user ID u_42' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Copy ID' })).toBeInTheDocument()
   })
 
   it('PersonName shows the current name and the same id', async () => {
@@ -66,8 +66,25 @@ describe('identity', () => {
     )
     expect(screen.getByText('Jana Nová')).toBeInTheDocument()
     expect(screen.queryByText(/u_7/)).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Copy user ID u_7' }))
+    await user.click(screen.getByRole('button', { name: 'Copy ID' }))
     expect(writeText).toHaveBeenCalledWith('u_7')
+  })
+
+  it('PersonName puts the email muted under the name and the icon copy button beside it', () => {
+    render(
+      <PersonName
+        detail
+        person={{ id: 'u_9', name: 'Jana Nová', email: 'jana@example.com', deleted: false }}
+      />,
+    )
+    const copy = screen.getByRole('button', { name: 'Copy ID' })
+    expect(copy).toHaveAttribute('title', 'Copy ID')
+    expect(copy).toHaveTextContent('')
+    const line = screen.getByText('Jana Nová').parentElement as HTMLElement
+    expect(line).toContainElement(copy)
+    expect(line).toHaveClass('tw:whitespace-nowrap')
+    expect(screen.getByText('jana@example.com')).toHaveClass('tw:text-muted-foreground')
+    expect(line).not.toContainElement(screen.getByText('jana@example.com'))
   })
 
   it('PersonName falls back to the email', () => {
@@ -85,7 +102,7 @@ describe('identity', () => {
   it('AgentName shows a deleted agent with the id', () => {
     render(<AgentName agent={{ id: 'a_1', name: null, deleted: true }} />)
     expect(screen.getByText('Deleted agent · a_1')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Copy agent ID a_1' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Copy ID' })).toBeInTheDocument()
   })
 })
 

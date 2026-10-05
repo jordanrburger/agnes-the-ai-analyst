@@ -1,6 +1,6 @@
 ---
 name: artifact-content-systems
-description: "Write an Agnes Artifact by a content system — a versioned guide to the document's structure and wording (outline, method, voice, checklist). Use when the user names a content system, asks for a document of a kind listed here (design proposal, data report, findings report, strategy brief, living register), or the artifact already carries one."
+description: "Write an Agnes Artifact by a content system — a versioned guide to the document's structure and wording (outline, method, voice, checklist). Use when the user names a content system, asks for a document of a kind listed here (design proposal, data report, findings report, strategy brief, living register, runbook), or the artifact already carries one."
 ---
 
 # Content systems
@@ -22,11 +22,12 @@ and checker messages.
 
 | Reference | Name | What it is for | Brief |
 |---|---|---|---|
-| `agnes/data-report@1` | Data report | Explain what the data supports and what should follow from it. | [references/data-report.md](references/data-report.md) |
-| `agnes/design-proposal@1` | Design proposal | Help reviewers decide whether and how to change a system. | [references/design-proposal.md](references/design-proposal.md) |
-| `agnes/findings-report@1` | Findings report | Report reproducible findings within an explicit scope. | [references/findings-report.md](references/findings-report.md) |
-| `agnes/living-register@1` | Living register | Keep the current state of a bounded set of tracked items (risks, decisions, vendors, incidents) so a reader can see what is open and what changed. | [references/living-register.md](references/living-register.md) |
-| `agnes/strategy-brief@1` | Strategy brief | Frame a consequential choice so a reader can decide it. | [references/strategy-brief.md](references/strategy-brief.md) |
+| `agnes/data-report@2` | Data report | Explain what the data supports and what should follow from it. | [references/data-report.md](references/data-report.md) |
+| `agnes/design-proposal@2` | Design proposal | Help reviewers decide whether and how to change a system. | [references/design-proposal.md](references/design-proposal.md) |
+| `agnes/findings-report@2` | Findings report | Report reproducible findings within an explicit scope. | [references/findings-report.md](references/findings-report.md) |
+| `agnes/living-register@2` | Living register | Keep the current state of a bounded set of tracked items (risks, decisions, vendors, incidents) so a reader can see what is open and what changed. | [references/living-register.md](references/living-register.md) |
+| `agnes/runbook@1` | Runbook | Enable a qualified reader to perform a bounded, repeatable task, verify it and recover without guessing. | [references/runbook.md](references/runbook.md) |
+| `agnes/strategy-brief@2` | Strategy brief | Frame a consequential choice so a reader can decide it. | [references/strategy-brief.md](references/strategy-brief.md) |
 
 Community content systems are Store skills; list every one you may use with
 `content_system_list` (MCP) or `agnes content-system list` (CLI).

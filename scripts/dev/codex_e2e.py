@@ -364,6 +364,17 @@ def main() -> int:
         ab._grant_table_access(admin, seeded["everyone_group_id"], ab.MATERIALIZED_TABLE_ID)
         pat = ab._mint_pat(url, ab.ANALYST_EMAIL, ab.ANALYST_PASSWORD, name="codex-e2e")
         host = url.split("://", 1)[1]
+        sessions_dir = DATA / "user_sessions" / seeded["analyst_user_id"]
+        ledger_path = WS / ".claude" / "agnes-sessions-uploaded.txt"
+        policy_path = WS / ".claude" / "agnes" / "content-export.json"
+
+        def on_server_sessions() -> list[str]:
+            return sorted(p.name for p in sessions_dir.glob("*")) if sessions_dir.exists() else []
+
+        def set_export(enabled: bool) -> None:
+            body = json.loads(policy_path.read_text())
+            body["session_content_export"] = enabled
+            policy_path.write_text(json.dumps(body, indent=2) + "\n")
 
         init = agnes(
             "init",
@@ -389,6 +400,12 @@ def main() -> int:
             rc=init.returncode,
             tail=(init.stdout + init.stderr)[-300:],
             clients=manifest.get("clients"),
+        )
+        policy = json.loads(policy_path.read_text()) if policy_path.exists() else {}
+        record(
+            "export: init writes the content-export policy, on, in one place for both clients",
+            policy.get("session_content_export") is True and policy.get("recorded_by") == "agnes init",
+            policy=policy,
         )
         ws_cfg = tomllib.loads((WS / ".codex" / "config.toml").read_text()) if (WS / ".codex").exists() else {}
         record(
@@ -451,6 +468,15 @@ def main() -> int:
             "global: status reports the hooks as awaiting review and everything else ok",
             "awaiting_review" in flat and "drifted" not in flat and '"missing"' not in flat,
             status=rows,
+        )
+
+        update = agnes("update", "--quiet", cwd=WS, timeout=600)
+        record(
+            "export: init, global enable and an explicit update upload no session content",
+            update.returncode == 0 and on_server_sessions() == [] and not ledger_path.exists(),
+            rc=update.returncode,
+            on_server=on_server_sessions(),
+            ledger_exists=ledger_path.exists(),
         )
 
         project = WS / "projects" / "demo"
@@ -516,7 +542,12 @@ def main() -> int:
             output=outputs[4] if len(outputs) > 4 else "",
         )
 
-        sessions_dir = DATA / "user_sessions" / seeded["analyst_user_id"]
+        record(
+            "export: the sessions Codex ran so far (SessionStart hook ran update in each) uploaded nothing",
+            on_server_sessions() == [] and not ledger_path.exists(),
+            on_server=on_server_sessions(),
+            ledger_exists=ledger_path.exists(),
+        )
         model = FakeModel(ROOT / "model-session", [])
         session = codex(
             "exec",
@@ -553,10 +584,95 @@ def main() -> int:
                 usage=usage[:2],
             )
 
-        pushed = agnes("push", "--quiet", "--client", "codex", timeout=120)
-        on_server = sorted(p.name for p in sessions_dir.glob("codex-*.jsonl")) if sessions_dir.exists() else []
+        first_id = uploaded[0].name[len("codex-") : -len(".jsonl")] if uploaded else ""
+        retract = agnes("mark-private", "--session", first_id, timeout=120) if first_id else None
+        retracted_log = WS / ".claude" / "agnes-sessions-retracted.txt"
         record(
-            "private: a full push uploads the other Codex sessions and never the private one",
+            "private: marking an already uploaded session private removes its copy from the server",
+            retract is not None
+            and retract.returncode == 0
+            and uploaded[0].name not in on_server_sessions()
+            and retracted_log.exists()
+            and f"codex-{first_id}" in retracted_log.read_text(),
+            session=uploaded[0].name if uploaded else "",
+            on_server=on_server_sessions(),
+            tail=((retract.stdout + retract.stderr)[-300:] if retract else ""),
+        )
+        private_ids = private_ids + ([first_id] if first_id else [])
+
+        late = FakeModel(
+            ROOT / "model-late-private",
+            [
+                {"type": "custom_tool_call", "name": "exec", "input": shell_call("sleep 25")},
+                {"type": "custom_tool_call", "name": "exec", "input": shell_call("agnes mark-private")},
+            ],
+        )
+        late_run = codex(
+            "exec",
+            "--skip-git-repo-check",
+            "--dangerously-bypass-hook-trust",
+            *late.flags(),
+            "think about salaries, then make this private",
+            cwd=WS,
+            timeout=240,
+        )
+        late.stop()
+        late_ids = [
+            i for i in (WS / ".claude" / "agnes-sessions-private.txt").read_text().split() if i not in private_ids
+        ]
+        late_name = f"codex-{late_ids[0]}.jsonl" if late_ids else ""
+        time.sleep(10)
+        ledger = ledger_path.read_text() if ledger_path.exists() else ""
+        record(
+            "private: a session marked private mid-run is never uploaded",
+            late_run.returncode == 0
+            and bool(late_name)
+            and late_name not in on_server_sessions()
+            and late_name[: -len(".jsonl")] not in ledger,
+            rc=late_run.returncode,
+            session=late_name,
+            uploaded_by_turn_end_push=late_name[: -len(".jsonl")] in ledger,
+            on_server=on_server_sessions(),
+            tail=(late_run.stdout + late_run.stderr)[-300:],
+        )
+        private_ids = private_ids + late_ids
+
+        set_export(False)
+        off_model = FakeModel(ROOT / "model-export-off", [])
+        off_run = codex(
+            "exec",
+            "--skip-git-repo-check",
+            "--dangerously-bypass-hook-trust",
+            *off_model.flags(),
+            "say hello while export is off",
+            cwd=WS,
+            timeout=180,
+        )
+        off_model.stop()
+        time.sleep(15)
+        off_push = agnes("push", "--client", "codex", "--json", timeout=120)
+        try:
+            off_summary = json.loads(off_push.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            off_summary = {}
+        record(
+            "export: with the policy off, the SessionEnd hook and a manual push upload no Codex session",
+            off_run.returncode == 0
+            and off_push.returncode == 0
+            and off_summary.get("sessions") == 0
+            and off_summary.get("content_export", {}).get("enabled") is False
+            and not any(name.startswith("codex-") for name in on_server_sessions()),
+            exec_rc=off_run.returncode,
+            push_rc=off_push.returncode,
+            summary=off_summary,
+            on_server=on_server_sessions(),
+        )
+        set_export(True)
+
+        pushed = agnes("push", "--quiet", "--client", "codex", timeout=120)
+        on_server = [name for name in on_server_sessions() if name.startswith("codex-")]
+        record(
+            "private: a full push with the policy on uploads the other Codex sessions and never a private one",
             pushed.returncode == 0
             and bool(private_ids)
             and bool(on_server)

@@ -56,6 +56,14 @@
       "section_tabs": true
     },
     {
+      "path": "/admin/studio",
+      "spa": false,
+      "title": "Studio",
+      "chrome": "app",
+      "guard": "studio",
+      "admin": false
+    },
+    {
       "path": "/admin/studio/suggestions",
       "spa": false,
       "title": "Studio suggestions",

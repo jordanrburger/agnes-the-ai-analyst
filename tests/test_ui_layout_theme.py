@@ -887,26 +887,18 @@ class TestRailChatHistory:
         # The retired flip, in either direction.
         assert '"Continue setup"' not in code
         assert "`Set up ${brandShort()}`" not in code
-    def test_new_token_button_cancels_the_summary_toggle(self, web_client, admin_cookie, monkeypatch):
-        """`+ New token` lives inside a <summary>, so it must cancel the disclosure.
 
-        stopPropagation() alone is NOT enough and was the original bug: it keeps
-        the click off ancestor listeners, but a <details> toggle is the summary's
-        default ACTIVATION BEHAVIOUR, which only preventDefault() cancels. With
-        just the former, minting a token also collapsed the section it was
-        launched from.
-
-        Rail-pinned: the <summary>-hosted token panel is the REDESIGNED
-        profile's; the default chrome serves the frozen pre-redesign page
-        (spec 2026-08-07 wave 2), whose classic panel has no disclosure.
-        """
+    def test_new_token_button_sits_outside_the_summary(self, web_client, admin_cookie, monkeypatch):
         resp = web_client.get("/me/profile", cookies=admin_cookie)
         assert resp.status_code == 200
         marker = 'id="new-token-btn"'
         assert marker in resp.text
-        handler = resp.text[resp.text.index(marker) - 400 : resp.text.index(marker) + 400]
-        assert "preventDefault()" in handler, "New token must cancel the <summary> default action, not only bubbling"
-        assert "stopPropagation()" in handler
+        tokens = resp.text.split('<details id="tokens"', 1)[1]
+        summary = tokens.split("<summary>", 1)[1].split("</summary>", 1)[0]
+        assert marker not in summary
+        assert "<a " not in summary and "<button" not in summary
+        tag = resp.text[resp.text.index(marker) - 200 : resp.text.index(marker) + 200]
+        assert "stopPropagation" not in tag
 
     def test_help_menu_can_restart_onboarding(self, web_client, admin_cookie, monkeypatch):
         """The way back once the Finish setup row has retired itself at 5/5: the

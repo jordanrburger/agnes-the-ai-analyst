@@ -58,7 +58,7 @@ from app.chat.artifact_chat import is_artifact_bound
 from app.chat.config import ChatConfig
 from app.chat.turn_context import read_turn, started_no_later_than
 from src.audit_helpers import log_safe
-from src.knowledge_directive_scan import scan_for_agent_directives
+from src.memory_note_flags import CONTACT_DETAILS, note_flags
 from src.repositories import RequiresPostgresBackend, agent_memories_repo, use_pg
 
 logger = logging.getLogger(__name__)
@@ -254,7 +254,7 @@ def write_memory(
         reason=note_reason,
         replaces_id=replaced,
     )
-    flags = [finding.to_dict() for finding in scan_for_agent_directives(content)]
+    flags = note_flags(content)
     _audit(
         action="agent.memory.write",
         result=f"success:{status}",
@@ -266,7 +266,7 @@ def write_memory(
             "status": status,
             "content_length": len(content),
             "turn_id": turn.turn_id if attribute_turn else None,
-            "directive_flags": len(flags),
+            "directive_flags": sum(1 for flag in flags if flag["kind"] != CONTACT_DETAILS),
         },
     )
     return {"id": memory_id, "status": status, "replaces": replaced, "flags": flags}
