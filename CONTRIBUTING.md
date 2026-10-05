@@ -27,8 +27,10 @@ image runs. Two rules follow:
 
 - **Changed `pyproject.toml`? Run `uv lock` and commit `uv.lock` in the same
   PR.** CI's `lock-check` job (`uv lock --check`) is blocking — the `test`
-  rollup needs it. Dependabot PRs already re-lock; the daily release cut
-  re-locks after its version bump.
+  rollup needs it. Dependabot PRs already re-lock. The daily release cut is the
+  one exception: it moves only the project's own version line in `uv.lock`
+  (`scripts/release_cut.py`) and never runs `uv lock`, because a newer uv
+  rewrites the lock header and `release-cut-approve.yml` then refuses the cut.
 - **Never let tooling re-lock for you.** `uv run`, `uv sync`, `uv export` and
   `uv tree` rewrite `uv.lock` whenever it is behind `pyproject.toml`; pass
   `--frozen` (the repo's hooks already do). A dirty `uv.lock` you did not mean

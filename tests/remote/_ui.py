@@ -65,27 +65,7 @@ PAGES: tuple[tuple[str, str, str], ...] = (
     ("admin_activity", "/admin/activity", ADMIN),
 )
 
-KNOWN_AXE: dict[str, dict[str, str]] = {
-    "login": {"color-contrast": "W2B-03"},
-    "login_password": {"color-contrast": "W2B-03"},
-    "password_reset": {"color-contrast": "W2B-03"},
-    "home": {"color-contrast": "W2B-03", "aria-required-children": "W2B-04", "nested-interactive": "W2B-05"},
-    "library": {"color-contrast": "W2B-03", "aria-required-children": "W2B-04", "nested-interactive": "W2B-05"},
-    "package_detail": {"aria-required-children": "W2B-04", "nested-interactive": "W2B-05"},
-    "chat": {"aria-required-children": "W2B-04", "nested-interactive": "W2B-05"},
-    "agents": {"color-contrast": "W2B-03", "aria-required-children": "W2B-04", "nested-interactive": "W2B-05"},
-    "agent_builder": {
-        "color-contrast": "W2B-03",
-        "aria-required-children": "W2B-04",
-        "nested-interactive": "W2B-05",
-        "scrollable-region-focusable": "W2B-07",
-    },
-    "profile": {"aria-required-children": "W2B-04", "nested-interactive": "W2B-05"},
-    "whats_new": {"color-contrast": "W2B-03", "aria-required-children": "W2B-04", "nested-interactive": "W2B-05"},
-    "admin_users": {"color-contrast": "W2B-03", "label": "W2B-06"},
-    "admin_server_config": {"color-contrast": "W2B-03", "scrollable-region-focusable": "W2B-07"},
-    "admin_activity": {"color-contrast": "W2B-03"},
-}
+KNOWN_AXE: dict[str, dict[str, str]] = {}
 
 AXE_RUN_JS = """async (args) => {
   const r = await axe.run(document, {iframes: false, runOnly: {type: 'tag', values: args.tags},

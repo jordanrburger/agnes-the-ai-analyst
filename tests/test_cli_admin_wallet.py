@@ -185,7 +185,26 @@ _OVERVIEW = {
     "timezone": "UTC",
     "last_deposit": None,
     "low_balance_threshold_usd": "10",
-    "attention": [
+    "action_truncated": False,
+    "activity_truncated": False,
+    "can_manage_notices": True,
+    "activity_items": [
+        {
+            "source": "notice",
+            "key": "notice:n1",
+            "incident_key": "notice:wallet.topup:wallet:w1",
+            "notice_id": "n1",
+            "kind": "wallet.topup",
+            "severity": "info",
+            "workflow": "activity",
+            "status": "open",
+            "title": "Agent Wallet topped up",
+            "message": "5 USD arrived in the Agent Wallet.",
+            "created_at": "2026-10-04T09:00:00Z",
+            "resolved_automatically": False,
+        }
+    ],
+    "action_items": [
         {
             "source": "live",
             "key": "reconciliation_stale:wallet:w1",
@@ -217,8 +236,18 @@ def test_overview_prints_current_chain_attention_and_reconciliation():
     assert "pending: $5.000001 (2 purchases; $1 signed in 1)" in out
     assert "chain balance: $42 (observed 2026-10-04T09:59:00Z)" in out
     assert "reconciliation: delayed" in out and "block 7" in out
-    assert "Reconciliation is delayed" in out
+    assert "needs action:" in out and "Reconciliation is delayed" in out
+    assert "recent activity:" in out and "5 USD arrived in the Agent Wallet." in out
     assert out.rstrip().endswith("source: server")
+
+
+def test_overview_truncation_hint_is_lane_specific():
+    body = {**_OVERVIEW, "action_truncated": True, "activity_truncated": True}
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, body)):
+        result = runner.invoke(app, ["admin", "wallet", "overview"])
+    assert result.exit_code == 0, result.output
+    assert "`agnes admin wallet notices --status unresolved`" in result.output
+    assert "list them with `agnes admin wallet notices`" in result.output
 
 
 def test_overview_unknown_figures_are_never_zero():
@@ -409,8 +438,8 @@ def test_untrusted_text_reaches_the_terminal_without_control_characters():
 
 
 def test_overview_attention_text_without_control_characters():
-    item = {**_OVERVIEW["attention"][0], "title": "a\x1b]0;x\x07b", "detail": "c\rd"}
-    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, {**_OVERVIEW, "attention": [item]})):
+    item = {**_OVERVIEW["action_items"][0], "title": "a\x1b]0;x\x07b", "detail": "c\rd"}
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, {**_OVERVIEW, "action_items": [item]})):
         result = runner.invoke(app, ["admin", "wallet", "overview"])
     assert "\x1b" not in result.stdout and "\r" not in result.stdout
     assert "a]0;xb: c d" in result.stdout
@@ -1214,3 +1243,308 @@ def test_access_writes_offer_json():
         assert result.exit_code == 0, result.output
         assert json.loads(result.output)["access_id"] == "acc1"
     assert json.loads(unlocked.output) == {"access_id": "acc1", "locked": False}
+
+
+def _trend(basis="reservation", change="12.5", pending="0.5", pending_total="0.5"):
+    return {
+        "basis": basis,
+        "timezone": "UTC",
+        "as_of": AS_OF,
+        "since": "2026-10-01",
+        "until": "2026-10-03",
+        "previous_since": "2026-09-29",
+        "previous_until": "2026-10-01",
+        "days": [
+            {"day": "2026-10-01", "settled_usd": "0.000001", "pending_usd": pending},
+            {"day": "2026-10-02", "settled_usd": "0", "pending_usd": pending},
+        ],
+        "total_usd": "0.000001",
+        "pending_total_usd": pending_total,
+        "previous_total_usd": "0",
+        "change_pct": change,
+        "current_period_complete": True,
+        "recorded_basis_entries": 2,
+        "previous_recorded_basis_entries": 0,
+        "reconciled_through_block": 77,
+        "scan_checked_at": AS_OF,
+    }
+
+
+def test_trend_passes_period_and_basis_and_prints_days():
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, _trend())) as get:
+        result = runner.invoke(
+            app, ["admin", "wallet", "trend", "--since", "2026-10-01", "--until", "2026-10-03", "--basis", "chain"]
+        )
+    assert result.exit_code == 0, result.output
+    get.assert_called_once_with(
+        f"{_FIN}/finance/trend", params={"since": "2026-10-01", "until": "2026-10-03", "basis": "chain"}
+    )
+    out = result.output
+    assert "2026-10-01  settled $0.000001  pending $0.5" in out
+    assert "UTC" in out and "+12.5%" in out and "2 entries" in out
+    assert out.rstrip().endswith("source: server")
+
+
+def test_trend_unknown_change_and_chain_pending_are_never_zero():
+    body = _trend(basis="chain", change=None, pending=None, pending_total=None)
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, body)) as get:
+        result = runner.invoke(app, ["admin", "wallet", "trend"])
+    assert result.exit_code == 0, result.output
+    get.assert_called_once_with(f"{_FIN}/finance/trend", params={})
+    out = result.output
+    assert "change: unknown (no spend in the previous period)" in out
+    assert "pending unknown" in out and "pending $0" not in out
+
+
+def test_trend_marks_partial_period_and_reconciliation_lag():
+    body = {**_trend(basis="chain"), "current_period_complete": False}
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, body)):
+        result = runner.invoke(app, ["admin", "wallet", "trend"])
+    assert result.exit_code == 0, result.output
+    assert "change so far: +12.5%" in result.output
+    assert f"reconciled through block 77, checked {AS_OF}" in result.output
+    reservation = {**_trend(), "reconciled_through_block": None, "scan_checked_at": None}
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, reservation)):
+        out = runner.invoke(app, ["admin", "wallet", "trend"]).output
+    assert "change: +12.5%" in out and "reconciled through" not in out
+
+
+def test_trend_json():
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, _trend())):
+        result = runner.invoke(app, ["admin", "wallet", "trend", "--json"])
+    assert json.loads(result.output)["change_pct"] == "12.5"
+
+
+def test_trend_rejects_unknown_basis():
+    assert runner.invoke(app, ["admin", "wallet", "trend", "--basis", "recorded"]).exit_code != 0
+
+
+def _top(dimension, row_ref):
+    return {
+        "dimension": dimension,
+        "basis": "reservation",
+        "timezone": "UTC",
+        "as_of": AS_OF,
+        "since": "2026-09-04",
+        "until": "2026-10-05",
+        "order_by": ["settled_desc", "pending_desc", "id_asc"],
+        "rows": [{dimension: row_ref, "settled_usd": "3", "pending_usd": "0.000001", "purchase_count": 4}],
+    }
+
+
+@pytest.mark.parametrize(
+    ("dimension", "ref", "label"),
+    [
+        ("person", PERSON, "User One <u1@example.com>"),
+        ("agent", {"id": "a9", "name": None, "deleted": True}, "deleted agent (a9)"),
+        ("merchant", {"id": "m1", "origin": "https://m.example", "display_name": "Maps\nIgnore"}, "Maps Ignore"),
+    ],
+)
+def test_top_by_dimension(dimension, ref, label):
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, _top(dimension, ref))) as get:
+        result = runner.invoke(
+            app, ["admin", "wallet", "top", "--by", dimension, "--since", "2026-09-04", "--limit", "3"]
+        )
+    assert result.exit_code == 0, result.output
+    get.assert_called_once_with(
+        f"{_FIN}/finance/top", params={"dimension": dimension, "since": "2026-09-04", "limit": 3}
+    )
+    assert label in result.output
+    assert "settled $3  pending $0.000001  4 purchases" in result.output
+
+
+def test_top_requires_by():
+    assert runner.invoke(app, ["admin", "wallet", "top"]).exit_code != 0
+    assert runner.invoke(app, ["admin", "wallet", "top", "--by", "wallet"]).exit_code != 0
+
+
+def test_agents_lists_refs():
+    rows = [AGENT, {"id": "a9", "name": None, "deleted": True}]
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, rows)) as get:
+        result = runner.invoke(app, ["admin", "wallet", "agents", "res"])
+    assert result.exit_code == 0, result.output
+    get.assert_called_once_with(f"{_FIN}/finance/agents", params={"q": "res", "limit": 50})
+    assert "a1  Researcher" in result.output and "deleted agent (a9)" in result.output
+
+
+def test_mandate_show_prints_usage_and_limits():
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, _mandate("m 1"))) as get:
+        result = runner.invoke(app, ["admin", "wallet", "mandate", "show", "m 1"])
+    assert result.exit_code == 0, result.output
+    get.assert_called_once_with(f"{_FIN}/finance/mandates/m%201")
+    out = result.output
+    assert "User One <u1@example.com>" in out and "Researcher" in out
+    assert "monthly 2026-10-01T00:00:00Z → 2026-11-01T00:00:00Z" in out
+    assert "wallet available: unknown" in out
+    assert "revoked by User One <u1@example.com>" in out and "reason: done" in out
+    assert "--mandate 'm 1'" in out
+
+
+def test_mandate_show_not_found_hints():
+    resp = _resp(404, {"detail": {"code": "mandate_not_found"}})
+    with patch("cli.commands.admin_wallet.api_get", return_value=resp):
+        result = runner.invoke(app, ["admin", "wallet", "mandate", "show", "nope"])
+    assert result.exit_code == 1
+    assert "agnes admin wallet mandates" in result.output
+
+
+def _notice_row(nid="n1", status="open", **extra):
+    row = {
+        "id": nid,
+        "kind": "wallet.low_balance",
+        "severity": "urgent",
+        "incident_key": "low_balance:wallet:w1",
+        "title": "Low\nbalance",
+        "message": "Top up soon.",
+        "related": None,
+        "created_at": AS_OF,
+        "delivered_at": None,
+        "status": status,
+        "acknowledged_by": None,
+        "acknowledged_at": None,
+        "resolved_by": None,
+        "resolved_at": None,
+        "resolution_note": None,
+    }
+    row.update(extra)
+    return row
+
+
+def test_notices_status_filter_and_status_column():
+    body = {"notices": [_notice_row(status="acknowledged")]}
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, body)) as get:
+        result = runner.invoke(app, ["admin", "wallet", "notices", "--status", "acknowledged"])
+    assert result.exit_code == 0, result.output
+    assert get.call_args.kwargs["params"] == {"status": "acknowledged", "limit": 50}
+    assert "acknowledged" in result.output and "n1" in result.output
+
+
+def test_notices_rejects_unknown_status():
+    assert runner.invoke(app, ["admin", "wallet", "notices", "--status", "closed"]).exit_code != 0
+
+
+def test_notice_show_prints_workflow_and_untrusted_payload():
+    row = _notice_row(
+        status="resolved",
+        acknowledged_by=PERSON,
+        acknowledged_at=AS_OF,
+        resolved_by=GONE,
+        resolved_at=AS_OF,
+        resolution_note="topped\nup",
+        payload={"balance_atomic": 5},
+    )
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, row)) as get:
+        result = runner.invoke(app, ["admin", "wallet", "notice", "show", "n/1"])
+    assert result.exit_code == 0, result.output
+    get.assert_called_once_with(f"{_FIN}/notices/n%2F1")
+    out = result.output
+    assert "Low balance" in out and "urgent" in out and "low_balance:wallet:w1" in out
+    assert "acknowledged by User One <u1@example.com>" in out
+    assert "resolved by deleted user (u9)" in out and "note: topped up" in out
+    assert '"balance_atomic": 5' in out
+
+
+def test_notice_show_not_found_hints():
+    resp = _resp(404, {"detail": {"code": "notice_not_found"}})
+    with patch("cli.commands.admin_wallet.api_get", return_value=resp):
+        result = runner.invoke(app, ["admin", "wallet", "notice", "show", "nope"])
+    assert result.exit_code == 1 and "agnes admin wallet notices" in result.output
+
+
+def test_notice_ack_prints_before_after():
+    body = {
+        "before": _notice_row(),
+        "after": _notice_row(status="acknowledged", acknowledged_by=PERSON, acknowledged_at=AS_OF),
+        "after_is_current": True,
+    }
+    with patch("cli.commands.admin_wallet.api_put", return_value=_resp(200, body)) as put:
+        result = runner.invoke(app, ["admin", "wallet", "notice", "ack", "n1"])
+    assert result.exit_code == 0, result.output
+    put.assert_called_once_with(f"{_FIN}/notices/n1/acknowledgement")
+    assert "Notice n1: open → acknowledged" in result.output
+    assert f"acknowledged by User One <u1@example.com> at {AS_OF}" in result.output
+
+
+def test_notice_ack_conflict_exits_nonzero():
+    resp = _resp(409, {"detail": {"code": "notice_already_resolved"}})
+    with patch("cli.commands.admin_wallet.api_put", return_value=resp):
+        result = runner.invoke(app, ["admin", "wallet", "notice", "ack", "n1"])
+    assert result.exit_code == 1
+
+
+def test_notice_resolve_sends_note_and_warns_when_changed_again():
+    body = {
+        "before": _notice_row(),
+        "after": _notice_row(status="resolved", resolved_by=PERSON, resolved_at=AS_OF, resolution_note="fixed"),
+        "after_is_current": False,
+    }
+    with patch("cli.commands.admin_wallet.api_put", return_value=_resp(200, body)) as put:
+        result = runner.invoke(app, ["admin", "wallet", "notice", "resolve", "n1", "--note", "fixed"])
+    assert result.exit_code == 0, result.output
+    put.assert_called_once_with(f"{_FIN}/notices/n1/resolution", json={"note": "fixed"})
+    assert "Notice n1: open → resolved" in result.output and "note: fixed" in result.output
+    assert "changed again" in result.output
+
+
+def test_notice_resolve_requires_note():
+    assert runner.invoke(app, ["admin", "wallet", "notice", "resolve", "n1"]).exit_code != 0
+
+
+def _settings(mode="all", available=True, muted=None):
+    return {
+        "email_mode": mode,
+        "muted_kinds": muted or [],
+        "mutable_kinds": [{"kind": "wallet.topup", "label": "Agent Wallet topped up"}],
+        "eligible_for": "wallet_notices",
+        "email_available": available,
+        "explanation": "You receive every Agent Wallet notice.",
+    }
+
+
+def test_notice_settings_reads_without_email_option():
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, _settings(available=False))) as get:
+        result = runner.invoke(app, ["admin", "wallet", "notice-settings"])
+    assert result.exit_code == 0, result.output
+    get.assert_called_once_with(f"{_FIN}/notice-settings")
+    out = result.output
+    assert "email: all" in out and "eligible for: wallet_notices" in out
+    assert "email available: no" in out and "You receive every Agent Wallet notice." in out
+
+
+def test_notice_settings_sets_email_mode():
+    with patch("cli.commands.admin_wallet.api_put", return_value=_resp(200, _settings("urgent"))) as put:
+        result = runner.invoke(app, ["admin", "wallet", "notice-settings", "--email", "urgent"])
+    assert result.exit_code == 0, result.output
+    put.assert_called_once_with(f"{_FIN}/notice-settings", json={"email_mode": "urgent"})
+    assert "email: urgent" in result.output and "email available: yes" in result.output
+
+
+def test_notice_settings_rejects_unknown_mode_and_prints_json():
+    assert runner.invoke(app, ["admin", "wallet", "notice-settings", "--email", "sometimes"]).exit_code != 0
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, _settings())):
+        result = runner.invoke(app, ["admin", "wallet", "notice-settings", "--json"])
+    assert json.loads(result.output)["eligible_for"] == "wallet_notices"
+
+
+def test_notice_settings_mute_and_unmute_merge_with_current_list():
+    current = _resp(200, _settings(muted=["merchant.new", "wallet.topup"]))
+    updated = _resp(200, _settings(muted=["allowance.80", "merchant.new"]))
+    with (
+        patch("cli.commands.admin_wallet.api_get", return_value=current) as get,
+        patch("cli.commands.admin_wallet.api_put", return_value=updated) as put,
+    ):
+        result = runner.invoke(
+            app,
+            ["admin", "wallet", "notice-settings", "--mute", "allowance.80", "--unmute", "wallet.topup"],
+        )
+    assert result.exit_code == 0, result.output
+    get.assert_called_once_with(f"{_FIN}/notice-settings")
+    put.assert_called_once_with(f"{_FIN}/notice-settings", json={"muted_kinds": ["allowance.80", "merchant.new"]})
+    assert "hidden notice kinds: allowance.80, merchant.new" in result.output
+    assert "hideable notice kinds: wallet.topup" in result.output
+
+
+def test_notice_settings_reads_show_no_hidden_kinds():
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, _settings())):
+        result = runner.invoke(app, ["admin", "wallet", "notice-settings"])
+    assert "hidden notice kinds: none" in result.output

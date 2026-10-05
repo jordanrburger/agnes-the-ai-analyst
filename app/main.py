@@ -664,6 +664,7 @@ from app.api.jobs import router as jobs_router
 from app.api.data import router as data_router
 from app.api.query import router as query_router
 from app.api.users import router as users_router
+from app.api.memory_signals import router as memory_signals_router
 from app.api.memory import router as memory_router
 from app.api.upload import router as upload_router
 from app.api.web_telemetry import router as web_telemetry_router
@@ -739,10 +740,12 @@ from app.api.wallet_access import router as wallet_access_router
 from app.api.wallet_finance import router as wallet_finance_router
 from app.api.wallet_finance_access import router as wallet_finance_access_router
 from app.api.wallet_mandates import router as wallet_mandates_router
+from app.api.wallet_notice_settings import router as wallet_notice_settings_router
 from app.api.wallet_purchases import router as wallet_purchases_router
 from app.api.wallet_reports import router as wallet_reports_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_sso import router as admin_sso_router
+from app.api.admin_group_sources import router as admin_group_sources_router
 from app.api.admin_source_connections import router as source_connections_admin_router
 from app.api.admin_source_discovery import router as source_discovery_admin_router
 from app.api.mcp_passthrough import router as mcp_passthrough_router
@@ -821,6 +824,8 @@ from app.api.activity import router as activity_router
 from app.api.observability import router as observability_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
 from app.api.admin_sessions import router as admin_sessions_router
+from app.api.otlp import router as otlp_router
+from app.api.admin_telemetry_ingest import router as admin_telemetry_ingest_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
 from app.api.admin_usage import router as admin_usage_router
 from app.api.admin_usage_summary import router as admin_usage_summary_router
@@ -3376,6 +3381,7 @@ def create_app() -> FastAPI:
     app.include_router(data_router)
     app.include_router(query_router)
     app.include_router(users_router)
+    app.include_router(memory_signals_router)
     app.include_router(memory_router)
     app.include_router(upload_router)
     app.include_router(web_telemetry_router)
@@ -3433,6 +3439,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_wallet_secrets_router)
     app.include_router(wallet_mandates_router)
     app.include_router(wallet_finance_router)
+    app.include_router(wallet_notice_settings_router)
     app.include_router(wallet_purchases_router)
     app.include_router(wallet_reports_router)
     app.include_router(wallet_access_router)
@@ -3440,6 +3447,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_support_secrets_router)
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
+    app.include_router(admin_group_sources_router)
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
     app.include_router(sharepoint_webhooks_router)
@@ -3593,6 +3601,8 @@ def create_app() -> FastAPI:
     app.include_router(observability_router)
     app.include_router(admin_user_sessions_router)
     app.include_router(admin_sessions_router)
+    app.include_router(otlp_router)
+    app.include_router(admin_telemetry_ingest_router)
     app.include_router(admin_session_analysis_router)
     app.include_router(admin_usage_router)
     app.include_router(admin_usage_summary_router)

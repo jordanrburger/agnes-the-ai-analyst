@@ -3,15 +3,17 @@ from __future__ import annotations
 import html
 import logging
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from src.wallet.access_adapters import ADAPTERS
+from src.wallet.attention import MUTABLE_NOTICE_KINDS, URGENT_NOTICE_KINDS
 from src.wallet.units import atomic_to_usd
 
 logger = logging.getLogger(__name__)
 
 GRANT_RECIPIENTS: dict[str, Any] = {"grant": "wallet"}
 WALLET_GRANT_ID = "default"
+WALLET_NOTICE_GRANT_IDS = (WALLET_GRANT_ID, "finance-investigate", "finance-read")
 DELIVERY_BATCH = 100
 ACCESS_NOTICE_KINDS = (
     "access.delivery_unrecoverable",
@@ -26,6 +28,11 @@ ACCESS_NOTICE_KINDS = (
 def _usd(payload: dict[str, Any], key: str) -> str:
     value = payload.get(key)
     return atomic_to_usd(int(value)) if isinstance(value, int) else "?"
+
+
+def _paid_to(payload: dict[str, Any]) -> str:
+    origin = payload.get("merchant_origin") or payload.get("origin")
+    return f" to {origin}" if isinstance(origin, str) and origin else ""
 
 
 def _access_expiry(payload: dict[str, Any]) -> str:
@@ -95,13 +102,17 @@ def render(kind: str, payload: dict[str, Any]) -> tuple[str, str]:
     if kind == "purchase.unresolved":
         return (
             "Wallet Purchase unresolved",
-            f"A signed Wallet Purchase of {_usd(payload, 'amount_atomic')} USD has no Settlement on chain yet.",
+            (
+                f"A signed Wallet Purchase of {_usd(payload, 'amount_atomic')} USD{_paid_to(payload)}"
+                " has no Settlement on chain yet."
+            ),
         )
     if kind == "purchase.canceled":
         return (
             "Payment authorization canceled",
             (
-                f"The authorization of a {_usd(payload, 'amount_atomic')} USD Wallet Purchase was canceled on chain."
+                f"The authorization of a {_usd(payload, 'amount_atomic')} USD Wallet Purchase{_paid_to(payload)}"
+                " was canceled on chain."
                 " Agnes never cancels; review the wallet key."
             ),
         )
@@ -157,6 +168,20 @@ def render(kind: str, payload: dict[str, Any]) -> tuple[str, str]:
     return "Agent Wallet notice", "An Agent Wallet event needs attention."
 
 
+_KIND_LABELS = {
+    "allowance.80": "Spending Allowance 80% used",
+    "allowance.100": "Spending Allowance fully used",
+}
+
+
+def notice_kind_label(kind: str) -> str:
+    return _KIND_LABELS.get(kind) or render(kind, {})[0]
+
+
+def mutable_notice_kinds() -> list[dict[str, str]]:
+    return [{"kind": kind, "label": notice_kind_label(kind)} for kind in MUTABLE_NOTICE_KINDS]
+
+
 def _with_agent_name(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     agent_id = payload.get("agent_id")
     if kind != "merchant.new" or not agent_id or payload.get("agent_name"):
@@ -182,7 +207,7 @@ def _grant_holders() -> dict[str, dict[str, Any]]:
     group_ids = {
         g["group_id"]
         for g in resource_grants_repo().list_all(resource_type="wallet")
-        if g.get("resource_id") == WALLET_GRANT_ID
+        if g.get("resource_id") in WALLET_NOTICE_GRANT_IDS
     }
     admin = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
     if admin:
@@ -194,6 +219,18 @@ def _grant_holders() -> dict[str, dict[str, Any]]:
                 continue
             holders[member["id"]] = {"id": member["id"], "email": member.get("email")}
     return holders
+
+
+def email_allowed(mode: str, kind: str) -> bool:
+    if mode == "all":
+        return True
+    if mode == "urgent":
+        return kind in URGENT_NOTICE_KINDS
+    return False
+
+
+def notice_eligibility(user_id: str) -> Literal["wallet_notices", "addressed_only"]:
+    return "wallet_notices" if user_id in _grant_holders() else "addressed_only"
 
 
 def _recipients(recipients: Any, holders: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -223,6 +260,22 @@ def _send(repo: Any, notice: dict[str, Any], holders: dict[str, dict[str, Any]])
     emailed = set(notice.get("emailed_to") or [])
     email_on = smtp_configured()
     for user in _recipients(notice["recipients"], holders).values():
+        if repo.notice_is_resolved(notice["id"]):
+            return True
+        try:
+            muted = notice["kind"] in repo.get_muted_kinds(user["id"])
+        except Exception:
+            logger.exception("wallet notice %s mute list of user %s could not be read", notice["id"], user["id"])
+            complete = False
+            continue
+        if muted:
+            if user["id"] not in delivered:
+                try:
+                    repo.record_notice_delivery(notice["id"], user["id"])
+                except Exception:
+                    logger.exception("wallet notice %s skip for user %s could not be recorded", notice["id"], user["id"])
+                    complete = False
+            continue
         if user["id"] not in delivered:
             try:
                 publish_notification(user["id"], {"kind": notice["kind"], "title": title, "message": message})
@@ -237,6 +290,14 @@ def _send(repo: Any, notice: dict[str, Any], holders: dict[str, dict[str, Any]])
                 complete = False
                 continue
         if not email_on or not user.get("email") or user["id"] in emailed:
+            continue
+        try:
+            mode = repo.get_notice_settings(user["id"])
+        except Exception:
+            logger.exception("wallet notice %s email preference of user %s could not be read", notice["id"], user["id"])
+            complete = False
+            continue
+        if not email_allowed(mode, notice["kind"]):
             continue
         try:
             sent = send_user_email(user, title, message, f"<p>{html.escape(message)}</p>")

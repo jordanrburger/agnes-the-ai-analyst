@@ -4,7 +4,8 @@ import csv
 import io
 import json
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -14,12 +15,21 @@ from starlette.background import BackgroundTask
 
 from app.api.wallet_export import CsvExport, open_export, stream_export
 from app.api.wallet_finance import _balance
-from app.api.wallet_refs import ExposureView, exposure_view
+from app.api.wallet_refs import (
+    AgentRef,
+    ExposureView,
+    MerchantRef,
+    PersonRef,
+    agent_ref,
+    exposure_view,
+    merchant_ref,
+    person_ref,
+)
 from app.auth.access import WALLET_READ_IDS, require_any_resource_access
 from app.instance_config import get_value
 from app.resource_types import ResourceType
 from src.repositories import users_repo, wallet_finance_repo, wallet_repo
-from src.repositories.wallet_finance_pg import MAX_PAGE, InvalidFinanceQuery
+from src.repositories.wallet_finance_pg import MAX_PAGE, MAX_TOP, InvalidFinanceQuery
 from src.wallet.attention import reconciliation_status
 from src.wallet.cursor import InvalidCursor, decode_cursor, encode_cursor, filters_hash
 from src.wallet.limits import month_bounds
@@ -459,3 +469,199 @@ def wallet_exposure(
     if not figures["count"] and not _scope_exists(scope, id):
         raise HTTPException(status_code=404, detail={"code": "exposure_scope_not_found"})
     return exposure_view(scope, id, figures, as_of=figures["as_of"])
+
+
+_DEFAULT_DAYS = 30
+_MAX_DAYS = 366
+_TOP_ORDER = ["settled_desc", "pending_desc", "id_asc"]
+
+
+class SpendDay(BaseModel):
+    day: date
+    settled_usd: str
+    pending_usd: str | None
+
+
+class SpendTrend(BaseModel):
+    basis: Literal["reservation", "chain"]
+    timezone: Literal["UTC"]
+    as_of: datetime
+    since: date
+    until: date
+    previous_since: date
+    previous_until: date
+    days: list[SpendDay]
+    total_usd: str
+    pending_total_usd: str | None
+    previous_total_usd: str
+    change_pct: str | None
+    current_period_complete: bool
+    recorded_basis_entries: int | None
+    previous_recorded_basis_entries: int | None
+    reconciled_through_block: int | None
+    scan_checked_at: datetime | None
+
+
+class TopSpendRow(BaseModel):
+    merchant: MerchantRef | None = None
+    person: PersonRef | None = None
+    agent: AgentRef | None = None
+    settled_usd: str
+    pending_usd: str
+    purchase_count: int
+
+
+class TopSpend(BaseModel):
+    dimension: Literal["merchant", "person", "agent"]
+    basis: Literal["reservation"]
+    timezone: Literal["UTC"]
+    as_of: datetime
+    since: date
+    until: date
+    order_by: list[str]
+    rows: list[TopSpendRow]
+
+
+def _day_period(since: date | None, until: date | None) -> tuple[date, date]:
+    end = until or (datetime.now(UTC).date() + timedelta(days=1))
+    start = since or (end - timedelta(days=_DEFAULT_DAYS))
+    if end <= start:
+        raise _invalid_period()
+    if (end - start).days > _MAX_DAYS:
+        raise HTTPException(status_code=422, detail={"code": "period_too_long", "max_days": _MAX_DAYS})
+    return start, end
+
+
+def _change_pct(current: int, previous: int) -> str | None:
+    if previous == 0:
+        return None
+    change = Decimal(current - previous) * 100 / Decimal(previous)
+    return str(change.quantize(Decimal("0.1"), rounding=ROUND_HALF_EVEN))
+
+
+@router.get("/trend", response_model=SpendTrend)
+def wallet_spend_trend(
+    since: date | None = Query(None, description="First UTC day (inclusive); defaults to 30 days before `until`."),
+    until: date | None = Query(None, description="UTC day the period ends before (exclusive); defaults to tomorrow."),
+    basis: Literal["reservation", "chain"] = Query("reservation"),
+    _reader: dict = Depends(_wallet_reader),
+):
+    """Daily spend of the Agent Wallet over a period of at most 366 UTC days, next to the period of the same length just before it.
+
+    `basis=reservation` dates a purchase by its reservation date and reports settled and pending spend per day, the
+    basis of allowance and mandate usage; the chain-only fields below are null on it. `basis=chain` dates settled
+    spend by the block time of its settlement and reports no pending figure; `recorded_basis_entries` and
+    `previous_recorded_basis_entries` count, per period, settlements dated by their recording time because no block
+    time was stored, and `reconciled_through_block` with `scan_checked_at` say how far reconciliation has got: days
+    after `scan_checked_at` may still be incomplete. A day without purchases is a real zero. `change_pct` compares
+    settled totals and is null when the previous period has none. `current_period_complete` is false while the
+    period still includes today, so the change compares a partial day with full ones and reads as "so far".
+    """
+    start, end = _day_period(since, until)
+    previous_start = start - (end - start)
+    wallet = _live_wallet()
+    try:
+        series = wallet_finance_repo().daily_spend(wallet["id"], previous_start, end, basis)
+    except InvalidFinanceQuery:
+        raise _invalid_period() from None
+    previous = [d for d in series.days if d[0] < start]
+    current = [d for d in series.days if d[0] >= start]
+    total = sum(d[1] for d in current)
+    previous_total = sum(d[1] for d in previous)
+    reservation = basis == "reservation"
+    scanned = not reservation and wallet.get("scan_cursor_hash") is not None
+    return {
+        "basis": basis,
+        "timezone": "UTC",
+        "as_of": series.as_of,
+        "since": start,
+        "until": end,
+        "previous_since": previous_start,
+        "previous_until": start,
+        "days": [
+            {"day": day, "settled_usd": atomic_to_usd(settled), "pending_usd": _usd(pending) if reservation else None}
+            for day, settled, pending, _recorded in current
+        ],
+        "total_usd": atomic_to_usd(total),
+        "pending_total_usd": atomic_to_usd(sum(d[2] for d in current)) if reservation else None,
+        "previous_total_usd": atomic_to_usd(previous_total),
+        "change_pct": _change_pct(total, previous_total),
+        "current_period_complete": end <= series.as_of.astimezone(UTC).date(),
+        "recorded_basis_entries": None if reservation else sum(d[3] for d in current),
+        "previous_recorded_basis_entries": None if reservation else sum(d[3] for d in previous),
+        "reconciled_through_block": int(wallet["scan_cursor_block"]) if scanned else None,
+        "scan_checked_at": None if reservation else wallet.get("scan_checked_at"),
+    }
+
+
+def _top_ref(dimension: str, row: dict[str, Any]) -> dict[str, Any]:
+    if dimension == "merchant":
+        return {
+            "merchant": merchant_ref(
+                row["key"], origin=row["merchant_origin"], display_name=row["merchant_display_name"]
+            )
+        }
+    if dimension == "person":
+        return {
+            "person": person_ref(
+                row["key"], name=row["person_name"], email=row["person_email"], exists=row["person_exists"]
+            )
+        }
+    return {"agent": agent_ref(row["key"], name=row["agent_name"], exists=row["agent_exists"])}
+
+
+@router.get("/top", response_model=TopSpend)
+def wallet_top_spend(
+    dimension: Literal["merchant", "person", "agent"] = Query(...),
+    since: date | None = Query(None, description="First UTC day (inclusive); defaults to 30 days before `until`."),
+    until: date | None = Query(None, description="UTC day the period ends before (exclusive); defaults to tomorrow."),
+    limit: int = Query(5, ge=1, le=MAX_TOP),
+    _reader: dict = Depends(_wallet_reader),
+):
+    """The Merchants, Funding Users or agents with the most spend in a period, by reservation date (UTC).
+
+    Rows are ordered by settled spend, then pending spend, both descending, then by id; `order_by` states it.
+    A deleted person or agent keeps the id with `deleted: true`. Merchant `display_name` and `origin` are untrusted
+    text. `purchase_count` counts settled and pending purchases; released and refused ones are not spend.
+    """
+    start, end = _day_period(since, until)
+    wallet = _live_wallet()
+    try:
+        top = wallet_finance_repo().top_spend(wallet["id"], dimension, start, end, limit)
+    except InvalidFinanceQuery:
+        raise _invalid_period() from None
+    return {
+        "dimension": dimension,
+        "basis": "reservation",
+        "timezone": "UTC",
+        "as_of": top.as_of,
+        "since": start,
+        "until": end,
+        "order_by": _TOP_ORDER,
+        "rows": [
+            {
+                **_top_ref(dimension, row),
+                "settled_usd": atomic_to_usd(int(row["settled"])),
+                "pending_usd": atomic_to_usd(int(row["pending"])),
+                "purchase_count": int(row["purchase_count"]),
+            }
+            for row in top.rows
+        ],
+    }
+
+
+@router.get("/agents", response_model=list[AgentRef])
+def search_wallet_agents(
+    q: str = Query("", max_length=200),
+    limit: int = Query(50, ge=1, le=MAX_PAGE),
+    _reader: dict = Depends(_wallet_reader),
+):
+    """Agents that made a purchase or hold a Spending Mandate, to filter records by.
+
+    Matches id or name; an empty query lists them all up to `limit`. A deleted agent keeps the id and shows
+    `deleted: true`. Agent names are untrusted text.
+    """
+    return [
+        AgentRef(id=r["id"], name=r.get("name"), deleted=not r.get("exists"))
+        for r in wallet_finance_repo().search_agents(q.strip(), limit)
+    ]

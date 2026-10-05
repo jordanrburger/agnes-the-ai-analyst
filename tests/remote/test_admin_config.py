@@ -44,6 +44,9 @@ EXCLUDED_FROM_SWEEP = {
     "stack_auto_membership": "the RBAC decision table depends on it",
     "keboola_token_header": "an auth surface, not toggled on a shared instance",
     "microsoft_group_sync": "an auth surface, not toggled on a shared instance",
+    "session_analysis": "turning it on starts a paid LLM backfill over all conversation history",
+    "session_analysis_clustering": "turning it on starts embedding and topic-clustering jobs over the analyzed history",
+    "wallet": "grants new spending authority and starts an hourly sync of the external x402 catalog",
 }
 
 
@@ -152,6 +155,9 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "mcp_source_url_strict": SweptFlag(("mcp", "source_url_strict")),
     "mcp_source_url_runtime_enforce": SweptFlag(("mcp", "source_url_runtime_enforce")),
+    "claude_http_mcp": SweptFlag(("features", "claude_http_mcp")),
+    "mcp_fast_start_windows": SweptFlag(("features", "mcp_fast_start_windows")),
+    "artifacts_list_preview": SweptFlag(("features", "artifacts_list_preview")),
 }
 
 

@@ -18,8 +18,15 @@ import { useInvalidateWallet } from '../shell/WalletHeaderActions'
 import { useWalletApi } from '../shell/useWalletOverview'
 import { ContainmentDialog, personLabel } from '../ui'
 import { AllowanceForm, type AllowanceDraft } from './AllowanceForm'
-import { ALLOWANCE_COLUMNS, matchesAllowance } from './columns'
+import { allowanceColumns, matchesAllowance } from './columns'
 import { allowanceControlState } from './controlState'
+import {
+  DEFAULT_ALLOWANCE_SORT,
+  nextOrder,
+  sortAllowances,
+  type AllowanceSort,
+  type AllowanceSortKey,
+} from './sort'
 
 interface Editing {
   allowance: Allowance | null
@@ -61,6 +68,7 @@ export function AllowancesPanel({
   const queryClient = useQueryClient()
   const invalidateWallet = useInvalidateWallet()
   const [filter, setFilter] = useState('')
+  const [sort, setSort] = useState<AllowanceSort>(DEFAULT_ALLOWANCE_SORT)
   const [editing, setEditing] = useState<Editing | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [freezing, setFreezing] = useState<Freezing | null>(null)
@@ -71,6 +79,18 @@ export function AllowancesPanel({
     queryFn: () => exposureApi(api).get('user', freezing?.draft.user.id ?? ''),
     enabled: freezing !== null,
   })
+
+  const sorted = useMemo(
+    () => (allowances.data ? sortAllowances(allowances.data, sort) : undefined),
+    [allowances.data, sort],
+  )
+  const columns = useMemo(
+    () =>
+      allowanceColumns(sort, (key: AllowanceSortKey) =>
+        setSort((current) => ({ key, order: nextOrder(current, key) })),
+      ),
+    [sort],
+  )
 
   const save = useMutation({
     mutationFn: ({ draft, reason, expected, freezeOnly }: Saving) =>
@@ -124,19 +144,21 @@ export function AllowancesPanel({
   const closeResult = useCallback(() => setShown(null), [])
 
   return (
-    <>
-      <p className={`${MUTED} tw:text-sm`}>{USAGE_NOTE}</p>
+    <div className="tw:flex tw:flex-col tw:gap-4">
+      <p role="note" className={`${MUTED} tw:m-0 tw:text-sm`}>
+        {USAGE_NOTE}
+      </p>
       <IndexSection
         title="Spending Allowances"
         actions={
-          canControl ? (
+          canControl && (
             <Button type="button" size="small" variant="primary" onClick={() => open(null)}>
               Set allowance
             </Button>
-          ) : undefined
+          )
         }
         query={{
-          data: allowances.data,
+          data: sorted,
           isPending: allowances.isPending,
           isError: allowances.isError,
           error: allowances.error,
@@ -155,7 +177,7 @@ export function AllowancesPanel({
           </p>
         }
         body={{
-          columns: ALLOWANCE_COLUMNS,
+          columns,
           rowKey: (a) => a.user.id,
           pinnedActions: canControl,
           rowActions: canControl
@@ -251,6 +273,6 @@ export function AllowancesPanel({
           onClose={closeResult}
         />
       )}
-    </>
+    </div>
   )
 }

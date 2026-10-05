@@ -59,6 +59,8 @@ export function purchasesCsvUrl(search: PurchaseSearch): string {
 export const purchasesKeys = {
   all: ['wallet', 'purchases'] as const,
   list: (search: PurchaseSearch) => ['wallet', 'purchases', purchaseQuery(search)] as const,
+  page: (search: PurchaseSearch) =>
+    ['wallet', 'purchases', 'first-page', purchaseQuery(search)] as const,
 }
 
 export function purchasesApi(api: ApiClient) {

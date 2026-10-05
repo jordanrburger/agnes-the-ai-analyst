@@ -1,8 +1,10 @@
 import { Badge } from '@keboola/design'
-import { CopyButton } from './CopyButton'
+import { personHref } from '../detail/hrefs'
+import { CopyIdButton } from './CopyButton'
 import type { AgentRef, PersonRef } from './types'
 
-const ROW = 'tw:inline-flex tw:flex-wrap tw:items-center tw:gap-2'
+const ROW = 'tw:inline-flex tw:items-center tw:gap-1 tw:whitespace-nowrap'
+const STACK = 'tw:inline-flex tw:flex-col tw:items-start'
 const MUTED = 'tw:text-muted-foreground'
 
 export function personLabel(person: PersonRef): string {
@@ -17,18 +19,31 @@ export function agentLabel(agent: AgentRef): string {
 
 export interface PersonNameProps {
   person: PersonRef | null | undefined
+  automatic?: boolean
+  detail?: boolean
 }
 
-export function PersonName({ person }: PersonNameProps) {
+export function PersonName({ person, automatic = false, detail = false }: PersonNameProps) {
+  if (automatic && !person) return <span>Agnes (automatic)</span>
   if (!person) return <span className={MUTED}>Nobody</span>
-  return (
+  const secondary = detail && !person.deleted && person.name && person.email ? person.email : null
+  const row = (
     <span className={ROW} data-person-id={person.id}>
       {person.deleted ? (
         <Badge color="gray-inverse">{personLabel(person)}</Badge>
       ) : (
-        <span title={person.email ?? undefined}>{personLabel(person)}</span>
+        <a href={personHref(person.id)} title={person.email ?? undefined}>
+          {personLabel(person)}
+        </a>
       )}
-      <CopyButton value={person.id} label={`Copy user ID ${person.id}`} />
+      <CopyIdButton value={person.id} />
+    </span>
+  )
+  if (!secondary) return row
+  return (
+    <span className={STACK}>
+      {row}
+      <span className={`${MUTED} tw:text-sm tw:break-all`}>{secondary}</span>
     </span>
   )
 }
@@ -46,7 +61,7 @@ export function AgentName({ agent }: AgentNameProps) {
       ) : (
         <span>{agentLabel(agent)}</span>
       )}
-      <CopyButton value={agent.id} label={`Copy agent ID ${agent.id}`} />
+      <CopyIdButton value={agent.id} />
     </span>
   )
 }

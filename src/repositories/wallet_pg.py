@@ -92,10 +92,17 @@ class JournalEntry:
 NOTICE_LEASE_MINUTES = 10
 NOTICE_MAX_ATTEMPTS = 5
 _NOTICE_CLAIMABLE = (
-    "delivered_at IS NULL AND attempts < :max_attempts"
+    "delivered_at IS NULL AND resolved_at IS NULL AND attempts < :max_attempts"
     " AND (claimed_at IS NULL OR claimed_at < CURRENT_TIMESTAMP - make_interval(mins => :lease_minutes))"
 )
 _NOTICE_CLAIM_PARAMS = {"max_attempts": NOTICE_MAX_ATTEMPTS, "lease_minutes": NOTICE_LEASE_MINUTES}
+NOTICE_STATUS_SQL = {
+    "open": "(acknowledged_at IS NULL AND resolved_at IS NULL)",
+    "acknowledged": "(acknowledged_at IS NOT NULL AND resolved_at IS NULL)",
+    "resolved": "(resolved_at IS NOT NULL)",
+    "unresolved": "(resolved_at IS NULL)",
+}
+NOTICE_EMAIL_MODES = ("all", "urgent", "none")
 
 
 @dataclass(frozen=True)
@@ -205,6 +212,43 @@ def _insert_notice(conn: Connection, notice: NoticeDraft) -> bool:
         },
     ).first()
     return row is not None
+
+
+AUTOMATIC_RESOLUTION_ACTOR = "system"
+AUTOMATIC_RESOLUTION_ACTION = "wallet.notice.auto_resolve"
+_RESOLVED_KEY_SUFFIX = "#resolved:"
+_NOTICE_PAYLOAD_KEYS = frozenset({"purchase_id", "wallet_id", "network", "chain_id", "credential_id", "access_id"})
+
+
+def _auto_resolve_rows(conn: Connection, where: str, params: dict[str, Any], reason: str) -> int:
+    from src.wallet.control_audit import ControlAudit
+
+    rows = conn.execute(
+        sa.text(
+            f"SELECT n.* FROM wallet_notices n WHERE n.resolved_at IS NULL AND {where}"
+            " ORDER BY n.created_at, n.id FOR UPDATE OF n"
+        ),
+        params,
+    ).all()
+    audit = ControlAudit(AUTOMATIC_RESOLUTION_ACTOR, AUTOMATIC_RESOLUTION_ACTION, "notice", reason)
+    resolved = 0
+    for row in rows:
+        before = dict(row._mapping)
+        after = _row(
+            conn.execute(
+                sa.text(
+                    "UPDATE wallet_notices SET resolved_by = NULL, resolved_at = CURRENT_TIMESTAMP,"
+                    " resolution_note = :note, dedupe_key = dedupe_key || :suffix || id,"
+                    " updated_at = CURRENT_TIMESTAMP WHERE id = :id AND resolved_at IS NULL RETURNING *"
+                ),
+                {"id": before["id"], "note": f"Resolved automatically: {reason}", "suffix": _RESOLVED_KEY_SUFFIX},
+            ).first()
+        )
+        if after is None:
+            continue
+        audit.write(conn, before, after)
+        resolved += 1
+    return resolved
 
 
 def _usage(
@@ -1423,6 +1467,12 @@ class WalletPgRepository:
             after = dict(row._mapping)
             if audit is not None:
                 audit.write(conn, before, after)
+            _auto_resolve_rows(
+                conn,
+                "n.kind = 'wallet.scan_halted' AND n.payload->>'wallet_id' = :wallet",
+                {"wallet": wallet_id},
+                "reconciliation resumed",
+            )
         return before, after
 
     def mark_scan_checked(self, wallet_id: str, block_number: int, block_hash: str, now: datetime) -> bool:
@@ -1550,21 +1600,250 @@ class WalletPgRepository:
         kind: str | None = None,
         before: datetime | None = None,
         before_id: str | None = None,
+        status: str | Sequence[str] | None = None,
+        since: datetime | None = None,
+        kinds: Sequence[str] | None = None,
+        exclude_kinds: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         clauses = []
         if kind:
             clauses.append("kind = :kind")
+        if kinds is not None:
+            clauses.append("kind = ANY(:kinds)")
+        if exclude_kinds is not None:
+            clauses.append("NOT (kind = ANY(:exclude_kinds))")
         if before is not None and before_id:
             clauses.append("(created_at, id) < (:before, :before_id)")
         elif before is not None:
             clauses.append("created_at < :before")
+        if since is not None:
+            clauses.append("created_at >= :since")
+        statuses = (status,) if isinstance(status, str) else tuple(status or ())
+        unknown = set(statuses) - set(NOTICE_STATUS_SQL)
+        if unknown:
+            raise ValueError(f"unknown notice status: {sorted(unknown)}")
+        if statuses:
+            clauses.append("(" + " OR ".join(NOTICE_STATUS_SQL[s] for s in statuses) + ")")
         where = f"WHERE {' AND '.join(clauses)} " if clauses else ""
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(f"SELECT * FROM wallet_notices {where}ORDER BY created_at DESC, id DESC LIMIT :n"),
-                {"n": limit, "kind": kind, "before": before, "before_id": before_id},
+                {
+                    "n": limit,
+                    "kind": kind,
+                    "kinds": sorted(kinds) if kinds is not None else None,
+                    "exclude_kinds": sorted(exclude_kinds) if exclude_kinds is not None else None,
+                    "before": before,
+                    "before_id": before_id,
+                    "since": since,
+                },
             ).all()
         return [dict(r._mapping) for r in rows]
+
+    def notice_references(
+        self, purchase_ids: Sequence[str], user_ids: Sequence[str]
+    ) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+        purchases = sorted(set(purchase_ids))
+        users = sorted(set(user_ids))
+        with self._engine.connect() as conn:
+            wallets = (
+                conn.execute(
+                    sa.text("SELECT id, wallet_id FROM wallet_purchases WHERE id = ANY(:ids)"), {"ids": purchases}
+                ).all()
+                if purchases
+                else []
+            )
+            people = (
+                conn.execute(sa.text("SELECT id, name, email FROM users WHERE id = ANY(:ids)"), {"ids": users}).all()
+                if users
+                else []
+            )
+        return {r.id: r.wallet_id for r in wallets}, {r.id: {"name": r.name, "email": r.email} for r in people}
+
+    def wallet_person(self, user_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT id, name, email FROM users WHERE id = :u AND ("
+                    " EXISTS (SELECT 1 FROM wallet_allowances WHERE :u IN (user_id, set_by, frozen_by))"
+                    " OR EXISTS (SELECT 1 FROM spending_mandates WHERE :u IN (funding_user_id, revoked_by))"
+                    " OR EXISTS (SELECT 1 FROM wallet_purchases WHERE funding_user_id = :u)"
+                    " OR EXISTS (SELECT 1 FROM wallets WHERE status_changed_by = :u)"
+                    " OR EXISTS (SELECT 1 FROM merchants WHERE status_changed_by = :u)"
+                    " OR EXISTS (SELECT 1 FROM wallet_notices WHERE :u IN (acknowledged_by, resolved_by)))"
+                ),
+                {"u": user_id},
+            ).first()
+        return dict(row._mapping) if row else None
+
+    def has_addressed_notice(self, user_id: str) -> bool:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM wallet_notices"
+                    " WHERE jsonb_typeof(recipients) = 'object' AND recipients->>'user_id' = :u LIMIT 1"
+                ),
+                {"u": user_id},
+            ).first()
+        return row is not None
+
+    def get_notice(self, notice_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _row(conn.execute(sa.text("SELECT * FROM wallet_notices WHERE id = :id"), {"id": notice_id}).first())
+
+    def acknowledge_notice(
+        self, notice_id: str, by: str, *, audit: ControlAudit | None = None
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        with self._engine.begin() as conn:
+            before = _lock(conn, "wallet_notices", "id", notice_id)
+            if before is None:
+                return None
+            if before["acknowledged_at"] is not None or before["resolved_at"] is not None:
+                return before, before
+            after = _row(
+                conn.execute(
+                    sa.text(
+                        "UPDATE wallet_notices SET acknowledged_by = :by, acknowledged_at = CURRENT_TIMESTAMP,"
+                        " updated_at = CURRENT_TIMESTAMP WHERE id = :id RETURNING *"
+                    ),
+                    {"id": notice_id, "by": by},
+                ).first()
+            )
+            if audit is not None and after is not None:
+                audit.write(conn, before, after)
+        return before, after or before
+
+    def resolve_notice(
+        self, notice_id: str, by: str, note: str, *, audit: ControlAudit | None = None
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        with self._engine.begin() as conn:
+            before = _lock(conn, "wallet_notices", "id", notice_id)
+            if before is None:
+                return None
+            if before["resolved_at"] is not None:
+                return before, before
+            after = _row(
+                conn.execute(
+                    sa.text(
+                        "UPDATE wallet_notices SET resolved_by = :by, resolved_at = CURRENT_TIMESTAMP,"
+                        " resolution_note = :note, updated_at = CURRENT_TIMESTAMP WHERE id = :id RETURNING *"
+                    ),
+                    {"id": notice_id, "by": by, "note": note},
+                ).first()
+            )
+            if audit is not None and after is not None:
+                audit.write(conn, before, after)
+        return before, after or before
+
+    def resolve_notices_automatically(self, kind: str, match: dict[str, Any], reason: str) -> int:
+        unknown = set(match) - _NOTICE_PAYLOAD_KEYS
+        if unknown or not match:
+            raise ValueError(f"invalid notice match: {sorted(unknown)}")
+        clauses = ["n.kind = :kind"]
+        params: dict[str, Any] = {"kind": kind}
+        for index, (key, value) in enumerate(sorted(match.items())):
+            clauses.append(f"n.payload->>'{key}' = :m{index}")
+            params[f"m{index}"] = str(value)
+        with self._engine.begin() as conn:
+            return _auto_resolve_rows(conn, " AND ".join(clauses), params, reason)
+
+    def sweep_recovered_notices(self, *, access_low_balance_atomic: int | None = None) -> int:
+        rules: list[tuple[str, dict[str, Any], str]] = [
+            (
+                "n.kind = 'purchase.unresolved' AND EXISTS (SELECT 1 FROM wallet_purchases p"
+                " WHERE p.id = n.payload->>'purchase_id' AND p.state <> 'signed')",
+                {},
+                "the Wallet Purchase is no longer waiting for settlement",
+            ),
+            (
+                "n.kind = 'wallet.scan_halted' AND EXISTS (SELECT 1 FROM wallets w"
+                " WHERE w.id = n.payload->>'wallet_id' AND w.scan_halted_reason IS NULL)",
+                {},
+                "reconciliation resumed",
+            ),
+            (
+                "n.kind = 'wallet.low_balance' AND EXISTS (SELECT 1 FROM wallets w"
+                " WHERE w.id = n.payload->>'wallet_id' AND w.status = 'retired')",
+                {},
+                "the wallet was retired",
+            ),
+            (
+                "n.kind = 'access.delivery_unrecoverable' AND EXISTS (SELECT 1 FROM wallet_notices r"
+                " WHERE r.kind = 'access.delivery_recovered'"
+                " AND r.payload->>'credential_id' = n.payload->>'credential_id')",
+                {},
+                "the Purchased Access was delivered after all",
+            ),
+            (
+                "n.kind = 'access.low_balance' AND EXISTS (SELECT 1 FROM access_credentials c"
+                " JOIN purchased_access a ON a.id = c.access_id WHERE c.id = n.payload->>'credential_id'"
+                " AND (c.status <> 'active' OR c.credential_cleaned_at IS NOT NULL OR a.status <> 'active'"
+                " OR (CAST(:threshold AS bigint) IS NOT NULL AND c.balance_status = 'ok'"
+                " AND c.balance_atomic >= CAST(:threshold AS bigint))))",
+                {"threshold": access_low_balance_atomic},
+                "the Purchased Access balance recovered or the credential is no longer in use",
+            ),
+        ]
+        total = 0
+        for where, params, reason in rules:
+            with self._engine.begin() as conn:
+                total += _auto_resolve_rows(conn, where, params, reason)
+        return total
+
+    def notice_is_resolved(self, notice_id: str) -> bool:
+        with self._engine.connect() as conn:
+            resolved = conn.execute(
+                sa.text("SELECT resolved_at IS NOT NULL FROM wallet_notices WHERE id = :id"), {"id": notice_id}
+            ).scalar()
+        return bool(resolved)
+
+    def get_notice_settings(self, user_id: str) -> str:
+        with self._engine.connect() as conn:
+            mode = conn.execute(
+                sa.text("SELECT email_mode FROM wallet_notice_settings WHERE user_id = :u"), {"u": user_id}
+            ).scalar()
+        return str(mode) if mode else "all"
+
+    def set_notice_settings(self, user_id: str, mode: str) -> tuple[str, str]:
+        (before, _), (after, _) = self.set_notice_preferences(user_id, mode, None)
+        return before, after
+
+    def get_muted_kinds(self, user_id: str) -> list[str]:
+        with self._engine.connect() as conn:
+            kinds = conn.execute(
+                sa.text("SELECT muted_kinds FROM wallet_notice_settings WHERE user_id = :u"), {"u": user_id}
+            ).scalar()
+        return sorted(kinds or [])
+
+    def set_notice_preferences(
+        self, user_id: str, mode: str | None, kinds: Sequence[str] | None
+    ) -> tuple[tuple[str, list[str]], tuple[str, list[str]]]:
+        if mode is not None and mode not in NOTICE_EMAIL_MODES:
+            raise ValueError(f"unknown email mode: {mode}")
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO wallet_notice_settings (user_id, email_mode) VALUES (:u, 'all')"
+                    " ON CONFLICT (user_id) DO NOTHING"
+                ),
+                {"u": user_id},
+            )
+            row = conn.execute(
+                sa.text("SELECT email_mode, muted_kinds FROM wallet_notice_settings WHERE user_id = :u FOR UPDATE"),
+                {"u": user_id},
+            ).first()
+            before_mode = str(row.email_mode) if row and row.email_mode else "all"
+            before_kinds = sorted(row.muted_kinds or []) if row else []
+            after_mode = mode if mode is not None else before_mode
+            after_kinds = sorted(set(kinds)) if kinds is not None else before_kinds
+            conn.execute(
+                sa.text(
+                    "UPDATE wallet_notice_settings SET email_mode = :m, muted_kinds = CAST(:k AS text[]),"
+                    " updated_at = CURRENT_TIMESTAMP WHERE user_id = :u"
+                ),
+                {"u": user_id, "m": after_mode, "k": after_kinds},
+            )
+        return (before_mode, before_kinds), (after_mode, after_kinds)
 
     def claim_notice(self, notice_id: str) -> bool:
         with self._engine.begin() as conn:

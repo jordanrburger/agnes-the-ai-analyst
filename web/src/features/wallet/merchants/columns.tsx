@@ -1,10 +1,13 @@
 import { Badge } from '@keboola/design'
+import { ExternalLink } from '@keboola/design/icons'
 import type { ComponentProps } from 'react'
 import type { Column } from '../../../patterns'
 import type { Merchant } from '../api/merchants'
 import { MUTED } from '../shell/StatusBadge'
 import { AgentName, PersonName, money, utcText } from '../ui'
-import { ceilingText, merchantStatus, safeOriginHref, statusText } from './status'
+import { merchantHref } from '../detail/hrefs'
+import { SpaLink } from '../purchases/SpaLink'
+import { ceilingText, merchantName, merchantStatus, safeOriginHref, statusText } from './status'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
 
@@ -14,14 +17,32 @@ const STATUS_COLOR: Record<string, BadgeColor> = {
   blocked: 'red',
 }
 
-function Origin({ origin }: { origin: string }) {
-  const href = safeOriginHref(origin)
-  if (!href) return <span className={`${MUTED} tw:break-all`}>{origin}</span>
+function MerchantCell({ m }: { m: Merchant }) {
+  const name = merchantName(m)
+  const href = safeOriginHref(m.origin)
   return (
-    <a className="tw:break-all" href={href} target="_blank" rel="noopener noreferrer">
-      {origin}
-      <span className="tw:sr-only"> (opens in a new tab)</span>
-    </a>
+    <div className="tw:flex tw:min-w-48 tw:flex-col tw:gap-0.5">
+      <span className="tw:inline-flex tw:items-center tw:gap-1">
+        <SpaLink href={merchantHref(m.id)} className="tw:font-semibold">
+          {name}
+        </SpaLink>
+        {href && (
+          <a
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Open ${m.origin} in a new tab`}
+            title={`Open ${m.origin} in a new tab`}
+            className={`${MUTED} tw:inline-flex`}
+          >
+            <ExternalLink aria-hidden size={13} />
+          </a>
+        )}
+      </span>
+      {m.origin && name !== m.origin && (
+        <span className={`${MUTED} tw:text-sm tw:break-all`}>{m.origin}</span>
+      )}
+    </div>
   )
 }
 
@@ -49,12 +70,7 @@ export const MERCHANT_COLUMNS: Column<Merchant>[] = [
   {
     id: 'merchant',
     header: 'Merchant',
-    cell: (m) => (
-      <div className="tw:flex tw:min-w-48 tw:flex-col tw:gap-1">
-        {m.display_name && <span>{m.display_name}</span>}
-        <Origin origin={m.origin} />
-      </div>
-    ),
+    cell: (m) => <MerchantCell m={m} />,
   },
   {
     id: 'purchases',

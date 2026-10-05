@@ -4,10 +4,11 @@ import type { MouseEvent, ReactNode } from 'react'
 export interface SpaLinkProps {
   href: string
   title?: string
+  className?: string
   children: ReactNode
 }
 
-export function SpaLink({ href, title, children }: SpaLinkProps) {
+export function SpaLink({ href, title, className, children }: SpaLinkProps) {
   const router = useRouter()
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
@@ -16,7 +17,7 @@ export function SpaLink({ href, title, children }: SpaLinkProps) {
     void router.navigate({ href })
   }
   return (
-    <a href={href} title={title} onClick={onClick}>
+    <a href={href} title={title} className={className} onClick={onClick}>
       {children}
     </a>
   )

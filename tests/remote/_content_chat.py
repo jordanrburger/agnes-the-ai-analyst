@@ -10,7 +10,7 @@ from tests.remote._admin import delete_action
 from tests.remote._chat import create_chat
 from tests.remote._client import RemoteClient, brief, json_or_none
 from tests.remote._config import VOLUME_HEAVY, VOLUME_STANDARD, get_config
-from tests.remote._content_collections import awaiting_vision
+from tests.remote._content_collections import awaiting_vision, vision_failed
 from tests.remote._corpus import corpus_path, entries
 from tests.remote._seed import Seeder
 
@@ -173,7 +173,7 @@ def wait_for_ingest(client: RemoteClient, collection_id: str, poll_s: float) -> 
     while True:
         rows = collection_files(client, collection_id)
         row = rows[0] if rows else {}
-        if row.get("processing_status") in TERMINAL_STATUSES or awaiting_vision(row):
+        if row.get("processing_status") in TERMINAL_STATUSES or awaiting_vision(row) or vision_failed(row):
             return row
         if time.monotonic() > deadline:
             return row

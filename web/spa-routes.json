@@ -56,6 +56,14 @@
       "section_tabs": true
     },
     {
+      "path": "/admin/studio",
+      "spa": false,
+      "title": "Studio",
+      "chrome": "app",
+      "guard": "studio",
+      "admin": false
+    },
+    {
       "path": "/admin/studio/suggestions",
       "spa": false,
       "title": "Studio suggestions",
@@ -146,12 +154,27 @@
       "admin": false
     },
     {
+      "path": "/admin/database",
+      "spa": false,
+      "title": "Database backend",
+      "chrome": "admin",
+      "admin": true
+    },
+    {
       "path": "/me/memory-mining",
       "spa": false,
       "title": "Memory mining",
       "chrome": "app",
       "admin": false,
       "stylesheets": ["css/section_card.css"]
+    },
+    {
+      "path": "/me/issues",
+      "spa": false,
+      "title": "My reports",
+      "chrome": "app",
+      "guard": "issue_reports",
+      "admin": false
     },
     {
       "path": "/connections/{source_id}",
@@ -240,6 +263,16 @@
       "legacy": false
     },
     {
+      "path": "/wallet/mandates/{mandate_id}",
+      "spa": true,
+      "title": "Wallet mandate",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "entity": "wallet_mandate",
+      "legacy": false
+    },
+    {
       "path": "/wallet/merchants",
       "spa": true,
       "title": "Wallet merchants",
@@ -249,12 +282,32 @@
       "legacy": false
     },
     {
+      "path": "/wallet/merchants/{merchant_id}",
+      "spa": true,
+      "title": "Wallet merchant",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "entity": "wallet_merchant",
+      "legacy": false
+    },
+    {
       "path": "/wallet/allowances",
       "spa": true,
       "title": "Wallet allowances",
       "chrome": "app",
       "access": "wallet",
       "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/allowances/{user_id}",
+      "spa": true,
+      "title": "Wallet person",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "entity": "wallet_person",
       "legacy": false
     },
     {
@@ -280,7 +333,7 @@
       "spa": true,
       "title": "Wallet settings",
       "chrome": "app",
-      "access": "wallet",
+      "access": "wallet_settings",
       "admin": false,
       "legacy": false
     }
