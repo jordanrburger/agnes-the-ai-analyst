@@ -14,8 +14,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0195_chat_user_memory"
-down_revision: str | None = "0194_wallet_scan_cursor_time"
+revision: str = "0196_chat_user_memory"
+down_revision: str | None = "0195_group_sync_state"
 branch_labels = None
 depends_on = None
 

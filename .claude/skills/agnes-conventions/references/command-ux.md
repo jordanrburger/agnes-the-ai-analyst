@@ -43,7 +43,7 @@ work — that is worse than not having the flag.
 | `agnes docs list` | the user documentation ships inside the server image (`app/user_docs/`) and is filtered by which features that instance has on; there is no local copy. Output ends with `source: server`. |
 | `agnes changelog` | the product changelog is the server's own shipped `CHANGELOG.md` + pending fragments, never pulled locally; output ends with `source: server`. |
 | `agnes wallet discover` | the x402 discovery catalog is mirrored into server app-state on a schedule and searched there, never pulled locally; output names the snapshot's refresh time and ends with `source: server`. |
-| `agnes admin wallet overview\|purchases\|purchase\|reconciliation\|ledger\|exposure\|mandates\|funding-users\|people\|allowance list\|merchants` | Agent Wallet records, ledger and controls are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin wallet overview\|purchases\|purchase\|reconciliation\|ledger\|exposure\|mandates\|mandate show\|funding-users\|people\|agents\|allowance list\|merchants\|trend\|top\|notice show\|notice-settings` | Agent Wallet records, ledger and controls are server app-state, never pulled locally; text output ends with `source: server`. |
 
 Reference implementations: `cli/commands/query.py` (`--scope auto` with
 local→server fallback), `cli/commands/search.py` (`--scope auto` with the

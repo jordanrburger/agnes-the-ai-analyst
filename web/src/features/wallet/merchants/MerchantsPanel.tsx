@@ -33,14 +33,14 @@ interface Shown {
   result: MerchantControlResult
 }
 
-const DONE: Record<MerchantAction, string> = {
+export const DONE: Record<MerchantAction, string> = {
   limits: 'Merchant limits set',
   block: 'Merchant blocked',
   unblock: 'Merchant unblocked',
   standard: 'Merchant back to standard limits',
 }
 
-function bodyFor(action: MerchantAction, reason: string): MerchantStatusBody {
+export function bodyFor(action: MerchantAction, reason: string): MerchantStatusBody {
   if (action === 'block') return { status: 'blocked', reason }
   return reason ? { status: 'observed', reason } : { status: 'observed' }
 }

@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { IndexSection } from '../../../patterns'
 import type { FundingUsersApi } from '../api/fundingUsers'
 import { merchantsKeys, type MerchantsApi } from '../api/merchants'
@@ -24,6 +24,7 @@ export interface PurchasesPanelProps {
   merchants: MerchantsApi
   search: PurchaseSearch
   onSearch: (search: PurchaseSearch) => void
+  assist?: ReactNode
 }
 
 function namesFromRows(rows: FinancePurchase[]): FilterNames {
@@ -47,6 +48,7 @@ export function PurchasesPanel({
   merchants,
   search,
   onSearch,
+  assist,
 }: PurchasesPanelProps) {
   const router = useRouter()
   const [picked, setPicked] = useState<FilterNames>({})
@@ -109,11 +111,14 @@ export function PurchasesPanel({
           ) : undefined
         }
         actions={
-          <Button asChild variant="outline" size="small">
-            <a href={purchasesCsvUrl(search)} download>
-              Download CSV
-            </a>
-          </Button>
+          <div className="tw:flex tw:items-center tw:gap-2">
+            {assist}
+            <Button asChild variant="outline" size="small">
+              <a href={purchasesCsvUrl(search)} download>
+                Download CSV
+              </a>
+            </Button>
+          </div>
         }
         query={{
           data: purchases.data ? rows : undefined,

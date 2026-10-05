@@ -76,6 +76,7 @@ export const OVERVIEW_V2 = {
   last_deposit: { amount_usd: '100.00', at: '2026-10-01T12:00:00Z', tx_hash: TX },
   low_balance_threshold_usd: '10',
   attention: [],
+  attention_truncated: false,
   can_control: true,
 } satisfies S['WalletOverview']
 
@@ -344,6 +345,12 @@ export const NOTICES = {
       related: null,
       created_at: '2026-10-01T08:00:00Z',
       delivered_at: null,
+      status: 'open',
+      acknowledged_by: null,
+      acknowledged_at: null,
+      resolved_by: null,
+      resolved_at: null,
+      resolution_note: null,
     },
     {
       id: 'n2',
@@ -355,6 +362,12 @@ export const NOTICES = {
       related: { type: 'purchase', id: 'p1', href: '/wallet/purchases/p1' },
       created_at: '2026-10-02T08:00:00Z',
       delivered_at: '2026-10-02T08:01:00Z',
+      status: 'open',
+      acknowledged_by: null,
+      acknowledged_at: null,
+      resolved_by: null,
+      resolved_at: null,
+      resolution_note: null,
     },
   ],
 } satisfies S['WalletNotices']

@@ -28,6 +28,7 @@ PRINCIPALS = (
 DENIED = frozenset({401, 403})
 FINANCE_READERS = frozenset({"admin", "manager", "reader", "restricted_agent", "chat"})
 HUMAN_MANAGERS = frozenset({"admin", "manager"})
+HUMANS = frozenset({"admin", "manager", "reader", "plain"})
 
 
 def _bearer(token: str) -> dict:
@@ -133,6 +134,9 @@ def env(tmp_path, monkeypatch, pg_engine):
         now=datetime.now(UTC),
         settings=ReservationSettings(duplicate_window_s=600, max_purchase_atomic=10 * USD, reserved_lease_s=60),
     )
+    repo.enqueue_notice("matrix", "wallet.low_balance", {"grant": "wallet"}, {"balance_atomic": USD})
+    with pg_engine.begin() as conn:
+        notice_id = conn.execute(sa.text("SELECT id FROM wallet_notices WHERE dedupe_key = 'matrix'")).scalar_one()
     chain = FakeChain(balances={ADDR.lower(): 42 * USD})
     monkeypatch.setattr("app.api.wallet_finance.chain_client", lambda network: chain)
     headers = {
@@ -148,7 +152,12 @@ def env(tmp_path, monkeypatch, pg_engine):
         "client": client,
         "engine": pg_engine,
         "headers": headers,
-        "ids": {"purchase": purchase["id"], "mandate": mandate["id"], "merchant": merchant["id"]},
+        "ids": {
+            "purchase": purchase["id"],
+            "mandate": mandate["id"],
+            "merchant": merchant["id"],
+            "notice": notice_id,
+        },
     }
 
 
@@ -166,6 +175,12 @@ READS = {
     "allowances": ("GET", "/allowances", {}),
     "merchants": ("GET", "/merchants", {}),
     "notices": ("GET", "/notices", {}),
+    "notice_detail": ("GET", "/notices/{notice}", {}),
+    "trend": ("GET", "/finance/trend", {}),
+    "trend_chain": ("GET", "/finance/trend", {"params": {"basis": "chain"}}),
+    "top": ("GET", "/finance/top", {"params": {"dimension": "merchant"}}),
+    "agents": ("GET", "/finance/agents", {}),
+    "mandate_detail": ("GET", "/finance/mandates/{mandate}", {}),
 }
 
 CONTROLS = {
@@ -197,6 +212,10 @@ CONTROLS = {
         {"json": {"reason": "matrix"}},
         HUMAN_MANAGERS,
     ),
+    "notice_acknowledgement": ("PUT", "/notices/{notice}/acknowledgement", {}, HUMAN_MANAGERS),
+    "notice_resolution": ("PUT", "/notices/{notice}/resolution", {"json": {"note": "matrix"}}, HUMAN_MANAGERS),
+    "notice_settings_read": ("GET", "/notice-settings", {}, HUMANS),
+    "notice_settings_put": ("PUT", "/notice-settings", {"json": {"email_mode": "urgent"}}, HUMANS),
     "owner_revocation": (
         "DELETE",
         "/mandates/{mandate}",

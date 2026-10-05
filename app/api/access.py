@@ -96,6 +96,7 @@ _SYNC_MANAGED_SENTINELS: dict = {
         "Microsoft Entra ID group sync",
         "the Entra admin center",
     ),
+    "system:okta-sync": ("okta_managed_readonly", "Okta group sync", "the Okta admin console"),
 }
 
 
