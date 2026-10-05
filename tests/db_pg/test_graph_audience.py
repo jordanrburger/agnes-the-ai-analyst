@@ -422,3 +422,250 @@ def test_http_ingest_rejects_invalid_audience_with_422(tmp_path, monkeypatch, pg
     r = client.post("/api/graph/ingest", json=body, headers={"Authorization": f"Bearer {admin_token}"})
     assert r.status_code == 422, r.text
     assert r.json()["detail"]["reason"] == "invalid_audience"
+
+
+def _seed_single_variant_claim(repo, *, file_id: str, audience: str, quote: str, natural_key: str) -> str:
+    _seed_corpus_file(corpus_id=CORPUS_TIERED, file_id=file_id)
+    fact_id = repo.create_node(type="engagement")
+    repo.add_alias(fact_id=fact_id, type="engagement", natural_key=natural_key)
+    repo.add_claim(
+        fact_id=fact_id,
+        corpus_file_id=file_id,
+        corpus_id=CORPUS_TIERED,
+        file_sha256="sha1",
+        quote=quote,
+        attrs={"budget": quote},
+        audience=audience,
+    )
+    return fact_id
+
+
+def _seed_hr_scope(*, tiers: list[str]) -> dict[str, str]:
+    _seed_uploader("uploader1")
+    _seed_collection(collection_id=CORPUS_TIERED, created_by="uploader1")
+    groups = {name: _make_group(f"tier-{name}") for name in tiers}
+    reader_gid = _make_group("collection-readers")
+    _grant_collection(group_id=reader_gid, collection_id=CORPUS_TIERED)
+    _seed_tiered_collection(CORPUS_TIERED, [(name, [groups[name]]) for name in tiers])
+    groups["_readers"] = reader_gid
+    return groups
+
+
+def _reader_in(user_id: str, groups: dict[str, str], *tiers: str) -> dict:
+    from src.repositories import users_repo
+
+    users_repo().create(id=user_id, email=f"{user_id}@test.com", name=user_id)
+    _add_member(user_id, groups["_readers"])
+    for tier in tiers:
+        _add_member(user_id, groups[tier])
+    return _dict_user(user_id)
+
+
+def test_top_class_reader_sees_claim_written_only_for_a_lower_tier(pg_env, repo):
+    groups = _seed_hr_scope(tiers=["full", "redacted"])
+    fact_id = _seed_single_variant_claim(
+        repo,
+        file_id="cf_lower_only",
+        audience="redacted",
+        quote="The contract value is <redacted>.",
+        natural_key="engagement:lower-only",
+    )
+    hr_lead = _reader_in("hr_lead", groups, "full")
+
+    found = {s["id"]: s for s in repo.search(hr_lead, type="engagement")["subjects"]}
+    assert fact_id in found
+    assert found[fact_id]["attrs"]["budget"]["value"] == "The contract value is <redacted>."
+    quotes = [c["quote"] for c in repo.claims(hr_lead, fact_id)["claims"]]
+    assert quotes == ["The contract value is <redacted>."]
+
+
+def test_lower_class_reader_still_cannot_see_a_higher_tier_only_claim(pg_env, repo):
+    from src.repositories.graph_pg import SubjectNotFound
+
+    groups = _seed_hr_scope(tiers=["full", "redacted"])
+    fact_id = _seed_single_variant_claim(
+        repo,
+        file_id="cf_upper_only",
+        audience="full",
+        quote="The contract value is $20k.",
+        natural_key="engagement:upper-only",
+    )
+    employee = _reader_in("employee", groups, "redacted")
+
+    assert fact_id not in {s["id"] for s in repo.search(employee, type="engagement")["subjects"]}
+    with pytest.raises(SubjectNotFound):
+        repo.claims(employee, fact_id)
+
+
+def test_middle_tier_reader_sees_lower_but_not_upper_tier_claims(pg_env, repo):
+    groups = _seed_hr_scope(tiers=["full", "partial", "redacted"])
+    upper = _seed_single_variant_claim(
+        repo, file_id="cf_up", audience="full", quote="Upper-tier quote.", natural_key="engagement:up"
+    )
+    middle = _seed_single_variant_claim(
+        repo, file_id="cf_mid", audience="partial", quote="Middle-tier quote.", natural_key="engagement:mid"
+    )
+    lower = _seed_single_variant_claim(
+        repo, file_id="cf_low", audience="redacted", quote="Lower-tier quote.", natural_key="engagement:low"
+    )
+    manager = _reader_in("manager", groups, "partial")
+
+    ids = {s["id"] for s in repo.search(manager, type="engagement")["subjects"]}
+    assert middle in ids
+    assert lower in ids
+    assert upper not in ids
+
+
+def test_top_class_reader_gets_own_variant_when_both_exist(pg_env, repo):
+    groups = _seed_hr_scope(tiers=["full", "redacted"])
+    _seed_corpus_file(corpus_id=CORPUS_TIERED, file_id="cf_both")
+    fact_id = repo.create_node(type="engagement")
+    repo.add_alias(fact_id=fact_id, type="engagement", natural_key="engagement:both")
+    for audience, quote in (("full", "The contract value is $20k."), ("redacted", "The contract value is <redacted>.")):
+        repo.add_claim(
+            fact_id=fact_id,
+            corpus_file_id="cf_both",
+            corpus_id=CORPUS_TIERED,
+            file_sha256="sha1",
+            quote=quote,
+            attrs={"budget": quote},
+            audience=audience,
+        )
+    hr_lead = _reader_in("hr_lead", groups, "full")
+
+    quotes = [c["quote"] for c in repo.claims(hr_lead, fact_id)["claims"]]
+    assert quotes == ["The contract value is $20k."]
+
+
+def test_same_quote_with_two_audience_variants_writes_both_claims(pg_env, repo):
+    _seed_hr_scope(tiers=["full", "redacted"])
+    _seed_corpus_file(corpus_id=CORPUS_TIERED, file_id="cf_twin", status="indexed", path="cf_twin.md")
+    batch = {
+        "documents": [{"doc_id": "doc_twin", "corpus_id": CORPUS_TIERED, "path": "cf_twin.md"}],
+        "full_documents": [],
+        "edges": [],
+        "nodes": [
+            {
+                "id": "engagement:twin",
+                "type": "engagement",
+                "attrs": {},
+                "evidence": [
+                    {"doc_id": "doc_twin", "quote": "cf_twin.md", "audience": "full"},
+                    {"doc_id": "doc_twin", "quote": "cf_twin.md", "audience": "redacted"},
+                ],
+            }
+        ],
+    }
+
+    first = repo.ingest_batch(**batch)
+    replay = repo.ingest_batch(**batch)
+
+    assert first["claims_written"] == 2
+    assert replay["claims_written"] == 0
+    with pg_env.connect() as conn:
+        stored = sorted(
+            conn.execute(sa.text("SELECT audience FROM claims WHERE corpus_file_id = 'cf_twin'")).scalars().all()
+        )
+    assert stored == ["full", "redacted"]
+
+
+def test_same_quote_same_audience_stays_deduplicated(pg_env, repo):
+    _seed_hr_scope(tiers=["full", "redacted"])
+    _seed_corpus_file(corpus_id=CORPUS_TIERED, file_id="cf_dup")
+    fact_id = repo.create_node(type="engagement")
+    kwargs = {
+        "fact_id": fact_id,
+        "corpus_file_id": "cf_dup",
+        "corpus_id": CORPUS_TIERED,
+        "file_sha256": "sha1",
+        "quote": "Same quote.",
+    }
+
+    assert repo.add_claim(**kwargs, audience="full") is not None
+    assert repo.add_claim(**kwargs, audience="full") is None
+    assert repo.add_claim(**kwargs) is not None
+    assert repo.add_claim(**kwargs) is None
+
+
+def _ingest_client(tmp_path, monkeypatch, pg_engine):
+    from tests.db_pg._parity_sweep_util import build_seeded_client
+
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    return client, {"Authorization": f"Bearer {admin_token}"}
+
+
+def _audience_ingest_body(audience: str, corpus_id: str = CORPUS_TIERED) -> dict:
+    return {
+        "documents": [{"doc_id": "doc_aud", "corpus_id": corpus_id, "path": "doc_aud.md"}],
+        "nodes": [
+            {
+                "id": "engagement:aud",
+                "type": "engagement",
+                "attrs": {},
+                "evidence": [{"doc_id": "doc_aud", "quote": "doc_aud.md", "audience": audience}],
+            }
+        ],
+    }
+
+
+def test_http_ingest_rejects_audience_that_is_not_a_scope_tier(tmp_path, monkeypatch, pg_engine):
+    client, headers = _ingest_client(tmp_path, monkeypatch, pg_engine)
+    _seed_hr_scope(tiers=["full", "redacted"])
+
+    r = client.post("/api/graph/ingest", json=_audience_ingest_body("secret"), headers=headers)
+
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert detail["reason"] == "unknown_audience_tier"
+    assert detail["items"][0]["audience"] == "secret"
+    assert detail["items"][0]["corpus_id"] == CORPUS_TIERED
+    assert detail["items"][0]["tiers"] == ["full", "redacted"]
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM claims")).scalar() == 0
+
+
+def test_http_ingest_rejects_audience_on_a_collection_without_tiers(tmp_path, monkeypatch, pg_engine):
+    client, headers = _ingest_client(tmp_path, monkeypatch, pg_engine)
+    _seed_uploader("uploader1")
+    _seed_collection(collection_id=CORPUS_PLAIN, created_by="uploader1")
+
+    r = client.post("/api/graph/ingest", json=_audience_ingest_body("full", CORPUS_PLAIN), headers=headers)
+
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert detail["reason"] == "unknown_audience_tier"
+    assert detail["items"][0]["tiers"] == []
+
+
+def test_http_ingest_accepts_a_declared_scope_tier(tmp_path, monkeypatch, pg_engine):
+    client, headers = _ingest_client(tmp_path, monkeypatch, pg_engine)
+    _seed_hr_scope(tiers=["full", "redacted"])
+    _seed_corpus_file(corpus_id=CORPUS_TIERED, file_id="cf_aud", status="indexed", path="doc_aud.md")
+
+    r = client.post("/api/graph/ingest", json=_audience_ingest_body("redacted"), headers=headers)
+
+    assert r.status_code == 200, r.text
+    assert r.json()["claims_written"] == 1
+
+
+def test_merging_facts_keeps_a_merged_side_variant_the_canonical_lacks(pg_env, repo):
+    _seed_hr_scope(tiers=["full", "redacted"])
+    _seed_corpus_file(corpus_id=CORPUS_TIERED, file_id="cf_merge")
+    canonical_id = repo.create_node(type="engagement")
+    merged_id = repo.create_node(type="engagement")
+    shared = {"corpus_file_id": "cf_merge", "corpus_id": CORPUS_TIERED, "file_sha256": "sha1", "quote": "Shared."}
+    repo.add_claim(fact_id=canonical_id, audience="full", **shared)
+    repo.add_claim(fact_id=merged_id, audience="full", **shared)
+    repo.add_claim(fact_id=merged_id, audience="redacted", **shared)
+
+    snapshot = repo.merge_nodes(canonical_id=canonical_id, merged_id=merged_id, merged_by="admin1")
+
+    with pg_env.connect() as conn:
+        stored = sorted(
+            conn.execute(sa.text("SELECT audience FROM claims WHERE fact_id = :id"), {"id": canonical_id})
+            .scalars()
+            .all()
+        )
+    assert stored == ["full", "redacted"]
+    assert [c["audience"] for c in snapshot["duplicate_claims"]] == ["full"]

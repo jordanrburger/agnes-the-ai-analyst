@@ -63,7 +63,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.auth.access import require_admin, require_graph_enabled
 from app.auth.dependencies import get_current_user
 from src.audit_helpers import identity_for_audit, log_safe
-from src.repositories import audit_repo, graph_ingest_runs_repo, graph_repo
+from src.repositories import audit_repo, corpus_file_sources_repo, graph_ingest_runs_repo, graph_repo
 from src.repositories.graph_pg import (
     SubjectNotFound,
     GraphQueryTimeout,
@@ -648,6 +648,52 @@ def _validate_evidence_audience(body: "GraphIngestRequest") -> None:
         raise HTTPException(status_code=422, detail={"reason": "invalid_audience", "items": invalid})
 
 
+def _validate_evidence_audience_tiers(body: "GraphIngestRequest") -> None:
+    from src.audience_classes import audience_class_map
+
+    if not any(
+        ev.get("audience") is not None for row in (*body.nodes, *body.edges) for ev in row.get("evidence") or []
+    ):
+        return
+
+    declared_corpus: Dict[str, str] = {}
+    for doc in body.documents:
+        doc_id, corpus_id = doc.get("doc_id"), doc.get("corpus_id")
+        if doc_id and corpus_id and (doc_id not in declared_corpus or corpus_id < declared_corpus[doc_id]):
+            declared_corpus[str(doc_id)] = str(corpus_id)
+
+    tiers_by_corpus = {
+        corpus_id: [name for name, _group_ids in classes] for corpus_id, classes in audience_class_map().items()
+    }
+    sources = corpus_file_sources_repo()
+    invalid: List[Dict[str, Any]] = []
+    for kind, rows in (("nodes", body.nodes), ("edges", body.edges)):
+        for row_idx, row in enumerate(rows):
+            for ev_idx, ev in enumerate(row.get("evidence") or []):
+                audience = ev.get("audience")
+                if audience is None:
+                    continue
+                doc_id = str(ev.get("doc_id"))
+                corpus_id = declared_corpus.get(doc_id)
+                if corpus_id is None:
+                    mapped = sources.get_by_source_doc_id(doc_id)
+                    corpus_id = mapped["corpus_id"] if mapped else None
+                if corpus_id is None:
+                    continue
+                tiers = tiers_by_corpus.get(corpus_id, [])
+                if audience not in tiers:
+                    invalid.append(
+                        {
+                            "row": f"{kind}[{row_idx}].evidence[{ev_idx}]",
+                            "audience": audience,
+                            "corpus_id": corpus_id,
+                            "tiers": tiers,
+                        }
+                    )
+    if invalid:
+        raise HTTPException(status_code=422, detail={"reason": "unknown_audience_tier", "items": invalid})
+
+
 @router.post("/ingest")
 def facts_ingest(body: GraphIngestRequest, user=Depends(require_admin)) -> Dict[str, Any]:
     """Ingest one facts batch (spec §7.2) — scheduler token or admin PAT.
@@ -779,6 +825,7 @@ def _facts_ingest_core(body: GraphIngestRequest, user, *, run_orphan_sweep: bool
     response shape). The ONLY behavior this adds is ``run_orphan_sweep``
     (TCRD-296 C.12), never reachable from the route itself."""
     _validate_evidence_audience(body)
+    _validate_evidence_audience_tiers(body)
     _refuse_undeclared_anonymize_marked_corpora(body)
     _refuse_source_acl_excluded_documents(body)
     try:
