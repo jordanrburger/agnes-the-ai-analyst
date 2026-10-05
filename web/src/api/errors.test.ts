@@ -24,6 +24,15 @@ describe('unwrap', () => {
     })
   })
 
+  it('keeps a structured server detail on the error rather than only its JSON text', async () => {
+    const response = new Response(null, { status: 502 })
+    const detail = { error: 'oauth_discovery_failed', token_endpoint: 'https://as.example/token' }
+    await expect(unwrap(Promise.resolve({ error: { detail }, response }))).rejects.toMatchObject({
+      status: 502,
+      detail,
+    })
+  })
+
   it('rejects with an actual ApiError instance', async () => {
     const response = new Response(null, { status: 404 })
     await expect(

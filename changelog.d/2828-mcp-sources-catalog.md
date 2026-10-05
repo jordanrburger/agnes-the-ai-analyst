@@ -1,10 +1,13 @@
 ### Added
-- **A catalog of ~75 popular MCP servers** (GitHub, Slack, Linear, HubSpot, Keboola's regional endpoints, and more) behind `GET /api/admin/mcp-catalog`. Each entry pre-fills transport, endpoint and auth type, and comes back with whether a registered source already matches it, so a service that is already connected is never offered again. The picker UI follows on the React MCP sources page.
-- A registered source that shares its endpoint with another is flagged `possible_duplicate` in the source summary and on the source Detail page; nothing is merged or deleted automatically. A source that matches a catalog entry also carries `catalog_slug`, which the Detail page uses to show the vendor's logo.
+- **Connect an MCP server** on MCP sources opens a catalog of ~75 popular servers (GitHub, Slack, Linear, HubSpot, Keboola's regional endpoints, and more) in a side panel. Search, filter by category, and connect without leaving the panel: credentials (none, an API token, or an OAuth explanation), then which of the server's tools to turn on (read-only ones preselected, write tools flagged), then which groups may use it. A server that is not listed is added by URL from the panel's footer. `?add=1` opens the panel from a link.
+- The catalog is served by `GET /api/admin/mcp-catalog`. Each entry pre-fills transport, endpoint and sign-in method and says whether a registered source already matches it, so a server that is connected shows as Connected instead of offering Connect again.
+- The MCP sources list shows each source's vendor logo, a status that reflects the connection (Connected, Needs auth, Needs setup, Error, Disabled) instead of Enabled/Disabled, and a "Possible duplicate" flag with a notice above the table when two sources share an endpoint. Nothing is merged or deleted automatically. The source summary carries `possible_duplicate` and `catalog_slug` for this.
 - `GET /api/admin/mcp-tools/{tool_id}/grants` lists the groups that hold a grant on a tool.
 - `server.public_url` is a field in `/admin/server-config` (Server section, behind the same confirm-before-save step as `server.hostname`).
+- Granting a group access to a newly connected server says how many of its write tools stay admin-only until they are allowed one by one.
 
 ### Changed
+- The MCP sources toolbar button reads "+ Connect an MCP server" (it was "+ Add MCP source"). On an instance with no sources it is hidden and the empty state carries the one button.
 - The catalog was rebalanced after a competitive audit. Cloudflare went from a fifth of the entries to one. BI and analytics (Tableau, Power BI, PostHog, Mixpanel, Amplitude, Hex, Airbyte), CRM and marketing (Pipedrive, Close, Gong, Klaviyo, Braze, Customer.io, in a new "Marketing & Growth" category), observability, finance and Google Workspace entries were added. Cloudflare API, Neon, Supabase, Stripe and Intercom moved from per-user OAuth to a shared API token, since each is an organization-wide account. Services that need a per-customer instance URL (Salesforce, Snowflake, Databricks, Looker, dbt Cloud, Metabase, NetSuite) are left out until the catalog can represent that, and Google's BigQuery server is left out because it would bypass Agnes's own governed BigQuery connector.
 
 ### Fixed
@@ -15,3 +18,6 @@
 - A failed OAuth connect told the admin viewing the admin-only Detail page to "contact your admin". It now points at the OAuth client card on the same page, or at `/admin/server-config` when the public URL is missing.
 - Registering an OAuth service dead-ended on every instance without `server.public_url`, with an error naming a YAML key an admin using only the web product could not edit. The field is now editable in `/admin/server-config`, and the error says where to set it.
 - When an authorization server has no dynamic client registration, the Detail page's "Enter manually instead" form now pre-fills the authorization endpoint, token endpoint and issuer from the discovery that already succeeded, leaving only the client ID and secret to type.
+
+### Internal
+- `SidePanel` accepts `size="wide"` for panels that carry a grid or a multi-step flow, and `ApiError` keeps the server's structured `detail` next to its message.

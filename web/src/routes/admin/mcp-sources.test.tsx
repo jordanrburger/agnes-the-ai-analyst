@@ -55,6 +55,9 @@ const STDIO_SOURCE = {
   vault_secret_updated_at: null,
   url_policy_verdict: null,
   tool_count: 3,
+  possible_duplicate: false,
+  catalog_slug: null,
+  catalog_icon_name: null,
   created_at: null,
   updated_at: null,
 }
@@ -75,7 +78,7 @@ function rowOf(name: string) {
   return screen.getByText(name).closest('tr') as HTMLElement
 }
 
-function mount(overrides: Record<string, Handler> = {}) {
+function mount(overrides: Record<string, Handler> = {}, path = PILOT) {
   handlers.set('GET /api/admin/mcp-sources', () => json(SOURCES))
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
@@ -89,7 +92,7 @@ function mount(overrides: Record<string, Handler> = {}) {
     route: PILOT,
     routes: [{ path: PILOT, spa: true }],
   }
-  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PILOT] }))
+  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
   return render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -106,9 +109,67 @@ describe('MCPSourcesPage', () => {
     expect(screen.getByText('my-mcp-server --flag')).toBeInTheDocument()
     expect(screen.getByText('https://mcp.example.com')).toBeInTheDocument()
     expect(screen.getByText('3')).toHaveClass('tool-count')
-    expect(screen.getByText('Enabled')).toHaveClass('status-pill', 'status-enabled')
-    expect(screen.getByText('Disabled')).toHaveClass('status-pill', 'status-disabled')
+    expect(within(rowOf('Local tools')).getByText('Connected')).toBeInTheDocument()
+    expect(within(rowOf('Remote API')).getByText('Disabled')).toBeInTheDocument()
     expect(screen.getByText('vault')).toHaveClass('secret-pill')
+  })
+
+  it.each([
+    ['an enabled source with tools', {}, 'Connected'],
+    ['an enabled source with no tools and no auth', { tool_count: 0 }, 'Needs setup'],
+    [
+      'a bearer source with no stored token',
+      { tool_count: 0, auth_method: 'bearer', has_vault_secret: false },
+      'Needs auth',
+    ],
+    [
+      'a bearer source with a stored token but no tools yet',
+      { tool_count: 0, auth_method: 'bearer', has_vault_secret: true },
+      'Needs setup',
+    ],
+    ['an OAuth source nobody has connected', { tool_count: 0, auth_method: 'oauth' }, 'Needs auth'],
+    [
+      'a source the URL policy would refuse',
+      { url_policy_verdict: { verdict: 'would_refuse', reasons: ['private address'] } },
+      'Error',
+    ],
+    ['a disabled source', { enabled: false }, 'Disabled'],
+  ])('derives the status label for %s', async (_name, patch, label) => {
+    mount({ 'GET /api/admin/mcp-sources': () => json([{ ...STDIO_SOURCE, ...patch }]) })
+    await screen.findByText('Local tools')
+    expect(within(rowOf('Local tools')).getByText(label)).toBeInTheDocument()
+  })
+
+  it('flags a source that shares its endpoint and says so above the table', async () => {
+    mount({
+      'GET /api/admin/mcp-sources': () =>
+        json([
+          { ...HTTP_SOURCE, enabled: true, possible_duplicate: true },
+          { ...STDIO_SOURCE, id: 's3', name: 'Remote API 2', possible_duplicate: true },
+          STDIO_SOURCE,
+        ]),
+    })
+    await screen.findByText('Local tools')
+    expect(within(rowOf('Remote API')).getByText('Possible duplicate')).toBeInTheDocument()
+    expect(within(rowOf('Local tools')).queryByText('Possible duplicate')).toBeNull()
+    expect(screen.getByText(/2 sources point at the same endpoint/)).toBeInTheDocument()
+  })
+
+  it('shows no duplicate banner when no source shares an endpoint', async () => {
+    mount()
+    await screen.findByText('Local tools')
+    expect(screen.queryByText(/point at the same endpoint/)).toBeNull()
+  })
+
+  it('shows the vendor logo for a catalog source and initials for any other', async () => {
+    mount({
+      'GET /api/admin/mcp-sources': () =>
+        json([{ ...STDIO_SOURCE, catalog_slug: 'linear', name: 'linear' }, HTTP_SOURCE]),
+    })
+    await screen.findByText('Remote API')
+    const logo = within(rowOf('linear')).getByRole('presentation', { hidden: true })
+    expect(logo).toHaveAttribute('src', '/static/icons/mcp/linear.svg')
+    expect(within(rowOf('Remote API')).getByText('RA')).toBeInTheDocument()
   })
 
   it('mentions the instance brand in the subtitle, like the legacy page', async () => {
@@ -119,9 +180,45 @@ describe('MCPSourcesPage', () => {
     ).toBeInTheDocument()
   })
 
-  it('shows the empty state when there are no sources', async () => {
+  it('shows the empty state with a single way to connect a source', async () => {
     mount({ 'GET /api/admin/mcp-sources': () => json([]) })
     await screen.findByText('No MCP sources registered')
+    expect(screen.getAllByRole('button', { name: '+ Connect an MCP server' })).toHaveLength(1)
+  })
+
+  it('offers the connect button in the toolbar once sources exist, and not twice', async () => {
+    mount()
+    await screen.findByText('Local tools')
+    expect(screen.getAllByRole('button', { name: '+ Connect an MCP server' })).toHaveLength(1)
+    expect(screen.queryByText('No MCP sources registered')).toBeNull()
+  })
+
+  it('opens the catalog from the toolbar button', async () => {
+    mount({ 'GET /api/admin/mcp-catalog': () => json({ entries: [] }) })
+    await screen.findByText('Local tools')
+    await userEvent.click(screen.getByRole('button', { name: '+ Connect an MCP server' }))
+    expect(await screen.findByRole('dialog', { name: 'Connect an MCP server' })).toBeInTheDocument()
+  })
+
+  it('opens the catalog from the empty-state button', async () => {
+    mount({
+      'GET /api/admin/mcp-sources': () => json([]),
+      'GET /api/admin/mcp-catalog': () => json({ entries: [] }),
+    })
+    await screen.findByText('No MCP sources registered')
+    await userEvent.click(screen.getByRole('button', { name: '+ Connect an MCP server' }))
+    expect(await screen.findByRole('dialog', { name: 'Connect an MCP server' })).toBeInTheDocument()
+  })
+
+  it('opens the catalog straight from a ?add=1 link', async () => {
+    mount({ 'GET /api/admin/mcp-catalog': () => json({ entries: [] }) }, `${PILOT}?add=1`)
+    expect(await screen.findByRole('dialog', { name: 'Connect an MCP server' })).toBeInTheDocument()
+  })
+
+  it('does not load the catalog until the panel opens', async () => {
+    mount()
+    await screen.findByText('Local tools')
+    expect(calls.some((c) => c.path === '/api/admin/mcp-catalog')).toBe(false)
   })
 
   it('shows the no-match row when the filter excludes everything', async () => {

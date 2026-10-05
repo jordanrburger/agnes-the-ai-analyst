@@ -154,7 +154,8 @@
     {
       "path": "/admin/mcp-sources",
       "maxDiffRatio": 0.001,
-      "masks": []
+      "masks": [".index-toolbar__end", ".mcp-toolbar .btn", ".state-panel button", "#mcp-empty .btn"],
+      "reason": "The React page's connect button opens the server catalog in a side panel; the Jinja twin has no panel and its button links to the guided builder. Same label and same place, a button against a link, so the two connect controls (toolbar and empty state) are the one pair of actions the twins differ on by design."
     },
     {
       "path": "/admin/mcp-sources/new",

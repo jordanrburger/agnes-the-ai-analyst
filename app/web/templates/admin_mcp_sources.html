@@ -34,7 +34,7 @@
        its tool list, while this page's modal posted whatever was typed — so
        the route the admin nav leads to was the one that produced enabled,
        grantable sources exposing nothing. One creation path. #}
-    {{ ds.button('+ Add MCP source', variant='primary', href='/admin/mcp-sources/new') }}
+    {{ ds.button('+ Connect an MCP server', variant='primary', href='/admin/mcp-sources/new', id='mcp-connect-btn') }}
   </div>
 
   <div class="data-table-wrap">
@@ -54,7 +54,8 @@
     <div id="mcp-loading" class="mcp-loading">Loading MCP sources…</div>
     <div id="mcp-empty" class="mcp-empty" style="display:none;">
       <div class="big">No MCP sources registered</div>
-      <div><a href="/admin/mcp-sources/new">Add an MCP source</a> to connect your first server.</div>
+      <div>Connect your first server from the catalog, or add one by its URL.</div>
+      <div style="margin-top:12px;">{{ ds.button('+ Connect an MCP server', variant='primary', href='/admin/mcp-sources/new') }}</div>
     </div>
   </div>
 </div>
@@ -138,6 +139,7 @@ function renderSources() {
   const loading = document.getElementById("mcp-loading");
   const empty = document.getElementById("mcp-empty");
   loading.style.display = "none";
+  document.getElementById("mcp-connect-btn").style.display = allSources.length === 0 ? "none" : "";
 
   const ft = filterText.trim().toLowerCase();
   const filtered = ft

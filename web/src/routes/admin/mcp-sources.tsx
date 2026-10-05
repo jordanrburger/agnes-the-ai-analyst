@@ -2,8 +2,11 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ToastStack, useToasts } from '../../components/Toaster'
-import { ConfirmAction, IndexPage } from '../../patterns'
+import { ConfirmAction, IndexPage, Note } from '../../patterns'
 import { mcpSourcesApi } from '../../features/mcp-sources/api'
+import { CATALOG_QUERY_KEY, CatalogPanel } from '../../features/mcp-sources/CatalogPanel'
+import { duplicateNames } from '../../features/mcp-sources/duplicates'
+import { EmptyMessage } from '../../features/mcp-sources/EmptyMessage'
 import {
   MCP_SOURCE_COLUMNS,
   matchesFilter,
@@ -24,7 +27,16 @@ const without = (targets: readonly string[], one: string) => {
   return at < 0 ? targets : [...targets.slice(0, at), ...targets.slice(at + 1)]
 }
 
+interface McpSourcesSearch {
+  add?: 1
+}
+
+function validateSearch(raw: Record<string, unknown>): McpSourcesSearch {
+  return raw.add === 1 || raw.add === '1' || raw.add === true ? { add: 1 } : {}
+}
+
 export const Route = createFileRoute('/admin/mcp-sources')({
+  validateSearch,
   component: MCPSourcesRoute,
 })
 
@@ -32,6 +44,8 @@ function MCPSourcesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => mcpSourcesApi(api), [api])
   const queryClient = useQueryClient()
+  const navigate = Route.useNavigate()
+  const connecting = validateSearch(Route.useSearch()).add === 1
   const { toasts, toast } = useToasts()
   const [filter, setFilter] = useState('')
   const [deleting, setDeleting] = useState<MCPSource | null>(null)
@@ -53,6 +67,12 @@ function MCPSourcesRoute() {
   }, [sources.error, toast])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+  const refreshAfterConnect = () =>
+    Promise.all([invalidate(), queryClient.invalidateQueries({ queryKey: CATALOG_QUERY_KEY })])
+  const openCatalog = useCallback(() => navigate({ search: { add: 1 } }), [navigate])
+  const closeCatalog = useCallback(() => navigate({ search: {}, replace: true }), [navigate])
+  const duplicates = duplicateNames(sources.data)
+  const brand = bootstrap.instance.brand || 'Agnes'
 
   const toggle = useMutation({
     onMutate: (s: MCPSource) => beginWrite(toggleTarget(s.id)),
@@ -87,8 +107,18 @@ function MCPSourcesRoute() {
       header={{
         eyebrow: 'Agent Experience',
         title: 'MCP sources',
-        subtitle: SUBTITLE_PREFIX + (bootstrap.instance.brand || 'Agnes') + SUBTITLE_SUFFIX,
+        subtitle: SUBTITLE_PREFIX + brand + SUBTITLE_SUFFIX,
       }}
+      notice={
+        duplicates.length > 0 ? (
+          <Note tone="warn">
+            {duplicates.length} sources point at the same endpoint as another (
+            {duplicates.join(', ')}
+            ). Nothing is merged or deleted automatically. Keep the one that's set up and delete the
+            other.
+          </Note>
+        ) : undefined
+      }
       query={{
         data: sources.data,
         isPending: sources.isPending,
@@ -102,7 +132,11 @@ function MCPSourcesRoute() {
         onChange: setFilter,
         matches: matchesFilter,
       }}
-      primaryAction={{ label: '+ Add MCP source', href: '/admin/mcp-sources/new' }}
+      primaryAction={
+        sources.data?.length === 0
+          ? undefined
+          : { label: '+ Connect an MCP server', onClick: openCatalog }
+      }
       body={{
         columns: MCP_SOURCE_COLUMNS,
         rowKey: (s) => s.id,
@@ -111,14 +145,7 @@ function MCPSourcesRoute() {
         pinnedActions: true,
         messages: {
           loading: 'Loading MCP sources…',
-          empty: (
-            <>
-              <div className="big">No MCP sources registered</div>
-              <div>
-                <a href="/admin/mcp-sources/new">Add an MCP source</a> to connect your first server.
-              </div>
-            </>
-          ),
+          empty: <EmptyMessage onConnect={openCatalog} />,
           nothingFound: `No matches for "${filter}"`,
           failed: sources.error ? 'Failed to load: ' + sources.error.message : undefined,
         },
@@ -136,6 +163,14 @@ function MCPSourcesRoute() {
         busy={deletingThisSource}
         onCancel={closeConfirm}
         onConfirm={() => deleting && remove.mutate(deleting.id)}
+      />
+      <CatalogPanel
+        open={connecting}
+        onClose={closeCatalog}
+        client={client}
+        brand={brand}
+        notify={toast}
+        onChanged={refreshAfterConnect}
       />
       <ToastStack toasts={toasts} />
     </IndexPage>

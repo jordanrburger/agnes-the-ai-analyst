@@ -1,4 +1,7 @@
+import { Badge, StatusDot } from '@keboola/design'
 import type { Column } from '../../patterns'
+import { McpIcon } from './McpIcon'
+import { sourceStatus } from './status'
 import type { MCPSource } from './types'
 
 export function matchesFilter(s: MCPSource, filter: string): boolean {
@@ -31,9 +34,17 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
     id: 'name',
     header: 'Name',
     cell: (s) => (
-      <a className="mcp-name" href={`/admin/mcp-sources/${encodeURIComponent(s.id)}`}>
-        {s.name || s.id}
-      </a>
+      <span className="tw:flex tw:items-center tw:gap-2">
+        <McpIcon slug={s.catalog_slug} name={s.name || s.id} />
+        <a className="mcp-name" href={`/admin/mcp-sources/${encodeURIComponent(s.id)}`}>
+          {s.name || s.id}
+        </a>
+        {s.possible_duplicate ? (
+          <Badge color="amber" title="Another source points at the same endpoint">
+            Possible duplicate
+          </Badge>
+        ) : null}
+      </span>
     ),
   },
   {
@@ -70,8 +81,9 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
     header: 'Status',
     cell: (s) => (
       <>
-        <span className={'status-pill ' + (s.enabled ? 'status-enabled' : 'status-disabled')}>
-          {s.enabled ? 'Enabled' : 'Disabled'}
+        <span className="tw:inline-flex tw:items-center tw:gap-1.5">
+          <StatusDot status={sourceStatus(s).dot} />
+          {sourceStatus(s).label}
         </span>
         {s.has_vault_secret ? (
           <span className="secret-pill" title="A vault-stored secret is set for this source">

@@ -427,6 +427,18 @@ Who may reach what in Agnes, and where the groups that decide it come from.
 A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace or Okta. It only reads; it never changes the directory.
 _Avoid_: Group sync provider, directory connector, source
 
+## MCP
+
+External Model Context Protocol servers whose tools Agnes offers to its people.
+
+**MCP Source**:
+One registered connection from this instance to one external MCP server, with the credentials it signs in with and the tools it offers. An admin registers it; people reach its tools through grants. Two MCP Sources that point at the same endpoint are flagged as possible duplicates and never merged automatically.
+_Avoid_: MCP connection, MCP integration, connector, data source
+
+**MCP Catalog**:
+The curated list of well-known MCP servers an admin can connect from, each with its endpoint and sign-in method already filled in. It lists servers; connecting one creates an MCP Source.
+_Avoid_: Marketplace, directory, registry, store
+
 ## Usage
 
 What a person's sessions consumed and what that is worth.

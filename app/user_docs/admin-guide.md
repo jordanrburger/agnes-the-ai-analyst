@@ -178,9 +178,11 @@ available to the API as `POST /api/admin/metrics/import` with
   nightly, and you can sync one on demand. Grant plugins to groups from
   [Access](/admin/access).
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
-  tools to people. **+ Add MCP source** connects the server, reads its tool
-  list and lets you grant it in one pass. A service that signs each person in
-  through OAuth needs the instance's public URL first: set `public_url` under
+  tools to people. **+ Connect an MCP server** opens a catalog of popular
+  servers; pick one, connect it, choose which of its tools to turn on and
+  grant it to groups in one pass. A server that is not listed is added by its
+  URL from the catalog's footer. A service that signs each person in through
+  OAuth needs the instance's public URL first: set `public_url` under
   **Server** in [Server config](/admin/server-config).
 - [Prompts](/admin/prompts): the managed prompts, and the template
   repository every chat and analyst workspace starts from.
