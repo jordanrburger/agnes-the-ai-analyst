@@ -329,6 +329,17 @@ class _GuardedRelation:
         return str(self._relation)
 
 
+def rows_named_by(sql: str, rows: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    document = _serialize(sql)
+    found: list[Mapping[str, Any]] = []
+    for row in rows:
+        named = PassthroughProtection.for_rows([row])
+        hit = named._tree_hit(document) if document is not None else named._text_hit(sql, by_name=True)
+        if hit:
+            found.append(row)
+    return found
+
+
 def guard_reader(conn: Any, protection: PassthroughProtection) -> Any:
     if not protection:
         return conn

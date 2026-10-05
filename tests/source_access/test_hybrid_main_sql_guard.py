@@ -87,9 +87,16 @@ def test_hybrid_main_sql_never_returns_a_passthrough_row_through_a_comment_split
     assert opened == []
 
 
-def test_hybrid_main_sql_reads_a_comment_split_service_path(mixed_hybrid):
+def test_hybrid_main_sql_reads_a_comment_split_service_path(mixed_hybrid, monkeypatch):
+    from connectors.bigquery.access import BqAccess, BqProjects
+    from tests.helpers.bq_references import fake_service_dry_run
+
+    service = BqAccess(BqProjects(billing="test-data-prj", data="test-data-prj"), client_factory=lambda p: object())
+    monkeypatch.setattr("connectors.bigquery.access.get_bq_access", lambda: service)
+    seen = fake_service_dry_run(monkeypatch, referenced=[("test-data-prj", "ops", "svc_src")])
     seeded_app, _opened = mixed_hybrid
     r = _hybrid(seeded_app, "SELECT * FROM (PIVOT bq.ops/**/.svc_src ON x USING first(secret))")
 
     assert r.status_code == 200, r.text
     assert r.json()["rows"] == [["svc-row"]]
+    assert seen == ["SELECT 1 FROM `test-data-prj.ops.svc_src`"]

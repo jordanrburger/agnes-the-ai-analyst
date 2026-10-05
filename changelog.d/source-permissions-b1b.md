@@ -43,6 +43,16 @@
   statement with comments blanked, and the hybrid endpoint refuses a main
   statement that names a passthrough table `passthrough_path_unsupported`
   before it opens the analytics database.
+- **A service view over a passthrough table is refused on every path, as
+  documented.** Only the BigQuery push-down checked what a service view reads;
+  a statement DuckDB joined locally, a snapshot from a query, the per-table
+  MCP lookup, the admin access-policy preview and a hybrid statement's main
+  SQL read the view under the service identity, and a registered non-BigQuery
+  table's name in a comment (`SELECT * FROM svc_view -- loc`) was enough to
+  leave the push-down. Each of them now asks BigQuery (a dry run, remembered
+  per process) which tables a service table reads and answers
+  `400 mixed_enforcement_unsupported` when one is passthrough; a comment no
+  longer moves a statement off the push-down.
 
 ### Internal
 - A test fails when the installed `sqlglot` is outside the range

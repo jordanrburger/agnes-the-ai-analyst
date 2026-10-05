@@ -140,6 +140,9 @@ def refuse_unsupported_bigquery_path(user: object, *, hint: str, row: dict | Non
     if not modes.is_bigquery_row(row):
         return
     if not (resolver or modes.ModeResolver()).is_passthrough(row):
+        from src.source_access.bq_references import assert_service_rows_admissible
+
+        assert_service_rows_admissible(user, [row])
         return
     from app.auth.session_binding import acting_user_id
 
@@ -164,13 +167,20 @@ def refuse_passthrough_statement(user: object, sql: str) -> None:
     from src.source_access import modes
 
     protection = modes.bigquery_read_posture().protection
-    if not protection.touches(sql):
-        return
-    from app.auth.session_binding import acting_user_id
+    if protection.touches(sql):
+        from app.auth.session_binding import acting_user_id
 
-    refusal = protection.refusal(sql)
-    refusal.user_id = acting_user_id(user)
-    raise refusal
+        refusal = protection.refusal(sql)
+        refusal.user_id = acting_user_id(user)
+        raise refusal
+    if not protection:
+        return
+    from src.source_access.bq_references import assert_service_rows_admissible
+    from src.source_access.read_guard import rows_named_by
+
+    snapshot = modes.current_snapshot()
+    service = [r for r in snapshot.rows if (r.get("query_mode") or "") == "remote" and not snapshot.is_protected(r)]
+    assert_service_rows_admissible(user, rows_named_by(sql, service))
 
 
 def tables_visible_to(user: object, names: Iterable[str]) -> bool:

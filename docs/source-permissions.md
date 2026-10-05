@@ -388,6 +388,17 @@ What this means in practice, measured against the sandbox project:
   work: the service view reads that table under the service identity, which
   is the admin's authorized-view choice. A service view over a passthrough
   *table* is refused, because the dry run reports that table.
+- **The same rule holds on every path that reads a service table**, not only
+  the push-down: a statement DuckDB joins locally (with a local table, or one
+  only DuckDB can run), a snapshot from a query, the per-table MCP lookup
+  (`POST /api/mcp/query-table/{id}`), the admin access-policy preview and a
+  hybrid statement's main SQL. Before any of them reads a service BigQuery
+  table, Agnes dry-runs `SELECT 1` from that table's physical path under the
+  service identity and refuses (`400 mixed_enforcement_unsupported`, naming
+  the tables only to a caller who may read them) when BigQuery reports a
+  passthrough table behind it. The answer is remembered per process for five
+  minutes, and until the set of passthrough tables changes; a failed dry run
+  refuses `passthrough_path_unsupported` and is not remembered.
 - **A service view over tables nobody registered runs.** The service
   identity needs read access to those base tables for the dry run.
 - **A passthrough view named by its physical path**, in any spelling, next

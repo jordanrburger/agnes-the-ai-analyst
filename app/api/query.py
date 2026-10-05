@@ -771,6 +771,11 @@ def _assert_service_bigquery_statement(user, inner_sql: str | None) -> None:
     bq_references.assert_service_statement(user, get_bq_access(), inner_sql or "")
 
 
+def _assert_service_bigquery_rows(user, rows: list[dict], bq=None) -> None:
+    if rows:
+        bq_references.assert_service_rows_admissible(user, rows, bq=bq or get_bq_access())
+
+
 def _bigquery_enforcement_of(rows: list[dict], user) -> str | None:
     from src.source_access import modes
     from src.source_access.refusals import mixed_enforcement_refusal
@@ -2416,6 +2421,7 @@ def run_catalog_query(
                             user_id,
                         )
                     else:
+                        _assert_service_bigquery_rows(user, _bigquery_rows_in(_bq_referenced))
                         # Non-push-down (plain ATTACH-catalog) path: run the
                         # access-policy-rewritten SQL instead of the raw analyst SQL.
                         # Byte-identical to request.sql — so this branch is a no-op
@@ -4638,6 +4644,7 @@ def _bq_remote_execution_plan(
     # Skip 3: cross-source query (BQ + local-mode). If user SQL also
     # references a non-BQ master view, we can't push the whole thing to
     # BQ — DuckDB needs to do the join.
+    sql_lower_without_noise = _mask_backticks(_mask_sql_noise(user_sql).lower())
     bq_names_lc = {str(entry[0]).lower() for entry in name_lookups}
     for r in all_rows:
         st = (r.get("source_type") or "").lower()
@@ -4656,7 +4663,7 @@ def _bq_remote_execution_plan(
         # pass above — a local-mode table named e.g. `order` must not make
         # every BQ query containing an innocent `ORDER BY` fall back to the
         # slower ATTACH-catalog path.
-        if _name_reference_re(name_lc).search(sql_lower_masked):
+        if _name_reference_re(name_lc).search(sql_lower_without_noise):
             logger.info(
                 "rewrite_skip_cross_source: user SQL references both "
                 "BQ-remote and local-mode tables; falling back to "
@@ -5547,6 +5554,8 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
                         _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
                 if did_rewrite and inner_sql is not None:
                     bq_references.assert_service_statement(user, bq, inner_sql, labels=job_labels_for(user, "query"))
+                else:
+                    _assert_service_bigquery_rows(user, _bigquery_rows_in(_bq_referenced), bq)
                 try:
                     try:
                         if did_rewrite and inner_sql is not None:

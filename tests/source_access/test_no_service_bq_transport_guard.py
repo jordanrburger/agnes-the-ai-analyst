@@ -28,6 +28,12 @@ ALLOWLIST: dict[tuple[str, str, str], str] = {
     ("app/api/query.py", "_assert_service_bigquery_statement", "get_bq_access"): (
         "dry run only, the service-statement gate itself (src/source_access/bq_references.py)"
     ),
+    ("app/api/query.py", "_assert_service_bigquery_rows", "get_bq_access"): (
+        "dry run only, the service-row admission check itself (src/source_access/bq_references.py)"
+    ),
+    ("src/source_access/bq_references.py", "_service_access", "get_bq_access"): (
+        "dry run only: the service-row admission check asks BigQuery which tables a service row reads"
+    ),
     (
         "app/api/query.py",
         "_bq_remote_execution_plan",

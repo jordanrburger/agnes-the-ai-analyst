@@ -68,6 +68,12 @@ _OBJECT_TYPES: dict[Reference, str] = {}
 _OBJECT_TYPES_VERSION: list[str] = [""]
 _OBJECT_TYPES_LOCK = threading.Lock()
 
+ADMISSION_TTL_SECONDS = 300.0
+_ADMITTED: dict[tuple[str, str], float] = {}
+_ADMITTED_VERSION: list[str] = [""]
+_ADMITTED_LOCK = threading.Lock()
+_UNSAFE_PATH_CHARACTERS = re.compile(r"[`\\\s]")
+
 
 class UnparseableStatement(ValueError):
     pass
@@ -695,3 +701,87 @@ def assert_service_statement(
         object_type=object_type_lookup(bq, targets.version),
         refuse_information_schema=refuse_information_schema,
     )
+
+
+def _admitted(key: tuple[str, str], version: str) -> bool:
+    import time
+
+    with _ADMITTED_LOCK:
+        if _ADMITTED_VERSION[0] != version:
+            _ADMITTED.clear()
+            _ADMITTED_VERSION[0] = version
+        stamp = _ADMITTED.get(key)
+        return stamp is not None and time.monotonic() - stamp < ADMISSION_TTL_SECONDS
+
+
+def _admit(key: tuple[str, str], version: str) -> None:
+    import time
+
+    with _ADMITTED_LOCK:
+        if _ADMITTED_VERSION[0] == version:
+            _ADMITTED[key] = time.monotonic()
+
+
+def _service_row_path(row: Mapping[str, Any], default_project: str | None, bq: Any) -> str | None:
+    from connectors.bigquery.access import bq_row_target
+
+    dataset, table, project = bq_row_target(dict(row))
+    project = project or default_project or getattr(getattr(bq, "projects", None), "data", None)
+    parts = [str(p or "") for p in (project, dataset, table)]
+    if not all(parts) or any(_UNSAFE_PATH_CHARACTERS.search(p) for p in parts):
+        return None
+    return ".".join(parts)
+
+
+def assert_service_rows_admissible(user: Any, rows: Iterable[Mapping[str, Any]], *, bq: Any = None) -> None:
+    from src.source_access.modes import current_snapshot, is_bigquery_row
+
+    snapshot = current_snapshot()
+    if not gate_active(snapshot):
+        return
+    candidates = [
+        r
+        for r in rows
+        if is_bigquery_row(r) and (r.get("query_mode") or "") == "remote" and not snapshot.is_protected(r)
+    ]
+    if not candidates:
+        return
+    targets = RegistryTargets.load(snapshot)
+    for row in candidates:
+        _admit_service_row(user, row, snapshot=snapshot, targets=targets, bq=bq)
+
+
+def _service_access(user: Any, bq: Any) -> Any:
+    if bq is not None:
+        return bq
+    from connectors.bigquery.access import get_bq_access
+
+    try:
+        return get_bq_access()
+    except Exception as exc:
+        raise _dry_run_refusal(user, exc) from exc
+
+
+def _admit_service_row(user: Any, row: Mapping[str, Any], *, snapshot: Any, targets: RegistryTargets, bq: Any) -> None:
+    from app.auth.session_binding import acting_user_id
+
+    label = str(row.get("name") or row.get("id") or "")
+    bq = _service_access(user, bq)
+    path = _service_row_path(row, snapshot.default_project, bq)
+    if path is None:
+        raise SourceAccessRefusal(
+            "passthrough_path_unsupported", hint=DRY_RUN_FAILED_HINT, user_id=acting_user_id(user)
+        )
+    key = (str(row.get("id")), path)
+    if _admitted(key, targets.version):
+        return
+    try:
+        checked = service_dry_run(bq, f"SELECT 1 FROM `{path}`")
+    except Exception as exc:
+        raise _dry_run_refusal(user, exc) from exc
+    verdict = targets.classify_referenced(checked, object_type=object_type_lookup(bq, targets.version))
+    if verdict.passthrough:
+        logger.info("service BigQuery table %r refused: BigQuery reports a passthrough table behind it", label)
+        _refuse(user, ReferenceVerdict(service=(label,), passthrough=verdict.passthrough))
+    _refuse(user, verdict)
+    _admit(key, targets.version)
