@@ -15,6 +15,7 @@ import { purchasesKeys } from '../api/purchases'
 import { errorText } from '../format'
 import { ControlResultDialog } from '../shell/ControlResultDialog'
 import { useInvalidateWallet } from '../shell/WalletHeaderActions'
+import type { Toast } from '../shell/toast'
 import { useWalletApi } from '../shell/useWalletOverview'
 import { AsOf, ContainmentDialog, agentLabel, personLabel, utcText, type ControlState } from '../ui'
 import { mandateColumns } from './columns'
@@ -27,6 +28,7 @@ export interface MandatesPanelProps {
   canControl: boolean
   search: MandateSearch
   onSearch: (search: MandateSearch) => void
+  toast: Toast
 }
 
 function mandateState(state: MandateState): ControlState {
@@ -124,6 +126,7 @@ export function MandatesPanel({
   canControl,
   search,
   onSearch,
+  toast,
 }: MandatesPanelProps) {
   const [picked, setPicked] = useState<MandateFilterNames>({})
   const [revoking, setRevoking] = useState<FinanceMandate | null>(null)
@@ -161,6 +164,8 @@ export function MandatesPanel({
     onUser: (user) => onSearch({ ...search, user }),
     onAgent: (agent) => onSearch({ ...search, agent }),
     onRevoke: setRevoking,
+    onCopied: (ok) =>
+      ok ? toast('Mandate ID copied', 'success') : toast('Could not copy the mandate ID', 'error'),
   })
 
   return (

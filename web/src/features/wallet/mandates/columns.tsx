@@ -92,6 +92,7 @@ export interface MandateColumnOptions {
   onUser: (userId: string) => void
   onAgent: (agentId: string) => void
   onRevoke: (mandate: FinanceMandate) => void
+  onCopied: (ok: boolean) => void
 }
 
 export function mandateColumns({
@@ -99,6 +100,7 @@ export function mandateColumns({
   onUser,
   onAgent,
   onRevoke,
+  onCopied,
 }: MandateColumnOptions): Column<FinanceMandate>[] {
   const columns: Column<FinanceMandate>[] = [
     {
@@ -153,28 +155,24 @@ export function mandateColumns({
         <RowMenu
           label={`Actions for mandate ${task}`}
           items={[
-            ...(m.funding_user.deleted
-              ? []
-              : [
-                  {
-                    key: 'user',
-                    label: 'Show only this person’s mandates',
-                    onSelect: () => onUser(m.funding_user.id),
-                  },
-                ]),
-            ...(m.agent.deleted
-              ? []
-              : [
-                  {
-                    key: 'agent',
-                    label: 'Show only this agent’s mandates',
-                    onSelect: () => onAgent(m.agent.id),
-                  },
-                ]),
+            {
+              key: 'user',
+              label: 'Show only this person’s mandates',
+              onSelect: () => onUser(m.funding_user.id),
+            },
+            {
+              key: 'agent',
+              label: 'Show only this agent’s mandates',
+              onSelect: () => onAgent(m.agent.id),
+            },
             {
               key: 'copy',
               label: 'Copy mandate ID',
-              onSelect: () => void copyText(m.id).catch(() => undefined),
+              onSelect: () =>
+                void copyText(m.id).then(
+                  () => onCopied(true),
+                  () => onCopied(false),
+                ),
             },
             ...(canControl && m.status === 'active'
               ? [{ key: 'revoke', label: 'Revoke', danger: true, onSelect: () => onRevoke(m) }]

@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   ADA,
   EXPOSURE,
@@ -256,6 +256,35 @@ describe('Wallet mandates', () => {
     expect(within(menu).getByRole('menuitem', { name: 'Revoke' })).toBeVisible()
     choose(menu, 'Show only this person’s mandates')
     await waitForParams((p) => p.get('user_id') === 'user-ada')
+  })
+
+  it('filters by a deleted person and agent from the row menu', async () => {
+    const gone = {
+      ...MANDATE,
+      funding_user: { ...MANDATE.funding_user, deleted: true },
+      agent: { ...MANDATE.agent, deleted: true },
+    }
+    renderAt(PAGE, {
+      [`GET ${LIST}`]: () => json({ ...MANDATES, mandates: [gone], total: 1 }),
+    })
+    choose(await openRowMenu(MANDATE.task), 'Show only this person’s mandates')
+    await waitForParams((p) => p.get('user_id') === MANDATE.funding_user.id)
+    choose(await openRowMenu(MANDATE.task), 'Show only this agent’s mandates')
+    await waitForParams((p) => p.get('agent_id') === MANDATE.agent.id)
+  })
+
+  it('reports whether the mandate ID was copied', async () => {
+    const writeText = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('denied'))
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    renderAt(PAGE)
+    await screen.findByText('Market research')
+    choose(await openRowMenu('Market research'), 'Copy mandate ID')
+    expect(await screen.findByText('Mandate ID copied')).toBeInTheDocument()
+    choose(await openRowMenu('Market research'), 'Copy mandate ID')
+    expect(await screen.findByText('Could not copy the mandate ID')).toBeInTheDocument()
   })
 
   it('clamps a long task to two lines and keeps the full text in the title', async () => {
