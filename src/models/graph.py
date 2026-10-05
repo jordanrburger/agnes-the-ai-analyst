@@ -131,6 +131,7 @@ class Claim(Base):
             sa.text("COALESCE(fact_id, edge_id)"),
             sa.text("corpus_file_id"),
             sa.text("quote_hash"),
+            sa.text("COALESCE(audience, '')"),
             unique=True,
         ),
     )

@@ -99,6 +99,8 @@ The file list of a collection also says, under a file, when processing did not c
 
 The section shows only what you are allowed to see. If a file was shared with you on its own, you see what that file says, but nothing from the other files in its collection. Some rows may then read **Unnamed**, when the graph cannot tell which name this particular file used.
 
+Some collections from a connected source keep their facts at several access levels, for example a full version and a redacted one. You then see the most detailed version your level allows. A higher level also sees facts that were written only for the levels below it, but a lower level never sees a version written for a level above it.
+
 ### Spreadsheets and CSV files as tables
 
 A spreadsheet or CSV file uploaded to a collection becomes a table you can query. Anyone the table is granted to, and the person who uploaded the file, can query it under the name the catalog shows for it, in the chat or with `agnes query`. Access policies apply to it like to any other table.
