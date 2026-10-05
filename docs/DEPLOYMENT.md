@@ -2019,8 +2019,9 @@ Google credential instead of the service identity. What it changes and every ref
   Read API refuses the `cloud-platform.read-only` scope. Grant through Google
   groups rather than per person.
 - **Outbound traffic.** The app server calls `oauth2.googleapis.com` (token
-  exchange, refresh, revocation) and `bigquery.googleapis.com` /
-  `bigquerystorage.googleapis.com` per person; see
+  exchange, refresh, revocation) and `bigquery.googleapis.com` per person
+  (never `bigquerystorage.googleapis.com`: results come back through
+  `jobs.query` and the REST result pages); see
   [`on-prem-deployment.md` → Appendix A](on-prem-deployment.md#appendix-a--what-leaves-your-network).
 - **Topology.** Not available while the analytics backend is DuckLake with a
   DuckDB-file catalog (`409 passthrough_blocked_by_ducklake_file_catalog`);
