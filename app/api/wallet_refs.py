@@ -6,7 +6,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from src.wallet.attention import LiveCondition, notice_incident_key, notice_severity
+from src.wallet.attention import LiveCondition, notice_incident_key, notice_severity, notice_workflow
 from src.wallet.units import atomic_to_usd
 
 _SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -74,13 +74,16 @@ class NoticeItemView(BaseModel):
     notice_id: str
     kind: str
     severity: Literal["urgent", "warning", "info"]
+    workflow: Literal["condition", "investigation", "activity"]
     status: Literal["open", "acknowledged", "resolved"]
     title: str
+    message: str
     created_at: datetime
     acknowledged_by: PersonRef | None
     acknowledged_at: datetime | None
     resolved_by: PersonRef | None
     resolved_at: datetime | None
+    resolved_automatically: bool
     related: RelatedRef | None
 
 
@@ -148,6 +151,7 @@ def notice_item_view(
     kind: str,
     payload: dict[str, Any] | None,
     title: str,
+    message: str,
     created_at: datetime,
     wallet_id: str | None = None,
     status: Literal["open", "acknowledged", "resolved"] = "open",
@@ -165,13 +169,16 @@ def notice_item_view(
         notice_id=notice_id,
         kind=kind,
         severity=notice_severity(kind),
+        workflow=notice_workflow(kind),
         status=status,
         title=title,
+        message=message,
         created_at=created_at,
         acknowledged_by=acknowledged_by,
         acknowledged_at=acknowledged_at,
         resolved_by=resolved_by,
         resolved_at=resolved_at,
+        resolved_automatically=resolved_at is not None and resolved_by is None,
         related=notice_related(body),
     )
 

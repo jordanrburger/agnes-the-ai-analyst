@@ -185,7 +185,26 @@ _OVERVIEW = {
     "timezone": "UTC",
     "last_deposit": None,
     "low_balance_threshold_usd": "10",
-    "attention": [
+    "action_truncated": False,
+    "activity_truncated": False,
+    "can_manage_notices": True,
+    "activity_items": [
+        {
+            "source": "notice",
+            "key": "notice:n1",
+            "incident_key": "notice:wallet.topup:wallet:w1",
+            "notice_id": "n1",
+            "kind": "wallet.topup",
+            "severity": "info",
+            "workflow": "activity",
+            "status": "open",
+            "title": "Agent Wallet topped up",
+            "message": "5 USD arrived in the Agent Wallet.",
+            "created_at": "2026-10-04T09:00:00Z",
+            "resolved_automatically": False,
+        }
+    ],
+    "action_items": [
         {
             "source": "live",
             "key": "reconciliation_stale:wallet:w1",
@@ -217,7 +236,8 @@ def test_overview_prints_current_chain_attention_and_reconciliation():
     assert "pending: $5.000001 (2 purchases; $1 signed in 1)" in out
     assert "chain balance: $42 (observed 2026-10-04T09:59:00Z)" in out
     assert "reconciliation: delayed" in out and "block 7" in out
-    assert "Reconciliation is delayed" in out
+    assert "needs action:" in out and "Reconciliation is delayed" in out
+    assert "recent activity:" in out and "5 USD arrived in the Agent Wallet." in out
     assert out.rstrip().endswith("source: server")
 
 
@@ -409,8 +429,8 @@ def test_untrusted_text_reaches_the_terminal_without_control_characters():
 
 
 def test_overview_attention_text_without_control_characters():
-    item = {**_OVERVIEW["attention"][0], "title": "a\x1b]0;x\x07b", "detail": "c\rd"}
-    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, {**_OVERVIEW, "attention": [item]})):
+    item = {**_OVERVIEW["action_items"][0], "title": "a\x1b]0;x\x07b", "detail": "c\rd"}
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, {**_OVERVIEW, "action_items": [item]})):
         result = runner.invoke(app, ["admin", "wallet", "overview"])
     assert "\x1b" not in result.stdout and "\r" not in result.stdout
     assert "a]0;xb: c d" in result.stdout

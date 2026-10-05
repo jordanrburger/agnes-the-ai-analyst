@@ -351,6 +351,14 @@ _Avoid_: Unexplained difference, discrepancy
 A recorded alert about the Agent Wallet that a person acknowledges and resolves; it stays until someone resolves it.
 _Avoid_: Alert (alone), notification (the delivery of a notice)
 
+**Needs action**:
+The Overview list of Live Conditions and unresolved Wallet Notices about a condition or an investigation, whatever their age.
+_Avoid_: Attention queue, alerts
+
+**Recent activity**:
+The Overview list of Wallet Notices that only inform, from the attention window, resolved or not.
+_Avoid_: Feed, history
+
 **Live Condition**:
 An ongoing state of the Agent Wallet detected now — low balance, a halted scan, an overdue settlement — that ends by itself when the state ends and cannot be acknowledged.
 _Avoid_: Alert, incident, Wallet Notice
@@ -358,6 +366,10 @@ _Avoid_: Alert, incident, Wallet Notice
 **Finance Reader**:
 A person who may read and export Agent Wallet records but cannot use any control.
 _Avoid_: Auditor, viewer, controller (as a role name)
+
+**Agent Wallet investigator**:
+A person who may read and export Agent Wallet records and acknowledge or resolve its notices but cannot use any spending control.
+_Avoid_: Analyst, finance operator
 
 **Remaining Exposure**:
 The pending money a control does not stop — signed Wallet Purchases that can still settle after a freeze, block or revocation.
