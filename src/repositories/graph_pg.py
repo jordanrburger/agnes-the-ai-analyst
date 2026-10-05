@@ -556,12 +556,6 @@ def _audience_context(caller, readable: Optional[frozenset]) -> Tuple[List[str],
       leaves untagged claims unrestricted within their collection, matching
       today's pre-audience behavior. Empty under ``should_not`` or for an
       admin (the caller of this function skips it entirely then).
-    - ``audience_pairs`` — ``"{corpus_id}:{class}"`` strings for every
-      audience class ``caller`` may read on every TIERED collection in
-      ``readable`` — the held classes plus every class below them, since a
-      scope's classes are a hierarchy
-      (:func:`src.audience_classes.audience_classes_readable_by_caller`) —
-      the tagged-claim half of the selector.
 
     ``readable=None`` (admin, per :func:`_readable_ids`) short-circuits to
     ``([], [])`` — the caller of this function must never call it for an
@@ -1054,15 +1048,7 @@ class GraphPgRepository:
         audience: Optional[str] = None,
         conn: Optional[Connection] = None,
     ) -> Optional[str]:
-        """Insert a claim; ``ON CONFLICT DO NOTHING`` on the (subject,
-        corpus_file_id, quote_hash, audience) functional unique index makes a replay
-        (spec §7.2's union-mode idempotency) a true no-op. Returns the new
-        claim id, or ``None`` when this exact (subject, document, quote, audience) already existed — the
-        ingest write path (build order step 4) uses that to count
-        ``claims_written`` accurately across a replayed batch; no other
-        caller (read-path fixtures) inspects the return value.
-
-        ``conn`` — see :meth:`_write_conn`: pass an already-open
+        """``conn`` — see :meth:`_write_conn`: pass an already-open
         transaction to fold this claim into a larger atomic write
         (``ingest_batch``'s per-node/per-edge transaction, alongside the
         fact/edge it evidences); omit it for the pre-existing
@@ -2377,10 +2363,7 @@ class GraphPgRepository:
         through :meth:`_visibility_predicate`, so a claim whose audience tag
         the caller doesn't hold never enters ``attr_kv`` at all — the S2
         guarantee ("attrs never include an unreadable variant") extends to
-        variants, and :meth:`_best_variant_predicate` keeps only the most
-        privileged readable variant of each (subject, document) so ``attrs``
-        never reports a conflict between a caller's own tier and the tiers
-        below it.
+        variants mechanically, no extra code here.
 
         ``q`` is an OPTIONAL free-text name lookup, matched against
         ``node_aliases.natural_key`` ONLY — never a claim's quote or attrs,
@@ -6807,22 +6790,7 @@ class GraphPgRepository:
         not a type change). Returns a snapshot — ``{canonical_id,
         merged_id, aliases, claim_ids, duplicate_claims}`` — sufficient for
         :meth:`split_node` to reverse it (union of claims, both aliases, per
-        spec EQ7).
-
-        **Shared evidence.** ``uq_claims_subject_file_quote`` is unique on
-        ``(COALESCE(fact_id, edge_id), corpus_file_id, quote_hash,
-        COALESCE(audience, ''))``, so a
-        bare repoint explodes with an IntegrityError whenever the two facts
-        each carry a claim from the same document with the same quote —
-        which is exactly the ordinary entity-resolution case (one sentence
-        evidencing "Acme Corp" and "Acme Corporation"). Those merged-side
-        claims are therefore captured into ``duplicate_claims`` and deleted
-        before the repoint; the canonical's identical claim survives, so no
-        evidence is lost. ``split_node`` re-creates them on the new fact from
-        that snapshot, which keeps the merge reversible — under fresh claim
-        ids, the same way ``split_node`` already mints a new fact id rather
-        than resurrecting ``merged_id`` (ids are opaque and never reused,
-        spec §3)."""
+        spec EQ7)."""
         with self._engine.begin() as conn:
             canonical = (
                 conn.execute(sa.text("SELECT type FROM nodes WHERE id = :id"), {"id": canonical_id}).mappings().first()

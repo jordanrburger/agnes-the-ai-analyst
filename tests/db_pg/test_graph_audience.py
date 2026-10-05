@@ -649,6 +649,64 @@ def test_http_ingest_accepts_a_declared_scope_tier(tmp_path, monkeypatch, pg_eng
     assert r.json()["claims_written"] == 1
 
 
+def _seed_copy_in(corpus_id: str, file_id: str, doc_id: str = "doc_copy") -> None:
+    from src.repositories import corpus_file_sources_repo
+
+    _seed_corpus_file(corpus_id=corpus_id, file_id=file_id, status="indexed", path=f"{file_id}.md")
+    corpus_file_sources_repo().upsert(
+        corpus_file_id=file_id,
+        corpus_id=corpus_id,
+        source_stable_id=f"stable-{file_id}",
+        source_doc_id=doc_id,
+        source_sha256=None,
+        source_url=None,
+    )
+
+
+def _copy_evidence_node(audience: str) -> dict:
+    return {
+        "id": "engagement:copy",
+        "type": "engagement",
+        "attrs": {},
+        "evidence": [{"doc_id": "doc_copy", "quote": "doc_copy.md", "audience": audience}],
+    }
+
+
+def test_http_ingest_checks_an_omitted_copy_against_the_collection_ingest_picks(tmp_path, monkeypatch, pg_engine):
+    client, headers = _ingest_client(tmp_path, monkeypatch, pg_engine)
+    _seed_hr_scope(tiers=["full", "redacted"])
+    _seed_collection(collection_id=CORPUS_PLAIN, created_by="uploader1")
+    _seed_copy_in(CORPUS_TIERED, "cf_copy_tiered")
+    _seed_copy_in(CORPUS_PLAIN, "cf_copy_plain")
+
+    r = client.post("/api/graph/ingest", json={"nodes": [_copy_evidence_node("redacted")]}, headers=headers)
+
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert detail["reason"] == "unknown_audience_tier"
+    assert detail["items"][0]["corpus_id"] == CORPUS_PLAIN
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM claims")).scalar() == 0
+
+
+def test_http_ingest_checks_an_undeclared_copy_within_the_batch_declared_collections(tmp_path, monkeypatch, pg_engine):
+    client, headers = _ingest_client(tmp_path, monkeypatch, pg_engine)
+    _seed_hr_scope(tiers=["full", "redacted"])
+    _seed_collection(collection_id=CORPUS_PLAIN, created_by="uploader1")
+    _seed_copy_in(CORPUS_PLAIN, "cf_copy_plain")
+    _seed_copy_in(CORPUS_TIERED, "cf_copy_tiered")
+    _seed_corpus_file(corpus_id=CORPUS_TIERED, file_id="cf_other", status="indexed", path="doc_other.md")
+    body = {
+        "documents": [{"doc_id": "doc_other", "corpus_id": CORPUS_TIERED, "path": "doc_other.md"}],
+        "nodes": [_copy_evidence_node("redacted")],
+    }
+
+    r = client.post("/api/graph/ingest", json=body, headers=headers)
+
+    assert r.status_code == 200, r.text
+    assert r.json()["resolved_file_by_doc"] == {"doc_copy": "cf_copy_tiered"}
+
+
 def test_merging_facts_keeps_a_merged_side_variant_the_canonical_lacks(pg_env, repo):
     _seed_hr_scope(tiers=["full", "redacted"])
     _seed_corpus_file(corpus_id=CORPUS_TIERED, file_id="cf_merge")

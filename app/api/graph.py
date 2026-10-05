@@ -651,9 +651,14 @@ def _validate_evidence_audience(body: "GraphIngestRequest") -> None:
 def _validate_evidence_audience_tiers(body: "GraphIngestRequest") -> None:
     from src.audience_classes import audience_class_map
 
-    if not any(
-        ev.get("audience") is not None for row in (*body.nodes, *body.edges) for ev in row.get("evidence") or []
-    ):
+    tagged = [
+        (kind, row_idx, ev_idx, ev)
+        for kind, rows in (("nodes", body.nodes), ("edges", body.edges))
+        for row_idx, row in enumerate(rows)
+        for ev_idx, ev in enumerate(row.get("evidence") or [])
+        if ev.get("audience") is not None
+    ]
+    if not tagged:
         return
 
     declared_corpus: Dict[str, str] = {}
@@ -662,34 +667,32 @@ def _validate_evidence_audience_tiers(body: "GraphIngestRequest") -> None:
         if doc_id and corpus_id and (doc_id not in declared_corpus or corpus_id < declared_corpus[doc_id]):
             declared_corpus[str(doc_id)] = str(corpus_id)
 
+    undeclared = sorted({str(ev.get("doc_id")) for *_, ev in tagged} - set(declared_corpus))
+    batch_scope = sorted(set(declared_corpus.values())) or None
+    corpus_by_doc = {
+        **corpus_file_sources_repo().first_corpus_by_doc_id(undeclared, batch_scope),
+        **declared_corpus,
+    }
+
     tiers_by_corpus = {
         corpus_id: [name for name, _group_ids in classes] for corpus_id, classes in audience_class_map().items()
     }
-    sources = corpus_file_sources_repo()
     invalid: List[Dict[str, Any]] = []
-    for kind, rows in (("nodes", body.nodes), ("edges", body.edges)):
-        for row_idx, row in enumerate(rows):
-            for ev_idx, ev in enumerate(row.get("evidence") or []):
-                audience = ev.get("audience")
-                if audience is None:
-                    continue
-                doc_id = str(ev.get("doc_id"))
-                corpus_id = declared_corpus.get(doc_id)
-                if corpus_id is None:
-                    mapped = sources.get_by_source_doc_id(doc_id)
-                    corpus_id = mapped["corpus_id"] if mapped else None
-                if corpus_id is None:
-                    continue
-                tiers = tiers_by_corpus.get(corpus_id, [])
-                if audience not in tiers:
-                    invalid.append(
-                        {
-                            "row": f"{kind}[{row_idx}].evidence[{ev_idx}]",
-                            "audience": audience,
-                            "corpus_id": corpus_id,
-                            "tiers": tiers,
-                        }
-                    )
+    for kind, row_idx, ev_idx, ev in tagged:
+        audience = ev["audience"]
+        corpus_id = corpus_by_doc.get(str(ev.get("doc_id")))
+        if corpus_id is None:
+            continue
+        tiers = tiers_by_corpus.get(corpus_id, [])
+        if audience not in tiers:
+            invalid.append(
+                {
+                    "row": f"{kind}[{row_idx}].evidence[{ev_idx}]",
+                    "audience": audience,
+                    "corpus_id": corpus_id,
+                    "tiers": tiers,
+                }
+            )
     if invalid:
         raise HTTPException(status_code=422, detail={"reason": "unknown_audience_tier", "items": invalid})
 
