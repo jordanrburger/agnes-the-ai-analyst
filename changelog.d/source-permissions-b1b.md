@@ -20,3 +20,8 @@
   with `FROM` inside a parenthesised call (`IN ((SELECT 1) UNION ALL FROM
   fin.ue)`) was skipped, so a non-admin's BigQuery path there passed the rule
   (the parser check still refused a passthrough table).
+
+### Internal
+- A test fails when the installed `sqlglot` is outside the range
+  `pyproject.toml` declares, so a stale shared virtualenv fails loudly
+  instead of failing one BigQuery classifier test.
