@@ -4503,20 +4503,13 @@ function _makeSidebarItem(s) {
   // Both carry the agent too: the mark below is `aria-hidden`, so this is
   // where a monogram becomes a name — on hover, and for a screen reader.
   const describe = (window.agentMark && window.agentMark.describe) || ((_s, t) => t);
-  li.title = describe(s, s.title || `Untitled · ${s.id}`);
-  li.setAttribute("role", "button");
-  li.tabIndex = 0;
-  li.setAttribute("aria-label", `Open ${describe(s, s.title || "untitled conversation")}`);
-  // The journey starts on the gesture and is claimed by the open it makes
-  // (`_journeyClaimOpen`), which is what tells it apart from any other open.
-  li.onclick = () => { _journeyStart("chat_open"); openSession(s.id); };
-  li.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      _journeyStart("chat_open");
-      openSession(s.id);
-    }
-  });
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "cloud-chat-list-open";
+  open.title = describe(s, s.title || `Untitled · ${s.id}`);
+  open.setAttribute("aria-label", `Open ${describe(s, s.title || "untitled conversation")}`);
+  open.addEventListener("click", () => { _journeyStart("chat_open"); openSession(s.id); });
+  li.appendChild(open);
 
   // WHO answered, before the title — a fixed 20px slot the title flexes
   // against, so a long conversation name truncates and the mark never does.
@@ -4524,12 +4517,12 @@ function _makeSidebarItem(s) {
   // scratch identity, an agent that no longer resolves) gets an EMPTY tile, so
   // that row's title still starts where every other row's does.
   const mark = window.agentMark && window.agentMark.el(s);
-  if (mark) li.appendChild(mark);
+  if (mark) open.appendChild(mark);
 
   const label = document.createElement("span");
   label.className = "cloud-chat-list-label";
   label.textContent = s.title || "Untitled chat";
-  li.appendChild(label);
+  open.appendChild(label);
 
   // Live status dot — running · needs your input · finished while you were
   // away · failed. Owned by js/chat_session_status.js so this renderer and
@@ -4552,7 +4545,7 @@ function _makeSidebarItem(s) {
     badge.className = "cloud-chat-surface-badge";
     badge.textContent = "Slack";
     badge.setAttribute("aria-hidden", "true");  // label already names the row
-    li.appendChild(badge);
+    open.appendChild(badge);
   } else if (s.unattended) {
     // Same question as the Slack pill — where did this conversation come from
     // — for the answer "you didn't start it". A scheduled run or a delegation
@@ -4562,7 +4555,7 @@ function _makeSidebarItem(s) {
     badge.className = "chat-origin-badge";
     badge.textContent = "Automated";
     badge.setAttribute("aria-hidden", "true");
-    li.appendChild(badge);
+    open.appendChild(badge);
   }
 
   // Paused badge: shown when the server reports sandbox_paused_at is set,
@@ -4573,7 +4566,7 @@ function _makeSidebarItem(s) {
     pausedBadge.className = "cloud-chat-paused-badge";
     pausedBadge.textContent = "paused";
     pausedBadge.setAttribute("aria-label", "session paused");
-    li.appendChild(pausedBadge);
+    open.appendChild(pausedBadge);
   }
 
   // Pinned-state indicator — not a control (the pin ACTION is in the row menu).
@@ -4585,7 +4578,7 @@ function _makeSidebarItem(s) {
     flag.className = "cloud-chat-pin-flag";
     flag.setAttribute("aria-hidden", "true");
     flag.innerHTML = PIN_SVG;
-    li.appendChild(flag);
+    open.appendChild(flag);
   }
 
   // One "⋮" for all three row actions (Pin/Unpin · Rename · Archive), from the
@@ -7476,8 +7469,11 @@ function applySessionRename(frame) {
         label.textContent = title;
       }
     }
-    li.title = title;
-    li.setAttribute("aria-label", `Open ${title}`);
+    const open = li.querySelector(".cloud-chat-list-open");
+    if (open) {
+      open.title = title;
+      open.setAttribute("aria-label", `Open ${title}`);
+    }
     // The row menu's trigger names the conversation in its accessible label.
     // (Its menu ITEMS don't — they're generic verbs inside a panel already
     // scoped to this row — so there is nothing else here to re-label.)

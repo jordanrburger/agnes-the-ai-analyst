@@ -256,8 +256,9 @@
     if (session && session.status) record(chatId, session.status);
     const status = statusByChat.get(chatId) || null;
     const indicator = deriveIndicator(status, seen[chatId] || null);
+    const host = li.querySelector(".cloud-chat-list-open") || li;
     let dot = null;
-    for (const child of li.children) {
+    for (const child of host.children) {
       if (child.classList && child.classList.contains("cloud-chat-list-status")) {
         dot = child;
         break;
@@ -271,12 +272,12 @@
       dot = document.createElement("span");
       dot.className = "cloud-chat-list-status";
       dot.setAttribute("role", "img");
-      const label = li.querySelector(".cloud-chat-list-label");
+      const label = host.querySelector(".cloud-chat-list-label");
       // Right after the label, i.e. before the surface/paused/pin badges and
       // the row menu: the state of the conversation reads with its name, and
       // the badges keep their order relative to each other.
-      if (label && label.parentNode === li) label.after(dot);
-      else li.appendChild(dot);
+      if (label && label.parentNode === host) label.after(dot);
+      else host.appendChild(dot);
     }
     dot.dataset.state = indicator;
     // The indicator carries its own label; the ROW's aria-label ("Open …")
