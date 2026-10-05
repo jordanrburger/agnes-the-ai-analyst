@@ -138,6 +138,21 @@ MEMORY_SCOPES = ("personal", "organization")
 MAX_MEMORY_REASON_CHARS = 200
 
 
+def current_memory_config() -> ChatConfig:
+    from app.chat.config import load_chat_config
+    from app.secrets import _state_dir
+
+    return load_chat_config(_state_dir() / "instance.yaml")
+
+
+def validate_note_content(content: str, cfg: ChatConfig) -> str | None:
+    if not (content or "").strip():
+        return "empty_content"
+    if len(content) > cfg.agent_memory_max_chars:
+        return "memory_too_large"
+    return None
+
+
 class MemoryWriteRefused(Exception):
     def __init__(self, status_code: int, code: str, hint: str | None = None) -> None:
         super().__init__(code)
@@ -187,11 +202,11 @@ def write_memory(
     if mode == "off":
         raise refuse(403, "memory_writes_disabled")
 
-    text = (content or "").strip()
-    if not text:
-        raise refuse(400, "empty_content")
-    if len(content) > cfg.agent_memory_max_chars:
-        raise refuse(413, "memory_too_large")
+    content_refusal = validate_note_content(content, cfg)
+    if content_refusal == "empty_content":
+        raise refuse(400, content_refusal)
+    if content_refusal == "memory_too_large":
+        raise refuse(413, content_refusal)
     if origin is not None and origin not in MEMORY_ORIGINS:
         raise refuse(400, "invalid_origin")
     if scope is not None and scope not in MEMORY_SCOPES:

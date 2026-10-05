@@ -71,9 +71,10 @@ To keep a Claude Code session from being uploaded, type this in the session:
 ```
 
 That session is then skipped by every later `agnes push`, and the Claude
-Code status bar shows it is private. It works any time before the session is
-uploaded, but an upload that already happened is not undone. If you think a
-session might be sensitive, mark it private at the start.
+Code status bar shows it is private. Marking a session private also removes
+any copy of it that was already uploaded. If the server cannot be reached at
+that moment, the next `agnes push` removes it. Marking it at the start is
+still the safest.
 
 `/agnes-private` only works in Claude Code. Web chat conversations are
 always stored on the server.
@@ -93,8 +94,8 @@ agnes mark-private
 ```
 
 From a terminal outside the session, `agnes mark-private --session <id>` does
-the same for the session id you give it. As in Claude Code, an upload that
-already happened is not undone.
+the same for the session id you give it. As in Claude Code, a copy that was
+already uploaded is removed.
 
 ## Who can see your conversations
 

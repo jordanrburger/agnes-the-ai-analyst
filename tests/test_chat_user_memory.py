@@ -273,3 +273,90 @@ def test_a_token_without_a_chat_session_claim_is_never_resolved(real_claims):
     real_claims.claims = {"sub": "u1"}
     assert um._token_claims("Bearer pat") == {}
     assert real_claims.resolve_calls == []
+
+
+@pytest.fixture
+def composer(monkeypatch):
+    state = SimpleNamespace(available=True, agents=[], notes=2, raises=False, created=[])
+
+    def default_agent(user_id):
+        if state.raises:
+            raise RuntimeError("repository down")
+        return state.agents[0] if state.agents else None
+
+    monkeypatch.setattr(um, "chat_user_memory_available", lambda: state.available)
+    monkeypatch.setattr(um, "_default_agent_of", default_agent)
+    monkeypatch.setattr(um, "_notes_a_new_conversation_would_load", lambda agent_id: state.notes)
+    return state
+
+
+def test_composer_is_off_when_the_feature_is_unavailable(composer):
+    composer.available = False
+    composer.agents = [{"id": "a1", "memory_write_mode": "propose"}]
+    assert um.composer_state("u1") == {"on": False, "notes": 0}
+
+
+def test_composer_counts_the_notes_a_new_conversation_would_load(composer):
+    composer.agents = [{"id": "a1", "memory_write_mode": "propose"}]
+    assert um.composer_state("u1") == {"on": True, "notes": 2}
+
+
+def test_composer_is_off_when_the_users_notebook_is_off(composer):
+    composer.agents = [{"id": "a1", "memory_write_mode": "off"}]
+    assert um.composer_state("u1") == {"on": False, "notes": 0}
+
+
+def test_composer_is_on_with_no_notes_for_a_user_without_a_default_agent(composer):
+    assert um.composer_state("u1") == {"on": True, "notes": 0}
+
+
+def test_composer_is_off_when_the_repository_raises(composer):
+    composer.raises = True
+    assert um.composer_state("u1") == {"on": False, "notes": 0}
+
+
+def test_default_agent_lookup_reads_without_creating(monkeypatch):
+    import src.repositories as repos
+
+    class Repo:
+        def list_for_user(self, owner):
+            return [{"id": "x", "is_default": False}, {"id": "d", "is_default": True}]
+
+        def get_or_create_default(self, owner):
+            raise AssertionError("a page read must not create the default agent")
+
+    monkeypatch.setattr(repos, "agents_repo", lambda: Repo())
+    assert um._default_agent_of("u1")["id"] == "d"
+
+
+@pytest.fixture
+def active_notes(monkeypatch):
+    import src.repositories as repos
+
+    state = SimpleNamespace(rows=[], asked=[])
+
+    class Repo:
+        def list_active(self, agent_id):
+            state.asked.append(agent_id)
+            return state.rows
+
+    monkeypatch.setattr(repos, "agent_memories_repo", lambda: Repo())
+    return state
+
+
+def test_the_note_count_is_what_fits_the_budget(active_notes):
+    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS
+
+    size = _MEMORY_BUDGET_CHARS // 2 - 10
+    active_notes.rows = [{"id": f"m{i}", "content": "x" * size} for i in range(3)]
+    assert um._notes_a_new_conversation_would_load("a1") == 2
+
+
+def test_every_note_counts_when_all_fit(active_notes):
+    active_notes.rows = [{"id": f"m{i}", "content": "short"} for i in range(3)]
+    assert um._notes_a_new_conversation_would_load("a1") == 3
+
+
+def test_the_count_asks_for_the_right_agents_notes(active_notes):
+    um._notes_a_new_conversation_would_load("agent-42")
+    assert active_notes.asked == ["agent-42"]

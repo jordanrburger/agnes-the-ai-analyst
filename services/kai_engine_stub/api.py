@@ -150,6 +150,14 @@ def _tool_call(call_id: str, name: str, args: dict) -> dict:
     return {"type": "tool-input-available", "toolCallId": call_id, "toolName": name, "input": args}
 
 
+def _tool_start(call_id: str, name: str) -> dict:
+    return {"type": "tool-input-start", "toolCallId": call_id, "toolName": name}
+
+
+def _pause(steps: int) -> dict:
+    return {"type": "stub-pause", "steps": steps}
+
+
 def _tool_output(call_id: str, output: Any) -> dict:
     return {"type": "tool-output-available", "toolCallId": call_id, "output": output}
 
@@ -164,6 +172,77 @@ def _tool_error(call_id: str, message: str) -> dict:
 def _mcp_envelope(payload: Any) -> dict:
     text = payload if isinstance(payload, str) else json.dumps(payload, indent=1)
     return {"content": [{"type": "text", "text": text}]}
+
+
+_REMEMBER_TOOL_NAME = "mcp__host__remember"
+
+_REMEMBER_VARIANTS: dict[str, dict[str, str]] = {
+    "remember-replace": {
+        "lead": "You asked for litres again — I'll update what I remember.\n\n",
+        "content": "Report volumes in litres.",
+        "origin": "stated",
+        "reason": "",
+        "replaces": "stub-old-note",
+        "closing": "I've proposed updating that note.",
+    },
+    "remember-observed": {
+        "lead": "You keep asking for a brand breakdown — I'll note that.\n\n",
+        "content": "Break revenue down by brand.",
+        "origin": "observed",
+        "reason": "You asked for a brand breakdown three times here.",
+        "replaces": "",
+        "closing": "I've proposed a note about that.",
+    },
+    "remember": {
+        "lead": "Got it — I'll keep that in mind.\n\n",
+        "content": "Report volumes in hectolitres.",
+        "origin": "stated",
+        "reason": "",
+        "replaces": "",
+        "closing": "I've proposed a note about that.",
+    },
+}
+
+
+def _remember_token(message: str, name: str, default: str) -> str:
+    found = re.search(rf"\b{name}=([A-Za-z0-9_-]+)", message)
+    return found.group(1) if found else default
+
+
+def _remember_events(key: str, message: str) -> list[dict]:
+    variant = _REMEMBER_VARIANTS[key]
+    note_id = _remember_token(message, "note", "stub-note")
+    agent_id = _remember_token(message, "agent", "stub-agent")
+    replaces = _remember_token(message, "replaces", variant["replaces"]) if variant["replaces"] else ""
+    args = {
+        "content": variant["content"],
+        "origin": variant["origin"],
+        "reason": variant["reason"],
+        "replaces": replaces,
+    }
+    result = {
+        "ok": True,
+        "id": note_id,
+        "status": "pending",
+        "replaces": replaces or None,
+        "agent_id": agent_id,
+    }
+    return [
+        _text(variant["lead"]),
+        _tool_call("call_remember", _REMEMBER_TOOL_NAME, args),
+        {"type": "tool-approval-request", "toolCallId": "call_remember"},
+        _tool_output("call_remember", _mcp_envelope(result)),
+        _text(variant["closing"]),
+        {"type": "finish"},
+    ]
+
+
+def _remember_scenario(message: str) -> list[dict] | None:
+    low = (message or "").lower()
+    for key in ("remember-replace", "remember-observed", "remember"):
+        if key in low:
+            return _assign_part_ids(_remember_events(key, message or ""))
+    return None
 
 
 SCENARIOS: dict[str, list[dict]] = {
@@ -190,6 +269,15 @@ SCENARIOS: dict[str, list[dict]] = {
             },
         ),
         _text("\n\n**CZ leads** with 1204 sessions, ahead of DE at 998."),
+        {"type": "finish"},
+    ],
+    "composing": [
+        _text("I'll compute that with a short script. "),
+        _tool_start("call_compose", "Bash"),
+        _pause(10),
+        _tool_call("call_compose", "Bash", {"command": "python revenue_by_week.py"}),
+        _tool_output("call_compose", {"columns": ["week", "revenue"], "rows": [["W38", 1204], ["W39", 1311]]}),
+        _text("\n\nRevenue rose from 1204 to 1311 week over week."),
         {"type": "finish"},
     ],
     # The turn shape from #1974: a research question that opens with a RUN of
@@ -696,13 +784,17 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("```next_actions\n- Make it stricter about numbers\n- Add the HR handbook\n```\n"),
         {"type": "finish"},
     ],
+    "remember-replace": _remember_events("remember-replace", ""),
+    "remember-observed": _remember_events("remember-observed", ""),
+    "remember": _remember_events("remember", ""),
     "default": [
         _text("You said something I have no script for, so here is the default turn. "),
         _tool_call("call_d", "server_info", {}),
         _tool_output("call_d", _mcp_envelope({"authenticated": True, "health": {"status": "ok"}})),
         _text(
             "\n\nTry `interleaved`, `wall`, `table`, `fail`, `approval`, `askuser`, `error`, `markdown`, "
-            "`tabular`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer` or `manysteps`."
+            "`tabular`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer`, `manysteps`, "
+            "`remember`, `remember-replace` or `remember-observed`."
         ),
         {"type": "finish"},
     ],
@@ -786,6 +878,9 @@ def _pick_scenario(message: str) -> list[dict]:
     file_turn = _file_scenario(message)
     if file_turn is not None:
         return file_turn
+    remember_turn = _remember_scenario(message)
+    if remember_turn is not None:
+        return remember_turn
     low = (message or "").lower()
     for key, events in SCENARIOS.items():
         if key != "default" and key in low:
@@ -852,7 +947,16 @@ async def chat(request: Request, authorization: str | None = Header(default=None
         # and `finish`, and emitting them anyway keeps the stub honest about
         # what the real stream contains.
         yield _record({"type": "start"})
+        announced: set[str] = set()
         for event in events:
+            if event.get("type") == "stub-pause":
+                await asyncio.sleep(_STEP_DELAY_SECONDS * int(event.get("steps", 1)))
+                continue
+            if event.get("type") == "tool-input-start":
+                announced.add(event["toolCallId"])
+            elif event.get("type") == "tool-input-available" and event["toolCallId"] not in announced:
+                announced.add(event["toolCallId"])
+                yield _record(_tool_start(event["toolCallId"], event["toolName"]))
             if event.get("type") == "tool-approval-request":
                 if not approvals_supported:
                     # The real engine parks the approval on a UI heuristic

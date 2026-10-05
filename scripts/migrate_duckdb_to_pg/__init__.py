@@ -73,6 +73,8 @@ MigrationTask = GenericCopyTask
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
     "chat_broker_tickets": ["token"],
+    "client_session_events": ["part", "session_id", "event_key"],
+    "telemetry_batches": ["received_on", "id"],
     "artifact_user_grants": ["artifact_id", "user_id"],
     "purchased_access_groups": ["access_id", "group_id"],
     "wallet_notice_settings": ["user_id"],
@@ -206,6 +208,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "session_facet_embeddings": ["source", "thread_id"],
     "session_topics": ["run_id", "topic_id"],
     "session_topic_assignments": ["run_id", "source", "thread_id"],
+    "memory_signal_captures": ["source", "thread_id", "prompt_version"],
 }
 
 

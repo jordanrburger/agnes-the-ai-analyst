@@ -19996,6 +19996,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/signals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Memory Signals
+         * @description Memory signals recorded by session analysis: what users taught, corrected or found missing. Admin only.
+         */
+        get: operations["list_memory_signals_api_memory_signals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/stats": {
         parameters: {
             query?: never;
@@ -22433,6 +22453,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/upload/sessions/{filename}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Retract Session
+         * @description Delete one of the caller's own uploaded session transcripts.
+         *
+         *     Removes the stored file and everything derived from it (facets, usage
+         *     turns, processor state, annotations, usage events). Idempotent: a
+         *     transcript that is not there answers 200 with zero counts. Only the
+         *     caller's own directory is ever touched.
+         */
+        delete: operations["retract_session_api_upload_sessions__filename__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/user/cowork-bundle": {
         parameters: {
             query?: never;
@@ -24588,7 +24633,9 @@ export interface paths {
          *     `open`, `acknowledged`, `resolved` or `unresolved` (open and acknowledged together). `before` (with `before_id` to break a tie) is an exclusive keyset cursor:
          *     pass the `created_at` and `id` of the last notice of the previous page to get the next, older one.
          *     `incident_key` groups a notice with the live condition it belongs to; `related` links the record it is about.
-         *     Title, message and resolution note may quote untrusted text.
+         *     Title, message and resolution note may quote untrusted text. `workflow` is `condition`, `investigation` or
+         *     `activity`; `resolved_automatically` is true for a notice Agnes closed itself, and `can_manage_notices` says
+         *     whether the caller may acknowledge and resolve.
          */
         get: operations["list_wallet_notices_api_v1_wallet_notices_get"];
         put?: never;
@@ -24634,6 +24681,8 @@ export interface paths {
          * Acknowledge Wallet Notice
          * @description Acknowledge a notice: record who saw it and when. The condition it reports stays on the queue while it lasts.
          *
+         *     Needs the Agent Wallet or the Agent Wallet investigator grant and a human credential.
+         *
          *     Returns the notice before and after; 409 `notice_already_acknowledged` or `notice_already_resolved` when there is
          *     nothing to acknowledge.
          */
@@ -24677,13 +24726,18 @@ export interface paths {
         };
         /**
          * Wallet Overview
-         * @description The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs attention.
+         * @description The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs action.
          *
          *     `current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is
          *     null when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and
-         *     this month are dated by reservation date in UTC. `attention` lists live conditions first, then open and acknowledged
-         *     notices newest first, whatever their age, up to a cap; `attention_truncated` is true when older ones were left
-         *     out, and `GET /api/v1/wallet/notices?status=open` lists them.
+         *     this month are dated by reservation date in UTC. `action_items` lists live conditions first, then every unresolved
+         *     notice of a condition or an investigation, newest first, whatever its age, up to a cap; `action_truncated` is true
+         *     when older ones were left out, and `GET /api/v1/wallet/notices?status=unresolved` lists them. `activity_items`
+         *     lists notices that only inform (a new Merchant, a top-up, an allowance threshold, an expiry), resolved or not,
+         *     from the attention window, newest first, up to its own cap with its own `activity_truncated`; a long run of
+         *     activity never hides an item that needs action. Every notice item carries a plain-text `message` that may quote
+         *     untrusted text. A notice that Agnes closed itself once the condition recovered has `resolved_automatically` true
+         *     and no `resolved_by`. `can_manage_notices` is true when the caller may acknowledge and resolve notices.
          */
         get: operations["wallet_overview_api_v1_wallet_overview_get"];
         put?: never;
@@ -31562,6 +31616,8 @@ export interface components {
             size_bytes: number;
             /** Table Name */
             table_name?: string | null;
+            /** Upload Id */
+            upload_id?: string | null;
             /** Workspace Path */
             workspace_path: string;
         };
@@ -32613,6 +32669,8 @@ export interface components {
         CreateSessionBody: {
             /** Agent Slug */
             agent_slug?: string | null;
+            /** Attach Upload Ids */
+            attach_upload_ids?: string[];
             /**
              * Memory Off
              * @default false
@@ -36832,6 +36890,8 @@ export interface components {
         MemoryActionRequest: {
             /** Action */
             action: string;
+            /** Content */
+            content?: string | null;
         };
         /** MemoryDomainDetailResponse */
         MemoryDomainDetailResponse: {
@@ -36967,6 +37027,52 @@ export interface components {
             pending_review_count: number;
             /** Stack Entries */
             stack_entries: components["schemas"]["MemoryOverviewEntry"][];
+        };
+        /** MemorySignalOut */
+        MemorySignalOut: {
+            /** Audience Hint */
+            audience_hint: string | null;
+            /** Conversation End */
+            conversation_end: string | null;
+            /** Created At */
+            created_at: string | null;
+            /** Entities */
+            entities: string[];
+            /** Evidence Quote */
+            evidence_quote: string;
+            /** Evidence Turn Ids */
+            evidence_turn_ids: number[];
+            /** Id */
+            id: string;
+            /** Model */
+            model: string | null;
+            /** Pii Findings */
+            pii_findings: string[];
+            /** Prompt Version */
+            prompt_version: number;
+            /** Signal Kind */
+            signal_kind: string;
+            /** Signal Ordinal */
+            signal_ordinal: number;
+            /** Source */
+            source: string;
+            /** Statement */
+            statement: string;
+            /** Subject */
+            subject: string;
+            /** Thread Id */
+            thread_id: string;
+            /** User Id */
+            user_id: string | null;
+        };
+        /** MemorySignalsResponse */
+        MemorySignalsResponse: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Signals */
+            signals: components["schemas"]["MemorySignalOut"][];
         };
         /** MemoryStatsResponse */
         MemoryStatsResponse: {
@@ -37321,11 +37427,15 @@ export interface components {
             key: string;
             /** Kind */
             kind: string;
+            /** Message */
+            message: string;
             /** Notice Id */
             notice_id: string;
             related: components["schemas"]["RelatedRef"] | null;
             /** Resolved At */
             resolved_at: string | null;
+            /** Resolved Automatically */
+            resolved_automatically: boolean;
             resolved_by: components["schemas"]["PersonRef"] | null;
             /**
              * Severity
@@ -37344,6 +37454,11 @@ export interface components {
             status: "open" | "acknowledged" | "resolved";
             /** Title */
             title: string;
+            /**
+             * Workflow
+             * @enum {string}
+             */
+            workflow: "condition" | "investigation" | "activity";
         };
         /** NoticeResolutionBody */
         NoticeResolutionBody: {
@@ -39055,9 +39170,9 @@ export interface components {
             id: string;
             /**
              * Type
-             * @constant
+             * @enum {string}
              */
-            type: "purchase";
+            type: "purchase" | "merchant";
         };
         /** RememberBody */
         RememberBody: {
@@ -40116,6 +40231,19 @@ export interface components {
             id: string;
             /** Title */
             title: string;
+        };
+        /** SessionRetractResponse */
+        SessionRetractResponse: {
+            /** Failed */
+            failed: string[];
+            /** Filename */
+            filename: string;
+            /** Removed */
+            removed: {
+                [key: string]: number;
+            };
+            /** Status */
+            status: string;
         };
         /** SetCredentialBody */
         SetCredentialBody: {
@@ -42431,6 +42559,8 @@ export interface components {
             resolution_note: string | null;
             /** Resolved At */
             resolved_at: string | null;
+            /** Resolved Automatically */
+            resolved_automatically: boolean;
             resolved_by: components["schemas"]["PersonRef"] | null;
             /**
              * Severity
@@ -42444,6 +42574,11 @@ export interface components {
             status: "open" | "acknowledged" | "resolved";
             /** Title */
             title: string;
+            /**
+             * Workflow
+             * @enum {string}
+             */
+            workflow: "condition" | "investigation" | "activity";
         };
         /** WalletNoticeView */
         WalletNoticeView: {
@@ -42470,6 +42605,8 @@ export interface components {
             resolution_note: string | null;
             /** Resolved At */
             resolved_at: string | null;
+            /** Resolved Automatically */
+            resolved_automatically: boolean;
             resolved_by: components["schemas"]["PersonRef"] | null;
             /**
              * Severity
@@ -42483,14 +42620,29 @@ export interface components {
             status: "open" | "acknowledged" | "resolved";
             /** Title */
             title: string;
+            /**
+             * Workflow
+             * @enum {string}
+             */
+            workflow: "condition" | "investigation" | "activity";
         };
         /** WalletNotices */
         WalletNotices: {
+            /** Can Manage Notices */
+            can_manage_notices: boolean;
             /** Notices */
             notices: components["schemas"]["WalletNoticeView"][];
         };
         /** WalletOverview */
         WalletOverview: {
+            /** Action Items */
+            action_items: (components["schemas"]["LiveConditionView"] | components["schemas"]["NoticeItemView"])[];
+            /** Action Truncated */
+            action_truncated: boolean;
+            /** Activity Items */
+            activity_items: components["schemas"]["NoticeItemView"][];
+            /** Activity Truncated */
+            activity_truncated: boolean;
             /** Address */
             address: string;
             /**
@@ -42498,12 +42650,10 @@ export interface components {
              * @constant
              */
             asset: "USDC";
-            /** Attention */
-            attention: (components["schemas"]["LiveConditionView"] | components["schemas"]["NoticeItemView"])[];
-            /** Attention Truncated */
-            attention_truncated: boolean;
             /** Can Control */
             can_control: boolean;
+            /** Can Manage Notices */
+            can_manage_notices: boolean;
             chain: components["schemas"]["ChainObservation"];
             /** Chain Id */
             chain_id: number;
@@ -80007,6 +80157,54 @@ export interface operations {
             };
         };
     };
+    list_memory_signals_api_memory_signals_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                kind?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemorySignalsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_stats_api_memory_stats_get: {
         parameters: {
             query?: never;
@@ -84860,6 +85058,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retract_session_api_upload_sessions__filename__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                filename: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionRetractResponse"];
                 };
             };
             /** @description Not authenticated */

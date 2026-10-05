@@ -1756,12 +1756,24 @@ pre.code-block-wrap code .hljs-deletion {
   0%, 80%, 100% { transform: scale(0.7); opacity: 0.35; }
   40%           { transform: scale(1);   opacity: 1;    }
 }
+.msg-thinking-label {
+  margin-left: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+  animation: cloudchat-thinking-label 0.4s ease-out 1.2s both;
+}
+@keyframes cloudchat-thinking-label {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
 /* Hide hover actions on the thinking placeholder — nothing to copy yet. */
 .msg.is-thinking .msg-actions { display: none; }
 
 /* Respect reduced motion — drop the bounce, just dim. */
 @media (prefers-reduced-motion: reduce) {
   .msg-thinking-dot { animation: none; opacity: 0.6; }
+  .msg-thinking-label { animation: none; opacity: 1; }
   .msg.is-streaming .msg-body::after { animation: none; }
 }
 
@@ -2752,6 +2764,164 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
    its own colour and would otherwise stay full-strength inside a greyed
    button. */
 .cloud-chat-next-action[disabled] .rdb-action-title { color: inherit; }
+.cloud-chat-notes {
+  width: 32rem;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin-top: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.cloud-chat-note {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px 12px 18px;
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  border-radius: 12px;
+  box-shadow: var(--ds-shadow-sm);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-note::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  border-radius: 12px 0 0 12px;
+  background: var(--ds-primary);
+}
+.cloud-chat-note.is-busy { opacity: 0.6; }
+.cloud-chat-note-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  color: var(--ds-primary);
+}
+.cloud-chat-note-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.cloud-chat-note-main p { margin: 0; }
+.cloud-chat-note-hd { font-weight: 600; color: var(--ds-text-secondary); }
+.cloud-chat-note-text {
+  margin-top: 4px;
+  font-size: 15px;
+  line-height: 21px;
+  color: var(--ds-text-primary);
+  overflow-wrap: anywhere;
+}
+.cloud-chat-note-main .cloud-chat-note-text { margin-top: 4px; }
+.cloud-chat-note-main .cloud-chat-note-old {
+  order: 3;
+  margin-top: 6px;
+  color: var(--ds-text-muted);
+  text-decoration: line-through;
+  overflow-wrap: anywhere;
+}
+.cloud-chat-note-old::before {
+  content: "Replaces";
+  display: inline-block;
+  margin-right: 0.35em;
+  color: var(--ds-text-secondary);
+  text-decoration: none;
+}
+.cloud-chat-note-main .cloud-chat-note-reason { order: 4; margin-top: 6px; color: var(--ds-text-secondary); }
+.cloud-chat-note-input {
+  order: 2;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 6px;
+  font: inherit;
+  font-size: 15px;
+  line-height: 21px;
+  color: var(--ds-text-primary);
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  resize: vertical;
+}
+.cloud-chat-note-main .cloud-chat-note-flag {
+  order: 5;
+  margin-top: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--ds-accent-warn-bg);
+  border: 1px solid var(--ds-accent-warn-line);
+  color: var(--ds-accent-warn-ink);
+}
+.cloud-chat-note-actions {
+  order: 6;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 12px;
+}
+.cloud-chat-note-main .cloud-chat-note-error { order: 7; margin-top: 8px; color: var(--ds-accent-danger-ink); }
+.cloud-chat-note-error[hidden] { display: none; }
+.cloud-chat-note-save {
+  font: inherit;
+  font-weight: 600;
+  height: 30px;
+  padding: 0 14px;
+  margin-right: 4px;
+  cursor: pointer;
+  border: 0;
+  border-radius: var(--ds-radius-btn);
+  background: var(--ds-primary);
+  color: var(--ds-primary-ink);
+}
+.cloud-chat-note-save:hover { background: var(--ds-primary-dark); }
+.cloud-chat-note-link {
+  font: inherit;
+  font-weight: 500;
+  height: 30px;
+  padding: 0 10px;
+  cursor: pointer;
+  border: 0;
+  border-radius: var(--ds-radius-btn);
+  background: none;
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-note-link:hover { background: var(--ds-surface-dim); color: var(--ds-text-primary); }
+.cloud-chat-note-save:focus-visible,
+.cloud-chat-note-link:focus-visible,
+.cloud-chat-note-input:focus-visible,
+.cloud-chat-note-outcome:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+.cloud-chat-note-save:disabled,
+.cloud-chat-note-link:disabled { cursor: progress; }
+.cloud-chat-note.is-collapsed {
+  align-items: center;
+  padding: 6px 8px 6px 18px;
+  background: var(--ds-surface-dim);
+  border-color: var(--ds-border-light);
+  box-shadow: none;
+}
+.cloud-chat-note.is-collapsed::before { background: var(--ds-border); }
+.cloud-chat-note.is-collapsed[data-state="saved"]::before { background: var(--ds-primary); }
+.cloud-chat-note.is-collapsed .cloud-chat-note-icon { color: var(--ds-text-muted); }
+.cloud-chat-note.is-collapsed[data-state="saved"] .cloud-chat-note-icon { color: var(--ds-primary); }
+.cloud-chat-note.is-collapsed .cloud-chat-note-main {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.cloud-chat-note.is-collapsed .cloud-chat-note-outcome { color: var(--ds-text-primary); }
+.cloud-chat-note.is-collapsed .cloud-chat-note-actions { margin-top: 0; }
 /* Provenance badge on a follow-up served from corporate memory (spec
    2026-09-16 §2.5) — "Finance memory" or plain "memory" — the only visible
    difference from a model chip. Sits UNDER the title: `.rdb-action-txt` is a
@@ -5840,6 +6010,96 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
   background: transparent;
   border-style: dashed;
 }
+
+.cloud-chat-memory-toggle {
+  position: relative;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-pill, 999px);
+  background: var(--ds-surface);
+  color: var(--ds-text-secondary);
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 1;
+  transition:
+    background var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease),
+    color var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease),
+    border-color var(--ds-motion-fast, 120ms);
+}
+.cloud-chat-memory-toggle[hidden] { display: none; }
+.cloud-chat-memory-toggle:hover {
+  background: var(--ds-surface-dim);
+  border-color: var(--ds-primary);
+  color: var(--ds-primary);
+}
+.cloud-chat-memory-toggle:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+.cloud-chat-memory-toggle.is-off,
+html[data-ui-layout="rail"] .cloud-chat-memory-toggle.is-off {
+  width: 34px;
+  margin-right: calc(-1 * var(--space-1));
+  border-color: transparent;
+  border-radius: var(--ds-radius-pill) 0 0 var(--ds-radius-pill);
+  background: var(--ds-surface-sunken);
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-memory-toggle.is-off::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 18px;
+  height: 1.5px;
+  background: currentColor;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+html[data-ui-layout="rail"] .cloud-chat-memory-toggle {
+  width: 38px;
+  height: 38px;
+  border-color: transparent;
+  background: transparent;
+}
+html[data-ui-layout="rail"] .cloud-chat-memory-toggle:hover {
+  background: var(--ds-surface-dim);
+  border-color: var(--ds-border);
+}
+
+.cloud-chat-memory-chip,
+.cloud-chat-thread-memory {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  height: 26px;
+  white-space: nowrap;
+  padding: 0 12px 0 10px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-sunken);
+  color: var(--ds-text-secondary);
+  font-family: var(--ds-font);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.cloud-chat-memory-toggle.is-off + .cloud-chat-memory-chip {
+  height: 38px;
+  padding: 0 14px 0 2px;
+  border-radius: 0 var(--ds-radius-pill) var(--ds-radius-pill) 0;
+}
+.cloud-chat-memory-chip[hidden],
+.cloud-chat-thread-memory[hidden] { display: none; }
+
+.cloud-chat-memory-hint {
+  margin: 6px 0 0 16px;
+  font-size: 12px;
+  color: var(--ds-text-muted);
+}
+.cloud-chat-memory-hint[hidden] { display: none; }
 
 /* ── The agent switcher — the page's IDENTITY ──────────────────────────────
    The agent's name is the heading and the control that changes it. One

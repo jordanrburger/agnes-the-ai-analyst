@@ -695,3 +695,103 @@ class TestThePruneContractIsStatedHonestly:
 
         assert prune_stale_loopback_declarations(settings, "") == []
         assert self._env(settings) == ["$defaults", *marketplace_trust_entries(self.DEAD)]
+
+
+
+_READER_IMPERATIVES = (
+    "re-run with",
+    "re-run it with",
+    "or re-run",
+)
+
+_HEDGES = ("may", "might", "can refuse", "could", "not guaranteed", "sometimes")
+
+
+def _auto_mode_sentences(text: str) -> list[str]:
+    import re
+
+    return [s for s in re.split(r"(?<=[.;:])\s+", text) if "auto mode" in s.lower()]
+
+
+def _is_hedged(sentence: str) -> bool:
+    import re
+
+    return any(re.search(rf"\b{re.escape(h)}\b", sentence.lower()) for h in _HEDGES)
+
+
+_HUMAN_RUN_MARKERS = (
+    "yourself",
+    "a person",
+    "by hand",
+    "at a shell prompt",
+)
+
+
+class TestTheUnattendedMessageDoesNotSendTheAgentIntoAWall:
+    def _sentence(self, url="https://agnes.example.com"):
+        from cli.commands.init import _unattended_trust_optin_sentence
+
+        return _unattended_trust_optin_sentence(url)
+
+    def test_the_sentence_still_carries_the_whole_command(self):
+        sentence = self._sentence()
+        assert "agnes init --force --trust-marketplace-host" in sentence
+        assert "--server-url https://agnes.example.com" in sentence
+
+    def test_the_command_is_marked_as_one_a_person_runs(self):
+        lowered = self._sentence().lower()
+        assert any(m in lowered for m in _HUMAN_RUN_MARKERS), (
+            f"nothing tells the reader a human runs this: {self._sentence()!r}"
+        )
+
+    def test_the_message_does_not_ask_its_reader_to_run_it(self):
+        lowered = self._sentence().lower()
+        offenders = [p for p in _READER_IMPERATIVES if p in lowered]
+        assert not offenders, f"addressed to the agent as an action: {offenders}"
+
+    def test_it_says_why_the_agent_cannot_just_run_it(self):
+        lowered = self._sentence().lower()
+        assert "auto mode" in lowered
+        assert any(w in lowered for w in ("refuse", "block", "cannot run", "will not run"))
+
+    def test_the_classifier_is_not_promised_to_stop_it(self):
+        for sentence in _auto_mode_sentences(self._sentence()):
+            assert _is_hedged(sentence), f"states auto mode's behaviour as certain: {sentence!r}"
+
+    def test_the_hedge_rule_rejects_the_promises_a_blacklist_waved_through(self):
+        for promise in (
+            "Auto mode blocks the write when an agent attempts it.",
+            "Auto mode refuses the write on your behalf.",
+            "An agent cannot run this command; auto mode stops it every time.",
+            "auto mode will block an agent from doing it on your behalf",
+        ):
+            found = _auto_mode_sentences(promise)
+            assert found, f"rule did not even look at: {promise!r}"
+            assert not all(_is_hedged(s) for s in found), f"unhedged promise accepted: {promise!r}"
+
+    def test_the_sentence_still_says_whose_change_it_is(self):
+        lowered = self._sentence().lower()
+        assert "yours to" in lowered or "not an agent" in lowered or "rather than an agent" in lowered
+
+    def test_the_real_unattended_output_carries_it(self, init_env, monkeypatch):
+        monkeypatch.setattr("cli.commands.init._stdin_is_interactive", lambda: False)
+
+        result = _run_init(init_env["workspace"])
+
+        assert "Not declaring" in result.output, result.output
+        lowered = result.output.lower()
+        assert any(m in lowered for m in _HUMAN_RUN_MARKERS), result.output
+        assert not any(p in lowered for p in _READER_IMPERATIVES), result.output
+
+
+class TestTheInteractiveFailurePathStillTalksToAPerson:
+    def test_a_failed_write_still_tells_the_operator_to_re_run(self, init_env, monkeypatch):
+        monkeypatch.setattr("cli.commands.init._stdin_is_interactive", lambda: True)
+        monkeypatch.setattr("typer.confirm", lambda *a, **k: True)
+        init_env["settings"].parent.mkdir(parents=True, exist_ok=True)
+        init_env["settings"].write_text("{not json")
+
+        result = _run_init(init_env["workspace"])
+
+        assert "nothing was saved" in result.output, result.output
+        assert "agnes init --force --trust-marketplace-host" in result.output, result.output

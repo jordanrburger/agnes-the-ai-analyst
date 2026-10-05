@@ -293,6 +293,16 @@ _Avoid_: Memory (for one item), fact, preference, Decision
 The Memory Notebook of a person's default agent, as their own conversations with it use it: the active notes are read when a conversation starts, and the agent may propose new ones. It exists only on an instance that turned it on; a person can turn it off for themselves, and can start a single conversation without it.
 _Avoid_: Personalization, profile, chat history, long-term memory
 
+**Conversation without memory**:
+A conversation the person started with memory off: it loads none of their Memory Notes and the agent proposes none. The choice is made before the first message and cannot change afterwards.
+_Avoid_: Incognito chat, private chat (it is saved like any other), temporary chat
+
+## Corporate Memory
+
+**Memory Signal**:
+A sign, found by session analysis in a conversation, that knowledge about the organization was taught, corrected, discovered after a long search, or found missing — stored with a verbatim quote as evidence. Input to Corporate Memory, never delivered to agents on its own.
+_Avoid_: Signal (alone), lesson, insight
+
 ## Agent Wallet
 
 **Agent Wallet**:
@@ -367,6 +377,14 @@ _Avoid_: Unexplained difference, discrepancy
 A recorded alert about the Agent Wallet that a person acknowledges and resolves; it stays until someone resolves it.
 _Avoid_: Alert (alone), notification (the delivery of a notice)
 
+**Needs action**:
+The Overview list of Live Conditions and unresolved Wallet Notices about a condition or an investigation, whatever their age.
+_Avoid_: Attention queue, alerts
+
+**Recent activity**:
+The Overview list of Wallet Notices that only inform, from the attention window, resolved or not.
+_Avoid_: Feed, history
+
 **Live Condition**:
 An ongoing state of the Agent Wallet detected now — low balance, a halted scan, an overdue settlement — that ends by itself when the state ends and cannot be acknowledged.
 _Avoid_: Alert, incident, Wallet Notice
@@ -374,6 +392,10 @@ _Avoid_: Alert, incident, Wallet Notice
 **Finance Reader**:
 A person who may read and export Agent Wallet records but cannot use any control.
 _Avoid_: Auditor, viewer, controller (as a role name)
+
+**Agent Wallet investigator**:
+A person who may read and export Agent Wallet records and acknowledge or resolve its notices but cannot use any spending control.
+_Avoid_: Analyst, finance operator
 
 **Remaining Exposure**:
 The pending money a control does not stop — signed Wallet Purchases that can still settle after a freeze, block or revocation.

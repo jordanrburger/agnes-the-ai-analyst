@@ -10880,6 +10880,17 @@
             ],
             "title": "Table Name"
           },
+          "upload_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload Id"
+          },
           "workspace_path": {
             "title": "Workspace Path",
             "type": "string"
@@ -13757,6 +13768,14 @@
               }
             ],
             "title": "Agent Slug"
+          },
+          "attach_upload_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Attach Upload Ids",
+            "type": "array"
           },
           "memory_off": {
             "default": false,
@@ -25368,6 +25387,17 @@
           "action": {
             "title": "Action",
             "type": "string"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
           }
         },
         "required": [
@@ -25772,6 +25802,167 @@
           "pending_review_count"
         ],
         "title": "MemoryOverviewResponse",
+        "type": "object"
+      },
+      "MemorySignalOut": {
+        "properties": {
+          "audience_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience Hint"
+          },
+          "conversation_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation End"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "entities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entities",
+            "type": "array"
+          },
+          "evidence_quote": {
+            "title": "Evidence Quote",
+            "type": "string"
+          },
+          "evidence_turn_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Evidence Turn Ids",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "pii_findings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pii Findings",
+            "type": "array"
+          },
+          "prompt_version": {
+            "title": "Prompt Version",
+            "type": "integer"
+          },
+          "signal_kind": {
+            "title": "Signal Kind",
+            "type": "string"
+          },
+          "signal_ordinal": {
+            "title": "Signal Ordinal",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "thread_id",
+          "signal_ordinal",
+          "prompt_version",
+          "conversation_end",
+          "user_id",
+          "signal_kind",
+          "subject",
+          "statement",
+          "evidence_quote",
+          "evidence_turn_ids",
+          "audience_hint",
+          "entities",
+          "pii_findings",
+          "model",
+          "created_at"
+        ],
+        "title": "MemorySignalOut",
+        "type": "object"
+      },
+      "MemorySignalsResponse": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "signals": {
+            "items": {
+              "$ref": "#/components/schemas/MemorySignalOut"
+            },
+            "title": "Signals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "signals",
+          "counts"
+        ],
+        "title": "MemorySignalsResponse",
         "type": "object"
       },
       "MemoryStatsResponse": {
@@ -26789,6 +26980,10 @@
             "title": "Kind",
             "type": "string"
           },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
           "notice_id": {
             "title": "Notice Id",
             "type": "string"
@@ -26814,6 +27009,10 @@
               }
             ],
             "title": "Resolved At"
+          },
+          "resolved_automatically": {
+            "title": "Resolved Automatically",
+            "type": "boolean"
           },
           "resolved_by": {
             "anyOf": [
@@ -26851,6 +27050,15 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "workflow": {
+            "enum": [
+              "condition",
+              "investigation",
+              "activity"
+            ],
+            "title": "Workflow",
+            "type": "string"
           }
         },
         "required": [
@@ -26860,13 +27068,16 @@
           "notice_id",
           "kind",
           "severity",
+          "workflow",
           "status",
           "title",
+          "message",
           "created_at",
           "acknowledged_by",
           "acknowledged_at",
           "resolved_by",
           "resolved_at",
+          "resolved_automatically",
           "related"
         ],
         "title": "NoticeItemView",
@@ -31367,7 +31578,10 @@
             "type": "string"
           },
           "type": {
-            "const": "purchase",
+            "enum": [
+              "purchase",
+              "merchant"
+            ],
             "title": "Type",
             "type": "string"
           }
@@ -34290,6 +34504,40 @@
           "title"
         ],
         "title": "SessionRenamedResponse",
+        "type": "object"
+      },
+      "SessionRetractResponse": {
+        "properties": {
+          "failed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "removed": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Removed",
+            "type": "object"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "filename",
+          "removed",
+          "failed"
+        ],
+        "title": "SessionRetractResponse",
         "type": "object"
       },
       "SetCredentialBody": {
@@ -41658,6 +41906,10 @@
             ],
             "title": "Resolved At"
           },
+          "resolved_automatically": {
+            "title": "Resolved Automatically",
+            "type": "boolean"
+          },
           "resolved_by": {
             "anyOf": [
               {
@@ -41689,6 +41941,15 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "workflow": {
+            "enum": [
+              "condition",
+              "investigation",
+              "activity"
+            ],
+            "title": "Workflow",
+            "type": "string"
           }
         },
         "required": [
@@ -41701,11 +41962,13 @@
           "related",
           "created_at",
           "delivered_at",
+          "workflow",
           "status",
           "acknowledged_by",
           "acknowledged_at",
           "resolved_by",
           "resolved_at",
+          "resolved_automatically",
           "resolution_note",
           "payload"
         ],
@@ -41802,6 +42065,10 @@
             ],
             "title": "Resolved At"
           },
+          "resolved_automatically": {
+            "title": "Resolved Automatically",
+            "type": "boolean"
+          },
           "resolved_by": {
             "anyOf": [
               {
@@ -41833,6 +42100,15 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "workflow": {
+            "enum": [
+              "condition",
+              "investigation",
+              "activity"
+            ],
+            "title": "Workflow",
+            "type": "string"
           }
         },
         "required": [
@@ -41845,11 +42121,13 @@
           "related",
           "created_at",
           "delivered_at",
+          "workflow",
           "status",
           "acknowledged_by",
           "acknowledged_at",
           "resolved_by",
           "resolved_at",
+          "resolved_automatically",
           "resolution_note"
         ],
         "title": "WalletNoticeView",
@@ -41857,6 +42135,10 @@
       },
       "WalletNotices": {
         "properties": {
+          "can_manage_notices": {
+            "title": "Can Manage Notices",
+            "type": "boolean"
+          },
           "notices": {
             "items": {
               "$ref": "#/components/schemas/WalletNoticeView"
@@ -41866,23 +42148,15 @@
           }
         },
         "required": [
-          "notices"
+          "notices",
+          "can_manage_notices"
         ],
         "title": "WalletNotices",
         "type": "object"
       },
       "WalletOverview": {
         "properties": {
-          "address": {
-            "title": "Address",
-            "type": "string"
-          },
-          "asset": {
-            "const": "USDC",
-            "title": "Asset",
-            "type": "string"
-          },
-          "attention": {
+          "action_items": {
             "items": {
               "discriminator": {
                 "mapping": {
@@ -41900,15 +42174,39 @@
                 }
               ]
             },
-            "title": "Attention",
+            "title": "Action Items",
             "type": "array"
           },
-          "attention_truncated": {
-            "title": "Attention Truncated",
+          "action_truncated": {
+            "title": "Action Truncated",
             "type": "boolean"
+          },
+          "activity_items": {
+            "items": {
+              "$ref": "#/components/schemas/NoticeItemView"
+            },
+            "title": "Activity Items",
+            "type": "array"
+          },
+          "activity_truncated": {
+            "title": "Activity Truncated",
+            "type": "boolean"
+          },
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "asset": {
+            "const": "USDC",
+            "title": "Asset",
+            "type": "string"
           },
           "can_control": {
             "title": "Can Control",
+            "type": "boolean"
+          },
+          "can_manage_notices": {
+            "title": "Can Manage Notices",
             "type": "boolean"
           },
           "chain": {
@@ -42032,9 +42330,12 @@
           "timezone",
           "last_deposit",
           "low_balance_threshold_usd",
-          "attention",
-          "attention_truncated",
-          "can_control"
+          "action_items",
+          "action_truncated",
+          "activity_items",
+          "activity_truncated",
+          "can_control",
+          "can_manage_notices"
         ],
         "title": "WalletOverview",
         "type": "object"
@@ -43707,7 +44008,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.4.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -98346,6 +98647,90 @@
         ]
       }
     },
+    "/api/memory/signals": {
+      "get": {
+        "description": "Memory signals recorded by session analysis: what users taught, corrected or found missing. Admin only.",
+        "operationId": "list_memory_signals_api_memory_signals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemorySignalsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Memory Signals",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/stats": {
       "get": {
         "description": "Get corporate memory statistics.\n\nAggregations exclude personal items for non-privileged callers \u2014 otherwise\n`total` and the `by_*` counts would change in observable ways when a\ncolleague flags or unflags a personal item, leaking existence info per\nADR Decision 1.\n\nUses SQL aggregation rather than ``repo.list_items()`` to keep the\nendpoint cheap on large knowledge bases (the loader path materializes\nevery row + parses JSON tags/contributors per row, which blocks the\nevent loop on N>1k items). Audience filter mirrors what list_items\napplies: ``audience IS NULL OR audience = 'all'`` plus, for non-admins,\nmembership in any of the caller's group-prefixed audiences.",
@@ -105125,6 +105510,71 @@
           }
         },
         "summary": "Upload Session",
+        "tags": [
+          "upload"
+        ]
+      }
+    },
+    "/api/upload/sessions/{filename}": {
+      "delete": {
+        "description": "Delete one of the caller's own uploaded session transcripts.\n\nRemoves the stored file and everything derived from it (facets, usage\nturns, processor state, annotations, usage events). Idempotent: a\ntranscript that is not there answers 200 with zero counts. Only the\ncaller's own directory is ever touched.",
+        "operationId": "retract_session_api_upload_sessions__filename__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "title": "Filename",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionRetractResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retract Session",
         "tags": [
           "upload"
         ]
@@ -113677,7 +114127,7 @@
     },
     "/api/v1/wallet/notices": {
       "get": {
-        "description": "Every Agent Wallet notice, delivered or not, newest first.\n\nThis list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and\nemail goes out only where the instance has mail configured. `kind` narrows it to one notice kind and `status` to\n`open`, `acknowledged`, `resolved` or `unresolved` (open and acknowledged together). `before` (with `before_id` to break a tie) is an exclusive keyset cursor:\npass the `created_at` and `id` of the last notice of the previous page to get the next, older one.\n`incident_key` groups a notice with the live condition it belongs to; `related` links the record it is about.\nTitle, message and resolution note may quote untrusted text.",
+        "description": "Every Agent Wallet notice, delivered or not, newest first.\n\nThis list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and\nemail goes out only where the instance has mail configured. `kind` narrows it to one notice kind and `status` to\n`open`, `acknowledged`, `resolved` or `unresolved` (open and acknowledged together). `before` (with `before_id` to break a tie) is an exclusive keyset cursor:\npass the `created_at` and `id` of the last notice of the previous page to get the next, older one.\n`incident_key` groups a notice with the live condition it belongs to; `related` links the record it is about.\nTitle, message and resolution note may quote untrusted text. `workflow` is `condition`, `investigation` or\n`activity`; `resolved_automatically` is true for a notice Agnes closed itself, and `can_manage_notices` says\nwhether the caller may acknowledge and resolve.",
         "operationId": "list_wallet_notices_api_v1_wallet_notices_get",
         "parameters": [
           {
@@ -113875,7 +114325,7 @@
     },
     "/api/v1/wallet/notices/{notice_id}/acknowledgement": {
       "put": {
-        "description": "Acknowledge a notice: record who saw it and when. The condition it reports stays on the queue while it lasts.\n\nReturns the notice before and after; 409 `notice_already_acknowledged` or `notice_already_resolved` when there is\nnothing to acknowledge.",
+        "description": "Acknowledge a notice: record who saw it and when. The condition it reports stays on the queue while it lasts.\n\nNeeds the Agent Wallet or the Agent Wallet investigator grant and a human credential.\n\nReturns the notice before and after; 409 `notice_already_acknowledged` or `notice_already_resolved` when there is\nnothing to acknowledge.",
         "operationId": "acknowledge_wallet_notice_api_v1_wallet_notices__notice_id__acknowledgement_put",
         "parameters": [
           {
@@ -114022,7 +114472,7 @@
     },
     "/api/v1/wallet/overview": {
       "get": {
-        "description": "The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs attention.\n\n`current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is\nnull when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and\nthis month are dated by reservation date in UTC. `attention` lists live conditions first, then open and acknowledged\nnotices newest first, whatever their age, up to a cap; `attention_truncated` is true when older ones were left\nout, and `GET /api/v1/wallet/notices?status=open` lists them.",
+        "description": "The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs action.\n\n`current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is\nnull when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and\nthis month are dated by reservation date in UTC. `action_items` lists live conditions first, then every unresolved\nnotice of a condition or an investigation, newest first, whatever its age, up to a cap; `action_truncated` is true\nwhen older ones were left out, and `GET /api/v1/wallet/notices?status=unresolved` lists them. `activity_items`\nlists notices that only inform (a new Merchant, a top-up, an allowance threshold, an expiry), resolved or not,\nfrom the attention window, newest first, up to its own cap with its own `activity_truncated`; a long run of\nactivity never hides an item that needs action. Every notice item carries a plain-text `message` that may quote\nuntrusted text. A notice that Agnes closed itself once the condition recovered has `resolved_automatically` true\nand no `resolved_by`. `can_manage_notices` is true when the caller may acknowledge and resolve notices.",
         "operationId": "wallet_overview_api_v1_wallet_overview_get",
         "parameters": [
           {
