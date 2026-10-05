@@ -4603,13 +4603,15 @@ sections}]}`. `GET /api/content-systems/{ref}` adds `payload`, `brief` (fenced
 as untrusted content unless `raw=true`) and `notice`; `404
 content_system_not_found`, `422 content_system_invalid`. `POST
 /api/content-systems/check` takes `{content_system, markdown, variant?,
-has_earlier_version?}` and returns `{content_system, digest,
+has_earlier_version?, language?}` (ISO 639-1; used when the ref is a writing style, which runs the style check instead of the structure check) and returns `{content_system, digest,
 checker_version, draft_sha256, source: "markdown", note, status: checked |
 partial, findings, truncated, checklist}`; a draft over 200,000 characters is
-`413 content_system_too_large`. Nothing about the draft is stored.
+`413 content_system_too_large`. A style result adds `segmenter_version`,
+`effective_language` and `skipped_checks`, and its findings carry `kind`,
+`observed`, `limit` and `suggestion`. Nothing about the draft is stored.
 
 **CLI** `agnes content-system list | show REF [--raw] | check REF --markdown
-FILE [--variant V] [--earlier-version/--no-earlier-version] | publish
+FILE [--variant V] [--earlier-version/--no-earlier-version] [--language L] | publish
 --payload FILE [--private] | update ID --payload FILE`. **MCP** (read-only)
 `content_system_list`, `content_system_get`, `content_system_check`;
 publishing has no MCP tool.

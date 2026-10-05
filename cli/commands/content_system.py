@@ -104,10 +104,15 @@ def check(
     has_earlier_version: bool | None = typer.Option(
         None, "--earlier-version/--no-earlier-version", help="Whether an earlier version of the document exists"
     ),
+    language: str | None = typer.Option(
+        None, "--language", help="ISO 639-1 language of the draft, for writing-style checks (e.g. en, cs)"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Check a Markdown draft's structure against a content system (Markdown source checked, not the artifact)."""
+    """Check a Markdown draft against a content system: a document type's structure or a writing style's limits (Markdown source checked, not the artifact)."""
     body: dict = {"content_system": ref.strip(), "markdown": _read(markdown)}
+    if language is not None:
+        body["language"] = language
     if variant is not None:
         body["variant"] = variant
     if has_earlier_version is not None:

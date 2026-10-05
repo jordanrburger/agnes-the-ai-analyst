@@ -9611,12 +9611,15 @@ def register_foundation_tools(
         markdown: str,
         variant: str | None = None,
         has_earlier_version: bool | None = None,
+        language: str | None = None,
     ) -> dict:
         """Check a Markdown draft against a content system before publishing — deterministic, no model.
 
-        Reports missing, empty, duplicated or out-of-order sections, word
-        budgets that are exceeded, banned phrases, and echoes the checklist
-        for you to confirm. It checks the Markdown source, not the published
+        For a document type: reports missing, empty, duplicated or out-of-order
+        sections, word budgets that are exceeded and banned phrases. For a
+        writing style: reports sentences and paragraphs over the style's limits
+        and avoid-list hits (check the type and the style in two calls). Echoes
+        the checklist for you to confirm. It checks the Markdown source, not the published
         artifact, and stores nothing.
 
         Args:
@@ -9624,6 +9627,7 @@ def register_foundation_tools(
             markdown:            The draft's Markdown source (at most 200,000 characters).
             variant:             The variant the user chose, when any.
             has_earlier_version: Whether an earlier version of the document exists.
+            language:            ISO 639-1 language of the draft (``en``, ``cs``); used by writing-style checks.
 
         Returns ``{"status": "checked" | "partial", "findings", "checklist",
         "digest", "checker_version", "draft_sha256", ...}``. Mirrors ``POST
@@ -9634,6 +9638,8 @@ def register_foundation_tools(
             body["variant"] = variant
         if has_earlier_version is not None:
             body["has_earlier_version"] = has_earlier_version
+        if language is not None:
+            body["language"] = language
         async with httpx.AsyncClient() as c:
             r = await c.post(f"{base_url}/api/content-systems/check", json=body, headers=headers_fn(), timeout=60)
             _raise_for_status_with_detail(r)

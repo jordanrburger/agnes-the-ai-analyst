@@ -10,6 +10,7 @@ from app.auth.dependencies import get_current_user
 from src.artifacts.agent_access import fence_untrusted
 from src.audit_helpers import log_safe
 from src.content_systems import resolve
+from src.content_systems.style_check import check_style
 from src.content_systems.check import MAX_INPUT_CHARS, DraftTooLarge, WrongContentKind, check
 from src.content_systems.render import render_brief
 
@@ -72,6 +73,10 @@ class CheckFinding(BaseModel):
     count: int | None = None
     words: int | None = None
     max_words: int | None = None
+    kind: str | None = None
+    observed: int | None = None
+    limit: int | None = None
+    suggestion: str | None = None
 
 
 class CheckResult(BaseModel):
@@ -86,6 +91,9 @@ class CheckResult(BaseModel):
     truncated: bool
     checklist: str
     notice: str
+    segmenter_version: int | None = None
+    effective_language: str | None = None
+    skipped_checks: list[str] | None = None
 
 
 class CheckRequest(BaseModel):
@@ -94,6 +102,11 @@ class CheckRequest(BaseModel):
     variant: str | None = Field(default=None, description="The variant the author chose, when any.")
     has_earlier_version: bool | None = Field(
         default=None, description="Whether an earlier version of the document exists, when known."
+    )
+    language: str | None = Field(
+        default=None,
+        pattern="^[A-Za-z]{2}$",
+        description="ISO 639-1 language of the draft (e.g. 'en'); used by writing-style checks. Not detected automatically.",
     )
 
 
@@ -130,9 +143,9 @@ def list_content_systems(
 
 @router.post("/check", response_model=CheckResult)
 def check_draft(body: CheckRequest, user: Any = Depends(get_current_user)) -> dict:
-    """Lint a Markdown draft against a content system's structure.
+    """Lint a Markdown draft against a content system: a document type's structure or a writing style's limits.
 
-    Deterministic, no model. The result describes the Markdown source, never
+    The ref's kind picks the check; pass ``language`` for style checks. Deterministic, no model. The result describes the Markdown source, never
     the published artifact, and nothing about the draft is stored."""
     if len(body.markdown) > MAX_INPUT_CHARS:
         raise HTTPException(
@@ -141,14 +154,19 @@ def check_draft(body: CheckRequest, user: Any = Depends(get_current_user)) -> di
         )
     found = _resolve_or_raise(body.content_system, _viewer(user))
     try:
-        result = check(
-            found.payload,
-            body.markdown,
-            ref=found.ref,
-            digest=found.digest,
-            variant=body.variant,
-            has_earlier_version=body.has_earlier_version,
-        )
+        if found.content_kind == "style":
+            result = check_style(
+                found.payload, body.markdown, ref=found.ref, digest=found.digest, language=body.language
+            )
+        else:
+            result = check(
+                found.payload,
+                body.markdown,
+                ref=found.ref,
+                digest=found.digest,
+                variant=body.variant,
+                has_earlier_version=body.has_earlier_version,
+            )
     except DraftTooLarge as exc:
         raise HTTPException(status_code=413, detail={"code": exc.code, "message": str(exc)}) from exc
     except WrongContentKind as exc:
