@@ -1,0 +1,54 @@
+{% extends "base_page.html" %}
+{% block title %}Content systems — Artifacts — {{ config.INSTANCE_NAME }}{% endblock %}
+
+{% set page_hero_eyebrow = "Artifacts" %}
+{% set page_hero_title = "Content systems" %}
+{% set page_hero_plain = True %}
+{% set page_hero_subtitle = "How a document is composed and written: outline, method, voice and checklist." %}
+
+{% block head_extra %}
+{% include "_content_systems_styles.html" %}
+{% endblock %}
+
+{% block toolbar %}
+{% include "_artifacts_toolbar.html" %}
+{% endblock %}
+
+{% block page %}
+<div class="artifacts-content-systems-page">
+  {% if not content_systems %}
+  <div class="empty-state">
+    <p>No content systems yet.</p>
+    <p>Add one with the button above.</p>
+  </div>
+  {% else %}
+  <div class="csg-grid" id="content-systems-grid">
+    {% for c in content_systems %}
+    <article class="csg-card" data-content-system="{{ c.ref }}">
+      <div class="csg-card__head">
+        <div>
+          <h2 class="csg-card__name">{{ c.title }}</h2>
+          <code class="csg-card__ref">{{ c.ref }}</code>
+        </div>
+        {% if c.builtin %}<span class="badge badge--success">Built in</span>{% else %}<span class="badge badge--info">Store</span>{% endif %}
+      </div>
+      <p class="csg-card__text">{{ c.purpose }}</p>
+      {% if c.when_to_use %}<p class="csg-card__text"><span class="csg-card__label">When to use.</span> {{ c.when_to_use }}</p>{% endif %}
+      {% if c.when_not_to_use %}<p class="csg-card__text"><span class="csg-card__label">Not for.</span> {{ c.when_not_to_use }}</p>{% endif %}
+      <ol class="csg-outline">
+        {% for s in c.sections %}
+        <li{% if s.presence != 'required' %} class="is-conditional" title="Optional section"{% endif %}>{{ s.title }}{% if s.presence != 'required' %} (optional){% endif %}</li>
+        {% endfor %}
+      </ol>
+      <div class="csg-card__foot"><a href="/artifacts/content-systems/{{ c.link }}">Open guide and example</a></div>
+    </article>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% include "_content_system_add_modal.html" %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ static_url('js/artifacts_content_systems.js') }}" defer></script>
+{% endblock %}

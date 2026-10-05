@@ -68,6 +68,22 @@ agnes content-system check agnes/data-report@1 --markdown report.md
 agnes artifact create --markdown report.md --content-system agnes/data-report@1
 ```
 
+Browse them all at [Content systems](/artifacts/content-systems): each card
+shows what the content system is for, when to use it and when not to, and its
+outline, with optional sections marked. **Open guide and example** shows the
+full guide (method, sections with their length budgets, voice rules,
+checklist, variants) and a worked example, a fictional company written in that
+content system, which you can also copy as Markdown.
+
+To add your own, choose **Add content system**. A content system is best
+written with an AI agent (Claude Code, Codex or the {{ brand }} chat): describe
+the kind of document and who reads it, and the agent drafts it following the
+`artifact-content-systems` skill, checks it, and publishes it to the Store. The
+dialog has a ready prompt to copy. Likewise, **New design system** on
+[Design systems](/artifacts/design-systems) leads with a prompt for building one
+with an agent, and still offers an empty design system if you prefer to start
+from scratch.
+
 ## Sharing
 
 Open the artifact from [Artifacts](/artifacts) and use **Share** (the
