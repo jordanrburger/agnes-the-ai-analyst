@@ -477,8 +477,16 @@
     return threadOrder === "oldest" ? list.slice() : list.slice().reverse();
   }
 
-  function showPostedThread() {
-    var posted = threads[threads.length - 1];
+  function findPostedThread(result, body) {
+    if (result && result.id) {
+      return threads.filter(function (t) { return String(t.id) === String(result.id); })[0];
+    }
+    var mine = threads.filter(function (t) { return t.mine && t.body === body; });
+    return mine[mine.length - 1];
+  }
+
+  function showPostedThread(result, body) {
+    var posted = findPostedThread(result, body);
     if (!posted) { return; }
     if (!threadVisible(posted)) {
       revealThread(posted);
@@ -1056,9 +1064,9 @@
       onWait: function () { if (current()) { setWaiting($("rv-composer-error")); } },
       cancelled: function () { return !current(); },
       landed: function (list) { return countMyThreads(list, body) > before; }
-    }).then(function () {
+    }).then(function (result) {
       if (current()) { closeComposer(); }
-      return loadThreads().then(showPostedThread);
+      return loadThreads().then(function () { showPostedThread(result, body); });
     }).catch(function (err) {
       if (err.cancelled || !current()) { return; }
       /* The quote and the typed text stay in the composer, so a refused
@@ -1085,12 +1093,12 @@
     }, {
       onWait: function () { setWaiting(errBox); },
       landed: function (list) { return countMyThreads(list, text) > before; }
-    }).then(function () {
+    }).then(function (result) {
       setError(errBox, "");
       box.value = "";
       documentMentions.reset();
       leaveComposing();
-      return loadThreads().then(showPostedThread);
+      return loadThreads().then(function () { showPostedThread(result, text); });
     }).catch(function (err) {
       setError(errBox, err.message);
     }).then(function () { button.disabled = false; });

@@ -339,6 +339,30 @@ def test_a_comment_posted_while_its_status_is_filtered_out_is_shown(kind):
     assert result["kept"] == "addressed"
 
 
+@pytest.mark.parametrize("created", ["{\"id\": \"t1\"}", "{}"])
+def test_the_posted_thread_is_shown_even_when_someone_else_posts_before_the_refresh(created):
+    result = _run(
+        [_thread("t0", "addressed", addressed_in_version=3)],
+        f"replies = [{{ status: 201, text: '{created}' }}];\n"
+        + """
+        const base = global.fetch;
+        global.fetch = (url, init) => {
+          const r = base(url, init);
+          if (init && init.method === 'POST') stored.push(Object.assign({}, stored[0], { id: 'tX', body: 'other' }));
+          return r;
+        };
+        await settle();
+        nodes['rv-doc-comment'].value = 'raise it';
+        nodes['rv-doc-post'].fire('click');
+        await settle();
+        console.log(JSON.stringify({ visible: visible(), status: nodes['rv-status-filter'].value }));
+        """,
+        setup=f"saved['{_KEY}'] = 'addressed';",
+    )
+    assert "rv-thread-t1" in result["visible"]
+    assert result["status"] == "all"
+
+
 def test_a_chosen_status_is_named_beside_the_filter_button_and_can_be_cleared_there():
     result = _run(
         _MIXED,
