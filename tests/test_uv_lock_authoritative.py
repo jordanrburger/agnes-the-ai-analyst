@@ -87,13 +87,16 @@ class TestTheLockCannotFallBehind:
         )
         assert "needs.lock-check.result" in rollup
 
-    def test_the_daily_cut_relocks_and_ships_the_lock(self):
+    def test_the_daily_cut_bumps_the_lock_in_place_and_ships_it(self):
         dc = _read(DAILY_CUT)
-        assert "run: uv lock\n" in dc, (
-            "the cut bumps pyproject's version; without a re-lock its own PR fails lock-check"
+        assert "uv lock" not in dc, (
+            "a re-lock under the runner's uv rewrites the lock header and release-cut-approve refuses the cut"
         )
+        assert "scripts/release_cut.py" in dc
         assert "git add uv.lock" in dc
-        assert dc.index("run: uv lock\n") < dc.index("git add CHANGELOG.md"), "re-lock before the commit"
+        assert "bump_uv_lock_version" in _read(ROOT / "scripts" / "release_cut.py"), (
+            "the cut bumps pyproject's version; without the lock's own version moving too its PR fails lock-check"
+        )
 
     def test_hooks_never_rewrite_the_lock(self):
         """Every non-comment `uv run` in a hook carries --frozen, whatever the
