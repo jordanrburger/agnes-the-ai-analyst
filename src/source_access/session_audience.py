@@ -49,8 +49,10 @@ def claim_private(session_id: str | None, person: PassthroughHuman) -> None:
 def is_private(session_id: str | None) -> bool:
     if not session_id:
         return False
-    from src.repositories import chat_session_repo
+    from src.repositories import chat_session_repo, use_pg
 
+    if not use_pg():
+        return False
     try:
         session = chat_session_repo().get_session(session_id)
     except Exception:  # noqa: BLE001

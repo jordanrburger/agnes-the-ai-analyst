@@ -12,6 +12,7 @@ from app.chat.types import Surface
 from src.duckdb_conn import _open_duckdb
 from src.source_access.principal import PassthroughHuman
 from src.source_access.refusals import SourceAccessRefusal
+from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STARTER = PassthroughHuman(user_id="u_s", email="s@x.com")
@@ -22,13 +23,12 @@ AGENTS = {
 
 
 def _upgrade(pg_engine) -> None:
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
 
 class _Agents:

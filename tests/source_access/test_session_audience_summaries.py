@@ -72,3 +72,41 @@ def test_a_private_sessions_run_summary_is_withheld(private_sessions, monkeypatc
 @pytest.mark.parametrize("close", [_sync_close, _job_close, _chat_close])
 def test_other_runs_keep_their_summary(private_sessions, monkeypatch, close):
     assert close(monkeypatch, "sess_open")["summary"] == "rows: 42"
+
+
+def _unreadable_sessions(monkeypatch):
+    def boom():
+        raise RuntimeError("Postgres URL is unset")
+
+    monkeypatch.setattr("src.repositories.chat_session_repo", boom)
+
+
+@pytest.mark.parametrize("close", [_sync_close, _job_close, _chat_close])
+def test_the_duckdb_backend_never_withholds_a_summary(monkeypatch, close):
+    _unreadable_sessions(monkeypatch)
+    monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+
+    assert close(monkeypatch, "sess_any")["summary"] == "rows: 42"
+
+
+@pytest.mark.parametrize("close", [_sync_close, _job_close, _chat_close])
+def test_an_unreadable_session_on_postgres_withholds_the_summary(monkeypatch, close):
+    _unreadable_sessions(monkeypatch)
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+
+    assert close(monkeypatch, "sess_any")["summary"] is None
+
+
+def test_the_duckdb_chat_store_has_no_private_session(monkeypatch):
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+    from src.source_access.session_audience import is_private
+    from tests._system_db import migrated_system_db
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    repo = ChatRepository(migrated_system_db())
+    session = repo.create_session(user_email="u@x", surface=Surface.WEB)
+    monkeypatch.setattr("src.repositories.chat_session_repo", lambda: repo)
+    monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+
+    assert is_private(session.id) is False
