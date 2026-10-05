@@ -51,7 +51,7 @@ One fixture, "Harbor-400": 400 synthetic orders across 8 vans, generated from th
 | R8 Return to hourly mode | P2 | S-12 |
 | R9 Real vendor feed latency | P2 | Gap: sandbox unavailable |
 
-Takeaway: every P1 risk has at least two scenarios; R9 has none and the run says nothing about it. Text equivalent: the table.
+Takeaway: R1 to R3 each have at least two scenarios, R6 has one, and R9 has none, so the run says nothing about it. Text equivalent: the table.
 
 <!-- cs:scenarios -->
 ## Scenarios
