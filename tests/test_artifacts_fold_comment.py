@@ -474,7 +474,7 @@ def _run_prefill(
 
 def test_the_fold_request_lands_when_the_session_is_still_the_one_it_was_asked_for():
     out = _run_prefill(switch_session=False, fold={"text": "Incorporate comment pct_1 …", "label": "Round 1"})
-    assert out["afterStarter"] == "Summarize this artifact and its key numbers."
+    assert out["afterStarter"] == ""
     assert out["composer"] == "Incorporate comment pct_1 …"
     assert out["notes"] == [["s1", "Round 1"]]
 
@@ -483,7 +483,7 @@ def test_a_session_switched_before_the_comment_arrived_is_left_alone():
     """The fetch was asked for on `s1`; by the time it answers the person is
     in `s2`, whose composer must not receive another conversation's request."""
     out = _run_prefill(switch_session=True, fold={"text": "Incorporate comment pct_1 …", "label": "Round 1"})
-    assert out["composer"] == "Summarize this artifact and its key numbers."
+    assert out["composer"] == ""
     assert out["notes"] == []
 
 
@@ -519,13 +519,12 @@ def test_a_conversation_already_used_gets_neither_starter_nor_request(state):
 
 
 def test_a_turn_started_while_the_comment_loaded_wins():
-    """The starter went in; the person sent something (the composer was
-    re-filled with the starter text by, say, history recall) before the
-    comment fetch returned: no request lands on a conversation under way."""
+    """The person sent something before the comment fetch returned: no
+    request lands on a conversation under way."""
     fold = {"text": "Incorporate…", "label": "R"}
     out = _run_prefill(switch_session=False, fold=fold, turn_during_fetch=True)
-    assert out["afterStarter"] == "Summarize this artifact and its key numbers."
-    assert out["composer"] == "Summarize this artifact and its key numbers."
+    assert out["afterStarter"] == ""
+    assert out["composer"] == ""
     assert out["notes"] == []
 
 

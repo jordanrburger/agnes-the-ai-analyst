@@ -524,6 +524,22 @@ def test_a_new_version_names_its_number_and_becomes_the_version_touched():
     assert row["new_version"] == 6 and row["version"] == 6
 
 
+def test_a_cli_publish_shows_the_head_version_not_the_version_read_before_it():
+    turns = [
+        [
+            _tool(
+                "mcp__agnes__artifact_read",
+                {"artifact_id": "art2", "version": 4},
+                _read_result(artifact_id="art2", version=4),
+            )
+        ],
+        [_tool("Bash", {"command": "agnes artifact update art2 --base-version 4 --file f.md"}, "{}")],
+    ]
+    (row,) = conversation_artifacts(turns, USER, resolver=_resolver)
+    assert row["roles"] == [ROLE_NEW_VERSION, ROLE_READ]
+    assert row["version"] == 5 and row["new_version"] == 5
+
+
 def test_the_sessions_own_subject_is_listed_as_discussed_even_before_it_is_read():
     rows = conversation_artifacts([], USER, subject_ref="shr_1", resolver=_resolver)
     assert [(r["artifact_id"], r["roles"], r["version"]) for r in rows] == [("art1", [ROLE_DISCUSSED], 2)]

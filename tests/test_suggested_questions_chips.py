@@ -442,13 +442,10 @@ def test_no_generic_starter_when_the_session_row_already_carries_questions():
     )
     assert got == {"withQuestions": True, "without": False, "unknown": False}
     src = _chat()
-    # The decision lives in `_prefillArtifactStarter` itself (the deep link's
-    # `.then` is the fold-comment flow's, tests/test_artifacts_fold_comment.py);
-    # a fold request is the person's explicit ask and is never stood down.
-    assert "if (!commentId && (_artifactStarterChipsShown() || _sessionCarriesSuggestedQuestions())) return;" in _fn(
+    assert "if (_artifactStarterChipsShown() || _sessionCarriesSuggestedQuestions()) return;" in _fn(
         "_prefillArtifactStarter"
     )
-    assert "_starterPrefillGen = commentId ? null : _composerInputGen;" in _fn("_prefillArtifactStarter")
+    assert "_starterPrefillGen = _composerInputGen;" in _fn("_prefillArtifactStarter")
     # The composer's input listener is what advances the generation.
     listener = _slice(src, '$("chat-input").addEventListener("input", () => {', "\n});\n")
     assert "_composerInputGen += 1;" in listener

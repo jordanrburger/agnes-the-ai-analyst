@@ -1748,6 +1748,13 @@ function _continueLegacyCompanionInNewChat() {
     });
 }
 
+async function _startFreshBoundArtifactChat(ref) {
+  const inputGenAtStart = _composerInputGen;
+  const sessionId = await newChat(null, ref, { ask: true });
+  if (sessionId) _prefillArtifactStarter(ref, null, sessionId, inputGenAtStart);
+  return sessionId;
+}
+
 let _newBoundConversationPending = null;
 
 function _startNewBoundArtifactConversation() {
@@ -1758,7 +1765,7 @@ function _startNewBoundArtifactConversation() {
   const btn = $("chat-subject-new");
   if (btn) btn.disabled = true;
   _newBoundConversationPending = Promise.resolve()
-    .then(() => newChat(null, target.ref, { ask: true }))
+    .then(() => _startFreshBoundArtifactChat(target.ref))
     .catch((err) => {
       if (!handleExpiredSession(err)) showToast(_artifactStartMessage(err), "error");
     })
@@ -1821,6 +1828,22 @@ function _syncArtifactDock(subject) {
   _syncArtifactsStrip(_lastArtifactsStrip);
 }
 
+function _adoptPublishedVersion(artifacts) {
+  const meta = _boundDiscussMeta();
+  const subject = meta && meta.subject;
+  const target = subject && window.ArtifactDock ? window.ArtifactDock.targetFrom(subject) : null;
+  if (!target || !Array.isArray(artifacts)) return;
+  const published = artifacts.find((item) => item
+    && (item.share_id === target.ref || item.artifact_id === target.ref)
+    && Array.isArray(item.roles) && item.roles.includes("new version")
+    && Number.isInteger(item.new_version));
+  if (!published || published.new_version <= target.version) return;
+  meta.subject = Object.assign({}, subject, { version: published.new_version });
+  _syncSubjectLine(meta.subject);
+  const pinned = !!_dockedVersion && _dockedVersion.chatId === currentChatId;
+  if (!pinned && !_dockDismissed) _showBesideChat(meta.subject);
+}
+
 function _showBesideChatButton(item, cls) {
   if (!_artifactDockAvailable() || !window.ArtifactDock.targetFrom(item)) return null;
   const btn = document.createElement("button");
@@ -1854,7 +1877,7 @@ function _renderArtifactChatClosed(reason) {
     action: {
       label: "Start a new conversation",
       onClick: () => {
-        const start = target ? newChat(null, target.ref, { ask: true }) : newChat();
+        const start = target ? _startFreshBoundArtifactChat(target.ref) : newChat();
         Promise.resolve(start).catch((err) => {
           if (!handleExpiredSession(err)) showToast(_artifactStartMessage(err), "error");
         });
@@ -2014,13 +2037,10 @@ function _artifactStarterChipsShown() {
  *  With `&comment=<thread id>` (the detail page's "Incorporate into a new
  *  version" on an open comment, #2983) the prefill is that request instead,
  *  built by chat_fold_comment.js from the comment it fetches as the current
- *  user — the URL never carries the text. The starter goes in first so the
- *  page is never blank while the comment loads; the request replaces it
- *  only if the person has not typed meanwhile — counted from the moment the
- *  starter went in (`_composerInputGen`), because the text alone cannot
- *  tell an untouched starter from a draft edited and undone back to the
- *  same words. A comment that cannot be read yields no request, and the
- *  starter simply stays. */
+ *  user — the URL never carries the text. The request wins over the
+ *  generic starter whenever the comment is readable and the person has not
+ *  typed meanwhile; an unreadable comment falls back to the ordinary
+ *  starter-or-chips rule. */
 function _prefillArtifactStarter(artifactRef, commentId, sessionId, inputGenAtStart) {
   if (!sessionId || currentChatId !== sessionId) return;
   // `newChat` awaited the agent list and a sidebar refresh with the
@@ -2032,25 +2052,26 @@ function _prefillArtifactStarter(artifactRef, commentId, sessionId, inputGenAtSt
   if (Number.isInteger(inputGenAtStart) && _composerInputGen !== inputGenAtStart) return;
   const ta = $("chat-input");
   if (!ta || ta.value.trim()) return;
-  // The Editor's suggested questions (issue #2983) stand in for the generic
-  // starter: none is inserted when their chips are showing or the created
-  // row already carries questions (the chips come with the history fetch,
-  // which may be after `newChat` resolved). A fold request is the person's
-  // explicit ask and is pre-filled regardless — the chips then leave it be.
-  if (!commentId && (_artifactStarterChipsShown() || _sessionCarriesSuggestedQuestions())) return;
-  _setComposerText(ta, ARTIFACT_STARTER_PROMPT);
-  _starterPrefillGen = commentId ? null : _composerInputGen;
-  autosizeComposer();
-  ta.focus();
-  if (!commentId) return;
+  const insertStarter = () => {
+    if (_artifactStarterChipsShown() || _sessionCarriesSuggestedQuestions()) return;
+    _setComposerText(ta, ARTIFACT_STARTER_PROMPT);
+    _starterPrefillGen = _composerInputGen;
+    autosizeComposer();
+    ta.focus();
+  };
+  if (!commentId) {
+    insertStarter();
+    return;
+  }
   const untouched = _composerInputGen;
   loadFoldCommentPrefill(artifactRef, commentId).then((fold) => {
-    // Still the conversation the request was asked for, still untouched,
-    // still not under way.
-    if (!fold || currentChatId !== sessionId) return;
+    if (currentChatId !== sessionId) return;
     if (_sessionHasTurns || _turnInFlight) return;
-    if (_composerInputGen !== untouched) return;
-    if (ta.value.trim() !== ARTIFACT_STARTER_PROMPT) return;
+    if (_composerInputGen !== untouched || ta.value.trim()) return;
+    if (!fold) {
+      insertStarter();
+      return;
+    }
     _setComposerText(ta, fold.text);
     autosizeComposer();
     ta.focus();
@@ -9708,6 +9729,7 @@ function finalizeAssistantMessage(frame) {
   // "Artifacts in this conversation", as of this answer — the server's list
   // (see _syncArtifactsStrip); a frame without one leaves the strip alone.
   if (frame && Array.isArray(frame.artifacts)) _syncArtifactsStrip(frame.artifacts);
+  if (frame && Array.isArray(frame.artifacts)) _adoptPublishedVersion(frame.artifacts);
   const content = (frame && frame.content) || _turnSealedText + currentAssistantText;
   // A turn short enough to finish before the painter's first tick paints its
   // first text HERE; no-op when a streamed tick already marked it.
@@ -16936,7 +16958,7 @@ if (_recoveredDraftAttachments.length) {
       const _composerGenAtStart = _composerInputGen;
       _adoptOrCreateBoundArtifactChat(_artifactId, { fresh: !!_foldCommentId, version: _artifactVersion })
         .then(({ sessionId, created }) => {
-          if (created && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart);
+          if (sessionId && (created || _foldCommentId)) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart);
         })
         .catch((err) => {
           console.error("chat: could not open the conversation for this artifact", err);
