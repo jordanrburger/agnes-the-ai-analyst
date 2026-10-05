@@ -761,6 +761,11 @@
         return '$' + v.toFixed(2);
     }
 
+    function fmtCost(t) {
+        if (t.cost_complete !== false) return fmtUsd(t.cost_usd);
+        return t.cost_usd ? fmtUsd(t.cost_usd) + ' + unknown' : 'unknown (no price table)';
+    }
+
     function fmtRelative(iso) {
         if (!iso) return 'never';
         const then = new Date(iso);
@@ -910,7 +915,7 @@
         const total = (t.input || 0) + (t.output || 0) + (t.cache_read || 0) + (t.cache_creation || 0);
         const put = (key, text) => { const el = sum.querySelector(`[data-tok-sum="${key}"]`); if (el) el.textContent = text; };
         put('total', fmtNum(total));
-        put('cost', fmtUsd(t.cost_usd));
+        put('cost', fmtCost(t));
         for (const key of ['input', 'output', 'cache_read', 'cache_creation']) put(key, fmtNum(t[key] || 0));
         setReady(sum);
     }
@@ -923,7 +928,7 @@
             for (const key of ['input', 'output', 'cache_read', 'cache_creation']) {
                 panel.querySelector(`[data-tok-total="${key}"]`).textContent = fmtNum(data.totals[key]);
             }
-            panel.querySelector('[data-tok-cost]').textContent = fmtUsd(data.totals.cost_usd);
+            panel.querySelector('[data-tok-cost]').textContent = fmtCost(data.totals);
 
             const emptyHint = panel.querySelector('[data-tok-empty]');
             if (emptyHint) emptyHint.hidden = (data.totals.sessions || 0) > 0;
@@ -982,7 +987,7 @@
                     <td>${fmtTimestamp(s.started_at)}</td>
                     <td>${escapeHtml(s.primary_model || '')}</td>
                     <td class="num"><strong>${fmtNum(s.total)}</strong></td>
-                    <td class="num">${fmtUsd(s.cost_usd)}</td>
+                    <td class="num">${s.cost_usd == null ? 'unknown (no price table)' : fmtUsd(s.cost_usd)}</td>
                 `;
                 topTbody.appendChild(tr);
             }
