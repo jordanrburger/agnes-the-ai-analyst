@@ -12,7 +12,10 @@
 (*   MatPublish  extractor.py: lineage.before_publish writes old U new     *)
 (*               (stored_results.MaterializedLineage; a failed write       *)
 (*               aborts), then atomic_publish_finalize, both under the     *)
-(*               table's materialize lock                                  *)
+(*               table's materialize lock. With no earlier record the      *)
+(*               union is no record (_record_union(None, new) is None):    *)
+(*               the old parquet's lineage is unknown, so it stays         *)
+(*               withheld until MatRecord                                  *)
 (*   MatRecord   lineage.after_publish narrows the record to new (a failed *)
 (*               write keeps old U new: over-withholds)                    *)
 (*   MatFail     BigQuery error, timeout, in-flight skip                   *)
@@ -43,11 +46,11 @@ EXTENDS Naturals
 CONSTANTS ClearBeforeRun, RecordBeforePublish, FailClosedManifest,
           SeenLatch, DeleteOnWithheld, UserSeesPassthrough
 
-VARIABLES ptBase, otherPt, built, record, matPc,
+VARIABLES ptBase, otherPt, built, record, everRecorded, matPc,
           localM, localX, seen, purgedOnce,
           spuriousDelete, purgeWithoutPt, repeatPurge
 
-vars == <<ptBase, otherPt, built, record, matPc, localM, localX, seen, purgedOnce,
+vars == <<ptBase, otherPt, built, record, everRecorded, matPc, localM, localX, seen, purgedOnce,
           spuriousDelete, purgeWithoutPt, repeatPurge>>
 
 GateActive == ptBase \/ otherPt
@@ -55,7 +58,7 @@ Served == built /\ (~GateActive \/ (record = "b" /\ ~ptBase))
 
 Init ==
   /\ ptBase = FALSE /\ otherPt = FALSE
-  /\ built = FALSE /\ record = "none" /\ matPc = "idle"
+  /\ built = FALSE /\ record = "none" /\ everRecorded = FALSE /\ matPc = "idle"
   /\ localM = FALSE /\ localX = TRUE /\ seen = FALSE /\ purgedOnce = FALSE
   /\ spuriousDelete = FALSE /\ purgeWithoutPt = FALSE /\ repeatPurge = FALSE
 
@@ -64,45 +67,46 @@ Laptop == <<localM, localX, seen, purgedOnce>>
 
 ToggleBase ==
   /\ ptBase' = ~ptBase
-  /\ UNCHANGED <<otherPt, built, record, matPc>> /\ UNCHANGED Laptop /\ UNCHANGED Flags
+  /\ UNCHANGED <<otherPt, built, record, everRecorded, matPc>> /\ UNCHANGED Laptop /\ UNCHANGED Flags
 
 ToggleOther ==
   /\ otherPt' = ~otherPt
-  /\ UNCHANGED <<ptBase, built, record, matPc>> /\ UNCHANGED Laptop /\ UNCHANGED Flags
+  /\ UNCHANGED <<ptBase, built, record, everRecorded, matPc>> /\ UNCHANGED Laptop /\ UNCHANGED Flags
 
 MatStart ==
   /\ matPc = "idle"
   /\ record' = IF ClearBeforeRun THEN "none" ELSE record
   /\ matPc' = IF GateActive /\ ptBase THEN "idle" ELSE "running"
-  /\ UNCHANGED <<ptBase, otherPt, built>> /\ UNCHANGED Laptop /\ UNCHANGED Flags
+  /\ UNCHANGED <<ptBase, otherPt, built, everRecorded>> /\ UNCHANGED Laptop /\ UNCHANGED Flags
 
 MatPublish ==
   /\ matPc = "running"
   /\ built' = TRUE
-  /\ record' = IF RecordBeforePublish THEN "b" ELSE record
+  /\ record' = IF RecordBeforePublish /\ record # "none" THEN "b" ELSE record
   /\ matPc' = "published"
-  /\ UNCHANGED <<ptBase, otherPt>> /\ UNCHANGED Laptop /\ UNCHANGED Flags
+  /\ UNCHANGED <<ptBase, otherPt, everRecorded>> /\ UNCHANGED Laptop /\ UNCHANGED Flags
 
 MatRecord ==
   /\ matPc = "published"
   /\ record' = "b"
+  /\ everRecorded' = TRUE
   /\ matPc' = "idle"
   /\ UNCHANGED <<ptBase, otherPt, built>> /\ UNCHANGED Laptop /\ UNCHANGED Flags
 
 MatFail ==
   /\ matPc \in {"running", "published"}
   /\ matPc' = "idle"
-  /\ UNCHANGED <<ptBase, otherPt, built, record>> /\ UNCHANGED Laptop /\ UNCHANGED Flags
+  /\ UNCHANGED <<ptBase, otherPt, built, record, everRecorded>> /\ UNCHANGED Laptop /\ UNCHANGED Flags
 
 Download ==
   /\ Served /\ ~localM
   /\ localM' = TRUE
-  /\ UNCHANGED <<ptBase, otherPt, built, record, matPc, localX, seen, purgedOnce>> /\ UNCHANGED Flags
+  /\ UNCHANGED <<ptBase, otherPt, built, record, everRecorded, matPc, localX, seen, purgedOnce>> /\ UNCHANGED Flags
 
 CreateX ==
   /\ ~localX
   /\ localX' = TRUE
-  /\ UNCHANGED <<ptBase, otherPt, built, record, matPc, localM, seen, purgedOnce>> /\ UNCHANGED Flags
+  /\ UNCHANGED <<ptBase, otherPt, built, record, everRecorded, matPc, localM, seen, purgedOnce>> /\ UNCHANGED Flags
 
 Pull ==
   \E err \in BOOLEAN :
@@ -119,7 +123,7 @@ Pull ==
           /\ spuriousDelete' = (spuriousDelete \/ (localM /\ mMarked /\ ~ptBase))
           /\ purgeWithoutPt' = (purgeWithoutPt \/ (first /\ localX /\ ~legitPurge))
           /\ repeatPurge' = (repeatPurge \/ (first /\ localX /\ purgedOnce))
-    /\ UNCHANGED <<ptBase, otherPt, built, record, matPc>>
+    /\ UNCHANGED <<ptBase, otherPt, built, record, everRecorded, matPc>>
 
 Next ==
   \/ ToggleBase \/ ToggleOther
@@ -130,8 +134,12 @@ Spec == Init /\ [][Next]_vars
 
 \* Confidentiality: M is never served while its base reads as passthrough.
 StoredSafe == Served => ~ptBase
-\* Availability: a built M over a service-only base is always served.
-HealthyServed == (built /\ ~ptBase) => Served
+\* Availability: once M has had a lineage record, a built M over a
+\* service-only base is always served. Before the first record (the first
+\* run after deploy, or one whose narrowing write failed) it is withheld.
+HealthyServed == (built /\ ~ptBase /\ everRecorded) => Served
+\* The unconditional form, which the code does not give (first-run window).
+HealthyServedAlways == (built /\ ~ptBase) => Served
 \* A pull never deletes the local copy of a table holding no passthrough data.
 NoSpuriousLocalDelete == ~spuriousDelete
 \* Unattributed snapshots are purged only when the user really sees passthrough.

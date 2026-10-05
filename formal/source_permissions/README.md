@@ -88,8 +88,9 @@ action to the code.
 
 | Config | Verdict | What it pins |
 |---|---|---|
-| `StoredResultsPull.cfg` | clean | the code, for an analyst who sees no passthrough table: lineage written before publish, a typed failure instead of passthrough, a latched first-pull flag, withheld is not deleted (`StoredSafe`, `HealthyServed`, `NoSpuriousLocalDelete`, `NoPurgeWithoutPassthrough`, `NoRepeatPurge`) |
+| `StoredResultsPull.cfg` | clean | the code, for an analyst who sees no passthrough table: lineage written before publish, a typed failure instead of passthrough, a latched first-pull flag, withheld is not deleted (`StoredSafe`, `HealthyServed`, `NoSpuriousLocalDelete`, `NoPurgeWithoutPassthrough`, `NoRepeatPurge`). `HealthyServed` holds once the table has had a lineage record: with no earlier record the pre-publish write leaves none, as the code does |
 | `StoredResultsPull__fixed_sees_pt.cfg` | clean | the same, for an analyst who sees a passthrough table |
+| `StoredResultsPull__first_run.cfg` | `EXPECT: violation HealthyServedAlways` | the code: a table with no lineage record yet (its first run after deploy, or a run whose narrowing write failed) is withheld from its publish until the record is written or the next good run |
 | `StoredResultsPull__healthy.cfg` | `EXPECT: violation HealthyServed` | pre-fix: the record was cleared before each run, so a service-only table was withheld while it ran and after a failure |
 | `StoredResultsPull__spurious_delete.cfg` | `EXPECT: violation NoSpuriousLocalDelete` | pre-fix: an unreadable mode or a withheld stored result deleted a laptop copy holding no passthrough data |
 | `StoredResultsPull__purge_no_pt.cfg` | `EXPECT: violation NoPurgeWithoutPassthrough` | pre-fix: an analyst who sees no passthrough table lost unattributed snapshots of other sources |
