@@ -30,6 +30,7 @@ const uploads = {
 const archived = [];
 const created = [];
 let createFails = null;
+const stale = new Set();
 let createdSeq = 0;
 const apiLog = [];
 const api = async (path, init = {}) => {
@@ -39,8 +40,23 @@ const api = async (path, init = {}) => {
     archived.push(path.split("/")[4]);
     return {};
   }
+  const attach = path.match(/^\/api\/chat\/uploads\/([^/]+)\/attach$/);
+  if (attach) {
+    if (stale.has(attach[1])) {
+      const err = new Error("404 upload not found");
+      err.status = 404;
+      throw err;
+    }
+    uploads[attach[1]].visible.push(body.chat_id);
+    return {};
+  }
   if (path === "/api/chat/sessions") {
     const wanted = body.attach_upload_ids || [];
+    if (wanted.some((uid) => stale.has(uid))) {
+      const err = new Error("404 upload not found");
+      err.status = 404;
+      throw err;
+    }
     if (createFails && wanted.length) {
       const err = new Error(createFails + " refused");
       err.status = createFails;
@@ -203,16 +219,35 @@ out.wanted = created[0].wanted;
 def test_a_stale_upload_never_blocks_the_new_chat():
     out = _run(
         """
-createFails = 404;
-items = [{ status: "ready", uploadId: "u1", uploadChatId: "c1" }];
+stale.add("u2");
+items = [
+  { status: "ready", uploadId: "u1", uploadChatId: "c1" },
+  { status: "ready", uploadId: "u2", uploadChatId: "c1" },
+];
 const id = await newChat();
 out.id = id;
 out.attempts = apiLog.filter(([p]) => p === "/api/chat/sessions").map(([, b]) => b.attach_upload_ids || null);
-out.chip = items[0].uploadChatId;
+out.chips = items.map((i) => i.uploadChatId);
+out.visible = uploads.u1.visible;
 """
     )
     assert out["id"] == "s1"
-    assert out["attempts"] == [["u1"], None]
+    assert out["attempts"] == [["u1", "u2"], None]
+    assert out["chips"] == ["s1", "c1"]
+    assert "s1" in out["visible"]
+
+
+def test_an_unconfirmed_chat_carries_nothing_to_the_new_chat():
+    out = _run(
+        """
+_sessionEmptyConfirmed = false;
+items = [{ status: "ready", uploadId: "u1", uploadChatId: "c1" }];
+await newChat();
+out.body = apiLog.filter(([p]) => p === "/api/chat/sessions")[0][1];
+out.chip = items[0].uploadChatId;
+"""
+    )
+    assert "attach_upload_ids" not in out["body"]
     assert out["chip"] == "c1"
 
 

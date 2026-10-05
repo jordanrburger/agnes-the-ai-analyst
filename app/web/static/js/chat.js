@@ -6180,7 +6180,7 @@ async function _releaseEmptyCurrentSession() {
 }
 
 function _chipsThatFollowANewChat() {
-  if (!currentChatId || _sessionHasTurns) return [];
+  if (!currentChatId || _sessionHasTurns || !_sessionEmptyConfirmed) return [];
   return ChatAttachments.readyUploads().filter((item) => item.uploadChatId === currentChatId);
 }
 
@@ -6212,7 +6212,19 @@ async function newChat(agentSlug, artifactId, { ask = false, attachUploadIds = [
     }
   }
   _pendingMemoryOff = false;
-  const attachedIds = created.attached_upload_ids || [];
+  const attachedIds = [...(created.attached_upload_ids || [])];
+  for (const item of following) {
+    if (attachedIds.includes(item.uploadId)) continue;
+    try {
+      await api(`/api/chat/uploads/${encodeURIComponent(item.uploadId)}/attach`, {
+        method: "POST",
+        body: JSON.stringify({ chat_id: created.id }),
+      });
+      attachedIds.push(item.uploadId);
+    } catch (_err) {
+      continue;
+    }
+  }
   for (const item of following) if (attachedIds.includes(item.uploadId)) item.uploadChatId = created.id;
   if (onAttached) onAttached(created.id, attachedIds);
   // Reset the thread title — a brand-new session has no real title
