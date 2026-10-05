@@ -654,3 +654,13 @@ def test_a_rejection_of_the_stored_token_moves_its_expiry_to_now(env):
     row = repo.get(CONN, "u1")
     assert credentials._as_utc(row["expires_at"]) <= datetime.now(UTC) + timedelta(seconds=1)
     assert audits[-1]["params"]["invalidated"] is True
+
+
+def test_a_reconnect_over_a_live_row_takes_a_generation_no_credential_has_held(env):
+    repo, _, _ = env
+    _save(repo, "u1")
+    _save(repo, "u2")
+    held = {repo.get(CONN, uid)["generation"] for uid in ("u1", "u2")}
+    _save(repo, "u1", access="at-2", refresh="rt-2")
+
+    assert repo.get(CONN, "u1")["generation"] not in held
