@@ -363,6 +363,14 @@ _Avoid_: Auditor, viewer, controller (as a role name)
 The pending money a control does not stop — signed Wallet Purchases that can still settle after a freeze, block or revocation.
 _Avoid_: Risk, outstanding amount
 
+## Access
+
+Who may reach what in Agnes, and where the groups that decide it come from.
+
+**Group Source**:
+A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace or Okta. It only reads; it never changes the directory.
+_Avoid_: Group sync provider, directory connector, source
+
 ## CLI
 
 The `agnes` command-line tool an analyst runs on their own computer.

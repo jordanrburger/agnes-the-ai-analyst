@@ -364,6 +364,57 @@ class TestJiraSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestGroupSourcesSmoke:
+    COVERED_ROUTES: ClassVar[set[str]] = {
+        "GET /api/admin/group-sources/okta",
+        "PUT /api/admin/group-sources/okta/config",
+        "POST /api/admin/group-sources/okta/key",
+        "POST /api/admin/group-sources/okta/test",
+        "PUT /api/admin/group-sources/okta/state",
+        "GET /api/admin/group-sources/okta/bindings",
+        "DELETE /api/admin/group-sources/okta/bindings/{user_id}",
+    }
+
+    def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.auth.group_sources import okta
+        from app.auth.group_sources.okta_client import OktaClient
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from tests._fake_okta import FakeOkta
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        c, h, backend = seeded_app_both["client"], _admin_headers(seeded_app_both), seeded_app_both["backend"]
+        base = "/api/admin/group-sources/okta"
+        calls = [
+            ("GET", base, None),
+            ("PUT", f"{base}/config", {"domain": "acme.okta.com", "client_id": "0oa1"}),
+            ("POST", f"{base}/key", None),
+            ("POST", f"{base}/test", {}),
+            ("PUT", f"{base}/state", {"enabled": True}),
+            ("PUT", f"{base}/state", {"enabled": False}),
+            ("GET", f"{base}/bindings", None),
+            ("DELETE", f"{base}/bindings/u-missing", None),
+        ]
+        try:
+            for method, path, body in calls:
+                resp = c.request(method, path, json=body, headers=h)
+                if backend == "duckdb":
+                    assert resp.status_code == 501, (method, path, resp.text)
+                    assert resp.json()["error"] == "requires_postgres_backend", (method, path)
+                    continue
+                assert resp.status_code in (200, 204, 404), (method, path, resp.text)
+                if path.endswith("/key"):
+                    fake = FakeOkta(public_jwk=resp.json()["public_jwk"])
+                    okta.set_client_factory(
+                        lambda domain, client_id, key: OktaClient(domain, client_id, key, http=fake.client())
+                    )
+        finally:
+            okta.set_client_factory(None)
+            _reset_ephemeral_key_for_tests()
+
+
 class TestKeboolaLoginProjectsSmoke:
     """Select-mode Keboola project import surface. Depth per this file's
     contract: status + top-level shape. The default mode is ``disabled``,

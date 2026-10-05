@@ -3538,6 +3538,19 @@ backend required (typed 501 on DuckDB). See `docs/auth-sso-entra.md`.
 - /api/admin/sso/identities
 - /api/admin/sso/identities/{user_id}
 
+### `/api/admin/group-sources/okta` — Okta group source (runtime-configured)
+
+Reads each user's groups from the Okta API with a service app. Admin only; Postgres app-state only
+(`501 requires_postgres_backend` otherwise). The signing key is generated server-side and never returned.
+
+- /api/admin/group-sources/okta
+- /api/admin/group-sources/okta/config
+- /api/admin/group-sources/okta/key
+- /api/admin/group-sources/okta/test
+- /api/admin/group-sources/okta/state
+- /api/admin/group-sources/okta/bindings
+- /api/admin/group-sources/okta/bindings/{user_id}
+
 ### `/api/admin/db` — Database state and migration
 
 - /api/admin/db/cancel/{job_id}

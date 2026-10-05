@@ -1533,6 +1533,58 @@ def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail=f"jira.{key} must be {shape[1]}")
 
 
+_GROUP_SOURCES_OKTA_KEYS = frozenset({"enabled", "domain", "client_id", "group_prefix"})
+
+
+def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None:
+    if "group_sources" not in sections:
+        return
+    section = sections["group_sources"]
+    if not isinstance(section, dict):
+        raise HTTPException(status_code=422, detail="group_sources must be a mapping")
+    unknown_sources = sorted(set(section) - {"okta"})
+    if unknown_sources:
+        raise HTTPException(status_code=422, detail=f"group_sources: unknown source {unknown_sources[0]!r}")
+    if "okta" not in section:
+        return
+    okta = section["okta"]
+    if not isinstance(okta, dict):
+        raise HTTPException(status_code=422, detail="group_sources.okta must be a mapping")
+    unknown = sorted(set(okta) - _GROUP_SOURCES_OKTA_KEYS)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"group_sources.okta: unknown key {unknown[0]!r}; the signing key is managed with "
+            "`agnes admin group-source okta new-key`",
+        )
+    from app.auth.group_sources import okta_config
+
+    stored = okta_config.load()
+    expected: dict[str, Any] = {
+        "enabled": stored.enabled,
+        "domain": stored.domain,
+        "client_id": stored.client_id,
+        "group_prefix": stored.group_prefix,
+    }
+    for key in sorted(okta):
+        value = okta[key]
+        if key == "enabled":
+            matches = isinstance(value, bool) and value == expected[key]
+        elif value is None or isinstance(value, str):
+            text_value = (value or "").strip()
+            matches = (text_value.lower() if key == "domain" else text_value) == expected[key]
+        else:
+            matches = False
+        if not matches:
+            raise HTTPException(
+                status_code=422,
+                detail=f"group_sources.okta.{key}: change the Okta group source in the Group sources panel "
+                "or with `agnes admin group-source okta set`, `agnes admin group-source okta enable` or "
+                "`agnes admin group-source okta disable`, which test the connection before turning the source "
+                "on and remove its memberships when it is turned off",
+            )
+
+
 def _apply_jira_in_force(sections: dict[str, Any]) -> None:
     jira = sections.get("jira")
     if not isinstance(jira, dict):
@@ -2124,6 +2176,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # them and they live in the vault (`/api/admin/support-secrets`).
     "support",
     "jira",
+    "group_sources",
     # `retention` carries the opt-in retention-sweep windows
     # (`retention.<trail>_days`, `src/audit_retention.py`). Only
     # `web_journeys_days` is declared in `_KNOWN_FIELDS` (so the panel
@@ -2362,6 +2415,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "artifacts": "live",
     "observability": "live",  # its one editable leaf, otlp.endpoint, is read per span and per export batch (src/observability/otel.py::configured_endpoint -> get_value), and the exporter rebuilds itself when it changed
     "jira": "live",
+    "group_sources": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
@@ -2797,6 +2851,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "mirror on for the first time, is retried on the new footing within about a "
                 "minute, without a restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
             ),
+        },
+    },
+    "group_sources": {
+        "okta": {
+            "kind": "object",
+            "hint": (
+                "Reads each user's groups from the Okta API. Set it up in the Group sources panel or with "
+                "`agnes admin group-source okta`; the signing key lives in the vault and is never a field here."
+            ),
+            "fields": {
+                "enabled": {"kind": "bool", "default": False, "hint": "Turned on by the panel after a passing test."},
+                "domain": {"kind": "string", "default": "", "hint": "Okta host name, e.g. acme.okta.com."},
+                "client_id": {"kind": "string", "default": "", "hint": "Client ID of the Okta API Services app."},
+                "group_prefix": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Only Okta groups whose name starts with this are mirrored. Empty mirrors all.",
+                },
+            },
         },
     },
     "jira": {
@@ -6327,6 +6400,7 @@ async def update_server_config(
     # never typed.
     _validate_support_section(scrubbed_sections)
     _validate_jira_section(scrubbed_sections)
+    _validate_group_sources_section(scrubbed_sections)
     _validate_artifacts_section(scrubbed_sections)
     _validate_observability_section(scrubbed_sections)
     _validate_data_apps_section(scrubbed_sections)
@@ -6399,6 +6473,8 @@ async def update_server_config(
         #      ${SMTP_PASSWORD}` into `smtp_password: hunter2` in the overlay.
         # By writing only the sections in `request.sections` we keep both the
         # static-evolution and the env-var-placeholder properties intact.
+        reset_cache()
+        _validate_group_sources_section(scrubbed_sections)
         _write_overlay_sections(
             config_path,
             {section: patch for section, patch in scrubbed_sections.items() if section in _EDITABLE_SECTIONS},
