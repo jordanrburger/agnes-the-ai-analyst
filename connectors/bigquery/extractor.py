@@ -1046,7 +1046,7 @@ def materialize_query(
 
             from src.source_access import bq_references
 
-            with bq_references.statement_scope():
+            with bq_references.statement_scope(), bq_references.collect_source_bases() as source_bases:
                 if max_bytes is not None and max_bytes > 0:
                     try:
                         from app.api.v2_scan import _bq_dry_run_bytes
@@ -1172,6 +1172,7 @@ def materialize_query(
                 "size_bytes": size_bytes,
                 "query_mode": "materialized",
                 "hash": parquet_hash,
+                "source_bases": source_bases.record(),
             }
         finally:
             try:

@@ -621,6 +621,9 @@ def _run_materialized_pass(
         # materialize_query via a lazily-initialized KeboolaAccess.
         try:
             if row_source_type == "bigquery":
+                from src.source_access import stored_results
+
+                stored_results.forget_materialized(str(row["id"]))
                 stats = _materialize_table(
                     table_id=ref_name,
                     sql=row["source_query"],
@@ -629,6 +632,7 @@ def _run_materialized_pass(
                     max_bytes=bq_max_bytes,
                     fetch_timeout_s=bq_fetch_timeout_s,
                 )
+                stored_results.record_materialized(str(row["id"]), stats.get("source_bases"))
             elif row_source_type == "keboola":
                 conn_id = row.get("connection_id")
                 if conn_id not in keboola_clients:
@@ -2554,7 +2558,7 @@ def _table_manifest_entry(state: dict, reg: dict, *, principal=None, mode_resolv
     name from).
     """
     name = reg.get("name") or state.get("table_id") or reg.get("id") or ""
-    _, withheld = _bigquery_passthrough_marks(reg, mode_resolver)
+    passthrough, withheld = _bigquery_passthrough_marks(reg, mode_resolver)
     entry = {
         "id": reg.get("id") or name,
         "name": name,
@@ -2584,6 +2588,8 @@ def _table_manifest_entry(state: dict, reg: dict, *, principal=None, mode_resolv
     # cheap "changed?" compare + object-store mirror keep working.
     if state.get("parts") is not None:
         entry["parts"] = state.get("parts")
+    if passthrough:
+        entry["source_passthrough"] = True
     return entry
 
 
@@ -3077,7 +3083,7 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         # auto-membership flag: authorized+listed but not downloaded until
         # the user subscribes to a local copy of the owning data package.
         registry_server_only = bool(reg.get("server_only"))
-        _, withheld = _bigquery_passthrough_marks(reg, mode_resolver)
+        passthrough, withheld = _bigquery_passthrough_marks(reg, mode_resolver)
         server_only = registry_server_only or table_id in non_download_table_names or withheld
         entry = {
             "hash": state.get("hash", ""),
@@ -3110,6 +3116,8 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         # stay byte-identical for old CLIs / manifest-parity tests.
         if state.get("parts") is not None:
             entry["parts"] = state.get("parts")
+        if passthrough:
+            entry["source_passthrough"] = True
         _apply_signed_url(
             entry,
             table_id,
@@ -3165,7 +3173,7 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         logger.exception("manifest knowledge_artifacts section build failed")
         knowledge_artifacts = []
 
-    return {
+    manifest = {
         "tables": tables,
         "assets": assets,
         "server_time": datetime.now(UTC).isoformat(),
@@ -3183,6 +3191,28 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         # no scan attempted); a pre-this-feature CLI simply ignores the key.
         "access_policy_auto_snapshot_max_bytes": _resolve_access_policy_auto_snapshot_max_bytes(),
     }
+    passthrough_tables = _passthrough_table_keys(all_tables, _allowed, mode_resolver)
+    if passthrough_tables is not None:
+        manifest["source_passthrough"] = {"bigquery": passthrough_tables}
+    return manifest
+
+
+def _passthrough_table_keys(all_tables: list[dict], allowed: set | None, mode_resolver=None) -> list[str] | None:
+    from src.source_access import modes
+
+    resolver = mode_resolver or modes.ModeResolver()
+    keys: set[str] = set()
+    from src.source_access.stored_results import materialized_withheld
+
+    for row in all_tables:
+        if (row.get("source_type") or "") != "bigquery":
+            continue
+        if not (resolver.is_passthrough(row) or materialized_withheld(row, resolver=resolver)):
+            continue
+        if allowed is not None and row.get("id") not in allowed:
+            continue
+        keys.update(str(k) for k in (row.get("id"), row.get("name")) if k)
+    return sorted(keys) or None
 
 
 def _resolve_access_policy_auto_snapshot_max_bytes() -> int:

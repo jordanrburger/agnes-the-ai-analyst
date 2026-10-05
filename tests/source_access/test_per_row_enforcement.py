@@ -133,6 +133,22 @@ def test_mixed_by_override_is_refused_by_the_classifier(pt):
     assert exc.value.status_code == 400
 
 
+def test_manifest_marks_only_passthrough_tables(pt):
+    _pin_service_table()
+
+    body = pt.client.get("/api/sync/manifest", headers=_auth(pt.token)).json()
+
+    assert body["source_passthrough"] == {"bigquery": ["bq.fin.ue", "ue"]}
+
+
+def test_manifest_has_no_passthrough_list_when_every_table_is_service(pt):
+    set_bigquery_connection_mode("service")
+
+    body = pt.client.get("/api/sync/manifest", headers=_auth(pt.token)).json()
+
+    assert "source_passthrough" not in body
+
+
 def test_v2_scan_refuses_only_a_passthrough_table(pt):
     from app.api.v2_scan import refuse_local_copy_in_passthrough
 

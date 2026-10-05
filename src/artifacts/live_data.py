@@ -57,6 +57,7 @@ from typing import Any
 
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import Manifest, parse_manifest, validate_manifest
+from src.source_access import bq_references
 
 log = logging.getLogger(__name__)
 
@@ -429,7 +430,8 @@ class LiveDataService:
             key = self._object_key(pid, query.name, generation=generation, run=run)
             prior = previous.get(query.name)
             try:
-                result = self._run(query, identity, shared_identity=True)
+                with bq_references.collect_source_bases() as bases:
+                    result = self._run(query, identity, shared_identity=True)
                 payload = self._payload(query.name, result, generation)
                 self._assert_result_size(payload)
             except Exception as exc:  # one failing query never fails the rest
@@ -453,6 +455,7 @@ class LiveDataService:
                         "truncated": bool((prior or {}).get("truncated")),
                         "last_error": message,
                         "succeeded": False,
+                        "source_bases": (prior or {}).get("source_bases"),
                     }
                 )
                 continue
@@ -472,6 +475,7 @@ class LiveDataService:
                     "truncated": bool(result.truncated),
                     "last_error": None,
                     "succeeded": True,
+                    "source_bases": self._result_record(bases, query.sql),
                 }
             )
 
@@ -583,7 +587,8 @@ class LiveDataService:
                 )
                 continue
             try:
-                result = self._run(query, viewer, http_request=http_request)
+                with bq_references.collect_source_bases() as bases:
+                    result = self._run(query, viewer, http_request=http_request)
                 entry = {
                     "columns": list(result.columns),
                     "rows": [list(r) for r in result.rows],
@@ -600,7 +605,11 @@ class LiveDataService:
                 # those are bookkeeping, and the cap must mean the same result
                 # size in both modes whatever tables a query happens to read.
                 self._assert_result_size(json.dumps(entry, allow_nan=False).encode("utf-8"))
-                entry.update(expires_at=expires_at, **dependencies)
+                entry.update(
+                    expires_at=expires_at,
+                    source_bases=self._result_record(bases, query.sql, tables=dependencies.get("tables")),
+                    **dependencies,
+                )
             except Exception as exc:
                 message = self._error_text(exc)
                 log.warning("artifacts: viewer query %s of %s failed: %s", query.name, pid, message)
@@ -1141,6 +1150,15 @@ class LiveDataService:
         wanted = {str(t) for t in tables}
         return [r for r in self.catalog.list_all() if str(r.get("id") or "") in wanted]
 
+    def _result_record(self, bases: Any, sql: str, *, tables: Any = None) -> Any:
+        from src.source_access.stored_results import result_record
+
+        if not isinstance(tables, list):
+            tables = self._sql_tables(sql)
+        if tables is None:
+            return None
+        return result_record(bases, self._table_rows(tables))
+
     def _stored_withheld(self, gate: Any, record: Any, tables: Any) -> bool:
         if not isinstance(tables, list):
             return gate.withholds(record, bigquery_sourced=True)
@@ -1367,6 +1385,7 @@ def _viewer_carry_forward(
         "expires_at": prior.get("expires_at"),
         "tables": prior.get("tables"),
         "policies": prior.get("policies"),
+        "source_bases": prior.get("source_bases"),
     }
 
 

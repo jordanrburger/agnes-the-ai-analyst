@@ -27,7 +27,7 @@ import typer
 from cli.config import get_server_url, get_token
 from cli.error_render import render_error
 from cli.lib.pull import PullResult, run_pull
-from cli.query_hints import policied_table_snapshot_hint
+from cli.query_hints import passthrough_copies_removed_notice, policied_table_snapshot_hint
 
 pull_app = typer.Typer(help="Refresh registered data from the server")
 
@@ -245,6 +245,8 @@ def pull(
                     "snapshot_views_blocked": list(getattr(result, "snapshot_views_blocked", []) or []),
                     "server_only_removed": list(getattr(result, "server_only_removed", []) or []),
                     "server_only_policied": list(getattr(result, "server_only_policied", []) or []),
+                    "passthrough_removed": list(getattr(result, "passthrough_removed", []) or []),
+                    "passthrough_unattributed": list(getattr(result, "passthrough_unattributed", []) or []),
                     # WF-4 (wave 2H) — provenance counters. `getattr` with a
                     # 0 default keeps this endpoint tolerant of duck-typed
                     # `PullResult` stand-ins in tests that predate these
@@ -289,6 +291,15 @@ def pull(
             f"Withheld {len(withheld)} snapshot name(s) that now belong to a table you can no\n"
             f"longer read locally: {shown}{more}.\n"
             "Re-create them under a different name (`agnes snapshot create <table> --as <name>`).",
+            err=True,
+        )
+
+    passthrough_removed = list(getattr(result, "passthrough_removed", []) or [])
+    if passthrough_removed:
+        typer.echo(
+            passthrough_copies_removed_notice(
+                passthrough_removed, list(getattr(result, "passthrough_unattributed", []) or [])
+            ),
             err=True,
         )
 

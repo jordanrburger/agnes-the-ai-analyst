@@ -34,7 +34,7 @@ from sqlalchemy.engine import Connection, Engine
 
 _COLS = (
     "artifact_id, query_name, generation, version_number, queries_hash, object_key, row_count, bytes, "
-    "columns, refreshed_at, refreshed_by, last_error, truncated, last_attempt_at, data_generation"
+    "columns, refreshed_at, refreshed_by, last_error, truncated, last_attempt_at, data_generation, source_bases"
 )
 
 
@@ -42,9 +42,10 @@ def _row(mapping: Any) -> dict[str, Any] | None:
     if mapping is None:
         return None
     row = dict(mapping)
-    columns = row.get("columns")
-    if isinstance(columns, str):
-        row["columns"] = json.loads(columns)
+    for key in ("columns", "source_bases"):
+        value = row.get(key)
+        if isinstance(value, str):
+            row[key] = json.loads(value)
     return row
 
 
@@ -104,6 +105,7 @@ class ArtifactDataPgRepository:
         truncated: bool = False,
         succeeded: bool = True,
         data_generation: int = 0,
+        source_bases: list[Any] | None = None,
     ) -> dict[str, Any]:
         """Write one query's current snapshot, in the caller's transaction.
 
@@ -134,11 +136,11 @@ class ArtifactDataPgRepository:
                     INSERT INTO artifact_data_snapshots
                       (artifact_id, query_name, generation, version_number, queries_hash, object_key,
                        row_count, bytes, columns, refreshed_at, refreshed_by, last_error, truncated,
-                       last_attempt_at, data_generation)
+                       last_attempt_at, data_generation, source_bases)
                     VALUES
                       (:pid, :name, :gen, :ver, :qh, :key, :rows, :bytes, CAST(:cols AS JSONB),
                        CASE WHEN CAST(:ok AS BOOLEAN) THEN current_timestamp END, :by, :err, :trunc,
-                       current_timestamp, :sg)
+                       current_timestamp, :sg, CAST(:bases AS JSONB))
                     ON CONFLICT (artifact_id, query_name) DO UPDATE SET
                        generation = EXCLUDED.generation,
                        version_number = EXCLUDED.version_number,
@@ -157,7 +159,8 @@ class ArtifactDataPgRepository:
                        last_error = EXCLUDED.last_error,
                        truncated = EXCLUDED.truncated,
                        last_attempt_at = EXCLUDED.last_attempt_at,
-                       data_generation = EXCLUDED.data_generation
+                       data_generation = EXCLUDED.data_generation,
+                       source_bases = EXCLUDED.source_bases
                     RETURNING """
                     + _COLS
                 ),
@@ -176,6 +179,7 @@ class ArtifactDataPgRepository:
                     "trunc": truncated,
                     "ok": succeeded,
                     "sg": int(data_generation),
+                    "bases": json.dumps(source_bases) if source_bases is not None else None,
                 },
             )
             .mappings()

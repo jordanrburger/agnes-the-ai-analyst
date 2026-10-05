@@ -473,6 +473,7 @@ class ArtifactDataSnapshot(Base):
     #: and ``refreshed_by`` equals its current backing account, so a change
     #: of what produces the data retires it in the same write.
     data_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    source_bases: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
 
 
 class ArtifactRead(Base):

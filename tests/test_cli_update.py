@@ -1375,6 +1375,26 @@ def test_step_pull_surfaces_access_policy_auto_snapshot_activity(tmp_path, monke
     assert "note this table is too big" in detail
 
 
+def test_step_pull_reports_removed_bigquery_copies(tmp_path, monkeypatch):
+    import cli.lib.pull as pull
+
+    class _FakePullWithPassthroughRemoval:
+        errors: list = []
+        tables_updated = 0
+        parquets_total = 1
+        passthrough_removed = ("adhoc", "cz_recent", "mat")
+        passthrough_unattributed = ("adhoc",)
+
+    monkeypatch.setattr(pull, "run_pull", lambda *a, **k: _FakePullWithPassthroughRemoval())
+
+    report: list[dict] = []
+    upd._step_pull(tmp_path, server_url="http://server", token="tok", quiet=True, report=report)
+
+    assert report[0]["status"] == "ok"
+    assert "Removed 2 local copies of BigQuery data (BigQuery now reads as you): cz_recent, mat." in report[0]["detail"]
+    assert "Also removed 1 snapshot whose source could not be told apart from BigQuery: adhoc." in report[0]["detail"]
+
+
 # --- pending "what's new" hint (#478 companion) --------------------------------
 
 

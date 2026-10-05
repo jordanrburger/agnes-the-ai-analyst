@@ -161,6 +161,8 @@ class PullResult:
     # must not claim a `snapshot create` fetch is "policy-applied" for a
     # table with no policy to apply (Devin review, PR #2519).
     server_only_policied: list[str] = field(default_factory=list)
+    passthrough_removed: list[str] = field(default_factory=list)
+    passthrough_unattributed: list[str] = field(default_factory=list)
     # #2536 (follow-up to #1979) — table ids `agnes pull` auto-fetched into
     # `user/snapshots/<table_id>.parquet` this run because they carry an
     # access policy, have no existing local copy, and their estimated scan
@@ -1212,6 +1214,7 @@ def run_pull(
                     access_policy_auto_snapshot_max_bytes > 0
                     and tid in policied_names
                     and info.get("registry_server_only")
+                    and not info.get("source_passthrough")
                 ):
                     resolved_id = policied_name_to_id.get(tid, tid)
                     if not _has_recoverable_local_snapshot(snap_dir, tid, expected_registry_id=resolved_id):
@@ -1554,6 +1557,10 @@ def run_pull(
                     # Parts are fetched via the app-served `?part=` route, so
                     # keep the per-route breakdown summing to tables_updated.
                     result.tables_via_app += 1
+
+        result.passthrough_removed, result.passthrough_unattributed = _remove_passthrough_local_copies(
+            manifest, server_tables, parquet_dir, snap_dir, local_tables, local_state
+        )
 
         # 4a-policy (#2536, follow-up to #1979) — auto-snapshot for
         # access-policied `server_only` tables. Candidates were queued in
@@ -2289,6 +2296,63 @@ def _local_snapshot_identity(snap_dir: Path, table_id: str) -> str | None:
     if not _is_valid_parquet(snap_dir / f"{table_id}.parquet"):
         return None
     return meta.table_id
+
+
+def _remove_passthrough_local_copies(
+    manifest: dict,
+    server_tables: dict,
+    parquet_dir: Path,
+    snap_dir: Path,
+    local_tables: dict,
+    local_state: dict,
+) -> tuple[list[str], list[str]]:
+    passthrough = manifest.get("source_passthrough")
+    keys = set((passthrough or {}).get("bigquery") or []) if isinstance(passthrough, dict) else set()
+    first_passthrough_pull = bool(keys) and not local_state.get("bigquery_passthrough_seen")
+    local_state["bigquery_passthrough_seen"] = bool(keys)
+    if not keys:
+        return [], []
+    keys.update(tid for tid, info in server_tables.items() if info.get("source_passthrough"))
+    removed: set[str] = set()
+    if parquet_dir.exists():
+        for path in list(parquet_dir.iterdir()):
+            stem = path.stem if path.is_file() and path.suffix == ".parquet" else path.name
+            if stem not in keys or stem.startswith(".staging-"):
+                continue
+            if path.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+            local_tables.pop(stem, None)
+            removed.add(stem)
+    known = set(server_tables) | _manifest_table_keys(manifest)
+    doomed: dict[str, bool] = {}
+    for meta in list_snapshots(snap_dir):
+        if meta.table_id in keys or meta.policy_table_id in keys:
+            doomed[meta.name] = False
+        elif first_passthrough_pull and meta.table_id not in known:
+            doomed[meta.name] = True
+    unattributed: set[str] = set()
+    if doomed:
+        from cli.snapshot_meta import delete_snapshot
+
+        with snapshot_lock(snap_dir):
+            for name, untraceable in doomed.items():
+                if delete_snapshot(snap_dir, name):
+                    removed.add(name)
+                    if untraceable:
+                        unattributed.add(name)
+    return sorted(removed), sorted(unattributed)
+
+
+def _manifest_table_keys(manifest: dict) -> set[str]:
+    keys: set[str] = set()
+    entries = list(manifest.get("direct_tables") or [])
+    for pkg in manifest.get("data_packages") or []:
+        entries.extend(pkg.get("tables") or [])
+    for entry in entries:
+        keys.update(str(entry[k]) for k in ("id", "name") if entry.get(k))
+    return keys
 
 
 def _has_recoverable_local_snapshot(snap_dir: Path, table_id: str, *, expected_registry_id: str | None = None) -> bool:

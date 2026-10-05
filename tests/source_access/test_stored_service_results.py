@@ -1,0 +1,314 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from src.source_access import bq_references, stored_results
+from src.source_access.bq_references import DryRun
+from tests.helpers.bigquery_mode import set_bigquery_connection_mode
+from tests.helpers.bq_references import fake_service_dry_run
+from tests.source_access import test_query_passthrough as _qp
+from tests.source_access import test_service_bq_references as _refs
+from tests.source_access.test_query_passthrough import _auth
+from tests.source_access.test_service_bq_references import PROJECT, UE_REF, _register
+
+mixed = _refs.mixed
+passthrough = _qp.passthrough
+
+SERVICE_BASE = [PROJECT, "ops", "svc_src"]
+PASSTHROUGH_BASE = list(UE_REF)
+_BILLING = SimpleNamespace(projects=SimpleNamespace(billing=PROJECT))
+
+
+def _bq_row(table_id, name, bucket, source_table, *, per_person, query_mode="remote"):
+    return {
+        "id": table_id,
+        "name": name,
+        "source_type": "bigquery",
+        "bucket": bucket,
+        "source_table": source_table,
+        "query_mode": query_mode,
+        "enforcement_mode": "passthrough" if per_person else "service",
+    }
+
+
+ROWS = [
+    _bq_row("bq.fin.ue", "ue", "fin", "ue_src", per_person=True),
+    _bq_row("bq.ops.svc", "svc", "ops", "svc_src", per_person=False),
+]
+
+
+class _Resolver:
+    def is_passthrough(self, row):
+        return row.get("enforcement_mode") == "passthrough"
+
+
+def _gate(rows=ROWS):
+    return stored_results.StoredResultGate(rows, resolver=_Resolver(), default_project=PROJECT)
+
+
+def test_the_collector_records_what_the_dry_run_reports_and_what_the_statement_names():
+    with bq_references.collect_source_bases() as bases:
+        bq_references._note_source_bases(
+            _BILLING, "SELECT * FROM `test-data-prj.ops.v`", DryRun(0, ((PROJECT, "raw", "base"),), "SELECT")
+        )
+
+    assert bases.record() == [[PROJECT, "ops", "v"], [PROJECT, "raw", "base"]]
+
+
+@pytest.mark.parametrize(
+    "sql, referenced",
+    [
+        ("SELECT * FROM `test-data-prj.ops.v`", None),
+        ("SELECT * FROM (", ((PROJECT, "raw", "base"),)),
+    ],
+    ids=["unreported", "unparseable"],
+)
+def test_the_collector_records_nothing_it_cannot_vouch_for(sql, referenced):
+    with bq_references.collect_source_bases() as bases:
+        bq_references._note_source_bases(_BILLING, sql, DryRun(0, referenced, "SELECT"))
+
+    assert bases.record() is None
+
+
+def test_a_result_without_a_dry_run_has_no_record():
+    with bq_references.collect_source_bases() as bases:
+        pass
+
+    assert bases.record() is None
+
+
+def test_without_passthrough_the_service_statement_is_dry_run_only_to_record_its_tables(monkeypatch):
+    monkeypatch.setattr(bq_references, "gate_active", lambda: False)
+    seen = fake_service_dry_run(monkeypatch, referenced=[(PROJECT, "raw", "base")])
+
+    bq_references.assert_service_statement(None, _BILLING, "SELECT 1")
+    assert seen == []
+
+    with bq_references.collect_source_bases() as bases:
+        bq_references.assert_service_statement(None, _BILLING, "SELECT * FROM `test-data-prj.ops.v`")
+        bq_references.assert_service_statement(None, _BILLING, "SELECT * FROM `test-data-prj.ops.v`")
+
+    assert len(seen) == 1
+    assert bases.record() == [[PROJECT, "ops", "v"], [PROJECT, "raw", "base"]]
+
+
+def test_a_failed_recording_dry_run_leaves_the_result_unrecorded(monkeypatch):
+    monkeypatch.setattr(bq_references, "gate_active", lambda: False)
+
+    def _boom(*a, **k):
+        raise RuntimeError("dry run failed")
+
+    monkeypatch.setattr(bq_references, "service_dry_run", _boom)
+
+    with bq_references.collect_source_bases() as bases:
+        bq_references.assert_service_statement(None, _BILLING, "SELECT 1")
+
+    assert bases.record() is None
+
+
+def test_the_gate_withholds_a_result_built_from_a_table_that_now_reads_as_each_person():
+    gate = _gate()
+
+    assert gate.withholds([SERVICE_BASE, PASSTHROUGH_BASE]) is True
+    assert gate.withholds([SERVICE_BASE]) is False
+    assert gate.withholds([[None, "fin", "ue_src"]]) is True
+
+
+def test_the_gate_withholds_an_unrecorded_bigquery_result_only():
+    gate = _gate()
+
+    assert gate.withholds(None) is True
+    assert gate.withholds("garbage") is True
+    assert gate.withholds(None, bigquery_sourced=False) is False
+
+
+def test_without_passthrough_nothing_is_withheld():
+    gate = _gate([_bq_row("bq.ops.svc", "svc", "ops", "svc_src", per_person=False)])
+
+    assert gate.active is False
+    assert gate.withholds(None) is False
+    assert gate.withholds([PASSTHROUGH_BASE]) is False
+
+
+def test_an_unreadable_registry_withholds_every_bigquery_result(monkeypatch):
+    def _boom():
+        raise RuntimeError("registry down")
+
+    monkeypatch.setattr("src.repositories.table_registry_repo", _boom)
+    gate = stored_results.StoredResultGate.load()
+
+    assert gate.withholds([SERVICE_BASE]) is True
+    assert gate.withholds(None, bigquery_sourced=False) is False
+
+
+def _mark_synced(table_id):
+    from src.db import get_system_db
+    from src.repositories.sync_state import SyncStateRepository
+
+    conn = get_system_db()
+    try:
+        SyncStateRepository(conn).update_sync(table_id, rows=2, file_size_bytes=10, hash="h1", key_kind="id")
+    finally:
+        conn.close()
+
+
+@pytest.fixture
+def stored(mixed, monkeypatch):
+    _register(
+        "bq.ops.mat_svc",
+        name="mat_svc",
+        bucket="ops",
+        source_table="mat_svc",
+        connection_id="bq-service",
+        query_mode="materialized",
+        source_query="SELECT * FROM `test-data-prj.ops.v_salaries`",
+    )
+    _mark_synced("bq.ops.mat_svc")
+    monkeypatch.setattr("src.source_access.modes.default_data_project", lambda: PROJECT)
+    records = {"bq.ops.mat_svc": None}
+    monkeypatch.setattr(stored_results, "materialized_record", lambda table_id: records.get(table_id))
+    mixed.records = records
+    return mixed
+
+
+WITHHELD = {
+    "passthrough-base": [SERVICE_BASE, PASSTHROUGH_BASE],
+    "unrecorded": None,
+}
+
+
+@pytest.mark.parametrize("record", list(WITHHELD.values()), ids=list(WITHHELD))
+def test_download_of_a_service_parquet_built_from_a_passthrough_table_is_refused(stored, record):
+    stored.records["bq.ops.mat_svc"] = record
+
+    for path in ("/api/data/mat_svc/download", "/api/data/mat_svc/check-access"):
+        r = stored.client.get(path, headers=_auth(stored.token))
+
+        assert r.status_code == 403, (path, r.text)
+        assert r.json()["detail"]["reason"] == "passthrough_path_unsupported"
+
+
+def test_check_access_of_a_service_parquet_built_from_service_tables_is_served(stored):
+    stored.records["bq.ops.mat_svc"] = [SERVICE_BASE]
+
+    r = stored.client.get("/api/data/mat_svc/check-access", headers=_auth(stored.token))
+
+    assert r.status_code == 204, r.text
+
+
+def test_an_unrecorded_parquet_is_served_while_nothing_reads_as_each_person(stored):
+    set_bigquery_connection_mode("service")
+
+    r = stored.client.get("/api/data/mat_svc/check-access", headers=_auth(stored.token))
+
+    assert r.status_code == 204, r.text
+
+
+@pytest.mark.parametrize("record", list(WITHHELD.values()), ids=list(WITHHELD))
+def test_manifest_withholds_and_retracts_a_stale_service_parquet(stored, record):
+    stored.records["bq.ops.mat_svc"] = record
+
+    body = stored.client.get("/api/sync/manifest", headers=_auth(stored.token)).json()
+
+    entry = body["tables"]["mat_svc"]
+    assert entry["server_only"] is True
+    assert entry["source_passthrough"] is True
+    assert "mat_svc" in body["source_passthrough"]["bigquery"]
+
+
+def test_manifest_keeps_a_service_parquet_built_from_service_tables(stored):
+    stored.records["bq.ops.mat_svc"] = [SERVICE_BASE]
+
+    body = stored.client.get("/api/sync/manifest", headers=_auth(stored.token)).json()
+
+    entry = body["tables"]["mat_svc"]
+    assert entry["server_only"] is False
+    assert entry.get("source_passthrough") is not True
+    assert "mat_svc" not in body["source_passthrough"]["bigquery"]
+
+
+def test_query_over_a_stale_service_parquet_is_refused(stored):
+    stored.records["bq.ops.mat_svc"] = [PASSTHROUGH_BASE]
+
+    r = stored.client.post("/api/query", json={"sql": "SELECT * FROM mat_svc"}, headers=_auth(stored.token))
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["reason"] == "passthrough_path_unsupported"
+
+
+@pytest.mark.parametrize("path", ["/api/v2/scan", "/api/v2/scan/estimate"])
+def test_scan_of_a_stale_service_parquet_is_refused(stored, path):
+    stored.records["bq.ops.mat_svc"] = None
+
+    r = stored.client.post(path, json={"table_id": "bq.ops.mat_svc"}, headers=_auth(stored.token))
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["reason"] == "passthrough_path_unsupported"
+
+
+def test_stored_profile_of_a_stale_service_parquet_is_refused(stored):
+    from src.repositories import profile_repo
+
+    profile_repo().save("bq.ops.mat_svc", {"columns": []})
+    stored.records["bq.ops.mat_svc"] = [PASSTHROUGH_BASE]
+
+    r = stored.client.get("/api/catalog/profile/mat_svc", headers=_auth(stored.token))
+
+    assert r.status_code == 403, r.text
+
+
+def test_the_materialize_pass_forgets_before_and_records_after(monkeypatch, tmp_path):
+    from app.api import sync as sync_module
+    from src.repositories.sync_state import SyncStateRepository
+    from src.repositories.table_registry import TableRegistryRepository
+    from tests._system_db import migrated_system_db
+
+    conn = migrated_system_db(str(tmp_path / "system.duckdb"))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr("app.api.sync.table_registry_repo", lambda: TableRegistryRepository(conn))
+    monkeypatch.setattr("app.api.sync.sync_state_repo", lambda: SyncStateRepository(conn))
+    set_bigquery_connection_mode("service")
+    calls: list[tuple] = []
+    monkeypatch.setattr(stored_results, "forget_materialized", lambda tid: calls.append(("forget", tid)))
+    monkeypatch.setattr(stored_results, "record_materialized", lambda tid, bases: calls.append(("record", tid, bases)))
+
+    def _materialize(**kwargs):
+        calls.append(("materialize", kwargs["table_id"]))
+        return {"rows": 1, "size_bytes": 1, "hash": "h", "query_mode": "materialized", "source_bases": [SERVICE_BASE]}
+
+    monkeypatch.setattr(sync_module, "_materialize_table", _materialize)
+    TableRegistryRepository(conn).register(
+        id="bq_sessions",
+        name="bq_sessions",
+        source_type="bigquery",
+        query_mode="materialized",
+        source_query="SELECT 1 AS n",
+        sync_schedule="every 1m",
+    )
+    try:
+        sync_module._run_materialized_pass(conn, object(), source_type="bigquery")
+    finally:
+        conn.close()
+
+    assert calls == [
+        ("forget", "bq_sessions"),
+        ("materialize", "bq_sessions"),
+        ("record", "bq_sessions", [SERVICE_BASE]),
+    ]
+
+
+def test_materialize_returns_the_tables_its_dry_run_reported(monkeypatch, tmp_path):
+    from connectors.bigquery.extractor import materialize_query
+    from tests.test_bq_materialize import _make_stub_bq
+
+    monkeypatch.setattr(bq_references, "gate_active", lambda: False)
+    fake_service_dry_run(monkeypatch, referenced=[("test-data", "raw", "base")])
+    out = tmp_path / "extracts" / "bigquery"
+    out.mkdir(parents=True)
+    bq = _make_stub_bq({"bq.test.orders": "SELECT 1 AS n"})
+
+    stats = materialize_query(table_id="orders_m", sql="SELECT * FROM bq.test.orders", bq=bq, output_dir=str(out))
+
+    assert ["test-data", "raw", "base"] in stats["source_bases"]

@@ -49,8 +49,9 @@ Phase 1 covers BigQuery only.
   reads as `inherit`, and writing any other value answers the typed
   `501 requires_postgres_backend`. Switching a connection to `passthrough`
   (creating one in that mode, or changing its mode) answers the same `501`
-  on the DuckDB backend: the personal credentials live only in Postgres, so
-  every passthrough read would be refused there.
+  on the DuckDB backend: the personal credentials and the record of what a
+  stored result was built from live only in Postgres, so every passthrough
+  read would be refused there.
 
 A table's **effective mode** is, in order: its own override; else the mode of
 the connection it is pinned to (`connection_id`); else the mode of the
@@ -488,17 +489,40 @@ and the callback on the canonical host does not see it.
 
 ### Stored results computed under the service identity
 
-While any BigQuery table reads as passthrough, Agnes cannot tell which tables a
-stored result was built from, so it serves none that read BigQuery:
+A materialized parquet of a `service` table, a shared artifact snapshot and a
+service-mode viewer cache entry each record the BigQuery tables they were
+built from: the base tables the service dry run reported and the objects the
+statement named, by physical location. The record is taken from the dry runs
+the build already makes; with no passthrough table anywhere, the materialize
+pass and an artifact refresh dry-run the statement once more to take it. While
+any BigQuery table reads as passthrough, such a result is not served when one
+of the recorded tables is now the physical location of a passthrough row, or
+when it has no record (stored before this check existed, built when a dry run
+failed or could not list its tables, or on the DuckDB app-state backend,
+which keeps no record). A result that read no BigQuery table is unaffected.
 
-| Stored result | While any table reads as passthrough |
+A shared or viewer query over `materialized` BigQuery tables runs on the
+local parquet, so no dry run happens. Its record is the union of those
+materialized tables' own records (plus the dry run's, if it also read a
+`remote` BigQuery table), and it is unknown when any of them is. While the
+query is served, each materialized table it reads must itself still be
+servable. The refusal's hint says "Refresh it" only when a refresh can clear
+it, that is when the result simply has no record yet; when a recorded table
+now reads as passthrough, or a materialized input has no record, the hint says
+a refresh cannot rebuild it. A throttled refresh's answer withholds the row
+counts, truncation flags and errors of withheld results the same way the data
+listing does.
+
+| Stored result | When withheld |
 |---|---|
-| Materialized BigQuery parquet | download, `check-access`, scan, estimate, sample, stored profile, `/api/query` and the MCP per-table lookup (`POST /api/mcp/query-table/{id}`) refuse `passthrough_path_unsupported`; the analytics readers carry the table in the same protected set as a passthrough table, so any other read through them is refused too, and the admin effective-access view does not count its rows. The manifest marks it `server_only`, so `agnes pull` stops downloading it |
-| Shared artifact snapshot that read BigQuery | refused `passthrough_path_unsupported` on the reader host, public and password links, REST and MCP; the data listing withholds its row counts, truncation flags and errors |
-| Viewer cache entry computed in service mode | not served; the viewer's next refresh recomputes it |
+| Materialized parquet | download, `check-access`, scan, estimate, sample, stored profile, `/api/query` and the MCP per-table lookup (`POST /api/mcp/query-table/{id}`) refuse `passthrough_path_unsupported`; the analytics readers (legacy and DuckLake) carry the table in the same protected set as a passthrough table, so any other read through them, hybrid queries included, is refused too, and the admin effective-access view does not count its rows. The manifest marks it `server_only` and `source_passthrough`, so `agnes pull` deletes the local copy. The materialize pass clears the record before it runs, so a run that is refused or fails leaves the old parquet withheld rather than served |
+| Shared artifact snapshot | refused `passthrough_path_unsupported` on the reader host, public and password links, REST and MCP; the data listing withholds its counts. The next refresh rebuilds it, or is refused if the statement still reads passthrough data |
+| Viewer cache entry (service mode) | not served; the viewer's next refresh recomputes it |
 
-A result that read no BigQuery table is unaffected. All of them are served
-again once no BigQuery table reads as passthrough.
+The record is Postgres-only (`artifact_data_snapshots.source_bases` and the
+`materialized_result_bases` table, migration `0189_stored_result_bases`, joined
+to the rest of the chain by the empty merge revision
+`0197_merge_stored_result_bases`).
 
 ### Which paths serve passthrough data
 
@@ -519,11 +543,36 @@ whatever mode its neighbours have.
 | `POST /api/mcp/query-table/{id}` | refused `passthrough_path_unsupported`; use `/api/query` or MCP `query` |
 | `POST /api/query/hybrid` with `register_bq` | a sub-query that reads a passthrough table or `INFORMATION_SCHEMA` is refused `passthrough_path_unsupported`; service sub-queries run, checked as under [Service statements](#service-statements-while-any-table-reads-as-passthrough). If the modes cannot be read, every `register_bq` is refused |
 | Admin access-policy preview (`/policy/preview`, `/preview-groups`, `/preview-matrix`) | refused; preview runs under the service identity. Run `agnes query` (or ask in chat) as that user |
+| `agnes pull` (and `agnes update`) | removes local copies of BigQuery data; see below |
 | Schema and catalog metadata (`/api/v2/schema`, catalog pages) | still the service identity in Phase 1: metadata, not rows |
 
 `/api/query/hybrid` additionally refuses, in every mode, any statement that
 calls `bigquery_query`, `bigquery_scan`, `query` or `query_table`, because a
 SQL string built at run time cannot be checked.
+
+### Local copies on analysts' machines
+
+The manifest marks every passthrough table the caller may read
+(`source_passthrough: true` on its entry, and a top-level
+`source_passthrough: {"bigquery": [ids and names]}`, absent when there are
+none), and withholds the parquet of a `materialized` one. On its next run `agnes pull` (also run by
+`agnes update` at session start) deletes:
+
+- local parquets of those tables;
+- snapshots of those tables;
+- on the first pull that sees a passthrough table, every snapshot it cannot
+  attribute to a table in the manifest, such as one made with
+  `agnes snapshot create --from-query`, because it may hold BigQuery rows.
+  Later pulls leave unattributed snapshots alone: BigQuery snapshots are
+  refused from then on, so a new one comes from another source.
+
+It prints one line naming what it removed, listing the snapshots it could not
+attribute separately, since those may have come from another source. The same
+names appear in `agnes pull --json` (`passthrough_removed`, with the
+unattributed ones also in `passthrough_unattributed`), the `agnes update` run
+report and the stdio MCP `pull` result. Copies made outside the workspace (an export, a
+CSV, a file an agent wrote) are not found; neither is anything on a machine
+that never runs the CLI again.
 
 ## Who counts as a person
 
@@ -685,9 +734,8 @@ id.
   `CHANGES`, `ML.EVALUATE`, `ML.TRANSFORM`, `ML.ENTITY_FEATURES_AT_TIME`,
   `OBJ.FETCH_METADATA`, `EXTERNAL_OBJECT_TRANSFORM`, and a table-valued
   function given a `TABLE x` argument it cannot read.
-- **Stored results that read BigQuery are withheld** while any BigQuery table
-  reads as passthrough, since Agnes keeps no record of which tables they were
-  built from.
+- **Results stored before passthrough was turned on are withheld** until the
+  next materialize or refresh records what they were built from.
 
 ## Audit
 

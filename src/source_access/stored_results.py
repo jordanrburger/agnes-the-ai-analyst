@@ -11,8 +11,8 @@ logger = logging.getLogger(__name__)
 
 STORED_RESULT_HINT = (
     "This result was computed under the service account, and Agnes has no record of which BigQuery tables it was "
-    "built from, so it is not served while some BigQuery tables read as each person. Read the tables live with "
-    "`agnes query`."
+    "built from, so it is not served while some BigQuery tables read as each person. Refresh it, or read the "
+    "tables live with `agnes query`."
 )
 
 STORED_RESULT_FINAL_HINT = (
@@ -24,7 +24,7 @@ STORED_RESULT_FINAL_HINT = (
 STORED_MATERIALIZED_HINT = (
     "This materialized table was computed under the service account, and Agnes has no record of which BigQuery "
     "tables it was built from, so it is not served while some BigQuery tables read as each person. It is served "
-    "again once no BigQuery table reads as each person."
+    "again after its next successful materialize."
 )
 
 _GATES: weakref.WeakKeyDictionary[Any, StoredResultGate] = weakref.WeakKeyDictionary()
@@ -152,7 +152,39 @@ def _use_pg() -> bool:
 
 
 def materialized_record(table_id: str) -> Any:
-    return None
+    if not _use_pg():
+        return None
+    from src.repositories import materialized_result_bases_repo
+
+    try:
+        found = materialized_result_bases_repo().get(table_id)
+    except Exception:
+        logger.exception("stored service results: record of %s unreadable", table_id)
+        return None
+    return (found or {}).get("source_bases")
+
+
+def forget_materialized(table_id: str) -> None:
+    if not _use_pg():
+        return
+    from src.repositories import materialized_result_bases_repo
+
+    try:
+        materialized_result_bases_repo().delete(table_id)
+    except Exception:
+        logger.exception("stored service results: could not clear the record of %s", table_id)
+
+
+def record_materialized(table_id: str, source_bases: Any) -> None:
+    if not _use_pg():
+        return
+    from src.repositories import materialized_result_bases_repo
+
+    try:
+        valid = parse_record(source_bases) is not None
+        materialized_result_bases_repo().put(table_id, source_bases if valid else None)
+    except Exception:
+        logger.exception("stored service results: could not record the tables of %s", table_id)
 
 
 def materialized_withheld(row: Mapping[str, Any] | None, *, resolver: Any = None) -> bool:

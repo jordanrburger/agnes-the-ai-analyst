@@ -863,6 +863,12 @@ def _step_pull(workspace: Path, *, server_url: str, token: str, quiet: bool, rep
         # Without this, a cost-cap skip is silently invisible on the one
         # surface where nothing printed to a terminal could ever be read
         # (Devin review, PR #2618, round 2 finding 2).
+        passthrough_removed = list(getattr(result, "passthrough_removed", []) or [])
+        if passthrough_removed:
+            from cli.query_hints import passthrough_copies_removed_notice
+
+            unattributed = list(getattr(result, "passthrough_unattributed", []) or [])
+            detail += f"; {passthrough_copies_removed_notice(passthrough_removed, unattributed)}"
         auto_snapshotted = list(getattr(result, "access_policy_auto_snapshots", []) or [])
         if auto_snapshotted:
             detail += f"; auto-fetched your own filtered slice of {len(auto_snapshotted)} access-policied table(s)"

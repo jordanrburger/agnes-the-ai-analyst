@@ -1735,6 +1735,17 @@ def test_a_viewer_entry_cached_in_passthrough_stays_served_after_switching_back(
     assert live.snapshot(pub, "sessions", viewer=VIEWER)["rows"] == [[1]]
 
 
+def test_a_shared_snapshot_of_a_service_table_is_served_next_to_a_passthrough_table(svc, repos, live, monkeypatch):
+    live._catalog = BigQueryCatalog()
+    _set_table_modes(monkeypatch, web_sessions="service", mat_sessions="passthrough")
+    _records_service_bases(monkeypatch, live.runner, [("data-prj", "ops", "web_src")])
+    pub = _bq_shared_artifact(svc, repos, live)
+    live.refresh_shared(pub, actor_user_id="u1")
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact: None)
+
+    assert live.snapshot(pub, "sessions")["rows"] == [[1]]
+
+
 def test_a_shared_snapshot_is_refused_when_only_its_own_table_turns_passthrough(svc, repos, live, monkeypatch):
     from src.source_access.refusals import SourceAccessRefusal
 
@@ -1747,3 +1758,16 @@ def test_a_shared_snapshot_is_refused_when_only_its_own_table_turns_passthrough(
 
     with pytest.raises(SourceAccessRefusal):
         live.snapshot(pub, "sessions")
+
+
+def test_viewer_cache_stamps_the_mode_of_the_tables_it_reads(svc, repos, live, monkeypatch):
+    live._catalog = BigQueryCatalog()
+    pub = _bq_viewer_artifact(svc, repos, live, monkeypatch)
+    _set_table_modes(monkeypatch, web_sessions="service", mat_sessions="passthrough")
+    _records_service_bases(monkeypatch, live.runner, [("data-prj", "ops", "web_src")])
+    live.refresh_viewer(pub, viewer=VIEWER)
+    assert live.snapshot(pub, "sessions", viewer=VIEWER)["rows"] == [[1]]
+
+    _set_table_modes(monkeypatch, web_sessions="passthrough")
+
+    assert live.snapshot(pub, "sessions", viewer=VIEWER) is None
