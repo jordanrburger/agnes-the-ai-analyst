@@ -1,6 +1,6 @@
 # Living register — content system
 
-- Reference: `agnes/living-register@1`
+- Reference: `agnes/living-register@2`
 - Publisher: Agnes (built in)
 - Provenance: product release, built into Agnes
 
@@ -18,35 +18,49 @@ A register, tracker or watch list that is updated over time.
 
 ## When not to use
 
-An append-only log or daily brief (that needs application behaviour, not a document).
+A narrative update or an append-only event log; this document records the current state of each item.
 
 ## Method (writing steps)
 
 1. **Define identity and status.** Decide what makes an item unique and which status transitions are allowed before the first entry.
 2. **Reconcile, never drop.** Reconcile new evidence against existing entries; never silently remove an item, close it with a reason.
-3. **Record the change.** Add every update and every unresolved contradiction to the changes section.
+3. **Check freshness.** Compare each item's last-verified date with the stale threshold and flag what exceeds it.
+4. **Record the change.** Add every update and every unresolved contradiction to the changes section.
 
 ## Lead
 
-How many items are open, how many changed since the last version, and the one that needs attention.
+Open items, items changed since the last version, and the one needing attention. Bad: "Register updated." Good: "14 open, 3 changed; R-07 is overdue and unowned."
 At most 80 words before the first section.
 
 ## Sections, in order
 
 Put each section's marker on its own line directly before the section's heading. Write the heading in the document's own language.
 
-- `<!-- cs:guide -->` **How to use this register** — What belongs here, and how is it maintained? (required; at most 200 words)
+- `<!-- cs:guide -->` **How to use this register** — What belongs here, and how is it maintained? (required; at most 300 words)
+  Inclusion rule, item identity, statuses and transitions, maintainer, review cadence and stale threshold.
 - `<!-- cs:register -->` **Register** — Which items are tracked, with id, status, owner and evidence? (required)
+  Columns: ID, item, status, priority, owner, next action, due date, last verified, evidence. Actionable items first; closed items keep reason and date; merged IDs are linked.
 - `<!-- cs:watch-points -->` **Watch points** — What should the reader keep an eye on? (optional; at most 250 words)
-- `<!-- cs:changes -->` **Changes** — What changed in this version, and what contradictions remain? (required)
+  Items to watch, with the trigger that would escalate each.
+- `<!-- cs:changes -->` **Changes** — What changed in this version, and what contradictions remain? (required; at most 250 words)
+  Changed IDs, old to new, reason, date and open contradictions. The first publication says Initial baseline.
+- `<!-- cs:appendix -->` **Appendix** — What supports the main text without changing its conclusion? (optional; at most 1500 words)
+  Detailed method, sources, raw tables and history, referenced from the body; decisive caveats stay in the main text.
 
 ## Hierarchy
 
-The register table is the document. Item history and long evidence go into a collapsible block per item or into Changes.
+The register table is the document. Item history and long evidence go into a collapsible block per item, into Changes or the appendix.
 
 ## Voice
 
 - Every item has an id, a status, an owner and evidence.
+- Name the primary reader and what they already know; define terms they may not know.
+- Title the document by its subject and its finding, choice or task, never a generic label such as "Overview".
+- Show owner, status, updated date and evidence-as-of date near the top.
+- Cite each consequential claim with the inspected source, its date or version and a precise locator.
+- State confidence with its reason; never invent probabilities.
+- Give each visual a takeaway caption and a text equivalent; never rely on colour alone.
+- Every commitment names an owner, a deadline and completion evidence; an unknown one is marked unassigned. An operational step uses timing relative to its trigger instead of a date.
 - Label the evidence status of a consequential claim (verified, inferred or unverified) and say what it rests on; ordinary statements need no label.
 - Cite what you actually inspected (a query, a file, a page, a person); never cite what you only expect to exist.
 - No empty sections and no filler. Every sentence must change what the reader knows or does.
@@ -58,13 +72,16 @@ Banned phrases: “delve”, “it is important to note”, “in today's fast-p
 
 ## Visuals
 
-The register is a table; add a status summary only when there are more than twenty items.
+The register is a table. Whatever its size, summarise the urgent, overdue and stale items above it.
 
 ## Checklist before publishing
 
 - [ ] No item disappeared without a recorded closure.
-- [ ] Every item has an owner.
+- [ ] Every item names an owner or explicitly says Unassigned.
 - [ ] Changes lists every update in this version.
+- [ ] Counts in the lead reconcile with the register.
+- [ ] Stale and unassigned items are visible.
+- [ ] The reader can find the conclusion, its limits and their next action without reading the appendix.
 - [ ] Every consequential claim says whether it is verified, inferred or unverified.
 - [ ] Every source named was actually inspected.
 - [ ] No section is empty and no sentence is filler.

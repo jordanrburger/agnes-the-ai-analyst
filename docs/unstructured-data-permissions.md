@@ -174,12 +174,29 @@ Every failure mode — a renamed class, a stale pin, an owner who lost the class
 an unresolvable identity — degrades to least-privileged. It never degrades to
 "unchecked".
 
+**The ranking is a hierarchy.** Holding a class also lets a caller read claims
+written only for the classes below it, so a `full` reader who is not in the
+`redacted` groups still sees a claim that exists only as a `redacted` variant.
+Nothing flows upward: a `redacted` reader never sees a claim written only for
+`full`. The top class's groups therefore need not be a subset of the lower
+classes' groups. `src/audience_classes.py` keeps the two questions apart:
+`audience_classes_for_caller` answers which classes a caller *holds* (the
+table above; the document-text rule below keys off it), and
+`audience_classes_readable_by_caller` expands that to every class the caller
+*reads* (the held class and all lower ones), which is what the graph
+visibility predicate binds.
+
 What tiering actually changes:
 
 1. **Node-graph reads.** Claims are tagged with an audience at index time. The
    filter is one SQL predicate applied before `LIMIT`, and where several
    variants of the same claim exist, the caller gets the most privileged one
-   they hold.
+   they hold. Graph Ingest refuses a batch (`422`, reason
+   `unknown_audience_tier`) whose `evidence[].audience` is not one of the
+   document's collection's classes, and a collection with no classes accepts
+   no audience tag at all. The same quote in the same document may be written
+   once per audience: the claim's identity includes its audience, so a second
+   variant is stored next to the first instead of being dropped.
 2. **Document text.** For a tiered collection, raw bytes, the text preview and
    `/api/collections/search` snippets are served only to a caller holding the
    collection's **top** class (or an admin). Everyone else gets the collection's

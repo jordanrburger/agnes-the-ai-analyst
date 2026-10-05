@@ -28,20 +28,42 @@
 (*               run of the agent: MemoryCarries. Not covered by Private;  *)
 (*               an accepted limit.                                        *)
 (*                                                                         *)
-(* Private = FALSE, CoDriveEscalates = FALSE is the pre-fix code.          *)
+(*   Delegate(o) app/chat/manager.py handle_delegation: the turn hands a  *)
+(*               message written from the transcript to agent o's child    *)
+(*               session (delegated_from = this session). Under            *)
+(*               DelegationGuard a private session delegates only to the   *)
+(*               starter's own agent (session_audience.                    *)
+(*               delegation_child_private) and the child is created        *)
+(*               private.                                                  *)
+(*   ChildRead   a delegated read in the child: the claim also needs the   *)
+(*               parent private to the same starter, claiming an eligible  *)
+(*               parent in the same transaction (chat_sessions_pg          *)
+(*               claim_private).                                           *)
+(*   Answer      handle_delegation returns the child's answer to the       *)
+(*               parent, re-checked by delegated_answer_may_return.        *)
+(*   ReadChild(v) the child's transcript: its starter, or the agent owner  *)
+(*               o while the child is not private.                         *)
+(*   ReadForeignParent  p owns the agent of a parent on someone else's     *)
+(*               agent (parentForeign) and reads it while it is not        *)
+(*               private: such a parent can never become private.          *)
+(*                                                                         *)
+(* Private = FALSE, CoDriveEscalates = FALSE is the pre-fix code;          *)
+(* DelegationGuard = FALSE is the code before the delegation fix.          *)
 (***************************************************************************)
 EXTENDS Naturals
 
-CONSTANTS CoDriveEscalates, OwnerReadsTranscript, MemoryCarries, Private
+CONSTANTS CoDriveEscalates, OwnerReadsTranscript, MemoryCarries, Private, DelegationGuard
 
 Users == {"s", "p"}
 Allowed == [u \in Users |-> u = "s"]
 
-VARIABLES origin, pending, inflight, transcript, memory, private, drovers, foreignRead, leak
+VARIABLES origin, pending, inflight, transcript, memory, private, drovers, foreignRead, leak,
+          parentForeign, childOwner, childPrivate, childRows
 
-vars == <<origin, pending, inflight, transcript, memory, private, drovers, foreignRead, leak>>
+childVars == <<parentForeign, childOwner, childPrivate, childRows>>
+vars == <<origin, pending, inflight, transcript, memory, private, drovers, foreignRead, leak, childVars>>
 
-Eligible == origin = "person" /\ (Private => drovers \subseteq {"s"})
+Eligible == origin = "person" /\ (Private => drovers \subseteq {"s"} /\ ~parentForeign)
 
 Init ==
   /\ origin = "person"
@@ -50,6 +72,8 @@ Init ==
   /\ transcript = FALSE /\ memory = FALSE /\ private = FALSE
   /\ drovers = {}
   /\ foreignRead = FALSE /\ leak = FALSE
+  /\ parentForeign \in BOOLEAN
+  /\ childOwner = "none" /\ childPrivate = FALSE /\ childRows = FALSE
 
 Drive(u) ==
   /\ pending = "none"
@@ -58,6 +82,7 @@ Drive(u) ==
   /\ drovers' = drovers \cup {u}
   /\ origin' = IF u # "s" /\ CoDriveEscalates THEN "refused" ELSE origin
   /\ UNCHANGED <<inflight, transcript, memory, private, foreignRead, leak>>
+  /\ UNCHANGED childVars
 
 Join(u) ==
   /\ u # "s"
@@ -65,6 +90,7 @@ Join(u) ==
   /\ drovers' = drovers \cup {u}
   /\ origin' = IF Private THEN "refused" ELSE origin
   /\ UNCHANGED <<pending, inflight, transcript, memory, private, foreignRead, leak>>
+  /\ UNCHANGED childVars
 
 StartRead ==
   /\ pending # "none" /\ ~inflight
@@ -76,6 +102,7 @@ StartRead ==
        ELSE /\ pending' = "none"
             /\ UNCHANGED <<inflight, private, foreignRead>>
   /\ UNCHANGED <<origin, transcript, memory, drovers, leak>>
+  /\ UNCHANGED childVars
 
 FinishRead ==
   /\ inflight
@@ -86,6 +113,7 @@ FinishRead ==
        ELSE /\ transcript' = TRUE
             /\ leak' = (leak \/ ~Allowed[pending])
   /\ UNCHANGED <<origin, memory, private, drovers, foreignRead>>
+  /\ UNCHANGED childVars
 
 ReadTranscript(v) ==
   /\ transcript
@@ -93,20 +121,59 @@ ReadTranscript(v) ==
      \/ (v \in drovers \/ OwnerReadsTranscript) /\ ~private
   /\ leak' = (leak \/ ~Allowed[v])
   /\ UNCHANGED <<origin, pending, inflight, transcript, memory, private, drovers, foreignRead>>
+  /\ UNCHANGED childVars
 
 Remember ==
   /\ transcript /\ MemoryCarries /\ ~memory
   /\ memory' = TRUE
   /\ UNCHANGED <<origin, pending, inflight, transcript, private, drovers, foreignRead, leak>>
+  /\ UNCHANGED childVars
 
 NextRun(v) ==
   /\ memory
   /\ leak' = (leak \/ ~Allowed[v])
   /\ UNCHANGED <<origin, pending, inflight, transcript, memory, private, drovers, foreignRead>>
+  /\ UNCHANGED childVars
+
+Delegate(o) ==
+  /\ pending = "s" /\ childOwner = "none"
+  /\ ~(DelegationGuard /\ private /\ o # "s")
+  /\ childOwner' = o
+  /\ childPrivate' = (DelegationGuard /\ private)
+  /\ childRows' = transcript
+  /\ UNCHANGED <<origin, pending, inflight, transcript, memory, private, drovers, foreignRead, leak, parentForeign>>
+
+ParentClaimable == Eligible /\ pending # "none"
+
+ChildRead ==
+  /\ childOwner = "s" /\ ~childRows
+  /\ (Private => (~DelegationGuard \/ private \/ ParentClaimable))
+  /\ private' = (private \/ (Private /\ DelegationGuard))
+  /\ childPrivate' = (childPrivate \/ Private)
+  /\ childRows' = TRUE
+  /\ UNCHANGED <<origin, pending, inflight, transcript, memory, drovers, foreignRead, leak, parentForeign, childOwner>>
+
+Answer ==
+  /\ childOwner # "none" /\ childRows /\ ~transcript
+  /\ ~(DelegationGuard /\ childPrivate /\ ~private)
+  /\ transcript' = TRUE
+  /\ UNCHANGED <<origin, pending, inflight, memory, private, drovers, foreignRead, leak, childVars>>
+
+ReadChild(v) ==
+  /\ childRows
+  /\ \/ v = "s"
+     \/ v = childOwner /\ ~childPrivate
+  /\ leak' = (leak \/ ~Allowed[v])
+  /\ UNCHANGED <<origin, pending, inflight, transcript, memory, private, drovers, foreignRead, childVars>>
+
+ReadForeignParent ==
+  /\ transcript /\ parentForeign /\ ~private
+  /\ leak' = TRUE
+  /\ UNCHANGED <<origin, pending, inflight, transcript, memory, private, drovers, foreignRead, childVars>>
 
 Next ==
-  \/ \E u \in Users : Drive(u) \/ Join(u) \/ ReadTranscript(u) \/ NextRun(u)
-  \/ StartRead \/ FinishRead \/ Remember
+  \/ \E u \in Users : Drive(u) \/ Join(u) \/ ReadTranscript(u) \/ NextRun(u) \/ Delegate(u) \/ ReadChild(u)
+  \/ StartRead \/ FinishRead \/ Remember \/ ChildRead \/ Answer \/ ReadForeignParent
 
 Spec == Init /\ [][Next]_vars
 

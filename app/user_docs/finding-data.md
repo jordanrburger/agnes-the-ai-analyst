@@ -57,7 +57,7 @@ This choice only matters if you work with {{ brand }} from the command line or C
 
 ## Table detail pages
 
-To open a table, open its data package in the Library and click the table name. A table page shows:
+To open a table, open its data package in the Library, expand the table's row and choose **Open table page**. A table page shows:
 
 - **Columns**: names, types, and whether a column can be empty. A **masked** label means an access policy hides that column's values from you.
 - **Preview data**: a small sample of real rows.
@@ -98,6 +98,8 @@ If there is nothing to show, the section says so, and why when it can: the file 
 The file list of a collection also says, under a file, when processing did not cover all of it. A spreadsheet or CSV is loaded as a table rather than read as text, so collection search finds it by its name only and its contents are queried as a table; a workbook with several sheets becomes one table per sheet, and a sheet that could not be loaded is named. An e-mail lists the attachments it skipped. An image that is still waiting says whether no vision model is configured or its last call failed. A scanned PDF with no text layer says so, because reading it needs OCR.
 
 The section shows only what you are allowed to see. If a file was shared with you on its own, you see what that file says, but nothing from the other files in its collection. Some rows may then read **Unnamed**, when the graph cannot tell which name this particular file used.
+
+Some collections from a connected source keep their facts at several access levels, for example a full version and a redacted one. You then see the most detailed version your level allows. A higher level also sees facts that were written only for the levels below it, but a lower level never sees a version written for a level above it.
 
 ### Spreadsheets and CSV files as tables
 

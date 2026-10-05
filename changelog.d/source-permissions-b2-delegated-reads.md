@@ -16,6 +16,14 @@
   (shared or co-driven conversations, someone else's shared agent, Slack
   channel threads) is refused `403 session_not_private`; inviting someone into
   a conversation marks it `shared` first, so the two can never both happen.
+  Delegation (`@delegate`) follows the rule both ways: a private session
+  delegates only to the starter's own agent (otherwise the result is
+  `denied`, `session_private`) and its child is created private; a delegated
+  child reads as the person only when its parent is private to the same
+  starter, and the answer goes back only while that holds. An admin viewing
+  as the starter gets `404` on the private session's transcript, files and
+  `/api/v1/sessions/{id}` routes, and `GET /api/chat/sessions` leaves the
+  private session out of the list.
   A web co-drive participant's turn marks the session `foreign_driver`, as the
   API drive path does. Audit action `source_access.session_private`. Agent
   memory notebooks and artifacts an agent publishes from the rows can still
@@ -116,8 +124,14 @@
 ### Internal
 - New Alembic revision `0203_chat_session_private_since`:
   `chat_sessions.private_since`, set once by the claim that makes a session
-  private before its first delegated read. The TLA+ model `SessionFlow.tla`
-  pins the private-session rule.
+  private before its first delegated read; a concurrent first claim audits
+  once.
+- New Alembic revision `0204_chat_session_delegated_from`:
+  `chat_sessions.delegated_from` records the session a delegate child was
+  spawned from, so the claim can require that parent to be private to the
+  same starter. The TLA+ model `SessionFlow.tla` pins the private-session
+  rule, delegation included (`SessionFlow__delegation.cfg` shows the leak
+  before the fix).
 - New Alembic revision `0202_source_cred_generation_seq`: the credential
   generation comes from the sequence `source_user_credentials_generation_seq`
   (existing rows renumbered from it), so a disconnect and reconnect never

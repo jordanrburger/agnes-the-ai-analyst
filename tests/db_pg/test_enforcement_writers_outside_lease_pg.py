@@ -143,3 +143,86 @@ def test_a_non_bigquery_registration_cannot_take_over_a_bigquery_row_over_http(p
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["reason"] == "table_id_taken"
     assert r.json()["detail"]["table_id"] == "bq.fin.ue"
+
+
+def _bigquery_row_is_intact(table_id: str, bucket: str) -> None:
+    from src.repositories import table_registry_repo
+
+    row = table_registry_repo().get(table_id)
+    assert row["source_type"] == "bigquery"
+    assert row["bucket"] == bucket
+    assert row["query_mode"] == "remote"
+
+
+def _data_app_owner(pg_app, monkeypatch):
+    from app.auth.jwt import create_access_token
+    from app.instance_config import load_instance_config, reset_cache
+    from src.repositories import (
+        data_apps_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+        users_repo,
+    )
+
+    cfg = {**load_instance_config(), "data_apps": {"enabled": True}}
+    monkeypatch.setattr("app.instance_config.load_instance_config", lambda: cfg, raising=False)
+    reset_cache()
+    users_repo().create(id="owner1", email="owner@test.local", name="Owner")
+    app_id = data_apps_repo().create(slug="survey", name="Survey", owner_user_id="owner1")
+    authors = user_groups_repo().create(name="App authors", description="test")
+    user_group_members_repo().add_member("owner1", authors["id"], source="system_seed")
+    resource_grants_repo().create(
+        group_id=authors["id"], resource_type="data_app_authoring", resource_id="data_app_authoring"
+    )
+    return app_id, create_access_token("owner1", "owner@test.local")
+
+
+@pytest.mark.parametrize("bucket_is_the_app", [False, True])
+def test_a_data_app_table_cannot_take_over_a_bigquery_row_over_http(pg_app, monkeypatch, bucket_is_the_app):
+    from src.repositories import table_registry_repo
+
+    app_id, owner_token = _data_app_owner(pg_app, monkeypatch)
+    bucket = app_id if bucket_is_the_app else "fin"
+    table_registry_repo().register(
+        id="app_survey_answers",
+        name="app_survey_answers",
+        source_type="bigquery",
+        bucket=bucket,
+        source_table="answers",
+        query_mode="remote",
+    )
+
+    r = pg_app["client"].put(
+        "/api/data-apps/survey/tables/answers",
+        json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
+        headers=_auth(owner_token),
+    )
+
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert "table_id_taken" in (detail.get("reason"), detail.get("error"))
+    _bigquery_row_is_intact("app_survey_answers", bucket)
+
+
+def test_a_collection_upload_cannot_take_over_a_bigquery_row(pg_app, tmp_path, monkeypatch):
+    from src.ingest.tabular import ingest_tabular
+    from src.repositories import table_registry_repo
+    from src.repository_errors import BigQueryRegistryIdTaken
+
+    monkeypatch.setenv("DATA_DIR", str(pg_app["data_dir"]))
+    table_registry_repo().register(
+        id="collection_c1_sales_abcd1234",
+        name="sales",
+        source_type="bigquery",
+        bucket="fin",
+        source_table="sales",
+        query_mode="remote",
+    )
+    upload = tmp_path / "sales.csv"
+    upload.write_text("a,b\n1,2\n")
+
+    with pytest.raises(BigQueryRegistryIdTaken):
+        ingest_tabular("c1", "cf_abcd1234ef", str(upload), "csv", filename="sales.csv", rebuild=False)
+
+    _bigquery_row_is_intact("collection_c1_sales_abcd1234", "fin")

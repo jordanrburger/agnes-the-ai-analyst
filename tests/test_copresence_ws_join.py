@@ -557,3 +557,30 @@ def test_a_co_drivers_turn_marks_the_session_driven_by_someone_else(co_ws_app, f
                 break
             time.sleep(0.05)
     assert marked == [co_id]
+
+
+def test_forking_a_private_session_is_refused_before_any_copy(co_ws_app, monkeypatch):
+    from src.source_access import session_audience
+
+    client, co_id, _owner_tk, collab_tk, _stranger_tk = co_ws_app
+    monkeypatch.setattr(session_audience, "is_private", lambda sid: sid == co_id)
+    copies: list[str] = []
+    monkeypatch.setattr(
+        client.app.state.chat_repo, "fork_co_session_to_private", lambda **kw: copies.append(kw) or "chat_copy"
+    )
+    r = client.post(f"/api/chat/{co_id}/fork", headers={"Authorization": f"Bearer {collab_tk}"})
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["reason"] == "session_private"
+    assert copies == []
+
+
+def test_forking_a_session_that_is_not_private_still_copies(co_ws_app, monkeypatch):
+    client, co_id, _owner_tk, collab_tk, _stranger_tk = co_ws_app
+    copies: list[dict] = []
+    monkeypatch.setattr(
+        client.app.state.chat_repo, "fork_co_session_to_private", lambda **kw: copies.append(kw) or "chat_copy"
+    )
+    r = client.post(f"/api/chat/{co_id}/fork", headers={"Authorization": f"Bearer {collab_tk}"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"session_id": "chat_copy"}
+    assert [c["source_session_id"] for c in copies] == [co_id]

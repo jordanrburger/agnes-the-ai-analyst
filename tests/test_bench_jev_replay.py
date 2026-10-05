@@ -116,7 +116,12 @@ def test_single_linkage_chains_two_clients_engagements(run):
     mapping = J.merge_map(run["base"], run["pairs"], 0.75, linkage="single")
     assert any({_OSPREY, _VANTABLE} <= c for c in _clusters(mapping))
     b = _board(run, J.apply_merges(run["base"], mapping))
-    assert (b.edge_f1, b.node_f1_relaxed) == pytest.approx((0.393, 0.391), abs=5e-4)
+    assert (b.edge_f1, b.node_f1_relaxed) == pytest.approx((0.393, 0.400), abs=5e-4)
+    alone = _board(run, run["base"])
+    assert b.er_under_merge == 0.0 < b.er_over_merge
+    assert b.er_collapse < 1.0
+    assert alone.er_collapse == 0.0
+    assert b.er_conflict_rate_per_1000_docs > alone.er_conflict_rate_per_1000_docs
 
 
 def test_complete_linkage_keeps_them_apart_and_resolves_the_planted_trap(run):
@@ -127,13 +132,15 @@ def test_complete_linkage_keeps_them_apart_and_resolves_the_planted_trap(run):
         trap["canonical_id"], trap["canonical_id"]
     ), "the planted entity-resolution trap is an expected merge"
     b = _board(run, J.apply_merges(run["base"], mapping))
-    assert (b.edge_f1, b.node_f1_relaxed) == pytest.approx((0.375, 0.426), abs=5e-4)
+    assert (b.edge_f1, b.node_f1_relaxed) == pytest.approx((0.375, 0.435), abs=5e-4)
+    alone = _board(run, run["base"])
+    assert (b.er_under_merge, b.er_over_merge, b.er_collapse) == (0.0, 0.0, 1.0)
+    assert alone.er_under_merge == 1.0
+    assert b.node_f1_relaxed > alone.node_f1_relaxed
+    assert b.er_purity > alone.er_purity
 
 
 def test_gate_then_complete_adjudication_is_no_better_than_the_gate(run):
-    """Adjudication adds nothing to EDGE F1 under the bench's exact-id scorer,
-    even when its merges are right -- see issue #2957 for why that is a scorer
-    limitation. Pinned here so a fix to the scorer shows up as a change."""
     mapping = J.merge_map(run["base"], run["pairs"], 0.75, linkage="complete")
     b = _board(run, J.apply_merges(J.apply_gate(run["base"], run["gate"], 0.5), mapping))
     assert b.edge_f1 == pytest.approx(0.429, abs=5e-4)

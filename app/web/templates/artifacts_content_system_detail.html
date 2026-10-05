@@ -1,0 +1,108 @@
+{% extends "base_page.html" %}
+{% block title %}{{ title }} — Content systems — {{ config.INSTANCE_NAME }}{% endblock %}
+
+{% set page_hero_eyebrow = "Content systems" %}
+{% set page_hero_title = title %}
+{% set page_hero_plain = True %}
+{% set page_hero_subtitle = ref %}
+
+{% block head_extra %}
+{% include "_content_systems_styles.html" %}
+{% endblock %}
+
+{% block toolbar %}
+{% include "_artifacts_toolbar.html" %}
+{% endblock %}
+
+{% block page %}
+<div class="artifacts-content-system-page">
+  <p class="csg-note csg-use" id="cs-use">Use it: <code>agnes artifact create … --content-system {{ ref }}</code>, or ask your agent to publish with this content system.</p>
+  {% if latest_ref %}
+  <p class="csg-note" id="cs-older-version">This is an older version. The worked example belongs to the latest version, <a href="/artifacts/content-systems/{{ latest_link }}">{{ latest_ref }}</a>.</p>
+  {% endif %}
+  {% if example %}
+  {{ ds.tabs(kind='button', aria_label='Content system views', items=[
+       {'label': 'Worked example', 'data_tab': 'example', 'active': True},
+       {'label': 'Guide', 'data_tab': 'guide', 'active': False},
+     ]) }}
+  {% endif %}
+  <section class="csg-section csg-tabpanel" id="cs-guide"{% if example %} hidden{% endif %}>
+    <h2>Guide</h2>
+    <p>
+      {% if builtin %}<span class="badge badge--success">Built in</span>{% else %}<span class="badge badge--info">Store</span>{% endif %}
+      <code>{{ ref }}</code> · {{ publisher }} · {{ provenance }}
+    </p>
+    <p>{{ cs.purpose }}</p>
+    {% if cs.when_to_use %}<h3>When to use</h3><p>{{ cs.when_to_use }}</p>{% endif %}
+    {% if cs.when_not_to_use %}<h3>Not for</h3><p>{{ cs.when_not_to_use }}</p>{% endif %}
+
+    {% if cs.method %}
+    <h3>Method</h3>
+    <ol>
+      {% for m in cs.method %}<li><strong>{{ m.step }}.</strong> {{ m.instruction }}</li>{% endfor %}
+    </ol>
+    {% endif %}
+
+    {% if cs.lead %}
+    <h3>Lead</h3>
+    <p>{{ cs.lead.guidance }}{% if cs.lead.max_words %} Up to {{ cs.lead.max_words }} words.{% endif %}</p>
+    {% endif %}
+
+    <h3>Sections</h3>
+    <table class="csg-table">
+      <thead><tr><th>Section</th><th>Presence</th><th>Word budget</th><th>Guidance</th></tr></thead>
+      <tbody>
+        {% for s in cs.sections %}
+        <tr>
+          <td>{{ s.title }}</td>
+          <td>{{ s.presence }}</td>
+          <td>{{ s.max_words if s.max_words else '—' }}</td>
+          <td>{{ s.answers }}{% if s.guidance %} {{ s.guidance }}{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    {% if cs.hierarchy %}<h3>Hierarchy</h3><p>{{ cs.hierarchy }}</p>{% endif %}
+
+    {% if cs.voice %}
+    <h3>Voice</h3>
+    {% if cs.voice.rules %}<ul>{% for r in cs.voice.rules %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
+    {% if cs.voice.banned_phrases %}<p>Avoid: {{ cs.voice.banned_phrases | join(', ') }}.</p>{% endif %}
+    {% endif %}
+
+    {% if cs.visuals %}<h3>Visuals</h3><p>{{ cs.visuals }}</p>{% endif %}
+
+    {% if cs.checklist %}
+    <h3>Checklist</h3>
+    <ul>{% for item in cs.checklist %}<li>{{ item }}</li>{% endfor %}</ul>
+    {% endif %}
+
+    {% if cs.variants %}
+    <h3>Variants</h3>
+    <ul>{% for v in cs.variants %}<li><strong>{{ v.title }}.</strong> {{ v.when }}</li>{% endfor %}</ul>
+    {% endif %}
+
+  </section>
+
+  {% if example %}
+  <section class="csg-section csg-tabpanel" id="cs-example-section">
+    <p class="csg-note">A worked example: a fictional company written in this content system.</p>
+    <label class="csg-struct"><input type="checkbox" id="cs-struct-toggle" checked> Show structure</label>
+    <div class="csg-example" id="cs-example-doc" data-sections="{{ cs.sections | tojson | forceescape }}"></div>
+    <details class="csg-raw">
+      <summary>Show the Markdown</summary>
+      <pre id="cs-example-src">{{ example }}</pre>
+      {{ ds.button('Copy Markdown', variant='secondary', id='cs-example-copy', attrs='data-copy-target="cs-example-src"') }}
+    </details>
+  </section>
+  {% endif %}
+</div>
+{% include "_content_system_add_modal.html" %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ static_url('vendor/marked.min.js') }}"></script>
+<script src="{{ static_url('js/components/markdown_safe.js') }}"></script>
+<script src="{{ static_url('js/artifacts_content_systems.js') }}" defer></script>
+{% endblock %}

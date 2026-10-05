@@ -188,6 +188,8 @@ class ChatRepository:
         profile_context: Optional[dict] = None,
         origin: Optional[str] = None,
         memory_off: bool = False,
+        delegated_from: str | None = None,
+        private: bool = False,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id instead of taking a
         generated ``chat_<hex>`` one. Needed when an external turn engine
@@ -214,7 +216,13 @@ class ChatRepository:
                 profile_context=profile_context,
                 origin=origin,
                 memory_off=memory_off,
+                delegated_from=delegated_from,
+                private=private,
             )
+        if private:
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("private chat sessions")
         if memory_off:
             from src.repositories import RequiresPostgresBackend
 
@@ -516,7 +524,7 @@ class ChatRepository:
         allowed_origins: list[str],
         legacy_surfaces: list[str],
         legacy_slack: str,
-    ) -> bool | None:
+    ) -> list[str] | None:
         if self._sessions_pg is None:
             from src.repository_errors import RequiresPostgresBackend
 

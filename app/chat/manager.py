@@ -82,6 +82,7 @@ from src.repositories import (
     users_repo,
 )
 from src.source_access import session_audience
+from src.source_access.refusals import SourceAccessRefusal
 from src.source_access.session_origin import inherited_origin
 
 if TYPE_CHECKING:  # import cost only where it is free
@@ -798,6 +799,7 @@ class LiveSession:
     # late-seated sinks and persisted as an interrupted message on forced
     # death. Cleared when the turn's assistant_message lands.
     turn_buffer: list[dict] = field(default_factory=list)
+    live_activity: dict | None = None
     #: Approval decisions that arrived BEFORE the ``tool_call`` they are
     #: about, keyed by ``tool_use_id``. The native runner's gate resolves
     #: inside the SDK's PreToolUse callback while the turn loop is handing
@@ -1152,6 +1154,22 @@ class Delivery(NamedTuple):
         return self.outcome in (DeliveryOutcome.ACCEPTED_LOCAL, DeliveryOutcome.PUBLISHED)
 
 
+_ACTIVITY_RETIRING_FRAME_TYPES = frozenset(
+    {
+        "token",
+        "tool_call",
+        "tool_result",
+        "assistant_message",
+        "done",
+        "error",
+        "cancelled",
+        "approval_request",
+        "question_request",
+        "confirmation_required",
+    }
+)
+
+
 def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> bool:
     """Stamp a resolved approval's decision onto the buffered ``tool_call`` it
     was about, so the transcript keeps a trace of it.
@@ -1273,6 +1291,15 @@ class _HarvestGate:
     def __init__(self) -> None:
         self.lock = asyncio.Lock()
         self.waiters = 0
+
+
+def _delegation_link(delegated_from: str | None, private: bool) -> dict:
+    link: dict = {}
+    if delegated_from is not None:
+        link["delegated_from"] = delegated_from
+    if private:
+        link["private"] = True
+    return link
 
 
 class ChatManager:
@@ -2073,6 +2100,8 @@ class ChatManager:
         memory_off: bool = False,
         keep_session_ids: set[str] | None = None,
         origin: str | None = None,
+        delegated_from: str | None = None,
+        private: bool = False,
     ) -> ChatSession:
         """``keep_session_ids``: sessions the empty-session sweep below must
         spare for THIS create even though they are neither live nor the
@@ -2200,6 +2229,7 @@ class ChatManager:
             profile_context=profile_context_json,
             origin=origin if origin is not None else _default_origin_for_surface(surface, agent_id),
             memory_off=memory_off,
+            **_delegation_link(delegated_from, private),
         )
         # Record it in-process only where the backend cannot and the
         # fail-closed fallback would get it wrong — in practice an agent-API
@@ -2918,6 +2948,8 @@ class ChatManager:
         await self._replay_pending_approvals_to(live, ws)
         for frame in list(live.turn_buffer):
             await ws.send_json(frame)
+        if live.live_activity is not None:
+            await ws.send_json(live.live_activity)
         if is_primary:
             live.sinks.insert(0, SinkEntry(participant_email=live.user_email, sink=ws))
         else:
@@ -4380,6 +4412,8 @@ class ChatManager:
         # Snapshot first to avoid racing the pump task.
         for frame in list(live.turn_buffer):
             await sink.send_json(frame)
+        if live.live_activity is not None:
+            await sink.send_json(live.live_activity)
         # …and any approval card still waiting for an answer (separate
         # state: it outlives the turn it was raised in).
         await self._replay_pending_approvals_to(live, sink)
@@ -5176,6 +5210,10 @@ class ChatManager:
             # frames ride too so a refresh mid-approval re-renders the pending
             # card (request + any resolution, reconciled client-side by
             # request_id).
+            if ftype == "activity":
+                live.live_activity = frame
+            elif ftype in _ACTIVITY_RETIRING_FRAME_TYPES:
+                live.live_activity = None
             if ftype in ("token", "tool_call", "tool_result"):
                 live.turn_buffer.append(frame)
             elif ftype == "approval_resolved":
@@ -5343,6 +5381,7 @@ class ChatManager:
                 # trace and the usage row price one turn identically.
                 self._close_turn(live, frame)
                 live.turn_buffer.clear()
+                live.live_activity = None
                 live.unpaired_approvals.clear()
                 if live.turn_in_flight:
                     self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
@@ -5370,6 +5409,7 @@ class ChatManager:
                 # cancelled or errored turn); a no-op after one.
                 self._close_turn(live, frame)
                 live.turn_buffer.clear()
+                live.live_activity = None
                 live.unpaired_approvals.clear()
                 if live.turn_in_flight:
                     self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
@@ -6439,6 +6479,7 @@ class ChatManager:
             self._close_turn(live, {"type": "done"})
             raise
         live.turn_buffer.clear()
+        live.live_activity = None
         live.unpaired_approvals.clear()
         live.turn_in_flight = True
         live.turn_interrupted_notice_persisted = False
@@ -7006,6 +7047,24 @@ class ChatManager:
         live.last_activity = datetime.now(UTC)
         return True
 
+    @staticmethod
+    def _private_delegation_denied(chat_id: str, target_slug: str, caller_email: str) -> dict:
+        write_audit(
+            user_email=caller_email,
+            action="chat.delegation_denied",
+            details={"session_id": chat_id, "target_slug": target_slug, "reason": "session_private"},
+        )
+        return {
+            "status": "denied",
+            "reason": "session_private",
+            "agent_slug": target_slug,
+            "answer": None,
+            "message": (
+                "This conversation read data as you, so it can hand work only to your own agents. "
+                f"Start a new conversation to ask '{target_slug}'."
+            ),
+        }
+
     async def handle_delegation(
         self,
         chat_id: str,
@@ -7126,6 +7185,17 @@ class ChatManager:
                 "message": f"You are not permitted to run agent '{target_slug}'.",
             }
 
+        try:
+            child_private = await asyncio.to_thread(
+                session_audience.delegation_child_private,
+                chat_id,
+                caller_user_id=caller_user_id,
+                caller_email=caller_email,
+                target_owner_id=target.get("owner_user_id"),
+            )
+        except SourceAccessRefusal:
+            return self._private_delegation_denied(chat_id, target_slug, caller_email)
+
         from app.api.broker_agent_policy import check_budget
 
         year_month = datetime.now(UTC).strftime("%Y-%m")
@@ -7154,6 +7224,8 @@ class ChatManager:
                 agent_id=target["id"],
                 delegation_depth=live.delegation_depth + 1,
                 origin=await asyncio.to_thread(inherited_origin, chat_id),
+                delegated_from=chat_id,
+                private=child_private,
             )
         except ConcurrencyCapHit:
             return {
@@ -7179,6 +7251,25 @@ class ChatManager:
         )
 
         answer = sink.answer
+        if answer and not await asyncio.to_thread(session_audience.delegated_answer_may_return, chat_id, child.id):
+            write_audit(
+                user_email=caller_email,
+                action="chat.delegation_denied",
+                details={
+                    "session_id": chat_id,
+                    "child_session_id": child.id,
+                    "target_slug": target_slug,
+                    "reason": "session_not_private",
+                },
+            )
+            return {
+                "status": "denied",
+                "reason": "session_not_private",
+                "agent_slug": target_slug,
+                "answer": None,
+                "child_session_id": child.id,
+                "message": SourceAccessRefusal("session_not_private").to_detail()["hint"],
+            }
         write_audit(
             user_email=caller_email,
             action="chat.delegation",
@@ -8303,6 +8394,7 @@ class ChatManager:
         # answer this method just persisted is what the run points at.
         self._close_turn(live, {"type": "done"}, reason="session_ended")
         live.turn_buffer.clear()
+        live.live_activity = None
         live.unpaired_approvals.clear()
         live.turn_in_flight = False
         live.turn_interrupted_notice_persisted = False

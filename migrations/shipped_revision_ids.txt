@@ -253,6 +253,9 @@
 0197_client_sessions
 0198_facets_knowledge_signals
 0199_memory_signals
+0200_client_sessions_identity_ix
+0201_wallet_notice_muted_kinds
+0202_claims_audience_unique
 0184_source_user_credentials
 0185_chat_session_origin
 0186_merge_source_access
@@ -262,5 +265,6 @@
 0201_bigquery_enforcement_epoch
 0202_source_cred_generation_seq
 0203_chat_session_private_since
+0204_chat_session_delegated_from
 0189_stored_result_bases
-0204_merge_stored_result_bases
+0205_merge_stored_result_bases

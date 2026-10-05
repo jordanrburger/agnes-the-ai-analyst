@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import exc as sa_exc
 from starlette.websockets import WebSocketState
 
+from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_chat
 from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat import inbound
@@ -97,6 +98,7 @@ from src.repositories import (
     user_journey_repo,
 )
 from src.session_purge import PurgeReport, purge_chat_sessions
+from src.source_access import session_audience
 from src.source_access.session_origin import mark_driven_by_foreign_principal, origin_for_request
 
 logger = logging.getLogger(__name__)
@@ -269,6 +271,7 @@ class CreateSessionBody(BaseModel):
     #: wired to it, which is why agents could be configured but not used.
     agent_slug: str | None = None
     memory_off: bool = False
+    attach_upload_ids: list[str] = Field(default_factory=list, max_length=8)
     #: A draft SKILL to make invokable in this session only — what backs the
     #: /skills builder's Preview. The skills catalog reports what is on disk
     #: in the session's project scope, so previewing a skill that exists
@@ -466,6 +469,7 @@ async def create_session(
                 detail={"kind": "profile_context_invalid", "hint": str(first.get("msg", ""))[:200]},
             ) from exc
     agent_id = _resolve_agent_id(body.agent_slug, user)
+    carried = uploads_for_new_chat(user, body.attach_upload_ids)
     try:
         s = await mgr.create_session(
             user_email=user["email"],
@@ -482,6 +486,7 @@ async def create_session(
         )
     except ConcurrencyCapHit as exc:
         raise _concurrency_cap_http(exc) from exc
+    attached = attach_uploads_to_new_chat(user["email"], carried, s.id) if carried else []
     ticket = _issue_ticket(s.id, user["email"])
     audit_params: dict[str, Any] = {"surface": body.surface}
     if body.profile:
@@ -523,6 +528,7 @@ async def create_session(
         # itself create.
         "agent_id": s.agent_id,
         "memory_off": bool(getattr(s, "memory_off", False) or False),
+        "attached_upload_ids": attached,
         "subject": subject,
         **({"artifact_chat": artifact_chat} if artifact_chat is not None else {}),
         "ws_ticket": ticket,
@@ -587,6 +593,10 @@ def _without_hidden_agents(user_id: str, rows: list[Any]) -> list[Any]:
     if not hidden:
         return rows
     return [s for s in rows if s.agent_id not in hidden]
+
+
+def _without_private_under_view_as(rows: list[Any], user: dict) -> list[Any]:
+    return [s for s in rows if not session_audience.hidden_under_view_as(s, user)]
 
 
 def _project_sessions(
@@ -991,7 +1001,7 @@ async def list_sessions(
             )
         else:
             found = repo.find_profile_session(user["email"], profile, subject, version=bound)
-        if found is None:
+        if found is None or session_audience.hidden_under_view_as(found, user):
             return []
 
         engine = _provider_cannot_refresh_persona(request)
@@ -1015,7 +1025,9 @@ async def list_sessions(
     agent_label_cache: dict[str, str] = {}
     paged = archived or all_ or limit is not None or cursor is not None
     if not paged:
-        sessions = _without_hidden_agents(user["id"], repo.list_sessions(user["email"]))
+        sessions = _without_private_under_view_as(
+            _without_hidden_agents(user["id"], repo.list_sessions(user["email"])), user
+        )
         subject_map = await asyncio.to_thread(_resolve_session_subjects, sessions, user)
         return _project_sessions(user["id"], sessions, agent_label_cache, _subject_resolver(subject_map))
 
@@ -1058,7 +1070,7 @@ async def list_sessions(
     next_cursor = encode_key_cursor((mode, *_session_sort_key(window[-1]))) if more and window else None
     # Project only the page (task-5-review Important 4): `_session_row` does
     # an agent-label lookup per distinct agent id.
-    window = _without_hidden_agents(user["id"], window)
+    window = _without_private_under_view_as(_without_hidden_agents(user["id"], window), user)
     subject_map = await asyncio.to_thread(_resolve_session_subjects, window, user)
     page = _project_sessions(user["id"], window, agent_label_cache, _subject_resolver(subject_map))
     return {"sessions": page, "next_cursor": next_cursor}
@@ -1769,6 +1781,8 @@ async def memory_next_actions(
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or not _is_owner_or_live_participant(repo, s, user):
+        raise HTTPException(404)
+    if session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
     message = _assistant_message_for_turn_or_404(repo, chat_id, turn_id)
     conn = getattr(request.state, "db", None)
@@ -2776,6 +2790,8 @@ async def list_messages(
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or (s.user_email != user["email"] and not _is_live_participant(repo, s, user)):
+        raise HTTPException(404)
+    if session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
     paged = limit is not None or cursor is not None
     if not paged:

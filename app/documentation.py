@@ -122,6 +122,12 @@ def _gate_chat_user_memory() -> bool:
     return chat_user_memory_available()
 
 
+def _gate_chat_data_overview() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("chat_data_overview"))
+
+
 def _gate_artifacts_list_preview() -> bool:
     from app.api.ui_previews import preview_enabled
 
@@ -148,6 +154,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "bigquery_passthrough": _gate_bigquery_passthrough,
     "wallet": _gate_wallet,
     "chat_user_memory": _gate_chat_user_memory,
+    "chat_data_overview": _gate_chat_data_overview,
 }
 
 

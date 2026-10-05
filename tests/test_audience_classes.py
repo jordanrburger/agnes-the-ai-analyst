@@ -176,6 +176,79 @@ class TestPlainUserResolution:
         assert out == {"col-tiered": frozenset({"full"})}
 
 
+class TestReadableAudienceClasses:
+    def test_top_class_holder_reads_every_tier(self, tmp_path, monkeypatch):
+        _bootstrap(tmp_path, monkeypatch)
+        top = _make_group("hier-top")
+        _make_user("h1", "h1@test.com")
+        _add_member("h1", top)
+        _seed_tiered_collection("hcol1", [("full", [top]), ("partial", []), ("redacted", [])])
+
+        from src.audience_classes import audience_classes_readable_by_caller
+
+        out = audience_classes_readable_by_caller({"id": "h1"}, ["hcol1"])
+        assert out == {"hcol1": frozenset({"full", "partial", "redacted"})}
+
+    def test_middle_class_holder_reads_own_and_lower_tiers_only(self, tmp_path, monkeypatch):
+        _bootstrap(tmp_path, monkeypatch)
+        middle = _make_group("hier-middle")
+        _make_user("h2", "h2@test.com")
+        _add_member("h2", middle)
+        _seed_tiered_collection("hcol2", [("full", []), ("partial", [middle]), ("redacted", [])])
+
+        from src.audience_classes import audience_classes_readable_by_caller
+
+        out = audience_classes_readable_by_caller({"id": "h2"}, ["hcol2"])
+        assert out == {"hcol2": frozenset({"partial", "redacted"})}
+
+    def test_holder_of_no_class_reads_nothing_and_collection_stays_present(self, tmp_path, monkeypatch):
+        _bootstrap(tmp_path, monkeypatch)
+        _make_user("h3", "h3@test.com")
+        _seed_tiered_collection("hcol3", [("full", []), ("redacted", [])])
+
+        from src.audience_classes import audience_classes_readable_by_caller
+
+        assert audience_classes_readable_by_caller({"id": "h3"}, ["hcol3"]) == {"hcol3": frozenset()}
+
+    def test_agent_pinned_to_top_reads_every_tier(self, tmp_path, monkeypatch):
+        _bootstrap(tmp_path, monkeypatch)
+        full = _make_group("hier-agent-full")
+        _make_user("hown", "hown@test.com")
+        _add_member("hown", full)
+        _create_agent("hagent", "hown")
+        _seed_tiered_collection("hcol4", [("full", [full]), ("redacted", [])])
+        _set_pin("hagent", {"hcol4": "full"})
+
+        from src.audience_classes import audience_classes_readable_by_caller
+
+        caller = _agent_principal("hagent", "hown")
+        out = audience_classes_readable_by_caller(caller, ["hcol4"])
+        assert out == {"hcol4": frozenset({"full", "redacted"})}
+
+    def test_unpinned_agent_reads_only_the_least_privileged_tier(self, tmp_path, monkeypatch):
+        _bootstrap(tmp_path, monkeypatch)
+        _make_user("hown2", "hown2@test.com")
+        _create_agent("hagent2", "hown2")
+        _seed_tiered_collection("hcol5", [("full", []), ("redacted", [])])
+
+        from src.audience_classes import audience_classes_readable_by_caller
+
+        caller = _agent_principal("hagent2", "hown2")
+        out = audience_classes_readable_by_caller(caller, ["hcol5"])
+        assert out == {"hcol5": frozenset({"redacted"})}
+
+    def test_held_classes_stay_exact_membership(self, tmp_path, monkeypatch):
+        _bootstrap(tmp_path, monkeypatch)
+        top = _make_group("hier-exact")
+        _make_user("h6", "h6@test.com")
+        _add_member("h6", top)
+        _seed_tiered_collection("hcol6", [("full", [top]), ("redacted", [])])
+
+        from src.audience_classes import audience_classes_for_caller
+
+        assert audience_classes_for_caller({"id": "h6"}, ["hcol6"]) == {"hcol6": frozenset({"full"})}
+
+
 class TestTopClassFor:
     def test_tiered_returns_most_privileged(self, tmp_path, monkeypatch):
         _bootstrap(tmp_path, monkeypatch)

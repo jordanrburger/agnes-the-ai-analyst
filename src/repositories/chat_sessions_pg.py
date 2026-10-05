@@ -64,6 +64,7 @@ def _row_to_session(row) -> ChatSession:
         profile_context=_binding_or_none(row.get("profile_context")),
         origin=row.get("origin"),
         private_since=row.get("private_since"),
+        delegated_from=row.get("delegated_from"),
     )
 
 
@@ -123,6 +124,8 @@ class ChatSessionPgRepository:
         profile_context: Optional[dict] = None,
         origin: Optional[str] = None,
         memory_off: bool = False,
+        delegated_from: str | None = None,
+        private: bool = False,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id — see the DuckDB sibling's
         docstring for why an external turn engine needs it. Omitted ⇒
@@ -148,10 +151,12 @@ class ChatSessionPgRepository:
                     "INSERT INTO chat_sessions "
                     "(id, user_email, surface, slack_channel_id, slack_thread_ts, "
                     "title, started_at, last_message_at, message_count, archived, agent_id, "
-                    "profile, profile_subject_id, delegation_depth, profile_context, origin, memory_off) "
+                    "profile, profile_subject_id, delegation_depth, profile_context, origin, memory_off, "
+                    "delegated_from, private_since) "
                     "VALUES (:id, :user_email, :surface, :slack_channel_id, "
                     ":slack_thread_ts, :title, :started_at, NULL, 0, FALSE, :agent_id, "
-                    ":profile, :profile_subject_id, :delegation_depth, CAST(:profile_context AS jsonb), :origin, :memory_off)"
+                    ":profile, :profile_subject_id, :delegation_depth, CAST(:profile_context AS jsonb), :origin, :memory_off, "
+                    ":delegated_from, :private_since)"
                 ),
                 {
                     "id": chat_id,
@@ -168,6 +173,8 @@ class ChatSessionPgRepository:
                     "profile_context": None if profile_context is None else json.dumps(profile_context),
                     "origin": origin,
                     "memory_off": bool(memory_off),
+                    "delegated_from": delegated_from,
+                    "private_since": now if private else None,
                 },
             )
         fetched = self.get_session(chat_id)
@@ -486,6 +493,30 @@ class ChatSessionPgRepository:
             )
             return (result.rowcount or 0) > 0
 
+    @staticmethod
+    def _private_eligibility(t: str, *, parent_clause: bool = True) -> str:
+        clause = (
+            f"{t}.is_co_session IS NOT TRUE "
+            f"AND {t}.surface <> 'slack_thread' "
+            f"AND ({t}.origin = ANY(:allowed) "
+            f"OR ({t}.origin IS NULL AND {t}.surface = ANY(:legacy_surfaces)) "
+            f"OR ({t}.origin = :legacy_slack AND {t}.surface = 'slack_dm')) "
+            "AND :uid = COALESCE("
+            f"(SELECT u.id FROM users u WHERE u.email = {t}.user_email ORDER BY u.id LIMIT 1), "
+            f"(SELECT u.id FROM users u WHERE lower(u.email) = lower({t}.user_email) ORDER BY u.id LIMIT 1)) "
+            f"AND NOT EXISTS (SELECT 1 FROM chat_session_participants p WHERE p.session_id = {t}.id "
+            "AND p.left_at IS NULL AND p.user_id IS DISTINCT FROM :uid) "
+            f"AND ({t}.agent_id IS NULL OR EXISTS (SELECT 1 FROM agents a WHERE a.id = {t}.agent_id "
+            "AND a.owner_user_id = :uid))"
+        )
+        if not parent_clause:
+            return clause
+        return (
+            f"{clause} AND (({t}.delegated_from IS NULL AND {t}.delegation_depth = 0) "
+            f"OR EXISTS (SELECT 1 FROM chat_sessions par WHERE par.id = {t}.delegated_from "
+            f"AND par.private_since IS NOT NULL AND lower(par.user_email) = lower({t}.user_email)))"
+        )
+
     def claim_private(
         self,
         chat_id: str,
@@ -494,36 +525,51 @@ class ChatSessionPgRepository:
         allowed_origins: list[str],
         legacy_surfaces: list[str],
         legacy_slack: str,
-    ) -> bool | None:
-        with self._engine.begin() as conn:
-            row = conn.execute(
+    ) -> list[str] | None:
+        params = {
+            "id": chat_id,
+            "uid": user_id,
+            "allowed": allowed_origins,
+            "legacy_surfaces": legacy_surfaces,
+            "legacy_slack": legacy_slack,
+        }
+        eligible = self._private_eligibility("cs")
+        with self._engine.connect() as conn, conn.begin() as tx:
+            newly = [
+                row[0]
+                for row in conn.execute(
+                    sa.text(
+                        "UPDATE chat_sessions cs SET private_since = now() "
+                        "WHERE cs.id = (SELECT ch.delegated_from FROM chat_sessions ch WHERE ch.id = :id) "
+                        "AND cs.private_since IS NULL AND cs.delegated_from IS NULL "
+                        "AND cs.delegation_depth = 0 AND "
+                        + self._private_eligibility("cs", parent_clause=False)
+                        + " AND EXISTS (SELECT 1 FROM chat_sessions ch WHERE ch.id = :id AND "
+                        + self._private_eligibility("ch", parent_clause=False)
+                        + ") RETURNING cs.id"
+                    ),
+                    params,
+                )
+            ]
+            claimed = conn.execute(
                 sa.text(
-                    "WITH prev AS (SELECT id, private_since FROM chat_sessions WHERE id = :id) "
-                    "UPDATE chat_sessions cs SET private_since = COALESCE(cs.private_since, now()) "
-                    "FROM prev WHERE cs.id = prev.id "
-                    "AND cs.is_co_session IS NOT TRUE "
-                    "AND cs.surface <> 'slack_thread' "
-                    "AND (cs.origin = ANY(:allowed) "
-                    "OR (cs.origin IS NULL AND cs.surface = ANY(:legacy_surfaces)) "
-                    "OR (cs.origin = :legacy_slack AND cs.surface = 'slack_dm')) "
-                    "AND :uid = COALESCE("
-                    "(SELECT u.id FROM users u WHERE u.email = cs.user_email ORDER BY u.id LIMIT 1), "
-                    "(SELECT u.id FROM users u WHERE lower(u.email) = lower(cs.user_email) ORDER BY u.id LIMIT 1)) "
-                    "AND NOT EXISTS (SELECT 1 FROM chat_session_participants p WHERE p.session_id = cs.id "
-                    "AND p.left_at IS NULL AND p.user_id IS DISTINCT FROM :uid) "
-                    "AND (cs.agent_id IS NULL OR EXISTS (SELECT 1 FROM agents a WHERE a.id = cs.agent_id "
-                    "AND a.owner_user_id = :uid)) "
-                    "RETURNING prev.private_since IS NULL AS newly"
+                    "UPDATE chat_sessions cs SET private_since = now() "
+                    f"WHERE cs.id = :id AND cs.private_since IS NULL AND {eligible} RETURNING cs.id"
                 ),
-                {
-                    "id": chat_id,
-                    "uid": user_id,
-                    "allowed": allowed_origins,
-                    "legacy_surfaces": legacy_surfaces,
-                    "legacy_slack": legacy_slack,
-                },
+                params,
             ).first()
-        return None if row is None else bool(row[0])
+            if claimed is not None:
+                return [*newly, claimed[0]]
+            held = conn.execute(
+                sa.text(
+                    f"SELECT cs.id FROM chat_sessions cs WHERE cs.id = :id AND cs.private_since IS NOT NULL AND {eligible}"
+                ),
+                params,
+            ).first()
+            if held is None:
+                tx.rollback()
+                return None
+            return newly
 
     def mark_shared(self, chat_id: str, origin: str, *, keep: tuple[str, ...]) -> bool:
         with self._engine.begin() as conn:

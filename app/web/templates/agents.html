@@ -68,7 +68,7 @@
   .ag-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
   /* Every card opens the builder, ready or draft, so there is one hover
      treatment (on `.ag-card` below) rather than a state-dependent one. */
-  .ag-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; cursor: pointer; transition: border-color var(--ds-motion-fast) var(--ds-ease-standard), box-shadow var(--ds-motion-fast) var(--ds-ease-standard); }
+  .ag-card { position: relative; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; cursor: pointer; transition: border-color var(--ds-motion-fast) var(--ds-ease-standard), box-shadow var(--ds-motion-fast) var(--ds-ease-standard); }
   .ag-card:hover { border-color: var(--ds-primary); box-shadow: var(--ds-shadow-md); }
   .ag-card-top { display: flex; align-items: flex-start; gap: 11px; }
   /* The name block is the mark's height whether or not it has a meta line
@@ -114,7 +114,14 @@
   /* Two lines at most, the full name on hover: the name gets the width the
      status pill used to take, and a long one no longer pushes the role and
      footer down a card-height. */
-  .ag-card h3 { font-size: 15px; margin: 0; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .ag-card h3 { font-size: 15px; margin: 0; line-height: 1.25; }
+  .ag-card-open { display: block; width: 100%; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .ag-card-open::after { content: ""; position: absolute; inset: 0; }
+  .ag-card-open:focus-visible { outline: none; }
+  .ag-card:has(.ag-card-open:focus-visible) { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+  .ag-card-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .ag-card-side, .ag-card-attn, .ag-card-foot { position: relative; z-index: 1; pointer-events: none; }
+  .ag-card-attn, .ag-card-side :is(a, button), .ag-card-foot :is(a, button), .ag-card-foot [data-tip] { pointer-events: auto; }
   .ag-card-role { font-size: 13px; color: var(--ds-text-secondary); line-height: 1.5; min-height: 39px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .ag-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--ds-border); padding-top: 11px; margin-top: auto; }
   .ag-card-count { min-width: 0; }
@@ -886,7 +893,7 @@
     // A draft is unfinished, and the card says so as a whole: a sunken surface
     // under the pill, so the difference reads from across the room and not
     // only from the tag.
-    return '<div class="ag-card' + (cardOf(a).status !== 'ready' ? ' is-draft' : '') + '" ' + open + ' role="button" tabindex="0">' +
+    return '<div class="ag-card' + (cardOf(a).status !== 'ready' ? ' is-draft' : '') + '">' +
       '<div class="ag-card-top">' +
         // The agent's OWN mark — initials for one you named, the neutral glyph
         // for the default — so the agent you recognise as "DH" in the chat list
@@ -895,7 +902,7 @@
         agentMarkHtml(a) +
         // The name gets the whole width and clamps to two lines (the full name
         // is the hover title); the meta line sits under it.
-        '<div class="ag-card-id"><h3 title="' + esc(name) + '">' + esc(name) + '</h3>' + metaLineHtml(a) + '</div>' +
+        '<div class="ag-card-id"><h3 title="' + esc(name) + '"><button type="button" class="ag-card-open" ' + open + '><span class="ag-card-name">' + esc(name) + '</span></button></h3>' + metaLineHtml(a) + '</div>' +
         trailingControlHtml(a) +
       '</div>' +
       '<div class="ag-card-role">' + (esc(cardOf(a).role) || '<span style="color:var(--ds-text-muted)">No role yet — open to configure.</span>') + '</div>' +
@@ -3108,8 +3115,10 @@
       });
       mounted = parts.mount;
     } else {
-      while (tabs.nextSibling && tabs.nextSibling !== comp) pane.removeChild(tabs.nextSibling);
-      comp.insertAdjacentHTML('beforebegin', parts.above);
+      BuilderShell.keepFocus(function () {
+        while (tabs.nextSibling && tabs.nextSibling !== comp) pane.removeChild(tabs.nextSibling);
+        comp.insertAdjacentHTML('beforebegin', parts.above);
+      });
       var p = paneFor(builderTab);
       BuilderShell.setComposerBusy(pane, builderTab, p.busy());
       var chips = pane.querySelector('[data-ag-chips="' + builderTab + '"]');
@@ -4259,6 +4268,8 @@
     // closest() would swallow every click in the modal as a dismissal).
     if (picker && e.target.hasAttribute && e.target.hasAttribute('data-ag-pick-backdrop')) { closePicker(); return; }
     var t = e.target.closest('[data-ag-new],[data-ag-restart],[data-ag-open],[data-ag-del],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-conn],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-sch-edit],[data-ag-sch-save],[data-ag-sch-cancel],[data-ag-sch-run],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop],[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve],[data-ag-attach],[data-ag-attach-rm],[data-ag-offer]');
+    var tipOnCard = !t && e.target.closest('.ag-card [data-tip]');
+    if (tipOnCard) t = tipOnCard.closest('.ag-card').querySelector('[data-ag-open]');
     if (!t) return;
     var a = current();
     /* The engine's cards. The shell drew them; the answers go back on the
@@ -4934,6 +4945,7 @@
     if (e.key === 'Escape' && picker) { e.preventDefault(); closePicker(); return; }
     if (e.key !== 'Enter' && e.key !== ' ') return;
     if (e.target.closest && e.target.closest('.ag-chat, .chat-rowmenu-btn, .chat-rowmenu')) return;
+    if (e.target.tagName === 'BUTTON') return;
     // Space in the picker's search box is a space, not a section toggle.
     if (e.target.matches && e.target.matches('input,textarea')) return;
     var t = e.target.closest && e.target.closest('[data-ag-open],[data-ag-toggle-sec]');

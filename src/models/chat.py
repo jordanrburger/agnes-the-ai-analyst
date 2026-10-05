@@ -114,6 +114,7 @@ class ChatSession(Base):
     profile_context: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     origin: Mapped[str | None] = mapped_column(String, nullable=True)
     private_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delegated_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         Index("idx_chat_sessions_user", "user_email", "last_message_at"),

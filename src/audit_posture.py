@@ -816,6 +816,7 @@ POSTURE: dict[str, str] = {
     "DELETE /auth/tokens/{token_id}": "token.revoke",
     "POST /auth/tokens": "token.create",
     # -- app.api.upload --------------------------------------------------------
+    "DELETE /api/upload/sessions/{filename}": "session.retract",
     "POST /api/upload/artifacts": "artifact.upload",
     "POST /api/upload/audit-events": "audit_events.upload",
     "POST /api/upload/local-md": "local_md.upload",
@@ -851,6 +852,9 @@ POSTURE: dict[str, str] = {
     # of numbers per sample; there's nothing an admin needs to see PER
     # request beyond what the aggregate read below already answers.
     "POST /api/telemetry/web-journeys": "exempt:noise",
+    "POST /api/otlp/v1/{signal}": "exempt:noise",
+    "PUT /api/admin/telemetry/identities/{identity_id}": "telemetry.identity.assign",
+    "DELETE /api/admin/telemetry/identities/{identity_id}": "telemetry.identity.unassign",
     # -- app.auth.mcp_oauth ----------------------------------------------------
     "POST /api/mcp/oauth/consent": "mcp_oauth.consent_decision",
     # -- app.auth.providers.email ----------------------------------------------
@@ -1934,6 +1938,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_legacy/admin/store/submissions": "exempt:ui_support",
     "GET /admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /admin/studio": "exempt:ui_support",
+    "GET /_legacy/admin/studio": "exempt:ui_support",
     "GET /admin/studio/suggestions": "exempt:ui_support",
     "GET /_legacy/admin/studio/suggestions": "exempt:ui_support",
     "GET /admin/studio/{domain}": "exempt:ui_support",
@@ -2209,6 +2214,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /artifacts": "exempt:ui_support",
     "GET /artifacts-preview": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
+    "GET /artifacts/content-systems": "exempt:ui_support",
+    "GET /artifacts/content-systems/{ref:path}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}/ask": "exempt:ui_support",
     "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
@@ -2220,6 +2227,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_otlp_headers --
     "GET /api/admin/observability/otlp-headers": "observability.otlp_headers.read",
     "GET /api/admin/observability/otlp-status": "observability.otlp_status.read",
+    "GET /api/admin/telemetry/ingest": "telemetry.ingest_status.read",
+    "GET /api/admin/telemetry/identities": "telemetry.identities.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 
@@ -2251,6 +2260,8 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/sessions/{username}/{session_file}/download",
         "GET /api/admin/sessions/{username}/{session_file}/transcript",
         "GET /api/admin/telemetry/export",
+        "GET /api/admin/telemetry/identities",
+        "GET /api/admin/telemetry/ingest",
         "GET /api/admin/telemetry/summary",
         "GET /api/admin/users/{user_id}/activity",
         "GET /api/admin/users/{user_id}/sessions/download-all",
@@ -2638,6 +2649,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "marketplace_remove": "marketplace.curated.uninstall",
     "store_update": "store.entity.update",
     "store_delete": "store.entity.archive",
+    "admin_telemetry_ingest_status": "telemetry.ingest_status.read",
+    "admin_telemetry_identities": "telemetry.identities.read",
+    "admin_telemetry_identity_assign": "telemetry.identity.assign",
+    "admin_telemetry_identity_unassign": "telemetry.identity.unassign",
     "admin_store_lint_findings": "exempt:ui_support",
     "admin_store_lint_audit": "run_store_lint_audit",
     "admin_store_lint_dismiss": "dismiss_store_lint_finding",

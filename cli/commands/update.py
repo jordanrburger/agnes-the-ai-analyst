@@ -28,11 +28,9 @@ Steps, in order, each wrapped so one failure never aborts the rest:
      the `agnes init --no-shortcut` opt-out survives updates).
   4. Marketplace plugins — bootstrap when the clone is missing, else cheap
      `--check` and a full reconcile only on drift.
-  4b. Sessions — `agnes push` catch-up for transcripts (+ CLAUDE.local.md) the
-     SessionEnd hook missed. SessionEnd is not a reliable trigger (a closed
-     terminal window can take Claude Code down before it runs the hook);
-     SessionStart cannot be missed. Runs BEFORE the pull so a large parquet
-     download never delays the upload.
+  4b. Session export policy — records the explicit content-export policy for a
+     workspace that predates it, and removes server copies of sessions since
+     marked private. Never uploads session content or CLAUDE.local.md.
   5. Data — `agnes pull` (MD5-skip, atomic sidecar swap; already idempotent).
   6. Report — append a JSON line recording the run outcome to the (rotated)
      `<workspace>/.claude/agnes/update.log`. Template/init sentinels are NOT
@@ -153,15 +151,13 @@ def _step_bootstrap_token_cleanup(report: list[dict]) -> None:
     ``agnes init`` consumes and deletes it. On the reconcile path (this
     command) the file used to survive indefinitely — a plaintext 90-day
     credential on disk guarded only by umask/NTFS ACLs. Once this run has
-    completed an authenticated server round-trip (a workspace/push/pull step
+    completed an authenticated server round-trip (a workspace/pull step
     that neither errored nor was skipped), the saved credential in
     ``~/.config/agnes/token.json`` is proven to work and the bootstrap file
     is redundant — remove it. When NO step proved the credential (auth
     failure, offline run), the file is kept on purpose: it is exactly the
     input the expired-credential recovery (``agnes init --force
-    --token-file``) needs. (``_step_push`` reports a zero-work run — which
-    makes no HTTP request at all — as ``skipped`` for exactly this reason:
-    finishing without work proves nothing about the credential.)
+    --token-file``) needs.
     """
     from cli.profile import bootstrap_token_path
 
@@ -172,20 +168,8 @@ def _step_bootstrap_token_cleanup(report: list[dict]) -> None:
         exists = False
     if not exists:
         return  # nothing to clean; no report noise
-    # This gate is load-bearing beyond "did anything work". On /home step 4 the
-    # bootstrap token is written and `claude` launched on the same line, so the
-    # SessionStart hook's detached `agnes update` can reach this cleanup seconds
-    # later — before the user has pasted the step-5 install script. The flow
-    # still converges only because of three things: on a fresh machine
-    # `_resolve_workspace()` returns None so no authenticated step runs and this
-    # code is never reached; `agnes init --token-file` falls back to the saved
-    # credential when the file is gone; and a zero-work push classifies as
-    # `skipped`, not success, so expired-credential recovery does not trip the
-    # gate either. Relaxing any of those turns this into deleting a token the
-    # user is about to need (Devin Review on #1139).
     proven = any(
-        step.get("stage") in ("workspace", "push", "pull") and step.get("status") not in ("error", "skipped")
-        for step in report
+        step.get("stage") in ("workspace", "pull") and step.get("status") not in ("error", "skipped") for step in report
     )
     if not proven:
         report.append(
@@ -741,92 +725,47 @@ def _step_global(*, report: list[dict], quiet: bool = False) -> None:
     )
 
 
-# --------------------------------------------------------------------------- #
-# Step 4b — session catch-up push
-# --------------------------------------------------------------------------- #
-def _step_push(*, report: list[dict]) -> None:
-    """Upload session transcripts (+ CLAUDE.local.md) the SessionEnd hook missed.
+def _step_content_export_policy(workspace: Path, *, report: list[dict]) -> None:
+    from cli.lib.content_export import POLICY_REL, describe, ensure_policy, predates_policy, read_policy
 
-    SessionEnd is not a dependable trigger: closing the terminal window (or a
-    crash / kill) can take Claude Code down before it gets to run the hook, so
-    `agnes push` never fires for that session. The transcript then sits on disk
-    and stays invisible in the admin session views, which read the summary
-    table the server-side pipeline fills and have no filesystem fallback.
-    SessionStart, by contrast, cannot be missed — the session is being created.
-
-    `agnes push` is already a full folder scan with ledger dedup by
-    (session_id, byte size), so ONE call here uploads everything earlier runs
-    missed — including a session still open in another window whose transcript
-    has grown since its last upload. Re-uploading is safe end to end: the
-    server overwrites by filename, and the pipeline purges a session's rows
-    before reprocessing a changed transcript.
-
-    Note the anchor asymmetry, deliberately left as-is: push locates the
-    session folder from the `workspace_root` config key ONLY, while
-    `agnes update` resolves its workspace from `AGNES_LOCAL_DIR` first (see
-    `_resolve_workspace`). Running `agnes update` against a workspace other
-    than the configured anchor therefore pushes the anchor's sessions. That is
-    push's existing contract — the SessionEnd hook behaves identically — and
-    the two agree in practice because `update` backfills the anchor before the
-    steps run. Changing it would change the SessionEnd path too.
-
-    Reuses the `push` command callback rather than its internals so the two
-    triggers can never drift in dedup, redaction, or locking behavior. `--json`
-    yields a machine-readable summary for the report line, and its stdout is
-    captured unconditionally so `agnes update`'s own `--json` (exactly one
-    object) and `--quiet` (silence) stdout contracts hold. push's own lock is a
-    different file from update.lock, so there is no deadlock.
-
-    The just-started session's own transcript is uploaded too, as a nearly
-    empty stub that the SessionEnd push replaces once it has grown — one extra
-    upload plus one extra pipeline reprocess per session. That is deliberate:
-    filtering it out would mean either forking push's scan or reading the
-    session id from hook stdin, which is precisely the unreliable input (empty
-    on macOS) that push was rewritten to stop depending on.
-    """
-    import contextlib
-    import io
-
-    from cli.commands.push import push
-
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        push(quiet=False, as_json=True, dry_run=False)
-    raw = buf.getvalue().strip()
-
-    if not raw:
-        # push returns before emitting its JSON when another push holds the
-        # per-workspace lock — typically the previous session's still-running
-        # detached SessionEnd run, which is doing this very same folder scan.
-        # That is a success, not an error.
-        report.append({"stage": "push", "status": "skipped", "detail": "another push already running"})
+    if predates_policy(workspace) and ensure_policy(workspace, recorded_by="agnes update"):
+        report.append(
+            {
+                "stage": "content-export",
+                "status": "recorded",
+                "detail": f"{describe(read_policy(workspace))}; recorded for this existing workspace — "
+                f'set "session_content_export" to false in {POLICY_REL.as_posix()} to stop it',
+            }
+        )
         return
+    policy = read_policy(workspace)
+    status = "error" if policy.source == "unreadable" else "ok"
+    report.append({"stage": "content-export", "status": status, "detail": describe(policy)})
 
-    try:
-        summary = json.loads(raw.splitlines()[-1])
-    except ValueError:
-        report.append({"stage": "push", "status": "error", "detail": f"unparseable push output: {raw[:200]}"})
+
+def _step_private_removal(workspace: Path, *, report: list[dict]) -> None:
+    from cli.commands.push import retract_pending_private
+
+    outcome = retract_pending_private(workspace)
+    if not outcome:
         return
-
-    detail = f"{summary.get('sessions', 0)} session(s)"
-    if summary.get("local_md"):
-        detail += " + CLAUDE.local.md"
-    if summary.get("private_skipped"):
-        detail += f", {summary['private_skipped']} private skipped"
-    errors = summary.get("errors") or []
-    if errors:
-        report.append({"stage": "push", "status": "error", "detail": f"{detail}; errors={errors}"})
-    elif not summary.get("sessions") and not summary.get("local_md"):
-        # Zero uploads and no CLAUDE.local.md means push deliberately made
-        # no HTTP request at all (the capability probe is gated on having
-        # work), so this run proved nothing about the saved credential.
-        # Report skipped, not ok — _step_bootstrap_token_cleanup counts a
-        # non-error/non-skipped push as an authenticated round-trip, and a
-        # no-op must never delete the ~/.agnes/token recovery input on a
-        # run where workspace/pull failed auth.
-        report.append({"stage": "push", "status": "skipped", "detail": "nothing to upload; no server request made"})
-    else:
-        report.append({"stage": "push", "status": "ok", "detail": detail})
+    if outcome["retracted"]:
+        report.append(
+            {
+                "stage": "private-removal",
+                "status": "ok",
+                "detail": f"{outcome['retracted']} private session(s) removed from the server",
+            }
+        )
+    still_uploaded = outcome["retract_failed"] + outcome["retract_unsupported"]
+    if still_uploaded:
+        report.append(
+            {
+                "stage": "private-removal",
+                "status": "error",
+                "detail": f"{still_uploaded} private session(s) still on the server; removal is retried on the next update",
+            }
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -1028,10 +967,8 @@ def update(
                     _run_step("agnes-owned", lambda: _step_agnes_owned(workspace, report=report), report)
                     _run_step("launcher", lambda: _step_launcher(workspace, report=report), report)
                     _run_step("marketplace", lambda: _step_marketplace(report=report, quiet=step_quiet), report)
-                    # Before the pull: the upload is the latency-sensitive half
-                    # (a missed session stays invisible server-side until it
-                    # lands), while a large parquet download can take minutes.
-                    _run_step("push", lambda: _step_push(report=report), report)
+                    _run_step("content-export", lambda: _step_content_export_policy(workspace, report=report), report)
+                    _run_step("private-removal", lambda: _step_private_removal(workspace, report=report), report)
                     _run_step(
                         "pull",
                         lambda: _step_pull(

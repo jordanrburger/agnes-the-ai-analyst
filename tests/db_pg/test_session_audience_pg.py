@@ -243,3 +243,105 @@ def test_the_corpus_walks_leave_private_sessions_out(repo):
     assert len(records) == 1
     assert private.id not in str(records)
     assert plain.id in str(records)
+
+
+def _child(repo, parent_id, *, agent_id="ag_own", private=False, delegated_from=True):
+    return repo.create_session(
+        user_email="s@x.com",
+        surface=Surface.API,
+        agent_id=agent_id,
+        delegation_depth=1,
+        origin="session",
+        delegated_from=parent_id if delegated_from else None,
+        private=private,
+    )
+
+
+def test_a_child_on_the_starters_own_agent_under_a_parent_on_someone_elses_agent_is_refused(repo):
+    parent = repo.create_session(user_email="s@x.com", surface=Surface.API, agent_id="ag_shared", origin="session")
+    child = _child(repo, parent.id)
+    with pytest.raises(SourceAccessRefusal) as exc:
+        _claim(child.id)
+    assert exc.value.reason == "session_not_private"
+    assert _private_since(repo, parent.id) is None
+    assert _private_since(repo, child.id) is None
+    assert repo.audits == []
+
+
+def test_a_childs_read_makes_its_eligible_parent_private_with_it(repo):
+    parent = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    child = _child(repo, parent.id)
+    _claim(child.id)
+    assert _private_since(repo, parent.id) is not None
+    assert _private_since(repo, child.id) is not None
+    assert sorted(a["params"]["session_id"] for a in repo.audits) == sorted([parent.id, child.id])
+
+
+def test_a_child_whose_parent_was_shared_first_is_refused(repo):
+    from src.source_access.session_audience import mark_shared
+
+    parent = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    child = _child(repo, parent.id)
+    mark_shared(parent.id)
+    with pytest.raises(SourceAccessRefusal):
+        _claim(child.id)
+    assert _private_since(repo, child.id) is None
+
+
+def test_a_child_of_a_private_parent_is_created_private_and_reads(repo):
+    parent = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    _claim(parent.id)
+    child = _child(repo, parent.id, private=True)
+    assert child.private_since is not None
+    assert child.delegated_from == parent.id
+    _claim(child.id)
+    assert [a["params"]["session_id"] for a in repo.audits] == [parent.id]
+
+
+def test_a_child_on_someone_elses_agent_never_reads_even_under_a_private_parent(repo):
+    parent = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    _claim(parent.id)
+    child = _child(repo, parent.id, agent_id="ag_shared")
+    with pytest.raises(SourceAccessRefusal):
+        _claim(child.id)
+
+
+def test_a_delegate_child_with_no_recorded_parent_is_refused(repo):
+    child = _child(repo, None, delegated_from=False)
+    with pytest.raises(SourceAccessRefusal):
+        _claim(child.id)
+
+
+def test_a_child_whose_parent_belongs_to_someone_else_is_refused(repo):
+    parent = repo.create_session(user_email="p@x.com", surface=Surface.WEB, origin="session")
+    child = _child(repo, parent.id)
+    with pytest.raises(SourceAccessRefusal):
+        _claim(child.id)
+    assert _private_since(repo, parent.id) is None
+
+
+def test_two_concurrent_first_claims_audit_once(repo):
+    s = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    errors: list[BaseException] = []
+
+    def _read():
+        try:
+            _claim(s.id)
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    holder = repo.engine.connect()
+    tx = holder.begin()
+    holder.execute(sa.text("SELECT id FROM chat_sessions WHERE id = :id FOR UPDATE"), {"id": s.id})
+    racers = [threading.Thread(target=_read) for _ in range(2)]
+    for racer in racers:
+        racer.start()
+    time.sleep(0.5)
+    assert all(racer.is_alive() for racer in racers)
+    tx.commit()
+    holder.close()
+    for racer in racers:
+        racer.join(10)
+    assert errors == []
+    assert _private_since(repo, s.id) is not None
+    assert [a["action"] for a in repo.audits] == ["source_access.session_private"]

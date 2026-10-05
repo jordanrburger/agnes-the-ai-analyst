@@ -166,8 +166,19 @@ reuses it. Without `artifacts_keep_bucket` the bucket leaves the plan (a
 non-empty bucket fails the destroy; an empty one is deleted) and a later
 enable creates a new one with a new random suffix. A running VM keeps its
 `AGNES_ARTIFACTS_*` lines in `.env` (the startup script is `ignore_changes`),
-so also remove them by hand and restart the stack, or replace the VM with
-`terraform apply -replace`.
+so also delete every `AGNES_ARTIFACTS_*` line from `/opt/agnes/.env` (the
+`AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY` / `_SECRET_KEY` pair included) and
+restart the stack, or replace the VM with `terraform apply -replace`. Until
+you do, the app still routes Artifacts and shows its pages, but every read or
+write of an artifact's content fails: the key in `.env` and the bucket grant
+have both been revoked.
+
+The VM is created after the two key secrets and the bucket grant. If a secret
+still had no readable version at boot, the startup script logs
+`WARNING: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY is empty` (or `…_SECRET_KEY`)
+to the boot log instead of writing the empty key unnoticed. An instance whose
+Artifacts key pair is in the vault keeps working, since the vault pair takes
+precedence over the environment; otherwise fix the secret and replace the VM.
 
 ### 2. DNS and TLS (all deployments)
 
@@ -2302,9 +2313,12 @@ field.
 
 **Where they come from.**
 
-- **Built in.** Five starters ship in the image: `design-proposal`,
-  `data-report`, `findings-report`, `strategy-brief` and `living-register`,
-  referenced as `agnes/<slug>@<n>`. Their sources are
+- **Built in.** Six starters ship in the image: `design-proposal`,
+  `data-report`, `findings-report`, `strategy-brief`, `living-register` and
+  `runbook`, referenced as `agnes/<slug>@<n>` (five are at v2, `runbook` at
+  v1; every starter carries a worked example under
+  `src/content_systems/starters/examples/<slug>.md`, read through
+  `starters.example_markdown`). Their sources are
   `src/content_systems/starters/source/*.yaml` with shared fragments;
   `scripts/build_content_system_starters.py` expands them into append-only,
   digest-pinned `versions/<slug>/v<n>.json` files and the `artifact-content-systems`

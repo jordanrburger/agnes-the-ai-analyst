@@ -475,7 +475,7 @@
     {{ ds.button('+ Invite person', variant='primary', id='open-create-btn') }}
   </div>
 
-  <div class="data-table-wrap">
+  <div class="data-table-wrap" role="region" tabindex="0" aria-label="People">
     {# Explicit column widths, as on the Library table: without them the
        browser sizes from content, and one long Workspace group name pushes
        the outcome columns into two lines while Actions keeps 90px it has no
@@ -543,7 +543,7 @@
     <p class="sub" style="margin:0; flex:1 1 auto;">Headless identities for CI/integrations — their own group grants, their own independently-revocable PATs. Never signs in, never joins Admin.</p>
     {{ ds.button('+ New service account', variant='primary', id='sa-open-create-btn') }}
   </div>
-  <div class="data-table-wrap">
+  <div class="data-table-wrap" role="region" tabindex="0" aria-label="Service accounts table">
     <table class="data-table data-table--pinned-actions" id="sa-table">
       <thead>
         <tr>
@@ -1691,7 +1691,7 @@ function renderServiceAccounts(rows) {
       </td>
       <td>
         <label class="toggle">
-          <input type="checkbox" ${a.active ? "checked" : ""} data-sa-toggle="${esc(a.id)}" data-sa-email="${esc(a.email)}">
+          <input type="checkbox" ${a.active ? "checked" : ""} aria-label="Active — ${esc(a.email)}" data-sa-toggle="${esc(a.id)}" data-sa-email="${esc(a.email)}">
           <span class="toggle-slider"></span>
         </label>
       </td>

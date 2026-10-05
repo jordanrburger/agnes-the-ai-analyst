@@ -620,10 +620,14 @@ and the callback on the canonical host does not see it.
 - A passthrough table gets no view in the server's analytics database, and
   the analytics readers refuse a statement that names one
   (`passthrough_path_unsupported`) by its catalog name or by its BigQuery
-  path in any spelling, comments between the parts included, also in a
-  statement DuckDB cannot serialize (a `PIVOT` inside a subquery), so the
-  service identity's BigQuery attachment, which stays loaded while any
-  service table needs it, cannot read it. When every BigQuery table reads as
+  path, quoted or not and with comments between the parts, so the service
+  identity's BigQuery attachment, which stays loaded while any service table
+  needs it, cannot read it. A statement DuckDB cannot serialize (a `PIVOT`
+  inside a subquery) is read with DuckDB's own tokenizer, and also as
+  BigQuery SQL; when one of those readings cannot be produced (an
+  unterminated literal in either dialect, such as `'a\'` in BigQuery) and the
+  statement mentions a passthrough table's name, dataset or table, it is
+  refused rather than read partially. When every BigQuery table reads as
   passthrough, the attachment is not loaded at all.
 
 ### Stored results computed under the service identity
@@ -661,7 +665,7 @@ listing does.
 The record is Postgres-only (`artifact_data_snapshots.source_bases` and the
 `materialized_result_bases` table, migration `0189_stored_result_bases`, joined
 to the rest of the chain by the empty merge revision
-`0204_merge_stored_result_bases`).
+`0205_merge_stored_result_bases`).
 
 ### Which paths serve passthrough data
 
@@ -680,7 +684,7 @@ whatever mode its neighbours have.
 | A `materialized` BigQuery table that reads as passthrough (only present if the write check was bypassed) | not materialized; every read refused `passthrough_path_unsupported`, including its stored profile (`agnes explore`), re-profiling and the access-policy builder's sample values; a shared artifact over it is refused like one over a remote table |
 | Data apps in owner identity, agent PATs | refused `principal_unresolvable`: a service credential, not a person |
 | `POST /api/mcp/query-table/{id}` | refused `passthrough_path_unsupported`; use `/api/query` or MCP `query` |
-| `POST /api/query/hybrid` with `register_bq` | a sub-query that reads a passthrough table, `INFORMATION_SCHEMA` or a dataset metadata table (`__TABLES__`, `__TABLES_SUMMARY__`) is refused `passthrough_path_unsupported`; service sub-queries run, checked as under [Service statements](#service-statements-while-any-table-reads-as-passthrough). If the modes cannot be read, every `register_bq` is refused. The main `sql` is refused `passthrough_path_unsupported` before the analytics database is opened when it names a passthrough table by catalog name or BigQuery path, in any spelling |
+| `POST /api/query/hybrid` with `register_bq` | a sub-query that reads a passthrough table, `INFORMATION_SCHEMA` or a dataset metadata table (`__TABLES__`, `__TABLES_SUMMARY__`) is refused `passthrough_path_unsupported`; service sub-queries run, checked as under [Service statements](#service-statements-while-any-table-reads-as-passthrough). If the modes cannot be read, every `register_bq` is refused. The main `sql` is refused `passthrough_path_unsupported` before the analytics database is opened when it names a passthrough table by catalog name or BigQuery path (read as described under [How a passthrough read runs](#how-a-passthrough-read-runs)), or, while any table reads as passthrough, a BigQuery path (`bq.<dataset>.<table>`) that is not a registered table, such as an unregistered view over a passthrough table |
 | Admin access-policy preview (`/policy/preview`, `/preview-groups`, `/preview-matrix`) | refused; preview runs under the service identity. Run `agnes query` (or ask in chat) as that user |
 | `agnes pull` (and `agnes update`) | removes local copies of BigQuery data; see below |
 | Schema and catalog metadata (`/api/v2/schema`, catalog pages) | still the service identity in Phase 1: metadata, not rows |
@@ -826,16 +830,42 @@ only when, in that same statement:
 4. it has no agent, or the agent's owner is the starter (a grantee's session
    on someone else's agent is readable by that owner and its agent PAT, so it
    is never private);
-5. it is not a Slack channel thread.
+5. it is not a Slack channel thread;
+6. it is not a delegated child (`@delegate`), or the session it was delegated
+   from is itself private to the same starter. A child's read claims an
+   eligible parent in the same transaction, so the answer it hands back lands
+   in a session only the starter can read; a child under a parent that can
+   never be private (someone else's shared agent, a shared or co-driven
+   conversation) cannot read as the person at all. A child whose parent is
+   not recorded (created before this rule) is refused.
 
 Otherwise the read is refused `403 session_not_private`. The claim is checked
-again when BigQuery returns, before the rows are released.
+again when BigQuery returns, before the rows are released. When two first
+reads race, exactly one marks the session and writes the
+`source_access.session_private` audit row.
+
+Delegation (`POST /api/v1/agents/{slug}/delegate`, the in-session
+`@delegate` tool) follows the same rule in both directions:
+
+- A private session may delegate only to the starter's own agent. Delegating
+  to someone else's agent is refused before the child is created, with
+  `status: "denied"` and `reason: "session_private"` in the result body, so
+  no message written from the private transcript reaches a session that
+  agent's owner or its PAT can read.
+- The child of a private session is created private, in the same insert,
+  before any message is written to it.
+- The delegated answer is handed back only while the relation still holds:
+  a child that is private returns its answer only to a parent private to the
+  same starter; otherwise the result is `denied` with
+  `reason: "session_not_private"` and no answer.
 
 | Entry point | Private session | Answer |
 |---|---|---|
-| `GET /api/v1/sessions/{id}`, `/artifacts`, `/artifacts/{aid}`, and every drive route (`/messages`, approvals, questions, cancel, delete) | caller is not the starter (an agent PAT counts as its agent's owner) | `404 session_not_found`, as for any session the caller cannot see |
+| `GET /api/v1/sessions/{id}`, `/artifacts`, `/artifacts/{aid}`, and every drive route (`/messages`, approvals, questions, cancel, delete) | caller is not the starter (an agent PAT counts as its agent's owner), or an admin viewing as the starter | `404 session_not_found`, as for any session the caller cannot see |
+| `GET /api/chat/sessions/{id}/messages`, `/next-actions/memory`, and every session file route under `/api/chat/sessions/{id}/files` | an admin viewing as the starter | `404` |
 | `POST /api/chat/{id}/invite` | the conversation to share | `403 session_private`; sharing a conversation that is not private first marks it `shared`, so a later delegated read in it is refused |
-| `POST /api/chat/{id}/join-ticket`, WebSocket `/api/chat/sessions/{id}/join`, `POST /api/chat/{id}/fork` by anyone but the starter | | `403 session_private` (the WebSocket closes `4403 session_private`) |
+| `POST /api/chat/{id}/join-ticket`, WebSocket `/api/chat/sessions/{id}/join`, `POST /api/chat/{id}/fork` by anyone but the starter | | `403 session_private` (the WebSocket closes `4403 session_private`). These routes act on a co-session, which can never be private, so they are a second line behind the claim |
+| `POST /api/v1/agents/{slug}/delegate` | the target agent is not the starter's own | `200` with `status: "denied"`, `reason: "session_private"`; no child session is created |
 | Agent run close (web chat, `/responses`, background jobs) | | the run's `summary` is not stored |
 | Conversation corpus (`GET /api/admin/conversations/corpus`, the push sink, session facets) | | the session is left out |
 
@@ -862,8 +892,8 @@ query.
 | `credential_missing` | the person never connected | connect (`connect_url` in the body), then retry |
 | `credential_expired` | Google refused to refresh the grant (revoked, or killed by session control) | reconnect (`connect_url`), then retry |
 | `principal_unresolvable` | no single person behind the request (service credential, agent PAT, refused chat session, view-as) | make the request as a signed-in person, or start a new conversation of your own |
-| `session_not_private` | a delegated read inside a chat session that cannot be private to the reader: shared, co-driven, joined, someone else's agent, a Slack channel thread, or a reader who is not the starter (see [Private sessions](#private-sessions)) | start your own conversation and ask there |
-| `session_private` | sharing, joining or forking a conversation that already read data as its starter | only the starter can use it; start a new conversation to share |
+| `session_not_private` | a delegated read inside a chat session that cannot be private to the reader: shared, co-driven, joined, someone else's agent, a Slack channel thread, a delegated child whose parent cannot be private to the same person, or a reader who is not the starter (see [Private sessions](#private-sessions)) | start your own conversation and ask there |
+| `session_private` | sharing, joining or forking a conversation that already read data as its starter, or delegating from it to someone else's agent (a `denied` delegation result, not an HTTP error) | only the starter can use it; start a new conversation to share or to ask that agent |
 | `identity_mismatch` | at connect: the Google account is not the Agnes account (shown on [My connections](/me/connections) as `connect_error=identity_mismatch`, not as a JSON body) | connect the Google account that matches your sign-in |
 | `cross_source_passthrough_unsupported` (400) | a passthrough table mixed with another source in one statement | query the BigQuery tables on their own |
 | `enforcement_unresolvable` (503, `Retry-After`) | Agnes cannot work out the table's mode right now (see [When a mode cannot be worked out](#when-a-mode-cannot-be-worked-out)); nothing ran | retry; if it persists, an admin checks the BigQuery connections and the table's mode |
@@ -920,10 +950,11 @@ id.
     they can hold a person's passthrough results. This is an accepted limit
     of this phase.
 - **Delegated reads only in private sessions.** A shared conversation,
-  someone else's shared agent and a Slack channel thread cannot read as a
-  person at all (`session_not_private`); a session that did read as its
-  starter stays private to them for good. See
-  [Private sessions](#private-sessions).
+  someone else's shared agent, a Slack channel thread and a delegated child
+  of any of these cannot read as a person at all (`session_not_private`); a
+  session that did read as its starter stays private to them for good, and
+  can delegate only to the starter's own agents. An admin viewing as the
+  starter cannot open it either. See [Private sessions](#private-sessions).
 - **Two features can still carry one person's rows to other people.** Neither
   is refused in this phase; tracking where a row came from (provenance) is a
   later phase:
