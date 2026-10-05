@@ -627,6 +627,32 @@ class TestArtifactQueriesBundle:
         mock_post.assert_not_called()
 
 
+    def test_update_sends_keeps_or_clears_the_writing_style(self):
+        mod = _import_mod()
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp({"number": 2}, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_update("pub1", 1, markdown="# v2"))
+            assert "writing_style" not in mock_post.call_args[1]["json"]
+            _run(mod.artifact_update("pub1", 1, markdown="# v2", writing_style="agnes/plain@1"))
+            assert mock_post.call_args[1]["json"]["writing_style"] == "agnes/plain@1"
+            _run(mod.artifact_update("pub1", 1, markdown="# v2", clear_writing_style=True))
+            posted = mock_post.call_args[1]["json"]
+            assert "writing_style" in posted and posted["writing_style"] is None
+            with pytest.raises(ValueError):
+                _run(mod.artifact_update("pub1", 1, markdown="# v2", writing_style="agnes/plain@1", clear_writing_style=True))
+
+    def test_create_sends_the_writing_style(self):
+        mod = _import_mod()
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp({"id": "pub1"}, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_create(markdown="# v1", writing_style="agnes/plain@1"))
+        assert mock_post.call_args[1]["json"]["writing_style"] == "agnes/plain@1"
+
+
 # ── artifact_data / artifact_refresh ─────────────────────────────────────────
 
 

@@ -176,6 +176,16 @@ class ContentSystemUnavailable(_Coded):
     STATUS = 409
 
 
+class WritingStyleInvalid(_Coded):
+    CODE = "writing_style_invalid"
+    STATUS = 422
+
+
+class WritingStyleUnavailable(_Coded):
+    CODE = "writing_style_unavailable"
+    STATUS = 409
+
+
 class InvalidContent(_Coded):
     """The submitted content or settings patch is not something we can act on.
 
@@ -286,6 +296,8 @@ CODE_STATUS: dict[str, int] = {
         DesignSystemUnavailable,
         ContentSystemInvalid,
         ContentSystemUnavailable,
+        WritingStyleInvalid,
+        WritingStyleUnavailable,
         InvalidContent,
         BuildFailed,
         StorageFailed,

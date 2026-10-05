@@ -29706,7 +29706,7 @@ export interface components {
             comments_visible?: boolean | null;
             /**
              * Content System
-             * @description The content system this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest.
+             * @description The content system this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. Must be a document type; a writing style goes in writing_style.
              */
             content_system?: string | null;
             /** Design System */
@@ -29737,6 +29737,11 @@ export interface components {
             title?: string | null;
             /** Visibility */
             visibility?: ("instance" | "public") | null;
+            /**
+             * Writing Style
+             * @description The writing style this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. Must be a writing style; a document type goes in content_system.
+             */
+            writing_style?: string | null;
         };
         /** ArtifactDataQuery */
         ArtifactDataQuery: {
@@ -29937,6 +29942,8 @@ export interface components {
             versions_url?: string | null;
             /** Visibility */
             visibility?: string | null;
+            /** Writing Style Ref */
+            writing_style_ref?: string | null;
         };
         /**
          * ArtifactDiffJson
@@ -30233,6 +30240,8 @@ export interface components {
             visibility?: string | null;
             /** Webhook Count */
             webhook_count?: number | null;
+            /** Writing Style Ref */
+            writing_style_ref?: string | null;
         };
         /** ArtifactListResponse */
         ArtifactListResponse: {
@@ -30377,6 +30386,8 @@ export interface components {
             versions_url?: string | null;
             /** Visibility */
             visibility?: string | null;
+            /** Writing Style Ref */
+            writing_style_ref?: string | null;
         };
         /** ArtifactOwnerUsage */
         ArtifactOwnerUsage: {
@@ -30687,6 +30698,10 @@ export interface components {
             summary_source?: string | null;
             /** Title */
             title?: string | null;
+            /** Writing Style Digest */
+            writing_style_digest?: string | null;
+            /** Writing Style Ref */
+            writing_style_ref?: string | null;
         };
         /**
          * ArtifactVersionPublished
@@ -30771,6 +30786,10 @@ export interface components {
             url?: string | null;
             /** Versions Url */
             versions_url?: string | null;
+            /** Writing Style Digest */
+            writing_style_digest?: string | null;
+            /** Writing Style Ref */
+            writing_style_ref?: string | null;
         };
         /** ArtifactVersionsResponse */
         ArtifactVersionsResponse: {
@@ -38797,6 +38816,8 @@ export interface components {
             title?: string | null;
             /** Visibility */
             visibility?: string | null;
+            /** Writing Style */
+            writing_style?: string | null;
         };
         /** PublishSessionFileBody */
         PublishSessionFileBody: {
@@ -38810,6 +38831,8 @@ export interface components {
             title?: string | null;
             /** Visibility */
             visibility?: string | null;
+            /** Writing Style */
+            writing_style?: string | null;
         };
         /** PublisherUpdateRequest */
         PublisherUpdateRequest: {
@@ -42698,7 +42721,7 @@ export interface components {
             base_version: number;
             /**
              * Content System
-             * @description The content system this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's content system (re-verified against its pinned digest); null removes it; a value replaces it.
+             * @description The content system this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's content system (re-verified against its pinned digest); null removes it; a value replaces it. Must be a document type.
              */
             content_system?: string | null;
             /**
@@ -42733,6 +42756,11 @@ export interface components {
             summary?: string | null;
             /** Title */
             title?: string | null;
+            /**
+             * Writing Style
+             * @description The writing style this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's writing style (re-verified against its pinned digest); null removes it; a value replaces it. Must be a writing style.
+             */
+            writing_style?: string | null;
         };
         /** VisibilityUpdate */
         VisibilityUpdate: {

@@ -825,6 +825,24 @@ def test_the_design_system_is_said_as_inherited_replaced_or_cleared():
     assert res["clears_head"]["designSystemNote"] == "Design system: none — this version removes acme@2."
 
 
+def test_the_writing_style_is_said_like_the_content_system():
+    def ref(change, new, current, base=None):
+        return {"change": change, "new": new, "current": current, "base": base, "changed": True, "verified": True}
+
+    res = _describe(
+        {
+            "none": _version(writing_style=None),
+            "swap": _version(writing_style=ref("replaced", "agnes/plain@1", None)),
+            "kept": _version(writing_style=ref("inherited", "agnes/plain@1", "agnes/plain@1", "agnes/plain@1")),
+            "clears": _version(writing_style=ref("cleared", None, "agnes/plain@1", "agnes/plain@1")),
+        }
+    )
+    assert res["none"]["writingStyleNote"] is None
+    assert res["swap"]["writingStyleNote"] == "Writing style: agnes/plain@1."
+    assert res["kept"]["writingStyleNote"] == "Writing style: agnes/plain@1 (kept from the base version)."
+    assert res["clears"]["writingStyleNote"] == "Writing style: none — this version removes agnes/plain@1."
+
+
 def test_render_puts_query_names_and_sql_in_text_nodes():
     hostile = HOSTILE_TITLE
     preview = _version(
