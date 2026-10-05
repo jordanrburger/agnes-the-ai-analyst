@@ -3256,9 +3256,13 @@ audited with the actor and the before and after state; neither hides the live
 condition a notice reports. The overview's `action_truncated` says when
 older unresolved notices were left out of `action_items`. `GET /notices` also returns `can_manage_notices`, and
 `status=unresolved` lists open and acknowledged notices together. `GET`/`PUT /notice-settings`
-(`{email_mode: all|urgent|none}`, `422 invalid_email_mode`) read and set the
-caller's own email preference and return `{email_mode, eligible_for,
-email_available, explanation}`. Reads are on MCP as `wallet_spend_trend`,
+(`{email_mode?: all|urgent|none, muted_kinds?: [kind]}`, `422 invalid_email_mode`,
+`422 notice_kind_not_mutable` for a kind in the Needs action lane or an urgent
+kind) read and set the caller's own email preference and the informational
+notice kinds they hide from their own Recent activity and in-app and email
+delivery, and return `{email_mode, muted_kinds, mutable_kinds: [{kind, label}],
+eligible_for, email_available, explanation}`. Hiding never changes `GET /notices`
+or `action_items`. Reads are on MCP as `wallet_spend_trend`,
 `wallet_top_spend`, `wallet_agents`, `wallet_mandate` and `wallet_notice`; the
 notice workflow and the settings are never MCP-exposed.
 
