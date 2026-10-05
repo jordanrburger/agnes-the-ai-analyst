@@ -372,19 +372,34 @@ spot-check shows pseudonyms, not names.
   drive-level notification does not name the changed item, so Agnes reads the
   drive's delta from a per-drive cursor kept in `config.extraction.webhook_delta_cursors`
   (separate from the crawler's own cursors) and starts a crawl only when the
-  changed items include a scope folder or a direct child of one. A whole-drive
-  scope, a site scope, a scope without a `drive_id`, a deletion, an empty delta,
-  an expired or missing cursor and any Graph failure cannot be ruled out, so
-  they start a crawl as before. An item moved out of a scope folder is not
+  changed items sit under a scope folder at any depth: ancestry is resolved
+  from the delta itself and, for what it does not list, by walking
+  `parentReference.id` upward with bounded Graph lookups (at most 50 lookups
+  and 20 levels per drive per notification). A change is out of scope only when
+  the walk reaches the drive root without meeting a scope folder. A whole-drive
+  scope, a site scope, a scope without a `drive_id`, an empty delta, an expired
+  or missing cursor, an ancestry the walk cannot resolve (a lookup cap, a Graph
+  error, a deleted parent) and any Graph failure cannot be ruled out, so they
+  start a crawl as before. Only a notification whose `subscriptionId` is one
+  Agnes recorded for the connection names a drive; the notification's own
+  `resource` is never trusted. An item moved out of a scope folder is not
   recognised by the filter; the next crawl that does run (a later in-scope
   change or the scheduled sweep) removes it.
+  A change that arrives while a webhook-started crawl of the connection is
+  still running is not marked as handled: the drive cursor is held (the audit
+  row shows `cursor_held: true`), so the next notification re-reads the same
+  delta and starts a crawl once that one has finished, and the scheduled sweep
+  covers it otherwise. A change that arrives while a crawl is only queued is
+  covered by that crawl, which reads current state when it starts.
   Webhook-triggered crawls of one connection are spaced at least
   `extraction.webhook_min_interval_s` seconds apart (default 300; `0` keeps only
-  the 60 s debounce). A crawl inside the interval is deferred to its end, not
+  the 60 s debounce), measured from when the previous webhook-started crawl
+  actually finished (or started, while it runs) when that is later than its
+  scheduled start. A crawl inside the interval is deferred to its end, not
   dropped. A webhook dispatch does not touch `config.extraction.last_run_at`, so
   it never pushes the scheduled sweep back. The `webhook.sharepoint_received`
   audit row records `subscription_ids`, `resources`, `change_types`, the
-  `decision` (`in_scope`, `out_of_scope` or `unknown`) and its `reasons`.
+  `decision` (`in_scope`, `out_of_scope` or `unknown`), its `reasons` and `cursor_held`.
 
 ### Keeping a site current
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -20,8 +19,8 @@ UNKNOWN = "unknown"
 
 CURSORS_KEY = "webhook_delta_cursors"
 MAX_DELTA_PAGES = 5
-
-_RESOURCE_DRIVE_RE = re.compile(r"^/?drives/([A-Za-z0-9!_.,:=-]+)/root$")
+MAX_ANCESTOR_LOOKUPS = 50
+MAX_ANCESTOR_DEPTH = 20
 
 
 @dataclass(frozen=True)
@@ -53,30 +52,90 @@ def notification_drive_id(connection: dict[str, Any], notification: dict[str, An
         for record in subscription_state(connection):
             if record["subscription_id"] == subscription_id:
                 return record["drive_id"]
-    resource = notification.get("resource")
-    if isinstance(resource, str):
-        match = _RESOURCE_DRIVE_RE.match(resource)
-        if match:
-            return match.group(1)
     return None
 
 
-def items_touch_folders(items: Iterable[dict[str, Any]], folder_ids: set[str]) -> str:
-    seen_any = False
-    unattributable = False
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        seen_any = True
-        parent = item.get("parentReference")
-        parent_id = parent.get("id") if isinstance(parent, dict) else None
-        if item.get("id") in folder_ids or parent_id in folder_ids:
-            return IN_SCOPE
-        if item.get("deleted") is not None:
-            unattributable = True
-    if not seen_any or unattributable:
+def _parent_id(item: dict[str, Any]) -> str | None:
+    parent = item.get("parentReference")
+    parent_id = parent.get("id") if isinstance(parent, dict) else None
+    return parent_id if isinstance(parent_id, str) and parent_id else None
+
+
+class _AncestryWalker:
+    def __init__(self, token: str, drive_id: str, folder_ids: set[str], items: list[dict[str, Any]]) -> None:
+        self._token = token
+        self._drive_id = drive_id
+        self._folder_ids = folder_ids
+        self._parents: dict[str, str | None] = {}
+        self._roots: set[str] = set()
+        self._lookups = 0
+        for item in items:
+            item_id = item.get("id")
+            if not isinstance(item_id, str):
+                continue
+            if item.get("root") is not None:
+                self._roots.add(item_id)
+            else:
+                self._parents[item_id] = _parent_id(item)
+
+    def is_root(self, item: dict[str, Any]) -> bool:
+        return item.get("root") is not None
+
+    async def _look_up(self, item_id: str) -> None:
+        self._lookups += 1
+        try:
+            body = await graph_client.get_drive_item(self._token, self._drive_id, item_id)
+        except Exception:
+            logger.warning("sharepoint change scope: ancestor lookup failed", exc_info=True)
+            self._parents[item_id] = None
+            return
+        if body.get("root") is not None:
+            self._roots.add(item_id)
+        else:
+            self._parents[item_id] = _parent_id(body)
+
+    async def verdict(self, start: str | None, *, allow_lookups: bool) -> str:
+        current = start
+        for _ in range(MAX_ANCESTOR_DEPTH):
+            if current is None:
+                return UNKNOWN
+            if current in self._folder_ids:
+                return IN_SCOPE
+            if current in self._roots:
+                return OUT_OF_SCOPE
+            if current not in self._parents:
+                if not allow_lookups or self._lookups >= MAX_ANCESTOR_LOOKUPS:
+                    return UNKNOWN
+                await self._look_up(current)
+                if current in self._roots:
+                    return OUT_OF_SCOPE
+            current = self._parents[current]
         return UNKNOWN
-    return OUT_OF_SCOPE
+
+
+async def classify_items(token: str, drive_id: str, items: Iterable[dict[str, Any]], folder_ids: set[str]) -> str:
+    changed = [item for item in items if isinstance(item, dict)]
+    if not changed:
+        return UNKNOWN
+    walker = _AncestryWalker(token, drive_id, folder_ids, changed)
+    pending: list[dict[str, Any]] = []
+    for item in changed:
+        if walker.is_root(item):
+            continue
+        if item.get("id") in folder_ids:
+            return IN_SCOPE
+        verdict = await walker.verdict(_parent_id(item), allow_lookups=False)
+        if verdict == IN_SCOPE:
+            return IN_SCOPE
+        if verdict == UNKNOWN:
+            pending.append(item)
+    unresolved = False
+    for item in pending:
+        verdict = await walker.verdict(_parent_id(item), allow_lookups=True)
+        if verdict == IN_SCOPE:
+            return IN_SCOPE
+        unresolved = unresolved or verdict == UNKNOWN
+    return UNKNOWN if unresolved else OUT_OF_SCOPE
 
 
 def _drive_scope_split(connection: dict[str, Any], drive_id: str) -> tuple[bool, bool, set[str]]:
@@ -100,17 +159,7 @@ def _drive_scope_split(connection: dict[str, Any], drive_id: str) -> tuple[bool,
     return whole_drive, unresolvable, folder_ids
 
 
-async def _reseed(token: str, drive_id: str) -> str | None:
-    try:
-        body = await graph_client.get_drive_delta_page(token, drive_id, None)
-    except Exception:
-        logger.warning("sharepoint change scope: could not re-seed the delta cursor for a drive", exc_info=True)
-        return None
-    link = body.get("@odata.deltaLink")
-    return link if isinstance(link, str) and link else None
-
-
-async def _read_delta(token: str, drive_id: str, cursor: str) -> tuple[list[dict[str, Any]], str | None, bool]:
+async def _read_delta(token: str, drive_id: str, cursor: str | None) -> tuple[list[dict[str, Any]], str | None, bool]:
     items: list[dict[str, Any]] = []
     link: str | None = cursor
     for _ in range(MAX_DELTA_PAGES + 1):
@@ -124,6 +173,15 @@ async def _read_delta(token: str, drive_id: str, cursor: str) -> tuple[list[dict
         if link is None:
             return items, None, False
     return items, None, True
+
+
+async def _reseed(token: str, drive_id: str) -> str | None:
+    try:
+        _items, link, overflowed = await _read_delta(token, drive_id, None)
+    except Exception:
+        logger.warning("sharepoint change scope: could not re-seed the delta cursor for a drive", exc_info=True)
+        return None
+    return None if overflowed else link
 
 
 async def assess_drive(connection: dict[str, Any], drive_id: str) -> DriveAssessment:
@@ -152,7 +210,7 @@ async def assess_drive(connection: dict[str, Any], drive_id: str) -> DriveAssess
 
     if overflowed:
         return DriveAssessment(drive_id, UNKNOWN, "delta_too_large", await _reseed(token, drive_id))
-    verdict = items_touch_folders(items, folder_ids)
+    verdict = await classify_items(token, drive_id, items, folder_ids)
     reason = {IN_SCOPE: "scope_folder_changed", OUT_OF_SCOPE: "outside_scopes", UNKNOWN: "unattributable_change"}[
         verdict
     ]

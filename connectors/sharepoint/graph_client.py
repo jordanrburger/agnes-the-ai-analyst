@@ -1279,3 +1279,11 @@ async def get_drive_delta_page(access_token: str, drive_id: str, link: Optional[
     if path is None:
         raise SharePointGraphError("delta link does not point at Microsoft Graph")
     return await _graph_get(access_token, path)
+
+
+async def get_drive_item(access_token: str, drive_id: str, item_id: str) -> Dict[str, Any]:
+    return await _graph_get(
+        access_token,
+        f"/drives/{drive_id}/items/{quote(item_id, safe='')}",
+        params={"$select": "id,parentReference,root"},
+    )

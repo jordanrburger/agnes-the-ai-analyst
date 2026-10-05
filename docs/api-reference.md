@@ -2490,12 +2490,12 @@ Two request shapes on the same route, matching Graph's own contract:
   collapses onto a single run), a ~60s `run_after` debounce and a minimum
   spacing between webhook-triggered runs (`extraction.webhook_min_interval_s`,
   default 300s, `0` keeps only the debounce). Anything that cannot be ruled
-  out of scope (a Graph failure, a missing cursor, a deletion) still enqueues.
+  out of scope (a Graph failure, a missing cursor, an ancestry it cannot resolve) still enqueues.
   A webhook enqueue never touches `config.extraction.last_run_at`. Skipped
   (still `202`) when the `sharepoint` switch is off, so a webhook burst never
   queues a job doomed to fail. The `webhook.sharepoint_received` audit row
-  records `subscription_ids`, `resources`, `change_types`, `decision` and
-  `reasons`. Hard 1 MiB request-body cap, enforced by streaming rather than
+  records `subscription_ids`, `resources`, `change_types`, `decision`,
+  `reasons` and `cursor_held`. Hard 1 MiB request-body cap, enforced by streaming rather than
   buffering first (`413` on overflow).
 
 Admin-only wizard/system-to-system bookkeeping with no analyst CLI/MCP

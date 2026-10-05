@@ -3,7 +3,7 @@
   A change notification covers a whole drive and names no item, so every edit anywhere in the
   drive used to start a full `corpus-extraction` run. Agnes now reads the drive's delta from its
   own cursor and starts a crawl only when the change touches a scope folder; anything it cannot
-  rule out (a Graph failure, a deletion, a missing cursor, a site or whole-drive scope) still
+  rule out (a Graph failure, an ancestry it cannot resolve, a missing cursor, a site scope) still
   starts one. Webhook-triggered crawls of one connection are also spaced at least
   `extraction.webhook_min_interval_s` seconds apart (default 300, editable in `/admin/server-config`;
   a crawl inside the interval is deferred, not dropped), and a webhook no longer pushes back the

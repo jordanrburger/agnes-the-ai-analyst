@@ -29,16 +29,7 @@ Two request shapes, both ``POST`` to the same route (Graph's own contract):
   connection exists, the secret is configured, or any notification
   verified, so this public route is never an existence/secret oracle
   (security playbook §"filesystem paths"/"never an oracle" class of rule,
-  applied here to connection existence rather than a path). Verified
-  notifications are answered ``202`` at once and handled after the response:
-  a drive-level notification names no changed item, so a delta read decides
-  whether the change can touch one of the connection's scopes
-  (``connectors/sharepoint/change_scope.py``), and only then is the SAME
-  ``corpus-extraction`` job kind the manual trigger uses enqueued
-  (``app/api/admin_sharepoint.py::_extraction_idempotency_key``). The enqueue
-  carries a debounce and a minimum interval between webhook-triggered runs
-  (``extraction.webhook_min_interval_s``); a webhook dispatch never touches
-  ``config.extraction.last_run_at``, which belongs to the scheduled sweep.
+  applied here to connection existence rather than a path).
 
 Feature-gated by the single ``sharepoint`` switch (default OFF) via
 :func:`app.auth.access.require_sharepoint_enabled` — the whole router 404s
@@ -96,6 +87,7 @@ _MAX_ASSESSED_DRIVES = 10
 _AUDIT_FIELD_MAX_CHARS = 200
 _AUDIT_LIST_MAX_ITEMS = 10
 _LAST_WEBHOOK_RUN_AFTER_KEY = "webhook_last_run_after"
+_LAST_WEBHOOK_JOB_KEY = "webhook_last_job_id"
 
 
 async def _read_bounded_body(request: Request) -> bytes:
@@ -223,13 +215,25 @@ def _webhook_min_interval_seconds() -> int:
 
 
 def _parse_iso(value: Any) -> datetime | None:
-    if not isinstance(value, str):
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
         return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _previous_job_activity(job_id: Any) -> datetime | None:
+    from src.repositories import jobs_repo
+
+    if not isinstance(job_id, str):
         return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    job = jobs_repo().get(job_id)
+    if not job:
+        return None
+    return _parse_iso(job.get("finished_at") or job.get("started_at"))
 
 
 def _earliest_run_after(row: Dict[str, Any], now: datetime) -> datetime:
@@ -237,6 +241,9 @@ def _earliest_run_after(row: Dict[str, Any], now: datetime) -> datetime:
     interval = _webhook_min_interval_seconds()
     extraction = (row.get("config") or {}).get("extraction") or {}
     last = _parse_iso(extraction.get(_LAST_WEBHOOK_RUN_AFTER_KEY))
+    activity = _previous_job_activity(extraction.get(_LAST_WEBHOOK_JOB_KEY))
+    if activity is not None and (last is None or activity > last):
+        last = activity
     if interval and last is not None:
         earliest = max(earliest, last + timedelta(seconds=interval))
     return earliest
@@ -261,8 +268,14 @@ async def _assess_notifications(
     return assessments
 
 
-def _persist_cursors(connection_id: str, assessments: List[change_scope.DriveAssessment]) -> None:
-    updates = {a.drive_id: a.cursor for a in assessments if a.drive_id and a.cursor}
+def _persist_cursors(
+    connection_id: str, assessments: List[change_scope.DriveAssessment], *, hold_unsettled: bool = False
+) -> None:
+    updates = {
+        a.drive_id: a.cursor
+        for a in assessments
+        if a.drive_id and a.cursor and not (hold_unsettled and a.verdict != change_scope.OUT_OF_SCOPE)
+    }
     if not updates:
         return
     row = _sharepoint_connection(connection_id)
@@ -301,15 +314,19 @@ async def _handle_verified_notifications(connection_id: str, verified: List[Dict
         "reasons": sorted({a.reason for a in assessments}),
         "job_id": None,
     }
+    dispatched: Dict[str, Any] = {}
     if decision != change_scope.OUT_OF_SCOPE:
-        params.update(_dispatch_extraction(connection_id))
+        dispatched = _dispatch_extraction(connection_id)
+    cursor_held = bool(dispatched.pop("running", False))
+    params.update(dispatched)
+    params["cursor_held"] = cursor_held
     log_safe(
         user_id=None,
         action="webhook.sharepoint_received",
         resource=f"source_connection:{connection_id}",
         params=params,
     )
-    _persist_cursors(connection_id, assessments)
+    _persist_cursors(connection_id, assessments, hold_unsettled=cursor_held)
     logger.info(
         "sharepoint webhook: connection %s decision=%s job=%s",
         connection_id,
@@ -333,5 +350,13 @@ def _dispatch_extraction(connection_id: str) -> Dict[str, Any]:
         max_attempts=job_max_attempts("corpus-extraction"),
     )
     if not job["deduped"]:
-        source_connections_repo().merge_extraction(connection_id, {_LAST_WEBHOOK_RUN_AFTER_KEY: run_after.isoformat()})
-    return {"job_id": job["id"], "deduped": job["deduped"], "run_after": run_after.isoformat()}
+        source_connections_repo().merge_extraction(
+            connection_id,
+            {_LAST_WEBHOOK_RUN_AFTER_KEY: run_after.isoformat(), _LAST_WEBHOOK_JOB_KEY: job["id"]},
+        )
+    return {
+        "job_id": job["id"],
+        "deduped": job["deduped"],
+        "run_after": run_after.isoformat(),
+        "running": bool(job["deduped"]) and job.get("status") == "running",
+    }

@@ -58,7 +58,11 @@ def graph(monkeypatch):
     async def _token(connection):
         return "tok"
 
+    async def _no_item(access_token, drive_id, item_id):
+        raise SharePointGraphError("lookup not expected", status_code=404)
+
     monkeypatch.setattr(change_scope, "_graph_token", _token)
+    monkeypatch.setattr(change_scope.graph_client, "get_drive_item", _no_item)
 
     def install(*pages: Any) -> _FakeGraph:
         fake = _FakeGraph(list(pages))
@@ -72,32 +76,140 @@ def _assess(connection: dict[str, Any]) -> change_scope.DriveAssessment:
     return asyncio.run(change_scope.assess_drive(connection, DRIVE))
 
 
-class TestItemsTouchFolders:
-    def test_ancestor_chain_through_the_scope_folder_is_in_scope(self):
+class _FakeItems:
+    def __init__(self, bodies: Dict[str, Any]) -> None:
+        self.bodies = bodies
+        self.calls: List[str] = []
+
+    async def __call__(self, access_token: str, drive_id: str, item_id: str) -> Dict[str, Any]:
+        self.calls.append(item_id)
+        body = self.bodies[item_id]
+        if isinstance(body, Exception):
+            raise body
+        return body
+
+
+@pytest.fixture
+def items_graph(monkeypatch):
+    def install(bodies: Optional[Dict[str, Any]] = None) -> _FakeItems:
+        fake = _FakeItems(bodies or {})
+        monkeypatch.setattr(change_scope.graph_client, "get_drive_item", fake)
+        return fake
+
+    return install
+
+
+def _classify(items: List[Dict[str, Any]], folder_ids: Optional[set] = None) -> str:
+    return asyncio.run(change_scope.classify_items("tok", DRIVE, items, folder_ids or {FOLDER}))
+
+
+ROOT_BODY = {"id": "ROOT", "root": {}}
+
+
+class TestClassifyItems:
+    def test_ancestor_chain_through_the_scope_folder_is_in_scope(self, items_graph):
+        fake = items_graph()
         items = [_item("ROOT", root={}), _item(FOLDER, "ROOT"), _item("SUB", FOLDER), _item("FILE", "SUB")]
-        assert change_scope.items_touch_folders(items, {FOLDER}) == change_scope.IN_SCOPE
+        assert _classify(items) == change_scope.IN_SCOPE
+        assert fake.calls == []
 
-    def test_file_directly_under_the_scope_folder_is_in_scope(self):
-        assert change_scope.items_touch_folders([_item("FILE", FOLDER)], {FOLDER}) == change_scope.IN_SCOPE
+    def test_file_directly_under_the_scope_folder_is_in_scope(self, items_graph):
+        items_graph()
+        assert _classify([_item("FILE", FOLDER)]) == change_scope.IN_SCOPE
 
-    def test_chain_outside_the_scope_is_out_of_scope(self):
+    def test_chain_outside_the_scope_is_out_of_scope(self, items_graph):
+        fake = items_graph()
         items = [_item("ROOT", root={}), _item("OTHER", "ROOT"), _item("FILE", "OTHER")]
-        assert change_scope.items_touch_folders(items, {FOLDER}) == change_scope.OUT_OF_SCOPE
+        assert _classify(items) == change_scope.OUT_OF_SCOPE
+        assert fake.calls == []
 
-    def test_a_deletion_cannot_be_attributed_and_stays_unknown(self):
+    def test_a_deeply_nested_file_alone_is_in_scope(self, items_graph):
+        fake = items_graph(
+            {
+                "SUB2": {"id": "SUB2", "parentReference": {"id": "SUB1"}},
+                "SUB1": {"id": "SUB1", "parentReference": {"id": FOLDER}},
+            }
+        )
+        assert _classify([_item("FILE", "SUB2")]) == change_scope.IN_SCOPE
+        assert fake.calls == ["SUB2", "SUB1"]
+
+    def test_ancestors_listed_in_the_delta_save_lookups(self, items_graph):
+        fake = items_graph()
+        items = [_item("FILE", "SUB2"), _item("SUB2", "SUB1"), _item("SUB1", FOLDER)]
+        assert _classify(items) == change_scope.IN_SCOPE
+        assert fake.calls == []
+
+    def test_a_nested_file_outside_the_scope_is_out_of_scope(self, items_graph):
+        items_graph(
+            {
+                "SUB2": {"id": "SUB2", "parentReference": {"id": "SUB1"}},
+                "SUB1": {"id": "SUB1", "parentReference": {"id": "ROOT"}},
+                "ROOT": ROOT_BODY,
+            }
+        )
+        assert _classify([_item("FILE", "SUB2")]) == change_scope.OUT_OF_SCOPE
+
+    def test_lookups_are_shared_across_items(self, items_graph):
+        fake = items_graph(
+            {
+                "SUB": {"id": "SUB", "parentReference": {"id": "ROOT"}},
+                "ROOT": ROOT_BODY,
+            }
+        )
+        assert _classify([_item("A", "SUB"), _item("B", "SUB")]) == change_scope.OUT_OF_SCOPE
+        assert fake.calls == ["SUB", "ROOT"]
+
+    def test_the_lookup_cap_makes_it_unknown(self, items_graph, monkeypatch):
+        monkeypatch.setattr(change_scope, "MAX_ANCESTOR_LOOKUPS", 1)
+        items_graph(
+            {
+                "SUB2": {"id": "SUB2", "parentReference": {"id": "SUB1"}},
+                "SUB1": {"id": "SUB1", "parentReference": {"id": FOLDER}},
+            }
+        )
+        assert _classify([_item("FILE", "SUB2")]) == change_scope.UNKNOWN
+
+    def test_the_depth_cap_makes_it_unknown(self, items_graph, monkeypatch):
+        monkeypatch.setattr(change_scope, "MAX_ANCESTOR_DEPTH", 1)
+        items_graph(
+            {
+                "SUB2": {"id": "SUB2", "parentReference": {"id": "SUB1"}},
+                "SUB1": {"id": "SUB1", "parentReference": {"id": "ROOT"}},
+                "ROOT": ROOT_BODY,
+            }
+        )
+        assert _classify([_item("FILE", "SUB2")]) == change_scope.UNKNOWN
+
+    def test_a_failed_lookup_makes_it_unknown(self, items_graph):
+        items_graph({"SUB": SharePointGraphError("gone", status_code=404)})
+        assert _classify([_item("FILE", "SUB")]) == change_scope.UNKNOWN
+
+    def test_an_item_without_a_parent_is_unknown(self, items_graph):
+        items_graph()
+        assert _classify([_item("FILE")]) == change_scope.UNKNOWN
+
+    def test_a_deletion_under_an_out_of_scope_folder_is_out_of_scope(self, items_graph):
+        items_graph({"SOMEWHERE": {"id": "SOMEWHERE", "parentReference": {"id": "ROOT"}}, "ROOT": ROOT_BODY})
         items = [_item("GONE", "SOMEWHERE", deleted={"state": "deleted"})]
-        assert change_scope.items_touch_folders(items, {FOLDER}) == change_scope.UNKNOWN
+        assert _classify(items) == change_scope.OUT_OF_SCOPE
 
-    def test_a_deletion_directly_under_the_scope_folder_is_in_scope(self):
-        items = [_item("GONE", FOLDER, deleted={"state": "deleted"})]
-        assert change_scope.items_touch_folders(items, {FOLDER}) == change_scope.IN_SCOPE
+    def test_a_deletion_whose_parent_is_gone_is_unknown(self, items_graph):
+        items_graph({"SOMEWHERE": SharePointGraphError("gone", status_code=404)})
+        items = [_item("GONE", "SOMEWHERE", deleted={"state": "deleted"})]
+        assert _classify(items) == change_scope.UNKNOWN
 
-    def test_in_scope_wins_over_unknown(self):
+    def test_a_deletion_directly_under_the_scope_folder_is_in_scope(self, items_graph):
+        items_graph()
+        assert _classify([_item("GONE", FOLDER, deleted={"state": "deleted"})]) == change_scope.IN_SCOPE
+
+    def test_in_scope_wins_over_unknown(self, items_graph):
+        items_graph({"SOMEWHERE": SharePointGraphError("gone", status_code=404)})
         items = [_item("GONE", "SOMEWHERE", deleted={}), _item(FOLDER, "ROOT")]
-        assert change_scope.items_touch_folders(items, {FOLDER}) == change_scope.IN_SCOPE
+        assert _classify(items) == change_scope.IN_SCOPE
 
-    def test_no_items_is_unknown(self):
-        assert change_scope.items_touch_folders([], {FOLDER}) == change_scope.UNKNOWN
+    def test_no_items_is_unknown(self, items_graph):
+        items_graph()
+        assert _classify([]) == change_scope.UNKNOWN
 
 
 class TestNotificationDriveId:
@@ -105,14 +217,14 @@ class TestNotificationDriveId:
         notification = {"subscriptionId": "sub-1", "resource": "drives/other/root"}
         assert change_scope.notification_drive_id(_connection(), notification) == DRIVE
 
-    def test_falls_back_to_the_resource_path(self):
-        assert change_scope.notification_drive_id(_connection(), {"resource": "drives/b!abc/root"}) == "b!abc"
-        assert change_scope.notification_drive_id(_connection(), {"resource": "/drives/b!abc/root"}) == "b!abc"
+    def test_an_unrecorded_subscription_resolves_to_nothing_whatever_the_resource_says(self):
+        notification = {"subscriptionId": "nope", "resource": f"drives/{DRIVE}/root"}
+        assert change_scope.notification_drive_id(_connection(), notification) is None
+        assert change_scope.notification_drive_id(_connection(), {"resource": f"drives/{DRIVE}/root"}) is None
 
-    def test_unknown_subscription_and_hostile_resource_resolve_to_nothing(self):
-        for resource in ("drives/../../etc/root", "sites/x/lists/y", "drives/a/b/root", "", None, 7):
-            assert change_scope.notification_drive_id(_connection(), {"resource": resource}) is None
-        assert change_scope.notification_drive_id(_connection(), {"subscriptionId": "nope"}) is None
+    def test_malformed_fields_resolve_to_nothing(self):
+        for subscription_id in (None, 7, ["sub-1"], {"a": 1}):
+            assert change_scope.notification_drive_id(_connection(), {"subscriptionId": subscription_id}) is None
 
 
 class TestAssessDrive:
@@ -191,6 +303,48 @@ class TestAssessDrive:
         assert result.verdict == change_scope.UNKNOWN
         assert result.cursor == NEXT_CURSOR
         assert fake.calls[-1] is None
+
+    def test_a_seed_that_needs_two_pages_yields_the_delta_link(self, graph):
+        fake = graph(
+            {"value": [], "@odata.nextLink": "https://graph.microsoft.com/v1.0/seed-2"},
+            {"value": [], "@odata.deltaLink": NEXT_CURSOR},
+        )
+        result = _assess(_connection(cursor=None))
+        assert result.verdict == change_scope.UNKNOWN
+        assert result.cursor == NEXT_CURSOR
+        assert fake.calls == [None, "https://graph.microsoft.com/v1.0/seed-2"]
+
+    def test_a_seed_that_never_ends_yields_no_cursor(self, graph, monkeypatch):
+        monkeypatch.setattr(change_scope, "MAX_DELTA_PAGES", 1)
+        page = {"value": [], "@odata.nextLink": "https://graph.microsoft.com/v1.0/seed-2"}
+        graph(page, page, page)
+        result = _assess(_connection(cursor=None))
+        assert result.verdict == change_scope.UNKNOWN
+        assert result.cursor is None
+
+    def test_a_seed_with_a_refused_next_link_yields_no_cursor(self, graph):
+        graph(
+            {"value": [], "@odata.nextLink": "https://evil.example.com/v1.0/seed-2"},
+            SharePointGraphError("delta link does not point at Microsoft Graph"),
+        )
+        result = _assess(_connection(cursor=None))
+        assert result.cursor is None
+
+    def test_a_delta_link_off_graph_is_refused_by_the_transport(self):
+        from connectors.sharepoint import graph_client
+
+        with pytest.raises(SharePointGraphError):
+            asyncio.run(graph_client.get_drive_delta_page("tok", DRIVE, "https://evil.example.com/v1.0/x"))
+
+    def test_a_nested_change_alone_is_in_scope_through_ancestor_lookups(self, graph, monkeypatch):
+        fake = graph({"value": [_item("FILE", "SUB")], "@odata.deltaLink": NEXT_CURSOR})
+        items = _FakeItems({"SUB": {"id": "SUB", "parentReference": {"id": FOLDER}}})
+        monkeypatch.setattr(change_scope.graph_client, "get_drive_item", items)
+        result = _assess(_connection())
+        assert result.verdict == change_scope.IN_SCOPE
+        assert result.cursor == NEXT_CURSOR
+        assert items.calls == ["SUB"]
+        assert fake.calls == [CURSOR]
 
     def test_a_non_graph_cursor_is_never_followed(self, graph):
         fake = graph({"value": [], "@odata.deltaLink": NEXT_CURSOR})

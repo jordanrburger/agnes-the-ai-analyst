@@ -70,8 +70,12 @@ def graph(monkeypatch):
     async def _token(connection):
         return "tok"
 
+    async def _no_item(access_token, drive_id, item_id):
+        raise change_scope.SharePointGraphError("lookup not expected", status_code=404)
+
     monkeypatch.setattr(change_scope, "_graph_token", _token)
     monkeypatch.setattr(change_scope.graph_client, "get_drive_delta_page", fake)
+    monkeypatch.setattr(change_scope.graph_client, "get_drive_item", _no_item)
     return fake
 
 
@@ -196,6 +200,26 @@ class TestScopeFilter:
         assert len(_jobs(connection)) == 1
         assert graph.calls == []
 
+    def test_an_unrecorded_subscription_naming_a_scope_drive_makes_no_graph_call(
+        self, seeded_app, instance_config, graph, connection
+    ):
+        _notify(seeded_app["client"], connection, subscriptionId="forged", resource=f"drives/{DRIVE}/root")
+        assert len(_jobs(connection)) == 1
+        assert graph.calls == []
+        params = _params(_received_audit(connection)[0])
+        assert params["decision"] == "unknown"
+        assert params["reasons"] == ["drive_unresolved"]
+
+    def test_a_nested_change_is_found_through_ancestor_lookups(
+        self, seeded_app, instance_config, graph, connection, monkeypatch
+    ):
+        graph.queue(_delta({"id": "FILE", "parentReference": {"id": "SUB"}}))
+        items = _Items({"SUB": {"id": "SUB", "parentReference": {"id": FOLDER}}})
+        monkeypatch.setattr(change_scope.graph_client, "get_drive_item", items)
+        _notify(seeded_app["client"], connection)
+        assert len(_jobs(connection)) == 1
+        assert items.calls == ["SUB"]
+
     def test_first_notification_seeds_the_cursor(self, seeded_app, instance_config, graph, connection):
         from src.repositories import source_connections_repo
 
@@ -214,6 +238,77 @@ class TestScopeFilter:
         _notify(seeded_app["client"], connection)
         assert len(_jobs(connection)) == 1
         assert graph.calls == []
+
+
+class _Items:
+    def __init__(self, bodies: Dict[str, Any]) -> None:
+        self.bodies = bodies
+        self.calls: List[str] = []
+
+    async def __call__(self, access_token: str, drive_id: str, item_id: str) -> Dict[str, Any]:
+        self.calls.append(item_id)
+        return self.bodies[item_id]
+
+
+def _preexisting_job(connection_id: str, *, running: bool) -> Dict[str, Any]:
+    from src.repositories import jobs_repo
+
+    job = jobs_repo().enqueue(
+        "corpus-extraction",
+        {"connection_id": connection_id},
+        idempotency_key=f"corpus-extraction:{connection_id}",
+    )
+    if running:
+        claimed = jobs_repo().claim_next(kinds=["corpus-extraction"], worker_id="w1", lease_seconds=60)
+        assert claimed["id"] == job["id"]
+        return claimed
+    return job
+
+
+class TestChangesDuringACrawl:
+    def test_a_change_deduped_against_a_running_crawl_keeps_the_cursor(
+        self, seeded_app, instance_config, graph, connection
+    ):
+        job = _preexisting_job(connection, running=True)
+        graph.queue(_delta(*IN_SCOPE_CHAIN))
+        _notify(seeded_app["client"], connection)
+        assert [j["id"] for j in _jobs(connection)] == [job["id"]]
+        assert _extraction(connection)["webhook_delta_cursors"] == {DRIVE: CURSOR}
+        params = _params(_received_audit(connection)[0])
+        assert params["deduped"] is True
+        assert params["cursor_held"] is True
+
+    def test_the_held_delta_is_read_again_and_dispatches_once_the_crawl_is_done(
+        self, seeded_app, instance_config, graph, connection
+    ):
+        from src.repositories import jobs_repo
+
+        job = _preexisting_job(connection, running=True)
+        graph.queue(_delta(*IN_SCOPE_CHAIN), _delta(*IN_SCOPE_CHAIN))
+        _notify(seeded_app["client"], connection)
+        jobs_repo().cancel(job["id"])
+        _notify(seeded_app["client"], connection)
+        assert graph.calls == [CURSOR, CURSOR]
+        assert len([j for j in _jobs(connection) if j["id"] != job["id"]]) == 1
+        assert _extraction(connection)["webhook_delta_cursors"] == {DRIVE: NEXT_CURSOR}
+
+    def test_a_change_deduped_against_a_queued_job_advances_the_cursor(
+        self, seeded_app, instance_config, graph, connection
+    ):
+        job = _preexisting_job(connection, running=False)
+        graph.queue(_delta(*IN_SCOPE_CHAIN))
+        _notify(seeded_app["client"], connection)
+        assert [j["id"] for j in _jobs(connection)] == [job["id"]]
+        assert _extraction(connection)["webhook_delta_cursors"] == {DRIVE: NEXT_CURSOR}
+        assert _params(_received_audit(connection)[0])["cursor_held"] is False
+
+    def test_an_out_of_scope_change_during_a_crawl_still_advances_the_cursor(
+        self, seeded_app, instance_config, graph, connection
+    ):
+        _preexisting_job(connection, running=True)
+        graph.queue(_delta(*OUT_OF_SCOPE_CHAIN))
+        _notify(seeded_app["client"], connection)
+        assert _extraction(connection)["webhook_delta_cursors"] == {DRIVE: NEXT_CURSOR}
 
 
 class TestAuditRow:
@@ -265,6 +360,29 @@ class TestMinimumInterval:
         second = [job for job in _jobs(connection) if job["id"] != first["id"]][0]
         gap = _as_utc(second["run_after"]) - _as_utc(first["run_after"])
         assert gap >= timedelta(seconds=900)
+
+    def test_the_interval_runs_from_when_the_previous_crawl_actually_finished(
+        self, seeded_app, instance_config, graph, connection
+    ):
+        from src.repositories import jobs_repo, source_connections_repo
+
+        instance_config({"webhook_min_interval_s": 900})
+        previous = _preexisting_job(connection, running=True)
+        jobs_repo().complete(previous["id"], "w1", previous["lease_token"])
+        finished_at = _as_utc(jobs_repo().get(previous["id"])["finished_at"])
+        stale_stamp = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+        source_connections_repo().merge_extraction(
+            connection, {"webhook_last_run_after": stale_stamp, "webhook_last_job_id": previous["id"]}
+        )
+        graph.queue(_delta(*IN_SCOPE_CHAIN))
+        _notify(seeded_app["client"], connection)
+        new_job = [job for job in _jobs(connection) if job["id"] != previous["id"]][0]
+        assert _as_utc(new_job["run_after"]) - finished_at >= timedelta(seconds=899)
+
+    def test_the_enqueued_job_id_is_recorded_beside_the_stamp(self, seeded_app, instance_config, graph, connection):
+        graph.queue(_delta(*IN_SCOPE_CHAIN))
+        _notify(seeded_app["client"], connection)
+        assert _extraction(connection)["webhook_last_job_id"] == _jobs(connection)[0]["id"]
 
     def test_a_zero_interval_keeps_only_the_debounce(self, seeded_app, instance_config, graph, connection):
         instance_config({"webhook_min_interval_s": 0})
