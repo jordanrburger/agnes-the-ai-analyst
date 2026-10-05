@@ -519,8 +519,6 @@ def test_a_conversation_already_used_gets_neither_starter_nor_request(state):
 
 
 def test_a_turn_started_while_the_comment_loaded_wins():
-    """The person sent something before the comment fetch returned: no
-    request lands on a conversation under way."""
     fold = {"text": "Incorporate…", "label": "R"}
     out = _run_prefill(switch_session=False, fold=fold, turn_during_fetch=True)
     assert out["afterStarter"] == ""

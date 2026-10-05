@@ -165,7 +165,7 @@ _ADOPT_EXTRA = (
 
 _PUBLISHED = (
     "[{ artifact_id: 'art_q3', share_id: 'shr_q3', title: 'Q3 revenue', url: 'https://reader.example.com/p/shr_q3',"
-    " version: 4, roles: ['new version'], new_version: 4 }]"
+    " version: 4, roles: ['new version'], new_version: 4, head_version: 4 }]"
 )
 
 
@@ -206,6 +206,20 @@ def test_a_publish_of_another_artifact_changes_nothing():
 _sessionsCache = [BOUND]; currentChatId = 'b1';
 _syncArtifactDock(SUBJECT); await tick();
 _adoptPublishedVersion([{ artifact_id: 'other', share_id: 'shr_other', roles: ['new version'], new_version: 9 }]);
+console.log(JSON.stringify({ lines: subjectLines, version: BOUND.subject.version }));
+""",
+        _ADOPT_EXTRA,
+    )
+    assert out["lines"] == []
+    assert out["version"] == 3
+
+
+def test_a_publish_that_leaves_the_head_pinned_does_not_move_the_subject():
+    out = _node(
+        """
+_sessionsCache = [BOUND]; currentChatId = 'b1';
+_syncArtifactDock(SUBJECT); await tick();
+_adoptPublishedVersion([{ artifact_id: 'art_q3', share_id: 'shr_q3', roles: ['new version'], version: 3, new_version: 4, head_version: 3 }]);
 console.log(JSON.stringify({ lines: subjectLines, version: BOUND.subject.version }));
 """,
         _ADOPT_EXTRA,

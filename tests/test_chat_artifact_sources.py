@@ -524,7 +524,7 @@ def test_a_new_version_names_its_number_and_becomes_the_version_touched():
     assert row["new_version"] == 6 and row["version"] == 6
 
 
-def test_a_cli_publish_shows_the_head_version_not_the_version_read_before_it():
+def test_a_cli_publish_does_not_label_the_write_with_the_head_version():
     turns = [
         [
             _tool(
@@ -537,7 +537,8 @@ def test_a_cli_publish_shows_the_head_version_not_the_version_read_before_it():
     ]
     (row,) = conversation_artifacts(turns, USER, resolver=_resolver)
     assert row["roles"] == [ROLE_NEW_VERSION, ROLE_READ]
-    assert row["version"] == 5 and row["new_version"] == 5
+    assert row["new_version"] is None
+    assert row["head_version"] == 5
 
 
 def test_the_sessions_own_subject_is_listed_as_discussed_even_before_it_is_read():
@@ -1280,10 +1281,10 @@ def test_a_declared_claim_resolving_to_a_read_artifact_by_another_name_is_folded
     assert [(c["ref"], c["version"]) for c in artifact_claims] == [("art1", 2)]
 
 
-def test_a_read_whose_result_names_no_version_falls_back_to_the_head_version():
+def test_a_read_whose_result_names_no_version_stays_unversioned():
     parts = [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1"}, "not json")]
     out = attach_artifact_sources({"declared": False, "claims": []}, parts, USER, resolver=_resolver)
-    assert [c["version"] for c in out["claims"]] == [2]
+    assert [c["version"] for c in out["claims"]] == [None]
 
 
 @pytest.mark.parametrize("wrap", ["blocks", "content_dict", "structured"])

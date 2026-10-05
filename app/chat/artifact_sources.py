@@ -238,14 +238,6 @@ def _text_of_blocks(blocks: Any) -> str:
 
 
 def _result_json(result: Any) -> dict[str, Any]:
-    """The tool's result as a dict, when it is one (or serialises one).
-
-    The native runner joins the MCP server's content blocks into one text —
-    the JSON the tool returned — and the kai engine forwards the output as
-    a string, a JSON dump, or the raw MCP envelope (content blocks or
-    ``structuredContent``). Anything that is not an object answers `{}`:
-    the fields read out of it are all optional.
-    """
     if isinstance(result, str):
         return _json_object(result)
     if isinstance(result, list):
@@ -818,8 +810,7 @@ def attach_artifact_sources(
     derived: list[dict] = []
     for aid, res in by_artifact.items():
         if aid in versions:
-            version = versions[aid] if versions[aid] is not None else res.get("head_version")
-            derived.append(_artifact_claim(res, version=version, query=None, refreshed_at=None))
+            derived.append(_artifact_claim(res, version=versions[aid], query=None, refreshed_at=None))
         for name, refreshed_at in queries.get(aid, {}).items():
             derived.append(_artifact_claim(res, version=None, query=name, refreshed_at=refreshed_at))
 
@@ -934,9 +925,6 @@ def conversation_artifacts(
     for aid in order:
         row = rows[aid]
         roles = [r for r in _ROLE_ORDER if r in row["_roles"]]
-        if ROLE_NEW_VERSION in row["_roles"] and row["new_version"] is None and row["_head"] is not None:
-            row["new_version"] = row["_head"]
-            row["version"] = row["_head"]
         if row["version"] is None:
             row["version"] = row["_head"]
         out.append(
@@ -948,6 +936,7 @@ def conversation_artifacts(
                 "version": row["version"],
                 "roles": roles,
                 "new_version": row["new_version"],
+                "head_version": row["_head"],
                 "comment_url": row["comment_url"],
             }
         )

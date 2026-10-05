@@ -8,10 +8,9 @@ the comment text rendered, and keeps the raw arguments behind a "Technical
 details" disclosure. The ARGUMENTS stay the truth of what will run; this
 module only derives labels from them plus what the server can vouch for.
 
-Exactly four tools get a preview — ``artifact_comment``,
-``artifact_comment_reply``, ``artifact_comment_status``, ``artifact_update``
-— the writes whose whole decision is "is this text right" (for a status
-change: which comment, and what it becomes) (for a version: the text, plus what it
+Exactly three tools get a preview — ``artifact_comment``,
+``artifact_comment_reply``, ``artifact_update`` — the writes whose whole
+decision is "is this text right" (for a version: the text, plus what it
 does to live data and the design system, both published with it). Every other ``artifact_*`` call (share,
 unshare, password, rotate link, trash, purge, delete a version, settings)
 keeps the engine's own reason and its visible arguments: the recipients,
@@ -227,7 +226,7 @@ def _engine_name_is_ambiguous(name: str) -> bool:
 
 
 def artifact_write_kind(tool: str | None, *, engine: bool = False) -> str | None:
-    """``comment`` / ``reply`` / ``status`` / ``version`` for exactly the four previewed
+    """``comment`` / ``reply`` / ``version`` for exactly the three previewed
     tools, ``None`` for anything else (see the module docstring)."""
     name = bare_tool_name(tool, engine=engine)
     if name is None or name not in _KINDS:

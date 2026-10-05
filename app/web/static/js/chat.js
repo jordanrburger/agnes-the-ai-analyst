@@ -1836,9 +1836,9 @@ function _adoptPublishedVersion(artifacts) {
   const published = artifacts.find((item) => item
     && (item.share_id === target.ref || item.artifact_id === target.ref)
     && Array.isArray(item.roles) && item.roles.includes("new version")
-    && Number.isInteger(item.new_version));
-  if (!published || published.new_version <= target.version) return;
-  meta.subject = Object.assign({}, subject, { version: published.new_version });
+    && Number.isInteger(item.head_version));
+  if (!published || published.head_version <= target.version) return;
+  meta.subject = Object.assign({}, subject, { version: published.head_version });
   _syncSubjectLine(meta.subject);
   const pinned = !!_dockedVersion && _dockedVersion.chatId === currentChatId;
   if (!pinned && !_dockDismissed) _showBesideChat(meta.subject);
@@ -2037,10 +2037,7 @@ function _artifactStarterChipsShown() {
  *  With `&comment=<thread id>` (the detail page's "Incorporate into a new
  *  version" on an open comment, #2983) the prefill is that request instead,
  *  built by chat_fold_comment.js from the comment it fetches as the current
- *  user — the URL never carries the text. The request wins over the
- *  generic starter whenever the comment is readable and the person has not
- *  typed meanwhile; an unreadable comment falls back to the ordinary
- *  starter-or-chips rule. */
+ *  user — the URL never carries the text. */
 function _prefillArtifactStarter(artifactRef, commentId, sessionId, inputGenAtStart) {
   if (!sessionId || currentChatId !== sessionId) return;
   // `newChat` awaited the agent list and a sidebar refresh with the
