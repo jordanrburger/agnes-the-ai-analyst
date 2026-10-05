@@ -102,7 +102,7 @@ def _chat_linked(user_id: str) -> bool | None:
     return telegram or slack
 
 
-def send_user_chat(user_id: str, text: str, *, unfurl: bool = True) -> str:
+def send_user_chat(user_id: str, text: str, *, unfurl: bool = True, slack_text: str | None = None) -> str:
     """``text`` to the user's linked Telegram, else their linked Slack.
 
     Returns ``sent``, ``not_linked`` (neither surface linked — not a
@@ -112,7 +112,11 @@ def send_user_chat(user_id: str, text: str, *, unfurl: bool = True) -> str:
 
     for sender in (send_telegram, send_slack):
         try:
-            sent = sender(user_id, text, unfurl=False) if sender is send_slack and not unfurl else sender(user_id, text)
+            if sender is send_slack:
+                body = text if slack_text is None else slack_text
+                sent = sender(user_id, body, unfurl=False) if not unfurl else sender(user_id, body)
+            else:
+                sent = sender(user_id, text)
             if sent:
                 return "sent"
         except Exception:

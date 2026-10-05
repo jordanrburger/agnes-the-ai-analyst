@@ -15,11 +15,12 @@ DECLINED_SENTENCE = "Your access request was declined."
 _BARE_DOMAIN_DOT = re.compile(r"(?<=[A-Za-z0-9])\.(?=[A-Za-z]{2,}\b)")
 
 
-def neutralise_chat(text: str) -> str:
+def neutralise_chat(text: str, *, slack: bool = False) -> str:
     value = text or ""
     if len(value) > EXCERPT_MAX:
         value = value[:EXCERPT_MAX] + "…"
-    value = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    if slack:
+        value = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     value = value.replace("@", "@" + ZERO_WIDTH_SPACE)
     value = value.replace("://", ":/" + ZERO_WIDTH_SPACE + "/")
     return _BARE_DOMAIN_DOT.sub(ZERO_WIDTH_SPACE + ".", value)
@@ -70,10 +71,13 @@ def _owner_plain_text(name: str, email: str, title: str, message: str, url: str)
     return "\n\n".join(lines)
 
 
-def _owner_chat_text(name: str, email: str, title: str, message: str, url: str) -> str:
-    lines = [f"{neutralise_chat(name)} ({neutralise_chat(email)}) requests access to “{neutralise_chat(title)}”."]
+def _owner_chat_text(name: str, email: str, title: str, message: str, url: str, *, slack: bool) -> str:
+    def clean(value: str) -> str:
+        return neutralise_chat(value, slack=slack)
+
+    lines = [f"{clean(name)} ({clean(email)}) requests access to “{clean(title)}”."]
     if message:
-        lines.append(neutralise_chat(message))
+        lines.append(clean(message))
     lines.append(url)
     return "\n".join(lines)
 
@@ -116,7 +120,12 @@ def _notify_owner(request_id: str) -> None:
         _owner_plain_text(name, email, title, message, url),
         _owner_email_html(name, email, title, message, url),
     )
-    send_user_chat(str(owner_id), _owner_chat_text(name, email, title, message, url), unfurl=False)
+    send_user_chat(
+        str(owner_id),
+        _owner_chat_text(name, email, title, message, url, slack=False),
+        unfurl=False,
+        slack_text=_owner_chat_text(name, email, title, message, url, slack=True),
+    )
     publish_notification(
         str(owner_id),
         {

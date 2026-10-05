@@ -95,9 +95,25 @@ def test_message_is_neutralised_per_channel(wired):
     chat = sent["telegram"][0][1]
     assert "<@U123>" not in chat and "@channel" not in chat
     assert "https://evil" not in chat and "evil.example.org" not in chat
-    assert "&lt;script&gt;" in chat
+    assert "<script>alert(1)</script>" in chat and "&lt;" not in chat and "&amp;" not in chat
     assert "https://agnes.example.com/artifacts/art1#access-requests" in chat
     assert "https://agnes.example.com/artifacts/art1#access-requests" in body_html
+
+
+def test_slack_payload_is_slack_escaped_and_telegram_is_plain(wired, monkeypatch):
+    sent, *_ = wired
+    n.notify_owner("rq1")
+    telegram = sent["telegram"][0][1]
+    assert "Rob <b>Req</b>" in telegram and "&lt;" not in telegram
+
+    sent["telegram"].clear()
+    monkeypatch.setattr("app.artifacts.watch_delivery.send_telegram", lambda uid, text: False)
+    n.notify_owner("rq1")
+    _uid, slack, unfurl = sent["slack"][0]
+    assert unfurl is False
+    assert "&lt;script&gt;" in slack and "<script>" not in slack
+    assert "Rob &lt;b&gt;Req&lt;/b&gt;" in slack
+    assert "<@U123>" not in slack and "@channel" not in slack
 
 
 def test_slack_called_without_unfurl_when_telegram_missing(wired, monkeypatch):
@@ -190,7 +206,8 @@ def test_send_failure_never_raises(wired, monkeypatch):
 
 
 def test_neutralise_chat_helpers():
-    assert n.neutralise_chat("a<b>&c") == "a&lt;b&gt;&amp;c"
+    assert n.neutralise_chat("a<b>&c", slack=True) == "a&lt;b&gt;&amp;c"
+    assert n.neutralise_chat("a<b>&c") == "a<b>&c"
     assert n.neutralise_chat("x" * 501).endswith("…")
     assert n.neutralise_chat("hi @here") == f"hi @{n.ZERO_WIDTH_SPACE}here"
     assert (
