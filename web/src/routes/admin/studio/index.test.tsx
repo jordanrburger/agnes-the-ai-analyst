@@ -96,7 +96,7 @@ describe('StudioIndexPage', () => {
   it('shows the admin moderation-queue notice only for an admin', async () => {
     mount({ isAdmin: true })
     await screen.findByText('Data packages')
-    expect(screen.getByRole('link', { name: 'Open moderation queue' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'moderation queue' })).toHaveAttribute(
       'href',
       '/admin/studio/suggestions',
     )
@@ -105,7 +105,7 @@ describe('StudioIndexPage', () => {
   it('hides the moderation-queue notice for a non-admin', async () => {
     mount({ isAdmin: false })
     await screen.findByText('Data packages')
-    expect(screen.queryByRole('link', { name: 'Open moderation queue' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'moderation queue' })).toBeNull()
   })
 
   it('shows the legacy empty-state text when there are no domains', async () => {
@@ -113,11 +113,11 @@ describe('StudioIndexPage', () => {
     await screen.findByText('No authoring domains available.')
   })
 
-  it('switches to the table view and keeps the same links', async () => {
+  it('shows cards only, with no table switch', async () => {
     mount()
     await screen.findByText('Data packages')
-    await userEvent.click(screen.getByRole('radio', { name: 'Table view' }))
-    expect(screen.getByRole('table')).toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: 'Table view' })).toBeNull()
+    expect(screen.queryByRole('table')).toBeNull()
     expect(screen.getByRole('link', { name: 'Data packages' })).toHaveAttribute(
       'href',
       '/admin/studio/data-packages',

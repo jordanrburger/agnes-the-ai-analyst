@@ -16,12 +16,14 @@ export const DOMAIN_COLUMNS: Column<StudioDomain>[] = [
 
 export function domainCard(d: StudioDomain) {
   return (
-    <a
-      className="tw:flex tw:h-full tw:flex-col tw:gap-1 tw:text-foreground tw:no-underline"
-      href={`/admin/studio/${d.slug}`}
-    >
-      <div className="tw:font-semibold">{d.title}</div>
-      <div className="tw:text-sm tw:text-muted-foreground">{d.subtitle}</div>
-    </a>
+    <span className="tw:flex tw:flex-col tw:gap-1">
+      <a
+        className="tw:text-base tw:font-bold tw:text-foreground tw:no-underline"
+        href={`/admin/studio/${d.slug}`}
+      >
+        {d.title}
+      </a>
+      <span className="tw:text-sm tw:leading-relaxed tw:text-muted-foreground">{d.subtitle}</span>
+    </span>
   )
 }
