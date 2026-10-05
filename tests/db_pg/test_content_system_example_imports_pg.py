@@ -146,10 +146,10 @@ def test_concurrent_imports_do_not_duplicate(state_backend, seeded_app_both):
 
     def run() -> None:
         r = c.post(ENDPOINT, headers=admin)
-        if r.status_code != 200:
-            errors.append(r.text)
-        else:
+        if r.status_code == 200:
             results.append(r.json())
+        elif r.status_code != 409 or r.json()["detail"]["error"] != "content_system_import_busy":
+            errors.append(r.text)
 
     threads = [threading.Thread(target=run) for _ in range(2)]
     for t in threads:
@@ -193,6 +193,7 @@ def test_example_artifact_for_respects_who_may_open_it(state_backend, seeded_app
     _skip_unless_pg(state_backend)
     from app.api.content_system_examples import example_artifact_for, missing_example_slugs
     from src.repositories import artifacts_repo
+
     c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
     assert sorted(missing_example_slugs()) == _expected_slugs()
     c.post(ENDPOINT, headers=admin)
@@ -204,3 +205,146 @@ def test_example_artifact_for_respects_who_may_open_it(state_backend, seeded_app
     artifacts_repo().update_settings(artifact_id, instance_audience="shared")
     assert example_artifact_for("runbook", analyst) is None
     assert example_artifact_for("runbook", {"id": "admin1", "email": "admin@test.com"}) == artifact_id
+
+
+def _second_admin() -> dict:
+    import sqlalchemy as sa
+
+    from app.auth.jwt import create_access_token
+    from src.db_pg import get_engine
+    from src.repositories import user_group_members_repo, users_repo
+
+    users_repo().create(id="admin2", email="admin2@test.com", name="Admin Two")
+    with get_engine().connect() as conn:
+        gid = conn.execute(sa.text("SELECT id FROM user_groups WHERE name = 'Admin'")).scalar()
+    user_group_members_repo().add_member("admin2", gid, source="system_seed")
+    return _auth(create_access_token("admin2", "admin2@test.com"))
+
+
+def _fail_once(monkeypatch, target, name):
+    original = getattr(target, name)
+    calls = {"n": 0}
+
+    def flaky(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("injected")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(target, name, flaky)
+
+
+def _post_ignoring_crash(client, headers):
+    try:
+        return client.post(ENDPOINT, headers=headers)
+    except RuntimeError:
+        return None
+
+
+def test_a_busy_import_answers_409_without_waiting(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    from src.repositories import content_system_example_imports_repo
+
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    with content_system_example_imports_repo().import_lock():
+        r = c.post(ENDPOINT, headers=admin)
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["error"] == "content_system_import_busy"
+    assert r.json()["detail"]["hint"]
+    assert c.post(ENDPOINT, headers=admin).status_code == 200
+
+
+def test_a_crash_after_publishing_is_adopted_on_retry(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    from src.repositories import content_system_example_imports_repo
+
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    repo = content_system_example_imports_repo()
+    _fail_once(monkeypatch, type(repo), "upsert")
+    assert _post_ignoring_crash(c, admin) is None
+    assert repo.get(_expected_slugs()[0]) is None or len(c.get("/api/artifacts", headers=admin).json()["data"]) == 1
+
+    body = c.post(ENDPOINT, headers=admin).json()
+    assert sorted(body["imported"] + body["skipped"]) == _expected_slugs()
+    assert body["conflicts"] == []
+    assert len(c.get("/api/artifacts", headers=admin).json()["data"]) == 10
+    assert len(repo.list()) == 10
+
+
+def test_a_crash_after_a_new_version_is_healed_on_retry(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    from src.repositories import content_system_example_imports_repo
+
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    c.post(ENDPOINT, headers=admin)
+    _changed(monkeypatch, "runbook")
+    repo = content_system_example_imports_repo()
+    _fail_once(monkeypatch, type(repo), "upsert")
+    assert _post_ignoring_crash(c, admin) is None
+    assert repo.get("runbook")["imported_version_number"] == 1
+
+    body = c.post(ENDPOINT, headers=admin).json()
+    assert body["conflicts"] == []
+    assert repo.get("runbook")["imported_version_number"] == 2
+    again = c.post(ENDPOINT, headers=admin).json()
+    assert again["updated"] == [] and again["conflicts"] == []
+
+
+def test_a_second_admin_can_update_the_first_admins_example(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    c.post(ENDPOINT, headers=admin)
+    admin_two = _second_admin()
+    _changed(monkeypatch, "runbook")
+
+    r = c.post(ENDPOINT, headers=admin_two)
+    assert r.status_code == 200, r.text
+    assert r.json()["updated"] == ["runbook"]
+    assert _row("runbook")["imported_version_number"] == 2
+
+
+def test_a_later_version_behind_a_pinned_head_is_a_conflict(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    c.post(ENDPOINT, headers=admin)
+    artifact_id = _row("runbook")["artifact_id"]
+    c.post(
+        f"/api/artifacts/{artifact_id}/versions",
+        json={"html": "<h1>Edited</h1>", "base_version": 1},
+        headers=admin,
+    )
+    pinned = c.put(f"/api/artifacts/{artifact_id}/head", json={"mode": "pinned", "number": 1}, headers=admin)
+    assert pinned.status_code == 200, pinned.text
+
+    body = c.post(ENDPOINT, headers=admin).json()
+    assert body["conflicts"] == ["runbook"] and "runbook" not in body["skipped"]
+    _changed(monkeypatch, "runbook")
+    assert c.post(ENDPOINT, headers=admin).json()["conflicts"] == ["runbook"]
+
+
+def test_a_publish_racing_the_update_conflicts_only_that_example(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    from src.artifacts.errors import BaseNotHead
+    from src.artifacts.service import ArtifactsService
+
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    c.post(ENDPOINT, headers=admin)
+    import app.api.content_system_examples as api
+    from src.content_systems.examples import shipped_examples
+
+    changed = [
+        dataclasses.replace(e, html=e.html + "\n") if e.slug in ("runbook", "data-report") else e
+        for e in shipped_examples()
+    ]
+    monkeypatch.setattr(api, "shipped_examples", lambda: changed)
+    original = ArtifactsService.submit_version
+
+    def racing(self, **kwargs):
+        if kwargs["artifact_id"] == _row("runbook")["artifact_id"]:
+            raise BaseNotHead("raced", extra={"head_version": 2})
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(ArtifactsService, "submit_version", racing)
+    body = c.post(ENDPOINT, headers=admin).json()
+    assert body["conflicts"] == ["runbook"]
+    assert body["updated"] == ["data-report"]

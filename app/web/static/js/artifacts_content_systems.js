@@ -35,7 +35,7 @@
           return (detail.message || detail.error || fallback) + (detail.hint ? " (" + detail.hint + ")" : "");
         }
         if (typeof detail === "string" && detail) return detail;
-      } catch (_) { /* empty or non-JSON body */ }
+      } catch (_) { }
       return fallback + " (HTTP " + res.status + ")";
     }
     btn.addEventListener("click", async function () {

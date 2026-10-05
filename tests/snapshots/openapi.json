@@ -51609,7 +51609,7 @@
     },
     "/api/admin/content-systems/import-examples": {
       "post": {
-        "description": "Publish the worked examples Agnes ships \u2014 one per document type plus the writing-style showcase.\n\nEach becomes an artifact owned by the calling admin, visible to everyone on the instance. Idempotent:\nan example whose artifact still has the imported version as head is skipped, or updated when the shipped\ntext changed. An artifact that gained any later version is a conflict and is never touched.",
+        "description": "Publish the worked examples Agnes ships \u2014 one per document type plus the writing-style showcase.\n\nEach becomes an artifact owned by the calling admin, visible to everyone on the instance. Idempotent:\nan example whose newest version is the imported one is skipped, or updated when the shipped text\nchanged. An artifact that gained any later version is a conflict and is never touched. An interrupted\nearlier import is completed rather than duplicated. A second import running at the same time answers\n409 content_system_import_busy.",
         "operationId": "import_content_system_examples_api_admin_content_systems_import_examples_post",
         "parameters": [
           {
@@ -51645,6 +51645,9 @@
           },
           "403": {
             "description": "Insufficient permissions"
+          },
+          "409": {
+            "description": "Another import is running; retry shortly."
           },
           "422": {
             "content": {

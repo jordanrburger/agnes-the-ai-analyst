@@ -24,6 +24,8 @@ def _fail(resp) -> None:
     detail = body.get("detail") if isinstance(body, dict) else None
     if isinstance(detail, dict):
         typer.echo(f"Error: {detail.get('message') or detail.get('code')} (HTTP {resp.status_code})", err=True)
+        if detail.get("hint"):
+            typer.echo(f"  hint: {detail['hint']}", err=True)
         for finding in detail.get("findings") or []:
             typer.echo(f"  - {finding.get('path') or '(payload)'}: {finding.get('message')}", err=True)
         for issue in detail.get("issues") or []:

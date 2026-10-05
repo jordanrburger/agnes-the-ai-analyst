@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -8,6 +9,10 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 _LOCK_NAME = "content_system_example_imports"
+
+
+class ImportBusy(RuntimeError):
+    pass
 
 
 class ContentSystemExampleImportsPgRepository:
@@ -21,8 +26,24 @@ class ContentSystemExampleImportsPgRepository:
     @contextmanager
     def import_lock(self) -> Iterator[None]:
         with self._engine.begin() as conn:
-            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:name))"), {"name": _LOCK_NAME})
+            acquired = conn.execute(
+                sa.text("SELECT pg_try_advisory_xact_lock(hashtext(:name))"), {"name": _LOCK_NAME}
+            ).scalar()
+            if not acquired:
+                raise ImportBusy(_LOCK_NAME)
             yield
+
+    def find_live_artifact_by_keyword(self, keyword: str) -> str | None:
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.text(
+                    "SELECT a.id FROM artifacts a JOIN artifact_versions v ON v.artifact_id = a.id "
+                    "WHERE v.state = 'live' AND a.status <> 'trashed' "
+                    "AND v.keywords @> CAST(:kw AS jsonb) ORDER BY a.created_at, a.id LIMIT 1"
+                ),
+                {"kw": json.dumps([keyword])},
+            ).scalar()
+        return str(found) if found else None
 
     def get(self, example_slug: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:

@@ -2967,8 +2967,10 @@ export interface paths {
          * @description Publish the worked examples Agnes ships — one per document type plus the writing-style showcase.
          *
          *     Each becomes an artifact owned by the calling admin, visible to everyone on the instance. Idempotent:
-         *     an example whose artifact still has the imported version as head is skipped, or updated when the shipped
-         *     text changed. An artifact that gained any later version is a conflict and is never touched.
+         *     an example whose newest version is the imported one is skipped, or updated when the shipped text
+         *     changed. An artifact that gained any later version is a conflict and is never touched. An interrupted
+         *     earlier import is completed rather than duplicated. A second import running at the same time answers
+         *     409 content_system_import_busy.
          */
         post: operations["import_content_system_examples_api_admin_content_systems_import_examples_post"];
         delete?: never;
@@ -48077,6 +48079,13 @@ export interface operations {
             };
             /** @description Insufficient permissions */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another import is running; retry shortly. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
