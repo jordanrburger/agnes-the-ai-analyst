@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+from datetime import date, datetime
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    Identity,
+    Index,
+    Integer,
+    LargeBinary,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+    false,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from src.db_pg import Base
+
+
+class ClientSession(Base):
+    __tablename__ = "client_sessions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    client: Mapped[str] = mapped_column(String, nullable=False)
+    client_session_id: Mapped[str] = mapped_column(String, nullable=False)
+    part: Mapped[date] = mapped_column(Date, nullable=False)
+    owner_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    owner_source: Mapped[str | None] = mapped_column(String, nullable=True)
+    identity_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    legacy_key: Mapped[str | None] = mapped_column(String, nullable=True, unique=True)
+    has_telemetry: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    has_file: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    first_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    first_received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    events: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+
+    __table_args__ = (
+        UniqueConstraint("client", "client_session_id", name="uq_client_sessions_client_session"),
+        Index("ix_client_sessions_owner_last", "owner_user_id", "last_received_at"),
+    )
+
+
+class ClientSessionEvent(Base):
+    __tablename__ = "client_session_events"
+
+    part: Mapped[date] = mapped_column(Date, primary_key=True)
+    session_id: Mapped[str] = mapped_column(String, primary_key=True)
+    event_key: Mapped[str] = mapped_column(String, primary_key=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    rank: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    seq: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    model: Mapped[str | None] = mapped_column(String, nullable=True)
+    input_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    output_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    cache_read_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    cache_write_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    agent: Mapped[str | None] = mapped_column(String, nullable=True)
+    tool_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    is_error: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    attrs: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    content: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        Index("ix_client_session_events_order", "session_id", "occurred_at", "rank", "seq"),
+        {"postgresql_partition_by": "RANGE (part)"},
+    )
+
+
+class ClientIdentity(Base):
+    __tablename__ = "client_identities"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    value: Mapped[str] = mapped_column(String, nullable=False)
+    user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    assigned_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (UniqueConstraint("kind", "value", name="uq_client_identities_kind_value"),)
+
+
+class TelemetryBatch(Base):
+    __tablename__ = "telemetry_batches"
+
+    received_on: Mapped[date] = mapped_column(Date, primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    signal: Mapped[str] = mapped_column(String, nullable=False)
+    token_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    owner_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    body: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+    __table_args__ = ({"postgresql_partition_by": "RANGE (received_on)"},)
