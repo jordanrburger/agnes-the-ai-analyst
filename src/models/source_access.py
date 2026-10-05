@@ -9,6 +9,7 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     LargeBinary,
+    Sequence,
     SmallInteger,
     String,
     Text,
@@ -17,6 +18,8 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
+
+CREDENTIAL_GENERATION_SEQ = Sequence("source_user_credentials_generation_seq")
 
 
 class SourceUserCredential(Base):
@@ -31,7 +34,9 @@ class SourceUserCredential(Base):
     subject: Mapped[str] = mapped_column(String, nullable=False)
     display_key: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'active'"))
-    generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    generation: Mapped[int] = mapped_column(
+        Integer, CREDENTIAL_GENERATION_SEQ, nullable=False, server_default=CREDENTIAL_GENERATION_SEQ.next_value()
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

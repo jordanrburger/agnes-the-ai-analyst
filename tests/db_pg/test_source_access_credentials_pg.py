@@ -334,7 +334,7 @@ def test_reconnect_clears_cooldown(env):
     assert _refusal().reason == "source_unavailable"
     _save(repo, access="at-2", refresh="rt-2", expires_in=-1)
     google.behaviour = lambda rt: TokenSet(f"new-for-{rt}", None, 3599, None)
-    assert credentials.get_valid_access_token("u1", CONN) == ("new-for-rt-2", 2)
+    assert credentials.get_valid_access_token("u1", CONN) == ("new-for-rt-2", repo.get(CONN, "u1")["generation"])
 
 
 def test_cas_loss_to_revocation_refuses_credential_expired(env):
@@ -360,7 +360,7 @@ def test_cas_loss_to_reconnect_returns_the_reconnected_token(env):
         return TokenSet("at-from-old-generation", None, 3599, None)
 
     google.behaviour = reconnected_meanwhile
-    assert credentials.get_valid_access_token("u1", CONN) == ("at-reconnected", 2)
+    assert credentials.get_valid_access_token("u1", CONN) == ("at-reconnected", repo.get(CONN, "u1")["generation"])
     assert repo.get(CONN, "u1")["access_token"] == "at-reconnected"
 
 
@@ -373,7 +373,7 @@ def test_invalid_grant_does_not_expire_a_concurrent_reconnect(env):
         raise OAuthTokenError(INVALID_GRANT)
 
     google.behaviour = reconnected_then_revoked
-    assert credentials.get_valid_access_token("u1", CONN) == ("at-reconnected", 2)
+    assert credentials.get_valid_access_token("u1", CONN) == ("at-reconnected", repo.get(CONN, "u1")["generation"])
     assert repo.get(CONN, "u1")["status"] == "active"
 
 
@@ -406,8 +406,8 @@ def test_each_user_only_ever_gets_their_own_token(env):
         t.start()
     for t in threads:
         t.join(timeout=30)
-    assert out["u1"] == [("new-for-rt-u1", 1)] * 4
-    assert out["u2"] == [("new-for-rt-u2", 1)] * 4
+    assert out["u1"] == [("new-for-rt-u1", repo.get(CONN, "u1")["generation"])] * 4
+    assert out["u2"] == [("new-for-rt-u2", repo.get(CONN, "u2")["generation"])] * 4
     assert google.calls == 2
 
 
@@ -435,3 +435,69 @@ def test_lock_wait_bound_tracks_the_oauth_timeout():
     from connectors.mcp.oauth_client import DEFAULT_TIMEOUT_SEC
 
     assert DEFAULT_TIMEOUT_SEC < credentials._lock_wait_s() <= DEFAULT_TIMEOUT_SEC + 10
+
+
+def _disconnect_and_reconnect(repo, *, access="at-NEW", refresh="rt-NEW"):
+    repo.delete(CONN, "u1")
+    _save(repo, access=access, refresh=refresh, expires_in=3600)
+
+
+def test_a_reconnect_never_reuses_the_generation_of_the_credential_it_replaced(env):
+    repo, _, _ = env
+    _save(repo)
+    first = repo.get(CONN, "u1")["generation"]
+    _disconnect_and_reconnect(repo)
+    assert repo.get(CONN, "u1")["generation"] != first
+
+
+def test_a_refresh_in_flight_across_disconnect_and_reconnect_does_not_write_the_old_grant(env):
+    repo, google, _ = env
+    _save(repo, expires_in=10)
+
+    def reconnected_during_refresh(rt):
+        _disconnect_and_reconnect(repo)
+        return TokenSet("at-STALE", None, 3599, None)
+
+    google.behaviour = reconnected_during_refresh
+    token, _ = credentials.get_valid_access_token("u1", CONN)
+    row = repo.get(CONN, "u1")
+    assert row["access_token"] == "at-NEW"
+    assert row["refresh_token"] == "rt-NEW"
+    assert token == "at-NEW"
+
+
+def test_invalid_grant_of_the_old_grant_leaves_the_reconnected_credential_active(env):
+    repo, google, _ = env
+    _save(repo, expires_in=10)
+
+    def old_grant_revoked_after_reconnect(rt):
+        _disconnect_and_reconnect(repo)
+        raise OAuthTokenError(INVALID_GRANT)
+
+    google.behaviour = old_grant_revoked_after_reconnect
+    token, _ = credentials.get_valid_access_token("u1", CONN)
+    assert token == "at-NEW"
+    assert repo.get(CONN, "u1")["status"] == "active"
+
+
+def test_a_stale_rejection_after_reconnect_leaves_the_new_credential_active(env):
+    repo, _, _ = env
+    _save(repo)
+    stale = repo.get(CONN, "u1")["generation"]
+    _disconnect_and_reconnect(repo)
+    credentials.reject_credential("u1", CONN, generation=stale, error="unauthorized")
+    assert repo.get(CONN, "u1")["status"] == "active"
+    assert credentials.get_valid_access_token("u1", CONN)[0] == "at-NEW"
+
+
+def test_the_cooldown_of_the_old_credential_does_not_refuse_the_reconnected_one(env):
+    repo, google, _ = env
+    _save(repo, expires_in=10)
+
+    def revoked(rt):
+        raise OAuthTokenError(INVALID_GRANT)
+
+    google.behaviour = revoked
+    assert _refusal().reason == "credential_expired"
+    _disconnect_and_reconnect(repo)
+    assert credentials.get_valid_access_token("u1", CONN)[0] == "at-NEW"

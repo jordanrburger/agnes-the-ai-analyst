@@ -59,7 +59,12 @@
   as their owner.
 
 ### Internal
-- No new Alembic revision: the credential and OAuth-flow tables and the chat
+- New Alembic revision `0202_source_cred_generation_seq`: the credential
+  generation comes from the sequence `source_user_credentials_generation_seq`
+  (existing rows renumbered from it), so a disconnect and reconnect never
+  reuse a generation and a stale refresh, rejection or cooldown cannot reach
+  the new credential.
+- The credential and OAuth-flow tables and the chat
   session `origin` column this release starts using were created by
   `0184_source_user_credentials` and `0185_chat_session_origin` (with
   `0186_merge_source_access`, `0188_merge_agent_wallet` and

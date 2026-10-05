@@ -546,7 +546,10 @@ and the callback on the canonical host does not see it.
     expired and writes `source_access.credential_rejected`.
 
   Both marks are a compare-and-set on the credential generation the read
-  used, so a credential the person reconnected in the meantime survives. Both
+  used, so a credential the person reconnected in the meantime survives.
+  Every connect, sign-in capture and reconnect takes a new generation from a
+  database sequence, so a generation never repeats, not even after a
+  Disconnect deletes the row. Both
   start a 60-second cooldown for that credential generation, kept in memory by
   each server process (another process or replica does not see it), during
   which that process refuses it `credential_expired` even if the mark could

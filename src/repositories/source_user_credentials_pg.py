@@ -45,7 +45,7 @@ class SourceUserCredentialsPgRepository:
                            subject           = EXCLUDED.subject,
                            display_key       = EXCLUDED.display_key,
                            status            = 'active',
-                           generation        = source_user_credentials.generation + 1,
+                           generation        = nextval('source_user_credentials_generation_seq'),
                            updated_at        = CURRENT_TIMESTAMP"""
                 ),
                 {
