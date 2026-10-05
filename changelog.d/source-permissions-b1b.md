@@ -55,7 +55,12 @@
   and, while any table reads as passthrough, a `bq.<dataset>.<table>` path
   that is not registered (an unregistered view over a passthrough table read
   its rows), `passthrough_path_unsupported` before it opens the analytics
-  database.
+  database. Through the BigQuery extract's catalog (`bigquery.<name>`) it
+  reads only a table that may be read now, by its catalog name: a service
+  `remote` table, or a `materialized` table whose stored result is not
+  withheld. A registry id there (`bigquery.<id>`) is refused, by the
+  hybrid check and by the read guard, so a withheld or passthrough table
+  whose id differs from its name cannot be read under its id.
 - **A `$$` directly after a name no longer hides the rest of a statement
   from `/api/query`'s checks.** The SQL masker opened a dollar-quoted string
   at `x$$`, which DuckDB reads as one identifier, so a direct BigQuery path

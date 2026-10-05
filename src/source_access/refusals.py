@@ -196,7 +196,8 @@ def refuse_unregistered_bigquery_paths(user: object, sql: str) -> None:
         return
     from src.source_access.read_guard import unregistered_bigquery_paths
 
-    found = unregistered_bigquery_paths(sql, modes.current_snapshot().rows)
+    snapshot = modes.current_snapshot()
+    found = unregistered_bigquery_paths(sql, snapshot.rows, extract_views=modes.readable_extract_views(snapshot))
     if not found:
         return
     from app.auth.session_binding import acting_user_id
