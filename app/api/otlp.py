@@ -81,16 +81,24 @@ async def _read_body(request: Request) -> bytes:
     body = b"".join(chunks)
     if (request.headers.get("content-encoding") or "").strip().lower() != "gzip":
         return body
-    try:
-        inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
-        out = inflater.decompress(body, _MAX_BODY_BYTES + 1)
-    except zlib.error as exc:
-        raise HTTPException(status_code=400, detail={"code": "otlp_batch_undecodable"}) from exc
-    if len(out) > _MAX_BODY_BYTES or inflater.unconsumed_tail:
-        raise HTTPException(status_code=413, detail={"code": "otlp_batch_too_large"})
-    if not inflater.eof or inflater.unused_data:
-        raise HTTPException(status_code=400, detail={"code": "otlp_batch_undecodable"})
-    return out
+    return _inflate(body)
+
+
+def _inflate(data: bytes) -> bytes:
+    out = bytearray()
+    while True:
+        try:
+            inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            out += inflater.decompress(data, _MAX_BODY_BYTES + 1 - len(out))
+        except zlib.error as exc:
+            raise HTTPException(status_code=400, detail={"code": "otlp_batch_undecodable"}) from exc
+        if len(out) > _MAX_BODY_BYTES or inflater.unconsumed_tail:
+            raise HTTPException(status_code=413, detail={"code": "otlp_batch_too_large"})
+        if not inflater.eof:
+            raise HTTPException(status_code=400, detail={"code": "otlp_batch_undecodable"})
+        data = inflater.unused_data
+        if not data:
+            return bytes(out)
 
 
 @router.post(

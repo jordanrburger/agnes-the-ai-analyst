@@ -220,6 +220,20 @@ def test_a_truncated_gzip_body_is_undecodable(otlp_client, telemetry_token):
     assert r.status_code == 400 and r.json()["detail"]["code"] == "otlp_batch_undecodable"
 
 
+def test_concatenated_gzip_members_are_one_batch(otlp_client, telemetry_token):
+    signal, body = _logs_body()
+    half = len(body) // 2
+    members = gzip.compress(body[:half]) + gzip.compress(body[half:])
+    r = _post(otlp_client, signal, members, telemetry_token, **{"Content-Encoding": "gzip"})
+    assert r.status_code == 200
+
+
+def test_the_size_cap_counts_every_gzip_member(otlp_client, telemetry_token):
+    part = gzip.compress(b"\x00" * (5 * 1024 * 1024))
+    r = _post(otlp_client, "logs", part + part, telemetry_token, **{"Content-Encoding": "gzip"})
+    assert r.status_code == 413
+
+
 def test_trailing_data_after_the_gzip_member_is_undecodable(otlp_client, telemetry_token):
     signal, body = _logs_body()
     r = _post(otlp_client, signal, gzip.compress(body) + b"trailing", telemetry_token, **{"Content-Encoding": "gzip"})
