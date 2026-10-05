@@ -2,22 +2,25 @@ import {
   Button,
   ButtonInline,
   DropdownMenu,
+  Select,
   Separator,
   StatusDot,
   Switch,
   TextInput,
+  Toggle,
   ToggleGroup,
+  Tooltip,
+  type SelectItem,
 } from '@keboola/design'
 import {
-  Copy,
   EllipsisIcon,
   ExternalLink,
   Eye,
   Globe,
-  Link as LinkIcon,
   Lock,
   MessageSquare,
   Pencil,
+  Settings as SettingsIcon,
   Users,
   X,
 } from '@keboola/design/icons'
@@ -234,7 +237,178 @@ function StatusValue({
   )
 }
 
-function Settings({
+const COMMENT_RULES: SelectItem[] = [
+  { value: 'open', label: 'Everyone who can open it' },
+  { value: 'roles', label: 'Only Commenters and Editors' },
+]
+
+interface CommentThread {
+  id: string
+  author_name?: string | null
+  body?: string | null
+  title?: string | null
+  created_at?: string | null
+  selector?: Record<string, unknown> | null
+  replies?: unknown[] | null
+  url?: string | null
+}
+
+export function quoteOf(thread: CommentThread): string | null {
+  const exact = thread.selector?.exact
+  return typeof exact === 'string' && exact.trim() ? exact.trim() : null
+}
+
+function CommentPreview({ thread }: { thread: CommentThread }) {
+  const when = dateText(thread.created_at)
+  const quote = quoteOf(thread)
+  const replies = thread.replies?.length ?? 0
+  const text = thread.title || thread.body || ''
+  return (
+    <li className="tw:flex tw:flex-col tw:gap-1">
+      <span className="tw:flex tw:items-baseline tw:gap-2 tw:text-sm">
+        <span className="tw:font-semibold" style={{ color: T.text }}>
+          {thread.author_name || 'Someone'}
+        </span>
+        <span className="tw:text-xs" title={when.title} style={{ color: T.textMuted }}>
+          {when.label}
+        </span>
+      </span>
+      {quote && (
+        <span
+          className="tw:truncate tw:text-xs"
+          title={quote}
+          style={{
+            color: T.textMuted,
+            borderLeft: `2px solid ${T.border}`,
+            paddingLeft: 'var(--space-2)',
+          }}
+        >
+          {quote}
+        </span>
+      )}
+      <span className="tw:line-clamp-2 tw:text-sm" style={{ color: T.textSecondary }}>
+        {text}
+      </span>
+      {(replies > 0 || thread.url) && (
+        <span
+          className="tw:flex tw:items-center tw:gap-3 tw:text-xs"
+          style={{ color: T.textMuted }}
+        >
+          {replies > 0 && <span>{plural(replies, 'reply')}</span>}
+          {thread.url && (
+            <ButtonInline asChild>
+              <a href={thread.url} target="_blank" rel="noopener noreferrer">
+                Reply
+              </a>
+            </ButtonInline>
+          )}
+        </span>
+      )}
+    </li>
+  )
+}
+
+function Comments({
+  api,
+  row,
+  canEdit,
+  patching,
+  onPatch,
+}: {
+  api: FiltersApi
+  row: ArtifactRowData
+  canEdit: boolean
+  patching: boolean
+  onPatch: (body: ArtifactPatch) => void
+}) {
+  const count = row.open_comments ?? 0
+  const comments = useQuery({
+    queryKey: [...KEYS.comments(row.id), count],
+    queryFn: () => api.openComments(row.id),
+    enabled: count > 0,
+    staleTime: 30_000,
+  })
+  const threads = ((comments.data?.data ?? []) as CommentThread[]).slice(0, 3)
+  const final = row.status === 'final'
+  return (
+    <Section id="drawer-comments" title={count > 0 ? `Comments · ${count} open` : 'Comments'}>
+      {count === 0 && (
+        <span
+          className="tw:flex tw:items-center tw:gap-2 tw:text-sm"
+          style={{ color: T.textMuted }}
+        >
+          <MessageSquare aria-hidden size={14} />
+          No open comments
+        </span>
+      )}
+      {count > 0 && comments.isPending && (
+        <span className="tw:text-sm" style={{ color: T.textMuted }}>
+          Loading comments…
+        </span>
+      )}
+      {threads.length > 0 && (
+        <ul
+          aria-label="Latest open comments"
+          className="tw:flex tw:flex-col tw:gap-4"
+          style={{ margin: 0, padding: 0, listStyle: 'none' }}
+        >
+          {threads.map((thread) => (
+            <CommentPreview key={thread.id} thread={thread} />
+          ))}
+        </ul>
+      )}
+      {count > 0 && row.review_url && (
+        <span>
+          <ButtonInline asChild>
+            <a href={row.review_url} target="_blank" rel="noopener noreferrer">
+              {count > threads.length ? `See all ${count} in review mode` : 'Open review mode'}
+            </a>
+          </ButtonInline>
+        </span>
+      )}
+      {canEdit && (
+        <div className="tw:flex tw:flex-col tw:gap-3 tw:pt-1">
+          <div className="tw:flex tw:flex-col tw:gap-1">
+            <span
+              id="drawer-comment-rule"
+              className="tw:text-xs tw:font-semibold"
+              style={{ color: T.textSecondary }}
+            >
+              Who can comment
+            </span>
+            <Select
+              aria-labelledby="drawer-comment-rule"
+              sizing="small"
+              items={COMMENT_RULES}
+              value={row.comments_open !== false ? 'open' : 'roles'}
+              disabled={patching}
+              onValueChange={(next) => onPatch({ comments_open: next === 'open' })}
+            />
+            <span className="tw:text-xs" style={{ color: T.textMuted }}>
+              {final
+                ? 'Final artifacts take no new comments. Reopen it as a draft to collect feedback.'
+                : row.comments_open !== false
+                  ? 'Anyone who can open it may leave comments.'
+                  : 'Readers can only read. Give people the Commenter role under Sharing to let them comment.'}
+            </span>
+          </div>
+          <Switch
+            size="small"
+            position="end"
+            checked={row.comments_visible !== false}
+            disabled={patching}
+            description="When off, each person sees only their own comments. Editors always see all."
+            onCheckedChange={(next) => onPatch({ comments_visible: next })}
+          >
+            Everyone sees all comments
+          </Switch>
+        </div>
+      )}
+    </Section>
+  )
+}
+
+function Readers({
   row,
   patching,
   onPatch,
@@ -245,28 +419,8 @@ function Settings({
 }) {
   const chatAvailable = row.capabilities?.ask_agnes === true
   return (
-    <Section id="drawer-settings" title="Settings">
+    <Section id="drawer-readers" title="For readers">
       <div className="tw:flex tw:flex-col tw:gap-3">
-        <Switch
-          size="small"
-          position="end"
-          checked={row.comments_open !== false}
-          disabled={patching}
-          description="Everyone who can open it can leave comments."
-          onCheckedChange={(next) => onPatch({ comments_open: next })}
-        >
-          Comments
-        </Switch>
-        <Switch
-          size="small"
-          position="end"
-          checked={row.comments_visible !== false}
-          disabled={patching}
-          description="When off, only you and editors see the comments."
-          onCheckedChange={(next) => onPatch({ comments_visible: next })}
-        >
-          Comments visible to readers
-        </Switch>
         <Switch
           size="small"
           position="end"
@@ -294,24 +448,10 @@ function Settings({
   )
 }
 
-function Activity({ row, versions }: { row: ArtifactRowData; versions?: DrawerVersion[] }) {
-  const comments = row.open_comments ?? 0
+function Versions({ row, versions }: { row: ArtifactRowData; versions?: DrawerVersion[] }) {
+  if (!versions?.length && !row.versions_url) return null
   return (
-    <Section id="drawer-activity" title="Activity">
-      <span
-        className="tw:flex tw:items-center tw:gap-2 tw:text-sm"
-        style={{ color: comments ? T.text : T.textMuted }}
-      >
-        <MessageSquare aria-hidden size={14} />
-        {comments === 0 ? 'No open comments' : plural(comments, 'open comment')}
-        {comments > 0 && row.review_url && (
-          <ButtonInline asChild>
-            <a href={row.review_url} target="_blank" rel="noopener noreferrer">
-              Review
-            </a>
-          </ButtonInline>
-        )}
-      </span>
+    <Section id="drawer-versions" title="Versions">
       {versions && versions.length > 0 && (
         <ol
           aria-label="Recent versions"
@@ -386,7 +526,6 @@ export function ArtifactDrawer({
   const canShare = row.capabilities?.share === true
   const trashed = row.status === 'trashed'
   const watching = row.i_watch === true
-  const access = accessSummary(row, me)
   const agent = row.created_by_agent_name
   const edited = dateText(row.updated_at)
   const created = dateText(row.created_at)
@@ -398,12 +537,6 @@ export function ArtifactDrawer({
     staleTime: 5 * 60_000,
     enabled: !canShare,
   })
-  const showSharing = () => {
-    sharingRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
-    sharingRef.current
-      ?.querySelector<HTMLInputElement>('input[role="combobox"]')
-      ?.focus({ preventScroll: true })
-  }
   const requestSeq = focusRequest?.seq ?? 0
   const requestFocus = focusRequest?.focus
   useEffect(() => {
@@ -434,24 +567,89 @@ export function ArtifactDrawer({
       style={inSheet ? { width: SHEET_WIDTH } : undefined}
     >
       <div className="tw:flex tw:flex-col tw:gap-3">
-        <div className="tw:flex tw:items-center tw:justify-between tw:gap-2">
-          <span className="tw:text-xs" style={{ color: T.textMuted }}>
-            {row.head_version ? `v${row.head_version} · ` : ''}
-            <span title={edited.title}>Edited {edited.label.toLowerCase()}</span>
-          </span>
-          {!inSheet && (
-            <Button
-              type="button"
-              variant="invisible"
-              size="small"
-              aria-label="Close details"
-              onClick={onClose}
-            >
-              <X aria-hidden size={16} />
+        <div
+          role="toolbar"
+          aria-label="Artifact actions"
+          className="tw:flex tw:items-center tw:gap-1"
+        >
+          {row.url && !trashed && (
+            <Button asChild variant="primary" size="small">
+              <a href={row.url} target="_blank" rel="noopener noreferrer">
+                <ExternalLink aria-hidden size={14} />
+                Open
+              </a>
             </Button>
+          )}
+          {!trashed && (
+            <Tooltip
+              tooltip={
+                watching ? 'Watching. Select to stop.' : 'Watch for new versions and comments'
+              }
+              triggerAsChild
+            >
+              <Toggle
+                size="small"
+                variant="ghost"
+                aria-label="Watch"
+                pressed={watching}
+                disabled={busy}
+                onPressedChange={onWatch}
+                icon={<Eye aria-hidden size={16} />}
+              >
+                {watching ? 'Watching' : null}
+              </Toggle>
+            </Tooltip>
+          )}
+          <Tooltip tooltip="Full settings" triggerAsChild>
+            <Button asChild variant="invisible" size="small">
+              <a href={settingsHref} aria-label="Full settings">
+                <SettingsIcon aria-hidden size={16} />
+              </a>
+            </Button>
+          </Tooltip>
+          <DropdownMenu>
+            <DropdownMenu.Trigger asChild>
+              <Button type="button" variant="invisible" size="small" aria-label="More actions">
+                <EllipsisIcon aria-hidden size={16} />
+              </Button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Content align="start">
+              {row.url && !trashed && (
+                <DropdownMenu.Item onSelect={onCopyLink}>Copy link</DropdownMenu.Item>
+              )}
+              <DropdownMenu.Item asChild>
+                <a href={settingsHref}>Open full settings</a>
+              </DropdownMenu.Item>
+              {canEdit && trashed && (
+                <DropdownMenu.Item onSelect={onRestore}>Restore</DropdownMenu.Item>
+              )}
+              {canEdit && !trashed && (
+                <>
+                  <DropdownMenu.Separator />
+                  <DropdownMenu.Item onSelect={onTrash}>Move to trash</DropdownMenu.Item>
+                </>
+              )}
+            </DropdownMenu.Content>
+          </DropdownMenu>
+          {!inSheet && (
+            <span className="tw:ml-auto">
+              <Button
+                type="button"
+                variant="invisible"
+                size="small"
+                aria-label="Close details"
+                onClick={onClose}
+              >
+                <X aria-hidden size={16} />
+              </Button>
+            </span>
           )}
         </div>
         <Title row={row} canEdit={canEdit && !trashed} onRename={onRename} />
+        <span className="tw:text-xs" style={{ color: T.textMuted }}>
+          {row.head_version ? `v${row.head_version} · ` : ''}
+          <span title={edited.title}>Edited {edited.label.toLowerCase()}</span>
+        </span>
         {row.head_summary && (
           <p
             className="tw:line-clamp-2 tw:text-sm"
@@ -461,57 +659,7 @@ export function ArtifactDrawer({
             {row.head_summary}
           </p>
         )}
-        <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-          {row.url && !trashed && (
-            <Button asChild variant="primary" size="small">
-              <a href={row.url} target="_blank" rel="noopener noreferrer">
-                <ExternalLink aria-hidden size={14} />
-                Open
-              </a>
-            </Button>
-          )}
-          {row.url && !trashed && (
-            <Button type="button" variant="outline" size="small" onClick={onCopyLink}>
-              <Copy aria-hidden size={14} />
-              Copy link
-            </Button>
-          )}
-          {!trashed && (
-            <Button
-              type="button"
-              variant="outline"
-              size="small"
-              aria-pressed={watching}
-              disabled={busy}
-              onClick={onWatch}
-              style={watching ? { color: T.primary, borderColor: T.primary } : undefined}
-            >
-              <Eye aria-hidden size={14} />
-              {watching ? 'Watching' : 'Watch'}
-            </Button>
-          )}
-          <DropdownMenu>
-            <DropdownMenu.Trigger asChild>
-              <Button type="button" variant="invisible" size="small" aria-label="More actions">
-                <EllipsisIcon aria-hidden size={16} />
-              </Button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="end">
-              <DropdownMenu.Item asChild>
-                <a href={settingsHref}>Open full settings</a>
-              </DropdownMenu.Item>
-              {canEdit && trashed && (
-                <DropdownMenu.Item onSelect={onRestore}>Restore</DropdownMenu.Item>
-              )}
-              {canEdit && !trashed && (
-                <DropdownMenu.Item onSelect={onTrash}>Move to trash</DropdownMenu.Item>
-              )}
-            </DropdownMenu.Content>
-          </DropdownMenu>
-        </div>
       </div>
-
-      <Separator orientation="horizontal" />
 
       <dl aria-label="Properties" style={PROPERTY_GRID}>
         <Property label="Status">
@@ -526,22 +674,6 @@ export function ArtifactDrawer({
             </span>
           </Property>
         )}
-        <Property label="Access">
-          <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-x-2">
-            <span
-              className="tw:inline-flex tw:items-center tw:gap-1.5"
-              style={{ color: row.visibility === 'public' ? T.warnInk : T.text }}
-            >
-              {access.icon}
-              {access.label}
-            </span>
-            {canShare && !trashed && (
-              <ButtonInline type="button" onClick={showSharing}>
-                Manage
-              </ButtonInline>
-            )}
-          </span>
-        </Property>
         <Property label="Data">
           <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-x-2">
             {dataText(row)}
@@ -571,11 +703,15 @@ export function ArtifactDrawer({
 
       <section
         ref={sharingRef}
-        aria-label={canShare ? 'Sharing' : 'Who has access'}
+        aria-labelledby="drawer-sharing"
         className="tw:flex tw:flex-col tw:gap-3"
         style={{ scrollMarginTop: 'var(--space-4)' }}
       >
-        <h3 className="tw:text-sm tw:font-semibold" style={{ color: T.text, margin: 0 }}>
+        <h3
+          id="drawer-sharing"
+          className="tw:text-sm tw:font-semibold"
+          style={{ color: T.text, margin: 0 }}
+        >
           {canShare ? 'Sharing' : 'Who has access'}
         </h3>
         {canShare ? (
@@ -585,27 +721,26 @@ export function ArtifactDrawer({
         )}
       </section>
 
+      <Separator orientation="horizontal" />
+
+      <Comments
+        api={api}
+        row={row}
+        canEdit={canEdit && !trashed}
+        patching={patching}
+        onPatch={onPatch}
+      />
+
       {canEdit && !trashed && (
         <>
           <Separator orientation="horizontal" />
-          <Settings row={row} patching={patching} onPatch={onPatch} />
+          <Readers row={row} patching={patching} onPatch={onPatch} />
         </>
       )}
 
       <Separator orientation="horizontal" />
 
-      <Activity row={row} versions={versions} />
-
-      <a
-        href={settingsHref}
-        className="tw:inline-flex tw:items-center tw:gap-1.5 tw:text-sm"
-        style={{ color: T.link }}
-      >
-        <LinkIcon aria-hidden size={14} />
-        {canEdit
-          ? 'Live data, presentation, reminders and webhooks'
-          : 'Every version, comment and detail'}
-      </a>
+      <Versions row={row} versions={versions} />
     </div>
   )
 }

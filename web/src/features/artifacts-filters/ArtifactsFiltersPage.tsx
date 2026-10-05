@@ -349,7 +349,7 @@ export function ArtifactsFiltersPage({
     ...(search.live
       ? [
           {
-            label: '“Live data”',
+            label: '“Uses live data”',
             next: { ...search, live: undefined },
             total: applyFacets(byStatus(baseRows), facets, selection).length,
           },
@@ -1148,7 +1148,7 @@ export function ArtifactsFiltersPage({
                     counts
                   />
                   <FacetToggle
-                    label="Live data"
+                    label="Uses live data"
                     icon={<Activity aria-hidden />}
                     pressed={Boolean(search.live)}
                     count={liveCount}

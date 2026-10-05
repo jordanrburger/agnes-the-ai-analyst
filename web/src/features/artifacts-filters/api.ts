@@ -18,6 +18,7 @@ export const KEYS = {
   shares: (id: string) => ['artifacts-filters', 'shares', id] as const,
   shareGroups: ['artifacts-filters', 'share-groups'] as const,
   people: (q: string) => ['artifacts-filters', 'people', q] as const,
+  comments: (id: string) => ['artifacts-filters', 'comments', id] as const,
   designSystemExamples: ['artifacts-filters', 'design-system-examples'] as const,
 }
 
@@ -78,6 +79,12 @@ export function artifactsFiltersApi(api: ApiClient) {
       unwrap(
         api.GET('/api/artifacts/{artifact_id}/versions', {
           params: { path: { artifact_id: id } } as never,
+        }),
+      ),
+    openComments: (id: string) =>
+      unwrap(
+        api.GET('/api/artifacts/{artifact_id}/comments', {
+          params: { path: { artifact_id: id }, query: { status: 'open' } } as never,
         }),
       ),
     shares: (id: string): Promise<ShareState> =>

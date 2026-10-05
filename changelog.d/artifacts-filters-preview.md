@@ -4,23 +4,24 @@
   work, Sent to me, Watching, Trash, and All on instance for admins) sits
   beside one list of artifacts and folds into one menu on a narrow screen.
   Above the list: a search box that filters as you type, an All / Final /
-  Drafts tabs with counts, a Live data switch, the Library's Filter menu
+  Drafts tabs with counts, a Uses live data switch, the Library's Filter menu
   (press F) for owner, agent, keyword, access, last edited and open comments,
   with several values per filter and a count on each, and a Sort that always
   shows the order in use. Your tags have their own section under the places
   and open as their own list, and Design systems opens inside the page, with
   a side panel to create one and, for admins, the starter set. Like the
   Library, it sits on a white page. Selecting a row shows its details beside
-  the list: a header to rename, open, copy the link and watch it; a list of
-  properties (status as a draft or final switch, owner, agent, who can open
-  it, live data, created, and your tags as chips with a searchable list to
-  tick tags on or off or create one); sharing in place for the owner or an
-  admin (people and groups as Reader, Commenter or Editor, each change
-  confirmed with Undo, and who can open the link: only them, everyone signed
-  in, or anyone with the link after a confirmation, with an optional
-  password), or for anyone else how they got access; switches for comments,
-  comment visibility, counting readers and Ask Agnes; and the open comments
-  and recent versions. The full settings page stays one link away and returns
+  the list: a compact action bar (open, watch, full settings, and copy link or
+  trash under ⋯); a list of properties (status as a draft or final switch,
+  owner, agent, live data, created, and your tags as chips with a searchable
+  list to tick tags on or off or create one); sharing in place for the owner
+  or an admin (people and groups as Reader, Commenter or Editor, with hints
+  that follow the comment rules, each change confirmed with Undo, and who can
+  open it: only them, everyone signed in, or anyone with the link after a
+  confirmation, with an optional password), or for anyone else how they got
+  access; the latest open comments with their quoted passage, plus who can
+  comment and whether everyone sees all comments; counting readers and Ask
+  Agnes; and recent versions. The full settings page stays one link away and returns
   to the same list. Selecting a row keeps your place in the list. An eye on each row watches an artifact, your own
   included, and ticking rows lets you mark them final or draft, tag, watch or
   trash them together. Each filter becomes a chip you can edit or remove,

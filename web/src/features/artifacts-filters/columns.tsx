@@ -1,4 +1,4 @@
-import { Badge, Button, Checkbox, DropdownMenu, StatusDot, Tooltip } from '@keboola/design'
+import { Badge, Button, Checkbox, DropdownMenu, StatusDot, Toggle, Tooltip } from '@keboola/design'
 import {
   Activity,
   Bot,
@@ -137,10 +137,15 @@ export function rowFlags(row: ArtifactRowData, me: string | null, now = new Date
   return flags
 }
 
-export function rowTags(row: ArtifactRowData, skip?: string): ReactNode[] {
-  const tags = (row.my_tags ?? []).filter((t) => t !== skip)
+export function rowTags(row: ArtifactRowData, active?: string): ReactNode[] {
+  const all = row.my_tags ?? []
+  const tags = active && all.includes(active) ? [active, ...all.filter((t) => t !== active)] : all
   const out: ReactNode[] = tags.slice(0, 2).map((tag) => (
-    <Badge key={`tag:${tag}`} variant="tag" color="gray-inverse">
+    <Badge
+      key={`tag:${tag}`}
+      variant="tag"
+      color={tag === active ? 'blue-inverse' : 'gray-inverse'}
+    >
       {tag}
     </Badge>
   ))
@@ -327,21 +332,19 @@ function EditedCell({ row }: { row: ArtifactRowData }) {
 export function WatchButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   if (row.status === 'trashed') return null
   const watching = row.i_watch === true
-  const label = watching ? 'Watching, select to stop' : 'Watch'
+  const title = row.title || 'Untitled artifact'
   return (
-    <Tooltip tooltip={label} triggerAsChild>
-      <Button
-        type="button"
-        variant="invisible"
+    <Tooltip tooltip={watching ? 'Watching. Select to stop.' : 'Watch'} triggerAsChild>
+      <Toggle
         size="small"
-        aria-label={`${watching ? 'Stop watching' : 'Watch'} ${row.title || 'Untitled artifact'}`}
-        aria-pressed={watching}
+        variant="ghost"
+        aria-label={`Watch ${title}`}
+        pressed={watching}
         disabled={ctx.watchPendingId === row.id}
-        onClick={() => ctx.onWatch(row)}
-        style={{ color: watching ? T.primary : T.textMuted }}
-      >
-        <Eye aria-hidden size={16} />
-      </Button>
+        onPressedChange={() => ctx.onWatch(row)}
+        icon={<Eye aria-hidden size={16} />}
+        style={watching ? undefined : { color: T.textMuted }}
+      />
     </Tooltip>
   )
 }

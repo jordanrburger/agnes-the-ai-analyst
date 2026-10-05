@@ -34,11 +34,17 @@ export const LEVEL_LABELS: Record<ShareLevel, string> = {
   manage: 'Editor',
 }
 
-const LEVEL_ITEMS: SelectItem[] = [
-  { value: 'read', label: 'Reader', hint: 'Opens it' },
-  { value: 'contribute', label: 'Commenter', hint: 'Opens and comments' },
-  { value: 'manage', label: 'Editor', hint: 'Changes it and its settings' },
-]
+export function levelItems(commentsOpen: boolean): SelectItem[] {
+  return [
+    { value: 'read', label: 'Reader', hint: commentsOpen ? 'Opens and comments' : 'Opens it' },
+    {
+      value: 'contribute',
+      label: 'Commenter',
+      hint: commentsOpen ? 'Same as Reader while everyone may comment' : 'Opens and comments',
+    },
+    { value: 'manage', label: 'Editor', hint: 'Also changes it and its settings' },
+  ]
+}
 
 const REACH_ITEMS: SelectItem[] = [
   { value: 'shared', label: 'Only the people and groups below' },
@@ -52,9 +58,12 @@ const REACH_HELP: Record<Reach, string> = {
   public: 'Anyone with the link can open it without signing in.',
 }
 
-const ROLES_NOTE: Partial<Record<Reach, string>> = {
-  everyone: 'Everyone signed in can already open it. The roles below add commenting or editing.',
-  public: 'Anyone with the link can already open it. The roles below add commenting or editing.',
+export function rolesNote(reach: Reach, commentsOpen: boolean): string | null {
+  if (reach === 'shared') return null
+  const who = reach === 'public' ? 'Anyone with the link' : 'Everyone signed in'
+  return commentsOpen
+    ? `${who} can already open it and comment. Add someone here only to make them an editor.`
+    : `${who} can already open it. Add someone here to let them comment or edit.`
 }
 
 export function reachOf(row: ArtifactRowData): Reach {
@@ -255,11 +264,13 @@ function Line({
 function LevelPicker({
   label,
   value,
+  items,
   disabled,
   onChange,
 }: {
   label: string
   value: ShareLevel
+  items: SelectItem[]
   disabled: boolean
   onChange: (level: ShareLevel) => void
 }) {
@@ -268,7 +279,7 @@ function LevelPicker({
       aria-label={label}
       sizing="small"
       variant="inline"
-      items={LEVEL_ITEMS}
+      items={items}
       value={value}
       disabled={disabled}
       onValueChange={(next) => onChange(asLevel(next))}
@@ -565,6 +576,9 @@ export function ArtifactSharing({
   const peopleEditable = peopleOf(state) !== null
   const busy = save.isPending || link.isPending || trashed
   const reach = reachOf(row)
+  const commentsOpen = row.comments_open !== false
+  const roles = levelItems(commentsOpen)
+  const note = rolesNote(reach, commentsOpen)
   const change = (c: ShareChange, done: string, undo?: ShareChange) =>
     save.mutate({ artifactId: row.id, change: c, done, undo })
 
@@ -621,7 +635,7 @@ export function ArtifactSharing({
   return (
     <div className="tw:flex tw:flex-col tw:gap-6">
       <section aria-labelledby="share-reach" className="tw:flex tw:flex-col tw:gap-2">
-        <SubHeading id="share-reach">Who can open the link</SubHeading>
+        <SubHeading id="share-reach">Who can open it</SubHeading>
         <Select
           aria-labelledby="share-reach"
           sizing="small"
@@ -656,9 +670,9 @@ export function ArtifactSharing({
 
       <section aria-labelledby="share-people" className="tw:flex tw:flex-col tw:gap-2">
         <SubHeading id="share-people">People and groups</SubHeading>
-        {ROLES_NOTE[reach] && (
+        {note && (
           <span className="tw:text-xs" style={{ color: T.textMuted }}>
-            {ROLES_NOTE[reach]}
+            {note}
           </span>
         )}
         <div ref={pickerBox}>
@@ -730,6 +744,7 @@ export function ArtifactSharing({
                 end={
                   <>
                     <LevelPicker
+                      items={roles}
                       label={`Role for ${name}`}
                       value={asLevel(u.level)}
                       disabled={busy || !peopleEditable}
@@ -776,6 +791,7 @@ export function ArtifactSharing({
                   <>
                     {group && !everyone ? (
                       <LevelPicker
+                        items={roles}
                         label={`Role for ${name}`}
                         value={g.level}
                         disabled={busy}
@@ -811,7 +827,7 @@ export function ArtifactSharing({
             )
           })}
         </ul>
-        {users.length === 0 && grants.length === 0 && (
+        {users.length === 0 && grants.length === 0 && reach === 'shared' && (
           <span className="tw:text-sm" style={{ color: T.textMuted }}>
             Not shared with anyone yet.
           </span>

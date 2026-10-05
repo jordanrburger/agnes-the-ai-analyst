@@ -4,12 +4,15 @@ import type { ArtifactRowData } from '../artifacts-preview/types'
 import {
   groupGrants,
   groupsUpdate,
+  levelItems,
   reachCalls,
   reachOf,
+  rolesNote,
   readerAccessText,
   shareErrorText,
   shareUpdate,
 } from './ArtifactSharing'
+import { quoteOf } from './ArtifactDrawer'
 import { isValidTag, normalizeTag, pickerTags } from './TagsField'
 
 function row(extra: Partial<ArtifactRowData>): ArtifactRowData {
@@ -168,5 +171,22 @@ describe('sharing', () => {
         own,
       ),
     ).toThrow('people_unavailable')
+  })
+
+  it('never asks for Commenters when everyone who can open it may already comment', () => {
+    expect(rolesNote('shared', true)).toBeNull()
+    expect(rolesNote('everyone', true)).toBe(
+      'Everyone signed in can already open it and comment. Add someone here only to make them an editor.',
+    )
+    expect(rolesNote('public', false)).toBe(
+      'Anyone with the link can already open it. Add someone here to let them comment or edit.',
+    )
+    expect(levelItems(true)[1]?.hint).toBe('Same as Reader while everyone may comment')
+    expect(levelItems(false)[0]?.hint).toBe('Opens it')
+  })
+
+  it('takes the quoted passage of a comment from its selector', () => {
+    expect(quoteOf({ id: 't1', selector: { exact: '  Q3 pipeline  ' } })).toBe('Q3 pipeline')
+    expect(quoteOf({ id: 't2', selector: null })).toBeNull()
   })
 })

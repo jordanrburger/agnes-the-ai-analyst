@@ -213,7 +213,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(
       screen.getByRole('button', { name: 'Edit filter — Agent: Research agent' }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^Live data/ })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: /^Uses live data/ })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
@@ -486,7 +486,7 @@ describe('ArtifactsFiltersPage', () => {
       '/artifacts-filters?sel=p1',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
-    await user.click(await within(drawer).findByRole('combobox', { name: 'Who can open the link' }))
+    await user.click(await within(drawer).findByRole('combobox', { name: 'Who can open it' }))
     await user.click(await screen.findByRole('option', { name: 'Anyone with the link' }))
     const dialog = await screen.findByRole('dialog', { name: 'Make it public?' })
     expect(calls).toEqual([])
@@ -646,8 +646,63 @@ describe('ArtifactsFiltersPage', () => {
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
     await user.click(await within(drawer).findByLabelText(/Count readers/))
     await waitFor(() => expect(patches).toEqual([{ readership_enabled: true }]))
-    await user.click(within(drawer).getAllByLabelText(/^Comments/)[0] as HTMLElement)
+    await user.click(within(drawer).getByRole('combobox', { name: 'Who can comment' }))
+    await user.click(await screen.findByRole('option', { name: 'Only Commenters and Editors' }))
     await waitFor(() => expect(patches[1]).toEqual({ comments_open: false }))
+  })
+
+  it('shows the open comments in the details, with the quoted passage', async () => {
+    mount(
+      {
+        'GET /api/artifacts': listHandler([
+          artifact('c1', 'Pipeline review', 'draft', {
+            open_comments: 1,
+            review_url: 'https://artifacts.example.com/p/c1#review',
+          }),
+        ]),
+        'GET /api/artifacts/c1/versions': () => json({ data: [], head_version: 1 }),
+        'GET /api/sharing/groups': () => json([]),
+        'GET /api/artifacts/c1/comments': () =>
+          json({
+            data: [
+              {
+                id: 't1',
+                author_name: 'Jonas Weber',
+                body: 'Can we drop this to 20%?',
+                selector: { exact: 'Qualified 40%' },
+                created_at: '2026-10-03T09:00:00Z',
+                url: 'https://artifacts.example.com/p/c1#t1',
+              },
+            ],
+            counts: { open: 1 },
+            may_comment: true,
+            may_moderate: false,
+            scope: 'all',
+          }),
+      },
+      '/artifacts-filters?sel=c1',
+    )
+    const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
+    expect(await within(drawer).findByText('Can we drop this to 20%?')).toBeInTheDocument()
+    expect(within(drawer).getByText('Jonas Weber')).toBeInTheDocument()
+    expect(within(drawer).getByText('Qualified 40%')).toBeInTheDocument()
+    expect(within(drawer).getByRole('link', { name: 'Reply' })).toHaveAttribute(
+      'href',
+      'https://artifacts.example.com/p/c1#t1',
+    )
+  })
+
+  it('keeps the tag of the place you are in visible on each row', async () => {
+    mount(
+      {
+        'GET /api/artifacts': listHandler([
+          artifact('g1', 'Board pack', 'draft', { my_tags: ['alpha', 'beta', 'board'] }),
+        ]),
+      },
+      '/artifacts-filters?tag=board',
+    )
+    await screen.findByText('Board pack')
+    expect(within(rowOf('Board pack')).getByText('board')).toBeInTheDocument()
   })
 
   it('watches straight from the row with the eye button', async () => {
@@ -788,7 +843,7 @@ describe('ArtifactsFiltersPage', () => {
     const user = userEvent.setup()
     const { history } = mount()
     await screen.findByText('Rough notes')
-    const toggle = screen.getByRole('button', { name: 'Live data 1' })
+    const toggle = screen.getByRole('button', { name: 'Uses live data 1' })
     expect(toggle).toHaveAttribute('aria-pressed', 'false')
     await user.click(toggle)
     await waitFor(() => expect(history.location.search).toContain('live=true'))
