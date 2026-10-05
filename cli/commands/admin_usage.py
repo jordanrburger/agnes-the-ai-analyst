@@ -754,8 +754,13 @@ def _identity_error(resp, context: str) -> None:
             )
             raise typer.Exit(1)
     if resp.status_code == 422:
-        typer.echo("[err] that account cannot own telemetry sessions — assign a human account", err=True)
-        raise typer.Exit(1)
+        try:
+            code = (resp.json().get("detail") or {}).get("code")
+        except Exception:
+            code = None
+        if code == "user_not_assignable":
+            typer.echo("[err] that account cannot own telemetry sessions — assign a human account", err=True)
+            raise typer.Exit(1)
     _handle_llm_error(resp, context)
 
 

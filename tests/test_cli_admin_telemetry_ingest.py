@@ -116,3 +116,38 @@ def test_not_found_hints_next_step(monkeypatch):
     r = runner.invoke(app, ["admin", "telemetry", "unassign", "nope"])
     assert r.exit_code == 1
     assert "agnes admin telemetry identities" in _plain(r.output)
+
+
+def _put_returns(monkeypatch, resp):
+    import cli.commands.admin_usage as mod
+
+    monkeypatch.setattr(mod, "api_put", lambda path, **kw: resp)
+
+
+def test_501_requires_postgres(monkeypatch):
+    import cli.commands.admin_usage as mod
+
+    monkeypatch.setattr(
+        mod, "api_get", lambda path, **kw: _Resp(501, {"error": "requires_postgres_backend"})
+    )
+    r = runner.invoke(app, ["admin", "telemetry", "ingest-status"])
+    assert r.exit_code == 1 and "Postgres" in _plain(r.output)
+
+
+def test_assign_user_not_found(monkeypatch):
+    _put_returns(monkeypatch, _Resp(404, {"detail": {"code": "user_not_found"}}))
+    r = runner.invoke(app, ["admin", "telemetry", "assign", "id-1", "ghost@example.com"])
+    assert r.exit_code == 1 and "user not found" in _plain(r.output)
+
+
+def test_assign_user_not_assignable(monkeypatch):
+    _put_returns(monkeypatch, _Resp(422, {"detail": {"code": "user_not_assignable"}}))
+    r = runner.invoke(app, ["admin", "telemetry", "assign", "id-1", "bot@example.com"])
+    assert r.exit_code == 1 and "cannot own telemetry sessions" in _plain(r.output)
+
+
+def test_assign_generic_422_not_mapped(monkeypatch):
+    _put_returns(monkeypatch, _Resp(422, {"detail": "bad body"}))
+    r = runner.invoke(app, ["admin", "telemetry", "assign", "id-1", "x"])
+    out = _plain(r.output)
+    assert r.exit_code == 1 and "422" in out and "cannot own telemetry sessions" not in out
