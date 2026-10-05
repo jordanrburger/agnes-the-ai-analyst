@@ -707,6 +707,29 @@ def test_http_ingest_checks_an_undeclared_copy_within_the_batch_declared_collect
     assert r.json()["resolved_file_by_doc"] == {"doc_copy": "cf_copy_tiered"}
 
 
+def test_http_ingest_checks_an_undeclared_copy_in_every_collection_the_batch_declared(tmp_path, monkeypatch, pg_engine):
+    client, headers = _ingest_client(tmp_path, monkeypatch, pg_engine)
+    _seed_hr_scope(tiers=["full", "redacted"])
+    _seed_collection(collection_id=CORPUS_PLAIN, created_by="uploader1")
+    _seed_copy_in(CORPUS_TIERED, "cf_copy_tiered")
+    _seed_corpus_file(corpus_id=CORPUS_PLAIN, file_id="cf_shared_plain", status="indexed", path="doc_shared.md")
+    _seed_corpus_file(corpus_id=CORPUS_TIERED, file_id="cf_shared_tiered", status="indexed", path="doc_shared.md")
+    body = {
+        "documents": [
+            {"doc_id": "doc_shared", "corpus_id": CORPUS_PLAIN, "path": "doc_shared.md"},
+            {"doc_id": "doc_shared", "corpus_id": CORPUS_TIERED, "path": "doc_shared.md"},
+        ],
+        "nodes": [_copy_evidence_node("secret")],
+    }
+
+    r = client.post("/api/graph/ingest", json=body, headers=headers)
+
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert detail["reason"] == "unknown_audience_tier"
+    assert detail["items"][0]["corpus_id"] == CORPUS_TIERED
+
+
 def test_merging_facts_keeps_a_merged_side_variant_the_canonical_lacks(pg_env, repo):
     _seed_hr_scope(tiers=["full", "redacted"])
     _seed_corpus_file(corpus_id=CORPUS_TIERED, file_id="cf_merge")

@@ -662,13 +662,17 @@ def _validate_evidence_audience_tiers(body: "GraphIngestRequest") -> None:
         return
 
     declared_corpus: Dict[str, str] = {}
+    batch_corpora: set[str] = set()
     for doc in body.documents:
         doc_id, corpus_id = doc.get("doc_id"), doc.get("corpus_id")
-        if doc_id and corpus_id and (doc_id not in declared_corpus or corpus_id < declared_corpus[doc_id]):
+        if not doc_id or not corpus_id:
+            continue
+        batch_corpora.add(str(corpus_id))
+        if doc_id not in declared_corpus or corpus_id < declared_corpus[doc_id]:
             declared_corpus[str(doc_id)] = str(corpus_id)
 
     undeclared = sorted({str(ev.get("doc_id")) for *_, ev in tagged} - set(declared_corpus))
-    batch_scope = sorted(set(declared_corpus.values())) or None
+    batch_scope = sorted(batch_corpora) or None
     corpus_by_doc = {
         **corpus_file_sources_repo().first_corpus_by_doc_id(undeclared, batch_scope),
         **declared_corpus,
