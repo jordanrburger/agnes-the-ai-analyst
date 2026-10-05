@@ -1366,6 +1366,7 @@
                role="combobox" aria-expanded="true" aria-haspopup="listbox"
                aria-controls="globalSearchResults" aria-autocomplete="list"
                autocomplete="off" spellcheck="false"
+               aria-label="{% if can_chat %}Search or ask {{ instance_brand_short or 'Agnes' }}{% else %}Search{% endif %}"
                placeholder="{% if can_chat %}Search or ask {{ instance_brand_short or 'Agnes' }}…{% else %}Search…{% endif %}">
         <kbd class="agnes-search-esc">Esc</kbd>
     </div>
