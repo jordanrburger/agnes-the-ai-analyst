@@ -208,6 +208,13 @@ def test_notice_related_record():
     }
     assert _notice("n2", "purchase.unresolved", {"purchase_id": "../x"}).related is None
     assert _notice("n3", "wallet.topup", {"wallet_id": "w1"}).related is None
+    assert _notice("n4", "merchant.new", {"merchant_id": "m-1"}).related.model_dump() == {
+        "type": "merchant",
+        "id": "m-1",
+        "href": "/wallet/merchants/m-1",
+    }
+    assert _notice("n5", "merchant.new", {"merchant_id": "../x"}).related is None
+    assert _notice("n6", "purchase.unresolved", {"purchase_id": "p-1", "merchant_id": "m-1"}).related.type == "purchase"
 
 
 def test_attention_union_discriminates():

@@ -31382,7 +31382,10 @@
             "type": "string"
           },
           "type": {
-            "const": "purchase",
+            "enum": [
+              "purchase",
+              "merchant"
+            ],
             "title": "Type",
             "type": "string"
           }

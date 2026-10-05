@@ -9,7 +9,6 @@ import { explainAttentionPrompt } from '../assist/askAgent'
 import { AskAgentLink } from '../assist/AskAgentLink'
 import { noticeKindText, RELATED_TEXT, SEVERITY_TEXT } from '../notices/kinds'
 import { MessageText } from '../notices/MessageText'
-import { merchantHref } from '../detail/hrefs'
 import { isWalletHref } from '../shell/network'
 import { liveConditions, type LiveCondition } from '../shell/WalletBanners'
 import { useWalletApi } from '../shell/useWalletOverview'
@@ -83,11 +82,9 @@ function ResolvedBy({ notice }: { notice: NoticeItem }) {
   )
 }
 
-const MERCHANT_INCIDENT = /^notice:merchant\.new:merchant:(.+)$/
-
 function merchantBlockHref(notice: NoticeItem): string | null {
-  const id = MERCHANT_INCIDENT.exec(notice.incident_key)?.[1]
-  return id ? merchantHref(id) : null
+  const related = notice.related
+  return related && related.type === 'merchant' && isWalletHref(related.href) ? related.href : null
 }
 
 function MerchantReview({ notice, actions }: { notice: NoticeItem; actions: NoticeActions }) {

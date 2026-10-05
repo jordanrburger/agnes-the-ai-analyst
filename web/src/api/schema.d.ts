@@ -39068,9 +39068,9 @@ export interface components {
             id: string;
             /**
              * Type
-             * @constant
+             * @enum {string}
              */
-            type: "purchase";
+            type: "purchase" | "merchant";
         };
         /** RememberBody */
         RememberBody: {

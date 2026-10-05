@@ -521,6 +521,7 @@ const MERCHANT_NOTICE = {
   ...LOW_BALANCE_NOTICE,
   key: 'notice:n7',
   incident_key: 'notice:merchant.new:merchant:m1',
+  related: { type: 'merchant', id: 'm1', href: '/wallet/merchants/m1' },
   notice_id: 'n7',
   kind: 'merchant.new',
   severity: 'warning',

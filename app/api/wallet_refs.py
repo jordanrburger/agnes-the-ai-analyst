@@ -32,7 +32,7 @@ class MerchantRef(BaseModel):
 
 
 class RelatedRef(BaseModel):
-    type: Literal["purchase"]
+    type: Literal["purchase", "merchant"]
     id: str
     href: str
 
@@ -142,6 +142,9 @@ def notice_related(payload: dict[str, Any]) -> RelatedRef | None:
     purchase_id = payload.get("purchase_id") if isinstance(payload, dict) else None
     if isinstance(purchase_id, str) and _SAFE_ID.fullmatch(purchase_id):
         return RelatedRef(type="purchase", id=purchase_id, href=f"/wallet/purchases/{purchase_id}")
+    merchant_id = payload.get("merchant_id") if isinstance(payload, dict) else None
+    if isinstance(merchant_id, str) and _SAFE_ID.fullmatch(merchant_id):
+        return RelatedRef(type="merchant", id=merchant_id, href=f"/wallet/merchants/{merchant_id}")
     return None
 
 
