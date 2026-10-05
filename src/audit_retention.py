@@ -131,6 +131,27 @@ def _prune_web_journeys(days: int, repo: Optional[Any] = None) -> int:
     return repo.prune_older_than(days)
 
 
+def _client_sessions_repo() -> Any | None:
+    from src.repositories import RequiresPostgresBackend, client_sessions_repo
+
+    try:
+        return client_sessions_repo()
+    except RequiresPostgresBackend:
+        return None
+
+
+def _prune_client_sessions(days: int, repo: Any | None = None) -> int:
+    repo = repo or _client_sessions_repo()
+    return repo.prune_sessions(days) if repo is not None else 0
+
+
+def _prune_telemetry_batches(days: int, repo: Any | None = None) -> int:
+    from datetime import UTC, datetime, timedelta
+
+    repo = repo or _client_sessions_repo()
+    return repo.drop_batches_before((datetime.now(UTC) - timedelta(days=days)).date()) if repo is not None else 0
+
+
 def _prune_session_transcripts(days: int, repo: Optional[Any] = None) -> Any:
     from src.session_purge import purge_expired_transcripts
 
@@ -154,6 +175,8 @@ _TRAIL_PRUNERS: Dict[str, Callable[..., int]] = {
     "chat_feedback": _prune_chat_feedback,
     "web_journeys": _prune_web_journeys,
     "session_transcripts": _prune_session_transcripts,
+    "client_sessions": _prune_client_sessions,
+    "telemetry_batches": _prune_telemetry_batches,
 }
 
 

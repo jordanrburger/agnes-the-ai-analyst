@@ -70,6 +70,8 @@ Retention, per trail:
 | `chat_messages` | — | no policy | — (privacy decision, deliberately out of scope) |
 | CLI session JSONLs | `retention.session_transcripts_days` | 0 = forever | daily `retention-prune` |
 | Exported chat-session JSONLs (`sessions.include_chat`, default: on; viewer: `/admin/sessions`) | `retention.session_transcripts_days` | 0 = forever | daily `retention-prune` |
+| `client_sessions` and `client_session_events` (sessions received over OTLP or uploaded into the session store) | `retention.session_transcripts_days`, measured from a session's `last_received_at` | 0 = forever | daily `retention-prune`; a past month whose sessions have all expired is dropped as a whole partition, while a month still holding a live session keeps its expired ones until it is 31 days past the window and then deletes them row by row; the current month is never dropped |
+| `telemetry_batches` (raw OTLP request bodies) | — | 7 days, fixed | daily `retention-prune` drops whole day partitions older than the window |
 
 `sync_state` (current per-table sync status) and the live `agents` table are
 never touched by any prune above — only the trail tables themselves
@@ -96,6 +98,7 @@ person or the conversation. All three paths run the same code
 | `agent_runs` | prompt, summary, outcome and error text blanked; the run, its status, timing and cost stay | runs the account owned are deleted, including ones other people triggered on its agents; runs it triggered on someone else's agent are blanked | kept |
 | `llm_usage` | session and people removed; tokens and `agent_id` stay, so an agent's monthly budget does not change | the same, by account | own window, `retention.llm_usage_days` |
 | `llm_calls` | session, turn and person removed; the priced row stays | the same, by account | own window, `retention.llm_calls_days` |
+| `client_sessions`, `client_session_events`, the account's `telemetry_batches` | — | deleted; a client identity assigned to the account is released | deleted once the last receipt is older than the window (raw batches: after 7 days) |
 
 A permanent delete does not write a fresh transcript on its way out: the
 session teardown skips the export it performs for an archive or an idle

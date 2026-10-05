@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -12,6 +13,8 @@ from sqlalchemy.engine import Connection, Engine
 
 from src.session_telemetry.events import SessionEvent
 from src.sql_ident import quote_ident
+
+logger = logging.getLogger(__name__)
 
 _EVENT_COLUMNS = (
     "occurred_at",
@@ -43,6 +46,9 @@ _FILLABLE = (
     "content",
 )
 _PARTITIONED = frozenset({"client_session_events", "telemetry_batches"})
+_PARTITION_FORMAT = {"client_session_events": "%Y_%m", "telemetry_batches": "%Y_%m_%d"}
+_DROP_LOCK_TIMEOUT = "5s"
+_LOCK_NOT_AVAILABLE = "55P03"
 _ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
 VERIFIED_SOURCES = frozenset({"token", "upload"})
 CLAIMED_SOURCES = frozenset({"management", "client"})
@@ -85,6 +91,33 @@ def _utc(received_at: datetime | None) -> datetime:
     return (received_at or datetime.now(UTC)).astimezone(UTC)
 
 
+def _partition_name(table: str, lower: date) -> str:
+    return f"{table}_{lower.strftime(_PARTITION_FORMAT[table])}"
+
+
+def _partition_lower(table: str, name: str) -> date | None:
+    try:
+        lower = datetime.strptime(name.removeprefix(f"{table}_"), _PARTITION_FORMAT[table]).date()
+    except ValueError:
+        return None
+    return lower if _partition_name(table, lower) == name else None
+
+
+def _lock_unavailable(exc: sa.exc.DBAPIError) -> bool:
+    return getattr(exc.orig, "sqlstate", None) == _LOCK_NOT_AVAILABLE
+
+
+def _delete_session_events(conn: Connection, sessions: Sequence[Any]) -> None:
+    by_part: dict[date, list[str]] = {}
+    for sid, part in sessions:
+        by_part.setdefault(part, []).append(sid)
+    for part, ids in by_part.items():
+        conn.execute(
+            sa.text("delete from client_session_events where part = :p and session_id = any(:ids)"),
+            {"p": part, "ids": ids},
+        )
+
+
 def _resolve_owner(client: str, client_session_id: str, current: Owner, new: Owner | None) -> Owner:
     if new is None or (new.user_id is None and new.source is None):
         return current
@@ -124,8 +157,7 @@ class ClientSessionsPgRepository:
     def ensure_partition(self, conn: Connection, table: str, lower: date, upper: date) -> None:
         if table not in _PARTITIONED:
             raise ValueError(f"not a partitioned table: {table!r}")
-        suffix = lower.strftime("%Y_%m") if table == "client_session_events" else lower.strftime("%Y_%m_%d")
-        name = f"{table}_{suffix}"
+        name = _partition_name(table, lower)
         if conn.execute(sa.text("select to_regclass(:n)"), {"n": name}).scalar() is not None:
             return
         conn.execute(sa.text("select pg_advisory_xact_lock(hashtext(:n))"), {"n": name})
@@ -518,3 +550,101 @@ class ClientSessionsPgRepository:
                 {"id": identity_id},
             )
             return True
+
+    def purge_owner(self, user_id: str) -> int:
+        with self._engine.begin() as conn:
+            sessions = conn.execute(
+                sa.text("delete from client_sessions where owner_user_id = :u returning id, part"), {"u": user_id}
+            ).all()
+            _delete_session_events(conn, sessions)
+            conn.execute(sa.text("delete from telemetry_batches where owner_user_id = :u"), {"u": user_id})
+            conn.execute(
+                sa.text(
+                    "update client_identities set user_id = null, assigned_by = null, assigned_at = null "
+                    "where user_id = :u"
+                ),
+                {"u": user_id},
+            )
+        return len(sessions)
+
+    def prune_sessions(self, retention_days: int, *, now: datetime | None = None) -> int:
+        if retention_days <= 0:
+            return 0
+        current = _utc(now)
+        cutoff = current - timedelta(days=retention_days)
+        late = (cutoff - timedelta(days=31)).date()
+        with self._engine.connect() as conn:
+            months = conn.execute(
+                sa.text(
+                    "select part, count(*) as total, count(*) filter (where last_received_at < :cutoff) as expired "
+                    "from client_sessions where part < :this_month group by part order by part"
+                ),
+                {"cutoff": cutoff, "this_month": current.date().replace(day=1)},
+            ).all()
+        removed = 0
+        for part, total, expired in months:
+            if expired and (expired == total or part < late):
+                removed += self._prune_month(part, cutoff)
+        self._drop_months_ended_before(cutoff.date())
+        return removed
+
+    def drop_batches_before(self, day: date) -> int:
+        return sum(
+            self._drop_partition("telemetry_batches", lower, None)
+            for lower in self._partitions("telemetry_batches")
+            if lower < day
+        )
+
+    def _prune_month(self, part: date, cutoff: datetime) -> int:
+        with self._engine.begin() as conn:
+            ids = [
+                row[0]
+                for row in conn.execute(
+                    sa.text("delete from client_sessions where part = :p and last_received_at < :cutoff returning id"),
+                    {"p": part, "cutoff": cutoff},
+                )
+            ]
+            remaining = conn.execute(
+                sa.text("select exists (select 1 from client_sessions where part = :p)"), {"p": part}
+            ).scalar_one()
+            if remaining or _month(part)[1] > cutoff.date():
+                _delete_session_events(conn, [(sid, part) for sid in ids])
+        return len(ids)
+
+    def _drop_months_ended_before(self, day: date) -> None:
+        for lower in self._partitions("client_session_events"):
+            if _month(lower)[1] <= day:
+                self._drop_partition("client_session_events", lower, "client_sessions")
+
+    def _partitions(self, table: str) -> list[date]:
+        with self._engine.connect() as conn:
+            names = conn.execute(
+                sa.text(
+                    "select c.relname from pg_inherits i join pg_class c on c.oid = i.inhrelid "
+                    "where i.inhparent = to_regclass(:t)"
+                ),
+                {"t": table},
+            ).scalars()
+            return sorted(lower for lower in (_partition_lower(table, name) for name in names) if lower)
+
+    def _drop_partition(self, table: str, lower: date, owner_table: str | None) -> int:
+        name = _partition_name(table, lower)
+        try:
+            with self._engine.begin() as conn:
+                conn.execute(sa.text(f"set local lock_timeout = '{_DROP_LOCK_TIMEOUT}'"))
+                conn.execute(sa.text("select pg_advisory_xact_lock(hashtext(:n))"), {"n": name})
+                if (
+                    owner_table
+                    and conn.execute(
+                        sa.text(f"select exists (select 1 from {quote_ident(owner_table)} where part = :p)"),
+                        {"p": lower},
+                    ).scalar_one()
+                ):
+                    return 0
+                conn.execute(sa.text(f"drop table if exists {quote_ident(name)}"))
+        except sa.exc.DBAPIError as exc:
+            if not _lock_unavailable(exc):
+                raise
+            logger.warning("session telemetry retention: %s is busy, dropping it on the next run", name)
+            return 0
+        return 1

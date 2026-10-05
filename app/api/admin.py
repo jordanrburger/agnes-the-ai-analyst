@@ -15954,6 +15954,8 @@ async def run_retention_prune(
         "chat_feedback": get_chat_feedback_retention_days(),
         "web_journeys": get_web_journey_retention_days(),
         "session_transcripts": get_session_transcripts_retention_days(),
+        "client_sessions": get_session_transcripts_retention_days(),
+        "telemetry_batches": 7,
     }
     result = await run_in_threadpool(run_retention_sweep, windows)
 

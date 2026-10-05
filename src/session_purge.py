@@ -35,6 +35,7 @@ class PurgeReport:
     agent_runs: int = 0
     llm_usage: int = 0
     llm_calls: int = 0
+    client_sessions: int = 0
     failed: list[str] = field(default_factory=list)
     skipped_shared_dirs: list[str] = field(default_factory=list)
 
@@ -113,7 +114,14 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
 
 
 def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeReport:
-    from src.repositories import agent_runs_repo, llm_calls_repo, llm_usage_repo, usage_repo, usage_turns_repo
+    from src.repositories import (
+        agent_runs_repo,
+        client_sessions_repo,
+        llm_calls_repo,
+        llm_usage_repo,
+        usage_repo,
+        usage_turns_repo,
+    )
 
     report = purge_chat_sessions(chat_ids, owner_user_id=user_id)
     dir_names = _listing(report, "transcript_files", lambda: _dir_names_owned_by(report, user_id, user_email))
@@ -132,6 +140,7 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
     report.agent_runs += _attempt(report, "agent_runs", lambda: agent_runs_repo().purge_user(user_id))
     report.llm_usage += _attempt(report, "llm_usage", lambda: llm_usage_repo().scrub_user_identity(user_id))
     report.llm_calls += _attempt(report, "llm_calls", lambda: llm_calls_repo().scrub_user_identity(user_id))
+    report.client_sessions += _attempt(report, "client_sessions", lambda: client_sessions_repo().purge_owner(user_id))
     return report
 
 
