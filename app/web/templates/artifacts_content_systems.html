@@ -40,6 +40,7 @@
         <li{% if s.presence != 'required' %} class="is-conditional" title="Optional section"{% endif %}>{{ s.title }}{% if s.presence != 'required' %} (optional){% endif %}</li>
         {% endfor %}
       </ol>
+      {% if c.example_title %}<p class="csg-card__text"><span class="csg-card__label">Example:</span> {{ c.example_title }}</p>{% endif %}
       <div class="csg-card__foot"><a href="/artifacts/content-systems/{{ c.link }}">Open guide and example</a></div>
     </article>
     {% endfor %}

@@ -37,6 +37,48 @@
     const src = $("cs-example-src");
     const doc = $("cs-example-doc");
     if (!src || !doc || !window.AgnesMarkdown) return;
-    doc.innerHTML = window.AgnesMarkdown.render(src.textContent);
+    let sections = [];
+    try { sections = JSON.parse(doc.getAttribute("data-sections") || "[]"); } catch (_) { sections = []; }
+    const byId = {};
+    sections.forEach(function (s) { byId[s.id] = s; });
+    const prefix = "CSMARK" + "XQ";
+    const text = src.textContent.replace(/^[ \t]*<!--\s*cs:([a-z0-9-]+)\s*-->[ \t]*$/gm, function (_, id) {
+      return "\n" + prefix + id + "\n";
+    });
+    doc.innerHTML = window.AgnesMarkdown.render(text);
+    doc.querySelectorAll("p").forEach(function (p) {
+      const t = p.textContent.trim();
+      if (t.indexOf(prefix) !== 0) return;
+      const sec = byId[t.slice(prefix.length)];
+      const label = document.createElement("div");
+      label.className = "csg-mark";
+      if (sec) {
+        const parts = ["Section: " + sec.title, sec.presence];
+        if (sec.max_words) parts.push("\u2264" + sec.max_words + " words");
+        label.textContent = parts.join(" \u00b7 ");
+      }
+      p.replaceWith(label);
+    });
+    const toggle = $("cs-struct-toggle");
+    if (toggle) {
+      toggle.addEventListener("change", function () { doc.classList.toggle("is-plain", !toggle.checked); });
+    }
+  })();
+
+  (function tabs() {
+    const strip = document.querySelector('.tab-strip[aria-label="Content system views"]');
+    if (!strip) return;
+    const panels = { example: $("cs-example-section"), guide: $("cs-guide") };
+    strip.querySelectorAll("[data-tab]").forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        strip.querySelectorAll("[data-tab]").forEach(function (t) {
+          t.classList.toggle("is-active", t === tab);
+          t.setAttribute("aria-selected", t === tab ? "true" : "false");
+        });
+        Object.keys(panels).forEach(function (k) {
+          if (panels[k]) panels[k].hidden = k !== tab.getAttribute("data-tab");
+        });
+      });
+    });
   })();
 })();

@@ -15730,7 +15730,7 @@ def _content_system_viewer(user: dict) -> str:
 
 
 def _content_system_cards(user: dict) -> list[dict]:
-    from src.content_systems import resolve
+    from src.content_systems import resolve, starters
 
     viewer = _content_system_viewer(user)
     cards = []
@@ -15741,10 +15741,16 @@ def _content_system_cards(user: dict) -> list[dict]:
             continue
         payload = found.payload
         builtin = found.kind == "starter"
+        slug = found.ref.split("/", 1)[1].split("@", 1)[0] if builtin else None
+        example = starters.example_markdown(slug) if slug else None
+        example_title = next(
+            (line[2:].strip() for line in (example or "").splitlines() if line.startswith("# ")), None
+        )
         cards.append(
             {
                 "ref": found.ref,
-                "link": found.ref.split("/", 1)[1].split("@", 1)[0] if builtin else found.ref,
+                "link": slug or found.ref,
+                "example_title": example_title,
                 "title": found.title,
                 "builtin": builtin,
                 "purpose": payload["purpose"],

@@ -2511,3 +2511,24 @@ def test_design_system_modal_leads_with_ai_guidance_and_keeps_the_form(web_clien
         "Or create an empty one",
     ):
         assert needle in text, needle
+
+
+def test_content_system_detail_has_example_and_guide_tabs_and_structure_toggle(web_client, owner_headers, monkeypatch):
+    monkeypatch.setattr("src.content_systems.starters.example_markdown", lambda slug: "# Acme\n\n<!-- cs:headline -->\n## Headline\n\nText.")
+    text = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers).text
+    assert 'data-tab="example"' in text and 'data-tab="guide"' in text
+    assert 'id="cs-struct-toggle"' in text
+    assert 'id="cs-use"' in text
+
+
+def test_content_system_detail_without_example_has_no_tabs(web_client, owner_headers, monkeypatch):
+    monkeypatch.setattr("src.content_systems.starters.example_markdown", lambda slug: None)
+    text = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers).text
+    assert 'data-tab="example"' not in text
+    assert 'id="cs-guide"' in text and "hidden>" not in text.split('id="cs-guide"')[1][:40]
+
+
+def test_gallery_card_shows_example_title(web_client, owner_headers, monkeypatch):
+    monkeypatch.setattr("src.content_systems.starters.example_markdown", lambda slug: "# Zebra Quarterly\n\nbody")
+    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
+    assert "Example:" in text and "Zebra Quarterly" in text

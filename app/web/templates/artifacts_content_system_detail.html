@@ -16,7 +16,14 @@
 
 {% block page %}
 <div class="artifacts-content-system-page">
-  <section class="csg-section" id="cs-guide">
+  <p class="csg-note csg-use" id="cs-use">Use it: <code>agnes artifact create … --content-system {{ ref }}</code>, or ask your agent to publish with this content system.</p>
+  {% if example %}
+  {{ ds.tabs(kind='button', aria_label='Content system views', items=[
+       {'label': 'Worked example', 'data_tab': 'example', 'active': True},
+       {'label': 'Guide', 'data_tab': 'guide', 'active': False},
+     ]) }}
+  {% endif %}
+  <section class="csg-section csg-tabpanel" id="cs-guide"{% if example %} hidden{% endif %}>
     <h2>Guide</h2>
     <p>
       {% if builtin %}<span class="badge badge--success">Built in</span>{% else %}<span class="badge badge--info">Store</span>{% endif %}
@@ -73,17 +80,13 @@
     <ul>{% for v in cs.variants %}<li><strong>{{ v.title }}.</strong> {{ v.when }}</li>{% endfor %}</ul>
     {% endif %}
 
-    <h3>Use it</h3>
-    <div class="csg-use">
-      <p>From the CLI: <code>agnes artifact create … --content-system {{ ref }}</code>. Or ask your agent to publish with this content system.</p>
-    </div>
   </section>
 
   {% if example %}
-  <section class="csg-section" id="cs-example-section">
-    <h2>Worked example</h2>
+  <section class="csg-section csg-tabpanel" id="cs-example-section">
     <p class="csg-note">A worked example: a fictional company written in this content system.</p>
-    <div class="csg-example" id="cs-example-doc"></div>
+    <label class="csg-struct"><input type="checkbox" id="cs-struct-toggle" checked> Show structure</label>
+    <div class="csg-example" id="cs-example-doc" data-sections="{{ cs.sections | tojson | forceescape }}"></div>
     <details class="csg-raw">
       <summary>Show the Markdown</summary>
       <pre id="cs-example-src">{{ example }}</pre>
