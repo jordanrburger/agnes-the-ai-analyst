@@ -94,8 +94,16 @@
   z-index: 9011 !important;
 }
 
+.tour-yielding .tour-overlay,
+.tour-yielding .tour-popover {
+  visibility: hidden;
+}
+
+.tour-yielding .tour-spotlight {
+  z-index: auto !important;
+}
+
 /* ── Popover ─────────────────────────────────────────────────────────────────
-   role="dialog" aria-modal="false". Sits above scrim + spotlight.
    pointer-events:auto so only the popover captures interactions. */
 .tour-popover {
   position: fixed;
@@ -118,6 +126,8 @@
   animation: tour-pop-in var(--ds-motion-med) var(--ds-ease-enter) both;
   overflow: hidden;
 }
+
+.tour-popover:focus-visible { outline: none; }
 
 @keyframes tour-pop-in {
   from {

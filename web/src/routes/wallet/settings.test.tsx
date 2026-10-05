@@ -58,7 +58,7 @@ describe('WalletPage settings', () => {
 
   it('shows who froze the wallet, when and why', async () => {
     renderAt(PAGE, { 'GET /api/v1/wallet/overview': () => json(OVERVIEW_FROZEN) })
-    await screen.findByRole('heading', { name: 'Freeze the wallet' })
+    await screen.findByRole('heading', { name: 'Wallet status' })
     const security = section('security')
     expect(security.getByText('Ada Lovelace')).toBeInTheDocument()
     expect(security.getByText('2026-10-03 09:00:00 UTC')).toBeInTheDocument()
@@ -67,7 +67,7 @@ describe('WalletPage settings', () => {
 
   it('says so when no freeze was ever recorded', async () => {
     renderAt(PAGE, { 'GET /api/v1/wallet/overview': () => json(OVERVIEW_V2) })
-    await screen.findByRole('heading', { name: 'Freeze the wallet' })
+    await screen.findByRole('heading', { name: 'Wallet status' })
     const security = section('security')
     expect(security.getByText('No freeze history recorded')).toBeInTheDocument()
     expect(security.queryByText('Changed by')).toBeNull()
@@ -77,7 +77,7 @@ describe('WalletPage settings', () => {
 
   it('points to narrower controls for one person or agent', async () => {
     renderAt(PAGE)
-    await screen.findByRole('heading', { name: 'Freeze the wallet' })
+    await screen.findByRole('heading', { name: 'Wallet status' })
     const security = section('security')
     expect(security.getByRole('link', { name: 'Allowances' })).toHaveAttribute(
       'href',

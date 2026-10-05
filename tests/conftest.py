@@ -591,6 +591,18 @@ def _restore_cli_process_env():
             os.environ[name] = value
 
 
+_PROCESS_SILENCED_LOGGERS = ("openai", "httpx", "httpcore")
+
+
+@pytest.fixture(autouse=True)
+def _restore_silenced_logger_levels():
+    loggers = [logging.getLogger(name) for name in _PROCESS_SILENCED_LOGGERS]
+    before = [logger.level for logger in loggers]
+    yield
+    for logger, level in zip(loggers, before, strict=True):
+        logger.setLevel(level)
+
+
 @pytest.fixture(autouse=True)
 def _flea_guardrails_disabled_by_default(monkeypatch):
     """Default flea-market upload pipeline to OFF for every test.

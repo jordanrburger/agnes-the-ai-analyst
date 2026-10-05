@@ -1,10 +1,3 @@
-"""claims uniqueness includes the audience variant
-
-Revision ID: 0200_claims_audience_unique
-Revises: 0199_memory_signals
-Create Date: 2026-10-05
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -12,8 +5,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0200_claims_audience_unique"
-down_revision: str | None = "0199_memory_signals"
+revision: str = "0201_claims_audience_unique"
+down_revision: str | None = "0200_client_sessions_identity_ix"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

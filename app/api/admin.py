@@ -4057,6 +4057,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "via the API."
             ),
         },
+        "chat_data_overview": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_data_overview", False),
+            "hint": (
+                "Chat on the kai-agent provider starts each conversation with a "
+                "data overview in its workspace (.claude/rules/agnes_data.md: the "
+                "caller's tables ordered by their own query history, columns for "
+                "the ones they use, metric SQL) plus the semantic-model files, and "
+                "the agent is told to plan from them instead of calling catalog "
+                "and schema first. OFF by default. Takes effect for conversations "
+                "started after the change; no effect on the docker provider."
+            ),
+        },
         "chat_user_memory": {
             "kind": "bool",
             "default": _flag_default("features", "chat_user_memory", False),
@@ -16068,18 +16081,24 @@ async def run_retention_prune(
 ):
     """Trigger the opt-in retention sweep for ``sync_history``,
     ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,
-    ``web_journeys``, and ``session_transcripts`` (the transcript files of
-    the session store, each removed together with the rows derived from it).
+    ``web_journeys``, ``session_transcripts`` (the transcript files of
+    the session store, each removed together with the rows derived from it),
+    ``client_sessions`` (sessions received over OTLP or uploaded, with their
+    events) and ``telemetry_batches`` (raw OTLP request bodies).
 
     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
     ``run-audit-prune``); admins can also run it on demand.
 
     Every trail's window comes from ``retention.<trail>_days`` in
-    ``instance.yaml``. It defaults to 0 (keep forever) — nothing is pruned
-    until an admin explicitly sets a window — except ``web_journeys``, which
-    defaults to 90 days: its rows hold only timings, never content or a
-    user id, so a bounded default is the safer one. ``audit_log`` has its own
+    ``instance.yaml``, except two: ``client_sessions`` follows
+    ``retention.session_transcripts_days``, and ``telemetry_batches`` is fixed
+    at 7 days and always runs. A configured window defaults to 0 (keep
+    forever) — nothing is pruned until an admin explicitly sets one — except
+    ``web_journeys``, which defaults to 90 days: its rows hold only timings,
+    never content or a user id, so a bounded default is the safer one.
+    ``client_sessions`` and ``telemetry_batches`` are Postgres-only and report
+    nothing pruned on a DuckDB-backed instance. ``audit_log`` has its own
     standalone job (``run-audit-prune`` above, unchanged); ``usage_events``
     keeps its own standalone job (``POST /api/admin/telemetry/prune``) — see
     ``src/audit_retention.py``'s module docstring for why those two aren't
@@ -16098,7 +16117,7 @@ async def run_retention_prune(
         get_sync_history_retention_days,
         get_web_journey_retention_days,
     )
-    from src.audit_retention import run_retention_sweep
+    from src.audit_retention import TELEMETRY_BATCH_RETENTION_DAYS, run_retention_sweep
 
     windows = {
         "sync_history": get_sync_history_retention_days(),
@@ -16108,6 +16127,8 @@ async def run_retention_prune(
         "chat_feedback": get_chat_feedback_retention_days(),
         "web_journeys": get_web_journey_retention_days(),
         "session_transcripts": get_session_transcripts_retention_days(),
+        "client_sessions": get_session_transcripts_retention_days(),
+        "telemetry_batches": TELEMETRY_BATCH_RETENTION_DAYS,
     }
     result = await run_in_threadpool(run_retention_sweep, windows)
 

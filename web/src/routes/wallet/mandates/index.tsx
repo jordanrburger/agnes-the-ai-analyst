@@ -37,6 +37,7 @@ function WalletMandatesRoute() {
           canControl={shell.overview.data?.can_control === true}
           search={search}
           onSearch={onSearch}
+          toast={shell.toast}
         />
       }
     >

@@ -13,4 +13,4 @@
 - **The same quote in the same document can be written once per audience.** The
   claim uniqueness key now includes the audience, so a second audience variant of
   an already-ingested quote is no longer silently dropped. Alembic revision
-  `0200_claims_audience_unique` rebuilds the index; no data changes.
+  `0201_claims_audience_unique` rebuilds the index; no data changes.

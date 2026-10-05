@@ -457,3 +457,24 @@
    `display: none` would silently swallow it. */
 .page-toolbar { margin: 0 0 var(--space-5); }
 .page-toolbar:not(:has(*)) { margin-block-end: 0; }
+
+.skip-link {
+    position: fixed;
+    top: var(--space-2);
+    left: var(--space-2);
+    z-index: 10000;
+    padding: var(--space-2) var(--space-4);
+    background: var(--ds-surface);
+    color: var(--ds-text-primary);
+    border: 2px solid var(--ds-primary);
+    border-radius: var(--ds-radius-btn);
+    font-weight: 600;
+    text-decoration: none;
+    transform: translateY(-200%);
+}
+.skip-link:focus-visible {
+    transform: none;
+    outline: var(--ds-focus-outline);
+    outline-offset: var(--ds-focus-outline-offset);
+}
+#main-content:focus { outline: none; }
