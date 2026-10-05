@@ -465,7 +465,8 @@ What this means in practice, measured against the sandbox project:
 ## Connecting your own Google account
 
 Each person connects once. Signing in to Agnes with Google connects
-automatically: while any BigQuery connection or table is passthrough, the Google sign-in consent also asks for the
+automatically: while any BigQuery connection or table is passthrough, the
+Google sign-in consent also asks for the
 BigQuery scope (`https://www.googleapis.com/auth/cloud-platform.read-only`)
 with offline access, and the sign-in callback stores the credential under the
 same rules as the connect flow below. Sign-in does not force the consent
@@ -476,7 +477,10 @@ its refresh token, a BigQuery query ran as the person, and a forced refresh
 succeeded. A sign-in without a refresh token leaves an existing credential
 untouched. If the person unticks the BigQuery box, Google may still return a
 refresh token for the remaining scopes, but the granted scopes lack the
-BigQuery one, so nothing is stored. If the scope was not granted, no refresh
+BigQuery one, so nothing is stored (audited `connect_refused`,
+`scope_not_granted`). While the modes cannot be worked out
+(`enforcement_unresolvable`), sign-in asks for the sign-in scopes only. If the
+scope was not granted, no refresh
 token came back and none is stored yet, or the Google identity does not match
 (audited `connect_refused`, `identity_mismatch`), sign-in still succeeds and
 the person stays unconnected. A failure to store the credential never fails
@@ -506,7 +510,11 @@ person's Agnes email: the domain exactly (letter case aside; a non-ASCII
 domain compared in its IDNA form, and only when it is already in canonical
 form), and the part before `@` ignoring letter case only when it is plain
 ASCII, so a lookalike such as the Kelvin sign `K` never matches `k`; otherwise nothing is stored and the
-page shows `identity_mismatch`. The tokens are stored encrypted with the
+page shows `identity_mismatch`. The granted scopes must include the BigQuery
+scope (Google lets a person untick it on the consent screen); otherwise nothing
+is stored, `source_access.connect_refused` is audited with
+`scope_not_granted`, and the page asks the person to connect again and tick
+the BigQuery box. Sign-in applies the same check. The tokens are stored encrypted with the
 instance vault key, are never returned by any API, and are never logged.
 Disconnecting deletes them and revokes the grant at Google (best effort).
 Reconnecting replaces the stored tokens and revokes nothing: Google's revoke
@@ -700,7 +708,7 @@ query.
 | `local_copy_forbidden` | a snapshot, scan or estimate of passthrough data (409 when registering a `materialized` table that would read as passthrough) | use `agnes query`; results are not stored on your machine |
 | `passthrough_path_unsupported` | a path that would read a passthrough table as the service identity (per-table MCP lookup, hybrid registration, policy preview, shared artifact data, a `materialized` BigQuery table, a DuckLake file catalog, a statement the analytics reader would serve), or a service statement BigQuery reports reading one (`tables` names it) or cannot list the tables of | the hint names the supported path |
 | `protected_in_source` | BigQuery denied the read; `object` names the table, `columns` the policy-tagged columns, `required_role` a missing project role | drop the named columns (`SELECT * EXCEPT (…)`), or ask the data owner for access |
-| `source_unavailable` (502) | BigQuery or Google's token endpoint could not be reached, or another request's refresh of the same credential did not finish in time, or BigQuery still rejected the token after renewing it (the next request refreshes it); or Google refused the read because the connection's scope does not cover it (`ACCESS_TOKEN_SCOPE_INSUFFICIENT`, hint says so) | retry later; for a scope refusal ask the administrator, reconnecting does not help |
+| `source_unavailable` (502) | BigQuery or Google's token endpoint could not be reached, or another request's refresh of the same credential did not finish in time, or BigQuery still rejected the token after renewing it (the next request refreshes it); or Google refused the read because the connection's scope does not cover it (`ACCESS_TOKEN_SCOPE_INSUFFICIENT`, hint says so) | retry later; for a scope refusal ask the administrator (connect and sign-in store a credential only when the BigQuery scope was granted) |
 
 `protected_in_source` is what lets an agent recover from a `SELECT *` over a
 policy-tagged column: the body names the column, and the retry with

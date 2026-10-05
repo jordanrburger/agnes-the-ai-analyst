@@ -21,12 +21,13 @@ class FakeGoogle:
         self.revoke_error: Exception | None = None
         self.claims_error: Exception | None = None
         self.refresh_token = "rt-secret-1"
+        self.scopes = "openid email https://www.googleapis.com/auth/cloud-platform.read-only"
 
     def exchange_code(self, *, code, redirect_uri, code_verifier):
         self.exchanges.append({"code": code, "redirect_uri": redirect_uri, "code_verifier": code_verifier})
         if self.exchange_error:
             raise self.exchange_error
-        return TokenSet("at-secret-1", self.refresh_token, 3599, "openid email", id_token="idt")
+        return TokenSet("at-secret-1", self.refresh_token, 3599, self.scopes, id_token="idt")
 
     def id_token_claims(self, token_set):
         if self.claims_error:
@@ -259,6 +260,31 @@ def test_google_sign_in_stores_the_encrypted_credential_in_passthrough(pg, monke
     assert len(connects) == 1
     assert connects[0]["user_id"] == "analyst1"
     assert connects[0]["params"]["source"] == "google_sign_in"
+
+
+@pytest.mark.parametrize("scopes", ["openid email", None])
+def test_a_callback_without_the_bigquery_scope_stores_nothing(pg, scopes):
+    pg["google"].scopes = scopes
+    state = _state_of(_start(pg))
+    r = _callback(pg, {"code": "auth-code", "state": state})
+    assert _err(r) == "scope_not_granted"
+    assert _stored() is None
+    _assert_one_refusal(pg, "scope_not_granted", "analyst1")
+    assert not _actions(pg, "source_access.connect")
+
+
+def test_a_callback_without_the_scope_leaves_an_existing_credential_untouched(pg):
+    _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
+    pg["google"].scopes = "openid email"
+    _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
+    assert _stored()["status"] == "active"
+
+
+def test_the_scope_banner_tells_the_person_to_tick_the_box(pg):
+    from app.api.source_credentials import SOURCE_CONNECT_ERROR_MESSAGES
+
+    assert "BigQuery" in SOURCE_CONNECT_ERROR_MESSAGES["scope_not_granted"]
+    assert "again" in SOURCE_CONNECT_ERROR_MESSAGES["scope_not_granted"]
 
 
 def test_callback_accepts_email_case_insensitively(pg):

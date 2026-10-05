@@ -165,7 +165,8 @@ _SCOPE_INSUFFICIENT = "ACCESS_TOKEN_SCOPE_INSUFFICIENT"
 _SCOPE_INSUFFICIENT_TEXT = "insufficient authentication scopes"
 _SCOPE_HINT = (
     "Google refused this BigQuery read because the connection's access scope does not cover it. "
-    "Ask your Agnes administrator; connecting your account again does not change the scope."
+    "Ask your Agnes administrator; the scope Agnes requests is fixed, and connecting again only helps "
+    "if you unticked the BigQuery box when you connected."
 )
 _NEUTRAL_HINT = "You do not have access to the requested data in the source. Ask its owner for access."
 _MAX_CHAIN = 8

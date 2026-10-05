@@ -25,15 +25,17 @@ If you sign in another way, or need to reconnect:
 1. Open [My connections](/me/connections).
 2. On the **BigQuery** card, click **Connect Google account**.
 3. Sign in with the Google account that matches your {{ brand }} sign-in, and
-   allow access.
+   allow access. Keep the BigQuery box ticked: if Google does not grant
+   BigQuery access, nothing is stored and the page asks you to connect again.
 
 The card then shows **Connected** and the account you used. Until you
 connect, BigQuery questions are answered with a message that asks you to
 connect and gives you a link to do it.
 
 If the card shows **Expired**, click **Reconnect**. A connection ends when
-your organization's Google settings end it, when you remove {{ brand }}'s
-access in your Google account, or when BigQuery rejects it during a query.
+your organization's Google settings end it or when you remove {{ brand }}'s
+access in your Google account. A long query never ends it: {{ brand }}
+renews your access while the query runs.
 
 ## What changes when BigQuery reads as you
 

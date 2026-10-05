@@ -22,7 +22,11 @@
   for `cloud-platform.read-only` with offline access, and the credential is
   stored when the person grants it and their verified Google email matches
   their account. Unticking the scope, a missing refresh token or a mismatch
-  leaves sign-in working and the person unconnected. If Google refuses the
+  leaves sign-in working and the person unconnected; an unticked scope is
+  audited `connect_refused` (`scope_not_granted`), and the connect flow
+  refuses it the same way with a banner asking to connect again and tick the
+  BigQuery box. While the modes cannot be worked out, sign-in asks for the
+  sign-in scopes only. If Google refuses the
   sign-in because of the data scope, Agnes retries it once without the scope.
   Operators add the data scope to the sign-in client's consent screen.
 - **Passthrough reads run as BigQuery `jobs.query`, capped by

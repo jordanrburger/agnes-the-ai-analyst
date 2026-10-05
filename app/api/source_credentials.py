@@ -57,6 +57,7 @@ SOURCE_CONNECT_ERROR_MESSAGES: dict[str, str] = {
     "as_unreachable": "could not reach Google — try again or contact your admin",
     "vault_key_not_configured": "the server's vault key is not configured — contact your admin",
     "rate_limited": "too many connect attempts — wait a minute and try again",
+    "scope_not_granted": "Google did not grant access to BigQuery — connect again and tick the BigQuery box",
 }
 
 _UPSTREAM_ERRORS: dict[str, str] = {
@@ -176,11 +177,16 @@ def capture_sign_in_credential(user: dict, token: dict) -> bool:
         return False
 
 
+def scope_granted(scopes: str | None) -> bool:
+    return google_oauth.DATA_SCOPE in str(scopes or "").split()
+
+
 def _capture_sign_in_credential(user: dict, token: dict) -> bool:
     if not any_bigquery_passthrough():
         return False
     granted = str(token.get("scope") or "").split()
-    if google_oauth.DATA_SCOPE not in granted:
+    if not scope_granted(token.get("scope")):
+        _audit_refusal(resolve_passthrough_human(user).user_id, "bigquery", "scope_not_granted")
         return False
     access_token = token.get("access_token")
     refresh_token = token.get("refresh_token")
@@ -398,6 +404,9 @@ def source_credential_callback(
     if not identity_matches(claims, human.email):
         logger.warning("source credential callback: Google account does not match the signed-in user")
         return _refused(human.user_id, connection, "identity_mismatch")
+    if not scope_granted(token_set.scopes):
+        logger.info("source credential callback: the BigQuery scope was not granted")
+        return _refused(human.user_id, connection, "scope_not_granted")
 
     try:
         store_source_credential(
