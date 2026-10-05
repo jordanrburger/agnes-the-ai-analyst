@@ -113,21 +113,23 @@ def builder_shell() -> str:
 
 
 def _function_body(source: str, name: str) -> str:
-    match = re.search(rf"function {name}\(.*?\n  \}}\n", source, re.S)
+    match = re.search(rf"function {name}\(.*?\n  \}}\n", source, re.DOTALL)
     assert match, f"{name} not found"
     return match.group(0)
 
 
 class TestBuilderShellComposerAndTranscript:
     def test_the_composer_textarea_is_named_by_more_than_its_placeholder(self, builder_shell):
-        textarea = re.search(r"'<textarea rows=\"1\" data-ag-comp=.*?'>'", _function_body(builder_shell, "composer"), re.S)
+        textarea = re.search(
+            r"'<textarea rows=\"1\" data-ag-comp=.*?'>'", _function_body(builder_shell, "composer"), re.DOTALL
+        )
         assert textarea, "composer textarea not found"
         assert "aria-label=" in textarea.group(0)
 
     def test_the_transcript_is_a_focusable_labelled_region(self, builder_shell):
         for function in ("conversation", "conversationEmpty"):
             body = _function_body(builder_shell, function)
-            opener = re.search(r'<div class="ag-conv" id=.*?ag-conv-in', body, re.S)
+            opener = re.search(r'<div class="ag-conv" id=.*?ag-conv-in', body, re.DOTALL)
             assert opener, function
             assert 'role="region"' in opener.group(0)
             assert 'tabindex="0"' in opener.group(0)
@@ -160,7 +162,7 @@ def _run_focus(builder_shell: str, scenario: str) -> dict:
     node = shutil.which("node")
     if node is None:
         pytest.skip("node not installed")
-    focus_keys = re.search(r"^  var FOCUS_KEYS = .*?;$", builder_shell, re.M)
+    focus_keys = re.search(r"^  var FOCUS_KEYS = .*?;$", builder_shell, re.MULTILINE)
     assert focus_keys
     script = (
         FOCUS_HARNESS
@@ -204,7 +206,10 @@ console.log(JSON.stringify({ stayed: document.activeElement === other, refocused
 
     def test_the_agent_builder_live_update_keeps_focus(self):
         page = (ROOT / "app" / "web" / "templates" / "agents.html").read_text(encoding="utf-8")
-        block = re.search(r"function renderConvPane\(\) \{(.*?)\n  \}\n", page, re.S)
+        block = re.search(r"function renderConvPane\(\) \{(.*?)\n  \}\n", page, re.DOTALL)
         assert block
         in_place = block.group(1).split("} else {", 1)[1]
-        assert re.search(r"BuilderShell\.keepFocus\(function \(\) \{\s*while \(tabs\.nextSibling && tabs\.nextSibling !== comp\)", in_place)
+        assert re.search(
+            r"BuilderShell\.keepFocus\(function \(\) \{\s*while \(tabs\.nextSibling && tabs\.nextSibling !== comp\)",
+            in_place,
+        )
