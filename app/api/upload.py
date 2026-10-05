@@ -20,11 +20,11 @@ from app.utils import local_md_filename as _local_md_filename
 from app.utils import uploaded_local_md_dir as _uploaded_local_md_dir
 from services.session_pipeline.runner import process_single_session
 from src.audit_helpers import client_kind_from_user, log_safe
-from src.session_purge import purge_session_files
 
 from src.repositories import (
     audit_repo,
 )
+from src.session_purge import purge_session_files
 
 logger = logging.getLogger(__name__)
 
