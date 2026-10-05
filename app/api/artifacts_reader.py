@@ -272,7 +272,11 @@ class _ReaderRoute(APIRoute):
                     raise NotFound("artifacts are disabled")
                 return await original(request)
             except AccessRequestable as challenge:
-                if request.method == "GET" and getattr(self.endpoint, "__name__", "") in _ACCESS_REQUEST_ENDPOINTS:
+                if (
+                    request.method == "GET"
+                    and getattr(self.endpoint, "__name__", "") in _ACCESS_REQUEST_ENDPOINTS
+                    and _challenge_format(request, document=True) == "html"
+                ):
                     response = RedirectResponse(
                         f"{main_origin()}/artifacts-access?share={quote(challenge.share_id, safe='')}",
                         status_code=302,
