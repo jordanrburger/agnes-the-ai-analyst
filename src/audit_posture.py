@@ -2840,6 +2840,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_watch_list": "exempt:self",
     "artifact_watch_remove": "artifact.watch.delete",
     "issue_unlink_external": "issue.external_unlinked",
+    "remember": "agent.memory.write",
 }
 
 # Slack (`/agnes`, `/agnes-new`, `/agnes-status`) and Telegram (`/start`,

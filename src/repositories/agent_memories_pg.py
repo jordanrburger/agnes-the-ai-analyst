@@ -7,8 +7,8 @@ by ``tests/db_pg/test_agent_memories_contract.py``.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -26,23 +26,28 @@ class AgentMemoriesPgRepository:
         agent_id: str,
         owner_user_id: str,
         content: str,
-        source_session_id: Optional[str],
+        source_session_id: str | None,
         status: str = "pending",
-        source_turn_id: Optional[str] = None,
-        source_message_id: Optional[str] = None,
+        source_turn_id: str | None = None,
+        source_message_id: str | None = None,
+        origin: str | None = None,
+        reason: str | None = None,
+        replaces_id: str | None = None,
     ) -> None:
-        now = datetime.now(timezone.utc)
-        activated_at = now if status == "active" else None
         with self._engine.begin() as conn:
+            if status == "active" and replaces_id:
+                _lock_agent_memories(conn, agent_id)
+            now = datetime.now(UTC)
+            activated_at = now if status == "active" else None
             conn.execute(
                 sa.text(
                     """
                     INSERT INTO agent_memories
                       (id, agent_id, owner_user_id, content, source_session_id, status, created_at, activated_at,
-                       source_turn_id, source_message_id)
+                       source_turn_id, source_message_id, origin, reason, replaces_id)
                     VALUES
                       (:id, :agent_id, :owner_user_id, :content, :source_session_id, :status, :created_at, :activated_at,
-                       :source_turn_id, :source_message_id)
+                       :source_turn_id, :source_message_id, :origin, :reason, :replaces_id)
                     """
                 ),
                 {
@@ -56,15 +61,20 @@ class AgentMemoriesPgRepository:
                     "activated_at": activated_at,
                     "source_turn_id": source_turn_id,
                     "source_message_id": source_message_id,
+                    "origin": origin,
+                    "reason": reason,
+                    "replaces_id": replaces_id,
                 },
             )
+            if status == "active" and replaces_id:
+                _retire_lineage(conn, agent_id=agent_id, replaced=replaces_id, keep_id=id, now=now)
 
-    def get(self, id: str) -> Optional[Dict[str, Any]]:
+    def get(self, id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = conn.execute(sa.text("SELECT * FROM agent_memories WHERE id = :id"), {"id": id}).mappings().first()
         return dict(row) if row else None
 
-    def list_active(self, agent_id: str) -> List[Dict[str, Any]]:
+    def list_active(self, agent_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -72,7 +82,7 @@ class AgentMemoriesPgRepository:
                         """
                         SELECT * FROM agent_memories
                         WHERE agent_id = :agent_id AND status = 'active' AND archived_at IS NULL
-                        ORDER BY created_at DESC
+                        ORDER BY created_at DESC, id DESC
                         """
                     ),
                     {"agent_id": agent_id},
@@ -82,7 +92,7 @@ class AgentMemoriesPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def list_for_agent(self, agent_id: str, status: Optional[str] = None) -> List[Dict[str, Any]]:
+    def list_for_agent(self, agent_id: str, status: str | None = None) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             if status is not None:
                 rows = (
@@ -111,24 +121,38 @@ class AgentMemoriesPgRepository:
         return [dict(r) for r in rows]
 
     def approve(self, id: str) -> None:
-        """See `AgentMemoriesRepository.approve`'s docstring."""
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    """
-                    UPDATE agent_memories
-                    SET status = 'active', activated_at = :activated_at
-                    WHERE id = :id AND status = 'pending'
-                    """
-                ),
-                {"activated_at": datetime.now(timezone.utc), "id": id},
+            owner = conn.execute(sa.text("SELECT agent_id FROM agent_memories WHERE id = :id"), {"id": id}).scalar()
+            if owner is None:
+                return
+            _lock_agent_memories(conn, owner)
+            now = datetime.now(UTC)
+            activated = (
+                conn.execute(
+                    sa.text(
+                        """
+                        UPDATE agent_memories
+                        SET status = 'active', activated_at = :now
+                        WHERE id = :id AND status = 'pending'
+                        RETURNING agent_id, replaces_id
+                        """
+                    ),
+                    {"now": now, "id": id},
+                )
+                .mappings()
+                .first()
+            )
+            if activated is None or not activated["replaces_id"]:
+                return
+            _retire_lineage(
+                conn, agent_id=activated["agent_id"], replaced=activated["replaces_id"], keep_id=id, now=now
             )
 
     def archive(self, id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("UPDATE agent_memories SET status = 'archived', archived_at = :archived_at WHERE id = :id"),
-                {"archived_at": datetime.now(timezone.utc), "id": id},
+                {"archived_at": datetime.now(UTC), "id": id},
             )
 
     def delete(self, id: str) -> None:
@@ -156,7 +180,7 @@ class AgentMemoriesPgRepository:
             ).first()
         return int(row[0]) if row else 0
 
-    def list_for_sessions(self, session_ids: List[str]) -> Dict[str, List[Dict[str, Any]]]:
+    def list_for_sessions(self, session_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
         """Every memory write attributed to ``session_ids`` (``source_session_id``),
         grouped by session and ordered oldest-first -- the conversation-corpus
         export's bulk read (design 2026-09-08 §3.12), one query for a whole
@@ -177,7 +201,34 @@ class AgentMemoriesPgRepository:
                 .mappings()
                 .all()
             )
-        out: Dict[str, List[Dict[str, Any]]] = {}
+        out: dict[str, list[dict[str, Any]]] = {}
         for r in rows:
             out.setdefault(r["source_session_id"], []).append(dict(r))
         return out
+
+
+def _lock_agent_memories(conn: Any, agent_id: str) -> None:
+    conn.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtext('agent-memories:' || :agent_id))"), {"agent_id": agent_id}
+    )
+
+
+def _retire_lineage(conn: Any, *, agent_id: str, replaced: str, keep_id: str, now: datetime) -> None:
+    conn.execute(
+        sa.text(
+            """
+            WITH RECURSIVE lineage(id) AS (
+                SELECT CAST(:replaced AS TEXT)
+                UNION
+                SELECT m.id FROM agent_memories m
+                JOIN lineage l ON m.replaces_id = l.id
+                WHERE m.agent_id = :agent_id
+            )
+            UPDATE agent_memories
+            SET status = 'archived', archived_at = :now
+            WHERE agent_id = :agent_id AND status = 'active' AND id <> :keep_id
+              AND id IN (SELECT id FROM lineage)
+            """
+        ),
+        {"now": now, "replaced": replaced, "agent_id": agent_id, "keep_id": keep_id},
+    )
