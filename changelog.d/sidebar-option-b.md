@@ -33,8 +33,11 @@
   Ctrl+K (Cmd+K on a Mac) on any page, finds pages, conversations, artifacts,
   agents, Library items, and tables, metrics and documents, and admins also
   find every admin page. When the text reads like a question, the first result
-  asks Agnes in a new chat. It replaces the sidebar's inline search box and
-  the conversation-only Ctrl+K palette on the chat page.
+  asks Agnes in a new chat. Before you type, it suggests questions about the
+  page you are on, such as how agents work on Agents or how to share an
+  artifact on Artifacts, and admin checks in admin mode. It replaces the
+  sidebar's inline search box and the conversation-only Ctrl+K palette on the
+  chat page.
 
 ### Fixed
 - **Publish apps** shows in the admin menu again when hosted data apps are

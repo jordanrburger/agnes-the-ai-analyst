@@ -115,7 +115,10 @@ Choose **Search** in the navigation, or press **Ctrl+K** (**Cmd+K** on a
 Mac) anywhere, to find a page, a conversation, an artifact, an agent,
 something in your Library, or a table, metric or document. Use the arrow keys
 to pick a result and **Enter** to open it. When what you type reads like a
-question, the first result asks {{ brand }} in a new chat instead.
+question, the first result asks {{ brand }} in a new chat instead. Before you
+type anything, it suggests a few questions to ask {{ brand }} about the page you
+are on, such as how agents work when you are on Agents. Choosing one starts a
+new chat with the question filled in, ready to send.
 
 Admins also find every admin page here, so you can jump straight to, say,
 **Tokens** without opening the admin menu first.

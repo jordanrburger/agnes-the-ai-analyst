@@ -104,14 +104,30 @@
     return { key: "page:" + p.href, icon: "page", title: p.label, sub: p.sub || "", where: p.where, href: p.href };
   }
 
+  function areaFor(path, admin) {
+    if (admin) return "admin";
+    const first = String(path || "").split("/")[1] || "";
+    if (first === "chats") return "chats";
+    if (first === "agents") return "agents";
+    if (first === "artifacts") return "artifacts";
+    if (["library", "marketplace", "data-packages", "memory"].indexOf(first) !== -1) return "library";
+    return "";
+  }
+
+  function pickAsks(asks, area) {
+    const all = asks || [];
+    const here = all.filter((a) => area && a.area === area);
+    const general = area === "admin" ? [] : all.filter((a) => !a.area);
+    return here.concat(general).slice(0, 3);
+  }
+
   function buildGroups(query, st) {
     const groups = [];
     const terms = words(query);
     const chats = st.chats || [];
     if (!terms.length) {
-      if (st.canChat && st.suggestions && st.suggestions.length) {
-        groups.push({ label: st.askLabel, rows: st.suggestions.map((s) => askRow(s.action.text, s.label, st.askLabel)) });
-      }
+      const asks = st.canChat ? st.asks || [] : [];
+      if (asks.length) groups.push({ label: st.askLabel, rows: asks.map((a) => askRow(a.text, a.label, st.askLabel)) });
       const recent = chats.filter((s) => !s.unattended).slice(0, 5).map(chatRow);
       if (recent.length) groups.push({ label: "Recent chats", rows: recent });
       const home = st.admin ? "Admin" : "Page";
@@ -191,7 +207,7 @@
     return ranked;
   }
 
-  window.AgnesSearch = { buildGroups: buildGroups, fold: fold, looksLikeQuestion: looksLikeQuestion, knowledgeHref: knowledgeHref };
+  window.AgnesSearch = { buildGroups: buildGroups, fold: fold, looksLikeQuestion: looksLikeQuestion, knowledgeHref: knowledgeHref, areaFor: areaFor, pickAsks: pickAsks };
 
   if (typeof document === "undefined") return;
   const dialog = document.getElementById("agnes-search");
@@ -206,7 +222,8 @@
   const canChat = dialog.dataset.canChat === "1";
   const canArtifacts = dialog.dataset.canArtifacts === "1";
   const canAgents = dialog.dataset.canAgents === "1";
-  const pages = readPages();
+  const pages = readJSON("agnes-search-pages");
+  const asks = pickAsks(readJSON("agnes-search-asks"), areaFor(location.pathname, inAdmin));
   const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || "");
 
   const DEBOUNCE_MS = 200;
@@ -221,10 +238,8 @@
     data: '<ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6"/>',
   };
 
-  let suggestionsPromise = null;
   let chats = [];
   let agents = [];
-  let suggestions = [];
   let server = emptyServer();
   let controller = null;
   let debounceTimer = null;
@@ -239,8 +254,8 @@
     el.textContent = isMac ? "⌘K" : "Ctrl K";
   });
 
-  function readPages() {
-    const el = document.getElementById("agnes-search-pages");
+  function readJSON(id) {
+    const el = document.getElementById(id);
     try {
       const parsed = JSON.parse(el ? el.textContent : "[]");
       return Array.isArray(parsed) ? parsed : [];
@@ -277,23 +292,6 @@
         agents = Array.isArray(data) ? data : (data && data.data) || [];
       })
       .catch(() => undefined);
-  }
-
-  function loadSuggestions() {
-    if (!canChat) return Promise.resolve();
-    if (!suggestionsPromise) {
-      suggestionsPromise = getJSON("/api/chat/suggestions")
-        .then((data) => {
-          const items = (data && data.items) || [];
-          suggestions = items
-            .filter((i) => i && i.label && i.action && i.action.kind === "prompt" && i.action.text)
-            .slice(0, 3);
-        })
-        .catch(() => {
-          suggestionsPromise = null;
-        });
-    }
-    return suggestionsPromise;
   }
 
   function runServerSearch(query) {
@@ -366,7 +364,7 @@
       pages: pages,
       chats: chats,
       agents: agents,
-      suggestions: suggestions,
+      asks: asks,
       server: server,
     });
     rows = [];
@@ -492,7 +490,7 @@
     dialog.showModal();
     input.focus();
     render();
-    Promise.all([loadChats(), loadAgents(), loadSuggestions()]).then(() => {
+    Promise.all([loadChats(), loadAgents()]).then(() => {
       if (dialog.open) render();
     });
   }

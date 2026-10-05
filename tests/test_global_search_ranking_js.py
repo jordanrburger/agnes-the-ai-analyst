@@ -23,7 +23,7 @@ def _groups(query: str, **state) -> list[dict]:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
-    st = {"canChat": True, "askLabel": "Ask Agnes", "pages": PAGES, "chats": [], "agents": [], "suggestions": []}
+    st = {"canChat": True, "askLabel": "Ask Agnes", "pages": PAGES, "chats": [], "agents": [], "asks": []}
     st.update(state)
     script = (
         "global.window = global;\n"
@@ -119,7 +119,7 @@ def test_suggested_questions_carry_no_repeated_kicker():
         "askLabel": "Ask Agnes",
         "pages": [],
         "chats": [],
-        "suggestions": [{"label": "Who has access?", "action": {"kind": "prompt", "text": "Explain access"}}],
+        "asks": [{"label": "Who has access?", "text": "Explain access", "area": "admin"}],
     }
     script = (
         "global.window = global;\n"
@@ -189,3 +189,57 @@ def test_admin_mode_suggests_admin_pages_when_idle():
     assert [row["title"] for row in go_to["rows"]] == ["People", "Overview"]
     app_go_to = next(g for g in _groups("", pages=pages) if g["label"] == "Go to")
     assert [row["title"] for row in app_go_to["rows"]] == ["New chat", "Library"]
+
+
+ASKS = [
+    {"label": "What can Agnes do for me?", "text": "a", "area": ""},
+    {"label": "What data can I ask about?", "text": "b", "area": ""},
+    {"label": "How do I ask a good question?", "text": "c", "area": ""},
+    {"label": "How do I share a chat?", "text": "d", "area": "chats"},
+    {"label": "How do agents work?", "text": "e", "area": "agents"},
+    {"label": "How do I run an agent on a schedule?", "text": "f", "area": "agents"},
+    {"label": "Who can see which data?", "text": "g", "area": "admin"},
+]
+
+
+def _picked(path: str, admin: bool) -> list[str]:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    script = (
+        "global.window = global;\n"
+        + SEARCH_JS.read_text(encoding="utf-8")
+        + "\nconst s = window.AgnesSearch;\nconsole.log(JSON.stringify(s.pickAsks("
+        + json.dumps(ASKS)
+        + ", s.areaFor("
+        + json.dumps(path)
+        + ", "
+        + json.dumps(admin)
+        + ")).map((a) => a.label)));"
+    )
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+def test_idle_questions_follow_the_page_you_are_on():
+    assert _picked("/agents/schedules", False) == [
+        "How do agents work?",
+        "How do I run an agent on a schedule?",
+        "What can Agnes do for me?",
+    ]
+    assert _picked("/chats", False) == ["How do I share a chat?", "What can Agnes do for me?", "What data can I ask about?"]
+    assert _picked("/chat", False) == ["What can Agnes do for me?", "What data can I ask about?", "How do I ask a good question?"]
+    assert _picked("/agents", True) == ["Who can see which data?"], "admin mode offers admin questions only"
+
+
+def test_idle_questions_come_from_the_page_not_a_request():
+    assert "/api/chat/suggestions" not in SEARCH_JS.read_text(encoding="utf-8")
+    rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
+    asks = rail.split("{% set _search_asks = [] %}", 1)[1].split("<dialog", 1)[0]
+    assert asks.index("{% if can_chat %}") < asks.index("{{ _sq(")
+    assert asks.index("{% if can_agent_profiles %}") < asks.index("How do agents work?")
+    assert asks.index("{% if can_artifacts %}") < asks.index("How do artifacts work?")
+    admin_gate = asks.index("{% if session.user.is_admin and 'member' not in dev_preview_on %}")
+    assert admin_gate < asks.index("Who can see which data?")
+    assert 'id="agnes-search-asks"' in rail
