@@ -2035,6 +2035,7 @@ READ_POSTURE: dict[str, str] = {
     # the ALREADY-declared /api/issues* routes above, which carry their own
     # posture (GET /api/issues/mine, GET /api/issues/{issue_id}, …).
     "GET /me/issues": "exempt:ui_support",
+    "GET /_legacy/me/issues": "exempt:ui_support",
     "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memory-mining": "exempt:ui_support",
@@ -2839,6 +2840,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_watch_list": "exempt:self",
     "artifact_watch_remove": "artifact.watch.delete",
     "issue_unlink_external": "issue.external_unlinked",
+    "remember": "agent.memory.write",
 }
 
 # Slack (`/agnes`, `/agnes-new`, `/agnes-status`) and Telegram (`/start`,

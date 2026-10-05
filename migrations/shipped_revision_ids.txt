@@ -249,3 +249,5 @@
 0193_wallet_finance_controls
 0194_wallet_scan_cursor_time
 0195_group_sync_state
+0196_chat_user_memory
+0197_client_sessions
