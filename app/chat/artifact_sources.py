@@ -925,7 +925,10 @@ def conversation_artifacts(
     for aid in order:
         row = rows[aid]
         roles = [r for r in _ROLE_ORDER if r in row["_roles"]]
-        if row["version"] is None:
+        published_unnumbered = ROLE_NEW_VERSION in row["_roles"] and row["new_version"] is None
+        if row["version"] is None or (
+            published_unnumbered and row["_head"] is not None and row["_head"] > row["version"]
+        ):
             row["version"] = row["_head"]
         out.append(
             {

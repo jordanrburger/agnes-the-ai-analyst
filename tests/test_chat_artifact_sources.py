@@ -540,6 +540,22 @@ def test_a_cli_publish_does_not_label_the_write_with_the_head_version():
     assert row["roles"] == [ROLE_NEW_VERSION, ROLE_READ]
     assert row["new_version"] is None
     assert row["head_version"] == 5
+    assert row["version"] == 5
+
+
+def test_a_cli_publish_keeps_the_read_version_when_the_head_is_pinned_below_it():
+    turns = [
+        [
+            _tool(
+                "mcp__agnes__artifact_read",
+                {"artifact_id": "art2", "version": 7},
+                _read_result(artifact_id="art2", version=7),
+            )
+        ],
+        [_tool("Bash", {"command": "agnes artifact update art2 --base-version 7 --file f.md"}, "{}")],
+    ]
+    (row,) = conversation_artifacts(turns, USER, resolver=_resolver)
+    assert row["new_version"] is None and row["head_version"] == 5 and row["version"] == 7
 
 
 def test_the_sessions_own_subject_is_listed_as_discussed_even_before_it_is_read():
