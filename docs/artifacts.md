@@ -2330,6 +2330,17 @@ field.
   digest-pinned `versions/<slug>/v<n>.json` files and the `artifact-content-systems`
   skill of the built-in `artifact-publisher` plugin. A shipped version is
   never edited or removed; a changed source adds a version.
+- **Worked examples as artifacts.** `POST /api/admin/content-systems/import-examples`
+  (`agnes content-system import-examples`, MCP `content_system_import_examples`)
+  publishes the HTML example of each document type and the writing-style
+  showcase as instance-visible artifacts owned by the admin. Which artifact an
+  example became is recorded in `content_system_example_imports`
+  (`src/repositories/content_system_example_imports_pg.py`); the Content systems
+  gallery and a type's page link "Open the example artifact" when the viewer
+  may open it, a style's page links the showcase at `#style=<slug>`, and an
+  admin sees an **Import worked examples** button while any are missing. A
+  re-import skips unchanged examples, adds a version to one still at its
+  imported version, and leaves alone any artifact that has a later version.
 - **The Store.** A content system is a skill whose tree is exactly one
   `SKILL.md` next to one `content-system.json`. It is published from the
   payload only (`POST /api/store/entities/content-system`, `PUT
@@ -3690,6 +3701,7 @@ agnes design-system version <ref> bundle.json
 agnes design-system fork <ref> --slug acme-dark --name "My variant"
 agnes design-system delete <ref> [--version N]
 agnes design-system import-examples                        # admin: the shipped starters
+agnes content-system import-examples                       # admin: publish the worked examples as artifacts
 
 agnes admin artifacts usage [--json]
 agnes admin artifacts transfer <id> --to <user-id>

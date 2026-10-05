@@ -699,6 +699,7 @@ from app.api.artifacts_usage_telemetry_admin import router as artifacts_usage_te
 from app.api.artifacts_store_credentials_admin import router as artifacts_store_credentials_admin_router
 from app.api.design_systems import router as design_systems_router, admin_router as design_systems_admin_router
 from app.api.content_systems import router as content_systems_router
+from app.api.content_system_examples import router as content_system_examples_router
 from app.api.cli_artifacts import router as cli_artifacts_router
 from app.api.llms_txt import router as llms_txt_router
 from app.api.cli_auth import router as cli_auth_router
@@ -3577,6 +3578,7 @@ def create_app() -> FastAPI:
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)
     app.include_router(content_systems_router)
+    app.include_router(content_system_examples_router)
     app.include_router(artifacts_admin_router)
     app.include_router(artifacts_usage_telemetry_admin_router)
     app.include_router(artifacts_store_credentials_admin_router)

@@ -971,6 +971,7 @@ POSTURE: dict[str, str] = {
     "POST /api/design-systems/{ref}/versions": "design_system.version",
     "POST /api/design-systems/{ref}/fork": "design_system.fork",
     "POST /api/content-systems/check": "exempt:ui_support",
+    "POST /api/admin/content-systems/import-examples": "content_system.import_examples",
     # One bundle version of a design system, not the whole row -- no
     # separate cataloged action exists for that narrower scope, so it
     # shares "design_system.delete" with the whole-row DELETE above.
@@ -2788,6 +2789,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "content_system_list": "exempt:ui_support",
     "content_system_get": "exempt:ui_support",
     "content_system_check": "exempt:ui_support",
+    "content_system_import_examples": "content_system.import_examples",
     "admin_artifacts_gc": "artifact.gc",
     # wave 2: live data, readership, webhooks, audience
     "artifact_data": "artifact.read",

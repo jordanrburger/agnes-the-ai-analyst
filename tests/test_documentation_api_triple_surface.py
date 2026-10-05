@@ -486,6 +486,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/design-systems/{ref}/fork": ("design-system fork", "design_system_fork"),
     "/api/design-systems/{ref}/versions/{number}": ("design-system delete", "design_system_delete"),
     "/api/admin/design-systems/import-examples": ("design-system import-examples", "design_system_import_examples"),
+    "/api/admin/content-systems/import-examples": ("content-system import-examples", "content_system_import_examples"),
     # Readers' watches: a user's own delivery channels (CRUD + test) and the
     # artifacts routed into them. One row per PATH; the other verbs on a path
     # ride the same row (GET/POST /api/me/artifact-watch-channels are

@@ -70,7 +70,11 @@
     {% if builtin %}
     <h3>Showcase</h3>
     {% if showcase %}
+    {% if showcase_url %}
+    <p class="csg-note" id="cs-showcase-note">This is one article written in this style. <a id="cs-showcase-artifact-link" href="{{ showcase_url }}">Open the showcase artifact on this style</a> to compare every style side by side.</p>
+    {% else %}
     <p class="csg-note" id="cs-showcase-note">This is one article written in this style. The full switcher showcase, with every style side by side, becomes available as an artifact after an administrator imports the worked examples.</p>
+    {% endif %}
     <div class="csg-example" id="cs-showcase-doc"></div>
     <details class="csg-raw">
       <summary>Show the Markdown</summary>
@@ -132,7 +136,7 @@
 
   {% if example %}
   <section class="csg-section csg-tabpanel" id="cs-example-section">
-    <p class="csg-note">A worked example: a fictional company written in this content system.</p>
+    <p class="csg-note">A worked example: a fictional company written in this content system.{% if example_url %} <a id="cs-example-artifact-link" href="{{ example_url }}">Open the example artifact</a>.{% endif %}</p>
     <label class="csg-struct"><input type="checkbox" id="cs-struct-toggle" checked> Show structure</label>
     <div class="csg-example" id="cs-example-doc" data-sections="{{ cs.sections | tojson | forceescape }}"></div>
     <details class="csg-raw">

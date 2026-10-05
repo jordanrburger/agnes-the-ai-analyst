@@ -12598,6 +12598,48 @@
         "title": "ContentSystemEntry",
         "type": "object"
       },
+      "ContentSystemImportExamplesResponse": {
+        "properties": {
+          "conflicts": {
+            "description": "Example slugs whose artifact has a later version or is trashed or final; left untouched.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Conflicts",
+            "type": "array"
+          },
+          "imported": {
+            "description": "Example slugs published as new artifacts by this call.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Imported",
+            "type": "array"
+          },
+          "skipped": {
+            "description": "Example slugs already imported and unchanged.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "updated": {
+            "description": "Example slugs whose artifact was still the imported version and got the shipped text as a new version.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Updated",
+            "type": "array"
+          }
+        },
+        "required": [
+          "imported",
+          "skipped"
+        ],
+        "title": "ContentSystemImportExamplesResponse",
+        "type": "object"
+      },
       "ContentSystemList": {
         "properties": {
           "content_systems": {
@@ -51562,6 +51604,62 @@
         "summary": "Configure Instance",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/admin/content-systems/import-examples": {
+      "post": {
+        "description": "Publish the worked examples Agnes ships \u2014 one per document type plus the writing-style showcase.\n\nEach becomes an artifact owned by the calling admin, visible to everyone on the instance. Idempotent:\nan example whose artifact still has the imported version as head is skipped, or updated when the shipped\ntext changed. An artifact that gained any later version is a conflict and is never touched.",
+        "operationId": "import_content_system_examples_api_admin_content_systems_import_examples_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentSystemImportExamplesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Content System Examples",
+        "tags": [
+          "content-systems"
         ]
       }
     },

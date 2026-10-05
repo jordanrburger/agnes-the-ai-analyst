@@ -132,6 +132,26 @@ def check(
     typer.echo(result.get("checklist", ""))
 
 
+@content_system_app.command("import-examples")
+def import_examples(as_json: bool = typer.Option(False, "--json")):
+    """Admin: publish the worked examples Agnes ships for its document types and writing styles.
+
+    Idempotent: an artifact still at its imported version gets the current shipped text as a new
+    version; one that gained any later version is reported as a conflict and never touched.
+    """
+    resp = api_post("/api/admin/content-systems/import-examples", json={})
+    if resp.status_code != 200:
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(f"imported: {', '.join(row.get('imported') or []) or '(none)'}")
+    typer.echo(f"updated (new version added): {', '.join(row.get('updated') or []) or '(none)'}")
+    typer.echo(f"skipped (already current): {', '.join(row.get('skipped') or []) or '(none)'}")
+    typer.echo(f"conflicts (changed since imported, untouched): {', '.join(row.get('conflicts') or []) or '(none)'}")
+
+
 @content_system_app.command("publish")
 def publish(
     payload: Path = typer.Option(..., "--payload", exists=True, dir_okay=False, help="content-system.json"),

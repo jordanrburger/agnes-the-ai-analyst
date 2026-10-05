@@ -786,6 +786,7 @@ class TestToolRegistration:
             "content_system_list",
             "content_system_get",
             "content_system_check",
+            "content_system_import_examples",
             "admin_artifacts_gc",
             "admin_artifacts_audience",
             "artifact_code_review",

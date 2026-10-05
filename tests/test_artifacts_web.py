@@ -39,6 +39,39 @@ class FakeDecisionsRepo:
         return []
 
 
+class FakeExampleImportsRepo:
+    def __init__(self) -> None:
+        self.rows: dict[str, dict] = {}
+
+    def get(self, example_slug):
+        return self.rows.get(example_slug)
+
+    def list(self):
+        return [self.rows[slug] for slug in sorted(self.rows)]
+
+    def upsert(self, example_slug, artifact_id, version_number, content_digest, imported_by):
+        self.rows[example_slug] = {
+            "example_slug": example_slug,
+            "artifact_id": artifact_id,
+            "imported_version_number": version_number,
+            "content_digest": content_digest,
+            "imported_by": imported_by,
+        }
+
+
+def _fake_effective_level(user, artifact):
+    if artifact["owner_user_id"] == human_id(user):
+        return "owner"
+    if artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone":
+        return "read"
+    return None
+
+
+@pytest.fixture
+def fake_imports() -> FakeExampleImportsRepo:
+    return FakeExampleImportsRepo()
+
+
 @pytest.fixture
 def fake_repo() -> FakeArtifactsRepo:
     return FakeArtifactsRepo()
@@ -80,7 +113,7 @@ def fake_service(fake_repo, fake_comments_repo, fake_config):
 
 
 @pytest.fixture
-def web_client(seeded_app, fake_service, fake_repo, fake_config, monkeypatch):
+def web_client(seeded_app, fake_service, fake_repo, fake_config, fake_imports, monkeypatch):
     """`seeded_app`'s TestClient, with the Artifacts service/gate faked
     for both the REST-API `Depends(...)` path and the web pages' plain
     function calls."""
@@ -88,6 +121,8 @@ def web_client(seeded_app, fake_service, fake_repo, fake_config, monkeypatch):
 
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: fake_config)
     monkeypatch.setattr(artifacts, "_service", lambda: fake_service)
+    monkeypatch.setattr("app.api.content_system_examples._repo", lambda: fake_imports)
+    monkeypatch.setattr("app.api.content_system_examples.effective_level", _fake_effective_level)
     monkeypatch.setattr(artifacts, "_require_read", _fake_require_level(fake_repo, "read"))
 
     app.dependency_overrides[artifacts._service] = lambda: fake_service
@@ -2456,7 +2491,6 @@ def test_content_systems_gallery_lists_the_built_ins(web_client, owner_headers):
     assert "/artifacts/content-systems/data-report" in r.text
 
 
-
 def test_the_new_artifact_dialog_offers_document_type_writing_style_and_design_system(
     web_client, owner_headers, monkeypatch
 ):
@@ -2638,3 +2672,74 @@ def test_add_content_system_prompt_asks_for_type_or_style(web_client, owner_head
     text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
     prompt = text.split('id="cs-add-prompt"')[1].split("</textarea>")[0]
     assert "document type" in prompt and "writing style" in prompt
+
+
+def _import_example(fake_service, fake_imports, slug, *, owner="admin1", visibility="instance", audience="everyone"):
+    pub = fake_service.create(
+        actor={"id": owner},
+        title=f"Example {slug}",
+        content={"markdown": f"# Example {slug}"},
+        visibility=visibility,
+        instance_audience=audience,
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+    )
+    fake_imports.upsert(slug, pub["id"], 1, "digest", owner)
+    return pub
+
+
+def test_gallery_card_links_the_example_artifact_when_imported(web_client, owner_headers, fake_service, fake_imports):
+    pub = _import_example(fake_service, fake_imports, "runbook")
+    r = web_client.get("/artifacts/content-systems", headers=owner_headers)
+    assert r.status_code == 200, r.text[:800]
+    text = r.text
+    card = text.split('data-content-system="agnes/runbook@')[1].split("</article>")[0]
+    assert "Open the example artifact" in card
+    assert pub["share_id"] in card or pub["id"] in card
+    other = text.split('data-content-system="agnes/data-report@')[1].split("</article>")[0]
+    assert "Open the example artifact" not in other
+
+
+def test_gallery_hides_the_example_link_from_a_viewer_who_may_not_open_it(
+    web_client, owner_headers, fake_service, fake_imports
+):
+    _import_example(fake_service, fake_imports, "runbook", audience="shared")
+    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
+    card = text.split('data-content-system="agnes/runbook@')[1].split("</article>")[0]
+    assert "Open the example artifact" not in card
+
+
+def test_type_detail_links_the_example_artifact(web_client, owner_headers, fake_service, fake_imports):
+    pub = _import_example(fake_service, fake_imports, "runbook")
+    text = web_client.get("/artifacts/content-systems/runbook", headers=owner_headers).text
+    assert 'id="cs-example-artifact-link"' in text
+    assert pub["share_id"] in text or pub["id"] in text
+    plain = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers).text
+    assert 'id="cs-example-artifact-link"' not in plain
+
+
+def test_style_detail_links_the_showcase_at_its_style_once_imported(
+    web_client, owner_headers, fake_service, fake_imports
+):
+    before = web_client.get("/artifacts/content-systems/concise-executive", headers=owner_headers).text
+    assert "after an administrator imports the worked examples" in before
+    assert 'id="cs-showcase-artifact-link"' not in before
+    _import_example(fake_service, fake_imports, "showcase")
+    after = web_client.get("/artifacts/content-systems/concise-executive", headers=owner_headers).text
+    assert 'id="cs-showcase-artifact-link"' in after
+    assert "#style=concise-executive" in after
+    assert "after an administrator imports the worked examples" not in after
+
+
+def test_import_button_is_admin_only_and_only_while_examples_are_missing(
+    web_client, seeded_app, owner_headers, fake_service, fake_imports
+):
+    from src.content_systems.examples import shipped_examples
+
+    admin = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    assert 'id="cs-import-examples"' in web_client.get("/artifacts/content-systems", headers=admin).text
+    assert 'id="cs-import-examples"' not in web_client.get("/artifacts/content-systems", headers=owner_headers).text
+    for example in shipped_examples():
+        _import_example(fake_service, fake_imports, example.slug)
+    assert 'id="cs-import-examples"' not in web_client.get("/artifacts/content-systems", headers=admin).text
