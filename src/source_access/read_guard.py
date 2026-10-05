@@ -226,22 +226,29 @@ def _row_names(row: Mapping[str, Any]) -> set[str]:
     return {str(key).lower() for key in (row.get("name"), view_name_for_registry_row(row)) if key}
 
 
+def _row_ids(rows: Iterable[Mapping[str, Any]]) -> frozenset[str]:
+    return frozenset(str(row.get("id")).lower() for row in rows if row.get("id"))
+
+
 @dataclass(frozen=True)
 class PassthroughProtection:
     names: frozenset[str] = field(default_factory=frozenset)
     paths: frozenset[tuple[str, str]] = field(default_factory=frozenset)
     withheld: frozenset[str] = field(default_factory=frozenset)
     unresolved: bool = False
+    ids: frozenset[str] = field(default_factory=frozenset)
+    withheld_ids: frozenset[str] = field(default_factory=frozenset)
 
     @classmethod
     def unresolvable(cls, rows: Iterable[Mapping[str, Any]] = ()) -> PassthroughProtection:
         known = cls.for_rows(rows)
-        return cls(names=known.names, paths=known.paths, unresolved=True)
+        return cls(names=known.names, paths=known.paths, unresolved=True, ids=known.ids)
 
     @classmethod
     def for_rows(
         cls, rows: Iterable[Mapping[str, Any]], *, withheld: Iterable[Mapping[str, Any]] = ()
     ) -> PassthroughProtection:
+        rows, withheld = list(rows), list(withheld)
         names: set[str] = set()
         paths: set[tuple[str, str]] = set()
         for row in rows:
@@ -250,17 +257,28 @@ class PassthroughProtection:
         stored: set[str] = set()
         for row in withheld:
             stored |= _row_names(row)
-        return cls(names=frozenset(names | stored), paths=frozenset(paths), withheld=frozenset(stored))
+        stored_ids = _row_ids(withheld)
+        return cls(
+            names=frozenset(names | stored),
+            paths=frozenset(paths),
+            withheld=frozenset(stored),
+            ids=_row_ids(rows) | stored_ids,
+            withheld_ids=stored_ids,
+        )
 
     def __bool__(self) -> bool:
-        return self.unresolved or bool(self.names or self.paths)
+        return self.unresolved or bool(self.names or self.paths or self.ids)
 
     def refusal(self, text: str | None = None) -> SourceAccessRefusal:
         if self.unresolved:
             from src.source_access.refusals import EnforcementUnresolvable
 
             return EnforcementUnresolvable("registry_unreadable")
-        if text is not None and self.withheld and PassthroughProtection(names=self.withheld).touches(text):
+        if (
+            text is not None
+            and self.withheld
+            and PassthroughProtection(names=self.withheld, ids=self.withheld_ids).touches(text)
+        ):
             from src.source_access.stored_results import STORED_RESULT_FINAL_HINT
 
             return SourceAccessRefusal("passthrough_path_unsupported", hint=STORED_RESULT_FINAL_HINT)
@@ -270,6 +288,8 @@ class PassthroughProtection:
         if self.unresolved and parts and parts[0] in _BIGQUERY_CATALOGS and len(parts) > 1:
             return True
         if by_name and any(p in self.names for p in parts):
+            return True
+        if self._extract_id_hit(parts):
             return True
         return any((parts[i], parts[i + 1]) in self.paths for i in range(len(parts) - 1))
 
@@ -284,7 +304,7 @@ class PassthroughProtection:
             return True
         words = {part for path in self.paths for part in path}
         if by_name:
-            words |= self.names
+            words |= self.names | self.ids
         lowered = {text.lower(), _decode_bigquery_escapes(text).lower()}
         return any(word and word in candidate for word in words for candidate in lowered)
 
@@ -317,6 +337,9 @@ class PassthroughProtection:
     def _base_table_hit(self, node: Mapping[str, Any]) -> bool:
         parts = [str(node.get(k) or "").lower() for k in ("catalog_name", "schema_name", "table_name") if node.get(k)]
         return bool(parts) and (parts[-1] in self.names or self._chain_hit(parts, by_name=False))
+
+    def _extract_id_hit(self, parts: list[str]) -> bool:
+        return len(parts) > 1 and parts[0] == _EXTRACT_CATALOG and any(p in self.ids for p in parts[1:])
 
     def _table_function_hit(self, function: Mapping[str, Any]) -> bool:
         name = str(function.get("function_name") or "").lower()
@@ -475,26 +498,27 @@ def rows_named_by(sql: str, rows: Iterable[Mapping[str, Any]]) -> list[Mapping[s
     return found
 
 
-def _names_a_registered_extract_view(parts: list[str], names: set[str]) -> bool:
+def _names_a_readable_extract_view(parts: list[str], views: frozenset[str]) -> bool:
     if parts[0] != _EXTRACT_CATALOG:
         return False
     if len(parts) == 2:
-        return parts[1] in names
-    return len(parts) == 3 and parts[1] == "main" and parts[2] in names
+        return parts[1] in views
+    return len(parts) == 3 and parts[1] == "main" and parts[2] in views
 
 
-def unregistered_bigquery_paths(sql: str, rows: Iterable[Mapping[str, Any]]) -> list[str]:
+def unregistered_bigquery_paths(
+    sql: str, rows: Iterable[Mapping[str, Any]], *, extract_views: Iterable[str] = ()
+) -> list[str]:
     registered: set[tuple[str, str]] = set()
-    names: set[str] = set()
     for row in rows:
         registered |= _registry_targets(row)
-        names |= {str(key).lower() for key in (row.get("id"), row.get("name")) if key}
+    views = frozenset(str(view).lower() for view in extract_views)
     reading = _duckdb_token_reading(sql, _NESTED_STRING_DEPTH)
     found: list[str] = []
     for parts in reading.chains:
         if len(parts) < 2 or parts[0] not in _BIGQUERY_CATALOGS:
             continue
-        if _names_a_registered_extract_view(parts, names):
+        if _names_a_readable_extract_view(parts, views):
             continue
         if len(parts) < 3 or (parts[1], parts[2]) not in registered:
             spelled = ".".join(parts[:3])

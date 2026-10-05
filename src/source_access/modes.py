@@ -603,6 +603,25 @@ def _withheld_stored_rows(snapshot: EnforcementSnapshot, protected: list[Mapping
     return [r for r in snapshot.rows if str(r.get("id")) not in protected_ids and gate.materialized_input_withheld(r)]
 
 
+_EXTRACT_VIEW_MODES = frozenset({"remote", "materialized"})
+
+
+def readable_extract_views(snapshot: EnforcementSnapshot | None = None) -> frozenset[str]:
+    from src.source_access.read_guard import PassthroughProtection
+
+    snapshot = snapshot or current_snapshot()
+    protected = snapshot.protected_rows()
+    withheld = _withheld_stored_rows(snapshot, protected)
+    closed_ids = {str(r.get("id")) for r in [*protected, *withheld]}
+    views = {
+        str(r.get("name")).lower()
+        for r in snapshot.rows
+        if r.get("name") and str(r.get("id")) not in closed_ids and (r.get("query_mode") or "") in _EXTRACT_VIEW_MODES
+    }
+    closed = PassthroughProtection.for_rows(protected, withheld=withheld)
+    return frozenset(views - closed.names - closed.ids)
+
+
 class _FixedModes:
     def __init__(self, passthrough_ids: set[str]) -> None:
         self._passthrough = passthrough_ids

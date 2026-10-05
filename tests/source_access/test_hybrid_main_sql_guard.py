@@ -5,6 +5,7 @@ import contextlib
 import duckdb
 import pytest
 
+from src.sql_ident import quote_ident
 from tests.helpers.bigquery_mode import set_bigquery_connection_mode
 from tests.source_access.passthrough_fixture import _auth
 from tests.source_access.test_read_guard import COMMENT_SPLIT_PATHS, UNSERIALIZABLE_SHAPES
@@ -42,31 +43,102 @@ def _bigquery_file(tmp_path) -> str:
     return str(path)
 
 
-@pytest.fixture
-def mixed_hybrid(seeded_app, monkeypatch, tmp_path):
-    from src.source_access import modes
-    from src.source_access.read_guard import guard_reader
+def _register_materialized(table_id: str, *, name: str, source_query: str) -> None:
+    from src.db import get_system_db
+    from src.repositories.table_registry import TableRegistryRepository
 
+    conn = get_system_db()
+    try:
+        TableRegistryRepository(conn).register(
+            id=table_id,
+            name=name,
+            source_type="bigquery",
+            bucket="ops",
+            source_table=name,
+            source_query=source_query,
+            query_mode="materialized",
+            connection_id="bq-mode",
+        )
+    finally:
+        conn.close()
+
+
+def _bigquery_extract_file(tmp_path) -> str:
+    path = tmp_path / "bigquery_extract.duckdb"
+    extract = duckdb.connect(str(path))
+    try:
+        for relation, marker in EXTRACT_RELATIONS.items():
+            extract.execute(f"CREATE TABLE {quote_ident(relation)} AS SELECT '{marker}' AS secret, 1 AS x")
+    finally:
+        extract.close()
+    return str(path)
+
+
+EXTRACT_RELATIONS = {
+    "ue": "PT-BY-NAME",
+    "bq.fin.ue": "PT-BY-ID",
+    "svc": "svc-via-extract",
+    "mat_pt": "MAT-BY-NAME",
+    "mat_pt_id": "MAT-BY-ID",
+    "unreg": "UNREG-ROW",
+}
+
+
+def _mixed_deployment() -> None:
     set_bigquery_connection_mode("service")
     set_bigquery_connection_mode("passthrough", connection_id="bq-pt", default=False)
     _register_pinned("bq.fin.ue", name="ue", bucket="fin", source_table="ue_src", connection_id="bq-pt")
     _register_pinned("bq.ops.svc", name="svc", bucket="ops", source_table="svc_src", connection_id="bq-mode")
-    path = _bigquery_file(tmp_path)
+
+
+def _guarded_reader(monkeypatch, attaches: dict[str, str]) -> list[object]:
+    from src.source_access import modes
+    from src.source_access.read_guard import guard_reader
+
     opened: list[object] = []
 
     def _reader():
         conn = duckdb.connect(":memory:")
-        conn.execute(f"ATTACH '{path}' AS bq (READ_ONLY)")
+        for alias, path in attaches.items():
+            conn.execute(f"ATTACH '{path}' AS {alias} (READ_ONLY)")
         posture = modes.bigquery_read_posture()
         assert posture.service_attach and posture.any_passthrough
         opened.append(conn)
         return guard_reader(conn, posture.protection)
 
     monkeypatch.setattr("app.api.query_hybrid.get_analytics_db_readonly", _reader)
-    yield seeded_app, opened
+    return opened
+
+
+def _close(opened: list[object]) -> None:
     for conn in opened:
         with contextlib.suppress(duckdb.Error):
             conn.close()
+
+
+@pytest.fixture
+def mixed_hybrid(seeded_app, monkeypatch, tmp_path):
+    _mixed_deployment()
+    opened = _guarded_reader(monkeypatch, {"bq": _bigquery_file(tmp_path)})
+    yield seeded_app, opened
+    _close(opened)
+
+
+@pytest.fixture
+def mixed_hybrid_extract(seeded_app, monkeypatch, tmp_path):
+    from connectors.bigquery.access import BqAccess, BqProjects
+    from tests.helpers.bq_references import fake_service_dry_run
+
+    _mixed_deployment()
+    _register_materialized("mat_pt_id", name="mat_pt", source_query="SELECT * FROM `test-data-prj.fin.ue_src`")
+    opened = _guarded_reader(
+        monkeypatch, {"bq": _bigquery_file(tmp_path), "bigquery": _bigquery_extract_file(tmp_path)}
+    )
+    service = BqAccess(BqProjects(billing="test-data-prj", data="test-data-prj"), client_factory=lambda p: object())
+    monkeypatch.setattr("connectors.bigquery.access.get_bq_access", lambda: service)
+    fake_service_dry_run(monkeypatch, referenced=[("test-data-prj", "ops", "svc_src")])
+    yield seeded_app, opened
+    _close(opened)
 
 
 def _hybrid(seeded_app, sql):
@@ -100,3 +172,40 @@ def test_hybrid_main_sql_reads_a_comment_split_service_path(mixed_hybrid, monkey
     assert r.status_code == 200, r.text
     assert r.json()["rows"] == [["svc-row"]]
     assert seen == ["SELECT 1 FROM `test-data-prj.ops.svc_src`"]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM bigquery.mat_pt_id",
+        "SELECT * FROM bigquery.main.mat_pt_id",
+        'SELECT * FROM "bigquery"."main"."MAT_PT_ID"',
+        "SELECT * FROM bigquery.mat_pt",
+        "SELECT * FROM bigquery.main.mat_pt",
+        'SELECT * FROM bigquery."bq.fin.ue"',
+        'SELECT * FROM bigquery.main."bq.fin.ue"',
+        "SELECT * FROM bigquery.ue",
+        "SELECT * FROM bigquery.main.ue",
+        "SELECT * FROM bigquery.unreg",
+        "SELECT * FROM bigquery.main.unreg",
+        "SELECT * FROM bq.unreg",
+        "SELECT * FROM bq.svc",
+        "SELECT * FROM bq.ops.unreg_view",
+    ],
+)
+def test_hybrid_main_sql_refuses_a_bigquery_extract_relation_that_cannot_be_read_now(mixed_hybrid_extract, sql):
+    seeded_app, _opened = mixed_hybrid_extract
+    r = _hybrid(seeded_app, sql)
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["reason"] == "passthrough_path_unsupported"
+    assert not [marker for marker in EXTRACT_RELATIONS.values() if marker in r.text]
+
+
+@pytest.mark.parametrize("sql", ["SELECT * FROM bigquery.svc", "SELECT * FROM bigquery.main.svc"])
+def test_hybrid_main_sql_reads_a_service_table_through_the_bigquery_extract(mixed_hybrid_extract, sql):
+    seeded_app, _opened = mixed_hybrid_extract
+    r = _hybrid(seeded_app, sql)
+
+    assert r.status_code == 200, r.text
+    assert r.json()["rows"] == [["svc-via-extract", 1]]
