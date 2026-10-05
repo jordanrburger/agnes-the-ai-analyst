@@ -686,6 +686,18 @@ const REPLAYABLE_FRAME_TYPES = new Set([
   "question_request",
   "question_resolved",
 ]);
+const _HINT_ENDING_FRAME_TYPES = new Set([
+  "token",
+  "tool_call",
+  "tool_result",
+  "assistant_message",
+  "done",
+  "error",
+  "cancelled",
+  "approval_request",
+  "question_request",
+  "confirmation_required",
+]);
 // Approval cards the user has not answered yet, keyed by request_id. Same
 // reason the server keeps them outside its turn buffer: a pending approval
 // is not part of the transcript, so it must be re-rendered after ANY redraw
@@ -7095,6 +7107,7 @@ function handleFrame(frame) {
   // server is alive: a late `runner_ready`, another turn's tokens or a
   // co-driver's frames say nothing about THIS submit (Devin Review on
   // #2701; clearing on them lost the draft when the failure came later).
+  if (_HINT_ENDING_FRAME_TYPES.has(frame.type)) clearActivityHint();
   switch (frame.type) {
     case "ready":
     case "runner_ready":
@@ -7176,6 +7189,12 @@ function handleFrame(frame) {
     case "token":
       _noteIncomingActivity();
       appendToken(frame.text);
+      break;
+    case "activity":
+      _noteIncomingActivity();
+      if (frame.kind === "tool_input") _sealStreamingSegment();
+      noteActivityHint(frame);
+      setTurnInFlight(true);
       break;
     case "tool_call":
       _noteIncomingActivity();
@@ -9070,6 +9089,7 @@ function setTurnInFlight(on, { immediate = false } = {}) {
   // comes and goes many times inside one live turn: clearing the flag on any
   // of those would let a late `ready` frame call off a running turn.
   if (!_turnInFlight) _reattachGuessedTurn = false;
+  if (!_turnInFlight) clearActivityHint();
   syncActivityIndicator({ immediate });
   // Complaint 2 on #2156: the indicator at the foot of the transcript is
   // invisible to the one reader who most needs it — whoever scrolled up to
@@ -9145,7 +9165,9 @@ function showThinkingPlaceholder() {
   body.innerHTML =
     '<span class="msg-thinking-dot"></span>' +
     '<span class="msg-thinking-dot"></span>' +
-    '<span class="msg-thinking-dot"></span>';
+    '<span class="msg-thinking-dot"></span>' +
+    '<span class="msg-thinking-label"></span>';
+  _syncThinkingLabel();
   $("chat-messages").appendChild(thinkingEl);
   maybeScrollToBottom();
 }
@@ -9154,6 +9176,35 @@ function clearThinkingPlaceholder() {
   if (!thinkingEl) return;
   thinkingEl.remove();
   thinkingEl = null;
+}
+
+
+let _activityHint = null;
+
+function _becomesAToolCard(tool) {
+  return tool !== "AskUserQuestion" && !_isPreviewTool(tool);
+}
+
+function noteActivityHint(frame) {
+  const tool = frame && frame.kind === "tool_input" && typeof frame.tool === "string" ? frame.tool : "";
+  _activityHint = tool && _becomesAToolCard(tool) ? tool : null;
+  _syncThinkingLabel();
+}
+
+function clearActivityHint() {
+  if (_activityHint === null) return;
+  _activityHint = null;
+  _syncThinkingLabel();
+}
+
+function _activityLabel() {
+  return _activityHint ? `${_toolLabel(_activityHint, null)}…` : "Thinking…";
+}
+
+function _syncThinkingLabel() {
+  if (!thinkingEl) return;
+  const label = thinkingEl.querySelector(".msg-thinking-label");
+  if (label) label.textContent = _activityLabel();
 }
 
 // Streaming state — captured per turn so finalize knows what to
@@ -9529,6 +9580,7 @@ function _flushStreamingTail() {
  *  turn may never even get a done); all are no-ops after a normal finalize
  *  because the pointers are already null, so nothing double-attaches. */
 function _resetStreamingState() {
+  clearActivityHint();
   _flushStreamingTail();
   const article = currentAssistantArticle;
   const body = currentAssistantBody;

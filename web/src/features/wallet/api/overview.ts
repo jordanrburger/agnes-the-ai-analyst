@@ -2,7 +2,7 @@ import type { components } from '../../../api/schema'
 import { call, type ApiClient } from './client'
 
 export type WalletOverview = components['schemas']['WalletOverview']
-export type AttentionItem = WalletOverview['attention'][number]
+export type AttentionItem = WalletOverview['action_items'][number]
 export type NoticeItem = Extract<AttentionItem, { source: 'notice' }>
 export type SpendTrend = components['schemas']['SpendTrend']
 export type TrendBasis = SpendTrend['basis']

@@ -9,7 +9,9 @@ order: 30
 
 Open [New chat](/chat) and type your question. Press **Enter** to send and
 **Shift+Enter** for a new line. While {{ brand }} is working you can follow
-each step it takes; press **Stop** to end a turn early.
+each step it takes; press **Stop** to end a turn early. When a step takes a
+while to start, the waiting dots carry a short word saying what {{ brand }} is
+doing, such as **Thinking…** or the kind of step it is preparing.
 
 A few things on the new-chat page are worth knowing:
 

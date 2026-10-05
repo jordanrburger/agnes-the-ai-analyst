@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 GRANT_RECIPIENTS: dict[str, Any] = {"grant": "wallet"}
 WALLET_GRANT_ID = "default"
+WALLET_NOTICE_GRANT_IDS = (WALLET_GRANT_ID, "finance-investigate", "finance-read")
 DELIVERY_BATCH = 100
 ACCESS_NOTICE_KINDS = (
     "access.delivery_unrecoverable",
@@ -27,6 +28,11 @@ ACCESS_NOTICE_KINDS = (
 def _usd(payload: dict[str, Any], key: str) -> str:
     value = payload.get(key)
     return atomic_to_usd(int(value)) if isinstance(value, int) else "?"
+
+
+def _paid_to(payload: dict[str, Any]) -> str:
+    origin = payload.get("merchant_origin") or payload.get("origin")
+    return f" to {origin}" if isinstance(origin, str) and origin else ""
 
 
 def _access_expiry(payload: dict[str, Any]) -> str:
@@ -96,13 +102,17 @@ def render(kind: str, payload: dict[str, Any]) -> tuple[str, str]:
     if kind == "purchase.unresolved":
         return (
             "Wallet Purchase unresolved",
-            f"A signed Wallet Purchase of {_usd(payload, 'amount_atomic')} USD has no Settlement on chain yet.",
+            (
+                f"A signed Wallet Purchase of {_usd(payload, 'amount_atomic')} USD{_paid_to(payload)}"
+                " has no Settlement on chain yet."
+            ),
         )
     if kind == "purchase.canceled":
         return (
             "Payment authorization canceled",
             (
-                f"The authorization of a {_usd(payload, 'amount_atomic')} USD Wallet Purchase was canceled on chain."
+                f"The authorization of a {_usd(payload, 'amount_atomic')} USD Wallet Purchase{_paid_to(payload)}"
+                " was canceled on chain."
                 " Agnes never cancels; review the wallet key."
             ),
         )
@@ -183,7 +193,7 @@ def _grant_holders() -> dict[str, dict[str, Any]]:
     group_ids = {
         g["group_id"]
         for g in resource_grants_repo().list_all(resource_type="wallet")
-        if g.get("resource_id") == WALLET_GRANT_ID
+        if g.get("resource_id") in WALLET_NOTICE_GRANT_IDS
     }
     admin = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
     if admin:
@@ -236,6 +246,8 @@ def _send(repo: Any, notice: dict[str, Any], holders: dict[str, dict[str, Any]])
     emailed = set(notice.get("emailed_to") or [])
     email_on = smtp_configured()
     for user in _recipients(notice["recipients"], holders).values():
+        if repo.notice_is_resolved(notice["id"]):
+            return True
         if user["id"] not in delivered:
             try:
                 publish_notification(user["id"], {"kind": notice["kind"], "title": title, "message": message})

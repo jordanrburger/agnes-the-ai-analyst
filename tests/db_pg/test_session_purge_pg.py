@@ -15,6 +15,7 @@ from src.repositories import (
     client_sessions_repo,
     llm_calls_repo,
     llm_usage_repo,
+    memory_signals_repo,
     session_annotations_repo,
     session_facet_embeddings_repo,
     session_facets_repo,
@@ -294,6 +295,58 @@ def test_purging_a_chat_removes_every_copy_and_keeps_the_spend(store, pg_engine_
     assert _count(pg_engine_with_schema, "llm_usage", "id = 'lu-c1' AND input_tokens = 100 AND user_id IS NULL") == 1
     assert report.transcript_files == 2
     assert report.usage_events == 1
+
+
+def _seed_signal(source: str, thread_id: str) -> None:
+    memory_signals_repo().replace_for_conversation(
+        source=source,
+        thread_id=thread_id,
+        conversation_end=NOW,
+        prompt_version=2,
+        rows=[
+            {
+                "signal_ordinal": 0,
+                "user_id": OWNER,
+                "signal_kind": "user_taught",
+                "subject": "bench",
+                "statement": "Bench is the is_bench flag.",
+                "evidence_quote": "bench is the is_bench flag",
+                "evidence_turn_ids": [1],
+                "audience_hint": "team",
+                "entities": [],
+                "pii_findings": [],
+                "model": "m",
+            }
+        ],
+    )
+
+
+def _signal_threads() -> set[tuple[str, str]]:
+    return {(row["source"], row["thread_id"]) for row in memory_signals_repo().list_signals(limit=50)}
+
+
+def test_purging_a_chat_takes_its_memory_signals(store):
+    for chat_id in ("c1", "c2"):
+        _seed_signal("chat", chat_id)
+    _seed_signal("analyst", "c1")
+
+    report = session_purge.purge_chat_sessions(["c1"])
+
+    assert report.failed == []
+    assert report.memory_signals == 2
+    assert _signal_threads() == {("chat", "c2")}
+
+
+def test_purging_a_transcript_takes_its_analyst_memory_signals(store):
+    _write_transcript(store, OWNER, "sess-1.jsonl", "cc-session-1")
+    _seed_file_rows(f"{OWNER}/sess-1.jsonl", "cc-session-1")
+    _seed_signal("analyst", "cc-session-1")
+    _seed_signal("chat", "cc-session-1")
+
+    report = session_purge.purge_session_files([f"{OWNER}/sess-1.jsonl"])
+
+    assert report.failed == []
+    assert _signal_threads() == {("chat", "cc-session-1")}
 
 
 def test_without_an_owner_only_what_is_keyed_by_the_chat_id_is_purged(store):

@@ -85,7 +85,7 @@ def ingest(
             resolved = resolve_owner(
                 token_user,
                 claim,
-                user_by_email=users.get_active_human_by_email_ci,
+                user_by_email=users.get_by_email_ci,
                 user_by_id=users.get_by_id,
                 assigned_user_id=assigned,
             )

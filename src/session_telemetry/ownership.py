@@ -106,7 +106,7 @@ def resolve_owner(
         return Owner(token_user["id"], "token", None)
     for source, email in (("management", claims.management_email), ("client", claims.client_email)):
         user = user_by_email(email) if email else None
-        if user:
+        if _active_human(user):
             return Owner(user["id"], source, None)
     if assigned_user_id and _active_human(user_by_id(assigned_user_id)):
         return Owner(assigned_user_id, "admin", None)

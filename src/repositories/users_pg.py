@@ -16,7 +16,6 @@ from sqlalchemy.engine import Engine
 # both backends run the same SQL and the contract test asserts identical
 # structure, so reimplementing the fold here would be two chances to drift.
 from src.repositories.users import _DUPLICATE_SQL, _group_case_variants
-from src.service_accounts import HUMAN_KIND
 
 
 class UsersPgRepository:
@@ -56,22 +55,6 @@ class UsersPgRepository:
     def get_by_email(self, email: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
             row = conn.execute(sa.text("SELECT * FROM users WHERE email = :email"), {"email": email}).mappings().first()
-        return dict(row) if row else None
-
-    def get_active_human_by_email_ci(self, email: str) -> Optional[Dict[str, Any]]:
-        with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text(
-                        "SELECT * FROM users WHERE lower(email) = lower(:email) AND active "
-                        "AND COALESCE(kind, :human_kind) = :human_kind "
-                        "ORDER BY created_at NULLS LAST, id LIMIT 1"
-                    ),
-                    {"email": email, "human_kind": HUMAN_KIND},
-                )
-                .mappings()
-                .first()
-            )
         return dict(row) if row else None
 
     def get_by_email_ci(self, email: str) -> Optional[Dict[str, Any]]:
@@ -225,6 +208,8 @@ class UsersPgRepository:
         The match is escaped so a caller's ``%``/``_`` search for a literal
         character in someone's name or email, not a SQL wildcard.
         """
+        from src.service_accounts import HUMAN_KIND
+
         escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         pattern = f"%{escaped}%"
         sql = """
@@ -266,6 +251,8 @@ class UsersPgRepository:
         "Everyone", so counting a CI token as a colleague makes the page
         lie about the reach of a share.
         """
+        from src.service_accounts import HUMAN_KIND
+
         with self._engine.connect() as conn:
             return (
                 conn.execute(

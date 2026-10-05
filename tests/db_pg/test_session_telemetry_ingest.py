@@ -8,6 +8,7 @@ import sqlalchemy as sa
 from src.session_telemetry import ingest as ingest_module
 from src.session_telemetry.ingest import ingest
 from src.session_telemetry.otlp import UndecodableBatch
+from src.session_telemetry.ownership import SessionClaims, resolve_owner
 from tests.session_telemetry_fixtures import batches
 
 T0 = datetime(2026, 10, 4, 8, 0, tzinfo=UTC)
@@ -81,8 +82,11 @@ def test_only_active_human_accounts_resolve_by_email(users, pg_engine_with_schem
     users.create(id="u-x", email="Claimed@Example.com", name="X")
     with pg_engine_with_schema.begin() as conn:
         conn.execute(sa.text("update users set kind = :k, active = :a where id = 'u-x'"), {"k": kind, "a": active})
-    found = users.get_active_human_by_email_ci("claimed@example.com")
-    assert (found is not None) is resolves
+    claims = SessionClaims("claude_code", "s-x", None, "claimed@example.com", None)
+    owner = resolve_owner(
+        SHARED, claims, user_by_email=users.get_by_email_ci, user_by_id=users.get_by_id, assigned_user_id=None
+    )
+    assert (owner.user_id == "u-x") is resolves
 
 
 def test_one_request_with_a_conflicting_and_a_valid_session_stores_only_the_valid_one(

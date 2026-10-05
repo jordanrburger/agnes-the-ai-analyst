@@ -815,6 +815,7 @@ POSTURE: dict[str, str] = {
     "DELETE /auth/tokens/{token_id}": "token.revoke",
     "POST /auth/tokens": "token.create",
     # -- app.api.upload --------------------------------------------------------
+    "DELETE /api/upload/sessions/{filename}": "session.retract",
     "POST /api/upload/artifacts": "artifact.upload",
     "POST /api/upload/audit-events": "audit_events.upload",
     "POST /api/upload/local-md": "local_md.upload",
@@ -1692,6 +1693,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/stats": "exempt:ui_support",
     "GET /api/memory/tree": "exempt:ui_support",
     "GET /api/memory/{item_id}/provenance": "exempt:ui_support",
+    "GET /api/memory/signals": "memory.signals_browse",
     # -- app.api.memory_domain_suggestions --
     "GET /api/admin/memory-domain-suggestions": "exempt:ui_support",
     "GET /api/admin/memory-domain-suggestions/count-pending": "exempt:ui_support",

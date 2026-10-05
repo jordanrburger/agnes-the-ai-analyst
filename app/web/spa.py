@@ -739,7 +739,11 @@ def anchor_param_routes(app: FastAPI) -> None:
             ),
             None,
         )
-        routes.insert(twin if twin is not None else len(routes), route)
+        catch_all = next(
+            (i for i, r in enumerate(routes) if getattr(r, "name", None) == "_catch_all_404"),
+            len(routes),
+        )
+        routes.insert(catch_all if twin is None else min(twin, catch_all), route)
 
 
 def _is_spa_route(route: Any) -> bool:

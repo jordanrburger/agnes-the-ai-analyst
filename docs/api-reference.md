@@ -3127,8 +3127,9 @@ on MCP as `wallet_mandates` and `wallet_funding_users`; `/people`,
 ### `/api/v1/wallet/overview`, `/finance/*`, `/merchants`, `/notices`, `/freeze` - Agent Wallet finance
 
 Reads and exports need a wallet manager (an admin or a holder of the Agent
-Wallet `default` grant) or a Finance Reader (the `finance-read` grant); the
-controls need a manager with a human credential. None is gated by the `wallet`
+Wallet `default` grant), an investigator (the `finance-investigate` grant) or a Finance Reader (the `finance-read`
+grant); the controls need a manager with a human credential. Acknowledging and resolving a notice needs a manager or an
+investigator with a human credential (`403 wallet_grant_required` otherwise); an investigator has no spending control. None is gated by the `wallet`
 switch, and every route answers `501 requires_postgres_backend` on DuckDB. All
 dates are UTC ISO-8601 and `until` is exclusive. A figure that cannot be
 computed is `null` with a reason, never zero.
@@ -3139,8 +3140,12 @@ available, all from one snapshot with its `as_of`), `chain` (the on-chain USDC
 balance with its `observed_at`, or `null` with `error` `not_configured`,
 `chain_unavailable` or `chain_mismatch`), `reconciliation` (`current`,
 `delayed` or `halted`), `settled_today_usd` and `settled_month_usd` (by
-reservation date), `last_deposit`, live `attention` conditions and
-`can_control`.
+reservation date), `last_deposit`, `action_items` (live conditions first, then every unresolved notice of a condition or an
+investigation, any age, capped, with `action_truncated`), `activity_items` (notices that only inform, resolved or
+not, from the attention window, capped separately, with `activity_truncated`), `can_control` and `can_manage_notices`.
+This replaces the earlier single `attention` list and `attention_truncated`. A notice item carries `kind`, `severity`,
+`workflow` (`condition|investigation|activity`), `status`, `title`, a plain-text `message` that may quote untrusted text,
+`resolved_automatically` and the usual acknowledged and resolved fields.
 
 `GET /finance/purchases` (`user_id`, `agent_id`, `merchant_id`, `mandate_id`,
 repeatable `state`, `since`, `until`, `sort` `reserved_at|amount`, `order`,
@@ -3240,15 +3245,17 @@ that made a purchase or hold a Spending Mandate as `{id, name, deleted}`. `GET
 the current window (`404 mandate_not_found`).
 
 `GET /notices/{notice_id}` returns one notice with `status`
-(`open|acknowledged|resolved`), who acknowledged and resolved it and when, the
+(`open|acknowledged|resolved`), `workflow` and `resolved_automatically` (true when Agnes closed it itself after the
+condition recovered: `resolved_by` is null and the note starts "Resolved automatically"), who acknowledged and resolved it and when, the
 resolution note and `incident_key` (`404 notice_not_found`); `GET /notices`
 also takes `status`. `PUT /notices/{notice_id}/acknowledgement` and `PUT
 /notices/{notice_id}/resolution` (`{note}`, 1..1000 characters, `422
 note_required` / `note_too_long`) return `{before, after, after_is_current}`,
 answer `409 notice_already_acknowledged` / `notice_already_resolved`, and are
 audited with the actor and the before and after state; neither hides the live
-condition a notice reports. The overview's `attention_truncated` says when
-older open notices were left out of `attention`. `GET`/`PUT /notice-settings`
+condition a notice reports. The overview's `action_truncated` says when
+older unresolved notices were left out of `action_items`. `GET /notices` also returns `can_manage_notices`, and
+`status=unresolved` lists open and acknowledged notices together. `GET`/`PUT /notice-settings`
 (`{email_mode: all|urgent|none}`, `422 invalid_email_mode`) read and set the
 caller's own email preference and return `{email_mode, eligible_for,
 email_available, explanation}`. Reads are on MCP as `wallet_spend_trend`,
@@ -6359,6 +6366,7 @@ which instance it is talking to.
 - /api/memory/my-contributions
 - /api/memory/my-votes
 - /api/memory/overview
+- /api/memory/signals
 - /api/memory/stats
 - /api/memory/tree
 - /api/memory/{item_id}/dismiss
@@ -6375,6 +6383,13 @@ list of `{text, applies_to}` where `applies_to` holds typed catalog refs
 Postgres-only: supplying `follow_ups` on a DuckDB-backed instance is the typed
 `501`, raised before any other field is written. List reads carry
 `follow_ups` on every item (`[]` on DuckDB).
+
+`GET /api/memory/signals` lists the memory signals session analysis records
+when `corporate_memory_v2.enabled` is on — admin only. Query params: `limit` (1-200,
+default 50) and `kind` (one of `user_taught`, `user_corrected`,
+`agent_discovered`, `knowledge_missing`; an unknown value is a `422`).
+Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
+`501` on the DuckDB app-state backend.
 
 ### `/api/metrics` — Metric catalog (user-facing)
 
@@ -6717,6 +6732,7 @@ fanned out into group members' installs and cannot be uninstalled
 - /api/upload/audit-events
 - /api/upload/local-md
 - /api/upload/sessions
+- /api/upload/sessions/{filename}
 
 ### `/api/user` — User setup tokens
 

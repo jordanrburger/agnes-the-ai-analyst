@@ -4,7 +4,7 @@ from src.repositories.client_sessions_pg import Owner
 from src.session_telemetry.otlp import LogRecord
 from src.session_telemetry.ownership import ClientIdentity, SessionClaims, claims_from_logs, resolve_owner
 
-PERSON = {"id": "u-anna", "email": "anna@example.com", "kind": "human"}
+PERSON = {"id": "u-anna", "email": "anna@example.com", "kind": "human", "active": True}
 SERVICE = {"id": "u-fleet", "email": "fleet@service.local", "kind": "service"}
 JANE = {"id": "u-jane", "email": "jane@example.com", "kind": "human", "active": True}
 USERS = {"anna@example.com": PERSON, "jane@example.com": JANE}
