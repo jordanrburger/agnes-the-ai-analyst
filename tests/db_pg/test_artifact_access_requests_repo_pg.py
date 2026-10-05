@@ -79,7 +79,7 @@ def test_list_filters_by_artifact_and_status(env):
 
 
 def test_list_filters_owner_in_sql(env):
-    repo, engine, (a1, a2) = env
+    repo, engine, (a1, _a2) = env
     _create(repo, engine, a1, "req1")
     owner = repo.list()[0]["artifact_owner_user_id"]
     assert len(repo.list(owner_user_id=owner)) == 1

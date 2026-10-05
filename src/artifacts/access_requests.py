@@ -142,7 +142,20 @@ def create_request(share_id: str, user: Any, message: str) -> tuple[dict, bool]:
             if existing is None:
                 raise RequestClosed("the request could not be created, try again")
             return existing, False
+    _notify_owner_of(created)
     return created, True
+
+
+def _notify_owner_of(row: dict) -> None:
+    from src.artifacts import access_request_notify
+
+    access_request_notify.notify_owner(row["id"])
+
+
+def _notify_requester_declined(row: dict) -> None:
+    from src.artifacts import access_request_notify
+
+    access_request_notify.notify_declined(row)
 
 
 def _is_admin(user: Any) -> bool:
@@ -297,4 +310,6 @@ def decline(request_id: str, decider: Any) -> dict:
     resolved = _reconcile(row, artifact, decider)
     if resolved is not None:
         return resolved
-    return _close(request_id, "declined", decider)
+    declined = _close(request_id, "declined", decider)
+    _notify_requester_declined(declined)
+    return declined

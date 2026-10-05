@@ -102,7 +102,7 @@ def _chat_linked(user_id: str) -> bool | None:
     return telegram or slack
 
 
-def send_user_chat(user_id: str, text: str) -> str:
+def send_user_chat(user_id: str, text: str, *, unfurl: bool = True) -> str:
     """``text`` to the user's linked Telegram, else their linked Slack.
 
     Returns ``sent``, ``not_linked`` (neither surface linked — not a
@@ -112,7 +112,8 @@ def send_user_chat(user_id: str, text: str) -> str:
 
     for sender in (send_telegram, send_slack):
         try:
-            if sender(user_id, text):
+            sent = sender(user_id, text, unfurl=False) if sender is send_slack and not unfurl else sender(user_id, text)
+            if sent:
                 return "sent"
         except Exception:
             logger.warning("artifact-notify: chat delivery failed for %s", user_id, exc_info=True)

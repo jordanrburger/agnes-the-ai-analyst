@@ -380,7 +380,7 @@ def _race(first, second, paused, go):
     def run(key, fn):
         try:
             out[key] = fn()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             out[key] = exc
 
     t1 = threading.Thread(target=run, args=("first", first))
@@ -432,3 +432,20 @@ def test_approve_vs_transfer_new_owner_wins(env, monkeypatch):
     assert isinstance(approved, NotFound)
     assert _grants(pid) == {}
     assert svc._repo().get(row["id"])["status"] == "pending"
+
+
+def test_create_notifies_owner_once(env, monkeypatch):
+    sent: list[str] = []
+    monkeypatch.setattr("src.artifacts.access_request_notify.notify_owner", lambda rid: sent.append(rid))
+    row, created = svc.create_request(env["sid"], _user("req1"), "")
+    assert created and sent == [row["id"]]
+    svc.create_request(env["sid"], _user("req1"), "")
+    assert sent == [row["id"]]
+
+
+def test_decline_notifies_requester(env, monkeypatch):
+    sent: list[dict] = []
+    monkeypatch.setattr("src.artifacts.access_request_notify.notify_declined", lambda row: sent.append(row))
+    row, _ = svc.create_request(env["sid"], _user("req1"), "")
+    svc.decline(row["id"], _user("analyst1"))
+    assert [r["id"] for r in sent] == [row["id"]] and sent[0]["status"] == "declined"
