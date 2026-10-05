@@ -179,7 +179,9 @@ available to the API as `POST /api/admin/metrics/import` with
   [Access](/admin/access).
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
   tools to people. **+ Add MCP source** connects the server, reads its tool
-  list and lets you grant it in one pass.
+  list and lets you grant it in one pass. A service that signs each person in
+  through OAuth needs the instance's public URL first: set `public_url` under
+  **Server** in [Server config](/admin/server-config).
 - [Prompts](/admin/prompts): the managed prompts, and the template
   repository every chat and analyst workspace starts from.
 
