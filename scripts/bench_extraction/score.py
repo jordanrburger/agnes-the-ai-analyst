@@ -19,6 +19,7 @@ sharing an id and silently discards every other row's attributes.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
@@ -347,6 +348,8 @@ def _truth_index(truth_nodes: list[dict]) -> _TruthIndex:
 
 
 def _resolve_truth_id(row: dict, index: _TruthIndex) -> str | None:
+    if row.get("merged_from") in index.ids:
+        return row["merged_from"]
     row_id = row.get("id")
     name = slug(_node_name(row))
     if name:
@@ -385,6 +388,14 @@ def _facts_with_trap_aliases(truth_nodes: list[dict], merges: dict[str, str]) ->
     return list(by_key.values())
 
 
+def _majority_aliases(truth_ids: list[str], merges: dict[str, str]) -> list[str]:
+    votes = Counter(merges.get(t, t) for t in truth_ids)
+    if not votes:
+        return []
+    winner = min(votes, key=lambda entity: (-votes[entity], entity))
+    return sorted({t for t in truth_ids if merges.get(t, t) == winner})
+
+
 @dataclass(frozen=True)
 class EntityResolution:
     under_merge: float
@@ -405,9 +416,10 @@ def _entity_resolution(result: ArmResult, truth: dict[str, Any], doc_count: int)
     for position, row in enumerate(result.nodes):
         row_id = row.get("id")
         clusters.setdefault(row_id if row_id else ("__unkeyed__", position), []).append(row)
-    resolved = {
-        key: {t for t in (_resolve_truth_id(row, index) for row in rows) if t} for key, rows in clusters.items()
+    row_truth_ids = {
+        key: [t for t in (_resolve_truth_id(row, index) for row in rows) if t] for key, rows in clusters.items()
     }
+    resolved = {key: set(ids) for key, ids in row_truth_ids.items()}
 
     traps_present = 0
     traps_unmerged = 0
@@ -425,7 +437,7 @@ def _entity_resolution(result: ArmResult, truth: dict[str, Any], doc_count: int)
     over_merge = len(impure) / len(scored) if scored else 0.0
 
     subjects = [
-        {"id": key, "aliases": sorted(resolved[key]), "attrs": _conflicted_attrs(rows)}
+        {"id": key, "aliases": _majority_aliases(row_truth_ids[key], merges), "attrs": _conflicted_attrs(rows)}
         for key, rows in clusters.items()
     ]
     edge_counts: dict[Any, int] = {}

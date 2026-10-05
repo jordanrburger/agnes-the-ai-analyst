@@ -295,7 +295,16 @@ def _score_ready_gold(raw_gold: dict[str, Any]) -> tuple[dict[str, Any], int, in
     # `finalize()` emits only nodes/edges; carry a hand-added fabrication
     # trap bucket through by hand so it is not silently dropped from scoring.
     truth["prepared_false_claims"] = raw_gold.get("prepared_false_claims") or []
+    reviewed_traps = _reviewed_entity_resolution_traps(raw_gold, {n.get("id") for n in kept["nodes"]})
+    if reviewed_traps:
+        truth["planted_elements"] = {"traps": {"entity_resolution": reviewed_traps}}
     return truth, reviewed_count, unreviewed
+
+
+def _reviewed_entity_resolution_traps(raw_gold: dict[str, Any], reviewed_ids: set[Any]) -> list[dict[str, Any]]:
+    trap = ((raw_gold.get("planted_elements") or {}).get("traps") or {}).get("entity_resolution")
+    traps = trap if isinstance(trap, list) else [trap] if trap else []
+    return [t for t in traps if t.get("canonical_id") in reviewed_ids and t.get("variant_id") in reviewed_ids]
 
 
 def cmd_run(args: argparse.Namespace) -> int:

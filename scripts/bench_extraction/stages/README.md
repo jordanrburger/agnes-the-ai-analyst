@@ -105,7 +105,8 @@ price, at ~0.27 s p50 per call.
   A correct merge *outside* the trap manifest still scores by exact id — the
   complete-linkage run merges the Osprey engagement into
   `engagement:ai-value-backlog-osprey`, correct but not the answer key's
-  spelling — because the stage's clusters never reach the scorer.
+  spelling — because the scorer only reads the stage's merges for ER, not for
+  node and edge matching.
 - In the live run, adjudication also moved attributes (`price_usd` accuracy
   1.0 → 0.0), consistent with an ambiguous id landing on the wrong engagement.
   The CLI keeps scores, not raw arm output, so that could not be confirmed.
@@ -129,9 +130,13 @@ Entity resolution is reported separately, because exact ids cannot see it:
 | `er_collapse` | `(1 - under) * (1 - over)`; 1.0 only when the trap is resolved and nothing was over-merged |
 | `er_purity`, `er_conflict_rate_per_1000_docs`, `er_orphan_rate` | EQ9 from `scripts/eval/metrics.py`, computed over the predicted entities |
 
-A predicted row is tied to a truth entity by its name, falling back to the
-documents it cites when several truth entities share one. A row neither
-identifies is not scored for ER.
+A predicted row is tied to a truth entity by, in order: the `merged_from` id
+`apply_merges` stamps on every node it rewrites (when that id is a truth id),
+its name, and the documents it cites when several truth entities share a name.
+A row none of these identifies is not scored for ER. `er_purity` assigns each
+predicted entity to the one truth entity most of its rows belong to (ties go
+to the smaller id; a trap variant counts as its canonical), so a cluster that
+holds two truth entities earns credit for only one.
 
 ## Two decisions made in `models.yaml`, not as defaults
 

@@ -249,3 +249,67 @@ def test_report_renders_the_entity_resolution_section(tmp_path):
     text = out.read_text(encoding="utf-8")
     assert "## Entity resolution" in text
     assert "| m | 0.917 | 0.000 | 0.083 | n/a | n/a | n/a |" in text
+
+
+def _two_client_truth(*, same_name=False, same_doc=False):
+    names = ("Alpha Corp", "Alpha Corp") if same_name else ("Alpha Corp", "Beta Corp")
+    docs = ("document:aaaa", "document:aaaa") if same_doc else ("document:aaaa", "document:bbbb")
+    return {
+        "nodes": [
+            {
+                "id": f"engagement:{label}",
+                "type": "engagement",
+                "attrs": {"name": name},
+                "evidence": [{"doc_id": doc, "quote": "q"}],
+            }
+            for label, name, doc in zip("ab", names, docs, strict=True)
+        ],
+        "edges": [],
+    }
+
+
+def test_purity_drops_when_one_predicted_entity_holds_two_truth_entities():
+    truth = _two_client_truth()
+    rows = copy.deepcopy(truth["nodes"])
+    rows[1]["id"] = rows[0]["id"]
+
+    wrong = score(_result(rows, []), truth, [])
+    right = score(_result(truth["nodes"], []), truth, [])
+
+    assert right.er_purity == 1.0
+    assert wrong.er_purity < 1.0
+    assert wrong.er_over_merge > 0.0
+
+
+def test_purity_stays_one_for_a_trap_variant_merged_into_its_canonical(corpus):
+    docs, truth = corpus
+    resolved = score(_merged(_perfect(truth), {_VARIANT: _CANONICAL}), truth, docs)
+    assert resolved.er_purity == 1.0
+
+
+def test_a_same_name_same_document_collision_is_seen_through_merged_from():
+    from scripts.bench_extraction.stages import jev as J
+
+    truth = _two_client_truth(same_name=True, same_doc=True)
+    unmerged = _result(truth["nodes"], [])
+    merged = J.apply_merges(unmerged, {"engagement:b": "engagement:a"})
+
+    assert merged.nodes[1]["merged_from"] == "engagement:b"
+    assert "merged_from" not in merged.nodes[0]
+
+    kept_apart = score(unmerged, truth, [])
+    wrongly_merged = score(merged, truth, [])
+
+    assert kept_apart.er_over_merge == 0.0
+    assert wrongly_merged.er_over_merge > 0.0
+    assert wrongly_merged.er_collapse < 1.0
+
+
+def test_apply_merges_keeps_the_first_original_id_through_a_chain():
+    from scripts.bench_extraction.stages import jev as J
+
+    result = _result([{"id": "e:old", "type": "engagement"}], [])
+    once = J.apply_merges(result, {"e:old": "e:mid"})
+    twice = J.apply_merges(once, {"e:mid": "e:new"})
+    assert twice.nodes[0]["id"] == "e:new"
+    assert twice.nodes[0]["merged_from"] == "e:old"
