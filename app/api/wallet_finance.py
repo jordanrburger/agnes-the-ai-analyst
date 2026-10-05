@@ -25,7 +25,9 @@ from app.api.wallet_refs import (
     exposure_view,
     live_condition_view,
     merchant_ref,
+    notice_item_view,
     notice_related,
+    notice_status,
     person_ref,
 )
 from app.auth.access import WALLET_READ_IDS, require_any_resource_access, require_resource_access, wallet_can_control
@@ -34,7 +36,15 @@ from app.instance_config import get_value
 from app.resource_types import ResourceType
 from src.repositories import agents_repo, users_repo, wallet_finance_repo, wallet_repo
 from src.repositories.wallet_finance_pg import InvalidFinanceQuery, PurchaseFilter
-from src.wallet.attention import live_conditions, notice_incident_key, notice_severity, reconciliation_status
+from src.repositories.wallet_pg import NOTICE_STATUS_SQL
+from src.wallet.attention import (
+    LiveCondition,
+    attention_queue,
+    live_conditions,
+    notice_incident_key,
+    notice_severity,
+    reconciliation_status,
+)
 from src.wallet.chain import ChainUnavailable, chain_client
 from src.wallet.control_audit import ControlAudit, ControlAuditFailed
 from src.wallet.cursor import InvalidCursor, decode_cursor, encode_cursor, filters_hash
@@ -133,6 +143,7 @@ class WalletOverview(BaseModel):
     last_deposit: LastDeposit | None
     low_balance_threshold_usd: str | None
     attention: list[AttentionView]
+    attention_truncated: bool
     can_control: bool
 
 
@@ -303,10 +314,30 @@ class WalletNoticeView(BaseModel):
     related: RelatedRef | None
     created_at: datetime
     delivered_at: datetime | None
+    status: Literal["open", "acknowledged", "resolved"]
+    acknowledged_by: PersonRef | None
+    acknowledged_at: datetime | None
+    resolved_by: PersonRef | None
+    resolved_at: datetime | None
+    resolution_note: str | None
+
+
+class WalletNoticeDetail(WalletNoticeView):
+    payload: dict[str, Any]
 
 
 class WalletNotices(BaseModel):
     notices: list[WalletNoticeView]
+
+
+class NoticeControlResult(BaseModel):
+    before: WalletNoticeView
+    after: WalletNoticeView
+    after_is_current: bool
+
+
+class NoticeResolutionBody(BaseModel):
+    note: Any = None
 
 
 class MerchantStatusBody(BaseModel):
@@ -470,7 +501,8 @@ def _merchant_view(
     row: dict[str, Any],
     totals: dict[str, dict[str, int]],
     counts: dict[str, dict[str, int]],
-    identities: _Identities,
+    first_seen_agent: AgentRef | None,
+    status_changed_by: PersonRef | None,
 ) -> dict[str, Any]:
     spend = totals.get(row["id"], _NO_SPEND)
     count = counts.get(row["id"], {})
@@ -489,14 +521,44 @@ def _merchant_view(
         "spent_month_usd": atomic_to_usd(spend["settled_month"]),
         "pending_usd": atomic_to_usd(spend["outstanding"]),
         "first_seen_agent_id": row["first_seen_agent_id"],
-        "first_seen_agent": identities.agent(row["first_seen_agent_id"]),
+        "first_seen_agent": first_seen_agent,
         "purchase_count": int(count.get("total", 0)),
         "settled_count": int(count.get("settled", 0)),
-        "status_changed_by": identities.person(row.get("status_changed_by")),
+        "status_changed_by": status_changed_by,
         "status_changed_at": row.get("status_changed_at"),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
+
+
+def _resolved_merchant_view(
+    row: dict[str, Any],
+    totals: dict[str, dict[str, int]],
+    counts: dict[str, dict[str, int]],
+    identities: _Identities,
+) -> dict[str, Any]:
+    return _merchant_view(
+        row,
+        totals,
+        counts,
+        identities.agent(row["first_seen_agent_id"]),
+        identities.person(row.get("status_changed_by")),
+    )
+
+
+def _directory_merchant_view(
+    row: dict[str, Any], totals: dict[str, dict[str, int]], counts: dict[str, dict[str, int]]
+) -> dict[str, Any]:
+    agent = agent_ref(
+        row["first_seen_agent_id"], name=row["first_seen_agent_name"], exists=row["first_seen_agent_exists"]
+    )
+    person = person_ref(
+        row.get("status_changed_by"),
+        name=row["status_changed_by_name"],
+        email=row["status_changed_by_email"],
+        exists=row["status_changed_by_exists"],
+    )
+    return _merchant_view(row, totals, counts, agent, person)
 
 
 def _csv_cell(value: Any) -> str:
@@ -761,6 +823,111 @@ def _transition(
     }
 
 
+_MAX_NOTE = 1000
+_NOTICE_CONTROL_FIELDS = ("acknowledged_by", "acknowledged_at", "resolved_by", "resolved_at", "resolution_note")
+_ATTENTION_NOTICE_LIMIT = 200
+
+
+def _notice_payload(row: dict[str, Any]) -> dict[str, Any]:
+    return row["payload"] if isinstance(row.get("payload"), dict) else {}
+
+
+class _NoticeContext:
+    def __init__(self, repo: Any, rows: list[dict[str, Any]]) -> None:
+        purchase_ids = [p for p in (_notice_payload(r).get("purchase_id") for r in rows) if isinstance(p, str) and p]
+        user_ids = [u for r in rows for u in (r.get("acknowledged_by"), r.get("resolved_by")) if u]
+        self._purchase_wallets, self._people = repo.notice_references(purchase_ids, user_ids)
+
+    def wallet_id(self, payload: dict[str, Any]) -> str | None:
+        purchase_id = payload.get("purchase_id")
+        if not isinstance(purchase_id, str) or not purchase_id:
+            return None
+        return self._purchase_wallets.get(purchase_id)
+
+    def person(self, user_id: str | None) -> PersonRef | None:
+        if not user_id:
+            return None
+        user = self._people.get(user_id)
+        return person_ref(
+            user_id,
+            name=user["name"] if user else None,
+            email=user["email"] if user else None,
+            exists=user is not None,
+        )
+
+    def view(self, row: dict[str, Any]) -> dict[str, Any]:
+        payload = _notice_payload(row)
+        title, message = render_notice(row["kind"], row["payload"])
+        return {
+            "id": row["id"],
+            "kind": row["kind"],
+            "severity": notice_severity(row["kind"]),
+            "incident_key": notice_incident_key(row["kind"], payload, wallet_id=self.wallet_id(payload))
+            or f"notice:{row['id']}",
+            "title": title,
+            "message": message,
+            "related": notice_related(payload),
+            "created_at": row["created_at"],
+            "delivered_at": row["delivered_at"],
+            "status": notice_status(row),
+            "acknowledged_by": self.person(row.get("acknowledged_by")),
+            "acknowledged_at": row.get("acknowledged_at"),
+            "resolved_by": self.person(row.get("resolved_by")),
+            "resolved_at": row.get("resolved_at"),
+            "resolution_note": row.get("resolution_note"),
+        }
+
+    def attention_item(self, row: dict[str, Any]) -> dict[str, Any]:
+        payload = _notice_payload(row)
+        title, _message = render_notice(row["kind"], row["payload"])
+        return notice_item_view(
+            notice_id=row["id"],
+            kind=row["kind"],
+            payload=payload,
+            title=title,
+            created_at=row["created_at"],
+            wallet_id=self.wallet_id(payload),
+            status=notice_status(row),
+            acknowledged_by=self.person(row.get("acknowledged_by")),
+            acknowledged_at=row.get("acknowledged_at"),
+            resolved_by=self.person(row.get("resolved_by")),
+            resolved_at=row.get("resolved_at"),
+        ).model_dump()
+
+
+def _attention(repo: Any, conditions: list[LiveCondition]) -> tuple[list[Any], bool]:
+    limit = _ATTENTION_NOTICE_LIMIT
+    rows = repo.list_notices(limit=limit + 1, status=("open", "acknowledged"))
+    shown = rows[:limit]
+    context = _NoticeContext(repo, shown)
+    notices = [context.attention_item(r) for r in shown]
+    items = [
+        live_condition_view(item) if isinstance(item, LiveCondition) else item
+        for item in attention_queue(conditions, notices)
+    ]
+    return items, len(rows) > limit
+
+
+def _notice_control(
+    repo: Any,
+    notice_id: str,
+    changed: tuple[dict[str, Any], dict[str, Any]] | None,
+) -> dict[str, Any]:
+    if changed is None:
+        raise HTTPException(status_code=404, detail={"code": "notice_not_found"})
+    before, after = changed
+    if before["resolved_at"] is not None:
+        raise HTTPException(status_code=409, detail={"code": "notice_already_resolved"})
+    if all(before.get(f) == after.get(f) for f in _NOTICE_CONTROL_FIELDS):
+        raise HTTPException(status_code=409, detail={"code": "notice_already_acknowledged"})
+    context = _NoticeContext(repo, [before, after])
+    return {
+        "before": context.view(before),
+        "after": context.view(after),
+        "after_is_current": _unchanged(repo.get_notice(notice_id), after, _NOTICE_CONTROL_FIELDS),
+    }
+
+
 def _can_control(request: Request, actor: dict) -> bool:
     if not wallet_can_control(actor):
         return False
@@ -777,7 +944,9 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
 
     `current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is
     null when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and
-    this month are dated by reservation date in UTC.
+    this month are dated by reservation date in UTC. `attention` lists live conditions first, then open and acknowledged
+    notices newest first, whatever their age, up to a cap; `attention_truncated` is true when older ones were left
+    out, and `GET /api/v1/wallet/notices?status=open` lists them.
     """
     repo = wallet_repo()
     wallet = _live_wallet(repo)
@@ -790,6 +959,7 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
     observed_at = datetime.now(UTC) if chain_error is None else None
     threshold = _low_balance_threshold()
     stale_after = _minutes("reconciliation_stale_minutes", 30)
+    attention_since = now - timedelta(days=_setting_int("attention_window_days", 7))
     conditions = live_conditions(
         wallet_id=wallet["id"],
         balance_atomic=chain_balance if threshold is not None else None,
@@ -798,12 +968,11 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
         scan_checked_at=snapshot.scan_checked_at,
         stale_after=stale_after,
         overdue=finance.overdue_signed(wallet["id"], now - _minutes("unresolved_alert_minutes", 15)),
-        unexplained=finance.unexplained_since(
-            wallet["id"], now - timedelta(days=_setting_int("attention_window_days", 7))
-        ),
+        unexplained=finance.unexplained_since(wallet["id"], attention_since),
         now=now,
     )
     deposit = snapshot.last_deposit
+    attention, attention_truncated = _attention(repo, conditions)
     return {
         "address": wallet["address"],
         "network": wallet["network"],
@@ -843,7 +1012,8 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
             "tx_hash": deposit["tx_hash"],
         },
         "low_balance_threshold_usd": _usd_or_none(threshold),
-        "attention": [live_condition_view(c) for c in conditions],
+        "attention": attention,
+        "attention_truncated": attention_truncated,
         "can_control": _can_control(request, actor),
     }
 
@@ -935,14 +1105,27 @@ def list_merchants(_actor: dict = Depends(_wallet_reader)):
     `display_name` and `origin` are untrusted text a Merchant supplied.
     """
     snapshot = wallet_finance_repo().merchant_snapshot(datetime.now(UTC))
-    identities = _Identities()
-    return [_merchant_view(r, snapshot.totals, snapshot.counts, identities) for r in snapshot.rows]
+    return [_directory_merchant_view(r, snapshot.totals, snapshot.counts) for r in snapshot.rows]
+
+
+@router.get("/finance/people/{user_id}", response_model=PersonRef)
+def get_wallet_person(user_id: str, _actor: dict = Depends(_wallet_reader)):
+    """One person by id who appears on Agent Wallet records.
+
+    That is a Spending Allowance holder, a mandate's or purchase's Funding User, or a person recorded as acting on
+    an allowance, mandate, wallet, Merchant or notice. Anyone else answers `404 user_not_found`.
+    """
+    user = wallet_repo().wallet_person(user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail={"code": "user_not_found"})
+    return PersonRef(id=user_id, name=user["name"], email=user["email"], deleted=False)
 
 
 @router.get("/notices", response_model=WalletNotices)
 def list_wallet_notices(
     limit: int = Query(50, ge=1, le=500),
     kind: str | None = None,
+    status: str | None = None,
     before: datetime | None = None,
     before_id: str | None = None,
     _actor: dict = Depends(_wallet_reader),
@@ -950,39 +1133,79 @@ def list_wallet_notices(
     """Every Agent Wallet notice, delivered or not, newest first.
 
     This list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and
-    email goes out only where the instance has mail configured. `kind` narrows it to one notice kind. `before` (with
-    `before_id` to break a tie) is an exclusive keyset cursor: pass the `created_at` and `id` of the last notice of
-    the previous page to get the next, older one. `incident_key` groups a notice with the live condition it belongs
-    to; `related` links the record it is about. Title and message may quote untrusted text.
+    email goes out only where the instance has mail configured. `kind` narrows it to one notice kind and `status` to
+    `open`, `acknowledged`, `resolved` or `unresolved` (open and acknowledged together). `before` (with `before_id` to break a tie) is an exclusive keyset cursor:
+    pass the `created_at` and `id` of the last notice of the previous page to get the next, older one.
+    `incident_key` groups a notice with the live condition it belongs to; `related` links the record it is about.
+    Title, message and resolution note may quote untrusted text.
+    """
+    if status is not None and status not in NOTICE_STATUS_SQL:
+        raise HTTPException(status_code=422, detail={"code": "invalid_status", "allowed": list(NOTICE_STATUS_SQL)})
+    repo = wallet_repo()
+    rows = repo.list_notices(limit=limit, kind=kind, before=before, before_id=before_id, status=status)
+    context = _NoticeContext(repo, rows)
+    return {"notices": [context.view(row) for row in rows]}
+
+
+@router.get("/notices/{notice_id}", response_model=WalletNoticeDetail)
+def get_wallet_notice(notice_id: str, _actor: dict = Depends(_wallet_reader)):
+    """One Agent Wallet notice with its workflow state: who acknowledged or resolved it, when, and the note.
+
+    `incident_key` names the incident the notice belongs to; acknowledging or resolving a notice never ends the live
+    condition with the same key. Title, message, resolution note and payload are untrusted text.
     """
     repo = wallet_repo()
-    rows = repo.list_notices(limit=limit, kind=kind, before=before, before_id=before_id)
-    purchase_wallets: dict[str, str | None] = {}
-    notices = []
-    for row in rows:
-        payload = row["payload"] if isinstance(row["payload"], dict) else {}
-        wallet_id = None
-        purchase_id = payload.get("purchase_id")
-        if isinstance(purchase_id, str) and purchase_id:
-            if purchase_id not in purchase_wallets:
-                purchase = repo.get_purchase(purchase_id)
-                purchase_wallets[purchase_id] = purchase["wallet_id"] if purchase else None
-            wallet_id = purchase_wallets[purchase_id]
-        title, message = render_notice(row["kind"], row["payload"])
-        notices.append(
-            {
-                "id": row["id"],
-                "kind": row["kind"],
-                "severity": notice_severity(row["kind"]),
-                "incident_key": notice_incident_key(row["kind"], payload, wallet_id=wallet_id) or f"notice:{row['id']}",
-                "title": title,
-                "message": message,
-                "related": notice_related(payload),
-                "created_at": row["created_at"],
-                "delivered_at": row["delivered_at"],
-            }
-        )
-    return {"notices": notices}
+    row = repo.get_notice(notice_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"code": "notice_not_found"})
+    return {**_NoticeContext(repo, [row]).view(row), "payload": _notice_payload(row)}
+
+
+@router.put("/notices/{notice_id}/acknowledgement", response_model=NoticeControlResult)
+def acknowledge_wallet_notice(
+    notice_id: str,
+    _human: dict = Depends(require_human_credential),
+    actor: dict = Depends(_wallet_manager),
+):
+    """Acknowledge a notice: record who saw it and when. The condition it reports stays on the queue while it lasts.
+
+    Returns the notice before and after; 409 `notice_already_acknowledged` or `notice_already_resolved` when there is
+    nothing to acknowledge.
+    """
+    repo = wallet_repo()
+    audit = ControlAudit(actor["id"], "wallet.notice.acknowledge", "notice", None, f"notice:{notice_id}")
+    try:
+        changed = repo.acknowledge_notice(notice_id, actor["id"], audit=audit)
+    except ControlAuditFailed:
+        raise control_audit_failed() from None
+    return _notice_control(repo, notice_id, changed)
+
+
+@router.put("/notices/{notice_id}/resolution", response_model=NoticeControlResult)
+def resolve_wallet_notice(
+    notice_id: str,
+    body: NoticeResolutionBody | None = None,
+    _human: dict = Depends(require_human_credential),
+    actor: dict = Depends(_wallet_manager),
+):
+    """Resolve a notice with a required note (1-1000 characters) saying what was done.
+
+    Resolving removes this notice from the attention queue only; other notices of the same or another incident stay
+    as they are, and a live condition stays until it ends. Returns the notice before and after.
+    """
+    raw_note = body.note if body is not None else None
+    note = raw_note.strip() if isinstance(raw_note, str) else ""
+    if not note:
+        raise HTTPException(status_code=422, detail={"code": "note_required"})
+    if len(note) > _MAX_NOTE:
+        raise HTTPException(status_code=422, detail={"code": "note_too_long", "max_length": _MAX_NOTE})
+    repo = wallet_repo()
+    audit = ControlAudit(actor["id"], "wallet.notice.resolve", "notice", note, f"notice:{notice_id}")
+    try:
+        changed = repo.resolve_notice(notice_id, actor["id"], note, audit=audit)
+    except ControlAuditFailed:
+        raise control_audit_failed() from None
+    return _notice_control(repo, notice_id, changed)
 
 
 @router.patch("/merchants/{merchant_id}", response_model=MerchantControlResult)
@@ -1037,8 +1260,8 @@ def set_merchant_status(
     counts = wallet_finance_repo().merchant_counts()
     identities = _Identities()
     return {
-        "before": _merchant_view(before, totals, counts, identities),
-        "after": _merchant_view(row, totals, counts, identities),
+        "before": _resolved_merchant_view(before, totals, counts, identities),
+        "after": _resolved_merchant_view(row, totals, counts, identities),
         "exposure_before": exposure_before,
         "exposure": exposure,
         "after_is_current": _unchanged(current, row, _MERCHANT_CONTROL_FIELDS),

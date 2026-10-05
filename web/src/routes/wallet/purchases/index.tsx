@@ -1,5 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo } from 'react'
+import { analyzePurchasesPrompt } from '../../../features/wallet/assist/askAgent'
+import { AskAgentLink } from '../../../features/wallet/assist/AskAgentLink'
 import { fundingUsersApi } from '../../../features/wallet/api/fundingUsers'
 import { merchantsApi } from '../../../features/wallet/api/merchants'
 import { purchasesApi } from '../../../features/wallet/api/purchases'
@@ -18,7 +20,7 @@ export const Route = createFileRoute('/wallet/purchases/')({
 })
 
 function WalletPurchasesRoute() {
-  const { api } = Route.useRouteContext()
+  const { api, bootstrap } = Route.useRouteContext()
   const search = validatePurchaseSearch(Route.useSearch())
   const navigate = Route.useNavigate()
   const client = useMemo(() => purchasesApi(api), [api])
@@ -39,6 +41,15 @@ function WalletPurchasesRoute() {
           merchants={merchants}
           search={search}
           onSearch={onSearch}
+          assist={
+            <AskAgentLink
+              prompt={analyzePurchasesPrompt(search, new Date())}
+              label="Analyze this data"
+              canChat={bootstrap.user.can_chat === true}
+              variant="primary"
+              size="small"
+            />
+          }
         />
       }
     >

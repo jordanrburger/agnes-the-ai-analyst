@@ -249,3 +249,23 @@ def group_attention(live: Sequence[LiveCondition], notices: Sequence[_HasInciden
     with_live = [g for g in groups.values() if g.live is not None]
     without_live = [g for g in groups.values() if g.live is None]
     return with_live + without_live
+
+
+AttentionItem = LiveCondition | dict[str, Any]
+
+
+def attention_queue(
+    live: Sequence[LiveCondition], notices: Sequence[dict[str, Any]], *, since: datetime | None = None
+) -> list[AttentionItem]:
+    groups: dict[str, list[AttentionItem]] = {}
+    for condition in live:
+        groups.setdefault(condition.incident_key, [condition])
+    for notice in notices:
+        if notice.get("status") == "resolved":
+            continue
+        if since is not None and notice["created_at"] < since:
+            continue
+        groups.setdefault(notice["incident_key"], []).append(notice)
+    with_live = [g for g in groups.values() if isinstance(g[0], LiveCondition)]
+    without_live = [g for g in groups.values() if not isinstance(g[0], LiveCondition)]
+    return [item for group in with_live + without_live for item in group]

@@ -70,7 +70,11 @@ export function requestsTo(method: string, path: string): Request[] {
   return requests.filter((r) => r.method === method && new URL(r.url).pathname === path)
 }
 
-export function renderAt(path: string, overrides: Record<string, Handler> = {}) {
+export function renderAt(
+  path: string,
+  overrides: Record<string, Handler> = {},
+  options: { brand?: string } = {},
+) {
   walletDefaults()
   for (const [key, fn] of Object.entries(overrides)) handlers.set(key, fn)
   const queryClient = new QueryClient({
@@ -80,7 +84,7 @@ export function renderAt(path: string, overrides: Record<string, Handler> = {}) 
   const bootstrap: Bootstrap = {
     user: { id: '1', email: 'ada@example.com', name: 'Ada', is_admin: true },
     csrf_token: 'csrf-test',
-    instance: { name: 'Acme Analyst', brand: 'Agnes' },
+    instance: { name: 'Acme Analyst', brand: options.brand ?? 'Agnes' },
     route: path,
     routes: WALLET_SECTIONS.map((s) => ({ path: s.path, spa: true })),
   }

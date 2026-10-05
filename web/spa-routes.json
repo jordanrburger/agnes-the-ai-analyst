@@ -240,6 +240,16 @@
       "legacy": false
     },
     {
+      "path": "/wallet/mandates/{mandate_id}",
+      "spa": true,
+      "title": "Wallet mandate",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "entity": "wallet_mandate",
+      "legacy": false
+    },
+    {
       "path": "/wallet/merchants",
       "spa": true,
       "title": "Wallet merchants",
@@ -249,12 +259,32 @@
       "legacy": false
     },
     {
+      "path": "/wallet/merchants/{merchant_id}",
+      "spa": true,
+      "title": "Wallet merchant",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "entity": "wallet_merchant",
+      "legacy": false
+    },
+    {
       "path": "/wallet/allowances",
       "spa": true,
       "title": "Wallet allowances",
       "chrome": "app",
       "access": "wallet",
       "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/allowances/{user_id}",
+      "spa": true,
+      "title": "Wallet person",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "entity": "wallet_person",
       "legacy": false
     },
     {
@@ -280,7 +310,7 @@
       "spa": true,
       "title": "Wallet settings",
       "chrome": "app",
-      "access": "wallet",
+      "access": "wallet_settings",
       "admin": false,
       "legacy": false
     }
