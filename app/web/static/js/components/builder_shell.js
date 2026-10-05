@@ -494,7 +494,7 @@
      that is not mounted is not an error; the next full render draws it. */
   function renderTranscript(root, id, html) {
     var el = (root || document).querySelector('[id="' + id + '"]');
-    if (el) el.outerHTML = html;
+    if (el) keepFocus(function () { el.outerHTML = html; });
   }
 
   /* Run a full re-render without taking the caret. A tab or agent switch,
@@ -510,12 +510,14 @@
       var v = el.getAttribute(FOCUS_KEYS[i]);
       if (v !== null) { sel = '[' + FOCUS_KEYS[i] + '="' + v + '"]'; break; }
     }
+    var isConv = !sel && !!el && !!el.classList && el.classList.contains('ag-conv') && !!el.id;
+    if (isConv) sel = '.ag-conv[id="' + el.id + '"]';
     var start = sel ? el.selectionStart : null, end = sel ? el.selectionEnd : null;
     var out = fn();
     if (sel && !document.contains(el)) {
       var next = document.querySelector(sel);
       if (next && !next.disabled) {
-        next.focus();
+        next.focus(isConv ? { preventScroll: true } : undefined);
         if (typeof start === 'number') {
           try { next.setSelectionRange(start, end); } catch (e) { /* not a text input */ }
         }

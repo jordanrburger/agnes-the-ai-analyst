@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
@@ -129,3 +132,79 @@ class TestBuilderShellComposerAndTranscript:
             assert 'role="region"' in opener.group(0)
             assert 'tabindex="0"' in opener.group(0)
             assert "aria-label=" in opener.group(0)
+
+
+FOCUS_HARNESS = r"""
+class El {
+  constructor(id, cls) {
+    this.id = id; this.attrs = {}; this.connected = true;
+    this.classList = { contains: (c) => c === cls };
+  }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  focus(opts) { document.activeElement = this; focusOpts.push(opts || null); }
+}
+const focusOpts = [];
+let current = new El('pv-conv', 'ag-conv');
+const document = {
+  activeElement: null,
+  contains: (el) => el.connected,
+  querySelector: (sel) => (sel === '[id="pv-conv"]' || sel === '.ag-conv[id="pv-conv"]') && current.connected ? current : null,
+};
+Object.defineProperty(El.prototype, 'outerHTML', {
+  set(html) { this.connected = false; current = new El('pv-conv', 'ag-conv'); },
+});
+"""
+
+
+def _run_focus(builder_shell: str, scenario: str) -> dict:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not installed")
+    focus_keys = re.search(r"^  var FOCUS_KEYS = .*?;$", builder_shell, re.M)
+    assert focus_keys
+    script = (
+        FOCUS_HARNESS
+        + focus_keys.group(0)
+        + "\n"
+        + _function_body(builder_shell, "keepFocus")
+        + _function_body(builder_shell, "renderTranscript")
+        + scenario
+    )
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, timeout=30, check=True)
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+class TestTheTranscriptKeepsKeyboardFocusAcrossUpdates:
+    def test_a_streamed_update_refocuses_the_new_transcript_without_scrolling(self, builder_shell):
+        r = _run_focus(
+            builder_shell,
+            """
+current.focus(); focusOpts.length = 0;
+const before = current;
+renderTranscript(null, 'pv-conv', '<div></div>');
+console.log(JSON.stringify({
+  replaced: current !== before,
+  focused: document.activeElement === current,
+  preventScroll: !!(focusOpts[0] && focusOpts[0].preventScroll),
+}));
+""",
+        )
+        assert r == {"replaced": True, "focused": True, "preventScroll": True}
+
+    def test_an_update_does_not_pull_focus_from_elsewhere(self, builder_shell):
+        r = _run_focus(
+            builder_shell,
+            """
+const other = new El('composer', 'ag-comp-input'); document.activeElement = other;
+renderTranscript(null, 'pv-conv', '<div></div>');
+console.log(JSON.stringify({ stayed: document.activeElement === other, refocused: focusOpts.length }));
+""",
+        )
+        assert r == {"stayed": True, "refocused": 0}
+
+    def test_the_agent_builder_live_update_keeps_focus(self):
+        page = (ROOT / "app" / "web" / "templates" / "agents.html").read_text(encoding="utf-8")
+        block = re.search(r"function renderConvPane\(\) \{(.*?)\n  \}\n", page, re.S)
+        assert block
+        in_place = block.group(1).split("} else {", 1)[1]
+        assert re.search(r"BuilderShell\.keepFocus\(function \(\) \{\s*while \(tabs\.nextSibling && tabs\.nextSibling !== comp\)", in_place)

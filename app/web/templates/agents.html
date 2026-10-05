@@ -3108,8 +3108,10 @@
       });
       mounted = parts.mount;
     } else {
-      while (tabs.nextSibling && tabs.nextSibling !== comp) pane.removeChild(tabs.nextSibling);
-      comp.insertAdjacentHTML('beforebegin', parts.above);
+      BuilderShell.keepFocus(function () {
+        while (tabs.nextSibling && tabs.nextSibling !== comp) pane.removeChild(tabs.nextSibling);
+        comp.insertAdjacentHTML('beforebegin', parts.above);
+      });
       var p = paneFor(builderTab);
       BuilderShell.setComposerBusy(pane, builderTab, p.busy());
       var chips = pane.querySelector('[data-ag-chips="' + builderTab + '"]');
