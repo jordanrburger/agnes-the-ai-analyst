@@ -13,7 +13,7 @@ import math
 import os
 import re
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -6404,11 +6404,18 @@ def _bigquery_project_lease(leased: bool) -> contextlib.AbstractContextManager[N
     return enforcement_write_lease()
 
 
-def _bigquery_project_lease_needed(after_for: Callable[[], dict]) -> bool:
+def _bigquery_project_lease_needed(after_for: Callable[[], dict], *, touches_bigquery: bool = False) -> bool:
+    if touches_bigquery:
+        return True
     from app.instance_config import reset_cache
 
     reset_cache()
     return _bigquery_data_project_moves(_load_current_instance_yaml(), after_for())
+
+
+def _sections_touch_bigquery(sections: Mapping[str, Any]) -> bool:
+    data_source = sections.get("data_source")
+    return isinstance(data_source, Mapping) and "bigquery" in data_source
 
 
 def _gate_bigquery_data_project(before: dict, prospective: dict, *, leased: bool, confirm_widen: bool) -> int:
@@ -6559,7 +6566,10 @@ def update_server_config(
     config_path = _state_dir() / "instance.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
 
-    leased = _bigquery_project_lease_needed(lambda: _effective_config_after(config_path, scrubbed_sections))
+    leased = _bigquery_project_lease_needed(
+        lambda: _effective_config_after(config_path, scrubbed_sections),
+        touches_bigquery=_sections_touch_bigquery(scrubbed_sections),
+    )
     with _bigquery_project_lease(leased), _overlay_write_lock:
         # Drop the in-process cache so we read the latest on-disk state,
         # including any update that landed from a concurrent caller before
@@ -13970,7 +13980,8 @@ def configure_instance(
     changed_keys: set = set()
 
     leased = _bigquery_project_lease_needed(
-        lambda: _effective_config_for_overlay(_overlay_after_configure(_read_overlay_leniently(config_path), request))
+        lambda: _effective_config_for_overlay(_overlay_after_configure(_read_overlay_leniently(config_path), request)),
+        touches_bigquery=request.data_source == "bigquery",
     )
     with _bigquery_project_lease(leased), _overlay_write_lock:
         projects_before = resolved_bigquery_projects()

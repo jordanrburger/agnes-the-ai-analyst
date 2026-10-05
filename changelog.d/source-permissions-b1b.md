@@ -8,8 +8,22 @@
 - **A service-identity BigQuery statement larger than 256 KiB is refused**
   `passthrough_path_unsupported` ("too large to verify") while any table reads
   as passthrough, before Agnes parses it or sends it to BigQuery.
+- **A registration of another source type can no longer overwrite a
+  BigQuery table.** A data app's table, a collection upload, an internal
+  table or a connector's discovery that reuses a BigQuery table's id answers
+  `409 table_id_taken` and leaves the BigQuery row (and its mode) as it was.
 
 ### Fixed
+- **BigQuery enforcement writes outside the admin endpoints take the same
+  lock.** Seeding the first BigQuery connection at startup could demote a
+  passthrough default an admin created at the same moment and install a
+  service default; it now runs under the enforcement lock and never changes
+  which connection is the default once one exists. A connection edit read the
+  stored connection before taking the lock, so an edit that did not touch the
+  mode could revert another admin's concurrent mode change; it now reads it
+  under the lock. Every `server-config` or setup-wizard save that touches
+  `data_source.bigquery` takes the lock, not only one predicted to move the
+  data project, so saves in different processes are serialized.
 - **Checking a long chain of common table expressions no longer takes
   seconds.** The service-statement check resolved each table name against
   every enclosing `WITH` clause again, so a 4,000-CTE statement took about

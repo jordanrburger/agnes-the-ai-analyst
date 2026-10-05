@@ -11,6 +11,7 @@
 # stdout clean without hiding warnings from any other package.
 import warnings as _warnings
 from src.repositories import (
+    BigQueryRegistryIdTaken,
     PoliciedRowDistributionError,
     RequiresPostgresBackend,
     memory_domains_repo,
@@ -4032,6 +4033,20 @@ def create_app() -> FastAPI:
             status_code=503,
             content={"detail": str(exc), "error": "chat_shutting_down"},
             headers={"Retry-After": "5"},
+        )
+
+    @app.exception_handler(BigQueryRegistryIdTaken)
+    async def _bigquery_registry_id_taken_handler(request, exc: BigQueryRegistryIdTaken):
+        return JSONResponse(
+            status_code=409,
+            content={
+                "detail": {
+                    "reason": "table_id_taken",
+                    "table_id": exc.table_id,
+                    "hint": "A BigQuery table is registered under this id. Choose another id, or unregister the "
+                    "BigQuery table first.",
+                }
+            },
         )
 
     @app.exception_handler(PoliciedRowDistributionError)

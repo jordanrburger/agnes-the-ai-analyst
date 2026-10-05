@@ -70,7 +70,7 @@ from src.db import get_analytics_db, get_system_db
 # and several test harnesses ``importlib.reload`` this module, which would mint
 # a new class and silently unbind the app-wide 501 handler. See
 # ``src/repository_errors.py``.
-from src.repository_errors import PoliciedRowDistributionError, RequiresPostgresBackend
+from src.repository_errors import BigQueryRegistryIdTaken, PoliciedRowDistributionError, RequiresPostgresBackend
 
 if TYPE_CHECKING:
     from src.repositories.wallet_finance_pg import WalletFinancePgRepository
@@ -80,6 +80,7 @@ __all__ = [
     "get_analytics_db",
     "use_pg",
     "RequiresPostgresBackend",
+    "BigQueryRegistryIdTaken",
     "PoliciedRowDistributionError",
     # Core user / RBAC cluster
     "users_repo",

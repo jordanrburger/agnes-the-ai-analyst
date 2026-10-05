@@ -208,7 +208,18 @@ refuse statements that name that table.
 All of these writes, and every table write, take one lock in turn, so two
 admins cannot each pass the check against a state the other is changing. A
 write that cannot get the lock within 15 seconds answers
-`409 enforcement_change_in_progress` and changes nothing; retry it.
+`409 enforcement_change_in_progress` and changes nothing; retry it. The lock
+is held across processes and replicas. A connection edit reads the stored
+connection only once it holds the lock, so an edit that does not touch the
+mode keeps a mode another admin changed meanwhile. Every `server-config` or
+setup-wizard save that touches `data_source.bigquery` takes it too, as does
+seeding the first BigQuery connection at startup, which never changes which
+connection is the default once one exists.
+
+Writers that are not admin edits cannot turn a BigQuery table into something
+else: a registration of another source type under a BigQuery table's id (a
+data app's table, a collection upload, an internal table, a connector's
+discovery) answers `409 table_id_taken` and leaves the BigQuery row as it was.
 
 A table edit asks the same way. A row can read as passthrough only because
 another row reads the same physical table as passthrough, so an edit of one
