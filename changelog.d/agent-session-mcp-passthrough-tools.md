@@ -7,3 +7,8 @@
   every tool was filtered out. The tools are now listed and called with the
   agent's own authority (its owner's grants narrowed to the agent's scope),
   the same authority every other tool in that session already used.
+- **MCP tool calls made in an agent's chat are audited under the agent's
+  owner.** The `mcp.tool_call` rows of such a session used to name a
+  synthetic `agent-session:<id>` user that matches no account; they now carry
+  the owner, as REST calls by the same agent already did. An MCP server an
+  admin disables also disappears from that chat's tool list straight away.
