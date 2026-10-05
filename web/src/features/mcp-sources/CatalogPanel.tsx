@@ -53,6 +53,12 @@ export function CatalogPanel({
   const bodyRef = useRef<HTMLDivElement>(null)
   const wasOpen = useRef(open)
   const lastKind = useRef(phase.kind)
+  const lastView = useRef<{
+    title: string
+    subtitle: string | undefined
+    footer: ReactNode
+    content: ReactNode
+  } | null>(null)
 
   const catalog = useQuery({
     queryKey: CATALOG_QUERY_KEY,
@@ -246,17 +252,11 @@ export function CatalogPanel({
     )
   }
 
-  return (
-    <SidePanel
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) void flow.dismiss()
-      }}
-      title={title}
-      subtitle={subtitle}
-      footer={footer}
-      size="wide"
-    >
+  const view = {
+    title,
+    subtitle,
+    footer,
+    content: (
       <div ref={bodyRef} tabIndex={-1} className="tw:flex tw:flex-col tw:gap-3 tw:pb-4">
         {flow.leaving && flow.abandonable && phase.kind !== 'browse' && (
           <LeavingNotice name={phase.entry.name} />
@@ -266,6 +266,23 @@ export function CatalogPanel({
         )}
         {body}
       </div>
+    ),
+  }
+  if (open) lastView.current = view
+  const shown = lastView.current ?? view
+
+  return (
+    <SidePanel
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) void flow.dismiss()
+      }}
+      title={shown.title}
+      subtitle={shown.subtitle}
+      footer={shown.footer}
+      size="wide"
+    >
+      {shown.content}
     </SidePanel>
   )
 }
