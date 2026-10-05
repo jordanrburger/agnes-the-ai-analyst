@@ -88,6 +88,7 @@ const api = (path, init) => {
 };
 const _flushUserNoteDismissals = () => {};
 const _releaseEmptyCurrentSession = async () => {};
+const _chipsThatFollowANewChat = () => [];
 const setThreadTitle = () => {};
 const _journeyTag = () => {};
 const opened = [];
