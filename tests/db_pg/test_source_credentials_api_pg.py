@@ -458,6 +458,38 @@ def test_status_required_follows_enforcement_mode(pg, monkeypatch):
     assert item["required"] is True
 
 
+def _modes_unresolvable(monkeypatch):
+    from app.api import source_credentials as api
+    from src.source_access.refusals import EnforcementUnresolvable
+
+    def _unreadable():
+        raise EnforcementUnresolvable("registry_unreadable")
+
+    monkeypatch.setattr(api, "any_bigquery_passthrough", _unreadable)
+
+
+def test_status_while_the_modes_are_unresolvable_still_answers(pg, monkeypatch):
+    _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
+    _modes_unresolvable(monkeypatch)
+    r = pg["client"].get("/api/source-credentials", headers=_analyst(pg))
+    assert r.status_code == 200, r.text
+    (item,) = r.json()
+    assert item["connected"] is True and item["required"] is False
+
+
+def test_page_while_the_modes_are_unresolvable_still_renders_the_stored_card(pg, monkeypatch):
+    _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
+    _modes_unresolvable(monkeypatch)
+    html = _page(pg)
+    assert 'id="source-cred-bigquery"' in html
+    assert "analyst@test.com" in html
+
+
+def test_page_while_the_modes_are_unresolvable_without_a_credential(pg, monkeypatch):
+    _modes_unresolvable(monkeypatch)
+    assert 'id="source-cred-bigquery"' not in _page(pg)
+
+
 def test_status_expired_credential_is_not_connected(pg):
     _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
     from src.repositories import source_user_credentials_repo

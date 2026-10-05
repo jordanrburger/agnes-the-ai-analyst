@@ -290,6 +290,15 @@ def _iso(value: Any) -> str | None:
     return value.isoformat() if hasattr(value, "isoformat") else str(value)
 
 
+def _required(connection: str) -> bool:
+    if connection != "bigquery":
+        return False
+    try:
+        return any_bigquery_passthrough()
+    except EnforcementUnresolvable:
+        return False
+
+
 def connection_cards(user: dict) -> list[dict[str, Any]]:
     from src.repository_errors import RequiresPostgresBackend
 
@@ -302,7 +311,7 @@ def connection_cards(user: dict) -> list[dict[str, Any]]:
     cards: list[dict[str, Any]] = []
     for connection in SUPPORTED_CONNECTIONS:
         row = rows.get(connection)
-        required = any_bigquery_passthrough() if connection == "bigquery" else False
+        required = _required(connection)
         if row is None and not required:
             continue
         status = (row.get("status") or "active") if row else "not_connected"
@@ -545,7 +554,7 @@ def list_source_credentials(user: dict = Depends(get_current_user)) -> list[Sour
                 status=status,
                 display_key=row.get("display_key") if row else None,
                 updated_at=_iso(row.get("updated_at")) if row else None,
-                required=any_bigquery_passthrough() if connection == "bigquery" else False,
+                required=_required(connection),
             )
         )
     return out
