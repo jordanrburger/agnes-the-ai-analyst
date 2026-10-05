@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-09-30-chat-data-overview-in-workspace-design.md`
 
+> **Comments in the code below.** The code blocks in this plan were written before the repository's no-comments rule (`CLAUDE.md` → *No comments in code*). Their comments and module docstrings explain the step to the reader of the plan; they are not part of the code. When implementing, leave them out and put the reasoning in the PR description. The implementation in #3340 does.
+
 ## Global Constraints
 
 - Everything is gated by the switch `chat_data_overview` (`features.chat_data_overview`), default **off**. With it off, the archive and the rendered prompt are byte-identical to today.
