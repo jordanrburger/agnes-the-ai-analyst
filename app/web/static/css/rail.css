@@ -729,6 +729,20 @@ html[data-ui-layout="rail"] .agnes-search-row {
 html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] {
     background: var(--ds-surface-sunken);
 }
+@media (forced-colors: active) {
+    html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
+    }
+}
+html[data-ui-layout="rail"] .agnes-search-status {
+    padding: 4px 16px 10px;
+    font-size: 13px;
+    color: var(--ds-text-muted);
+}
+html[data-ui-layout="rail"] .agnes-search-status[hidden] {
+    display: none;
+}
 html[data-ui-layout="rail"] .agnes-search-row-ico {
     width: 16px;
     height: 16px;
@@ -758,11 +772,6 @@ html[data-ui-layout="rail"] .agnes-search-row-sub {
 html[data-ui-layout="rail"] .agnes-search-row-where {
     flex: none;
     font-size: 11.5px;
-    color: var(--ds-text-muted);
-}
-html[data-ui-layout="rail"] .agnes-search-note {
-    padding: 10px;
-    font-size: 13px;
     color: var(--ds-text-muted);
 }
 html[data-ui-layout="rail"] .agnes-search-foot {
@@ -1265,6 +1274,11 @@ html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn:focus-visible {
     html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn {
         opacity: 1;
     }
+    html[data-ui-layout="rail"] .rail-i-kbd,
+    html[data-ui-layout="rail"] .agnes-search-esc,
+    html[data-ui-layout="rail"] .agnes-search-foot {
+        display: none;
+    }
 }
 
 /* No date-group header rules here any more, and none should come back: neither
@@ -1310,6 +1324,19 @@ html[data-ui-layout="rail"] .rail-history-all {
 html[data-ui-layout="rail"] .rail-history-all:hover {
     background: var(--rail-hover-bg);
     color: var(--ds-text-secondary);
+}
+
+html[data-ui-layout="rail"] .rail-history-all--pinned {
+    display: none;
+}
+
+html[data-ui-layout="rail"] .rail-history-body:has(> #rail-chats[hidden]) .rail-history-all--pinned {
+    display: inline;
+}
+
+html[data-ui-layout="rail"] .rail-history-all[aria-current="page"] {
+    color: var(--ds-primary-dark);
+    font-weight: 600;
 }
 
 html[data-ui-layout="rail"] .rail-history-all:focus-visible {
@@ -1363,6 +1390,17 @@ html[data-ui-layout="rail"] .rail-admin-nav__sections {
     margin-top: 6px;
     padding-right: 2px;
     overflow-y: auto;
+    --rail-fade: 20px;
+    --rail-fade-top: 0px;
+    --rail-fade-bottom: 0px;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, black var(--rail-fade-top), black calc(100% - var(--rail-fade-bottom)), transparent 100%);
+            mask-image: linear-gradient(to bottom, transparent 0, black var(--rail-fade-top), black calc(100% - var(--rail-fade-bottom)), transparent 100%);
+}
+html[data-ui-layout="rail"] .rail-admin-nav__sections.is-fade-top {
+    --rail-fade-top: var(--rail-fade);
+}
+html[data-ui-layout="rail"] .rail-admin-nav__sections.is-fade-bottom {
+    --rail-fade-bottom: var(--rail-fade);
 }
 html[data-ui-layout="rail"] .rail-admin-nav__label {
     margin: 10px 0 2px;
@@ -1429,15 +1467,6 @@ html[data-ui-layout="rail"] .rail-admin-group__label {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-}
-html[data-ui-layout="rail"] .rail-admin-group__gloss {
-    font-size: 11.5px;
-    font-weight: 400;
-    line-height: 1.3;
-    color: var(--ds-text-muted);
-}
-html[data-ui-layout="rail"] .rail-admin-group__link.on .rail-admin-group__gloss {
-    color: var(--ds-primary-dark);
 }
 html[data-ui-layout="rail"] .rail-admin-group--docs {
     margin-top: auto;
@@ -3319,6 +3348,9 @@ html[data-ui-layout="rail"] .rail-overflow {
        logo — so the sweep demands an explicit rule per control, and these
        state what the bar actually needs rather than restating a default:
        the wordmark never shrinks as items are added. */
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-i-kbd {
+        display: none;
+    }
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-logo {
         flex: 0 0 auto;
     }

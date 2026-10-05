@@ -77,8 +77,8 @@
    throwaway prototype: an unscoped `.rail.rail-topbar > *` rule turns the
    inline `<script>` tags below into flex items and prints their source as
    visible text in the bar. #}
-{% set _admin_mode = _admin_page and nav_style != 'topbar' and session.user.is_admin %}
-<nav class="rail{% if _admin_mode %} rail-admin-mode{% endif %}{% if nav_style == 'topbar' %} rail-topbar{% endif %}{% if named_browse_destinations %} rail-flat{% endif %}" aria-label="Primary"
+{% set _admin_mode = _admin_page and nav_style != 'topbar' and session.user.is_admin and 'member' not in dev_preview_on %}
+<nav class="rail{% if _admin_mode %} rail-admin-mode{% endif %}{% if nav_style == 'topbar' %} rail-topbar{% endif %}{% if named_browse_destinations %} rail-flat{% endif %}" aria-label="{{ 'Admin' if _admin_mode else 'Primary' }}"
      data-rail-context="{{ 'admin' if _admin_page else 'app' }}"
      {# What to call the DEFAULT agent in the conversation list. Its row is
         literally named "Default", so the instance's own short brand is the
@@ -553,14 +553,14 @@
             </a>
             <div class="rail-history-body" id="rail-history-body">
                 <section class="rail-chatsec" id="rail-pinned" hidden>
-                    <h2 class="rail-chatsec-hd"><span class="rail-chatsec-title">Pinned</span></h2>
+                    <h2 class="rail-chatsec-hd"><span class="rail-chatsec-title">Pinned</span><a class="rail-history-all rail-history-all--pinned" href="/chats"{% if _path.startswith('/chats') %} aria-current="page"{% endif %}>View all</a></h2>
                     <div class="rail-chatsec-body" id="rail-pinned-body">
                         <ul id="pinned-chat-list" class="cloud-chat-list" role="list"></ul>
                     </div>
                 </section>
 
                 <section class="rail-chatsec" id="rail-chats">
-                    <h2 class="rail-chatsec-hd"><span class="rail-chatsec-title">Recent chats</span><a class="rail-history-all" href="/chats">View all</a></h2>
+                    <h2 class="rail-chatsec-hd"><span class="rail-chatsec-title">Recent chats</span><a class="rail-history-all" href="/chats"{% if _path.startswith('/chats') %} aria-current="page"{% endif %}>View all</a></h2>
                     <div class="rail-chatsec-body" id="rail-chats-body">
                         <ul id="chat-list" class="cloud-chat-list" role="list"></ul>
                         {# Starts hidden; chat.js (/chat) and rail_history.js
@@ -1309,40 +1309,59 @@
     </div>
 </nav>
 {% set _search_pages = [] %}
-{% macro _sp(label, href, where) %}{% set _ = _search_pages.append({'label': label, 'href': href, 'where': where}) %}{% endmacro %}
-{% if can_chat %}{{ _sp('New chat', '/chat', 'Page') }}{{ _sp('Chats', '/chats', 'Page') }}{% endif %}
-{% if can_artifacts %}{{ _sp('Artifacts', '/artifacts', 'Page') }}{{ _sp('Artifacts › Design systems', '/artifacts/design-systems', 'Page') }}{% endif %}
-{% if can_agent_profiles %}{{ _sp('Agents', '/agents', 'Page') }}{{ _sp('Agents › Schedules', '/agents/schedules', 'Page') }}{% endif %}
-{{ _sp('Library', '/library', 'Page') }}
+{% macro _sp(label, href, where, keywords='', sub='') %}{% set _ = _search_pages.append({'label': label, 'href': href, 'where': where, 'keywords': keywords, 'sub': sub}) %}{% endmacro %}
+{% if can_chat %}{{ _sp('New chat', '/chat', 'Page', 'start conversation ask question') }}{{ _sp('Chats', '/chats', 'Page', 'conversations history archived') }}{% endif %}
+{% if can_artifacts %}{{ _sp('Artifacts', '/artifacts', 'Page', 'documents pages dashboards reports published') }}{{ _sp('Artifacts › Design systems', '/artifacts/design-systems', 'Page', 'brand theme colors fonts') }}{% endif %}
+{% if can_agent_profiles %}{{ _sp('Agents', '/agents', 'Page', 'assistants') }}{{ _sp('Agents › Schedules', '/agents/schedules', 'Page', 'scheduled runs automations recurring') }}{{ _sp('New agent', '/agents?new=1', 'Page', 'create build agent') }}{% endif %}
+{{ _sp('Library', '/library', 'Page', 'data knowledge skills plugins files') }}
 {% if named_browse_destinations %}
-{{ _sp('Marketplace', '/marketplace', 'Page') }}{{ _sp('Data packages', '/data-packages', 'Page') }}{{ _sp('Memory', '/memory', 'Page') }}
+{{ _sp('Marketplace', '/marketplace', 'Page', 'plugins skills install') }}{{ _sp('Data packages', '/data-packages', 'Page', 'tables datasets') }}{{ _sp('Memory', '/memory', 'Page', 'knowledge facts') }}
 {% else %}
-{{ _sp('Library › Data packages', '/library?section=data_package', 'Page') }}{{ _sp('Library › Memory', '/library?section=memory_domain', 'Page') }}{{ _sp('Library › Skills', '/library?section=skill', 'Page') }}{{ _sp('Library › Plugins', '/library?section=plugin', 'Page') }}{{ _sp('Library › Recipes', '/library?section=recipe', 'Page') }}{{ _sp('Library › Connections', '/library?section=mcp_source', 'Page') }}{{ _sp('Marketplace', '/library?scope=available', 'Page') }}
+{{ _sp('Library › Data packages', '/library?section=data_package', 'Page', 'tables datasets') }}{{ _sp('Library › Memory', '/library?section=memory_domain', 'Page', 'knowledge facts') }}{{ _sp('Library › Skills', '/library?section=skill', 'Page') }}{{ _sp('Library › Plugins', '/library?section=plugin', 'Page') }}{{ _sp('Library › Recipes', '/library?section=recipe', 'Page', 'queries analyses') }}{{ _sp('Library › Connections', '/library?section=mcp_source', 'Page', 'mcp tools servers') }}{{ _sp('Marketplace', '/library?scope=available', 'Page', 'plugins skills install browse') }}
 {% endif %}
-{% if can_wallet %}{{ _sp('Wallet', '/wallet', 'Page') }}{% endif %}
-{{ _sp('Activity center', '/me/activity', 'Account') }}
-{{ _sp('Memory mining', '/me/memory-mining', 'Account') }}
-{{ _sp('Profile', '/me/profile', 'Account') }}
-{{ _sp('Change password', '/auth/password/change', 'Account') }}
-{{ _sp('API tokens', '/auth/tokens', 'Account') }}
-{{ _sp('My connections', '/me/connections', 'Account') }}
-{% if can_mcp_connector_ui %}{{ _sp('Connect editor', '/mcp-connect', 'Account') }}{% endif %}
-{% if can_artifacts %}{{ _sp('My watches', '/me/artifact-watches', 'Account') }}{% endif %}
-{{ _sp('Take ' ~ instance_brand_short ~ ' to your tools', '/how-it-works#connect', 'Account') }}
-{{ _sp('How ' ~ instance_brand_short ~ ' works', '/how-it-works', 'Help') }}
-{{ _sp('Documentation', '/documentation', 'Help') }}
-{{ _sp('API docs', '/documentation/api', 'Help') }}
-{{ _sp('What’s new', '/whats-new', 'Help') }}
-{% if can_news %}{{ _sp('News', '/news', 'Help') }}{% endif %}
-{% if can_report_issue %}{{ _sp('My reports', '/me/issues', 'Help') }}{% endif %}
+{% if can_wallet %}{{ _sp('Wallet', '/wallet', 'Page', 'balance purchases spending') }}{% endif %}
+{{ _sp('Activity center', '/me/activity', 'Account', 'usage history my activity') }}
+{{ _sp('Memory mining', '/me/memory-mining', 'Account', 'consent suggestions from my chats') }}
+{{ _sp('Profile', '/me/profile', 'Account', 'account settings name') }}
+{{ _sp('Change password', '/auth/password/change', 'Account', 'reset password') }}
+{{ _sp('API tokens', '/me/profile#tokens', 'Account', 'personal access token pat key') }}
+{{ _sp('My connections', '/me/connections', 'Account', 'oauth integrations accounts') }}
+{% if can_mcp_connector_ui %}{{ _sp('Connect editor', '/mcp-connect', 'Account', 'mcp token editor') }}{% endif %}
+{% if can_artifacts %}{{ _sp('My watches', '/me/artifact-watches', 'Account', 'notifications following subscriptions') }}{% endif %}
+{{ _sp('Take ' ~ instance_brand_short ~ ' to your tools', '/how-it-works#connect', 'Help', 'mcp cli claude code connect integrate') }}
+{{ _sp('How ' ~ instance_brand_short ~ ' works', '/how-it-works', 'Help', 'tour guide onboarding') }}
+{{ _sp('Documentation', '/documentation', 'Help', 'help docs guide manual') }}
+{{ _sp('API docs', '/documentation/api', 'Help', 'swagger redoc reference') }}
+{{ _sp('What’s new', '/whats-new', 'Help', 'changelog release notes') }}
+{% if can_news %}{{ _sp('News', '/news', 'Help', 'announcements') }}{% endif %}
+{% if can_report_issue %}{{ _sp('My reports', '/me/issues', 'Help', 'issues bugs problems') }}{% endif %}
 {% if session.user.is_admin and 'member' not in dev_preview_on %}
-{{ _sp(admin_nav_home['label'], admin_nav_home['href'], 'Admin') }}
+{% set _admin_keywords = {
+     '/admin': 'dashboard setup needs you',
+     '/admin/users': 'users accounts members invite',
+     '/admin/tokens': 'tokens pat service accounts',
+     '/admin/data-sources': 'connections sources connectors',
+     '/admin/tables': 'tables register',
+     '/admin/access': 'groups permissions grants simulate view as',
+     '/admin/server-config': 'settings configuration instance',
+     '/admin/datasource-credentials': 'secrets credentials vault',
+     '/admin/telemetry': 'usage cost',
+     '/admin/activity': 'audit log history',
+     '/admin/corporate-memory': 'memory knowledge review',
+   } %}
+{{ _sp(admin_nav_home['label'], admin_nav_home['href'], 'Admin', _admin_keywords.get(admin_nav_home['href'], '')) }}
 {% for section in admin_nav_visible_sections() %}
-{% if section.get('href') %}{{ _sp(section['label'], section['href'], 'Admin') }}{% endif %}
+{% if section.get('href') %}{{ _sp(section['label'], section['href'], 'Admin', _admin_keywords.get(section['href'], '')) }}{% endif %}
 {% for entry in (section.get('tabs') or section.get('items') or []) %}
-{% if entry['label'] != section['label'] or not section.get('href') %}{{ _sp(section['label'] ~ ' › ' ~ entry['label'], entry['href'], 'Admin') }}{% endif %}
+{% if entry['label'] != section['label'] or not section.get('href') %}{{ _sp(section['label'] ~ ' › ' ~ entry['label'], entry['href'], 'Admin', _admin_keywords.get(entry['href'], ''), entry.get('gloss', '')) }}{% endif %}
 {% endfor %}
 {% endfor %}
+{{ _sp('Sync', '/admin/sync', 'Admin', 'sync runs jobs schedule') }}
+{{ _sp('Extraction fleet', '/admin/extraction', 'Admin', 'extraction workers') }}
+{{ _sp('Semantic layer health', '/admin/semantic-layer', 'Admin', 'semantic model definitions metrics') }}
+{{ _sp('Ontology builder', '/admin/ontology', 'Admin', 'ontology entities graph') }}
+{{ _sp('Database backend', '/admin/database', 'Admin', 'database duckdb postgres migrate') }}
+{{ _sp('Store lint', '/admin/store/lint', 'Admin', 'lint checks findings skills') }}
 {% endif %}
 <dialog class="agnes-search" id="agnes-search" aria-label="Search"
         data-can-chat="{{ '1' if can_chat else '0' }}"
@@ -1355,10 +1374,11 @@
                role="combobox" aria-expanded="true" aria-haspopup="listbox"
                aria-controls="globalSearchResults" aria-autocomplete="list"
                autocomplete="off" spellcheck="false"
-               placeholder="{% if can_chat %}Search anything, or ask {{ instance_brand_short or 'Agnes' }} a question…{% else %}Search anything…{% endif %}">
+               placeholder="{% if can_chat %}Search or ask {{ instance_brand_short or 'Agnes' }}…{% else %}Search…{% endif %}">
         <kbd class="agnes-search-esc">Esc</kbd>
     </div>
     <div class="agnes-search-results" id="globalSearchResults" role="listbox" aria-label="Search results"></div>
+    <div class="agnes-search-status" id="globalSearchStatus" role="status" aria-live="polite" hidden></div>
     <div class="agnes-search-foot" aria-hidden="true">
         <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
         <span><kbd>↵</kbd> open</span>

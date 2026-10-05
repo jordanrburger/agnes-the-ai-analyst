@@ -155,9 +155,15 @@
   // this through `window.railChatSections.sync()` after it re-renders.
 
   function railSectionsSync() {
+    const rowsIn = (id) => {
+      const el = document.getElementById(id);
+      return el ? el.querySelectorAll("li[data-id]").length : 0;
+    };
+    const pinnedRows = rowsIn("pinned-chat-list");
     const pinnedSec = document.getElementById("rail-pinned");
-    const pinnedList = document.getElementById("pinned-chat-list");
-    if (pinnedSec) pinnedSec.hidden = !(pinnedList && pinnedList.querySelector("li[data-id]"));
+    const recentSec = document.getElementById("rail-chats");
+    if (pinnedSec) pinnedSec.hidden = pinnedRows === 0;
+    if (recentSec) recentSec.hidden = rowsIn("chat-list") === 0 && pinnedRows > 0;
     syncHistoryFade();
   }
 

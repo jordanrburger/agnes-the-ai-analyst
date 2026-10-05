@@ -1,9 +1,193 @@
 (function () {
   "use strict";
 
+  const KNOWLEDGE_LABELS = { table: "Table", metric: "Metric", glossary: "Term", knowledge: "Knowledge", chunk: "Document" };
+
+  function fold(text) {
+    return String(text || "").toLowerCase().replace(/[‘’'`]/g, "");
+  }
+
+  function words(query) {
+    return fold(query).split(/\s+/).filter(Boolean);
+  }
+
+  function matches(text, terms) {
+    const hay = fold(text);
+    return terms.every((t) => hay.indexOf(t) !== -1);
+  }
+
+  function looksLikeQuestion(query) {
+    return /\?\s*$/.test(query) || words(query).length >= 3;
+  }
+
+  function titleFirst(rows, query) {
+    const needle = fold(query).trim();
+    const rank = (row) => {
+      const at = fold(row.title).indexOf(needle);
+      return at === 0 ? 0 : at !== -1 ? 1 : 2;
+    };
+    return rows
+      .map((row, i) => ({ row: row, i: i, r: rank(row) }))
+      .sort((a, b) => a.r - b.r || a.i - b.i)
+      .map((x) => x.row);
+  }
+
+  function plainText(html) {
+    if (!html) return "";
+    const text =
+      typeof DOMParser === "function"
+        ? new DOMParser().parseFromString(String(html), "text/html").body.textContent
+        : String(html).replace(/<[^>]*>/g, "");
+    return text.replace(/\s+/g, " ").trim();
+  }
+
+  function localPath(path) {
+    return typeof path === "string" && path.charAt(0) === "/" && path.charAt(1) !== "/" ? path : null;
+  }
+
+  function knowledgeHref(hit) {
+    const own = localPath(hit.open && hit.open.path);
+    if (own) return own;
+    if (hit.type === "table") return hit.table_id ? "/catalog/t/" + encodeURIComponent(hit.table_id) : "/catalog";
+    if (hit.type === "metric") return "/semantic-layer?tab=all_metrics";
+    if (hit.type === "glossary") return "/semantic-layer?tab=all_glossary";
+    if (hit.type === "knowledge") return "/corporate-memory";
+    if (hit.type === "chunk") return "/library";
+    return null;
+  }
+
+  function knowledgeTitle(hit) {
+    if (hit.type === "table") return hit.name || "Untitled table";
+    if (hit.type === "metric") return hit.display_name || hit.name || "Metric";
+    if (hit.type === "glossary") return hit.term || "Term";
+    if (hit.type === "knowledge") return hit.title || "Untitled";
+    if (hit.type === "chunk") return hit.filename || "Document";
+    return "";
+  }
+
+  function knowledgeSub(hit) {
+    const text = hit.type === "glossary" ? hit.definition : hit.type === "metric" ? hit.description : "";
+    return String(text || "").replace(/\s+/g, " ").trim();
+  }
+
+  function chatRow(s) {
+    return {
+      key: "chat:" + s.id,
+      icon: "chat",
+      title: s.title || "Untitled chat",
+      where: "Chat",
+      href: "/chat?session=" + encodeURIComponent(s.id),
+      chatId: s.id,
+    };
+  }
+
+  function askRow(text, label, askLabel) {
+    return {
+      key: "ask:" + text,
+      icon: "ask",
+      kicker: label ? "" : askLabel,
+      title: label || text,
+      where: "Chat",
+      href: "/chat?q=" + encodeURIComponent(text),
+      ask: true,
+    };
+  }
+
+  function pageRow(p) {
+    return { key: "page:" + p.href, icon: "page", title: p.label, sub: p.sub || "", where: p.where, href: p.href };
+  }
+
+  function buildGroups(query, st) {
+    const groups = [];
+    const terms = words(query);
+    const chats = st.chats || [];
+    if (!terms.length) {
+      if (st.canChat && st.suggestions && st.suggestions.length) {
+        groups.push({ label: st.askLabel, rows: st.suggestions.map((s) => askRow(s.action.text, s.label, st.askLabel)) });
+      }
+      const recent = chats.filter((s) => !s.unattended).slice(0, 5).map(chatRow);
+      if (recent.length) groups.push({ label: "Recent chats", rows: recent });
+      const primary = (st.pages || []).filter((p) => p.where === "Page" && p.label.indexOf("›") === -1).map(pageRow);
+      if (primary.length) groups.push({ label: "Go to", rows: primary });
+      return groups;
+    }
+    const pageHits = titleFirst(
+      (st.pages || []).filter((p) => matches([p.label, p.where, p.keywords, p.sub].join(" "), terms)).map(pageRow),
+      query
+    ).slice(0, 6);
+    if (pageHits.length) groups.push({ label: "Pages", rows: pageHits });
+    const chatHits = titleFirst(chats.filter((s) => matches(s.title, terms)).map(chatRow), query).slice(0, 5);
+    if (chatHits.length) groups.push({ label: "Chats", rows: chatHits });
+    const agentHits = titleFirst(
+      (st.agents || [])
+        .filter((a) => matches((a.name || "") + " " + (a.description || ""), terms))
+        .map((a) => ({
+          key: "agent:" + a.id,
+          icon: "agent",
+          title: a.name || a.slug || "Agent",
+          sub: a.description || "",
+          where: "Agent",
+          href: "/agents?open=" + encodeURIComponent(a.id),
+        })),
+      query
+    ).slice(0, 5);
+    if (agentHits.length) groups.push({ label: "Agents", rows: agentHits });
+    const server = st.server || {};
+    if (server.query === query) {
+      const artifactRows = titleFirst(
+        (server.artifacts || []).map((a) => ({
+          key: "artifact:" + a.id,
+          icon: "artifact",
+          title: a.title || "Untitled artifact",
+          sub: plainText(a.search_snippet) || (a.owner_name ? "By " + a.owner_name : ""),
+          where: "Artifact",
+          href: "/artifacts/" + encodeURIComponent(a.id),
+        })),
+        query
+      );
+      if (artifactRows.length) groups.push({ label: "Artifacts", rows: artifactRows });
+      const libraryRows = titleFirst(
+        (server.library || []).map((item) => ({
+          key: "library:" + item.row.key,
+          icon: "library",
+          title: item.row.name,
+          sub: item.row.description || "",
+          where: item.section,
+          href: item.row.detail_path,
+        })),
+        query
+      );
+      if (libraryRows.length) groups.push({ label: "Library", rows: libraryRows });
+      const knowledgeRows = titleFirst(
+        (server.knowledge || []).map((hit, i) => ({
+          key: "knowledge:" + hit.type + ":" + i + ":" + knowledgeTitle(hit),
+          icon: "data",
+          title: knowledgeTitle(hit),
+          sub: knowledgeSub(hit),
+          where: KNOWLEDGE_LABELS[hit.type],
+          href: knowledgeHref(hit),
+        })),
+        query
+      );
+      if (knowledgeRows.length) groups.push({ label: "Data and knowledge", rows: knowledgeRows });
+    }
+    if (st.canChat) {
+      const needle = fold(query).trim();
+      const named = groups.some((g) => g.rows.some((r) => fold(r.title).indexOf(needle) !== -1));
+      const ask = { label: st.askLabel, rows: [askRow(query, "", st.askLabel)] };
+      if (looksLikeQuestion(query) && !named) groups.unshift(ask);
+      else groups.push(ask);
+    }
+    return groups;
+  }
+
+  window.AgnesSearch = { buildGroups: buildGroups, fold: fold, looksLikeQuestion: looksLikeQuestion, knowledgeHref: knowledgeHref };
+
+  if (typeof document === "undefined") return;
   const dialog = document.getElementById("agnes-search");
   const input = document.getElementById("global-search");
   const list = document.getElementById("globalSearchResults");
+  const status = document.getElementById("globalSearchStatus");
   if (!dialog || !input || !list || typeof dialog.showModal !== "function") return;
 
   const askLabel = dialog.dataset.askLabel || "";
@@ -15,7 +199,6 @@
 
   const DEBOUNCE_MS = 200;
   const SERVER_MIN_CHARS = 2;
-  const KNOWLEDGE_LABELS = { table: "Table", metric: "Metric", glossary: "Term", knowledge: "Knowledge", chunk: "Document" };
   const ICONS = {
     ask: '<path d="M12 3.5 13.9 9 19.5 12 13.9 15 12 20.5 10.1 15 4.5 12 10.1 9z"/>',
     page: '<path d="M5 12h14M13 6l6 6-6 6"/>',
@@ -26,8 +209,6 @@
     data: '<ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6"/>',
   };
 
-  let chatsPromise = null;
-  let agentsPromise = null;
   let suggestionsPromise = null;
   let chats = [];
   let agents = [];
@@ -40,6 +221,7 @@
   let active = 0;
   let moved = false;
   let returnFocus = null;
+  let pressedOnBackdrop = false;
 
   document.querySelectorAll("[data-search-shortcut]").forEach((el) => {
     el.textContent = isMac ? "⌘K" : "Ctrl K";
@@ -68,31 +250,21 @@
 
   function loadChats() {
     if (!canChat) return Promise.resolve();
-    if (!chatsPromise) {
-      chatsPromise = getJSON("/api/chat/sessions")
-        .then((data) => {
-          const all = Array.isArray(data) ? data : (data && data.sessions) || [];
-          chats = all.filter((s) => s && s.message_count !== 0);
-        })
-        .catch(() => {
-          chatsPromise = null;
-        });
-    }
-    return chatsPromise;
+    return getJSON("/api/chat/sessions")
+      .then((data) => {
+        const all = Array.isArray(data) ? data : (data && data.sessions) || [];
+        chats = all.filter((s) => s && s.message_count !== 0);
+      })
+      .catch(() => undefined);
   }
 
   function loadAgents() {
     if (!canAgents) return Promise.resolve();
-    if (!agentsPromise) {
-      agentsPromise = getJSON("/api/v1/agents")
-        .then((data) => {
-          agents = Array.isArray(data) ? data : (data && data.data) || [];
-        })
-        .catch(() => {
-          agentsPromise = null;
-        });
-    }
-    return agentsPromise;
+    return getJSON("/api/v1/agents")
+      .then((data) => {
+        agents = Array.isArray(data) ? data : (data && data.data) || [];
+      })
+      .catch(() => undefined);
   }
 
   function loadSuggestions() {
@@ -110,42 +282,6 @@
         });
     }
     return suggestionsPromise;
-  }
-
-  function words(query) {
-    return query.toLowerCase().split(/\s+/).filter(Boolean);
-  }
-
-  function matches(text, terms) {
-    const hay = String(text || "").toLowerCase();
-    return terms.every((t) => hay.indexOf(t) !== -1);
-  }
-
-  function looksLikeQuestion(query) {
-    return /\?\s*$/.test(query) || words(query).length >= 3;
-  }
-
-  function knowledgeHref(hit) {
-    if (hit.type === "table") return hit.table_id ? "/catalog/t/" + encodeURIComponent(hit.table_id) : "/catalog";
-    if (hit.type === "metric") return "/semantic-layer?tab=all_metrics";
-    if (hit.type === "glossary") return "/semantic-layer?tab=all_glossary";
-    if (hit.type === "knowledge") return "/corporate-memory";
-    if (hit.type === "chunk") return "/library";
-    return null;
-  }
-
-  function knowledgeTitle(hit) {
-    if (hit.type === "table") return hit.name || "Untitled table";
-    if (hit.type === "metric") return hit.display_name || hit.name || "Metric";
-    if (hit.type === "glossary") return hit.term || "Term";
-    if (hit.type === "knowledge") return hit.title || "Untitled";
-    if (hit.type === "chunk") return hit.filename || "Document";
-    return "";
-  }
-
-  function knowledgeSub(hit) {
-    const text = hit.type === "glossary" ? hit.definition : hit.type === "metric" ? hit.description : "";
-    return String(text || "").replace(/\s+/g, " ").trim();
   }
 
   function runServerSearch(query) {
@@ -166,7 +302,7 @@
         ((data && data.tabs) || []).forEach((tab) => {
           (tab.sections || []).forEach((section) => {
             (section.rows || []).forEach((row) => {
-              if (row && row.name && row.detail_path) found.push({ row: row, section: section.label || "" });
+              if (row && row.name && localPath(row.detail_path)) found.push({ row: row, section: section.label || "" });
             });
           });
         });
@@ -188,106 +324,6 @@
     });
   }
 
-  function chatRow(s) {
-    return {
-      key: "chat:" + s.id,
-      icon: "chat",
-      title: s.title || "Untitled chat",
-      where: "Chat",
-      href: "/chat?session=" + encodeURIComponent(s.id),
-      chatId: s.id,
-    };
-  }
-
-  function askRow(text, label) {
-    return {
-      key: "ask:" + text,
-      icon: "ask",
-      kicker: askLabel,
-      title: label || text,
-      where: "Chat",
-      href: "/chat?q=" + encodeURIComponent(text),
-      ask: true,
-    };
-  }
-
-  function pageRow(p) {
-    return { key: "page:" + p.href, icon: "page", title: p.label, where: p.where, href: p.href };
-  }
-
-  function buildGroups(query) {
-    const groups = [];
-    const terms = words(query);
-    if (!terms.length) {
-      if (canChat && suggestions.length) {
-        groups.push({ label: askLabel, rows: suggestions.map((s) => askRow(s.action.text, s.label)) });
-      }
-      const recent = chats.slice(0, 5).map(chatRow);
-      if (recent.length) groups.push({ label: "Recent chats", rows: recent });
-      const primary = pages.filter((p) => p.where === "Page" && p.label.indexOf("›") === -1).map(pageRow);
-      if (primary.length) groups.push({ label: "Go to", rows: primary });
-      return groups;
-    }
-    const question = canChat && looksLikeQuestion(query);
-    if (question) groups.push({ label: askLabel, rows: [askRow(query)] });
-    const pageHits = pages
-      .filter((p) => matches(p.label + " " + p.where, terms))
-      .sort((a, b) => {
-        const first = terms[0];
-        const aw = a.label.toLowerCase().indexOf(first) === 0 ? 0 : 1;
-        const bw = b.label.toLowerCase().indexOf(first) === 0 ? 0 : 1;
-        return aw - bw;
-      })
-      .slice(0, 6)
-      .map(pageRow);
-    if (pageHits.length) groups.push({ label: "Pages", rows: pageHits });
-    const chatHits = chats.filter((s) => matches(s.title, terms)).slice(0, 5).map(chatRow);
-    if (chatHits.length) groups.push({ label: "Chats", rows: chatHits });
-    const agentHits = agents
-      .filter((a) => matches((a.name || "") + " " + (a.description || ""), terms))
-      .slice(0, 5)
-      .map((a) => ({
-        key: "agent:" + a.id,
-        icon: "agent",
-        title: a.name || a.slug || "Agent",
-        sub: a.description || "",
-        where: "Agent",
-        href: "/agents?open=" + encodeURIComponent(a.id),
-      }));
-    if (agentHits.length) groups.push({ label: "Agents", rows: agentHits });
-    if (server.query === query) {
-      const artifactRows = server.artifacts.map((a) => ({
-        key: "artifact:" + a.id,
-        icon: "artifact",
-        title: a.title || "Untitled artifact",
-        sub: a.owner_name ? "By " + a.owner_name : "",
-        where: "Artifact",
-        href: "/artifacts/" + encodeURIComponent(a.id),
-      }));
-      if (artifactRows.length) groups.push({ label: "Artifacts", rows: artifactRows });
-      const libraryRows = server.library.map((item) => ({
-        key: "library:" + item.row.key,
-        icon: "library",
-        title: item.row.name,
-        sub: item.row.description || "",
-        where: item.section,
-        href: item.row.detail_path,
-      }));
-      if (libraryRows.length) groups.push({ label: "Library", rows: libraryRows });
-      const knowledgeRows = server.knowledge.map((hit, i) => ({
-        key: "knowledge:" + hit.type + ":" + i + ":" + knowledgeTitle(hit),
-        icon: "data",
-        title: knowledgeTitle(hit),
-        sub: knowledgeSub(hit),
-        where: KNOWLEDGE_LABELS[hit.type],
-        href: knowledgeHref(hit),
-      }));
-      if (knowledgeRows.length) groups.push({ label: "Data and knowledge", rows: knowledgeRows });
-    }
-    if (canChat && !question) groups.push({ label: askLabel, rows: [askRow(query)] });
-    return groups;
-  }
-
   function icon(name) {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", "agnes-search-row-ico");
@@ -302,17 +338,24 @@
     return svg;
   }
 
-  function note(text) {
-    const el = document.createElement("div");
-    el.className = "agnes-search-note";
-    el.textContent = text;
-    return el;
+  function setStatus(text) {
+    if (!status) return;
+    status.textContent = text;
+    status.hidden = !text;
   }
 
   function render() {
     const query = input.value.trim();
     const previous = moved && rows[active] ? rows[active].key : null;
-    const groups = buildGroups(query);
+    const groups = buildGroups(query, {
+      canChat: canChat,
+      askLabel: askLabel,
+      pages: pages,
+      chats: chats,
+      agents: agents,
+      suggestions: suggestions,
+      server: server,
+    });
     rows = [];
     list.textContent = "";
     groups.forEach((group, gi) => {
@@ -375,11 +418,12 @@
       });
       list.appendChild(wrap);
     });
-    const terms = words(query);
+    const terms = query ? query.split(/\s+/).filter(Boolean) : [];
     const searching = query.length >= SERVER_MIN_CHARS && (server.query !== query || server.pending);
-    if (searching) list.appendChild(note("Searching…"));
-    else if (terms.length && server.failed && server.query === query) list.appendChild(note("Some results could not be loaded. Try again."));
-    if (!rows.length && !searching) list.appendChild(note(terms.length ? "No matches." : "Nothing to show yet."));
+    if (searching) setStatus("Searching…");
+    else if (terms.length && server.failed && server.query === query) setStatus("Some results could not be loaded. Try again.");
+    else if (!rows.length) setStatus(terms.length ? "No matches." : "Nothing to show yet.");
+    else setStatus("");
     const keep = previous ? rows.findIndex((r) => r.key === previous) : -1;
     setActive(keep >= 0 ? keep : 0, false);
   }
@@ -451,8 +495,13 @@
     returnFocus = null;
   });
 
+  dialog.addEventListener("pointerdown", (e) => {
+    pressedOnBackdrop = e.target === dialog;
+  });
+
   dialog.addEventListener("click", (e) => {
-    if (e.target === dialog) close();
+    if (e.target === dialog && pressedOnBackdrop) close();
+    pressedOnBackdrop = false;
   });
 
   input.addEventListener("input", () => {
@@ -462,6 +511,7 @@
   });
 
   input.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       moved = true;
@@ -470,7 +520,7 @@
       e.preventDefault();
       moved = true;
       setActive(active - 1, true);
-    } else if (e.key === "Enter" && !e.isComposing) {
+    } else if (e.key === "Enter") {
       e.preventDefault();
       choose(active);
     }

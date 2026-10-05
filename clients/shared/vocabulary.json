@@ -96,7 +96,7 @@
       }
     },
     "rail.search_placeholder": {
-      "text": "Search anything, or ask {brand} a question\u2026",
+      "text": "Search or ask {brand}\u2026",
       "vars": ["brand"],
       "web": {
         "file": "app/web/templates/_app_rail.html",

@@ -98,7 +98,16 @@
   // so it runs after the document is parsed and the assignment lands in the
   // same frame the column first paints in, before the browser has shown it.
   const scroller = nav.querySelector("[data-admin-nav-scroll]");
+  function syncFade() {
+    if (!scroller) return;
+    const top = scroller.scrollTop;
+    scroller.classList.toggle("is-fade-top", top > 2);
+    scroller.classList.toggle("is-fade-bottom", top + scroller.clientHeight < scroller.scrollHeight - 2);
+  }
   if (scroller) {
+    scroller.addEventListener("scroll", syncFade, { passive: true });
+    window.addEventListener("resize", syncFade);
+    nav.addEventListener("click", () => requestAnimationFrame(syncFade));
     try {
       const saved = parseInt(sessionStorage.getItem(SCROLL_STORAGE_KEY) || "0", 10);
       // Only when it is a real offset AND the column can actually scroll that
@@ -128,4 +137,5 @@
     // — the navigation this exists for — persists eagerly too.
     scroller.addEventListener("click", persist);
   }
+  syncFade();
 })();

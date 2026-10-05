@@ -36,7 +36,15 @@
         const last = sessionStorage.getItem(key);
         if (last && last.charAt(0) === "/" && last.charAt(1) !== "/") back.setAttribute("href", last);
       } else if (rail.getAttribute("data-rail-context") === "app") {
-        sessionStorage.setItem(key, location.pathname + location.search);
+        const remember = () => sessionStorage.setItem(key, location.pathname + location.search);
+        remember();
+        window.addEventListener("pagehide", () => {
+          try {
+            remember();
+          } catch (e) {
+            return;
+          }
+        });
       }
     } catch (e) {
       return;

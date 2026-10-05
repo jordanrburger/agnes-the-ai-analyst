@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SEARCH_JS = ROOT / "app" / "web" / "static" / "js" / "global_search.js"
+
+PAGES = [
+    {"label": "New chat", "href": "/chat", "where": "Page", "keywords": "start conversation", "sub": ""},
+    {"label": "Library", "href": "/library", "where": "Page", "keywords": "", "sub": ""},
+    {"label": "What’s new", "href": "/whats-new", "where": "Help", "keywords": "changelog", "sub": ""},
+    {"label": "People", "href": "/admin/users", "where": "Admin", "keywords": "users accounts", "sub": ""},
+    {"label": "Activity › Audit log", "href": "/admin/activity", "where": "Admin", "keywords": "", "sub": ""},
+]
+
+
+def _groups(query: str, **state) -> list[dict]:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    st = {"canChat": True, "askLabel": "Ask Agnes", "pages": PAGES, "chats": [], "agents": [], "suggestions": []}
+    st.update(state)
+    script = (
+        "global.window = global;\n"
+        + SEARCH_JS.read_text(encoding="utf-8")
+        + "\nconst out = window.AgnesSearch.buildGroups("
+        + json.dumps(query)
+        + ", "
+        + json.dumps(st)
+        + ");\nconsole.log(JSON.stringify(out.map((g) => ({label: g.label, rows: g.rows.map((r) => ({title: r.title, href: r.href, ask: !!r.ask}))}))));"
+    )
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+def _first_row(groups: list[dict]) -> dict:
+    return groups[0]["rows"][0]
+
+
+def test_an_exact_title_beats_asking_for_a_three_word_query():
+    chats = [{"id": "c1", "title": "Q4 weighted pipeline", "message_count": 3}]
+    groups = _groups("Q4 weighted pipeline", chats=chats)
+    assert _first_row(groups)["title"] == "Q4 weighted pipeline"
+    assert groups[-1]["rows"][0]["ask"] is True
+
+
+def test_a_question_with_no_matching_title_asks_first():
+    groups = _groups("which deals slipped this quarter?")
+    assert _first_row(groups)["ask"] is True
+    assert _first_row(groups)["href"] == "/chat?q=which%20deals%20slipped%20this%20quarter%3F"
+
+
+def test_a_short_query_offers_asking_last():
+    groups = _groups("library")
+    assert _first_row(groups)["title"] == "Library"
+    assert groups[-1]["rows"][0]["ask"] is True
+
+
+def test_no_ask_row_without_chat():
+    groups = _groups("which deals slipped this quarter?", canChat=False)
+    assert all(not row["ask"] for g in groups for row in g["rows"])
+
+
+def test_apostrophes_are_ignored_both_ways():
+    for query in ("whats new", "what's new", "what’s new"):
+        titles = [row["title"] for g in _groups(query) for row in g["rows"]]
+        assert "What’s new" in titles, query
+
+
+def test_keywords_find_a_page_by_another_name():
+    titles = [row["title"] for g in _groups("users") for row in g["rows"]]
+    assert "People" in titles
+
+
+def test_title_matches_rank_above_description_matches():
+    server = {
+        "query": "rev",
+        "library": [
+            {
+                "row": {
+                    "key": "a",
+                    "name": "Finance",
+                    "description": "revenue tables",
+                    "detail_path": "/catalog/p/finance",
+                },
+                "section": "Data packages",
+            },
+            {
+                "row": {"key": "b", "name": "revenue-review", "description": "", "detail_path": "/marketplace/x"},
+                "section": "Skills",
+            },
+        ],
+    }
+    library = next(g for g in _groups("rev", server=server) if g["label"] == "Library")
+    assert [row["title"] for row in library["rows"]] == ["revenue-review", "Finance"]
+
+
+def test_the_empty_state_leaves_out_background_runs():
+    chats = [
+        {"id": "r1", "title": "Nightly run", "message_count": 2, "unattended": True},
+        {"id": "c1", "title": "Pipeline review", "message_count": 2},
+    ]
+    recent = next(g for g in _groups("", chats=chats) if g["label"] == "Recent chats")
+    assert [row["title"] for row in recent["rows"]] == ["Pipeline review"]
+
+
+def test_suggested_questions_carry_no_repeated_kicker():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    st = {
+        "canChat": True,
+        "askLabel": "Ask Agnes",
+        "pages": [],
+        "chats": [],
+        "suggestions": [{"label": "Who has access?", "action": {"kind": "prompt", "text": "Explain access"}}],
+    }
+    script = (
+        "global.window = global;\n"
+        + SEARCH_JS.read_text(encoding="utf-8")
+        + "\nconst g = window.AgnesSearch.buildGroups('', "
+        + json.dumps(st)
+        + ");\nconsole.log(JSON.stringify(g[0].rows[0]));"
+    )
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
+    row = json.loads(out.stdout.strip().splitlines()[-1])
+    assert row["title"] == "Who has access?"
+    assert row["kicker"] == ""
+    assert row["href"] == "/chat?q=Explain%20access"
+
+
+def test_knowledge_hits_open_their_own_page_but_only_on_this_site():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    script = (
+        "global.window = global;\n"
+        + SEARCH_JS.read_text(encoding="utf-8")
+        + "\nconst h = window.AgnesSearch.knowledgeHref;\nconsole.log(JSON.stringify(["
+        + "h({type: 'chunk', open: {path: '/library/notes/f/cf_1'}}),"
+        + "h({type: 'chunk', open: {path: '//evil.example/x'}}),"
+        + "h({type: 'table', table_id: 'orders'})]));"
+    )
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
+    assert json.loads(out.stdout.strip().splitlines()[-1]) == ["/library/notes/f/cf_1", "/library", "/catalog/t/orders"]

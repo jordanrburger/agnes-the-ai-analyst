@@ -640,15 +640,7 @@ ADMIN_NAV_OFFNAV: list[dict] = [
     },
     {
         "href": "/admin/database",
-        # A once-per-instance operation that had a permanent row. Every door it
-        # needs already exists and each one opens exactly when the question does:
-        # the command palette (`g d`), and — better — the pages that TELL you the
-        # backend is the problem. `ontology_builder.html` says "this instance is
-        # still on DuckDB … See Database to migrate"; `admin_semantic_layer.html`
-        # links here from four PG-only panels. A migration surface reached from
-        # the page that just refused to work is worth more than a row you scroll
-        # past for months.
-        "reached_from": "the command palette (`g d`), the DuckDB-only notices on "
+        "reached_from": "Search, the DuckDB-only notices on "
         "/admin/ontology, and the PG-only panels on /admin/semantic-layer",
     },
     {

@@ -50,7 +50,7 @@
         </a>
         {% for section in _admin_sections %}
         {% if section.get('divider_before') %}
-        <div class="rail-admin-nav__label" aria-hidden="true"><span>{{ section['divider_before'] }}</span></div>
+        <div class="rail-admin-nav__label"><span>{{ section['divider_before'] }}</span></div>
         {% endif %}
         {% set _sec_open = section['key'] == _active_section_key %}
         {% if section.get('href') %}
@@ -72,7 +72,6 @@
                 {% set _item_on = item['href'] == _active_href %}
                 <a class="rail-admin-group__link{% if _item_on %} on{% endif %}" href="{{ item['href'] }}"{% if _item_on %} aria-current="page"{% endif %}>
                     <span class="rail-admin-group__label">{{ item['label'] }}</span>
-                    {% if item.get('gloss') %}<span class="rail-admin-group__gloss">{{ item['gloss'] }}</span>{% endif %}
                 </a>
                 {% endfor %}
             </div>

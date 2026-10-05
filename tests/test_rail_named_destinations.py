@@ -139,7 +139,7 @@ class TestRailRowsOn:
             rail.index('id="nav-activity"'),
         ]
         assert order == sorted(order), order
-        top = rail.split('class="rail-nav rail-nav-bottom"', 1)[0]
+        top = rail.split('class="rail-nav rail-nav-browse"', 1)[0]
         assert 'id="nav-agents"' in top, "Agents belongs with New chat and Chats under the flat layout"
 
     def test_named_beats_bands(self, seeded_app, monkeypatch):
