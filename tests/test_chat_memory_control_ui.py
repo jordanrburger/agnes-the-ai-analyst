@@ -798,3 +798,42 @@ def test_a_finished_upload_keeps_the_id_the_server_recorded_it_under():
     js = CHAT_JS.read_text(encoding="utf-8")
     ok = js.index("        item.uploadChatId = chatId;\n        item.path = data.workspace_path")
     assert js.index("item.uploadId = data.upload_id || null;", ok) - ok < 200
+
+
+def test_add_uploaded_keeps_the_upload_id_it_is_given():
+    script = (
+        "const MAX_ITEMS = 8; let _items = []; let _seq = 0; const _render = () => {};"
+        " const showToast = () => {}; const _announceUpload = () => {};\n"
+        + _add_uploaded_source()
+        + """
+addUploaded({ uploadName: "a.csv", path: "uploads/a.csv", kind: "data", uploadChatId: "A", uploadId: "cup_1" });
+addUploaded({ uploadName: "b.csv", path: "uploads/b.csv", kind: "data", uploadChatId: "A" });
+console.log(JSON.stringify(_items.map((i) => i.uploadId)));
+"""
+    )
+    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout.strip().splitlines()[-1]) == ["cup_1", None]
+
+
+def test_every_ready_chip_the_composer_gets_carries_its_upload_id():
+    js = CHAT_JS.read_text(encoding="utf-8")
+    calls = [m.start() for m in re.finditer(r"ChatAttachments\.addUploaded\(", js)]
+    assert calls
+    for start in calls:
+        call = js[start : js.index(")", js.index("}", start)) + 1]
+        assert "uploadId" in call, call
+    picker = js.index("id: `att-existing-${data.id}`,")
+    assert "uploadId: data.id," in js[picker : picker + 200]
+    for snapshot in re.finditer(r"\.map\(\(a\) => \(\{ uploadName: a\.uploadName, path: a\.path, kind: a\.kind[^}]*\}\)\)", js):
+        assert "uploadId: a.uploadId" in snapshot.group(0), snapshot.group(0)
+
+
+def test_a_draft_stashed_on_sign_out_keeps_where_its_files_live():
+    js = CHAT_JS.read_text(encoding="utf-8")
+    stash = js[js.index("// Gap C (TEAG-126)") :]
+    rebuild = stash[: stash.index("_recoveredDraftAttachments = [];")]
+    assert "uploadId: a.uploadId || null," in rebuild
+    assert "uploadChatId: a.uploadChatId || null," in rebuild
+    snapshots = re.findall(r"\.map\(\(a\) => \(\{ uploadName: a\.uploadName, path: a\.path, kind: a\.kind[^}]*\}\)\)", js)
+    assert snapshots and all("uploadChatId: a.uploadChatId" in s for s in snapshots), snapshots
