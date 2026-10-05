@@ -439,17 +439,17 @@ test_content_tables.py::test_analyst_pull_delivers_package_tables:
   issue: '#3223'
   note: agnes pull delivers 0 collection-derived tables
 test_content_tables.py::test_sample_tables_load_with_expected_rows[xs]:
-  finding: NEW-TABLES-1
-  issue: '#3231'
-  note: indexed collection table sometimes gets no query view (race on multi-file ingest)
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
 test_content_tables.py::test_sample_tables_load_with_expected_rows[s]:
-  finding: NEW-TABLES-1
-  issue: '#3231'
-  note: indexed collection table sometimes gets no query view (race on multi-file ingest)
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
 test_content_tables.py::test_tabular_file_loads_and_passes_checks[tabular/store_kpis_wide.parquet]:
-  finding: NEW-TABLES-1
-  issue: '#3231'
-  note: indexed collection table sometimes gets no query view
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
 test_content_tables.py::test_unregister_removes_sample_tables:
   finding: NEW-TABLES-2
   issue: '#3244'
@@ -495,17 +495,17 @@ test_content_sessions.py::test_listed_session_file_downloads_as_listed:
   issue: ''
   note: processed rows list session_file as <uid>/<file>; the admin user page download link built from it gets 400
 test_content_metrics.py::test_metric_import_read_back_and_value[support/csat_score]:
-  finding: NEW-TABLES-1
-  issue: '#3231'
-  note: support_tickets view missing after indexed ingest, metric SQL 400 table does not exist
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
 test_content_metrics.py::test_metric_import_read_back_and_value[support/median_first_response_hours]:
-  finding: NEW-TABLES-1
-  issue: '#3231'
-  note: support_tickets view missing after indexed ingest, metric SQL 400 table does not exist
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
 test_content_metrics.py::test_metric_import_read_back_and_value[support/ticket_resolution_rate]:
-  finding: NEW-TABLES-1
-  issue: '#3231'
-  note: support_tickets view missing after indexed ingest, metric SQL 400 table does not exist
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
 test_content_semantic.py::test_projected_metric_values_match_manifest[northwind_commerce]:
   finding: C2-F1/BUG-1
   issue: '#3223'
@@ -530,3 +530,27 @@ test_content_store.py::test_archive_delete[plugin]:
   finding: NEW-STORE-2
   issue: ''
   note: name-by-username over 64 chars fails the plugin.json name check (422 validation_failed)
+test_content_collections.py::test_sample_tables_load_with_expected_row_counts:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
+test_content_semantic.py::test_model_reads_back[northwind_support]:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
+test_content_semantic.py::test_model_projects_metrics[northwind_support]:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
+test_content_semantic.py::test_model_projects_glossary[northwind_support]:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
+test_content_semantic.py::test_model_projects_columns[northwind_support]:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
+test_content_semantic.py::test_model_links_to_package_and_gates_readers[northwind_support]:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
