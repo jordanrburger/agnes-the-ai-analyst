@@ -130,3 +130,22 @@ def test_reader_host_trashed_keeps_404(hosts, reader_state):
     reader_state["artifact"]["status"] = "trashed"
     response = reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
     assert response.status_code == 404
+
+
+def test_access_page_is_a_react_route_without_a_twin():
+    from app.web.spa import load_spa_routes
+
+    route = next(r for r in load_spa_routes() if r.path == "/artifacts-access")
+    assert route.spa is True and route.legacy is False and route.admin is False and route.chrome == "app"
+
+
+def test_access_page_sends_an_anonymous_visitor_to_login(hosts):
+    response = hosts["main"].get(PAGE, headers=_browser(), follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == f"/login?next=%2Fartifacts-access%3Fshare%3D{SHARE}"
+
+
+def test_access_page_serves_the_shell_to_a_signed_in_person(hosts):
+    response = hosts["signed_in"].get(PAGE, headers=_browser(), follow_redirects=False)
+    assert response.status_code == 200
+    assert "agnes-spa" in response.text

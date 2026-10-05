@@ -2207,6 +2207,7 @@ READ_POSTURE: dict[str, str] = {
     # reasoning as every other page-backing list/lookup read above).
     "GET /artifacts": "exempt:ui_support",
     "GET /artifacts-preview": "exempt:ui_support",
+    "GET /artifacts-access": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}/ask": "exempt:ui_support",
