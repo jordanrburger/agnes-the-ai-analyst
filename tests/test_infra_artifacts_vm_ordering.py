@@ -68,7 +68,7 @@ def _empty_key_check(rendered: str) -> str:
 def test_empty_artifacts_key_is_reported_not_swallowed():
     script = f'set -euo pipefail\n{KEY_VARS[0]}=""\n{KEY_VARS[1]}="present"\n{_empty_key_check(_render())}\n'
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
-    assert f"ERROR: {KEY_VARS[0]} {EMPTY_KEY_MARKER}" in result.stderr
+    assert f"WARNING: {KEY_VARS[0]} {EMPTY_KEY_MARKER}" in result.stderr
     assert KEY_VARS[1] not in result.stderr
 
 

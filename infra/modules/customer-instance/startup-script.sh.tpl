@@ -1195,7 +1195,7 @@ ${env_name}_QUOTED=$(printf '%s' "$${${env_name}}" | sed -e 's/[\\"$`]/\\&/g' ||
 %{ if artifacts_host != "" && artifacts_store_backend == "s3" ~}
 for artifacts_key_var in AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY; do
     if [ -z "$${!artifacts_key_var:-}" ]; then
-        echo "ERROR: $artifacts_key_var is empty — its Artifacts secret had no readable version at boot, so Artifacts storage will fail until the secret exists and this VM is replaced or its .env is corrected" >&2
+        echo "WARNING: $artifacts_key_var is empty — its Artifacts secret had no readable version at boot, so the environment key pair is incomplete; Artifacts storage still works if the vault holds an Artifacts key pair, otherwise it fails until the secret exists and this VM is replaced or its .env is corrected" >&2
     fi
 done
 %{ endif ~}

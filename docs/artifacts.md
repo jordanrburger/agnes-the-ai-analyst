@@ -169,14 +169,16 @@ enable creates a new one with a new random suffix. A running VM keeps its
 so also delete every `AGNES_ARTIFACTS_*` line from `/opt/agnes/.env` (the
 `AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY` / `_SECRET_KEY` pair included) and
 restart the stack, or replace the VM with `terraform apply -replace`. Until
-you do, the app keeps serving Artifacts with credentials the module has
-already revoked.
+you do, the app still routes Artifacts and shows its pages, but every read or
+write of an artifact's content fails: the key in `.env` and the bucket grant
+have both been revoked.
 
 The VM is created after the two key secrets and the bucket grant. If a secret
 still had no readable version at boot, the startup script logs
-`ERROR: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY is empty` (or `…_SECRET_KEY`)
-to the boot log instead of writing the empty key unnoticed; fix the secret and
-replace the VM.
+`WARNING: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY is empty` (or `…_SECRET_KEY`)
+to the boot log instead of writing the empty key unnoticed. An instance whose
+Artifacts key pair is in the vault keeps working, since the vault pair takes
+precedence over the environment; otherwise fix the secret and replace the VM.
 
 ### 2. DNS and TLS (all deployments)
 
