@@ -295,14 +295,50 @@ def test_unregistered_bigquery_paths_are_listed():
     assert unregistered_bigquery_paths("SELECT * FROM svc JOIN local_orders USING (id)", rows) == []
 
 
-def test_a_registered_table_named_through_the_bigquery_extract_catalog_is_not_an_unregistered_path():
+def test_only_a_readable_extract_view_is_not_an_unregistered_path():
     from src.source_access.read_guard import unregistered_bigquery_paths
 
     mat = {"id": "bq.ops.mat_svc", "name": "mat_svc", "source_type": "bigquery", "query_mode": "materialized"}
     rows = [PT_ROW, mat]
-    assert unregistered_bigquery_paths("SELECT * FROM bigquery.mat_svc", rows) == []
-    assert unregistered_bigquery_paths('SELECT * FROM "bigquery"."main"."mat_svc"', rows) == []
-    assert unregistered_bigquery_paths("SELECT * FROM bigquery.unreg_view", rows) == ["bigquery.unreg_view"]
-    assert unregistered_bigquery_paths("SELECT * FROM bigquery.main.unreg_view", rows) == ["bigquery.main.unreg_view"]
-    assert unregistered_bigquery_paths("SELECT * FROM bq.mat_svc", rows) == ["bq.mat_svc"]
-    assert unregistered_bigquery_paths("SELECT * FROM bigquery.ops.unreg_view", rows) == ["bigquery.ops.unreg_view"]
+
+    def found(sql):
+        return unregistered_bigquery_paths(sql, rows, extract_views=["MAT_SVC"])
+
+    assert found("SELECT * FROM bigquery.mat_svc") == []
+    assert found('SELECT * FROM "bigquery"."main"."mat_svc"') == []
+    assert found('SELECT * FROM bigquery."bq.ops.mat_svc"') == ["bigquery.bq.ops.mat_svc"]
+    assert found("SELECT * FROM bigquery.ue") == ["bigquery.ue"]
+    assert found("SELECT * FROM bigquery.unreg_view") == ["bigquery.unreg_view"]
+    assert found("SELECT * FROM bigquery.main.unreg_view") == ["bigquery.main.unreg_view"]
+    assert found("SELECT * FROM bq.mat_svc") == ["bq.mat_svc"]
+    assert found("SELECT * FROM bigquery.ops.unreg_view") == ["bigquery.ops.unreg_view"]
+    assert unregistered_bigquery_paths("SELECT * FROM bigquery.mat_svc", rows) == ["bigquery.mat_svc"]
+
+
+@pytest.mark.parametrize("protected", ["passthrough", "withheld"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM bigquery.mat_pt_id",
+        "SELECT * FROM bigquery.main.mat_pt_id",
+        'SELECT * FROM "bigquery"."main"."MAT_PT_ID"',
+        "WITH t AS (SELECT * FROM bigquery.mat_pt_id) SELECT * FROM t",
+        "SELECT * FROM query_table('bigquery.mat_pt_id')",
+    ],
+)
+def test_the_guard_refuses_a_protected_table_named_by_its_id(protected, sql):
+    row = {"id": "mat_pt_id", "name": "mat_pt", "source_type": "bigquery", "query_mode": "materialized"}
+    protection = (
+        PassthroughProtection.for_rows([row])
+        if protected == "passthrough"
+        else PassthroughProtection.for_rows([PT_ROW], withheld=[row])
+    )
+    conn = duckdb.connect(":memory:")
+    conn.execute("ATTACH ':memory:' AS bigquery")
+    conn.execute("CREATE TABLE bigquery.mat_pt_id AS SELECT 'MAT-BY-ID' AS secret")
+    reader = guard_reader(conn, protection)
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        reader.execute(sql)
+
+    assert exc.value.reason == "passthrough_path_unsupported"
