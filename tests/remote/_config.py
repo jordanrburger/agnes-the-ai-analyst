@@ -36,6 +36,7 @@ NUMERIC_DEFAULTS: dict[str, float] = {
     "AGNES_RC_KNOWLEDGE_WAIT_S": 900.0,
     "AGNES_RC_STORE_REVIEW_S": 240.0,
     "AGNES_RC_SAMPLE_TIMEOUT_S": 1800.0,
+    "AGNES_RC_RATE_LIMIT_RETRY_MAX_S": 30.0,
 }
 
 MISSING_ENV_REASON = f"remote regression suite needs {ENV_URL} and {ENV_TOKEN} (admin PAT); not set, skipping"
@@ -70,6 +71,7 @@ class RemoteConfig:
     knowledge_wait_s: float
     store_review_s: float
     sample_timeout_s: float
+    rate_limit_retry_max_s: float
 
     @property
     def configured(self) -> bool:
@@ -149,6 +151,7 @@ def load_config() -> RemoteConfig:
         knowledge_wait_s=_number("AGNES_RC_KNOWLEDGE_WAIT_S"),
         store_review_s=_number("AGNES_RC_STORE_REVIEW_S"),
         sample_timeout_s=_number("AGNES_RC_SAMPLE_TIMEOUT_S"),
+        rate_limit_retry_max_s=_number("AGNES_RC_RATE_LIMIT_RETRY_MAX_S"),
     )
 
 

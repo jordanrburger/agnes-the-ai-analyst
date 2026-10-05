@@ -231,17 +231,28 @@ def test_same_name_uploads_in_two_chats_stay_apart(seeder, analyst_a, remote_con
     )
 
 
-def test_files_drawer_lists_without_uploads(uploaded, analyst_a, chats):
+def _drawer_entries(client, chat_id: str) -> set[str]:
+    body = session_files(client, chat_id)
+    assert body.get("source") in ("host", "engine"), f"the drawer must say where it read from, got {body!r}"
+    files = body.get("files") or []
+    return {str(f.get("name")) for f in files} | {str(f.get("path")) for f in files}
+
+
+def test_files_drawer_lists_only_this_chats_uploads(seeder, uploaded, analyst_a, chats):
     names = {uploaded(case)["name"] for case in CHAT_CASES if uploaded(case)["status"] == 200}
     assert names, "setup: at least one upload must be accepted"
-    for chat_id in (chats["primary"], chats["secondary"]):
-        body = session_files(analyst_a, chat_id)
-        assert body.get("source") in ("host", "engine"), f"the drawer must say where it read from, got {body!r}"
-        listed = {str(f.get("name")) for f in body.get("files") or []} | {
-            str(f.get("path")) for f in body.get("files") or []
-        }
-        leaked = sorted(n for n in names if n in listed or f"uploads/{n}" in listed)
-        assert not leaked, f"the Files drawer must not list the shared uploads/ folder, found {len(leaked)}"
+    own = _drawer_entries(analyst_a, chats["primary"])
+    missing = sorted(n for n in names if f"uploads/{n}" not in own)
+    assert not missing, (
+        "the Files drawer must list each of the chat's own uploads as uploads/<name>, "
+        f"{len(missing)} of {len(names)} missing: {missing[:3]}"
+    )
+    unrelated = new_chat(seeder, analyst_a)
+    other = _drawer_entries(analyst_a, unrelated)
+    leaked = sorted(n for n in names if n in other or f"uploads/{n}" in other)
+    assert not leaked, (
+        f"TEAG-212: another chat's Files drawer must not list uploads it was never given, found {len(leaked)}"
+    )
 
 
 @pytest.mark.parametrize("fmt", SIZED_FORMATS)
