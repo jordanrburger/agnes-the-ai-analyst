@@ -154,3 +154,73 @@ def test_skipped_sessions_are_logged_with_the_token_id(monkeypatch, caplog, otlp
         assert _post(otlp_client, "logs", b"\x0a\x00", telemetry_token).status_code == 200
     [record] = [r for r in caplog.records if r.name == "app.api.otlp"]
     assert record.args[1] == 2 and record.args[0] and telemetry_token not in record.getMessage()
+
+
+def _jwt(user_id, email, typ, **claims):
+    import uuid
+
+    from app.auth.jwt import create_access_token
+
+    return create_access_token(
+        user_id=user_id, email=email, token_id=str(uuid.uuid4()), typ=typ, extra_claims=claims or None
+    )
+
+
+def test_an_interactive_session_token_is_accepted(otlp_client):
+    signal, body = _logs_body()
+    assert _post(otlp_client, signal, body, _jwt("analyst1", "analyst@test.com", "session")).status_code == 200
+
+
+def test_a_service_account_pat_is_accepted(otlp_client):
+    from src.repositories import users_repo
+
+    users_repo().create_service_account(id="svc-fleet", email="fleet@service.local", name="Fleet")
+    token = mint_pat("svc-fleet", "fleet@service.local", CreateTokenRequest(name="fleet", expires_in_days=30)).token
+    signal, body = _logs_body()
+    assert _post(otlp_client, signal, body, token).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("typ", "claims"),
+    [
+        ("session", {"scope": "chat"}),
+        ("session", {"scope": "mcp-oauth"}),
+        ("session", {"chat_session_id": "s-1"}),
+        ("agent_session", {"chat_session_id": "s-1"}),
+        ("agent_pat", {"agent_id": "a-1"}),
+    ],
+)
+def test_a_restricted_session_credential_is_refused(otlp_client, typ, claims):
+    token = _jwt("analyst1", "analyst@test.com", typ, **claims)
+    assert _post(otlp_client, "logs", b"\x0a\x00", token).status_code == 401
+
+
+@pytest.mark.parametrize("scope", ["chat", "data-app:x", "data-app-git:x", "data-app-preview:x", "data-app-viewer:x"])
+def test_a_restricted_pat_is_refused(otlp_client, scope):
+    import hashlib
+    import uuid
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    tid = str(uuid.uuid4())
+    token = create_access_token(
+        user_id="analyst1", email="analyst@test.com", token_id=tid, typ="pat", extra_claims={"scope": scope}
+    )
+    access_token_repo().create(
+        id=tid, user_id="analyst1", name="r", token_hash=hashlib.sha256(token.encode()).hexdigest(), prefix=tid[:8]
+    )
+    assert _post(otlp_client, "logs", b"\x0a\x00", token).status_code == 401
+
+
+def test_a_truncated_gzip_body_is_undecodable(otlp_client, telemetry_token):
+    signal, body = _logs_body()
+    truncated = gzip.compress(body)[:-6]
+    r = _post(otlp_client, signal, truncated, telemetry_token, **{"Content-Encoding": "gzip"})
+    assert r.status_code == 400 and r.json()["detail"]["code"] == "otlp_batch_undecodable"
+
+
+def test_trailing_data_after_the_gzip_member_is_undecodable(otlp_client, telemetry_token):
+    signal, body = _logs_body()
+    r = _post(otlp_client, signal, gzip.compress(body) + b"trailing", telemetry_token, **{"Content-Encoding": "gzip"})
+    assert r.status_code == 400 and r.json()["detail"]["code"] == "otlp_batch_undecodable"

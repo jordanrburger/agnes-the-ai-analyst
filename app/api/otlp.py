@@ -10,7 +10,7 @@ from fastapi.responses import Response
 from sqlalchemy.exc import NoResultFound, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
-from app.auth.pat_resolver import resolve_token_to_user
+from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM, TELEMETRY_SCOPE, resolve_token_to_user
 from src.observability.otlp_scrub import empty_export_response
 from src.repositories import client_sessions_repo
 from src.session_telemetry.ingest import SIGNALS, ingest
@@ -29,6 +29,26 @@ _slots = asyncio.Semaphore(_MAX_CONCURRENT)
 _TRANSIENT = (OSError, OperationalError, PoolTimeoutError, NoResultFound)
 
 
+_RESTRICTED_PAT_SCOPE_PREFIXES = ("data-app",)
+_RESTRICTED_PAT_SCOPES = frozenset({"chat", "mcp-oauth"})
+_SUB_CREDENTIAL_CLAIMS = ("chat_session_id", "agent_id", PARENT_TOKEN_ID_CLAIM)
+
+
+def _is_account_credential(payload: dict, user: object) -> bool:
+    if not isinstance(user, dict) or any(payload.get(claim) for claim in _SUB_CREDENTIAL_CLAIMS):
+        return False
+    scope = payload.get("scope") or ""
+    if payload.get("typ") == "session":
+        return not scope
+    if payload.get("typ") == "pat":
+        return (
+            scope == TELEMETRY_SCOPE
+            or scope not in _RESTRICTED_PAT_SCOPES
+            and not scope.startswith(_RESTRICTED_PAT_SCOPE_PREFIXES)
+        )
+    return False
+
+
 def _busy() -> HTTPException:
     return HTTPException(status_code=503, detail={"code": "otlp_busy"}, headers={"Retry-After": _RETRY_AFTER})
 
@@ -42,9 +62,9 @@ async def require_otlp_principal(request: Request) -> dict:
         user, _reason = await run_in_threadpool(resolve_token_to_user, None, token, request, allow_telemetry_scope=True)
     except _TRANSIENT as exc:
         raise _busy() from exc
-    if user is None:
-        raise HTTPException(status_code=401, detail={"code": "otlp_unauthorized"})
     payload = getattr(request.state, "token_payload", None) or {}
+    if user is None or not _is_account_credential(payload, user):
+        raise HTTPException(status_code=401, detail={"code": "otlp_unauthorized"})
     return {**user, "_token_id": payload.get("jti")}
 
 
@@ -68,6 +88,8 @@ async def _read_body(request: Request) -> bytes:
         raise HTTPException(status_code=400, detail={"code": "otlp_batch_undecodable"}) from exc
     if len(out) > _MAX_BODY_BYTES or inflater.unconsumed_tail:
         raise HTTPException(status_code=413, detail={"code": "otlp_batch_too_large"})
+    if not inflater.eof or inflater.unused_data:
+        raise HTTPException(status_code=400, detail={"code": "otlp_batch_undecodable"})
     return out
 
 
