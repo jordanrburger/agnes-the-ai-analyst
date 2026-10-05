@@ -654,7 +654,7 @@ listing does.
 
 | Stored result | When withheld |
 |---|---|
-| Materialized parquet | download, `check-access`, scan, estimate, sample, stored profile, `/api/query` and the MCP per-table lookup (`POST /api/mcp/query-table/{id}`) refuse `passthrough_path_unsupported`; the analytics readers (legacy and DuckLake) carry the table in the same protected set as a passthrough table, so any other read through them, hybrid queries included, is refused too, and the admin effective-access view does not count its rows. The manifest marks it `server_only`; built from a passthrough table it is also marked `source_passthrough` and `agnes pull` deletes the local copy, while one Agnes has no record for is marked `stored_withheld` and `agnes pull` only stops downloading it. The object-store distribution mirror does not upload a withheld parquet and deletes the object it uploaded earlier, so no signed URL serves it; while the modes cannot be read it mirrors no BigQuery parquet and deletes nothing. Before it publishes a new parquet the materialize pass records the tables the new result reads together with those the current record names, and after the publish it narrows the record to the new ones; if the first write fails the parquet is not published. A run that is refused or fails keeps the previous parquet and record, so a table built only from service tables stays served while it runs and after a failure, and a crash between the two writes withholds more, never less |
+| Materialized parquet | download, `check-access`, scan, estimate, sample, stored profile, `/api/query` and the MCP per-table lookup (`POST /api/mcp/query-table/{id}`) refuse `passthrough_path_unsupported`; the analytics readers (legacy and DuckLake) carry the table in the same protected set as a passthrough table, so any other read through them, hybrid queries included, is refused too, and the admin effective-access view does not count its rows. Built from a passthrough table, the manifest marks it `server_only` and `source_passthrough` and `agnes pull` deletes the local copy; one Agnes has no record for is marked `stored_withheld` but not `server_only`, and `agnes pull` only stops downloading it. When the record cannot be read (a database error), the table is treated as having no record: withheld, never marked `source_passthrough`, and that run of the mirror uploads no BigQuery parquet and deletes nothing. The object-store distribution mirror does not upload a withheld parquet and deletes the object it uploaded earlier, so no signed URL serves it; while the modes cannot be read it mirrors no BigQuery parquet and deletes nothing. Before it publishes a new parquet the materialize pass records the tables the new result reads together with those the current record names, and after the publish it narrows the record to the new ones; if the first write fails the parquet is not published. A run that is refused or fails keeps the previous parquet and record, so a table built only from service tables and already recorded stays served while it runs and after a failure, and a crash between the two writes withholds more, never less. A table with no record yet (its first run after this release) gets none from the first write, so it stays withheld until the second write, or the next good run if that write fails |
 | Shared artifact snapshot | refused `passthrough_path_unsupported` on the reader host, public and password links, REST and MCP; the data listing withholds its counts. The next refresh rebuilds it, or is refused if the statement still reads passthrough data |
 | Viewer cache entry (service mode) | not served; the viewer's next refresh recomputes it |
 
@@ -719,11 +719,27 @@ BigQuery snapshots are refused from then on, so a new unattributed one comes
 from another source.
 
 `agnes pull` changes nothing locally unless the server decided: when the
-server cannot read the modes, or cannot build the manifest's
-`data_packages` or `direct_tables` section, `GET /api/sync/manifest` answers
-`503` (`enforcement_unresolvable` or `manifest_unavailable`, with
-`Retry-After`), and `agnes pull` exits non-zero, deletes and moves nothing,
-and says to retry.
+server cannot read the modes, or cannot build any of the manifest's
+`data_packages`, `direct_tables`, `memory_domains` or `knowledge_artifacts`
+sections, `GET /api/sync/manifest` answers `503` (`enforcement_unresolvable`
+or `manifest_unavailable`, with `Retry-After`), and `agnes pull` exits
+non-zero, deletes and moves nothing (parquets, snapshots, knowledge corpora
+and digests alike), and says to retry.
+
+A CLI older than this release does not know `stored_withheld`. Because such
+a table is not marked `server_only`, the older CLI does not delete its local
+copy; when that copy is out of date it tries to download the new one, the
+download is refused, and the pull exits non-zero until `agnes update` brings
+the CLI up to date.
+
+Each move of unattributed snapshots goes into a folder of its own,
+`user/snapshots/.passthrough-quarantine/<UTC timestamp>-<random suffix>/`,
+holding each snapshot's `.parquet` and `.meta.json`; a later move never
+writes into an earlier folder. Nothing reads from it: `agnes snapshot list`
+does not show those snapshots and queries cannot reach them, though
+`agnes disk-info` counts their size. To keep one, move both of its files back
+into `user/snapshots/`; the next `agnes pull` registers it again. To discard
+them, delete the folder.
 
 It prints one line naming what it removed and, separately, the snapshots it
 moved and where. The same names appear in `agnes pull --json`
@@ -950,7 +966,15 @@ id.
   `OBJ.FETCH_METADATA`, `EXTERNAL_OBJECT_TRANSFORM`, and a table-valued
   function given a `TABLE x` argument it cannot read.
 - **Results stored before passthrough was turned on are withheld** until the
-  next materialize or refresh records what they were built from.
+  next materialize or refresh records what they were built from. A
+  materialized table's first run after this release keeps it withheld until
+  the run's record is written after the publish.
+- **A statement can straddle a publish.** The read-time gate checks a
+  materialized table's record before the statement reads its parquet, and
+  the two are not one atomic step, so a statement checked just before a
+  materialize run publishes can read the new parquet by milliseconds. The new
+  SQL is itself refused if it reads a passthrough table, so this matters only
+  when a base table changes mode during that run.
 
 ## Audit
 

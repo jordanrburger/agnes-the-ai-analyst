@@ -53,8 +53,11 @@ renews your access while the query runs.
   BigQuery tables that read as you are not available. Each question runs in BigQuery. Copies
   of BigQuery data already on your computer are removed the next time
   `agnes pull` runs, and it tells you which ones. A snapshot it cannot trace
-  to a table is moved to `user/snapshots/.passthrough-quarantine/` instead,
-  once; move it back if it came from another source.
+  to a table is moved to a new folder under
+  `user/snapshots/.passthrough-quarantine/` instead, once. Nothing there is
+  queried or listed. To keep a snapshot that came from another source, move
+  its `.parquet` and `.meta.json` files back into `user/snapshots/` and run
+  `agnes pull`; to discard them, delete the folder.
 - **One source per question.** A single query cannot combine BigQuery tables
   that read as you with other data, or with BigQuery tables that use the
   shared account. Ask about each part on its own.
