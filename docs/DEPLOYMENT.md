@@ -1624,8 +1624,15 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
   actually running, the daily backup also `pg_dump`s the control-plane DB
   into the same dated backup directory and restore-canaries it (restore
   into a throwaway database, run a sanity query, drop) before declaring
-  success — same 7-day retention and webhook alerting as the existing
+  success — same retention and webhook alerting as the existing
   `system.duckdb` path. DuckDB-only deployments are unaffected.
+- **Daily-backup retention is `retention.daily_backups_days`** (default 7,
+  at least 1), editable in `/admin/server-config`. The backup job reads it
+  from the state overlay (`/data/state/instance.yaml`) on every nightly run,
+  so a save applies at the next run with no restart. Lower it when the
+  dumps grow: the restore canary needs scratch space on the same disk and is
+  the first thing to fail when seven dumps no longer fit beside the
+  database.
 - **`agnes-auto-upgrade.sh` does a sequential `/readyz`-gated rolling
   recreate** when it detects a role-split (m-tier) topology (dedicated
   `worker` + `gateway` services alongside 2+ named `api` replicas in the

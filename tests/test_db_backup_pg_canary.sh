@@ -343,4 +343,52 @@ grep -q "curl-called" "$curl_called_file" \
 echo "OK: F — a vanished system.duckdb on a DuckDB-backend instance still FAILS and alerts"
 rm -rf "$tmp"
 
+run_scenario G
+cat > "$instance_yaml" <<'YAML'
+database:
+  backend: duckdb
+retention:
+  daily_backups_days: 3
+YAML
+mkdir -p "$tmp/data/backups/system-duckdb/20000101" "$tmp/data/backups/system-duckdb/20000102"
+touch -d '5 days ago' "$tmp/data/backups/system-duckdb/20000101"
+touch -d '2 days ago' "$tmp/data/backups/system-duckdb/20000102"
+
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    AGNES_DB_BACKUP_INSTANCE_YAML="$instance_yaml" \
+    AGNES_DB_BACKUP_POSTGRES_CONTAINER="agnes-postgres-1" \
+    WEBHOOK_URL="" \
+    PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" || fail "G: script exited non-zero on a healthy run"
+
+[ -d "$tmp/data/backups/system-duckdb/20000101" ] \
+    && fail "G: a 5-day-old backup must be swept with retention.daily_backups_days=3"
+[ -d "$tmp/data/backups/system-duckdb/20000102" ] \
+    || fail "G: a 2-day-old backup must survive retention.daily_backups_days=3"
+echo "OK: G — retention.daily_backups_days from the overlay sets the sweep depth"
+rm -rf "$tmp"
+
+run_scenario H
+cat > "$instance_yaml" <<'YAML'
+database:
+  backend: duckdb
+YAML
+mkdir -p "$tmp/data/backups/system-duckdb/20000101" "$tmp/data/backups/system-duckdb/20000102"
+touch -d '10 days ago' "$tmp/data/backups/system-duckdb/20000101"
+touch -d '5 days ago' "$tmp/data/backups/system-duckdb/20000102"
+
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    AGNES_DB_BACKUP_INSTANCE_YAML="$instance_yaml" \
+    AGNES_DB_BACKUP_POSTGRES_CONTAINER="agnes-postgres-1" \
+    WEBHOOK_URL="" \
+    PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" || fail "H: script exited non-zero on a healthy run"
+
+[ -d "$tmp/data/backups/system-duckdb/20000101" ] \
+    && fail "H: a 10-day-old backup must be swept under the default retention"
+[ -d "$tmp/data/backups/system-duckdb/20000102" ] \
+    || fail "H: a 5-day-old backup must survive the default 7-day retention"
+echo "OK: H — no retention key keeps the historical 7 days"
+rm -rf "$tmp"
+
 echo "OK"

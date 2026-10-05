@@ -11,7 +11,7 @@
 # Complements (does not replace) disk-level PD snapshots: a snapshot
 # preserves a corrupted file faithfully; this catches the corruption.
 #
-# Keeps 7 daily backups. FAILED verify -> webhook alert (shared config in
+# FAILED verify -> webhook alert (shared config in
 # /etc/agnes-watchdog.env). Runs as root via agnes-db-backup.timer.
 #
 # Postgres coverage: when the deployment has migrated to the on-VM Postgres
@@ -27,8 +27,7 @@
 # postgres:16-alpine entrypoint always writes a "local ... trust" pg_hba.conf
 # line regardless of POSTGRES_HOST_AUTH_METHOD (the same reason
 # agnes-state-applier.sh's `pg_isready -U agnes` needs no password). Same
-# retention and webhook as the DuckDB path (see RETENTION_DAYS below); a
-# FAILED pg canary alerts
+# retention and webhook as the DuckDB path; a FAILED pg canary alerts
 # the same way a FAILED DuckDB verify does.
 #
 # Forward reference: once the DuckLake catalog lands (a later wave), its
@@ -40,17 +39,6 @@ WEBHOOK_URL="${WEBHOOK_URL:-}"
 # Overridable only for the bash test harness (tests/test_db_backup_pg_canary.sh)
 # — production always uses the defaults below.
 INSTANCE_YAML="${AGNES_DB_BACKUP_INSTANCE_YAML:-/data/state/instance.yaml}"
-# How many days of dailies to keep. Overridable in /etc/agnes-watchdog.env
-# (sourced above, and preserved across reboots by the startup script) because
-# the right number depends on the dump SIZE, which varies by two orders of
-# magnitude across instances and changes under the operator's feet: on one
-# instance a schema migration that added a stored tsvector tripled the dump
-# from 8 GB to 28 GB overnight, and seven of those no longer fit beside the
-# database they came from. The disk filled, and the first thing to break was
-# the canary restore below — it needs scratch space, so the verify failed for
-# two days while the dumps themselves kept being written and nobody could
-# prove any of them was restorable.
-RETENTION_DAYS="${AGNES_DB_BACKUP_RETENTION_DAYS:-7}"
 POSTGRES_CONTAINER="${AGNES_DB_BACKUP_POSTGRES_CONTAINER:-agnes-postgres-1}"
 HOST=$(hostname)
 STAGE="${ENV_STAGE:-}"
@@ -80,6 +68,24 @@ database = data.get("database") if isinstance(data, dict) else None
 backend = database.get("backend") if isinstance(database, dict) else None
 print(backend if isinstance(backend, str) else "")' "$1" 2>/dev/null && return 0
     awk -v quote="'" '/^[^ \t#]/ { in_database = ($0 ~ /^database:[ \t]*(#.*)?$/); child = -1; next } !in_database || /^[ \t]*(#.*)?$/ { next } { match($0, /^[ \t]*/); if (child < 0) child = RLENGTH; if (RLENGTH != child) next; line = substr($0, RLENGTH + 1); if (line !~ /^backend:/) next; sub(/^backend:[ \t]*/, "", line); sub(/[ \t]+#.*$/, "", line); gsub(/"/, "", line); gsub(quote, "", line); sub(/[ \t]+$/, "", line); print line; exit }' "$1" 2>/dev/null
+}
+
+agnes_daily_backup_retention_days() {
+    local days
+    days=$(python3 -c 'import sys, yaml
+try:
+    data = yaml.safe_load(open(sys.argv[1]).read()) or {}
+except (OSError, yaml.YAMLError):
+    data = {}
+section = data.get("retention") if isinstance(data, dict) else None
+value = section.get("daily_backups_days") if isinstance(section, dict) else None
+print(value if isinstance(value, int) and not isinstance(value, bool) else "")' "$1" 2>/dev/null) \
+        || days=$(awk '/^[^ \t#]/ { in_section = ($0 ~ /^retention:[ \t]*(#.*)?$/); child = -1; next } !in_section || /^[ \t]*(#.*)?$/ { next } { match($0, /^[ \t]*/); if (child < 0) child = RLENGTH; if (RLENGTH != child) next; line = substr($0, RLENGTH + 1); if (line !~ /^daily_backups_days:/) next; sub(/^daily_backups_days:[ \t]*/, "", line); sub(/[ \t]+#.*$/, "", line); sub(/[ \t]+$/, "", line); print line; exit }' "$1" 2>/dev/null)
+    if [[ "$days" =~ ^[1-9][0-9]{0,4}$ ]]; then
+        echo "$days"
+    else
+        echo 7
+    fi
 }
 
 pg_backend_active() {
@@ -133,6 +139,7 @@ pg_restore_canary() {
 }
 
 TS=$(date -u +%Y%m%d)
+RETENTION_DAYS=$(agnes_daily_backup_retention_days "$INSTANCE_YAML")
 ROOT=/data/backups/system-duckdb
 DEST=$ROOT/$TS
 mkdir -p "$DEST"

@@ -78,12 +78,8 @@ def test_backup_script_verifies_restore():
     sh = (FILES / "agnes-db-backup.sh").read_text()
     assert "agnes-db-verify.py" in sh, "backup must run the canary restore-verify"
     assert "system.duckdb" in sh
-    # Retention must be BOUNDED — that is what this guards. It used to pin the
-    # literal `-mtime +7`; the number is now an operator knob (dump sizes vary
-    # by two orders of magnitude across instances), so pin the mechanism and
-    # its default instead.
     assert '-mtime +"$RETENTION_DAYS"' in sh
-    assert 'RETENTION_DAYS="${AGNES_DB_BACKUP_RETENTION_DAYS:-7}"' in sh
+    assert 'RETENTION_DAYS=$(agnes_daily_backup_retention_days "$INSTANCE_YAML")' in sh
 
 
 def test_backup_script_pg_dump_restore_canary():
@@ -109,9 +105,6 @@ def test_backup_script_pg_dump_restore_canary():
     assert "dropdb -U agnes --if-exists" in sh
     # Forward reference to the DuckLake catalog living in the same PG.
     assert "DuckLake" in sh
-    # Retention: the pg artifacts land in the same dated $DEST as
-    # system.duckdb, so the existing sweep covers them for free — no separate
-    # retention block should exist. One sweep, whatever the configured depth.
     assert sh.count("-mtime +") == 1
 
 
@@ -236,20 +229,29 @@ def test_every_alert_site_writes_a_marker_with_a_stable_slug():
         "that is still firing must keep looking fresh on the quiet ticks too"
     )
 
-    calls = re.findall(r'^\s*.*\badd "(?P<msg>[^"]+)"(?P<rest>[^\n]*)$', sh, re.M)
+    calls = re.findall(r'^\s*.*\badd "(?P<msg>[^"]+)"(?P<rest>[^\n]*)$', sh, re.MULTILINE)
     assert len(calls) == 15, f"expected 15 alert sites, found {len(calls)}"
     slugs = set()
     for msg, rest in calls:
         slug = rest.strip()
-        assert re.fullmatch(r"[a-z][a-z0-9-]*", slug), (
-            f'alert "{msg[:40]}..." carries no marker slug'
-        )
+        assert re.fullmatch(r"[a-z][a-z0-9-]*", slug), f'alert "{msg[:40]}..." carries no marker slug'
         slugs.add(slug)
 
     assert slugs == {
-        "fleet-empty", "crash", "zombie", "wal-salvage", "index-desync",
-        "index-append-fatal", "coordination", "restarts", "container-down",
-        "oom", "health", "discarded-wal", "scheduler", "disk",
+        "fleet-empty",
+        "crash",
+        "zombie",
+        "wal-salvage",
+        "index-desync",
+        "index-append-fatal",
+        "coordination",
+        "restarts",
+        "container-down",
+        "oom",
+        "health",
+        "discarded-wal",
+        "scheduler",
+        "disk",
         "job-failed",
     }
     # The two CONTAINER alerts share an anti-spam prefix but are materially
@@ -264,7 +266,7 @@ def test_marker_writes_can_never_abort_a_watchdog_tick():
     sh = (FILES / "agnes-watchdog.sh").read_text()
     body = sh[sh.index("mark_signature() {") : sh.index("ALERTS=()")]
     assert 'mkdir -p "$MARK_DIR" 2>/dev/null || return 0' in body
-    assert '|| true' in body
+    assert "|| true" in body
     assert "set -e" not in sh, (
         "~10 alert sites are `[ cond ] && add` one-liners whose false branch "
         "exits non-zero; errexit would kill the script on the first healthy check"
@@ -299,9 +301,9 @@ def test_markers_land_on_disk_with_the_slug_as_the_filename(tmp_path):
     script = tmp_path / "harness.sh"
     script.write_text(
         _marker_harness(sh, mark_dir)
-        + 'ctr=agnes-app-1\n'
+        + "ctr=agnes-app-1\n"
         + 'add "DISK: /data at 91%" disk\n'
-        + 'add "CRASH[$ctr]: 3x \'terminate called\'"\n'
+        + "add \"CRASH[$ctr]: 3x 'terminate called'\"\n"
         + 'add "NEW DISCARDED WAL: /data/state/x.wal.discarded.1"\n'
     )
     proc = subprocess.run([bash, str(script)], capture_output=True, text=True)
@@ -317,25 +319,57 @@ def test_markers_land_on_disk_with_the_slug_as_the_filename(tmp_path):
     assert "crash" in written and not any("agnes-app-1" in name for name in written)
 
 
-def test_backup_retention_is_configurable_and_defaults_to_seven():
-    """Retention has to be a knob, because the right value depends on the dump
-    SIZE and that is not a property of the code.
-
-    A live instance's dump went from 8 GB to 28 GB overnight when a migration
-    added a stored tsvector; seven of those no longer fit beside the database
-    they came from, the disk filled, and the first casualty was the canary
-    restore below — it needs scratch space, so the verify failed for two days
-    while dumps kept being written and none of them was provably restorable.
-
-    Default stays 7 so no existing instance changes behaviour on upgrade.
-    """
+def test_backup_retention_comes_from_the_admin_overlay_not_the_environment():
     sh = (FILES / "agnes-db-backup.sh").read_text()
-    assert 'RETENTION_DAYS="${AGNES_DB_BACKUP_RETENTION_DAYS:-7}"' in sh, (
-        "retention must read an env override with the historical 7-day default"
+    assert "daily_backups_days" in sh
+    assert "-mtime +7" not in sh
+    assert "AGNES_DB_BACKUP_RETENTION_DAYS" not in sh
+
+
+_RETENTION_READER = re.compile(r"^agnes_daily_backup_retention_days\(\) \{\n.*?^\}\n", re.MULTILINE | re.DOTALL)
+
+
+def _retention_days(tmp_path: Path, text: str | None, *, without_yaml: bool) -> str:
+    bash = shutil.which("bash")
+    assert bash
+    match = _RETENTION_READER.search((FILES / "agnes-db-backup.sh").read_text())
+    assert match
+    function = match.group(0)
+    instance_yaml = tmp_path / "instance.yaml"
+    if text is not None:
+        instance_yaml.write_text(text)
+    env = {"PATH": "/usr/bin:/bin"}
+    if without_yaml:
+        stub = tmp_path / "no_yaml"
+        stub.mkdir(exist_ok=True)
+        (stub / "yaml.py").write_text("raise ImportError('no PyYAML on this host')\n")
+        env["PYTHONPATH"] = str(stub)
+    proc = subprocess.run(
+        [bash, "-c", function + 'agnes_daily_backup_retention_days "$1"', "bash", str(instance_yaml)],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=env,
     )
-    assert '-mtime +"$RETENTION_DAYS"' in sh, "the sweep must use the variable"
-    assert "-mtime +7" not in sh, "no hard-coded retention may remain"
-    # The override has to reach the script: it is sourced from the same file
-    # the operator already edits for the webhook, and which the startup script
-    # preserves across reboots.
-    assert ". /etc/agnes-watchdog.env" in sh
+    return proc.stdout.strip()
+
+
+@pytest.mark.parametrize("without_yaml", [False, True], ids=["pyyaml", "awk"])
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("retention:\n  daily_backups_days: 3\n", "3"),
+        (
+            "database:\n  backend: side_car\nretention:\n  web_journeys_days: 90\n  daily_backups_days: 14 # grew\n",
+            "14",
+        ),
+        ("retention:\n  web_journeys_days: 90\n", "7"),
+        ("other:\n  daily_backups_days: 2\n", "7"),
+        ("retention:\n  daily_backups_days: 0\n", "7"),
+        ("retention:\n  daily_backups_days: -3\n", "7"),
+        ("retention:\n  daily_backups_days: '; rm -rf /'\n", "7"),
+        (None, "7"),
+    ],
+)
+def test_daily_backup_retention_is_read_from_the_overlay(tmp_path, text, expected, without_yaml):
+    assert _retention_days(tmp_path, text, without_yaml=without_yaml) == expected
