@@ -102,7 +102,7 @@ function MerchantReview({ notice, actions }: { notice: NoticeItem; actions: Noti
           Mark reviewed
         </Button>
       )}
-      {actions.canControl && blockHref && notice.status !== 'resolved' && (
+      {actions.canControl && blockHref && (
         <a href={blockHref} className="tw:text-sm">
           Block future purchases
         </a>

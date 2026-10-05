@@ -271,6 +271,13 @@ def test_activity_window_and_reviewed_events(env, chain):
     assert overview["activity_items"][0]["resolved_automatically"] is False
 
 
+def test_unclassified_kind_shows_as_recent_activity(env, chain):
+    legacy = _notice(env, "legacy", "wallet.legacy_alert", {"wallet_id": "w-old"})
+    overview = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert [a["notice_id"] for a in overview["activity_items"]] == [legacy]
+    assert all(a.get("notice_id") != legacy for a in overview["action_items"])
+
+
 def test_notice_views_carry_message_workflow_and_automatic_flag(env):
     nid = _notice(env, "p", "purchase.unresolved", {"purchase_id": "x", "amount_atomic": USD})
     with env["repo"]._engine.begin() as conn:

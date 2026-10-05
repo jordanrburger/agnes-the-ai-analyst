@@ -47,7 +47,6 @@ from src.repositories.wallet_finance_pg import InvalidFinanceQuery, PurchaseFilt
 from src.repositories.wallet_pg import NOTICE_STATUS_SQL
 from src.wallet.attention import (
     ACTION_NOTICE_KINDS,
-    ACTIVITY_NOTICE_KINDS,
     LiveCondition,
     attention_queue,
     live_conditions,
@@ -931,7 +930,7 @@ def _action_lane(repo: Any, conditions: list[LiveCondition]) -> tuple[list[Any],
 
 def _activity_lane(repo: Any, since: datetime) -> tuple[list[dict[str, Any]], bool]:
     limit = _ACTIVITY_NOTICE_LIMIT
-    rows = repo.list_notices(limit=limit + 1, kinds=ACTIVITY_NOTICE_KINDS, since=since)
+    rows = repo.list_notices(limit=limit + 1, exclude_kinds=ACTION_NOTICE_KINDS, since=since)
     shown = rows[:limit]
     context = _NoticeContext(repo, shown)
     return [context.attention_item(r) for r in shown], len(rows) > limit

@@ -1603,12 +1603,15 @@ class WalletPgRepository:
         status: str | Sequence[str] | None = None,
         since: datetime | None = None,
         kinds: Sequence[str] | None = None,
+        exclude_kinds: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         clauses = []
         if kind:
             clauses.append("kind = :kind")
         if kinds is not None:
             clauses.append("kind = ANY(:kinds)")
+        if exclude_kinds is not None:
+            clauses.append("NOT (kind = ANY(:exclude_kinds))")
         if before is not None and before_id:
             clauses.append("(created_at, id) < (:before, :before_id)")
         elif before is not None:
@@ -1629,6 +1632,7 @@ class WalletPgRepository:
                     "n": limit,
                     "kind": kind,
                     "kinds": sorted(kinds) if kinds is not None else None,
+                    "exclude_kinds": sorted(exclude_kinds) if exclude_kinds is not None else None,
                     "before": before,
                     "before_id": before_id,
                     "since": since,
@@ -1756,6 +1760,12 @@ class WalletPgRepository:
                 " WHERE w.id = n.payload->>'wallet_id' AND w.scan_halted_reason IS NULL)",
                 {},
                 "reconciliation resumed",
+            ),
+            (
+                "n.kind = 'wallet.low_balance' AND EXISTS (SELECT 1 FROM wallets w"
+                " WHERE w.id = n.payload->>'wallet_id' AND w.status = 'retired')",
+                {},
+                "the wallet was retired",
             ),
             (
                 "n.kind = 'access.delivery_unrecoverable' AND EXISTS (SELECT 1 FROM wallet_notices r"

@@ -604,13 +604,17 @@ describe('overview lanes', () => {
     renderAt(
       PAGE,
       workspace({
-        'GET /api/v1/wallet/overview': () => json({ ...OVERVIEW, activity_items: [reviewed] }),
+        'GET /api/v1/wallet/overview': () =>
+          json({ ...OVERVIEW, can_control: true, activity_items: [reviewed] }),
       }),
     )
     const merchant = await activityItem('New merchant paid')
     expect(within(merchant).getByText(/Reviewed by/)).toBeInTheDocument()
     expect(within(merchant).getByText('Ada Lovelace')).toBeInTheDocument()
     expect(within(merchant).queryByRole('button', { name: 'Mark reviewed' })).toBeNull()
+    expect(
+      within(merchant).getByRole('link', { name: 'Block future purchases' }),
+    ).toBeInTheDocument()
   })
 
   it('gates the merchant actions by role', async () => {

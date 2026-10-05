@@ -398,12 +398,17 @@ def overview(as_json: bool = typer.Option(False, "--json", help="Machine-readabl
     if body["last_deposit"]:
         deposit = body["last_deposit"]
         typer.echo(f"last deposit: ${deposit['amount_usd']} at {deposit['at']}")
-    _echo_items("needs action", body["action_items"], body["action_truncated"])
-    _echo_items("recent activity", body["activity_items"], body["activity_truncated"])
+    _echo_items(
+        "needs action",
+        body["action_items"],
+        body["action_truncated"],
+        "agnes admin wallet notices --status unresolved",
+    )
+    _echo_items("recent activity", body["activity_items"], body["activity_truncated"], "agnes admin wallet notices")
     _source()
 
 
-def _echo_items(heading: str, items: list[dict], truncated: bool) -> None:
+def _echo_items(heading: str, items: list[dict], truncated: bool, more_command: str) -> None:
     if not items:
         return
     typer.echo(f"{heading}:")
@@ -412,7 +417,7 @@ def _echo_items(heading: str, items: list[dict], truncated: bool) -> None:
         detail = f": {_plain(text)}" if text else ""
         typer.echo(f"  [{item['severity']}] {_plain(item['title'])}{detail}")
     if truncated:
-        typer.echo("  more not shown; list them with `agnes admin wallet notices --status unresolved`")
+        typer.echo(f"  more not shown; list them with `{more_command}`")
 
 
 def _reconciliation_text(status: str, checked_at: str | None, block: int | None, halted: str | None) -> str:

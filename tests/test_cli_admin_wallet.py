@@ -241,6 +241,15 @@ def test_overview_prints_current_chain_attention_and_reconciliation():
     assert out.rstrip().endswith("source: server")
 
 
+def test_overview_truncation_hint_is_lane_specific():
+    body = {**_OVERVIEW, "action_truncated": True, "activity_truncated": True}
+    with patch("cli.commands.admin_wallet.api_get", return_value=_resp(200, body)):
+        result = runner.invoke(app, ["admin", "wallet", "overview"])
+    assert result.exit_code == 0, result.output
+    assert "`agnes admin wallet notices --status unresolved`" in result.output
+    assert "list them with `agnes admin wallet notices`" in result.output
+
+
 def test_overview_unknown_figures_are_never_zero():
     body = {
         **_OVERVIEW,

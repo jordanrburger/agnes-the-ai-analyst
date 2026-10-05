@@ -46,7 +46,6 @@ NOTICE_CLASSES: dict[str, NoticeClass] = {
 _UNKNOWN_NOTICE = NoticeClass("info", "activity")
 URGENT_NOTICE_KINDS = frozenset(kind for kind, c in NOTICE_CLASSES.items() if c.severity == "urgent")
 ACTION_NOTICE_KINDS = frozenset(kind for kind, c in NOTICE_CLASSES.items() if c.workflow != "activity")
-ACTIVITY_NOTICE_KINDS = frozenset(kind for kind, c in NOTICE_CLASSES.items() if c.workflow == "activity")
 _NOTICE_TO_LIVE: dict[str, LiveKind] = {
     "wallet.low_balance": "low_balance",
     "wallet.scan_halted": "reconciliation_halted",

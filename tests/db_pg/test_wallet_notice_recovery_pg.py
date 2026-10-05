@@ -94,6 +94,16 @@ def test_halted_wallet_notice_is_not_swept_while_still_halted(env):
     assert len(_unresolved(env, "wallet.scan_halted")) == 0
 
 
+def test_low_balance_notice_of_a_retired_wallet_is_swept(env):
+    wid = env["wallet"]["id"]
+    _enqueue(env, f"wallet.low_balance:{wid}:2026-10-05", "wallet.low_balance", {"wallet_id": wid})
+    assert env["repo"].sweep_recovered_notices() == 0
+    with env["engine"].begin() as conn:
+        conn.execute(sa.text("UPDATE wallets SET status = 'retired' WHERE id = :i"), {"i": wid})
+    assert env["repo"].sweep_recovered_notices() == 1
+    assert len(_unresolved(env, "wallet.low_balance")) == 0
+
+
 def test_low_balance_recovers_and_recurs_on_the_same_day(env):
     chain = env["chain"]
     now = datetime.now(UTC)
