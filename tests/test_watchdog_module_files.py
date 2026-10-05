@@ -78,8 +78,8 @@ def test_backup_script_verifies_restore():
     sh = (FILES / "agnes-db-backup.sh").read_text()
     assert "agnes-db-verify.py" in sh, "backup must run the canary restore-verify"
     assert "system.duckdb" in sh
-    assert '-mtime +"$RETENTION_DAYS"' in sh
-    assert 'RETENTION_DAYS=$(agnes_daily_backup_retention_days "$INSTANCE_YAML")' in sh
+    assert 'agnes_sweep_old_backups "$ROOT" "$TS" "$RETENTION_DAYS"' in sh
+    assert 'RETENTION_DAYS=$(agnes_daily_backup_retention_days "$INSTANCE_YAML" /opt/agnes/config/instance.yaml)' in sh
 
 
 def test_backup_script_pg_dump_restore_canary():
@@ -105,7 +105,7 @@ def test_backup_script_pg_dump_restore_canary():
     assert "dropdb -U agnes --if-exists" in sh
     # Forward reference to the DuckLake catalog living in the same PG.
     assert "DuckLake" in sh
-    assert sh.count("-mtime +") == 1
+    assert sh.count('agnes_sweep_old_backups "$ROOT"') == 1
 
 
 def test_webhook_payloads_are_json_escaped():
@@ -322,14 +322,24 @@ def test_markers_land_on_disk_with_the_slug_as_the_filename(tmp_path):
 def test_backup_retention_comes_from_the_admin_overlay_not_the_environment():
     sh = (FILES / "agnes-db-backup.sh").read_text()
     assert "daily_backups_days" in sh
-    assert "-mtime +7" not in sh
+    assert "-mtime" not in sh
     assert "AGNES_DB_BACKUP_RETENTION_DAYS" not in sh
 
 
-_RETENTION_READER = re.compile(r"^agnes_daily_backup_retention_days\(\) \{\n.*?^\}\n", re.MULTILINE | re.DOTALL)
+def test_the_sweep_runs_before_the_dump_so_a_lower_limit_frees_space_for_it():
+    sh = (FILES / "agnes-db-backup.sh").read_text()
+    sweep = sh.index('agnes_sweep_old_backups "$ROOT" "$TS" "$RETENTION_DAYS"')
+    assert sweep < sh.index('cp /data/state/system.duckdb "$DEST/system.duckdb"')
+    assert sweep < sh.index('pg_dump_backup "$DEST" &&')
 
 
-def _retention_days(tmp_path: Path, text: str | None, *, without_yaml: bool) -> str:
+_RETENTION_READER = re.compile(
+    r"^agnes_daily_backup_retention_raw\(\) \{\n.*?^\}\n\nagnes_daily_backup_retention_days\(\) \{\n.*?^\}\n",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def _retention_days(tmp_path: Path, text: str | None, *, without_yaml: bool, static: str | None = None) -> str:
     bash = shutil.which("bash")
     assert bash
     match = _RETENTION_READER.search((FILES / "agnes-db-backup.sh").read_text())
@@ -338,6 +348,9 @@ def _retention_days(tmp_path: Path, text: str | None, *, without_yaml: bool) -> 
     instance_yaml = tmp_path / "instance.yaml"
     if text is not None:
         instance_yaml.write_text(text)
+    static_yaml = tmp_path / "static-instance.yaml"
+    if static is not None:
+        static_yaml.write_text(static)
     env = {"PATH": "/usr/bin:/bin"}
     if without_yaml:
         stub = tmp_path / "no_yaml"
@@ -345,7 +358,14 @@ def _retention_days(tmp_path: Path, text: str | None, *, without_yaml: bool) -> 
         (stub / "yaml.py").write_text("raise ImportError('no PyYAML on this host')\n")
         env["PYTHONPATH"] = str(stub)
     proc = subprocess.run(
-        [bash, "-c", function + 'agnes_daily_backup_retention_days "$1"', "bash", str(instance_yaml)],
+        [
+            bash,
+            "-c",
+            function + 'agnes_daily_backup_retention_days "$1" "$2"',
+            "bash",
+            str(instance_yaml),
+            str(static_yaml),
+        ],
         capture_output=True,
         text=True,
         check=True,
@@ -373,3 +393,19 @@ def _retention_days(tmp_path: Path, text: str | None, *, without_yaml: bool) -> 
 )
 def test_daily_backup_retention_is_read_from_the_overlay(tmp_path, text, expected, without_yaml):
     assert _retention_days(tmp_path, text, without_yaml=without_yaml) == expected
+
+
+@pytest.mark.parametrize("without_yaml", [False, True], ids=["pyyaml", "awk"])
+@pytest.mark.parametrize(
+    ("overlay", "static", "expected"),
+    [
+        (None, "retention:\n  daily_backups_days: 2\n", "2"),
+        ("retention:\n  web_journeys_days: 90\n", "retention:\n  daily_backups_days: 2\n", "2"),
+        ("retention:\n  daily_backups_days: 4\n", "retention:\n  daily_backups_days: 2\n", "4"),
+        ("retention:\n  daily_backups_days: 0\n", "retention:\n  daily_backups_days: 2\n", "7"),
+    ],
+)
+def test_the_overlay_wins_over_the_static_config_like_load_instance_config(
+    tmp_path, overlay, static, expected, without_yaml
+):
+    assert _retention_days(tmp_path, overlay, without_yaml=without_yaml, static=static) == expected

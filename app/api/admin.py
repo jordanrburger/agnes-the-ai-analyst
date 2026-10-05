@@ -3013,13 +3013,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 7,
             "hint": (
-                "How many days of daily state backups (the system.duckdb copy and, on a Postgres "
+                "How many daily state backups (the system.duckdb copy and, on a Postgres "
                 "side-car, the pg_dump) the VM's agnes-db-backup job keeps under "
-                "/data/backups/system-duckdb. Lower it when the dumps no longer fit beside the "
-                "database: the restore canary needs scratch space on the same disk and is the "
-                "first thing to fail. At least 1. Read by the job on every nightly run, so a save "
-                "applies at the next run without a restart. Applies to instances deployed with the "
-                "Terraform customer-instance module; other deployments run their own backups."
+                "/data/backups/system-duckdb, the one it is about to take included: 1 keeps only "
+                "the newest. Older backups are removed BEFORE the new dump, so lowering it frees "
+                "space for that night's dump and restore canary. At least 1. Read by the job on "
+                "every nightly run, so a save applies at the next run without a restart. Applies "
+                "to instances deployed with the Terraform customer-instance module; other "
+                "deployments run their own backups."
             ),
         },
     },

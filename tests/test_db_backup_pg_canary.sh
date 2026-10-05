@@ -126,6 +126,15 @@ FAKE
 exit 0
 FAKE
     chmod +x "$dir/chown"
+
+    cat > "$dir/rm" <<'FAKE'
+#!/usr/bin/env bash
+if [ "${FAKE_RM_FAIL:-0}" = "1" ]; then
+    exit 1
+fi
+exec /bin/rm "$@"
+FAKE
+    chmod +x "$dir/rm"
 }
 
 # --- Sandbox builder ------------------------------------------------------
@@ -144,6 +153,7 @@ make_sandboxed_script() {
         -e "s|/data/state/system.duckdb|$tmp/data/state/system.duckdb|g" \
         -e "s|/data/backups/system-duckdb|$tmp/data/backups/system-duckdb|g" \
         -e "s|/etc/agnes-watchdog.env|$tmp/nonexistent-agnes-watchdog.env|g" \
+        -e "s|/opt/agnes/config/instance.yaml|$tmp/static-instance.yaml|g" \
         -e "s|/opt/agnes/.env|$tmp/nonexistent-opt-agnes.env|g" \
         -e "s|/var/log/agnes-watchdog.log|$tmp/agnes-watchdog.log|g" \
         "$script" > "$sandboxed"
@@ -343,52 +353,72 @@ grep -q "curl-called" "$curl_called_file" \
 echo "OK: F — a vanished system.duckdb on a DuckDB-backend instance still FAILS and alerts"
 rm -rf "$tmp"
 
-run_scenario G
-cat > "$instance_yaml" <<'YAML'
-database:
-  backend: duckdb
-retention:
-  daily_backups_days: 3
-YAML
-mkdir -p "$tmp/data/backups/system-duckdb/20000101" "$tmp/data/backups/system-duckdb/20000102"
-touch -d '5 days ago' "$tmp/data/backups/system-duckdb/20000101"
-touch -d '2 days ago' "$tmp/data/backups/system-duckdb/20000102"
+retention_run() {
+    local label=$1 overlay=$2 static=$3
+    shift 3
+    run_scenario "$label"
+    printf 'database:\n  backend: duckdb\n%s' "$overlay" > "$instance_yaml"
+    [ -n "$static" ] && printf '%s' "$static" > "$tmp/static-instance.yaml"
+    local d
+    for d in "$@"; do
+        mkdir -p "$tmp/data/backups/system-duckdb/$d"
+    done
+    TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+        AGNES_DB_BACKUP_INSTANCE_YAML="$instance_yaml" \
+        AGNES_DB_BACKUP_POSTGRES_CONTAINER="agnes-postgres-1" \
+        WEBHOOK_URL="https://example.invalid/webhook" \
+        PATH="$fake_bin:$PATH" \
+        bash "$sandboxed"
+}
 
-TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
-    AGNES_DB_BACKUP_INSTANCE_YAML="$instance_yaml" \
-    AGNES_DB_BACKUP_POSTGRES_CONTAINER="agnes-postgres-1" \
-    WEBHOOK_URL="" \
-    PATH="$fake_bin:$PATH" \
-    bash "$sandboxed" || fail "G: script exited non-zero on a healthy run"
+remaining_backups() {
+    find "$tmp/data/backups/system-duckdb" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort | tr '\n' ' '
+}
 
-[ -d "$tmp/data/backups/system-duckdb/20000101" ] \
-    && fail "G: a 5-day-old backup must be swept with retention.daily_backups_days=3"
-[ -d "$tmp/data/backups/system-duckdb/20000102" ] \
-    || fail "G: a 2-day-old backup must survive retention.daily_backups_days=3"
-echo "OK: G — retention.daily_backups_days from the overlay sets the sweep depth"
+today=$(date -u +%Y%m%d)
+
+retention_run G $'retention:\n  daily_backups_days: 1\n' "" 20000101 20000102 20000103 \
+    || fail "G: script exited non-zero on a healthy run"
+[ "$(remaining_backups)" = "$today " ] \
+    || fail "G: limit 1 must keep only today's backup (got: $(remaining_backups))"
+echo "OK: G — daily_backups_days=1 keeps exactly one backup, today's"
 rm -rf "$tmp"
 
-run_scenario H
-cat > "$instance_yaml" <<'YAML'
-database:
-  backend: duckdb
-YAML
-mkdir -p "$tmp/data/backups/system-duckdb/20000101" "$tmp/data/backups/system-duckdb/20000102"
-touch -d '10 days ago' "$tmp/data/backups/system-duckdb/20000101"
-touch -d '5 days ago' "$tmp/data/backups/system-duckdb/20000102"
+retention_run H $'retention:\n  daily_backups_days: 3\n' "" 20000101 20000102 20000103 20000104 \
+    || fail "H: script exited non-zero on a healthy run"
+[ "$(remaining_backups)" = "20000103 20000104 $today " ] \
+    || fail "H: limit 3 must keep today plus the two newest (got: $(remaining_backups))"
+echo "OK: H — daily_backups_days=3 keeps three backups, today's included"
+rm -rf "$tmp"
 
-TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
-    AGNES_DB_BACKUP_INSTANCE_YAML="$instance_yaml" \
-    AGNES_DB_BACKUP_POSTGRES_CONTAINER="agnes-postgres-1" \
-    WEBHOOK_URL="" \
-    PATH="$fake_bin:$PATH" \
-    bash "$sandboxed" || fail "H: script exited non-zero on a healthy run"
+retention_run I "" "" 20000101 20000102 20000103 20000104 20000105 20000106 20000107 20000108 \
+    || fail "I: script exited non-zero on a healthy run"
+[ "$(remaining_backups)" = "20000103 20000104 20000105 20000106 20000107 20000108 $today " ] \
+    || fail "I: no key must keep seven backups (got: $(remaining_backups))"
+echo "OK: I — no retention key keeps seven backups"
+rm -rf "$tmp"
 
-[ -d "$tmp/data/backups/system-duckdb/20000101" ] \
-    && fail "H: a 10-day-old backup must be swept under the default retention"
-[ -d "$tmp/data/backups/system-duckdb/20000102" ] \
-    || fail "H: a 5-day-old backup must survive the default 7-day retention"
-echo "OK: H — no retention key keeps the historical 7 days"
+retention_run J "" $'retention:\n  daily_backups_days: 2\n' 20000101 20000102 \
+    || fail "J: script exited non-zero on a healthy run"
+[ "$(remaining_backups)" = "20000102 $today " ] \
+    || fail "J: a key set only in the static config must apply (got: $(remaining_backups))"
+echo "OK: J — the static config/instance.yaml is read when the overlay has no key"
+rm -rf "$tmp"
+
+retention_run K $'retention:\n  daily_backups_days: 3\n' $'retention:\n  daily_backups_days: 1\n' 20000101 20000102 \
+    || fail "K: script exited non-zero on a healthy run"
+[ "$(remaining_backups)" = "20000101 20000102 $today " ] \
+    || fail "K: the overlay must win over the static config (got: $(remaining_backups))"
+echo "OK: K — the overlay wins over the static config"
+rm -rf "$tmp"
+
+FAKE_RM_FAIL=1 retention_run L $'retention:\n  daily_backups_days: 1\n' "" 20000101 \
+    && fail "L: a failed sweep must exit non-zero"
+grep -q "curl-called" "$curl_called_file" || fail "L: a failed sweep must alert"
+grep -q "sweep=FAILED" "$tmp/agnes-watchdog.log" || fail "L: log line must include sweep=FAILED"
+grep -q '^OK ' "$tmp/data/backups/system-duckdb/$today/STATUS" \
+    || fail "L: the backup and its verify must still run after a failed sweep"
+echo "OK: L — a failed sweep alerts and fails the unit without skipping the backup"
 rm -rf "$tmp"
 
 echo "OK"

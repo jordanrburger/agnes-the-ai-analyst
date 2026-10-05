@@ -1627,12 +1627,25 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
   success — same retention and webhook alerting as the existing
   `system.duckdb` path. DuckDB-only deployments are unaffected.
 - **Daily-backup retention is `retention.daily_backups_days`** (default 7,
-  at least 1), editable in `/admin/server-config`. The backup job reads it
-  from the state overlay (`/data/state/instance.yaml`) on every nightly run,
-  so a save applies at the next run with no restart. Lower it when the
-  dumps grow: the restore canary needs scratch space on the same disk and is
-  the first thing to fail when seven dumps no longer fit beside the
-  database.
+  at least 1), editable in `/admin/server-config`. It counts dated backup
+  directories, the one being taken included: `1` keeps only the newest, `3`
+  keeps it plus the two before it. Unlike the `retention.*_days` trail
+  windows, `0` does not mean "forever"; the save refuses it.
+  - **Resolution.** The job reads the key on every nightly run, with the
+    same precedence as the application: the state overlay
+    (`/data/state/instance.yaml`, what the admin panel writes) wins, then the
+    static `/opt/agnes/config/instance.yaml` (mounted into the containers as
+    `/app/config`). A value that is not a positive integer falls back to 7.
+    A save applies at the next run with no restart.
+  - **Order.** Older backups are removed *before* the new dump and restore
+    canary, and today's directory is never removed. So lowering the limit
+    on a nearly full disk frees space for that same night's dump. Lower it
+    when the dumps grow: the canary restores into scratch space on the same
+    disk and is the first thing to fail when the dumps no longer fit beside
+    the database.
+  - **Failure.** A sweep that cannot remove a directory is logged as
+    `sweep=FAILED`, fires the webhook and fails the unit. The backup and its
+    verification still run.
 - **`agnes-auto-upgrade.sh` does a sequential `/readyz`-gated rolling
   recreate** when it detects a role-split (m-tier) topology (dedicated
   `worker` + `gateway` services alongside 2+ named `api` replicas in the
