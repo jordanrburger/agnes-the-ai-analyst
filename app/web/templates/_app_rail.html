@@ -1285,7 +1285,7 @@
 {% if named_browse_destinations %}
 {{ _sp('Marketplace', '/marketplace', 'Page', 'plugins skills install') }}{{ _sp('Data packages', '/data-packages', 'Page', 'tables datasets') }}{{ _sp('Memory', '/memory', 'Page', 'knowledge facts') }}
 {% else %}
-{{ _sp('Library › Data packages', '/library?section=data_package#lib-sec-data_package', 'Page', 'tables datasets') }}{{ _sp('Library › Memory', '/library?section=memory_domain#lib-sec-memory_domain', 'Page', 'knowledge facts') }}{{ _sp('Library › Skills', '/library?section=skill#lib-sec-skill', 'Page') }}{{ _sp('Library › Plugins', '/library?section=plugin#lib-sec-plugin', 'Page') }}{{ _sp('Library › Recipes', '/library?section=recipe#recipes', 'Page', 'queries analyses') }}{{ _sp('Library › Connections', '/library?section=mcp_source#lib-sec-mcp_source', 'Page', 'mcp tools servers') }}{{ _sp('Marketplace', '/library?scope=available', 'Page', 'plugins skills install browse') }}
+{{ _sp('Library › Not added yet', '/library?scope=available', 'Page', 'browse install add available marketplace plugins skills') }}
 {% endif %}
 {% if can_wallet %}{{ _sp('Wallet', '/wallet', 'Page', 'balance purchases spending') }}{% endif %}
 {{ _sp('Activity center', '/me/activity', 'Account', 'usage history my activity') }}
@@ -1359,6 +1359,7 @@
         data-can-chat="{{ '1' if can_chat else '0' }}"
         data-can-artifacts="{{ '1' if can_artifacts else '0' }}"
         data-can-agents="{{ '1' if can_agent_profiles else '0' }}"
+        data-library-sections="{{ '0' if named_browse_destinations else '1' }}"
         data-ask-label="Ask {{ instance_brand_short or 'Agnes' }}">
     <div class="agnes-search-head">
         <svg class="agnes-search-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.7"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>

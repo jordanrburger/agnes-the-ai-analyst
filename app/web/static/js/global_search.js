@@ -104,6 +104,32 @@
     return { key: "page:" + p.href, icon: "page", title: p.label, sub: p.sub || "", where: p.where, href: p.href };
   }
 
+  const SECTION_KEYWORDS = {
+    data_package: "tables datasets",
+    memory_domain: "knowledge facts",
+    recipe: "queries analyses",
+    mcp_source: "mcp tools servers",
+    files: "documents uploads",
+  };
+
+  function librarySectionPages(data) {
+    const out = [];
+    ((data && data.tabs) || []).forEach((tab) => {
+      (tab.sections || []).forEach((sec) => {
+        if (!sec || !sec.key || !sec.label) return;
+        const anchor = sec.key === "recipe" ? "recipes" : "lib-sec-" + sec.key;
+        out.push({
+          label: "Library › " + sec.label,
+          href: "/library?section=" + encodeURIComponent(sec.key) + "#" + anchor,
+          where: "Page",
+          keywords: SECTION_KEYWORDS[sec.key] || "",
+          sub: "",
+        });
+      });
+    });
+    return out;
+  }
+
   function areaFor(path, admin) {
     if (admin) return "admin";
     const first = String(path || "").split("/")[1] || "";
@@ -210,7 +236,7 @@
     return ranked;
   }
 
-  window.AgnesSearch = { buildGroups: buildGroups, fold: fold, looksLikeQuestion: looksLikeQuestion, knowledgeHref: knowledgeHref, areaFor: areaFor, pickAsks: pickAsks };
+  window.AgnesSearch = { buildGroups: buildGroups, fold: fold, looksLikeQuestion: looksLikeQuestion, knowledgeHref: knowledgeHref, areaFor: areaFor, pickAsks: pickAsks, librarySectionPages: librarySectionPages };
 
   if (typeof document === "undefined") return;
   const dialog = document.getElementById("agnes-search");
@@ -225,6 +251,7 @@
   const canChat = dialog.dataset.canChat === "1";
   const canArtifacts = dialog.dataset.canArtifacts === "1";
   const canAgents = dialog.dataset.canAgents === "1";
+  const wantsLibrarySections = dialog.dataset.librarySections === "1";
   const pages = readJSON("agnes-search-pages");
   const asks = pickAsks(readJSON("agnes-search-asks"), areaFor(location.pathname, inAdmin));
   const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || "");
@@ -242,6 +269,8 @@
   };
 
   let chats = [];
+  let libraryPages = [];
+  let libraryPromise = null;
   let agents = [];
   let server = emptyServer();
   let controller = null;
@@ -295,6 +324,20 @@
         agents = Array.isArray(data) ? data : (data && data.data) || [];
       })
       .catch(() => undefined);
+  }
+
+  function loadLibrarySections() {
+    if (!wantsLibrarySections) return Promise.resolve();
+    if (!libraryPromise) {
+      libraryPromise = getJSON("/api/library?limit=1")
+        .then((data) => {
+          libraryPages = librarySectionPages(data);
+        })
+        .catch(() => {
+          libraryPromise = null;
+        });
+    }
+    return libraryPromise;
   }
 
   function runServerSearch(query) {
@@ -364,7 +407,7 @@
       admin: inAdmin,
       canChat: canChat,
       askLabel: askLabel,
-      pages: pages,
+      pages: pages.concat(libraryPages),
       chats: chats,
       agents: agents,
       asks: asks,
@@ -375,6 +418,7 @@
     groups.forEach((group, gi) => {
       const wrap = document.createElement("div");
       wrap.setAttribute("role", "group");
+      if (gi > 0 && gi === groups.length - 1 && group.rows.every((r) => r.ask)) wrap.className = "agnes-search-pinned";
       const heading = document.createElement("div");
       heading.className = "agnes-search-group";
       heading.id = "agnes-search-group-" + gi;
@@ -493,7 +537,7 @@
     dialog.showModal();
     input.focus();
     render();
-    Promise.all([loadChats(), loadAgents()]).then(() => {
+    Promise.all([loadChats(), loadAgents(), loadLibrarySections()]).then(() => {
       if (dialog.open) render();
     });
   }

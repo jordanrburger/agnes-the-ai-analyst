@@ -259,3 +259,38 @@ def test_admin_mode_puts_admin_pages_first_among_equal_matches():
 def test_a_suggested_question_is_sent_as_written():
     rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
     assert "{'label': label, 'text': label, 'area': area}" in rail, "the composer filled with a longer prompt than the row said"
+
+
+def test_library_shortcuts_are_the_sections_this_person_has():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    data = {"tabs": [{"key": "knowledge", "sections": [{"key": "data_package", "label": "Data packages"}, {"key": "recipe", "label": "Recipes"}]}, {"key": "capabilities", "sections": [{"key": "skill", "label": "Skills"}]}]}
+    script = (
+        "global.window = global;\n"
+        + SEARCH_JS.read_text(encoding="utf-8")
+        + "\nconsole.log(JSON.stringify(window.AgnesSearch.librarySectionPages("
+        + json.dumps(data)
+        + ").map((p) => [p.label, p.href])));"
+    )
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout.strip().splitlines()[-1]) == [
+        ["Library › Data packages", "/library?section=data_package#lib-sec-data_package"],
+        ["Library › Recipes", "/library?section=recipe#recipes"],
+        ["Library › Skills", "/library?section=skill#lib-sec-skill"],
+    ]
+    rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
+    unified = rail.split("{% if named_browse_destinations %}\n{{ _sp('Marketplace'", 1)[1].split("{% endif %}", 1)[0].split("{% else %}", 1)[1]
+    assert "_sp('Marketplace'" not in unified, "this Library has no Marketplace; its browse view is the Not added yet filter"
+    assert "Library › Not added yet" in unified
+    assert "_sp('Library › Memory'" not in unified, "a fixed section list offered sections a member does not have"
+
+
+def test_the_ask_row_stays_in_view_below_a_long_result_list():
+    src = SEARCH_JS.read_text(encoding="utf-8")
+    assert 'wrap.className = "agnes-search-pinned"' in src
+    css = (ROOT / "app" / "web" / "static" / "css" / "rail.css").read_text(encoding="utf-8")
+    pinned = css.split('html[data-ui-layout="rail"] .agnes-search-pinned {', 1)[1].split("}", 1)[0]
+    assert "position: sticky;" in pinned and "background: var(--ds-surface);" in pinned
+    assert ".agnes-search-results:has(> .agnes-search-pinned)" in css, "a row arrowed to must not hide under the pinned ask row"
