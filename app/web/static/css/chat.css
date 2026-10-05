@@ -316,9 +316,6 @@ body.chat-page-body main { margin: 0; padding: 0; }
   justify-content: center;
 }
 .cloud-chat-shell.is-mini .cloud-chat-list-label {
-  /* Replace the full title with a circular initial badge — sized via
-     padding rather than fixed width so the focus ring still hugs the
-     content. */
   flex: 0 0 auto;
   width: 28px;
   height: 28px;
