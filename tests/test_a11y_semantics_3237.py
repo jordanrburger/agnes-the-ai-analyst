@@ -130,7 +130,12 @@ class TestAgentCardSemantics:
     def test_only_the_card_controls_take_clicks_above_the_stretched_button(self):
         template = AGENTS_TEMPLATE.read_text()
         assert (
-            ".ag-card-attn, .ag-card-side :is(a, button), .ag-card-foot :is(a, button) { pointer-events: auto; }"
-            in template
-        )
+            ".ag-card-attn, .ag-card-side :is(a, button), .ag-card-foot :is(a, button), .ag-card-foot [data-tip]"
+            " { pointer-events: auto; }"
+        ) in template
+
+    def test_a_click_on_a_footer_fact_still_opens_the_builder(self):
+        template = AGENTS_TEMPLATE.read_text()
+        assert "var tipOnCard = !t && e.target.closest('.ag-card [data-tip]');" in template
+        assert "if (tipOnCard) t = tipOnCard.closest('.ag-card').querySelector('[data-ag-open]');" in template
         assert ".ag-card-foot > *" not in template
