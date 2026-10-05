@@ -164,6 +164,8 @@ def test_retry_config_has_defaults_and_env_overrides(config) -> None:
     assert [cc.vision_backoff_s(attempt) for attempt in range(4)] == [7.0, 14.0, 20.0, 20.0]
     with pytest.raises(ValueError, match="AGNES_RC_VISION_RETRIES"):
         config(AGNES_RC_VISION_RETRIES="0")
+    with pytest.raises(ValueError, match="AGNES_RC_VISION_RETRIES must be a whole number"):
+        config(AGNES_RC_VISION_RETRIES="0.5")
 
 
 def test_a_rate_limited_image_is_reingested_until_it_indexes(config, sleeps) -> None:
@@ -261,3 +263,27 @@ def test_the_transcript_check_fails_a_wrong_transcript(config) -> None:
     corpus = _corpus_with(_indexed("cf_1"), preview="a transcript without the planted text")
     with pytest.raises(AssertionError, match="vision transcript must carry the planted text"):
         collections_suite.test_image_text_is_transcribed_when_vision_is_on(corpus, None, IMAGE_ENTRY)
+
+
+def test_an_image_gone_after_reingest_is_reported_missing_not_rate_limited(config, sleeps) -> None:
+    config(AGNES_RC_VISION_RETRIES="2", AGNES_RC_INGEST_TIMEOUT_S="0.05")
+    rows = {"cf_1": _vision_failed("cf_1", VERTEX_429), "cf_2": _indexed("cf_2")}
+    instance = FakeInstance(rows, {"cf_1": [_vision_failed("cf_1", VERTEX_429)]})
+    client = _client(instance)
+    original = instance.handle
+
+    def vanish(request: httpx.Request) -> httpx.Response:
+        response = original(request)
+        if request.method == "POST":
+            instance.rows.pop("cf_1")
+            instance.in_flight.discard("cf_1")
+        return response
+
+    client._client = httpx.Client(base_url=BASE_URL, transport=httpx.MockTransport(vanish))
+    result = cc.retry_rate_limited_vision(client, COLLECTION, rows)
+    assert "cf_1" not in result
+    assert result["cf_2"] == rows["cf_2"]
+    assert instance.reingested == ["cf_1"]
+    gone = cc.retry_vision_row(client, COLLECTION, rows["cf_1"])
+    assert gone == {}
+    assert cc.status_line(gone) == "status=missing"

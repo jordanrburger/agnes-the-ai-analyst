@@ -113,6 +113,13 @@ def _number(name: str) -> float:
     return value
 
 
+def _count(name: str) -> int:
+    value = _number(name)
+    if not value.is_integer():
+        raise ValueError(f"{name} must be a whole number, got {value!r}")
+    return int(value)
+
+
 def _volume() -> str:
     value = os.environ.get(ENV_VOLUME, "").strip() or VOLUME_STANDARD
     if value not in VOLUMES:
@@ -155,7 +162,7 @@ def load_config() -> RemoteConfig:
         knowledge_wait_s=_number("AGNES_RC_KNOWLEDGE_WAIT_S"),
         store_review_s=_number("AGNES_RC_STORE_REVIEW_S"),
         sample_timeout_s=_number("AGNES_RC_SAMPLE_TIMEOUT_S"),
-        vision_retries=int(_number("AGNES_RC_VISION_RETRIES")),
+        vision_retries=_count("AGNES_RC_VISION_RETRIES"),
         vision_backoff_s=_number("AGNES_RC_VISION_BACKOFF_S"),
         vision_backoff_max_s=_number("AGNES_RC_VISION_BACKOFF_MAX_S"),
     )

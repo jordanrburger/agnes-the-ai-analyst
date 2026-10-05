@@ -155,7 +155,12 @@ def retry_rate_limited_vision(client: RemoteClient, collection_id: str, rows: di
             assert response.status_code == REINGEST_ACCEPTED, (
                 f"re-ingest of a vision rate-limited image must be accepted; {brief(response)}"
             )
-        current.update(wait_settled(client, collection_id, limited))
+        settled = wait_settled(client, collection_id, limited)
+        for file_id in limited:
+            if file_id in settled:
+                current[file_id] = settled[file_id]
+            else:
+                current.pop(file_id)
     return current
 
 
@@ -163,7 +168,7 @@ def retry_vision_row(client: RemoteClient, collection_id: str, row: dict) -> dic
     file_id = row.get("file_id")
     if not file_id or not vision_rate_limited(row):
         return row
-    return retry_rate_limited_vision(client, collection_id, {file_id: row})[file_id]
+    return retry_rate_limited_vision(client, collection_id, {file_id: row}).get(file_id, {})
 
 
 def vision_rate_limited_reason(label: str, row: dict) -> str:
