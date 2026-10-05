@@ -157,10 +157,13 @@ def gather_overview_inputs(user: dict, conn: Any, *, as_of: datetime) -> Overvie
         }
     )
     models = _models(user, conn)
+    metrics = _metrics(user, conn)
     if not reachable:
-        if not models:
+        if not models and not metrics:
             return None
-        return OverviewInputs(user_email=str(user.get("email") or ""), as_of=as_of, ranking="none", models=models)
+        return OverviewInputs(
+            user_email=str(user.get("email") or ""), as_of=as_of, ranking="none", metrics=metrics, models=models
+        )
 
     since = as_of - timedelta(days=USAGE_WINDOW_DAYS)
     ranking = "user"
@@ -189,6 +192,6 @@ def gather_overview_inputs(user: dict, conn: Any, *, as_of: datetime) -> Overvie
         ranking=ranking,
         detailed=detailed,
         listed=listed,
-        metrics=_metrics(user, conn),
+        metrics=metrics,
         models=models,
     )

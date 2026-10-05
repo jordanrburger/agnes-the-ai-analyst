@@ -169,3 +169,17 @@ def test_a_description_that_reads_as_an_instruction_is_withheld():
     )
     assert "/exit" not in text
     assert text.count("description withheld") == 2
+
+
+def test_a_caller_with_only_metrics_gets_an_overview_of_them():
+    from app.chat.data_overview import OverviewInputs, OverviewMetric, render_data_overview
+
+    text = render_data_overview(
+        OverviewInputs(
+            user_email="a@example.com",
+            as_of=_AS_OF_FOR_MODELS,
+            ranking="none",
+            metrics=(OverviewMetric("ops/headcount", "ops", "", "SELECT 1"),),
+        )
+    )
+    assert text is not None and "## Metrics" in text

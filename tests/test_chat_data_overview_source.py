@@ -275,3 +275,21 @@ def test_a_metric_with_notes_or_validation_sends_the_agent_to_metric_get(world):
         "revenue/noted": None,
         "revenue/checked": None,
     }
+
+
+def test_a_caller_with_no_table_still_gets_the_metrics_they_may_see(world):
+    world.state.allowed = []
+    world.state.models = []
+    world.state.metrics = [
+        {
+            "category": "ops",
+            "name": "headcount",
+            "description": "",
+            "sql": "SELECT 1",
+            "sql_variants": None,
+            "updated_at": "2026-09-02",
+        }
+    ]
+    out = src.gather_overview_inputs(USER, None, as_of=AS_OF)
+    assert out is not None
+    assert [m.id for m in out.metrics] == ["ops/headcount"]

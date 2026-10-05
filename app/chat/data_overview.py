@@ -170,7 +170,7 @@ def _metric_lines(metric: OverviewMetric) -> str:
 
 
 def render_data_overview(inputs: OverviewInputs) -> str | None:
-    if not inputs.detailed and not inputs.listed and not inputs.models:
+    if not inputs.detailed and not inputs.listed and not inputs.models and not inputs.metrics:
         return None
 
     parts: list[str] = [_header(inputs)[:_HEADER_CHARS]]
