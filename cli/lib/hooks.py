@@ -255,7 +255,7 @@ def install_claude_hooks(workspace: Path) -> None:
     _replace_or_add(
         "SessionEnd",
         [
-            'bash -c "( nohup agnes push --quiet </dev/null >/dev/null 2>&1 & ) ; true"',
+            'bash -c "( nohup agnes push --quiet --client claude-code </dev/null >/dev/null 2>&1 & ) ; true"',
         ],
     )
 

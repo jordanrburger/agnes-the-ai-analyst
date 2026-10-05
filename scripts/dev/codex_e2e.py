@@ -624,14 +624,11 @@ def main() -> int:
         time.sleep(10)
         ledger = ledger_path.read_text() if ledger_path.exists() else ""
         record(
-            "private: a session marked private mid-run is not on the server afterwards (a turn-end push may have uploaded it first, then it is removed)",
+            "private: a session marked private mid-run is never uploaded",
             late_run.returncode == 0
             and bool(late_name)
             and late_name not in on_server_sessions()
-            and (
-                late_name[: -len(".jsonl")] not in ledger
-                or late_name[: -len(".jsonl")] in (retracted_log.read_text() if retracted_log.exists() else "")
-            ),
+            and late_name[: -len(".jsonl")] not in ledger,
             rc=late_run.returncode,
             session=late_name,
             uploaded_by_turn_end_push=late_name[: -len(".jsonl")] in ledger,
