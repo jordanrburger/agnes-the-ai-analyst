@@ -20,7 +20,7 @@ EXPECTED_SHORT = "PONG"
 LONG_TAIL = "150"
 TERMINAL_EVENTS = ("RUN_FINISHED", "RUN_ERROR")
 RATE_LIMIT_MARKERS = ("429", "rate_limit", "burst")
-IDLE_FRAME_TYPES = frozenset({"user_message_ack", "runner_ready", "user_msg", "status", "presence"})
+IDLE_FRAME_TYPES = frozenset({"user_message_ack", "ready", "runner_ready", "user_msg", "status", "presence"})
 
 
 def _seconds(name: str, default: float) -> float:

@@ -91,6 +91,10 @@ class TestFrameToAgui:
     def test_session_renamed_dropped(self):
         assert frame_to_agui({"type": "session_renamed", "title": "x"}) is None
 
+    def test_status_frame_dropped(self):
+        assert frame_to_agui({"type": "status", "kind": "starting"}) is None
+        assert frame_to_agui({"type": "status", "kind": "tool_input", "tool": "query"}) is None
+
     def test_unknown_frame_dropped(self):
         assert frame_to_agui({"type": "some_future_frame_type"}) is None
 

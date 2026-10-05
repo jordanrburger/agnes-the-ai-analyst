@@ -22,7 +22,10 @@ The translation, per turn (``user_msg`` stdin frame → one ``POST /api/chat``):
 
     engine SSE event (AI-SDK UI stream)      runner frame
     ---------------------------------------  ---------------------------------
+    (turn accepted, before the POST)         status {kind: starting}
+    start                                    status {kind: thinking}
     text-delta {delta}                       token {text}
+    tool-input-start {toolCallId, toolName}  status {kind: tool_input, tool}
     tool-input-available {toolCallId, ...}   tool_call {tool_use_id, tool, args}
     tool-approval-request {toolCallId}       approval_request {request_id, ...}
       ... for AskUserQuestion                question_request {questions, ...}
@@ -124,6 +127,8 @@ from app.chat.provider import _coerce_to_bytes, _StreamReaderAdapter
 from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
 
 logger = logging.getLogger(__name__)
+
+STATUS_KINDS: tuple[str, ...] = ("starting", "thinking", "tool_input")
 
 #: ``sandbox_id`` namespace persisted via ``set_sandbox_ref`` — carries the
 #: chat id so ``resume()`` (which may receive an empty env on legacy paths)
@@ -561,7 +566,6 @@ class KaiEngineHandle:
         """
         get_task: asyncio.Task | None = None
         try:
-            self.stdout.feed_frame({"type": "runner_ready"})
             if self._fail_reason:
                 self._emit_fail_reason()
             while True:
@@ -1322,6 +1326,7 @@ class KaiEngineHandle:
                 # answer the user already cancelled.
                 self._finish_turn(state)
                 return
+            self.stdout.feed_frame({"type": "status", "kind": "starting"})
             # One retry, for one cause. A 409 says the engine is holding a
             # turn for this chat — and it is never a turn of ours, because the
             # handle serializes its own (see `_pending_msgs`). It is an orphan
@@ -1545,7 +1550,13 @@ class KaiEngineHandle:
 
     def _translate(self, state: _TurnState, event: dict) -> None:
         etype = str(event.get("type", ""))
-        if etype == "text-delta":
+        if etype == "start":
+            self.stdout.feed_frame({"type": "status", "kind": "thinking"})
+        elif etype == "tool-input-start":
+            self.stdout.feed_frame(
+                {"type": "status", "kind": "tool_input", "tool": str(event.get("toolName") or "tool")}
+            )
+        elif etype == "text-delta":
             delta = str(event.get("delta", ""))
             if delta:
                 state.parts.setdefault(str(event.get("id", "")), []).append(delta)
@@ -1717,11 +1728,6 @@ class KaiEngineHandle:
                         "message": str(event.get("errorText", "") or "engine error"),
                     }
                 )
-        # start / start-step / finish-step / finish / text-start / text-end /
-        # reasoning-* / tool-input-start / tool-input-delta / data-*: no frame
-        # equivalent (text segmentation is derived from the deltas' part ids).
-        # `finish` in particular is redundant with the stream ending — the
-        # terminal frames are emitted once, in _finish_turn, off stream end.
 
 
 class KaiEngineProvider:
