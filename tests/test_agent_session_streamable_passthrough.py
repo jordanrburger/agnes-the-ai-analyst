@@ -12,13 +12,16 @@ from mcp.server.fastmcp import FastMCP
 
 import app.api.mcp_streamable as ms
 from app.chat.types import Surface
-from src.db import get_system_db
-from src.repositories import agents_repo, chat_session_repo
-from src.repositories.mcp_sources import MCPSourceRepository
-from src.repositories.tool_registry import PASSTHROUGH, ToolRegistryRepository
-from src.repositories.user_group_members import UserGroupMembersRepository
-from src.repositories.user_groups import UserGroupsRepository
-from src.repositories.users import UserRepository
+from src.repositories import (
+    agents_repo,
+    chat_session_repo,
+    mcp_sources_repo,
+    tool_registry_repo,
+    user_group_members_repo,
+    user_groups_repo,
+    users_repo,
+)
+from src.repositories.tool_registry import PASSTHROUGH
 
 
 class _Access:
@@ -27,18 +30,17 @@ class _Access:
 
 
 def _seed(tag: str) -> dict:
-    conn = get_system_db()
-    users = UserRepository(conn)
+    users = users_repo()
     owner_id, owner_email = f"owner_{tag}", f"owner_{tag}@test.com"
     caller_id, caller_email = f"colleague_{tag}", f"colleague_{tag}@test.com"
     users.create(id=owner_id, email=owner_email, name="Owner")
     users.create(id=caller_id, email=caller_email, name="Colleague")
-    group = UserGroupsRepository(conn).create(name=f"runners-{tag}", description="tool group")
-    UserGroupMembersRepository(conn).add_member(owner_id, group["id"], source="admin")
+    group = user_groups_repo().create(name=f"runners-{tag}", description="tool group")
+    user_group_members_repo().add_member(owner_id, group["id"], source="admin")
     source_id = f"src_{tag}"
-    MCPSourceRepository(conn).upsert(id=source_id, name=f"up-{tag}", transport="stdio", command="/bin/true", args=[])
+    mcp_sources_repo().upsert(id=source_id, name=f"up-{tag}", transport="stdio", command="/bin/true", args=[])
     tool_id = f"up-{tag}.run"
-    tools = ToolRegistryRepository(conn)
+    tools = tool_registry_repo()
     tools.upsert(
         tool_id=tool_id,
         source_id=source_id,
@@ -48,7 +50,6 @@ def _seed(tag: str) -> dict:
         description="granted to the owner's group",
     )
     tools.add_grant(tool_id, group["id"])
-    conn.close()
     return {
         "owner_id": owner_id,
         "caller_id": caller_id,
@@ -91,7 +92,7 @@ def _upstream():
 def _forward(seed: dict, caller):
     from app.api.mcp.tools_generator import _forward_with_gates
 
-    source = MCPSourceRepository(get_system_db()).get(seed["source_id"])
+    source = mcp_sources_repo().get(seed["source_id"])
     return asyncio.run(
         _forward_with_gates(
             source=source,
@@ -170,9 +171,7 @@ def test_agent_session_outside_the_agents_connection_scope_stays_refused(seeded_
 def test_agent_session_of_a_deactivated_owner_resolves_no_caller(seeded_app, monkeypatch):
     seed = _seed(uuid.uuid4().hex[:8])
     _, token = _agent_session(seed)
-    conn = get_system_db()
-    UserRepository(conn).update(seed["owner_id"], active=False)
-    conn.close()
+    users_repo().update(seed["owner_id"], active=False)
     monkeypatch.setattr(ms, "get_access_token", lambda: _Access(token))
 
     assert ms._current_passthrough_caller() is None
@@ -201,8 +200,7 @@ def test_a_disabled_source_is_not_listed_for_an_agent_session(seeded_app, monkey
     principal = ms._current_passthrough_caller()
     assert seed["exposed"] in _allowed_passthrough_names(principal)
 
-    conn = get_system_db()
-    MCPSourceRepository(conn).upsert(
+    mcp_sources_repo().upsert(
         id=seed["source_id"],
         name=f"up-{seed['exposed']}",
         transport="stdio",
@@ -210,7 +208,6 @@ def test_a_disabled_source_is_not_listed_for_an_agent_session(seeded_app, monkey
         args=[],
         enabled=False,
     )
-    conn.close()
 
     assert seed["exposed"] not in _allowed_passthrough_names(principal)
 
@@ -238,9 +235,7 @@ def test_a_deactivated_account_loses_passthrough_tools_despite_a_live_token(seed
     seed = _seed(uuid.uuid4().hex[:8])
     assert seed["exposed"] in _allowed_passthrough_names(seed["owner_id"])
 
-    conn = get_system_db()
-    UserRepository(conn).update(seed["owner_id"], active=False)
-    conn.close()
+    users_repo().update(seed["owner_id"], active=False)
 
     assert seed["exposed"] not in _allowed_passthrough_names(seed["owner_id"])
     with _upstream() as upstream, pytest.raises(RuntimeError):
