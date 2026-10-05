@@ -34,3 +34,9 @@
 - A test fails when the installed `sqlglot` is outside the range
   `pyproject.toml` declares, so a stale shared virtualenv fails loudly
   instead of failing one BigQuery classifier test.
+- `formal/source_permissions/lean/` proves the BigQuery mode-resolution rule
+  (`ModeResolution.lean`: a passthrough row protects its physical table,
+  registering a row never widens another, raising a row to passthrough never
+  lowers another), and `formal-models.yml` gains a `lean` job that installs
+  the pinned toolchain, refuses `sorry`, and builds every Lean project under
+  `formal/`. The workflow also runs on changes to `src/source_access/`.
