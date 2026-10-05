@@ -10893,6 +10893,17 @@
             ],
             "title": "Table Name"
           },
+          "upload_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload Id"
+          },
           "workspace_path": {
             "title": "Workspace Path",
             "type": "string"
@@ -13770,6 +13781,14 @@
               }
             ],
             "title": "Agent Slug"
+          },
+          "attach_upload_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Attach Upload Ids",
+            "type": "array"
           },
           "memory_off": {
             "default": false,
