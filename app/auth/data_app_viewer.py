@@ -280,9 +280,12 @@ def build_viewer_headers(
 
 def refuse_viewer_data_for_a_refused_session(chat_session_id: str | None, user: Any) -> None:
     from src.source_access import modes
+    from src.source_access.principal import is_view_as, refuse_view_as
     from src.source_access.session_origin import assert_session_id_reads_as_person
 
     if modes.any_bigquery_passthrough():
+        if is_view_as(user):
+            raise refuse_view_as(user)
         assert_session_id_reads_as_person(chat_session_id, user)
 
 

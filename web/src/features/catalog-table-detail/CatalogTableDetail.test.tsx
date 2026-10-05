@@ -262,6 +262,40 @@ describe('CatalogTableDetail — Preview data', () => {
     expect(await screen.findByText('policy_identity_unresolvable')).toBeInTheDocument()
   })
 
+  it('links to the connect page a passthrough refusal names', async () => {
+    mount(PATH, ok(table()))
+    await screen.findByRole('heading', { name: 'orders' })
+    handlers.set('GET /api/v2/sample/tbl1', () =>
+      json(
+        {
+          detail: {
+            reason: 'credential_missing',
+            hint: 'Connect your BigQuery account first.',
+            connect_url: 'https://agnes.example.com/api/source-credentials/bigquery/connect',
+          },
+        },
+        403,
+      ),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Preview data' }))
+    expect(await screen.findByText(/Connect your BigQuery account first\./)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Connect' })).toHaveAttribute(
+      'href',
+      'https://agnes.example.com/api/source-credentials/bigquery/connect',
+    )
+  })
+
+  it('renders no link for a connect_url that is not http(s)', async () => {
+    mount(PATH, ok(table()))
+    await screen.findByRole('heading', { name: 'orders' })
+    handlers.set('GET /api/v2/sample/tbl1', () =>
+      json({ detail: { reason: 'credential_missing', connect_url: 'javascript:alert(1)' } }, 403),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Preview data' }))
+    expect(await screen.findByText('credential_missing')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Connect' })).not.toBeInTheDocument()
+  })
+
   it('falls back to the HTTP status when the error detail carries no text', async () => {
     mount(PATH, ok(table()))
     await screen.findByRole('heading', { name: 'orders' })

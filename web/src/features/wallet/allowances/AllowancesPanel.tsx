@@ -20,6 +20,7 @@ import { ContainmentDialog, personLabel } from '../ui'
 import { AllowanceForm, type AllowanceDraft } from './AllowanceForm'
 import { ALLOWANCE_COLUMNS, matchesAllowance } from './columns'
 import { allowanceControlState } from './controlState'
+import { compareUtilisation, peakUtilisation } from './usage'
 
 interface Editing {
   allowance: Allowance | null
@@ -61,6 +62,7 @@ export function AllowancesPanel({
   const queryClient = useQueryClient()
   const invalidateWallet = useInvalidateWallet()
   const [filter, setFilter] = useState('')
+  const [byUtilisation, setByUtilisation] = useState(false)
   const [editing, setEditing] = useState<Editing | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [freezing, setFreezing] = useState<Freezing | null>(null)
@@ -71,6 +73,13 @@ export function AllowancesPanel({
     queryFn: () => exposureApi(api).get('user', freezing?.draft.user.id ?? ''),
     enabled: freezing !== null,
   })
+
+  const sorted = useMemo(() => {
+    if (!byUtilisation || !allowances.data) return allowances.data
+    return [...allowances.data].sort((a, b) =>
+      compareUtilisation(peakUtilisation(a), peakUtilisation(b)),
+    )
+  }, [allowances.data, byUtilisation])
 
   const save = useMutation({
     mutationFn: ({ draft, reason, expected, freezeOnly }: Saving) =>
@@ -129,14 +138,25 @@ export function AllowancesPanel({
       <IndexSection
         title="Spending Allowances"
         actions={
-          canControl ? (
-            <Button type="button" size="small" variant="primary" onClick={() => open(null)}>
-              Set allowance
+          <>
+            <Button
+              type="button"
+              size="small"
+              variant="secondary"
+              aria-pressed={byUtilisation}
+              onClick={() => setByUtilisation((on) => !on)}
+            >
+              Highest utilisation first
             </Button>
-          ) : undefined
+            {canControl && (
+              <Button type="button" size="small" variant="primary" onClick={() => open(null)}>
+                Set allowance
+              </Button>
+            )}
+          </>
         }
         query={{
-          data: allowances.data,
+          data: sorted,
           isPending: allowances.isPending,
           isError: allowances.isError,
           error: allowances.error,

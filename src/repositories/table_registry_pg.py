@@ -22,6 +22,7 @@ from src.repositories.table_registry import (
     _encode_primary_key,
     _encode_where_filters,
     _policy_guarded_server_only,
+    _refuse_bigquery_takeover,
 )
 
 
@@ -99,9 +100,10 @@ class TableRegistryPgRepository:
             # without also swallowing the refusal case. Mirrors the DuckDB
             # repo statement for statement.
             prior = conn.execute(
-                sa.text("SELECT access_policy_sql, server_only FROM table_registry WHERE id = :id"),
+                sa.text("SELECT access_policy_sql, server_only, source_type FROM table_registry WHERE id = :id"),
                 {"id": id},
             ).fetchone()
+            _refuse_bigquery_takeover(id, prior[2] if prior else None, source_type)
             effective_server_only = _policy_guarded_server_only(
                 table_id=id,
                 query_mode=query_mode,
@@ -109,7 +111,7 @@ class TableRegistryPgRepository:
                 existing_policy_sql=prior[0] if prior else None,
                 existing_server_only=prior[1] if prior else None,
             )
-            conn.execute(
+            written = conn.execute(
                 sa.text(
                     """INSERT INTO table_registry (id, name, folder, sync_strategy,
                           primary_key, description, registered_by, registered_at,
@@ -150,7 +152,9 @@ class TableRegistryPgRepository:
                          server_only = EXCLUDED.server_only,
                          connection_id = EXCLUDED.connection_id,
                          enforcement_mode = CASE WHEN :write_mode THEN EXCLUDED.enforcement_mode
-                                                 ELSE table_registry.enforcement_mode END"""
+                                                 ELSE table_registry.enforcement_mode END
+                       WHERE table_registry.source_type IS DISTINCT FROM 'bigquery'
+                          OR EXCLUDED.source_type = 'bigquery'"""
                 ),
                 {
                     "id": id,
@@ -182,6 +186,8 @@ class TableRegistryPgRepository:
                     "write_mode": write_mode,
                 },
             )
+            if written.rowcount == 0:
+                _refuse_bigquery_takeover(id, "bigquery", source_type)
         _invalidate_remote_attach_cache()
 
     @staticmethod

@@ -11,6 +11,7 @@
 # stdout clean without hiding warnings from any other package.
 import warnings as _warnings
 from src.repositories import (
+    BigQueryRegistryIdTaken,
     PoliciedRowDistributionError,
     RequiresPostgresBackend,
     memory_domains_repo,
@@ -664,6 +665,7 @@ from app.api.jobs import router as jobs_router
 from app.api.data import router as data_router
 from app.api.query import router as query_router
 from app.api.users import router as users_router
+from app.api.memory_signals import router as memory_signals_router
 from app.api.memory import router as memory_router
 from app.api.upload import router as upload_router
 from app.api.web_telemetry import router as web_telemetry_router
@@ -739,10 +741,12 @@ from app.api.wallet_access import router as wallet_access_router
 from app.api.wallet_finance import router as wallet_finance_router
 from app.api.wallet_finance_access import router as wallet_finance_access_router
 from app.api.wallet_mandates import router as wallet_mandates_router
+from app.api.wallet_notice_settings import router as wallet_notice_settings_router
 from app.api.wallet_purchases import router as wallet_purchases_router
 from app.api.wallet_reports import router as wallet_reports_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_sso import router as admin_sso_router
+from app.api.admin_group_sources import router as admin_group_sources_router
 from app.api.admin_source_connections import router as source_connections_admin_router
 from app.api.admin_source_discovery import router as source_discovery_admin_router
 from app.api.mcp_passthrough import router as mcp_passthrough_router
@@ -1538,6 +1542,13 @@ async def lifespan(app):
             logger.warning("BQ config check: %s", warning)
     except Exception:
         logger.exception("BQ startup config validation crashed (non-fatal)")
+
+    try:
+        from src.orchestrator import queue_bigquery_attach_rewrite_if_drifted
+
+        queue_bigquery_attach_rewrite_if_drifted()
+    except Exception:
+        logger.exception("BigQuery extract drift check at startup failed (non-fatal)")
 
     # Microsoft Entra ID: a tenant that fails the single-tenant check leaves
     # the provider unavailable (the login button silently disappears), and an
@@ -2689,8 +2700,10 @@ def create_app() -> FastAPI:
         debug=False,
     )
 
+    from app.middleware.enforcement_snapshot import EnforcementSnapshotMiddleware
     from app.middleware.head_as_get import HeadAsGetMiddleware
 
+    app.add_middleware(EnforcementSnapshotMiddleware)
     app.add_middleware(HeadAsGetMiddleware)
 
     @app.middleware("http")
@@ -3371,6 +3384,7 @@ def create_app() -> FastAPI:
     app.include_router(data_router)
     app.include_router(query_router)
     app.include_router(users_router)
+    app.include_router(memory_signals_router)
     app.include_router(memory_router)
     app.include_router(upload_router)
     app.include_router(web_telemetry_router)
@@ -3428,6 +3442,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_wallet_secrets_router)
     app.include_router(wallet_mandates_router)
     app.include_router(wallet_finance_router)
+    app.include_router(wallet_notice_settings_router)
     app.include_router(wallet_purchases_router)
     app.include_router(wallet_reports_router)
     app.include_router(wallet_access_router)
@@ -3435,6 +3450,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_support_secrets_router)
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
+    app.include_router(admin_group_sources_router)
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
     app.include_router(sharepoint_webhooks_router)
@@ -3982,7 +3998,8 @@ def create_app() -> FastAPI:
             action="source_access.refused",
             params=params,
         )
-        return JSONResponse(status_code=exc.status_code, content={"detail": exc.to_detail()})
+        headers = {"Retry-After": "5"} if exc.status_code == 503 else None
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.to_detail()}, headers=headers)
 
     from src.wallet.access_classify import PurchasedSourceRequiresExecutor, SourceClassificationUnavailable
 
@@ -4018,6 +4035,20 @@ def create_app() -> FastAPI:
             status_code=503,
             content={"detail": str(exc), "error": "chat_shutting_down"},
             headers={"Retry-After": "5"},
+        )
+
+    @app.exception_handler(BigQueryRegistryIdTaken)
+    async def _bigquery_registry_id_taken_handler(request, exc: BigQueryRegistryIdTaken):
+        return JSONResponse(
+            status_code=409,
+            content={
+                "detail": {
+                    "reason": "table_id_taken",
+                    "table_id": exc.table_id,
+                    "hint": "A BigQuery table is registered under this id. Choose another id, or unregister the "
+                    "BigQuery table first.",
+                }
+            },
         )
 
     @app.exception_handler(PoliciedRowDistributionError)

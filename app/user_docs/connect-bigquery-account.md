@@ -20,20 +20,29 @@ the Google sign-in screen also asks for access to BigQuery. Leave that box
 ticked. If you untick it, you are still signed in, and you can connect later
 from [My connections](/me/connections).
 
-If you sign in another way, or need to reconnect:
+If you sign in another way, such as your company's single sign-on,
+{{ brand }} takes you to Google's consent screen right after you sign in.
+Allow access with the Google account that matches your {{ brand }} sign-in;
+if your company signs in to Google through the same single sign-on, you are
+not asked for a password again. If you decline, you still land where you were
+going and can connect later.
+
+If you skipped that step, or need to reconnect:
 
 1. Open [My connections](/me/connections).
 2. On the **BigQuery** card, click **Connect Google account**.
 3. Sign in with the Google account that matches your {{ brand }} sign-in, and
-   allow access.
+   allow access. Keep the BigQuery box ticked: if Google does not grant
+   BigQuery access, nothing is stored and the page asks you to connect again.
 
 The card then shows **Connected** and the account you used. Until you
 connect, BigQuery questions are answered with a message that asks you to
 connect and gives you a link to do it.
 
 If the card shows **Expired**, click **Reconnect**. A connection ends when
-your organization's Google settings end it, when you remove {{ brand }}'s
-access in your Google account, or when BigQuery rejects it during a query.
+your organization's Google settings end it or when you remove {{ brand }}'s
+access in your Google account. A long query never ends it: {{ brand }}
+renews your access while the query runs.
 
 ## What changes when BigQuery reads as you
 
@@ -52,10 +61,19 @@ access in your Google account, or when BigQuery rejects it during a query.
   - a conversation started through an agent's API key;
   - a conversation an automation started, such as a webhook or an artifact
     watch;
-  - a Slack thread that answers a whole channel;
-  - a conversation someone else has taken over.
+  - a Slack channel thread, even one you started: everyone in the channel reads it;
+  - a conversation someone else has taken over, joined or been invited to;
+  - a conversation with an agent someone else owns and shared with you,
+    because its owner can read it.
 
   Start a new conversation of your own, or ask in a direct message.
+- **A conversation that read BigQuery as you becomes private.** From its
+  first such answer on, only you can open, continue or share it: an invite
+  or a join is refused, an agent's owner cannot read it, its run history
+  keeps no summary of the answer, and it is left out of conversation
+  exports. Agent memory is the exception: a note your own agent writes from
+  the rows can reach the agent's other users, so keep data out of notes on
+  agents you share.
 - **Name tables the way the catalog lists them.** A question over tables that
   use the shared account must use the table names `agnes catalog` shows, not
   BigQuery paths such as `dataset.table` or a name in backticks. Write an

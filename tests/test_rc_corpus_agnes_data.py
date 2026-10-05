@@ -587,3 +587,108 @@ def test_repair_views_reingests_by_file_id_and_follows_a_new_table_id(monkeypatc
         "b2",
         True,
     )
+
+
+BROKEN_REASON = "table_view_unavailable: the table was written but its query view did not appear; reingest the file"
+
+
+def _sample_table(table: str, status: str = "indexed", detail: dict | None = None, **changes) -> data.LoadedTable:
+    detail = ({"reason": BROKEN_REASON} if status != "indexed" else {}) if detail is None else detail
+    fields = {"table_id": VIEWS[table], "registry_name": NAMES[table], "bucket": CORPUS_ID, **changes}
+    return data.LoadedTable(logical=table, filename=f"{table}.csv", status=status, detail=detail, **fields)
+
+
+def _sample_set(broken: tuple[str, ...] = ()) -> data.LoadedSet:
+    tables = {t: _sample_table(t, "needs_review" if t in broken else "indexed") for t in ALL_TABLES}
+    return data.LoadedSet(key="sample-s", collection_id="col1", tables=tables)
+
+
+def test_missing_tables_names_each_unloaded_table_with_its_reason():
+    loaded = data.LoadedSet(
+        key="set",
+        collection_id="col1",
+        tables={
+            "orders": _sample_table("orders"),
+            "support_tickets": _sample_table("support_tickets", "needs_review"),
+            "customers": _sample_table("customers", table_id=None),
+            "products": _sample_table("products", registry_name=None),
+            "campaigns": _sample_table("campaigns", "rejected", {}, table_id=None),
+        },
+    )
+    assert data.missing_tables(loaded, ["orders"]) == []
+    assert data.missing_tables(loaded, ["support_tickets", "orders", "support_tickets", "customers", "web_leads"]) == [
+        "customers (no derived table)",
+        f"support_tickets (needs_review: {BROKEN_REASON})",
+        "web_leads (not in the loaded set)",
+    ]
+    assert data.missing_tables(loaded, ["products", "campaigns"]) == [
+        "campaigns (rejected: no reason given)",
+        "products (no registry row)",
+    ]
+
+
+def test_first_loaded_model_prefers_the_named_model_and_falls_back():
+    support = "northwind_support"
+    assert data.first_loaded_model(MODELS, _sample_set(), support)["slug"] == support
+    fallback = data.first_loaded_model(MODELS, _sample_set(broken=("support_tickets",)), support)
+    assert fallback["slug"] != support
+    assert "support_tickets" not in data.semantic_tables(fallback)
+    assert data.first_loaded_model(MODELS, _sample_set(broken=tuple(ALL_TABLES)), support) is None
+
+
+def test_sample_fixtures_keep_the_loaded_tables_when_one_is_broken(monkeypatch):
+    from tests.remote import test_content_metrics as metrics
+    from tests.remote import test_content_semantic as semantic
+
+    loaded = _sample_set(broken=("support_tickets",))
+    monkeypatch.setattr(data, "load_sample", lambda *args: loaded)
+    monkeypatch.setattr(data, "repair_views", lambda *args: [])
+    factory = type("Factory", (), {"mktemp": lambda self, name: Path(name)})()
+    assert metrics.sample_s.__wrapped__(None, None, None, None, factory) is loaded
+    assert semantic.sample_s.__wrapped__(None, None, None, None, factory) is loaded
+
+
+def test_semantic_models_over_a_broken_table_are_not_created(monkeypatch):
+    from tests.remote import test_content_semantic as semantic
+
+    log: list = []
+    admin = _RecordingClient("admin", log, {("POST", "/api/admin/semantic-models"): (201, {})})
+    seeder = _RecordingSeeder(admin)
+    cfg = type("Cfg", (), {"prefix": "rcqa-unit-run-"})()
+    created = semantic.manual_models.__wrapped__(admin, seeder, cfg, _sample_set(broken=("support_tickets",)))
+    broken = {e["slug"] for e in MODELS if "support_tickets" in data.semantic_tables(e)}
+    assert broken
+    for slug, item in created.items():
+        if slug in broken:
+            assert item.status == 0
+            assert f"support_tickets (needs_review: {BROKEN_REASON})" in item.brief
+        else:
+            assert item.status == 201, item.brief
+    assert len([e for e in log if e[2] == "/api/admin/semantic-models"]) == len(MODELS) - len(broken)
+
+
+class _MetricsClient:
+    def __init__(self, rows: dict[str, dict]) -> None:
+        self.rows = rows
+
+    def get(self, path: str, params: dict | None = None) -> httpx.Response:
+        request = httpx.Request("GET", f"https://rc.test{path}")
+        if path == "/api/metrics":
+            return httpx.Response(200, json={"metrics": [{"id": i} for i in self.rows]}, request=request)
+        metric_id = path.removeprefix("/api/metrics/")
+        if metric_id in self.rows:
+            return httpx.Response(200, json=self.rows[metric_id], request=request)
+        return httpx.Response(404, json={}, request=request)
+
+
+@pytest.mark.parametrize("entry", MODELS, ids=[e["slug"] for e in MODELS])
+def test_projected_metrics_are_expected_on_the_collection_view(entry):
+    from tests.remote import test_content_semantic as semantic
+
+    slug = data.semantic_slug(entry, PREFIX)
+    rows = {
+        data.projected_id(data.MANUAL_SOURCE, None, slug, m["name"]): {"table_name": VIEWS[m["table"]]}
+        for m in entry["metrics"]
+    }
+    item = semantic.Created(entry, slug, "", 201, "", {})
+    semantic.test_model_projects_metrics(entry["slug"], {entry["slug"]: item}, _MetricsClient(rows), _sample_set())

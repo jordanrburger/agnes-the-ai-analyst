@@ -214,10 +214,19 @@ locals {
   # "already exists" — the same duplicate-binding trap
   # oauth_secret_name_template documents.
   kai_agent_any_enabled = anytrue([for inst in local.all_instances : inst.kai_agent_enabled])
-  kai_agent_secrets = local.kai_agent_any_enabled ? setsubtract(toset(compact([
+  kai_agent_secrets = local.kai_agent_any_enabled ? setsubtract(toset(compact(concat([
     var.kai_agent_jwt_secret,
     var.kai_agent_e2b_key_secret,
-  ])), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets))) : toset([])
+  ], [for inst in local.all_instances : inst.kai_agent_e2b_key_secret if inst.kai_agent_enabled]))), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), local.dispatcher_secrets, local.per_instance_oauth_secrets)) : toset([])
+
+  kai_e2b_key_reserved_secrets = setunion(
+    toset(keys(local.runtime_secret_env_effective)),
+    toset(keys(var.runtime_secret_env_multiline)),
+    toset(var.runtime_secrets),
+    toset(flatten([for inst in local.all_instances : keys(inst.runtime_secret_env)])),
+    toset(compact([var.dispatcher_key_secret, var.dispatcher_vertex_sa_secret, var.datadog_api_key_secret, var.kai_agent_jwt_secret])),
+    local.per_instance_oauth_secrets,
+  )
 
   # What each VM's startup script receives as `runtime_secret_env`: the
   # module-wide map plus the instance's own, the latter winning.
@@ -1038,7 +1047,7 @@ resource "google_compute_instance" "vm" {
     # object's kai_agent_image field).
     kai_agent_image             = each.value.kai_agent_image != "" ? each.value.kai_agent_image : var.kai_agent_image
     kai_agent_jwt_secret        = var.kai_agent_jwt_secret
-    kai_agent_e2b_key_secret    = var.kai_agent_e2b_key_secret
+    kai_agent_e2b_key_secret    = each.value.kai_agent_e2b_key_secret != "" ? each.value.kai_agent_e2b_key_secret : var.kai_agent_e2b_key_secret
     extraction_worker_enabled   = each.value.extraction_worker_enabled
     extraction_worker_image     = var.extraction_worker_image
     extraction_worker_mem_limit = each.value.extraction_worker_mem_limit
@@ -1119,7 +1128,7 @@ resource "google_compute_instance" "vm" {
       condition = !each.value.kai_agent_enabled || (
         (each.value.kai_agent_image != "" || var.kai_agent_image != "") &&
         var.kai_agent_jwt_secret != "" &&
-        var.kai_agent_e2b_key_secret != "" &&
+        (each.value.kai_agent_e2b_key_secret != "" || var.kai_agent_e2b_key_secret != "") &&
         contains(keys(var.kai_agent_env), "HOST_AGENT_IDENTITY") &&
         contains(keys(var.kai_agent_env), "CLOUD_LLM_PROVIDER") &&
         (lookup(var.kai_agent_env, "CLOUD_LLM_PROVIDER", "") != "anthropic" || (
@@ -1127,7 +1136,7 @@ resource "google_compute_instance" "vm" {
           contains(keys(var.kai_agent_env), "ANTHROPIC_UPSTREAM_API_KEY")
         ))
       )
-      error_message = "kai_agent_enabled=true on instance ${each.value.name} requires an engine image (the instance's own kai_agent_image or the module's), plus kai_agent_jwt_secret and kai_agent_e2b_key_secret on the module, plus kai_agent_env carrying HOST_AGENT_IDENTITY and CLOUD_LLM_PROVIDER (and the ANTHROPIC_UPSTREAM_URL/ANTHROPIC_UPSTREAM_API_KEY pair when the provider is anthropic) — the engine's env validation refuses to boot without them."
+      error_message = "kai_agent_enabled=true on instance ${each.value.name} requires an engine image (the instance's own kai_agent_image or the module's), plus kai_agent_jwt_secret on the module and a kai_agent_e2b_key_secret (the instance's own or the module's), plus kai_agent_env carrying HOST_AGENT_IDENTITY and CLOUD_LLM_PROVIDER (and the ANTHROPIC_UPSTREAM_URL/ANTHROPIC_UPSTREAM_API_KEY pair when the provider is anthropic) — the engine's env validation refuses to boot without them."
     }
 
     # The docker sandbox backend has two halves that only work together: the
@@ -1135,6 +1144,15 @@ resource "google_compute_instance" "vm" {
     # rendered by the startup script off these values, so catch a VM that
     # selects the backend with nothing to run (no engine, or no image) at
     # plan time rather than as a 503 on the first chat.
+    precondition {
+      condition = each.value.kai_agent_e2b_key_secret == "" || !contains(setunion(local.kai_e2b_key_reserved_secrets, toset([
+        google_secret_manager_secret.jwt.secret_id,
+        google_secret_manager_secret.session.secret_id,
+        google_secret_manager_secret.postgres.secret_id,
+      ])), each.value.kai_agent_e2b_key_secret)
+      error_message = "kai_agent_e2b_key_secret \"${each.value.kai_agent_e2b_key_secret}\" on instance ${each.value.name} names a secret this module already grants for another purpose (runtime_secret_env, runtime_secret_env_multiline, runtime_secrets, the dispatcher, Datadog, an OAuth client, the engine JWT or the app's own jwt/session/postgres secrets). Give the E2B key its own secret."
+    }
+
     precondition {
       condition     = contains(["e2b", "docker"], each.value.kai_sandbox_backend)
       error_message = "kai_sandbox_backend on instance ${each.value.name} must be \"e2b\" or \"docker\"."

@@ -62,6 +62,7 @@ def _settled_row(corpus: cc.UploadedCorpus, entry: dict) -> dict:
 def test_corpus_file_is_processed(corpus, entry):
     row = _settled_row(corpus, entry)
     if entry["format"] in cc.IMAGE_FORMATS:
+        cc.skip_if_vision_rate_limited(cc.entry_id(entry), row)
         assert row["processing_status"] == "indexed" or cc.awaiting_vision(row), (
             f"{cc.entry_id(entry)}: an image must end indexed or awaiting vision; {cc.status_line(row)}"
         )
@@ -182,11 +183,15 @@ def test_zip_members_become_child_rows(corpus, admin, entry):
 @pytest.mark.parametrize("entry", IMAGE_PLANTED, ids=cc.entry_id)
 def test_image_text_is_transcribed_when_vision_is_on(corpus, admin, entry):
     row = _settled_row(corpus, entry)
+    cc.skip_if_vision_rate_limited(cc.entry_id(entry), row)
     if cc.awaiting_vision(row):
         pytest.skip(
             f"vision transcription unavailable on this instance: {cc.entry_id(entry)} stayed pending with "
             f"note {cc.detail(row).get('note')!r} (no vision model or key configured, or the vision call failed)"
         )
+    assert row["processing_status"] == "indexed", (
+        f"{cc.entry_id(entry)}: with vision on, the image must be indexed; {cc.status_line(row)}"
+    )
     text, _ = corpus.preview(admin, entry)
     missing = [p["token"] for p in entry["planted"] if p["token"] not in text]
     assert not missing, f"{cc.entry_id(entry)}: vision transcript must carry the planted text; missing {missing}"
@@ -387,11 +392,15 @@ def test_bulk_zip_members(admin, seeder, remote_config, tmp_path):
     tokens = _corpus.bulk_tokens(bundle)
     expected = {meta["file"] for meta in tokens.values()}
     assert set(children) == expected, f"one child per member: {len(children)} of {len(expected)}"
-    wrong, missing = [], []
+    retried = cc.retry_rate_limited_vision(admin, collection_id, {c["file_id"]: c for c in children.values()})
+    children = {r["filename"]: r for r in retried.values()}
+    wrong, missing, limited = [], [], []
     for token, meta in tokens.items():
         child = children[meta["file"]]
         if meta["format"] in cc.IMAGE_FORMATS:
-            if not (child["processing_status"] == "indexed" or cc.awaiting_vision(child)):
+            if cc.vision_rate_limited(child):
+                limited.append(child)
+            elif not (child["processing_status"] == "indexed" or cc.awaiting_vision(child)):
                 wrong.append(f"{meta['file']}: {cc.status_line(child)}")
             continue
         if child["processing_status"] != "indexed":
@@ -405,6 +414,8 @@ def test_bulk_zip_members(admin, seeder, remote_config, tmp_path):
             missing.append(meta["file"])
     assert not wrong, f"bundle members ended in the wrong state: {wrong[:5]}"
     assert not missing, f"{len(missing)} text members are not searchable, e.g. {missing[:3]}"
+    if limited:
+        cc.skip_if_vision_rate_limited(f"{len(limited)} image members, e.g. {limited[0]['filename']}", limited[0])
 
 
 def test_bulk_delete_file_by_file_empties_the_collection(admin, seeder, remote_config, tmp_path):
@@ -428,7 +439,7 @@ def test_bulk_delete_file_by_file_empties_the_collection(admin, seeder, remote_c
 def test_sample_tables_load_with_expected_row_counts(admin, seeder, remote_config, tmp_path_factory):
     size = cc.profile()["sample_size"]
     loaded = data.load_sample(admin, seeder, remote_config, tmp_path_factory.mktemp("collections_sample"), size)
-    not_indexed = sorted(k for k, t in loaded.tables.items() if t.status != "indexed" or not t.table_id)
+    not_indexed = data.missing_tables(loaded, loaded.tables)
     assert not not_indexed, f"sample size {size}: tables not indexed into a derived table: {not_indexed}"
     wrong = []
     for name, table in loaded.tables.items():

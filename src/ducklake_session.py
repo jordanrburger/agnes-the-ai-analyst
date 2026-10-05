@@ -675,6 +675,8 @@ def get_ducklake_read() -> duckdb.DuckDBPyConnection:
     data_path = ducklake_data_path()
     bigquery_posture = _bigquery_read_posture()
     service_bigquery = bigquery_posture.service_attach
+    if not bigquery_posture.resolved and _read_key is not None and _read_key[:2] == (catalog_dsn, data_path):
+        service_bigquery = _read_key[2]
     key = (catalog_dsn, data_path, service_bigquery)
     bigquery_extract = _bigquery_extract_identity()
     opening = _read_conn is None or _read_key != key
@@ -735,7 +737,7 @@ def get_ducklake_read() -> duckdb.DuckDBPyConnection:
             _read_bigquery_quarantine = bigquery_project.value
         cursor = _read_conn.cursor()
         cursor.execute(f"USE {_LAKE_ALIAS}")
-        if bigquery_posture.any_passthrough and not _is_postgres_dsn(catalog_dsn):
+        if bigquery_posture.resolved and bigquery_posture.any_passthrough and not _is_postgres_dsn(catalog_dsn):
             from src.source_access.ducklake_guard import PassthroughFileCatalogReader
 
             return PassthroughFileCatalogReader(cursor)

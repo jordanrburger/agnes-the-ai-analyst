@@ -1,0 +1,28 @@
+gate_jobs:
+  - Clock gate
+
+baseline:
+  id: rc-baseline
+  repo: agnes
+  workflow: rc-baseline.yml
+  job: Run tests/remote on qa-baseline
+
+chain:
+  - id: rc-freeze
+    repo: agnes
+    workflow: rc-freeze.yml
+    job: Freeze tonight's candidate
+    job_step: Start the fleet candidate cut
+  - id: rc-cut
+    repo: fleet
+    workflow: rc-cut.yml
+  - id: rc-qa apply
+    repo: fleet
+    workflow: instances.yml
+    job: Apply rc-qa
+    event: push
+    optional: true
+  - id: rc-nightly
+    repo: agnes
+    workflow: rc-nightly.yml
+    job: Semaphore

@@ -26,6 +26,6 @@
 - Alembic revisions `0189_stored_result_bases` (adds
   `artifact_data_snapshots.source_bases` and the `materialized_result_bases`
   table; parent `0188_merge_agent_wallet`) and the empty merge
-  `0197_merge_stored_result_bases` (`0189_stored_result_bases` +
-  `0196_merge_source_access_core`). The `materialized_result_bases` repository
+  `0204_merge_stored_result_bases` (`0189_stored_result_bases` +
+  `0203_chat_session_private_since`). The `materialized_result_bases` repository
   is Postgres-only.

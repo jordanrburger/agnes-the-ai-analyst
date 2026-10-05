@@ -21,12 +21,13 @@ class FakeGoogle:
         self.revoke_error: Exception | None = None
         self.claims_error: Exception | None = None
         self.refresh_token = "rt-secret-1"
+        self.scopes = "openid email https://www.googleapis.com/auth/cloud-platform.read-only"
 
     def exchange_code(self, *, code, redirect_uri, code_verifier):
         self.exchanges.append({"code": code, "redirect_uri": redirect_uri, "code_verifier": code_verifier})
         if self.exchange_error:
             raise self.exchange_error
-        return TokenSet("at-secret-1", self.refresh_token, 3599, "openid email", id_token="idt")
+        return TokenSet("at-secret-1", self.refresh_token, 3599, self.scopes, id_token="idt")
 
     def id_token_claims(self, token_set):
         if self.claims_error:
@@ -53,8 +54,10 @@ def env(seeded_app_both, monkeypatch):
 
     from app.api import source_credentials as api
     from app.api.mcp_policy import reset_rate_buckets_for_tests
+    from app.coordination.factory import reset_coordination_for_tests
 
     reset_rate_buckets_for_tests()
+    reset_coordination_for_tests()
     google = FakeGoogle()
     monkeypatch.setattr(api.google_oauth, "exchange_code", google.exchange_code)
     monkeypatch.setattr(api.google_oauth, "id_token_claims", google.id_token_claims)
@@ -63,6 +66,7 @@ def env(seeded_app_both, monkeypatch):
     monkeypatch.setattr(api, "log_safe", lambda **kw: audits.append(kw))
     yield {**seeded_app_both, "google": google, "audits": audits}
     reset_rate_buckets_for_tests()
+    reset_coordination_for_tests()
     _reset_ephemeral_key_for_tests()
 
 
@@ -82,6 +86,7 @@ def _analyst(e):
 
 
 def _start(e, headers=None):
+    set_bigquery_connection_mode("passthrough")
     r = e["client"].get(
         f"/api/source-credentials/{CONN}/connect", headers=headers or _analyst(e), follow_redirects=False
     )
@@ -155,6 +160,40 @@ def test_connect_path_matches_refusal_connect_url(pg, monkeypatch):
     assert connect_url(CONN) == f"{BASE}/api/source-credentials/{CONN}/connect"
 
 
+def _connect(e):
+    return e["client"].get(f"/api/source-credentials/{CONN}/connect", headers=_analyst(e), follow_redirects=False)
+
+
+def test_connect_on_an_instance_without_passthrough_parks_nothing(pg):
+    r = _connect(pg)
+    assert _err(r) == "passthrough_not_enabled"
+    assert _flows_count() == 0
+    assert pg["google"].exchanges == []
+
+
+def test_connect_while_the_modes_are_unresolvable_parks_nothing(pg, monkeypatch):
+    from app.api import source_credentials as api
+    from src.source_access.refusals import EnforcementUnresolvable
+
+    def _unreadable():
+        raise EnforcementUnresolvable("registry_unreadable")
+
+    monkeypatch.setattr(api, "any_bigquery_passthrough", _unreadable)
+    assert _err(_connect(pg)) == "enforcement_unresolvable"
+    assert _flows_count() == 0
+
+
+def test_the_connect_rate_limit_is_shared_across_replicas(pg):
+    from app.api.mcp_policy import reset_rate_buckets_for_tests
+
+    set_bigquery_connection_mode("passthrough")
+    for _ in range(6):
+        assert _connect(pg).status_code == 302
+        reset_rate_buckets_for_tests()
+    assert _err(_connect(pg)) == "rate_limited"
+    assert _flows_count() == 6
+
+
 def test_connect_unauthenticated_bounces_through_login(pg):
     r = pg["client"].get(f"/api/source-credentials/{CONN}/connect", follow_redirects=False)
     assert r.status_code == 303
@@ -170,6 +209,7 @@ def test_connect_without_public_url_lands_on_banner(pg, monkeypatch):
     monkeypatch.delenv("PUBLIC_URL", raising=False)
     monkeypatch.delenv("AGNES_BASE_URL", raising=False)
     monkeypatch.delenv("SERVER_URL", raising=False)
+    set_bigquery_connection_mode("passthrough")
     r = pg["client"].get(f"/api/source-credentials/{CONN}/connect", headers=_analyst(pg), follow_redirects=False)
     assert _err(r) == "public_url_unset"
     assert _flows_count() == 0
@@ -259,6 +299,31 @@ def test_google_sign_in_stores_the_encrypted_credential_in_passthrough(pg, monke
     assert len(connects) == 1
     assert connects[0]["user_id"] == "analyst1"
     assert connects[0]["params"]["source"] == "google_sign_in"
+
+
+@pytest.mark.parametrize("scopes", ["openid email", None])
+def test_a_callback_without_the_bigquery_scope_stores_nothing(pg, scopes):
+    pg["google"].scopes = scopes
+    state = _state_of(_start(pg))
+    r = _callback(pg, {"code": "auth-code", "state": state})
+    assert _err(r) == "scope_not_granted"
+    assert _stored() is None
+    _assert_one_refusal(pg, "scope_not_granted", "analyst1")
+    assert not _actions(pg, "source_access.connect")
+
+
+def test_a_callback_without_the_scope_leaves_an_existing_credential_untouched(pg):
+    _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
+    pg["google"].scopes = "openid email"
+    _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
+    assert _stored()["status"] == "active"
+
+
+def test_the_scope_banner_tells_the_person_to_tick_the_box(pg):
+    from app.api.source_credentials import SOURCE_CONNECT_ERROR_MESSAGES
+
+    assert "BigQuery" in SOURCE_CONNECT_ERROR_MESSAGES["scope_not_granted"]
+    assert "again" in SOURCE_CONNECT_ERROR_MESSAGES["scope_not_granted"]
 
 
 def test_callback_accepts_email_case_insensitively(pg):
@@ -391,6 +456,38 @@ def test_status_required_follows_enforcement_mode(pg, monkeypatch):
     set_bigquery_connection_mode("passthrough")
     (item,) = pg["client"].get("/api/source-credentials", headers=_analyst(pg)).json()
     assert item["required"] is True
+
+
+def _modes_unresolvable(monkeypatch):
+    from app.api import source_credentials as api
+    from src.source_access.refusals import EnforcementUnresolvable
+
+    def _unreadable():
+        raise EnforcementUnresolvable("registry_unreadable")
+
+    monkeypatch.setattr(api, "any_bigquery_passthrough", _unreadable)
+
+
+def test_status_while_the_modes_are_unresolvable_still_answers(pg, monkeypatch):
+    _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
+    _modes_unresolvable(monkeypatch)
+    r = pg["client"].get("/api/source-credentials", headers=_analyst(pg))
+    assert r.status_code == 200, r.text
+    (item,) = r.json()
+    assert item["connected"] is True and item["required"] is False
+
+
+def test_page_while_the_modes_are_unresolvable_still_renders_the_stored_card(pg, monkeypatch):
+    _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
+    _modes_unresolvable(monkeypatch)
+    html = _page(pg)
+    assert 'id="source-cred-bigquery"' in html
+    assert "analyst@test.com" in html
+
+
+def test_page_while_the_modes_are_unresolvable_without_a_credential(pg, monkeypatch):
+    _modes_unresolvable(monkeypatch)
+    assert 'id="source-cred-bigquery"' not in _page(pg)
 
 
 def test_status_expired_credential_is_not_connected(pg):
@@ -620,3 +717,63 @@ def _assert_all_refused_after_connect(e):
         c.execute(sa.text("DELETE FROM source_oauth_flows"))
     _assert_all_refused(e)
     assert _stored() is not None
+
+
+def _start_with_next(e, next_path):
+    set_bigquery_connection_mode("passthrough")
+    r = e["client"].get(
+        f"/api/source-credentials/{CONN}/connect",
+        params={"next": next_path},
+        headers=_analyst(e),
+        follow_redirects=False,
+    )
+    assert r.status_code == 302, r.text
+    return r.headers["location"]
+
+
+def test_connect_after_sign_in_returns_to_the_original_target(pg):
+    state = _state_of(_start_with_next(pg, "/catalog?q=1"))
+    r = _callback(pg, {"code": "auth-code", "state": state})
+    assert r.status_code == 303
+    assert r.headers["location"] == "/catalog?q=1"
+    assert _stored()["status"] == "active"
+
+
+def test_declined_consent_after_sign_in_lands_on_the_target(pg):
+    state = _state_of(_start_with_next(pg, "/catalog"))
+    r = _callback(pg, {"error": "access_denied", "state": state})
+    assert r.status_code == 303
+    assert r.headers["location"] == "/catalog"
+    assert _stored() is None
+
+
+def test_a_refused_identity_after_sign_in_lands_on_the_target_and_is_audited(pg):
+    pg["google"].claims = {"sub": "s", "email": "someone-else@test.com", "email_verified": True}
+    state = _state_of(_start_with_next(pg, "/catalog"))
+    r = _callback(pg, {"code": "auth-code", "state": state})
+    assert r.headers["location"] == "/catalog"
+    _assert_one_refusal(pg, "identity_mismatch", "analyst1")
+
+
+def test_an_offsite_next_is_dropped(pg):
+    state = _state_of(_start_with_next(pg, "https://evil.example/x"))
+    r = _callback(pg, {"code": "auth-code", "state": state})
+    assert r.headers["location"] == "/me/connections?connected=bigquery"
+
+
+def test_connect_without_passthrough_after_sign_in_lands_on_the_target(pg):
+    r = pg["client"].get(
+        f"/api/source-credentials/{CONN}/connect",
+        params={"next": "/catalog"},
+        headers=_analyst(pg),
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert r.headers["location"] == "/catalog"
+    assert _flows_count() == 0
+
+
+def test_an_unauthenticated_connect_keeps_its_target_through_login(pg):
+    r = pg["client"].get(f"/api/source-credentials/{CONN}/connect", params={"next": "/catalog"}, follow_redirects=False)
+    login_next = parse_qs(urlparse(r.headers["location"]).query)["next"][0]
+    assert parse_qs(urlparse(login_next).query)["next"][0] == "/catalog"

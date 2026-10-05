@@ -2879,13 +2879,9 @@ def _bigquery_read_posture():
     try:
         posture = modes.bigquery_read_posture()
     except Exception:
-        logger.exception("bigquery enforcement mode unreadable; withholding the service BigQuery attach")
-        from src.source_access.read_guard import PassthroughProtection
-
-        posture = modes.BigQueryReadPosture(
-            service_attach=False, any_passthrough=True, protection=PassthroughProtection()
-        )
-    if posture.any_passthrough and not _bigquery_backstop_logged:
+        logger.exception("bigquery enforcement mode unresolvable; refusing BigQuery reads on this connection")
+        posture = modes.unresolvable_read_posture()
+    if posture.resolved and posture.any_passthrough and not _bigquery_backstop_logged:
         _bigquery_backstop_logged = True
         logger.info(
             "BigQuery passthrough: no read connection serves a passthrough BigQuery table; the service-identity "
@@ -2971,7 +2967,9 @@ class _ResolvedBigQueryProject:
         return bool(self.value) and project == bigquery_attach_url_project(self.value)
 
     def matches_url(self, url: str | None) -> bool:
-        return bool(self.value) and url == self.value
+        from connectors.bigquery.access import attach_url_matches, bigquery_attach_url_projects
+
+        return bool(self.value) and attach_url_matches(url, bigquery_attach_url_projects(self.value))
 
 
 def _withhold_stale_bigquery(

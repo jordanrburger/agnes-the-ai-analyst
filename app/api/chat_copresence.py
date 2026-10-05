@@ -22,6 +22,8 @@ from app.chat.artifact_chat import is_artifact_bound
 from app.chat.session_principal_guard import deny_principal
 from app.resource_types import ResourceType
 from src.repositories import users_repo
+from src.source_access import session_audience
+from src.source_access.session_origin import inherited_origin
 
 router = APIRouter(prefix="/api/chat", tags=["chat-copresence"])
 
@@ -148,6 +150,7 @@ async def invite(
     invitee_email = inv_row["email"]
     if not can_access(inv_user_id, ResourceType.CHAT.value, "chat", conn):
         raise HTTPException(403, "invitee lacks chat access")
+    session_audience.mark_shared(session_id, user["id"])
 
     # SR-8: seed with a summary, never a raw clone.
     from app.chat.copresence_summary import build_intersection_summary
@@ -162,6 +165,7 @@ async def invite(
         invitee_user_id=inv_user_id,
         seed_summary=seed,
         session_id=_engine_session_id(request),
+        origin=inherited_origin(session_id),
     )
 
     from app.chat.audit import write_audit
@@ -201,6 +205,7 @@ async def join_ticket(
     parts = repo.get_session_participants(session_id)
     if not any(p.user_email == user["email"] and p.left_at is None for p in parts):
         raise HTTPException(403, "not a live participant")
+    session_audience.refuse_if_private(session_id, user["id"])
     from app.api.chat import _issue_ticket
 
     ticket = _issue_ticket(session_id, user["email"])
@@ -276,9 +281,13 @@ async def fork(
     parts = repo.get_session_participants(session_id)
     if not any(p.user_email == user["email"] and p.left_at is None for p in parts):
         raise HTTPException(403, "not a participant")
+    source = repo.get_session(session_id)
+    if source is not None and source.user_email != user["email"]:
+        session_audience.refuse_if_private(session_id, user["id"])
     new_id = repo.fork_co_session_to_private(
         source_session_id=session_id,
         owner_email=user["email"],
         session_id=_engine_session_id(request),
+        origin=inherited_origin(session_id),
     )
     return {"session_id": new_id}

@@ -44,8 +44,8 @@ def test_origin_for_credential(payload, user, expected):
 
 def test_effective_origin_rules():
     assert so.effective_origin(_session("schedule")) == "schedule"
-    assert so.effective_origin(_session(None, surface="web", agent_id=None)) is None
-    assert so.effective_origin(_session(None, surface="api", agent_id=None)) is None
+    assert so.effective_origin(_session(None, surface="web", agent_id=None)) == "session"
+    assert so.effective_origin(_session(None, surface="api", agent_id=None)) == so.UNKNOWN_ORIGIN
     assert so.effective_origin(_session(None, surface="api", agent_id="a1")) == so.UNKNOWN_AGENT_API
 
 
@@ -69,7 +69,7 @@ def test_a_session_created_from_inside_a_session_inherits(sessions, parent, expe
     assert so.origin_for_request(request, {"id": "u1"}) == expected
 
 
-@pytest.mark.parametrize("origin", ["session", "user_pat", "schedule", "slack"])
+@pytest.mark.parametrize("origin", ["session", "user_pat", "schedule", "slack_dm"])
 def test_person_origins_read_as_the_person(sessions, origin):
     sessions["s"] = _session(origin)
     so.assert_session_reads_as_person(_request(chat_session_id="s"), {"id": "u1"})
@@ -317,7 +317,7 @@ def test_slack_sessions_default_to_the_slack_origin(delegation_manager, e2e_env)
         )
     )
     asyncio.run(mgr.create_session(user_email="u@test.com", surface=Surface.WEB))
-    assert [c["origin"] for c in created] == ["slack", "slack", "slack", "slack_routed", None]
+    assert [c["origin"] for c in created] == ["slack_dm", "slack_dm", "slack_thread", "slack_routed", None]
 
 
 def test_the_slack_producer_path_marks_routed_threads(e2e_env):
@@ -357,7 +357,7 @@ def test_routed_and_legacy_slack_threads_are_refused(sessions, origin):
 
 
 def test_a_person_slack_dm_reads_as_the_person(sessions):
-    sessions["d"] = _session("slack", surface="slack_dm", agent_id=None)
+    sessions["d"] = _session("slack_dm", surface="slack_dm", agent_id=None)
     so.assert_session_reads_as_person(_request(chat_session_id="d"), {"id": "u1"})
 
 

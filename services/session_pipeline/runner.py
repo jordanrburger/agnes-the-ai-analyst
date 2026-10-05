@@ -314,7 +314,10 @@ def run_processor(
     # other work. Processors without the attribute keep pure content-hash
     # invalidation.
     processor_version = getattr(processor, "version", None)
-    candidates = repo.scan_unprocessed_for(processor.name, effective_dir, version=processor_version)
+    accept_newer = bool(getattr(processor, "accepts_newer_versions", False))
+    candidates = repo.scan_unprocessed_for(
+        processor.name, effective_dir, version=processor_version, accept_newer=accept_newer
+    )
     stats["scanned"] = len(candidates)
 
     if not candidates:
@@ -383,7 +386,9 @@ def run_processor(
         # only for files that survived directory scan. Free with respect to
         # the attempt budget above — it never calls the (expensive, LLM-
         # driving) processor, so it can't be starved out by the cap.
-        if repo.is_processed(processor.name, session_key, file_hash, version=processor_version):
+        if repo.is_processed(
+            processor.name, session_key, file_hash, version=processor_version, accept_newer=accept_newer
+        ):
             stats["skipped"] += 1
             continue
 

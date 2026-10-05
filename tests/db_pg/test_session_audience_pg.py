@@ -1,0 +1,245 @@
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+
+from app.chat.types import Surface
+from src.duckdb_conn import _open_duckdb
+from src.source_access.principal import PassthroughHuman
+from src.source_access.refusals import SourceAccessRefusal
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+STARTER = PassthroughHuman(user_id="u_s", email="s@x.com")
+OTHER = PassthroughHuman(user_id="u_p", email="p@x.com")
+
+
+def _upgrade(pg_engine, target: str = "head") -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    command.upgrade(cfg, target)
+
+
+@pytest.fixture
+def repo(pg_engine, monkeypatch):
+    _upgrade(pg_engine)
+    monkeypatch.setenv("DATABASE_URL", str(pg_engine.url))
+    from app.chat.persistence import ChatRepository
+
+    chat = ChatRepository(_open_duckdb(":memory:"))
+    assert chat._sessions_pg is not None
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO users (id, email) VALUES ('u_s', 's@x.com'), ('u_p', 'p@x.com'), ('u_o', 'o@x.com')")
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO agents (id, owner_user_id, name, slug) VALUES "
+                "('ag_own', 'u_s', 'mine', 'mine'), ('ag_shared', 'u_o', 'shared', 'shared')"
+            )
+        )
+    monkeypatch.setattr("src.repositories.chat_session_repo", lambda: chat)
+    audits: list[dict] = []
+    monkeypatch.setattr("src.audit_helpers.log_safe", lambda **kw: audits.append(kw))
+    chat.audits = audits
+    chat.engine = pg_engine
+    return chat
+
+
+def _claim(session_id, person=STARTER):
+    from src.source_access.session_audience import claim_private
+
+    claim_private(session_id, person)
+
+
+def _private_since(repo, sid):
+    return repo.get_session(sid).private_since
+
+
+def test_a_web_session_of_the_starter_becomes_private_once(repo):
+    s = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    _claim(s.id)
+    first = _private_since(repo, s.id)
+    assert first is not None
+    _claim(s.id)
+    assert _private_since(repo, s.id) == first
+    assert [a["action"] for a in repo.audits] == ["source_access.session_private"]
+
+
+def test_the_starter_is_matched_whatever_the_email_case(repo):
+    s = repo.create_session(user_email="S@X.com", surface=Surface.WEB, origin="session")
+    _claim(s.id)
+    assert _private_since(repo, s.id) is not None
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"surface": Surface.WEB, "origin": "foreign_driver"},
+        {"surface": Surface.WEB, "origin": "shared"},
+        {"surface": Surface.API, "agent_id": "ag_own", "origin": None},
+        {"surface": Surface.SLACK_THREAD, "origin": "slack_thread"},
+        {"surface": Surface.SLACK_THREAD, "origin": "session"},
+        {"surface": Surface.API, "agent_id": "ag_shared", "origin": "session"},
+        {"surface": Surface.API, "agent_id": "ag_missing", "origin": "session"},
+        {"surface": Surface.TEAMS_DM, "origin": None},
+    ],
+)
+def test_ineligible_sessions_refuse_the_delegated_read(repo, kwargs):
+    s = repo.create_session(user_email="s@x.com", **kwargs)
+    with pytest.raises(SourceAccessRefusal) as exc:
+        _claim(s.id)
+    assert exc.value.reason == "session_not_private"
+    assert exc.value.status_code == 403
+    assert _private_since(repo, s.id) is None
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"surface": Surface.WEB, "origin": None},
+        {"surface": Surface.SLACK_DM, "origin": "slack_dm"},
+        {"surface": Surface.API, "agent_id": "ag_own", "origin": "user_pat"},
+        {"surface": Surface.API, "agent_id": "ag_own", "origin": "schedule"},
+    ],
+)
+def test_eligible_sessions_become_private(repo, kwargs):
+    s = repo.create_session(user_email="s@x.com", **kwargs)
+    _claim(s.id)
+    assert _private_since(repo, s.id) is not None
+
+
+def test_someone_else_reading_in_the_starters_session_is_refused(repo):
+    s = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    with pytest.raises(SourceAccessRefusal):
+        _claim(s.id, OTHER)
+
+
+def test_a_session_with_a_live_participant_is_never_private(repo):
+    s = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    repo.add_session_participant(session_id=s.id, user_email="p@x.com", user_id="u_p", role="collaborator")
+    with pytest.raises(SourceAccessRefusal):
+        _claim(s.id)
+
+
+def test_a_co_session_is_never_private(repo):
+    src = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    co = repo.fork_session_as_co_session(
+        src.id,
+        owner_email="s@x.com",
+        owner_user_id="u_s",
+        invitee_email="p@x.com",
+        invitee_user_id="u_p",
+        origin="session",
+    )
+    with pytest.raises(SourceAccessRefusal):
+        _claim(co.id)
+
+
+def test_sharing_a_private_session_is_refused_and_sharing_first_refuses_the_read(repo):
+    from src.source_access.session_audience import mark_shared
+
+    private = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    _claim(private.id)
+    with pytest.raises(SourceAccessRefusal) as exc:
+        mark_shared(private.id)
+    assert exc.value.reason == "session_private"
+
+    shared = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    mark_shared(shared.id)
+    assert repo.get_session(shared.id).origin == "shared"
+    with pytest.raises(SourceAccessRefusal):
+        _claim(shared.id)
+
+
+def test_sharing_keeps_a_stronger_refused_origin(repo):
+    from src.source_access.session_audience import mark_shared
+
+    s = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="foreign_driver")
+    mark_shared(s.id)
+    assert repo.get_session(s.id).origin == "foreign_driver"
+
+
+@pytest.mark.parametrize("first", ["invite", "read"])
+def test_a_concurrent_invite_and_delegated_read_never_both_win(repo, first):
+    from src.source_access.session_audience import mark_shared
+
+    s = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    outcome: dict[str, str] = {}
+
+    def _invite():
+        try:
+            mark_shared(s.id)
+            outcome["invite"] = "won"
+        except SourceAccessRefusal:
+            outcome["invite"] = "refused"
+
+    def _read():
+        try:
+            _claim(s.id)
+            outcome["read"] = "won"
+        except SourceAccessRefusal:
+            outcome["read"] = "refused"
+
+    holder = repo.engine.connect()
+    tx = holder.begin()
+    if first == "invite":
+        holder.execute(sa.text("UPDATE chat_sessions SET origin = 'shared' WHERE id = :id"), {"id": s.id})
+        racer = threading.Thread(target=_read)
+    else:
+        holder.execute(sa.text("UPDATE chat_sessions SET private_since = now() WHERE id = :id"), {"id": s.id})
+        racer = threading.Thread(target=_invite)
+    racer.start()
+    time.sleep(0.5)
+    assert racer.is_alive()
+    tx.commit()
+    holder.close()
+    racer.join(10)
+    assert not racer.is_alive()
+    assert list(outcome.values()) == ["refused"]
+    final = repo.get_session(s.id)
+    assert not (final.origin == "shared" and final.private_since is not None)
+
+
+def test_the_corpus_walks_leave_private_sessions_out(repo):
+    from datetime import UTC, datetime, timedelta
+
+    from src.conversation_export import ConversationExportRepoBundle, records_for_session_ids
+
+    now = datetime.now(UTC)
+    plain = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    private = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    _claim(private.id)
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_sessions SET last_message_at = :t WHERE id = ANY(:ids)"),
+            {"t": now - timedelta(minutes=1), "ids": [plain.id, private.id]},
+        )
+
+    rows = repo._sessions_pg.list_completed_between(now - timedelta(hours=1), now + timedelta(hours=1))
+    assert [r["id"] for r in rows] == [plain.id]
+
+    class _Empty:
+        def __getattr__(self, name):
+            return lambda *a, **k: {}
+
+    bundle = ConversationExportRepoBundle(
+        sessions=repo,
+        messages=_Empty(),
+        calls=_Empty(),
+        feedback=_Empty(),
+        memories=_Empty(),
+        users=_Empty(),
+        content_mode="full",
+    )
+    records = records_for_session_ids(bundle, [plain.id, private.id])
+    assert len(records) == 1
+    assert private.id not in str(records)
+    assert plain.id in str(records)

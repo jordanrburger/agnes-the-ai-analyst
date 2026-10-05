@@ -13,7 +13,7 @@ import math
 import os
 import re
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -894,6 +894,31 @@ def _validate_materialize_section(sections: dict[str, dict[str, Any]]) -> None:
 #: here instead of being silently dropped at read time.
 _CHAT_CONCURRENCY_MIN = 1
 
+_DAILY_BACKUPS_DAYS_MIN = 1
+_DAILY_BACKUPS_DAYS_MAX = 99999
+
+
+def _validate_retention_section(sections: dict[str, dict[str, Any]]) -> None:
+    retention = sections.get("retention")
+    if not isinstance(retention, dict):
+        return
+    days = retention.get("daily_backups_days")
+    if days is None:
+        return
+    if not isinstance(days, int) or isinstance(days, bool):
+        raise HTTPException(
+            status_code=422,
+            detail="retention.daily_backups_days must be an integer",
+        )
+    if days < _DAILY_BACKUPS_DAYS_MIN or days > _DAILY_BACKUPS_DAYS_MAX:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"retention.daily_backups_days must be between {_DAILY_BACKUPS_DAYS_MIN} and "
+                f"{_DAILY_BACKUPS_DAYS_MAX} (got {days}) — the newest daily backup is always kept"
+            ),
+        )
+
 
 def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> None:
     """Reject a cadence the resolver would not be able to read.
@@ -1534,6 +1559,58 @@ def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail=f"jira.{key} must be {shape[1]}")
 
 
+_GROUP_SOURCES_OKTA_KEYS = frozenset({"enabled", "domain", "client_id", "group_prefix"})
+
+
+def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None:
+    if "group_sources" not in sections:
+        return
+    section = sections["group_sources"]
+    if not isinstance(section, dict):
+        raise HTTPException(status_code=422, detail="group_sources must be a mapping")
+    unknown_sources = sorted(set(section) - {"okta"})
+    if unknown_sources:
+        raise HTTPException(status_code=422, detail=f"group_sources: unknown source {unknown_sources[0]!r}")
+    if "okta" not in section:
+        return
+    okta = section["okta"]
+    if not isinstance(okta, dict):
+        raise HTTPException(status_code=422, detail="group_sources.okta must be a mapping")
+    unknown = sorted(set(okta) - _GROUP_SOURCES_OKTA_KEYS)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"group_sources.okta: unknown key {unknown[0]!r}; the signing key is managed with "
+            "`agnes admin group-source okta new-key`",
+        )
+    from app.auth.group_sources import okta_config
+
+    stored = okta_config.load()
+    expected: dict[str, Any] = {
+        "enabled": stored.enabled,
+        "domain": stored.domain,
+        "client_id": stored.client_id,
+        "group_prefix": stored.group_prefix,
+    }
+    for key in sorted(okta):
+        value = okta[key]
+        if key == "enabled":
+            matches = isinstance(value, bool) and value == expected[key]
+        elif value is None or isinstance(value, str):
+            text_value = (value or "").strip()
+            matches = (text_value.lower() if key == "domain" else text_value) == expected[key]
+        else:
+            matches = False
+        if not matches:
+            raise HTTPException(
+                status_code=422,
+                detail=f"group_sources.okta.{key}: change the Okta group source in the Group sources panel "
+                "or with `agnes admin group-source okta set`, `agnes admin group-source okta enable` or "
+                "`agnes admin group-source okta disable`, which test the connection before turning the source "
+                "on and remove its memberships when it is turned off",
+            )
+
+
 def _apply_jira_in_force(sections: dict[str, Any]) -> None:
     jira = sections.get("jira")
     if not isinstance(jira, dict):
@@ -2125,6 +2202,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # them and they live in the vault (`/api/admin/support-secrets`).
     "support",
     "jira",
+    "group_sources",
     # `retention` carries the opt-in retention-sweep windows
     # (`retention.<trail>_days`, `src/audit_retention.py`). Only
     # `web_journeys_days` is declared in `_KNOWN_FIELDS` (so the panel
@@ -2363,7 +2441,9 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "artifacts": "live",
     "observability": "live",  # its one editable leaf, otlp.endpoint, is read per span and per export batch (src/observability/otel.py::configured_endpoint -> get_value), and the exporter rebuilds itself when it changed
     "jira": "live",
+    "group_sources": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
+    "corporate_memory_v2": "live",
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
     "session_analysis": "live",  # every reader resolves it per call (get_session_analysis_config() / get_session_analysis_clustering_config() over get_value: the admin pages, the worker kinds, the analyst processor, and the scheduler, which re-derives its job rows every minute, services/scheduler/__main__.py::reconcile_tick, #2855), so a save that flips `enabled` or changes `interval_minutes` registers or re-times its rows within a minute with no restart. An AGNES_SESSION_ANALYSIS_* or SCHEDULER_SESSION_* environment override still needs a restart, but locks the field read-only in the editor
@@ -2800,6 +2880,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "group_sources": {
+        "okta": {
+            "kind": "object",
+            "hint": (
+                "Reads each user's groups from the Okta API. Set it up in the Group sources panel or with "
+                "`agnes admin group-source okta`; the signing key lives in the vault and is never a field here."
+            ),
+            "fields": {
+                "enabled": {"kind": "bool", "default": False, "hint": "Turned on by the panel after a passing test."},
+                "domain": {"kind": "string", "default": "", "hint": "Okta host name, e.g. acme.okta.com."},
+                "client_id": {"kind": "string", "default": "", "hint": "Client ID of the Okta API Services app."},
+                "group_prefix": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Only Okta groups whose name starts with this are mirrored. Empty mirrors all.",
+                },
+            },
+        },
+    },
     "jira": {
         "domain": {
             "kind": "string",
@@ -2910,6 +3009,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "analysis rows derived from it; the chat conversation itself stays in its owner's "
                 "history. 0 = keep forever. Read fresh by the sweep, so a save applies at the next "
                 "run without a restart."
+            ),
+        },
+        "daily_backups_days": {
+            "kind": "int",
+            "default": 8,
+            "hint": (
+                "How many daily state backups (the system.duckdb copy and, on a Postgres "
+                "side-car, the pg_dump) the VM's agnes-db-backup job keeps under "
+                "/data/backups/system-duckdb, the one it is about to take included: 1 keeps only "
+                "the newest. The default of 8 matches the retention before this setting existed. "
+                "Backups beyond the limit are removed BEFORE the new dump (always keeping the "
+                "newest earlier one), and the limit is applied to the new one only once its "
+                "restore canary passes, so lowering it frees space without ever leaving the "
+                "instance with no verified backup. At least 1. Read by the job on "
+                "every nightly run, so a save applies at the next run without a restart. Applies "
+                "to instances deployed with the Terraform customer-instance module; other "
+                "deployments run their own backups."
             ),
         },
     },
@@ -3224,6 +3340,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     ),
                 },
             },
+        },
+    },
+    "corporate_memory_v2": {
+        "enabled": {
+            "kind": "bool",
+            "default": _flag_default("corporate_memory_v2", "enabled", False),
+            "hint": (
+                "The rebuilt corporate memory. When on, session analysis records what users "
+                "teach, correct or find missing as memory signals, listed at "
+                "GET /api/memory/signals. Costs one LLM call per lesson found. Needs session "
+                "analysis on. Postgres-only. Takes effect on the next extraction, no restart. "
+                "Turning it on runs session analysis over existing history once more (facet "
+                "prompt version 2), which is how signals are captured from past conversations; "
+                "turning it off again triggers no new analysis."
+            ),
         },
     },
     "wallet": {
@@ -3864,6 +3995,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "on DuckDB. Hides UI only: /api/issues/* keeps serving, so a "
                 "report already filed stays visible to its author and to admins "
                 "via the API."
+            ),
+        },
+        "chat_user_memory": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_user_memory", False),
+            "hint": (
+                "Web chat on the kai-agent provider remembers its user between "
+                "conversations: the agent proposes a note, nothing is saved until "
+                "the user approves it, and approved notes load into every later "
+                "conversation. OFF by default. Requires a Postgres-backed instance "
+                "and agent profiles. Turning it off keeps saved notes and stops "
+                "using them."
             ),
         },
     },
@@ -6261,11 +6404,18 @@ def _bigquery_project_lease(leased: bool) -> contextlib.AbstractContextManager[N
     return enforcement_write_lease()
 
 
-def _bigquery_project_lease_needed(after_for: Callable[[], dict]) -> bool:
+def _bigquery_project_lease_needed(after_for: Callable[[], dict], *, touches_bigquery: bool = False) -> bool:
+    if touches_bigquery:
+        return True
     from app.instance_config import reset_cache
 
     reset_cache()
     return _bigquery_data_project_moves(_load_current_instance_yaml(), after_for())
+
+
+def _sections_touch_bigquery(sections: Mapping[str, Any]) -> bool:
+    data_source = sections.get("data_source")
+    return isinstance(data_source, Mapping) and "bigquery" in data_source
 
 
 def _gate_bigquery_data_project(before: dict, prospective: dict, *, leased: bool, confirm_widen: bool) -> int:
@@ -6356,6 +6506,8 @@ def update_server_config(
     # disagreeing with nothing on screen to explain it.
     _validate_chat_section(request.sections)
 
+    _validate_retention_section(request.sections)
+
     # session_analysis.interval: a duration the resolver can actually read.
     # The resolver falls back silently by design, so this is the only place a
     # typo surfaces to the operator who made it.
@@ -6395,6 +6547,7 @@ def update_server_config(
     # never typed.
     _validate_support_section(scrubbed_sections)
     _validate_jira_section(scrubbed_sections)
+    _validate_group_sources_section(scrubbed_sections)
     _validate_artifacts_section(scrubbed_sections)
     _validate_observability_section(scrubbed_sections)
     _validate_data_apps_section(scrubbed_sections)
@@ -6413,7 +6566,10 @@ def update_server_config(
     config_path = _state_dir() / "instance.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
 
-    leased = _bigquery_project_lease_needed(lambda: _effective_config_after(config_path, scrubbed_sections))
+    leased = _bigquery_project_lease_needed(
+        lambda: _effective_config_after(config_path, scrubbed_sections),
+        touches_bigquery=_sections_touch_bigquery(scrubbed_sections),
+    )
     with _bigquery_project_lease(leased), _overlay_write_lock:
         # Drop the in-process cache so we read the latest on-disk state,
         # including any update that landed from a concurrent caller before
@@ -6470,6 +6626,8 @@ def update_server_config(
         #      ${SMTP_PASSWORD}` into `smtp_password: hunter2` in the overlay.
         # By writing only the sections in `request.sections` we keep both the
         # static-evolution and the env-var-placeholder properties intact.
+        reset_cache()
+        _validate_group_sources_section(scrubbed_sections)
         _write_overlay_sections(
             config_path,
             {section: patch for section, patch in scrubbed_sections.items() if section in _EDITABLE_SECTIONS},
@@ -7412,17 +7570,14 @@ def _registered_bigquery_row(request: "RegisterTableRequest") -> dict[str, Any]:
 
 
 def _enforcement_shared_with(rows: list[dict[str, Any]]) -> dict[str, list[str]]:
-    from src.repositories import table_registry_repo
-    from src.source_access.modes import is_bigquery_row, passthrough_siblings
+    from src.source_access.modes import current_snapshot, is_bigquery_row, passthrough_siblings
 
     if not any(is_bigquery_row(r) for r in rows):
         return {}
     try:
-        siblings = passthrough_siblings()
-        names = {
-            str(r.get("id")): str(r.get("name") or r.get("id"))
-            for r in table_registry_repo().list_by_source("bigquery")
-        }
+        snapshot = current_snapshot()
+        siblings = passthrough_siblings(snapshot)
+        names = {str(r.get("id")): str(r.get("name") or r.get("id")) for r in snapshot.rows}
     except Exception:
         logger.exception("could not resolve which BigQuery tables share a source; leaving it unnamed")
         return {}
@@ -7430,15 +7585,20 @@ def _enforcement_shared_with(rows: list[dict[str, Any]]) -> dict[str, list[str]]
 
 
 def _enforcement_mode_fields(row: dict[str, Any] | None) -> dict[str, Any]:
-    from src.source_access.modes import effective_enforcement_mode, is_bigquery_row
+    from src.source_access.modes import effective_modes_for, forget_request_snapshot, is_bigquery_row
 
     if not is_bigquery_row(row):
         return {}
+    forget_request_snapshot()
+    table_id = str((row or {}).get("id"))
+    effective, errors = effective_modes_for([row or {}])
+    inherited, _ = effective_modes_for([row or {}], as_if_inherit=True)
     return {
         "enforcement_mode": (row or {}).get("enforcement_mode"),
-        "inherited_enforcement_mode": effective_enforcement_mode({**(row or {}), "enforcement_mode": None}),
-        "effective_enforcement_mode": effective_enforcement_mode(row or {}),
-        "enforcement_shared_with": _enforcement_shared_with([row or {}]).get(str((row or {}).get("id")), []),
+        "inherited_enforcement_mode": inherited.get(table_id),
+        "effective_enforcement_mode": effective.get(table_id),
+        "enforcement_error": errors.get(table_id),
+        "enforcement_shared_with": _enforcement_shared_with([row or {}]).get(table_id, []),
     }
 
 
@@ -8691,13 +8851,15 @@ def _read_registry():
 
     from src.source_access.modes import effective_modes_for
 
-    effective_modes = effective_modes_for(tables)
-    inherited_modes = effective_modes_for([{**t, "enforcement_mode": None} for t in tables])
+    effective_modes, enforcement_errors = effective_modes_for(tables)
+    inherited_modes, _ = effective_modes_for(tables, as_if_inherit=True)
     shared_with = _enforcement_shared_with(tables)
     for t in tables:
         t.setdefault("enforcement_mode", None)
         t["inherited_enforcement_mode"] = inherited_modes.get(str(t.get("id")))
         t["effective_enforcement_mode"] = effective_modes.get(str(t.get("id")))
+        if str(t.get("id")) in enforcement_errors:
+            t["enforcement_error"] = enforcement_errors[str(t.get("id"))]
         if (t.get("source_type") or "") == "bigquery":
             t["enforcement_shared_with"] = shared_with.get(str(t.get("id")), [])
 
@@ -8978,6 +9140,38 @@ def rebuild_bigquery_extract_if_projects_moved(background: BackgroundTasks, befo
         _schedule_bq_materialize(background)
     except Exception:
         logger.exception("Could not schedule the BigQuery extract rebuild after a project move")
+        return False
+    return True
+
+
+class BigQueryStateBefore(NamedTuple):
+    projects: object
+    protected: frozenset[str] | None
+
+
+def _protected_bigquery_table_ids() -> frozenset[str] | None:
+    from src.source_access.modes import load_snapshot
+    from src.source_access.refusals import EnforcementUnresolvable
+
+    try:
+        return frozenset(str(r.get("id")) for r in load_snapshot().protected_rows())
+    except EnforcementUnresolvable:
+        return None
+
+
+def bigquery_state_now() -> BigQueryStateBefore:
+    return BigQueryStateBefore(projects=resolved_bigquery_projects(), protected=_protected_bigquery_table_ids())
+
+
+def rebuild_bigquery_extract_if_changed(background: BackgroundTasks, before: BigQueryStateBefore) -> bool:
+    if rebuild_bigquery_extract_if_projects_moved(background, before.projects):
+        return True
+    if before.protected is not None and _protected_bigquery_table_ids() == before.protected:
+        return False
+    try:
+        _schedule_bq_materialize(background)
+    except Exception:
+        logger.exception("Could not schedule the BigQuery rebuild after an enforcement mode change")
         return False
     return True
 
@@ -9963,8 +10157,12 @@ def _canonical_physical_identifiers(row: dict[str, Any]) -> tuple:
 
     if engine == "bq":
         from src.source_access.modes import default_data_project
+        from src.source_access.refusals import EnforcementUnresolvable
 
-        default_namespace = default_data_project() or ""
+        try:
+            default_namespace = default_data_project() or ""
+        except EnforcementUnresolvable:
+            default_namespace = ""
         bq_fqn = (row.get("bq_fqn") or "").strip()
         if bq_fqn:
             parts = bq_fqn.split(".")
@@ -10830,6 +11028,7 @@ def update_table(
         from src.source_access.modes import TableModeChange, gate_table_change
 
         _mode_change = TableModeChange()
+        _protected_before: frozenset[str] | None = None
         # Whether this PUT actually CHANGED the stored access policy, and the
         # values it left behind. Computed inside the `if updates:` block below;
         # pre-seeded here because the dedicated `access_policy.set`/`.clear`
@@ -11352,6 +11551,8 @@ def update_table(
                 {**merged, "id": table_id, "enforcement_mode": _final_enforcement_mode},
                 confirm_widen=_confirm_widen,
             )
+            if "bigquery" in ((existing or {}).get("source_type"), merged.get("source_type")):
+                _protected_before = _protected_bigquery_table_ids()
             _clearing_policy = _policy_body_written and not _final_access_policy_sql
             if _clearing_policy:
                 repo.set_access_policy(table_id, sql=None, note=None, updated_by=user.get("email"))
@@ -11450,7 +11651,9 @@ def update_table(
     # policy-only) edit changes nothing the rebuild reads, and on a large
     # registry that rebuild costs minutes — see `_bq_extract_affected`.
     after = repo.get(table_id) or {}
-    if _bq_extract_affected(existing, after):
+    if _bq_extract_affected(existing, after) or (
+        _protected_before is not None and _protected_bigquery_table_ids() != _protected_before
+    ):
         _schedule_bq_materialize(background)
     if after.get("source_type") == "snowflake" and after.get("query_mode") == "remote":
         # The POST-update name, not `existing`'s. `sync_state.table_id ==
@@ -13777,7 +13980,8 @@ def configure_instance(
     changed_keys: set = set()
 
     leased = _bigquery_project_lease_needed(
-        lambda: _effective_config_for_overlay(_overlay_after_configure(_read_overlay_leniently(config_path), request))
+        lambda: _effective_config_for_overlay(_overlay_after_configure(_read_overlay_leniently(config_path), request)),
+        touches_bigquery=request.data_source == "bigquery",
     )
     with _bigquery_project_lease(leased), _overlay_write_lock:
         projects_before = resolved_bigquery_projects()
@@ -16179,6 +16383,8 @@ async def run_retention_prune(
     observability ledger, design 2026-09-08); its pruner reports nothing
     pruned on a DuckDB-backed instance rather than raising.
     """
+    from starlette.concurrency import run_in_threadpool
+
     from app.instance_config import (
         get_agent_scope_snapshots_retention_days,
         get_chat_feedback_retention_days,
@@ -16188,8 +16394,6 @@ async def run_retention_prune(
         get_sync_history_retention_days,
         get_web_journey_retention_days,
     )
-    from starlette.concurrency import run_in_threadpool
-
     from src.audit_retention import run_retention_sweep
 
     windows = {

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -21,7 +22,7 @@ from src.repositories import source_oauth_flows_repo, source_user_credentials_re
 from src.source_access import google_oauth
 from src.source_access.modes import any_bigquery_passthrough
 from src.source_access.principal import PassthroughHuman, resolve_passthrough_human
-from src.source_access.refusals import SourceAccessRefusal
+from src.source_access.refusals import EnforcementUnresolvable, SourceAccessRefusal
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +58,9 @@ SOURCE_CONNECT_ERROR_MESSAGES: dict[str, str] = {
     "as_unreachable": "could not reach Google — try again or contact your admin",
     "vault_key_not_configured": "the server's vault key is not configured — contact your admin",
     "rate_limited": "too many connect attempts — wait a minute and try again",
+    "scope_not_granted": "Google did not grant access to BigQuery — connect again and tick the BigQuery box",
+    "passthrough_not_enabled": "no BigQuery table reads with your own account on this server, so there is nothing to connect",
+    "enforcement_unresolvable": "the server could not check whether BigQuery reads with your account right now — try again",
 }
 
 _UPSTREAM_ERRORS: dict[str, str] = {
@@ -94,18 +98,54 @@ def _audit_refusal(user_id: str, connection: str, reason: str) -> None:
     )
 
 
-def _refused(user_id: str, connection: str, reason: str) -> RedirectResponse:
+def _refused(user_id: str, connection: str, reason: str, next_path: str = "") -> RedirectResponse:
     _audit_refusal(user_id, connection, reason)
+    if next_path:
+        return RedirectResponse(url=next_path, status_code=303)
     return _err_redirect(reason)
 
 
+def _state_next(state: str | None, user_id: str) -> str:
+    if not state:
+        return ""
+    try:
+        data = verify_connect_state(state)
+    except ConnectStateInvalid:
+        return ""
+    if data["user_id"] != user_id:
+        return ""
+    return _safe_next(data.get("next"))
+
+
+def _ascii_domain(domain: str) -> str | None:
+    if domain.isascii():
+        return domain.lower()
+    try:
+        encoded = domain.encode("idna")
+    except UnicodeError:
+        return None
+    if encoded.decode("idna") != domain:
+        return None
+    return encoded.decode("ascii").lower()
+
+
+def _comparable_address(email: object) -> tuple[str, str] | None:
+    if not isinstance(email, str):
+        return None
+    local, at, domain = email.strip().rpartition("@")
+    if not at or not local or not domain:
+        return None
+    ascii_domain = _ascii_domain(domain)
+    if ascii_domain is None:
+        return None
+    return (local.lower() if local.isascii() else local), ascii_domain
+
+
 def identity_matches(claims: dict, email: str) -> bool:
-    google_email = claims.get("email")
-    return (
-        claims.get("email_verified") is True
-        and isinstance(google_email, str)
-        and google_email.strip().casefold() == email.strip().casefold()
-    )
+    if claims.get("email_verified") is not True:
+        return False
+    google = _comparable_address(claims.get("email"))
+    return google is not None and google == _comparable_address(email)
 
 
 def store_source_credential(
@@ -154,11 +194,16 @@ def capture_sign_in_credential(user: dict, token: dict) -> bool:
         return False
 
 
+def scope_granted(scopes: str | None) -> bool:
+    return google_oauth.DATA_SCOPE in str(scopes or "").split()
+
+
 def _capture_sign_in_credential(user: dict, token: dict) -> bool:
     if not any_bigquery_passthrough():
         return False
     granted = str(token.get("scope") or "").split()
-    if google_oauth.DATA_SCOPE not in granted:
+    if not scope_granted(token.get("scope")):
+        _audit_refusal(resolve_passthrough_human(user).user_id, "bigquery", "scope_not_granted")
         return False
     access_token = token.get("access_token")
     refresh_token = token.get("refresh_token")
@@ -205,6 +250,33 @@ def _human(user: Any) -> PassthroughHuman:
     return resolve_passthrough_human(user)
 
 
+def _connect_rate_limited(connection: str, user_id: str) -> bool:
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+
+    window = int(time.time() // 60)
+    try:
+        count = coordination().incr(f"source_connect_rate:{connection}:{user_id}:{window}", ttl_s=120)
+    except CoordinationUnavailable:
+        from app.api.mcp_policy import RateLimited, check_rate_limit
+
+        try:
+            check_rate_limit(f"source-connect:{connection}", user_id, _CONNECT_RATE_LIMIT_PM)
+        except RateLimited:
+            return True
+        return False
+    return count > _CONNECT_RATE_LIMIT_PM
+
+
+def _connect_needed_code(connection: str) -> str | None:
+    if connection != "bigquery":
+        return None
+    try:
+        return None if any_bigquery_passthrough() else "passthrough_not_enabled"
+    except EnforcementUnresolvable:
+        return "enforcement_unresolvable"
+
+
 def _redirect_uri() -> str | None:
     from app.instance_config import get_public_url
 
@@ -216,6 +288,15 @@ def _iso(value: Any) -> str | None:
     if value is None:
         return None
     return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+def _required(connection: str) -> bool:
+    if connection != "bigquery":
+        return False
+    try:
+        return any_bigquery_passthrough()
+    except EnforcementUnresolvable:
+        return False
 
 
 def connection_cards(user: dict) -> list[dict[str, Any]]:
@@ -230,7 +311,7 @@ def connection_cards(user: dict) -> list[dict[str, Any]]:
     cards: list[dict[str, Any]] = []
     for connection in SUPPORTED_CONNECTIONS:
         row = rows.get(connection)
-        required = any_bigquery_passthrough() if connection == "bigquery" else False
+        required = _required(connection)
         if row is None and not required:
             continue
         status = (row.get("status") or "active") if row else "not_connected"
@@ -249,8 +330,57 @@ def connection_cards(user: dict) -> list[dict[str, Any]]:
     return cards
 
 
+CONNECT_OFFERED_KEY = "source_connect_offered_at"
+_CONNECT_OFFER_QUIET_S = 600
+
+
+def _safe_next(candidate: str | None) -> str:
+    from app.auth._common import safe_next_path
+
+    return safe_next_path(candidate, default="") if candidate else ""
+
+
+def _needs_connect_after_sign_in(user_id: str) -> bool:
+    try:
+        if not any_bigquery_passthrough():
+            return False
+        row = source_user_credentials_repo().get("bigquery", user_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.info("sign-in: BigQuery connect step skipped: %s", type(exc).__name__)
+        return False
+    return row is None or row.get("status") != "active"
+
+
+def connect_after_sign_in(session: dict, user_id: str, target: str, *, provider: str) -> str:
+    if provider == "google" or target.startswith("/api/source-credentials/"):
+        return target
+    offered = session.get(CONNECT_OFFERED_KEY)
+    if isinstance(offered, int | float) and time.time() - offered < _CONNECT_OFFER_QUIET_S:
+        return target
+    if not _needs_connect_after_sign_in(user_id):
+        return target
+    session[CONNECT_OFFERED_KEY] = time.time()
+    return f"/api/source-credentials/bigquery/connect?next={quote(target, safe='')}"
+
+
+async def sign_in_landing(request: Any, user_id: str, target: str, *, provider: str) -> str:
+    from starlette.concurrency import run_in_threadpool
+
+    try:
+        return await run_in_threadpool(connect_after_sign_in, request.session, user_id, target, provider=provider)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("sign-in: BigQuery connect step failed: %s", type(exc).__name__)
+        return target
+
+
+def _failure(next_path: str, code: str) -> RedirectResponse:
+    if next_path:
+        return RedirectResponse(url=next_path, status_code=303)
+    return _err_redirect(code)
+
+
 @router.get("/{connection}/connect", response_class=RedirectResponse)
-def connect_source_credential(connection: str, user: dict | None = Depends(get_optional_user)):
+def connect_source_credential(connection: str, next: str | None = None, user: dict | None = Depends(get_optional_user)):
     """Start connecting your own account for ``connection``: 302 to Google's consent screen.
 
     A browser navigation (the Connect button on ``/me/connections``, the link
@@ -258,41 +388,42 @@ def connect_source_credential(connection: str, user: dict | None = Depends(get_o
     prints). Without a session it bounces through login and returns here.
     Failures land back on ``/me/connections`` with a fixed banner code.
     """
+    next_path = _safe_next(next)
     if user is None:
-        return RedirectResponse(
-            url=f"/login?next={quote(f'/api/source-credentials/{connection}/connect', safe='')}", status_code=303
+        here = f"/api/source-credentials/{connection}/connect" + (
+            f"?next={quote(next_path, safe='')}" if next_path else ""
         )
+        return RedirectResponse(url=f"/login?next={quote(here, safe='')}", status_code=303)
     _require_supported(connection)
     flows = source_oauth_flows_repo()
     try:
         human = _human(user)
     except (SourceAccessRefusal, HTTPException):
-        return _err_redirect("principal_unresolvable")
+        return _failure(next_path, "principal_unresolvable")
 
-    from app.api.mcp_policy import RateLimited, check_rate_limit
-
-    try:
-        check_rate_limit(f"source-connect:{connection}", human.user_id, _CONNECT_RATE_LIMIT_PM)
-    except RateLimited:
-        return _err_redirect("rate_limited")
+    not_needed = _connect_needed_code(connection)
+    if not_needed is not None:
+        return _failure(next_path, not_needed)
+    if _connect_rate_limited(connection, human.user_id):
+        return _failure(next_path, "rate_limited")
 
     redirect_uri = _redirect_uri()
     if redirect_uri is None:
-        return _err_redirect("public_url_unset")
+        return _failure(next_path, "public_url_unset")
     try:
         google_oauth.google_client_credentials()
     except SourceAccessRefusal:
-        return _err_redirect("google_not_configured")
+        return _failure(next_path, "google_not_configured")
 
     verifier, challenge = generate_pkce_pair()
     nonce = uuid.uuid4().hex
     try:
         flows.create(nonce, human.user_id, connection, verifier)
     except VaultKeyNotConfiguredError:
-        return _err_redirect("vault_key_not_configured")
+        return _failure(next_path, "vault_key_not_configured")
 
     url = google_oauth.consent_url(
-        state=sign_connect_state(connection, human.user_id, nonce),
+        state=sign_connect_state(connection, human.user_id, nonce, next_path or None),
         redirect_uri=redirect_uri,
         code_challenge=challenge,
         login_hint=human.email,
@@ -323,59 +454,63 @@ def source_credential_callback(
         human = _human(user)
     except (SourceAccessRefusal, HTTPException):
         return _err_redirect("principal_unresolvable")
+    next_path = _state_next(state, human.user_id)
 
     if error:
         logger.info("source credential callback: upstream error param received")
-        return _err_redirect(_UPSTREAM_ERRORS.get(error, "as_error"))
+        return _failure(next_path, _UPSTREAM_ERRORS.get(error, "as_error"))
     if not code or not state:
-        return _err_redirect("missing_code_or_state")
+        return _failure(next_path, "missing_code_or_state")
 
     try:
         state_data = verify_connect_state(state)
     except ConnectStateInvalid as exc:
         logger.info("source credential callback: %s", exc)
-        return _err_redirect("state_invalid")
+        return _failure(next_path, "state_invalid")
     connection = state_data["connection"]
     if connection not in SUPPORTED_CONNECTIONS:
-        return _err_redirect("state_invalid")
+        return _failure(next_path, "state_invalid")
     if state_data["user_id"] != human.user_id:
         logger.warning("source credential callback: state minted for another user")
-        return _refused(human.user_id, connection, "session_mismatch")
+        return _refused(human.user_id, connection, "session_mismatch", next_path)
 
     flow = flows.consume(state_data["nonce"])
     if flow is None:
-        return _refused(human.user_id, connection, "flow_consumed")
+        return _refused(human.user_id, connection, "flow_consumed", next_path)
     if flow["user_id"] != human.user_id or flow["connection_key"] != connection:
         logger.warning("source credential callback: flow does not match state")
-        return _refused(human.user_id, connection, "session_mismatch")
+        return _refused(human.user_id, connection, "session_mismatch", next_path)
 
     redirect_uri = _redirect_uri()
     if redirect_uri is None:
-        return _err_redirect("public_url_unset")
+        return _failure(next_path, "public_url_unset")
 
     try:
         token_set = google_oauth.exchange_code(
             code=code, redirect_uri=redirect_uri, code_verifier=flow["code_verifier"]
         )
     except SourceAccessRefusal:
-        return _err_redirect("google_not_configured")
+        return _failure(next_path, "google_not_configured")
     except OAuthTransportError:
         logger.warning("source credential callback: Google token endpoint unreachable")
-        return _err_redirect("as_unreachable")
+        return _failure(next_path, "as_unreachable")
     except OAuthTokenError:
         logger.warning("source credential callback: Google token exchange failed")
-        return _err_redirect("token_exchange_failed")
+        return _failure(next_path, "token_exchange_failed")
     except SSRFRejected:
         logger.warning("source credential callback: Google token endpoint address rejected")
-        return _err_redirect("as_unreachable")
+        return _failure(next_path, "as_unreachable")
 
     try:
         claims = google_oauth.id_token_claims(token_set)
     except SourceAccessRefusal:
-        return _refused(human.user_id, connection, "identity_unverified")
+        return _refused(human.user_id, connection, "identity_unverified", next_path)
     if not identity_matches(claims, human.email):
         logger.warning("source credential callback: Google account does not match the signed-in user")
-        return _refused(human.user_id, connection, "identity_mismatch")
+        return _refused(human.user_id, connection, "identity_mismatch", next_path)
+    if not scope_granted(token_set.scopes):
+        logger.info("source credential callback: the BigQuery scope was not granted")
+        return _refused(human.user_id, connection, "scope_not_granted", next_path)
 
     try:
         store_source_credential(
@@ -390,8 +525,10 @@ def source_credential_callback(
             source="connect",
         )
     except VaultKeyNotConfiguredError:
-        return _err_redirect("vault_key_not_configured")
+        return _failure(next_path, "vault_key_not_configured")
 
+    if next_path:
+        return RedirectResponse(url=next_path, status_code=303)
     return RedirectResponse(url=f"/me/connections?connected={quote(connection)}", status_code=303)
 
 
@@ -417,7 +554,7 @@ def list_source_credentials(user: dict = Depends(get_current_user)) -> list[Sour
                 status=status,
                 display_key=row.get("display_key") if row else None,
                 updated_at=_iso(row.get("updated_at")) if row else None,
-                required=any_bigquery_passthrough() if connection == "bigquery" else False,
+                required=_required(connection),
             )
         )
     return out

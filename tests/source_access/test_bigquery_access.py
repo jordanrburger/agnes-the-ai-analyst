@@ -63,8 +63,8 @@ def _user(uid):
 
 
 def test_user_bq_access_is_per_credential(wired):
-    a1 = sa_bq.user_bq_access(_user("u1"))
-    a2 = sa_bq.user_bq_access(_user("u2"))
+    a1 = sa_bq.user_bq_access(_user("u1"), session_id=None)
+    a2 = sa_bq.user_bq_access(_user("u2"), session_id=None)
     assert isinstance(a1, BqAccess) and isinstance(a2, BqAccess)
     assert a1.projects == PROJECTS
 
@@ -74,7 +74,7 @@ def test_user_bq_access_is_per_credential(wired):
     assert c1.project == "billing-proj"
     assert c1._credentials.quota_project_id == "billing-proj"
 
-    a1b = sa_bq.user_bq_access(_user("u1"))
+    a1b = sa_bq.user_bq_access(_user("u1"), session_id=None)
     assert a1b is not a1
     assert a1b.client() is not c1
     assert a1.client() is not c1
@@ -85,7 +85,7 @@ def test_user_bq_access_is_per_credential(wired):
 
 
 def test_duckdb_session_is_refused(wired):
-    access = sa_bq.user_bq_access(_user("u1"))
+    access = sa_bq.user_bq_access(_user("u1"), session_id=None)
     with pytest.raises(SourceAccessRefusal) as ei, access.duckdb_session():
         pytest.fail("a passthrough DuckDB session must never be handed out")
     assert ei.value.reason == "passthrough_path_unsupported"
@@ -103,7 +103,7 @@ def test_principal_refusal_propagates_before_any_token_lookup(monkeypatch):
     monkeypatch.setattr(sa_bq, "get_valid_access_token", _token)
     monkeypatch.setattr(sa_bq, "get_bq_access", lambda: _FakeServiceAccess())
     with pytest.raises(SourceAccessRefusal) as ei:
-        sa_bq.user_bq_access(_user("u1"))
+        sa_bq.user_bq_access(_user("u1"), session_id=None)
     assert ei.value.reason == "principal_unresolvable"
 
 
@@ -113,7 +113,7 @@ def test_credential_refusal_propagates_untouched(wired, monkeypatch):
 
     monkeypatch.setattr(sa_bq, "get_valid_access_token", _missing)
     with pytest.raises(SourceAccessRefusal) as ei:
-        sa_bq.user_bq_access(_user("u1"))
+        sa_bq.user_bq_access(_user("u1"), session_id=None)
     assert ei.value.reason == "credential_missing"
     assert ei.value.user_id == "u1"
 
@@ -124,7 +124,7 @@ def test_unconfigured_bigquery_is_not_configured_error(wired, monkeypatch):
 
     monkeypatch.setattr(sa_bq, "get_bq_access", lambda: _Unconfigured())
     with pytest.raises(BqAccessError) as ei:
-        sa_bq.user_bq_access(_user("u1"))
+        sa_bq.user_bq_access(_user("u1"), session_id=None)
     assert ei.value.kind == "not_configured"
     assert wired == []
 
@@ -317,7 +317,7 @@ class _FakeClient:
 def access_with(wired):
 
     def _build(client) -> BqAccess:
-        access = sa_bq.user_bq_access(_user("u1"))
+        access = sa_bq.user_bq_access(_user("u1"), session_id=None)
         access._client_factory = lambda _p: client
         return access
 
@@ -403,7 +403,7 @@ def test_executor_propagates_bigquery_errors_unchanged(access_with):
 
 
 def test_executor_on_real_client_calls_jobs_query(wired, monkeypatch):
-    access = sa_bq.user_bq_access(_user("u1"))
+    access = sa_bq.user_bq_access(_user("u1"), session_id=None)
     client = access.client()
     paths: list[str] = []
 
@@ -582,8 +582,8 @@ def test_scope_insufficient_rest_maps_to_typed_refusal():
 
 def test_scope_insufficient_does_not_mark_the_credential_expired(wired, monkeypatch):
     rejected: list = []
-    monkeypatch.setattr("src.source_access.credentials.reject_credential", lambda *a, **k: rejected.append(a))
-    access = sa_bq.user_bq_access(_user("u1"))
+    monkeypatch.setattr("src.source_access.credentials.invalidate_access_token", lambda *a, **k: rejected.append(a))
+    access = sa_bq.user_bq_access(_user("u1"), session_id=None)
     refusal = sa_bq.map_user_bigquery_error(gexc.PermissionDenied(SCOPE_GRPC_MESSAGE), access)
     _assert_scope_refusal(refusal)
     assert rejected == []
@@ -657,7 +657,7 @@ def test_real_row_iterator_downloads_over_rest_without_a_storage_client(wired, m
 
     monkeypatch.setattr(bigquery.Client, "_ensure_bqstorage_client", _no_storage)
     monkeypatch.setattr(bigquery.Client, "_create_bqstorage_client", _no_storage, raising=False)
-    access = sa_bq.user_bq_access(_user("u1"))
+    access = sa_bq.user_bq_access(_user("u1"), session_id=None)
     real = access.client()
     schema = [bigquery.SchemaField("x", "INTEGER")]
     pages = iter([{"rows": [{"f": [{"v": "1"}]}], "pageToken": "p2"}, {"rows": [{"f": [{"v": "2"}]}]}])

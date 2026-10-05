@@ -12,7 +12,16 @@ export interface SamplePreviewModalProps {
 type SampleRow = Record<string, unknown>
 
 type PreviewState =
-  { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'rows'; rows: SampleRow[] }
+  | { kind: 'loading' }
+  | { kind: 'error'; message: string; connectUrl?: string }
+  | { kind: 'rows'; rows: SampleRow[] }
+
+function connectLink(body: unknown): string | undefined {
+  const detail = (body as { detail?: unknown } | null)?.detail
+  if (!detail || typeof detail !== 'object') return undefined
+  const url = (detail as { connect_url?: unknown }).connect_url
+  return typeof url === 'string' && /^https?:\/\//i.test(url) ? url : undefined
+}
 
 function errorText(body: unknown, fallback: string): string {
   const detail = (body as { detail?: unknown } | null)?.detail
@@ -45,7 +54,16 @@ function sampleColumns(rows: SampleRow[]): Column<SampleRow>[] {
 
 function PreviewBody({ state }: { state: PreviewState }) {
   if (state.kind === 'loading') return <StateView state="loading" message="Loading…" />
-  if (state.kind === 'error') return <StateView state="failed" message={state.message} />
+  if (state.kind === 'error') {
+    const message = state.connectUrl ? (
+      <>
+        {state.message} <a href={state.connectUrl}>Connect</a>
+      </>
+    ) : (
+      state.message
+    )
+    return <StateView state="failed" message={message} />
+  }
   const rows = state.rows
   return (
     <IndexBody<SampleRow>
@@ -70,12 +88,15 @@ export function SamplePreviewModal({ tableId, tableName, open, onClose }: Sample
       .then(async (res) => {
         if (!res.ok) {
           let message = res.statusText || `HTTP ${res.status}`
+          let connectUrl: string | undefined
           try {
-            message = errorText(await res.json(), message)
+            const body = await res.json()
+            message = errorText(body, message)
+            connectUrl = connectLink(body)
           } catch {
             void 0
           }
-          if (!cancelled) setState({ kind: 'error', message })
+          if (!cancelled) setState({ kind: 'error', message, connectUrl })
           return
         }
         const data = await res.json()

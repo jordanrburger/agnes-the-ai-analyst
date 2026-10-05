@@ -3,6 +3,7 @@ import logging
 import pytest
 
 from src.source_access import modes
+from src.source_access.refusals import EnforcementUnresolvable, SourceAccessRefusal
 
 
 class FakeConnections:
@@ -82,14 +83,27 @@ def test_connection_mode_normalizes_case_and_space():
 
 
 @pytest.mark.parametrize("bad", ["mirror", "inherit", 3, ["passthrough"]])
-def test_invalid_connection_mode_fails_closed_and_logs(bad, caplog):
-    with caplog.at_level(logging.ERROR):
-        assert modes.connection_enforcement_mode({"id": "c", "config": {"enforcement_mode": bad}}) == "passthrough"
+def test_invalid_connection_mode_is_unresolvable_and_logs(bad, caplog):
+    with caplog.at_level(logging.ERROR), pytest.raises(EnforcementUnresolvable) as exc:
+        modes.connection_enforcement_mode({"id": "c", "config": {"enforcement_mode": bad}})
+    assert exc.value.cause == "invalid_stored_mode"
     assert any(r.levelno == logging.ERROR for r in caplog.records)
 
 
-def test_non_mapping_config_fails_closed():
-    assert modes.connection_enforcement_mode({"id": "c", "config": "garbage"}) == "passthrough"
+def test_non_mapping_config_is_unresolvable():
+    with pytest.raises(EnforcementUnresolvable) as exc:
+        modes.connection_enforcement_mode({"id": "c", "config": "garbage"})
+    assert exc.value.cause == "invalid_stored_mode"
+
+
+def test_unresolvable_is_a_retryable_refusal():
+    exc = EnforcementUnresolvable("registry_unreadable")
+    assert isinstance(exc, SourceAccessRefusal)
+    assert exc.reason == "enforcement_unresolvable"
+    assert exc.status_code == 503
+    assert exc.to_detail()["reason"] == "enforcement_unresolvable"
+    with pytest.raises(ValueError):
+        EnforcementUnresolvable("passthrough")
 
 
 def test_override_wins_over_connection(world):
@@ -125,37 +139,82 @@ def test_inherit_override_reads_as_unset(world):
     assert modes.effective_enforcement_mode(_row(override=None)) == "passthrough"
 
 
-def test_invalid_override_fails_closed(world, caplog):
+def test_invalid_override_is_unresolvable(world, caplog):
     conns, _ = world
     conns.add("default", "service", default=True)
-    with caplog.at_level(logging.ERROR):
-        assert modes.effective_enforcement_mode(_row(override="mirror")) == "passthrough"
+    with caplog.at_level(logging.ERROR), pytest.raises(EnforcementUnresolvable) as exc:
+        modes.effective_enforcement_mode(_row(override="mirror"))
+    assert exc.value.cause == "invalid_stored_mode"
 
 
-def test_unreadable_connection_fails_closed(world, caplog):
+def test_unreadable_connection_is_unresolvable(world, caplog):
     conns, _ = world
     conns.add("default", "service", default=True)
     conns.fail = True
-    with caplog.at_level(logging.ERROR):
-        assert modes.effective_enforcement_mode(_row()) == "passthrough"
+    with caplog.at_level(logging.ERROR), pytest.raises(EnforcementUnresolvable) as exc:
+        modes.effective_enforcement_mode(_row())
+    assert exc.value.cause == "connections_unreadable"
     assert any(r.levelno == logging.ERROR for r in caplog.records)
 
 
-def test_dangling_pinned_connection_fails_closed(world):
+def test_unreadable_registry_is_unresolvable(world):
+    conns, registry = world
+    conns.add("default", "service", default=True)
+    registry.fail = True
+    with pytest.raises(EnforcementUnresolvable) as exc:
+        modes.ModeResolver()
+    assert exc.value.cause == "registry_unreadable"
+
+
+def test_unreadable_instance_config_is_unresolvable(world, monkeypatch):
+    def _boom(*_a, **_k):
+        raise RuntimeError("overlay unreadable")
+
+    monkeypatch.setattr("app.instance_config.get_value", _boom)
+    with pytest.raises(EnforcementUnresolvable) as exc:
+        modes.current_snapshot()
+    assert exc.value.cause == "project_unresolvable"
+
+
+def test_dangling_pinned_connection_is_unresolvable(world):
     conns, _ = world
     conns.add("default", "service", default=True)
-    assert modes.effective_enforcement_mode(_row(connection_id="gone")) == "passthrough"
+    with pytest.raises(EnforcementUnresolvable) as exc:
+        modes.effective_enforcement_mode(_row(connection_id="gone"))
+    assert exc.value.cause == "connection_not_bigquery"
 
 
-def test_a_pin_to_a_non_bigquery_connection_fails_closed_on_every_resolver(world):
-    conns, _ = world
+def test_a_pin_to_a_non_bigquery_connection_is_unresolvable_on_every_resolver(world):
+    conns, registry = world
     conns.add("default", "service", default=True)
     conns.rows["kbc"] = {"id": "kbc", "source_type": "keboola", "config": {}, "is_default": True}
-    row = _row(connection_id="kbc")
-    assert modes.effective_enforcement_mode(row) == "passthrough"
-    assert modes.mode_in_view(row, modes.load_connection_view()) == "passthrough"
-    assert modes.effective_modes_for([row]) == {"t": "passthrough"}
-    assert modes.ModeResolver().mode(row) == "passthrough"
+    registry.add("t", connection_id="kbc")
+    row = registry.rows[-1]
+    with pytest.raises(EnforcementUnresolvable):
+        modes.effective_enforcement_mode(row)
+    with pytest.raises(EnforcementUnresolvable):
+        modes.mode_in_view(row, modes.current_snapshot().view)
+    assert modes.effective_modes_for([row]) == ({"t": None}, {"t": "connection_not_bigquery"})
+    with pytest.raises(EnforcementUnresolvable):
+        modes.ModeResolver().mode(row)
+    assert modes.ModeResolver().is_protected(row) is True
+
+
+def test_an_unresolvable_row_never_reads_as_a_mode_and_blocks_its_shared_target(world):
+    conns, registry = world
+    conns.add("default", "service", default=True)
+    registry.add("bad", override="mirror")
+    registry.rows[-1].update(bucket="fin", source_table="ue")
+    registry.add("twin")
+    registry.rows[-1].update(bucket="fin", source_table="ue")
+    registry.add("other")
+    registry.rows[-1].update(bucket="fin", source_table="other")
+    snapshot = modes.current_snapshot()
+    assert snapshot.resolution().modes == {"other": "service"}
+    assert set(snapshot.resolution().unresolved) == {"bad", "twin"}
+    assert [r["id"] for r in snapshot.protected_rows()] == ["bad", "twin"]
+    with pytest.raises(EnforcementUnresolvable):
+        snapshot.any_passthrough()
 
 
 def test_non_bigquery_rows_are_service(world):
@@ -165,7 +224,10 @@ def test_non_bigquery_rows_are_service(world):
 
 
 def test_instance_yaml_key_is_not_a_source(world, monkeypatch):
-    monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: "passthrough")
+    def _value(*keys, default=None):
+        return "passthrough" if keys[-1] == "enforcement_mode" else default
+
+    monkeypatch.setattr("app.instance_config.get_value", _value)
     assert modes.effective_enforcement_mode(_row()) == "service"
     assert modes.any_bigquery_passthrough() is False
 
@@ -201,11 +263,11 @@ def test_any_passthrough_true_for_a_passthrough_connection(world):
     assert modes.any_bigquery_passthrough() is True
 
 
-def test_any_passthrough_fails_closed_when_unreadable(world, caplog):
+def test_any_passthrough_is_unresolvable_when_unreadable(world, caplog):
     _, registry = world
     registry.fail = True
-    with caplog.at_level(logging.ERROR):
-        assert modes.any_bigquery_passthrough() is True
+    with caplog.at_level(logging.ERROR), pytest.raises(EnforcementUnresolvable):
+        modes.any_bigquery_passthrough()
 
 
 def test_the_global_question_is_gone():
@@ -241,17 +303,37 @@ def test_resolver_reads_connections_once(counted):
     assert counted.lists == 1
 
 
-def test_resolver_skips_the_read_when_overrides_decide(counted):
-    resolver = modes.ModeResolver()
-    assert resolver.mode({**_row(override="passthrough"), "id": "a"}) == "passthrough"
-    assert counted.lists == 0
+def test_one_request_reads_one_snapshot(counted):
+    counted.add("default", "passthrough", default=True)
+    with modes.enforcement_snapshot_scope():
+        first = modes.ModeResolver()
+        second = modes.ModeResolver()
+        assert first.snapshot is second.snapshot
+        assert modes.effective_enforcement_mode({**_row(), "id": "a"}) == "passthrough"
+    assert counted.lists == 1
+    modes.ModeResolver()
+    assert counted.lists == 2
 
 
-def test_resolver_fails_closed(counted):
+def test_resolver_is_built_from_one_snapshot_only(counted):
+    with pytest.raises(TypeError):
+        modes.ModeResolver(object())
+
+
+def test_resolver_is_unresolvable_when_connections_are_unreadable(counted):
     counted.fail = True
+    with pytest.raises(EnforcementUnresolvable) as exc:
+        modes.ModeResolver()
+    assert exc.value.cause == "connections_unreadable"
+
+
+def test_the_snapshot_row_decides_not_the_callers_copy(world):
+    conns, registry = world
+    conns.add("default", "service", default=True)
+    registry.add("a", override="passthrough")
     resolver = modes.ModeResolver()
-    assert resolver.mode({**_row(), "id": "a"}) == "passthrough"
-    assert resolver.mode({**_row(override="service"), "id": "b"}) == "service"
+    assert resolver.mode({**_row(override="service"), "id": "a"}) == "passthrough"
+    assert resolver.snapshot.mode_as_if({**_row(override="service"), "id": "a"}) == "service"
 
 
 @pytest.mark.parametrize(
@@ -312,12 +394,30 @@ def test_read_posture_ignores_materialized_service_rows_for_the_attach(world):
     assert modes.bigquery_read_posture().service_attach is False
 
 
-def test_read_posture_fails_closed(world):
+def test_read_posture_is_unresolvable_when_unreadable(world):
     _, registry = world
     registry.fail = True
-    posture = modes.bigquery_read_posture()
+    with pytest.raises(EnforcementUnresolvable):
+        modes.bigquery_read_posture()
+    posture = modes.unresolvable_read_posture()
+    assert posture.resolved is False
     assert posture.service_attach is False
-    assert posture.any_passthrough is True
+    assert posture.protection.refusal().reason == "enforcement_unresolvable"
+    assert posture.protection.touches("SELECT * FROM bigquery.fin.ue")
+    assert posture.protection.touches("SELECT * FROM bigquery_query('p', 'SELECT 1')")
+    assert not posture.protection.touches("SELECT * FROM local_orders")
+
+
+def test_read_posture_protects_an_unresolvable_row(world):
+    conns, registry = world
+    conns.add("default", "service", default=True)
+    registry.add("svc")
+    registry.add("bad", override="mirror")
+    registry.rows[-1].update(name="bad_name")
+    posture = modes.bigquery_read_posture()
+    assert posture.resolved is True
+    assert posture.service_attach is True
+    assert "bad_name" in posture.protection.names
 
 
 def test_modes_for_rows_resolves_in_one_pass(world):
@@ -329,13 +429,13 @@ def test_modes_for_rows_resolves_in_one_pass(world):
         {**_row(connection_id="svc"), "id": "b"},
         {**_row(source_type="keboola"), "id": "k"},
     ]
-    assert modes.effective_modes_for(rows) == {"a": "passthrough", "b": "service", "k": None}
+    assert modes.effective_modes_for(rows) == ({"a": "passthrough", "b": "service", "k": None}, {})
 
 
-def test_modes_for_rows_fails_closed(world):
+def test_modes_for_rows_report_an_unresolvable_snapshot(world):
     conns, _ = world
     conns.fail = True
-    assert modes.effective_modes_for([{**_row(), "id": "a"}]) == {"a": "passthrough"}
+    assert modes.effective_modes_for([{**_row(), "id": "a"}]) == ({"a": None}, {"a": "connections_unreadable"})
 
 
 @pytest.mark.parametrize(("value", "expected"), [(None, None), ("", None), (" Service ", "service")])

@@ -1,0 +1,304 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel
+
+from app.auth.access import require_admin
+from app.auth.group_sources import okta, okta_config, okta_keys
+from app.auth.rate_limit import limiter as _rate_limiter
+from src.audit_helpers import log_safe
+
+router = APIRouter(prefix="/api/admin/group-sources/okta", tags=["admin-group-sources"])
+
+RESOURCE = "group_source:okta"
+
+_HINTS = {
+    "not_configured": "Enter the Okta domain and client ID, and generate a key first.",
+    "client_rejected": "Okta rejected the client. Check the client ID and that the public key shown here is the one saved on the Okta app.",
+    "scope_not_granted": "Grant the okta.users.read scope on the app's Okta API Scopes tab.",
+    "role_missing": "Assign the Read-only Administrator role on the app's Admin roles tab.",
+    "dpop_rejected": "Okta rejected the proof-of-possession header. Check the server clock.",
+    "unauthorized": "Okta rejected the request. Check the client ID and the public key.",
+    "rate_limited": "Okta is rate limiting requests. Try again in a minute.",
+    "server_error": "Okta answered with a server error. Try again later.",
+    "network": "The Okta domain could not be reached from this server.",
+    "bad_response": "Okta answered in an unexpected format.",
+    "too_many_groups": "The user is in more groups than can be read. Remove the user from some groups in Okta.",
+    "user_not_found": "No Okta user has this login. The Okta login must equal the account's email.",
+    "ambiguous_login": "More than one Okta user has this login.",
+}
+
+
+class OktaConfigBody(BaseModel):
+    domain: str
+    client_id: str
+    group_prefix: str = ""
+
+
+class OktaTestBody(BaseModel):
+    login: str | None = None
+
+
+class OktaSourceStatus(BaseModel):
+    enabled: bool
+    domain: str
+    client_id: str
+    group_prefix: str
+    key_present: bool
+    public_jwk: dict[str, str] | None
+    vault_ready: bool
+    bound_users: int
+    conflicts: int
+    per_user_problems: int
+    not_eligible_users: int
+    okta_memberships: int
+    last_success_at: datetime | None
+    last_failure_at: datetime | None
+    last_failure_outcome: str | None
+    it_request: str
+
+
+class OktaTestGroup(BaseModel):
+    id: str
+    name: str
+    type: str
+    mirrored: bool
+
+
+class OktaTestResult(BaseModel):
+    ok: bool
+    enabled: bool
+    error_code: str
+    hint: str
+    okta_user_id: str
+    login: str
+    groups: list[OktaTestGroup]
+
+
+class OktaStateBody(BaseModel):
+    enabled: bool
+
+
+class OktaStateResult(BaseModel):
+    enabled: bool
+    removed_memberships: int
+    test: OktaTestResult | None
+
+
+class OktaBinding(BaseModel):
+    user_id: str
+    email: str
+    external_id: str | None
+    login_at_link: str | None
+    last_outcome: str | None
+    attempted_at: datetime | None
+    synced_at: datetime | None
+
+
+class OktaBindings(BaseModel):
+    bindings: list[OktaBinding]
+
+
+def _repo():
+    from src.repositories import group_sync_state_repo
+
+    return group_sync_state_repo()
+
+
+def _it_request(public_jwk: dict | None) -> str:
+    import json
+
+    key_text = json.dumps(public_jwk, indent=2) if public_jwk else "(generate a key first)"
+    return (
+        "Okta service app for reading group memberships\n"
+        "1. Applications > Create App Integration > API Services.\n"
+        "2. Client authentication: Public key / Private key. Add key, then paste this public key:\n"
+        f"{key_text}\n"
+        "3. Okta API Scopes tab: grant okta.users.read.\n"
+        "4. Admin roles tab: assign Read-only Administrator. Send back the Client ID.\n"
+    )
+
+
+def _status() -> OktaSourceStatus:
+    from app.secrets_vault import can_store_secrets
+
+    repo = _repo()
+    stats = repo.stats(okta.SOURCE)
+    cfg = okta_config.load()
+    signing_key = okta_config.signing_key_pem()
+    public = okta_keys.public_jwk(signing_key) if signing_key else None
+    return OktaSourceStatus(
+        enabled=cfg.enabled,
+        domain=cfg.domain,
+        client_id=cfg.client_id,
+        group_prefix=cfg.group_prefix,
+        key_present=bool(signing_key),
+        public_jwk=public,
+        vault_ready=can_store_secrets(),
+        it_request=_it_request(public),
+        okta_memberships=repo.membership_count(okta.SOURCE),
+        **stats,
+    )
+
+
+def _write(values: dict[str, Any]) -> None:
+    from app.api.admin import _overlay_write_lock, _write_overlay_sections
+    from app.instance_config import reset_cache
+    from app.secrets import _state_dir
+
+    config_path = _state_dir() / "instance.yaml"
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    with _overlay_write_lock:
+        reset_cache()
+        _write_overlay_sections(config_path, {okta_config.SECTION: {"okta": values}})
+        reset_cache()
+
+
+def _probe_result(result: okta.ProbeResult, *, enabled: bool) -> OktaTestResult:
+    return OktaTestResult(
+        ok=result.ok,
+        enabled=enabled,
+        error_code=result.error_code,
+        hint=_HINTS.get(result.error_code, ""),
+        okta_user_id=result.okta_user_id,
+        login=result.login,
+        groups=[OktaTestGroup(id=g.id, name=g.name, type=g.type, mirrored=g.mirrored) for g in result.groups],
+    )
+
+
+@router.get("", response_model=OktaSourceStatus)
+def get_okta_source(user: dict = Depends(require_admin)) -> OktaSourceStatus:
+    """Settings, key presence and health of the Okta group source. Never returns the signing key."""
+    status = _status()
+    log_safe(user_id=user.get("id"), action="group_source.read", resource=RESOURCE)
+    return status
+
+
+@router.put("/config", response_model=OktaSourceStatus)
+def put_okta_config(body: OktaConfigBody, user: dict = Depends(require_admin)) -> OktaSourceStatus:
+    """Save the Okta domain, client ID and group prefix. Changing the domain or client ID turns the source off."""
+    _repo()
+    domain = body.domain.strip()
+    problem = okta_config.domain_error(domain)
+    if problem:
+        raise HTTPException(status_code=422, detail=f"domain: {problem}")
+    client_id = body.client_id.strip()
+    current = okta_config.load()
+    values: dict[str, Any] = {"domain": domain, "client_id": client_id, "group_prefix": body.group_prefix.strip()}
+    if (domain, client_id) != (current.domain, current.client_id):
+        values["enabled"] = False
+    _write(values)
+    log_safe(
+        user_id=user["id"],
+        action="group_source.config_update",
+        resource=RESOURCE,
+        params={"domain": domain, "client_id": client_id, "group_prefix": values["group_prefix"]},
+    )
+    return _status()
+
+
+@router.post("/key", response_model=OktaSourceStatus)
+def rotate_okta_key(user: dict = Depends(require_admin)) -> OktaSourceStatus:
+    """Generate a new signing key, store the private part in the vault and return the public part. Turns the source off."""
+    from app.secrets_vault import VaultKeyNotConfiguredError
+    from src.repositories import system_secrets_repo
+
+    _repo()
+    signing_key = okta_keys.generate_signing_key()
+    try:
+        system_secrets_repo().upsert(okta_config.VAULT_KEY, signing_key)
+    except VaultKeyNotConfiguredError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before generating a key",
+        ) from exc
+    _write({"enabled": False})
+    okta.reset_clients()
+    log_safe(
+        user_id=user["id"],
+        action="group_source.key_rotate",
+        resource=RESOURCE,
+        params={"kid": okta_keys.public_jwk(signing_key)["kid"]},
+    )
+    return _status()
+
+
+@router.post("/test", response_model=OktaTestResult)
+@_rate_limiter.limit("20/hour")
+def test_okta_source(request: Request, body: OktaTestBody, user: dict = Depends(require_admin)) -> OktaTestResult:
+    """Look one login up in Okta and list its groups. Writes nothing."""
+    _repo()
+    login = (body.login or user["email"]).strip()
+    result = okta.probe(login)
+    log_safe(
+        user_id=user["id"],
+        action="group_source.test",
+        resource=RESOURCE,
+        params={"login": login, "ok": result.ok, "error_code": result.error_code, "groups": len(result.groups)},
+    )
+    return _probe_result(result, enabled=okta_config.load().enabled)
+
+
+def _turn_on(user: dict) -> OktaStateResult:
+    result = okta.probe(user["email"])
+    if result.ok:
+        _write({"enabled": True})
+    log_safe(
+        user_id=user["id"],
+        action="group_source.enable",
+        resource=RESOURCE,
+        params={"ok": result.ok, "error_code": result.error_code},
+        result="success" if result.ok else "error:test_failed",
+    )
+    enabled = okta_config.load().enabled
+    return OktaStateResult(enabled=enabled, removed_memberships=0, test=_probe_result(result, enabled=enabled))
+
+
+def _turn_off(user: dict) -> OktaStateResult:
+    repo = _repo()
+    _write({"enabled": False})
+    removed = repo.purge_source(okta.SOURCE)
+    log_safe(
+        user_id=user["id"],
+        action="group_source.disable",
+        resource=RESOURCE,
+        params={"removed_memberships": removed},
+    )
+    return OktaStateResult(enabled=False, removed_memberships=removed, test=None)
+
+
+@router.put("/state", response_model=OktaStateResult)
+@_rate_limiter.limit("20/hour")
+def set_okta_source_state(request: Request, body: OktaStateBody, user: dict = Depends(require_admin)) -> OktaStateResult:
+    """Turn the source on or off. On runs the test for the caller's own login and enables only if it passes; off removes every membership the source wrote, groups and their grants stay."""
+    _repo()
+    return _turn_on(user) if body.enabled else _turn_off(user)
+
+
+@router.get("/bindings", response_model=OktaBindings)
+def list_okta_bindings(
+    only_conflicts: bool = False,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    user: dict = Depends(require_admin),
+) -> OktaBindings:
+    """Accounts bound to an Okta user, or only those in conflict."""
+    rows = _repo().list_bindings(okta.SOURCE, only_conflicts=only_conflicts, limit=limit, offset=offset)
+    log_safe(
+        user_id=user.get("id"),
+        action="group_source.bindings_read",
+        resource=RESOURCE,
+        params={"only_conflicts": only_conflicts, "count": len(rows)},
+    )
+    return OktaBindings(bindings=[OktaBinding(**row) for row in rows])
+
+
+@router.delete("/bindings/{user_id}", status_code=204)
+def unlink_okta_binding(user_id: str, user: dict = Depends(require_admin)) -> None:
+    """Forget an account's Okta binding and remove its Okta memberships; the next refresh matches by login again."""
+    if not _repo().unlink(user_id, okta.SOURCE):
+        raise HTTPException(status_code=404, detail="binding_not_found")
+    log_safe(user_id=user["id"], action="group_source.binding_unlink", resource=f"{RESOURCE}:{user_id}")

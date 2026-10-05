@@ -274,6 +274,8 @@ class LiveDataService:
                 f"this artifact has no query named {name!r}",
                 hint="GET /p/{share_id}/data lists the queries this artifact publishes",
             )
+        if mode == "viewer" and viewer is not None:
+            self.refuse_view_as_passthrough(artifact, viewer)
         if mode == "viewer":
             cached = self._viewer_cached(artifact, viewer) if viewer else None
             if cached is None or viewer is None:
@@ -541,6 +543,7 @@ class LiveDataService:
 
     def refresh_viewer(self, artifact: dict, *, viewer: dict, http_request: Any = None) -> dict:
         self._require_mode(artifact, "viewer")
+        self.refuse_view_as_passthrough(artifact, viewer)
         self.require_person_session(artifact, viewer, http_request)
         if not self.manifest(artifact).queries:
             raise _no_queries()
@@ -665,6 +668,12 @@ class LiveDataService:
             "refreshed": True,
         }
 
+    def refuse_view_as_passthrough(self, artifact: dict, viewer: Any) -> None:
+        from src.source_access.principal import is_view_as, refuse_view_as
+
+        if is_view_as(viewer) and self._reads_passthrough_bigquery(artifact):
+            raise refuse_view_as(viewer)
+
     def require_person_session(self, artifact: dict, viewer: Any, http_request: Any) -> None:
         if http_request is None:
             return
@@ -697,14 +706,15 @@ class LiveDataService:
         manifest = self.manifest(artifact)
         if manifest is None or not manifest.queries:
             return set()
-        resolver = modes.ModeResolver()
-        passthrough = {
-            str(row.get("id") or "")
+        candidates = [
+            row
             for row in self.catalog.list_all()
-            if row.get("source_type") == "bigquery"
-            and row.get("query_mode") in ("remote", "materialized")
-            and resolver.is_passthrough(row)
-        }
+            if row.get("source_type") == "bigquery" and row.get("query_mode") in ("remote", "materialized")
+        ]
+        if not candidates:
+            return set()
+        resolver = modes.ModeResolver()
+        passthrough = {str(row.get("id") or "") for row in candidates if resolver.is_protected(row)}
         if not passthrough:
             return set()
         names: set[str] = set()
@@ -1127,10 +1137,12 @@ class LiveDataService:
         return cached
 
     def _stored_gate(self) -> Any:
-        from src.source_access.modes import default_data_project
+        from src.source_access.modes import current_snapshot, is_bigquery_row
         from src.source_access.stored_results import StoredResultGate
 
-        return StoredResultGate(self.catalog.list_all(), default_project=default_data_project())
+        if not any(is_bigquery_row(r) for r in self.catalog.list_all()):
+            return StoredResultGate([])
+        return current_snapshot().stored_gate()
 
     def _reads_bigquery(self, tables: Any) -> bool:
         if not isinstance(tables, list):

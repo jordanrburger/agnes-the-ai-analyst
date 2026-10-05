@@ -623,6 +623,9 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
 
         jwt_token = create_access_token(bound_user["id"], bound_user["email"])
         target = safe_next_path(request.session.pop("login_next", None), user_id=bound_user["id"])
+        from app.api.source_credentials import sign_in_landing
+
+        target = await sign_in_landing(request, bound_user["id"], target, provider="sso")
 
         from app.auth.public_url import cookie_secure
         from app.instance_config import session_cookie_domain

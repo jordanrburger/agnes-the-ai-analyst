@@ -33,7 +33,7 @@ def twins(world, monkeypatch):  # noqa: F811
     conns.add("pt", "passthrough", default=True)
     conns.add("svc", "service")
     registry.rows.extend([dict(UE), dict(TWIN), dict(OTHER)])
-    monkeypatch.setattr(modes, "default_data_project", lambda: "test-data-prj")
+    monkeypatch.setattr(modes, "_default_project", lambda *_a: "test-data-prj")
     monkeypatch.setattr(modes, "ducklake_file_catalog_active", lambda: False)
     return registry
 
@@ -154,7 +154,7 @@ def _register(table_id, *, name, bucket, source_table, connection_id=None):
 
 @pytest.fixture
 def api_twins(seeded_app, monkeypatch):
-    monkeypatch.setattr(modes, "default_data_project", lambda: "test-data-prj")
+    monkeypatch.setattr(modes, "_default_project", lambda *_a: "test-data-prj")
     monkeypatch.setattr("app.api.admin._schedule_bq_materialize", lambda background: False)
     monkeypatch.setattr("app.api.admin._validate_bigquery_register_payload", lambda req: None)
     set_bigquery_connection_mode("passthrough")
@@ -279,22 +279,33 @@ def fqn_twin(world, monkeypatch):  # noqa: F811
     conns.rows["other"]["config"]["project"] = "proj-two"
     registry.rows.extend([dict(UE), dict(FQN_TWIN)])
     monkeypatch.delenv("BIGQUERY_PROJECT", raising=False)
-    monkeypatch.setattr(modes, "default_data_project", lambda: "proj-one")
+    monkeypatch.setattr(modes, "_default_project", lambda *_a: "proj-one")
     monkeypatch.setattr(modes, "ducklake_file_catalog_active", lambda: False)
     return conns
 
 
 def test_the_twin_reads_as_passthrough_through_the_default_project(fqn_twin):
-    assert modes.gate_connection_write(
-        {"id": "pt", "source_type": "bigquery", "config": {"project": "proj-one", "enforcement_mode": "passthrough"}},
-        make_default=None,
-    ).audit_params() == {}
+    assert (
+        modes.gate_connection_write(
+            {
+                "id": "pt",
+                "source_type": "bigquery",
+                "config": {"project": "proj-one", "enforcement_mode": "passthrough"},
+            },
+            make_default=None,
+        ).audit_params()
+        == {}
+    )
 
 
 def test_changing_the_default_data_project_widens_a_twin_it_no_longer_shares(fqn_twin):
     with pytest.raises(HTTPException) as exc:
         modes.gate_connection_write(
-            {"id": "pt", "source_type": "bigquery", "config": {"project": "proj-two", "enforcement_mode": "passthrough"}},
+            {
+                "id": "pt",
+                "source_type": "bigquery",
+                "config": {"project": "proj-two", "enforcement_mode": "passthrough"},
+            },
             make_default=None,
         )
 

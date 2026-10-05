@@ -35,8 +35,17 @@ DRY_RUN_FAILED_HINT = (
 )
 
 INFORMATION_SCHEMA_HINT = (
-    "BigQuery's INFORMATION_SCHEMA views show other people's statements and metadata, so Agnes does not read them "
-    "under the service identity while some BigQuery tables read as each person."
+    "BigQuery's INFORMATION_SCHEMA views and dataset metadata tables (__TABLES__, __TABLES_SUMMARY__) show other "
+    "people's statements and metadata, so Agnes does not read them under the service identity while some BigQuery "
+    "tables read as each person."
+)
+
+MAX_STATEMENT_BYTES = 256 * 1024
+
+TOO_LARGE_HINT = (
+    f"This statement is larger than {MAX_STATEMENT_BYTES // 1024} KiB, too large for Agnes to verify which tables it "
+    "reads, so Agnes does not run it under the service identity while some BigQuery tables read as each person. "
+    "Split it into smaller statements."
 )
 
 PASSTHROUGH_REFERENCE_HINT = (
@@ -50,6 +59,7 @@ NamedReference = tuple[str | None, str | None, str]
 _WILDCARD = re.compile(r"[*?\[]")
 _LEGACY_SQL_PREFIX = re.compile(r"#\s*legacysql", re.IGNORECASE)
 _SYNTHESIZED = re.compile(r"__tmp", re.IGNORECASE)
+_DATASET_METADATA_TABLES = frozenset({"__TABLES__", "__TABLES_SUMMARY__"})
 
 _DRY_RUNS: ContextVar[dict[str, DryRun] | None] = ContextVar("service_bq_dry_runs", default=None)
 _BASES: ContextVar[SourceBases | None] = ContextVar("service_bq_source_bases", default=None)
@@ -58,12 +68,22 @@ _OBJECT_TYPES: dict[Reference, str] = {}
 _OBJECT_TYPES_VERSION: list[str] = [""]
 _OBJECT_TYPES_LOCK = threading.Lock()
 
+ADMISSION_TTL_SECONDS = 300.0
+_ADMITTED: dict[tuple[str, str], float] = {}
+_ADMITTED_VERSION: list[str] = [""]
+_ADMITTED_LOCK = threading.Lock()
+_UNSAFE_PATH_CHARACTERS = re.compile(r"[`\\\s]")
+
 
 class UnparseableStatement(ValueError):
     pass
 
 
 class InformationSchemaReference(UnparseableStatement):
+    pass
+
+
+class StatementTooLarge(UnparseableStatement):
     pass
 
 
@@ -213,15 +233,21 @@ def _record_service_statement(
         collector.complete = False
 
 
-def _visible_cte_names(table: Any) -> set[str]:
-    names: set[str] = set()
+def _visible_cte_names(table: Any, scopes: dict[int, frozenset[str]]) -> frozenset[str]:
+    chain: list[Any] = []
     node = table.parent
-    while node is not None:
-        clause = node.args.get("with_") if hasattr(node, "args") else None
-        if clause is not None:
-            names.update(str(cte.alias_or_name).lower() for cte in clause.expressions if cte.alias_or_name)
+    while node is not None and id(node) not in scopes:
+        chain.append(node)
         node = node.parent
-    return names
+    visible = scopes[id(node)] if node is not None else frozenset()
+    for scope in reversed(chain):
+        clause = scope.args.get("with_") if hasattr(scope, "args") else None
+        if clause is not None:
+            names = {str(cte.alias_or_name).lower() for cte in clause.expressions if cte.alias_or_name}
+            if not names <= visible:
+                visible = visible | names
+        scopes[id(scope)] = visible
+    return visible
 
 
 _SERVICE_DIALECT: list[Any] = []
@@ -292,7 +318,13 @@ def is_project_id(project: str | None) -> bool:
     return bool(project) and bool(_PROJECT.fullmatch(str(project)))
 
 
-def _table_reference(table: Any, *, job_project: str | None, refuse_information_schema: bool) -> NamedReference | None:
+def _table_reference(
+    table: Any,
+    *,
+    job_project: str | None,
+    refuse_information_schema: bool,
+    scopes: dict[int, frozenset[str]],
+) -> NamedReference | None:
     raw = _raw_parts(table)
     if raw is None:
         return None
@@ -305,6 +337,8 @@ def _table_reference(table: Any, *, job_project: str | None, refuse_information_
         if not (_plain_table_name(parts[-1]) and all(_REGION_OR_PROJECT.fullmatch(p) for p in parts[:-1])):
             raise UnparseableStatement("INFORMATION_SCHEMA name outside the identifier grammar")
         return None
+    if refuse_information_schema and parts[-1].upper() in _DATASET_METADATA_TABLES:
+        raise InformationSchemaReference("dataset metadata table reference")
     if project is not None:
         if len(parts) != 2:
             raise UnparseableStatement("domain-scoped project without dataset.table")
@@ -318,7 +352,7 @@ def _table_reference(table: Any, *, job_project: str | None, refuse_information_
     if len(parts) == 3 and not _PROJECT.fullmatch(parts[0]):
         raise UnparseableStatement("project name outside the identifier grammar")
     if len(parts) == 1:
-        if parts[0].lower() in _visible_cte_names(table):
+        if parts[0].lower() in _visible_cte_names(table, scopes):
             return None
         raise UnparseableStatement("a one-part table name that is not a common table expression in scope")
     if len(parts) == 2:
@@ -332,6 +366,8 @@ def named_references(
     import sqlglot
     from sqlglot import exp
 
+    if len((sql or "").encode("utf-8")) > MAX_STATEMENT_BYTES:
+        raise StatementTooLarge("statement too large to verify")
     if _LEGACY_SQL_PREFIX.search(sql or ""):
         raise UnparseableStatement("legacy SQL")
     try:
@@ -344,11 +380,14 @@ def named_references(
     _refuse_synthesized_names(statement, sql)
     found: dict[NamedReference, None] = {}
     parsed: set[tuple[str, ...]] = set()
+    scopes: dict[int, frozenset[str]] = {}
     for table in statement.find_all(exp.Table):
         raw = _raw_parts(table)
         if raw:
             parsed.add(tuple(p.lower() for p in raw))
-        ref = _table_reference(table, job_project=job_project, refuse_information_schema=refuse_information_schema)
+        ref = _table_reference(
+            table, job_project=job_project, refuse_information_schema=refuse_information_schema, scopes=scopes
+        )
         if ref is not None:
             found[ref] = None
     _refuse_dropped_tables(sql, parsed)
@@ -410,7 +449,7 @@ class RegistryTargets:
         for row in rows:
             if not is_bigquery_row(row):
                 continue
-            is_passthrough = resolver.is_passthrough(row)
+            is_passthrough = resolver.is_protected(row)
             if (row.get("query_mode") or "") == "materialized" and not is_passthrough:
                 continue
             label = str(row.get("name") or row.get("id") or "")
@@ -426,15 +465,11 @@ class RegistryTargets:
         return cls(targets)
 
     @classmethod
-    def load(cls) -> RegistryTargets:
-        from src.repositories import table_registry_repo
-        from src.source_access.modes import ModeResolver, default_data_project
+    def load(cls, snapshot: Any = None) -> RegistryTargets:
+        from src.source_access.modes import ModeResolver, current_snapshot
 
-        return cls.from_rows(
-            table_registry_repo().list_by_source("bigquery"),
-            resolver=ModeResolver(),
-            default_project=default_data_project(),
-        )
+        snapshot = snapshot or current_snapshot()
+        return cls.from_rows(snapshot.rows, resolver=ModeResolver(snapshot), default_project=snapshot.default_project)
 
     def passthrough_labels(self, refs: Iterable[NamedReference]) -> tuple[str, ...]:
         return self.classify_named(refs).passthrough
@@ -516,7 +551,11 @@ class RegistryTargets:
 
 
 def _names_information_schema(refs: Iterable[Reference] | None) -> bool:
-    return any("INFORMATION_SCHEMA" in part.upper() for ref in refs or () for part in ref)
+    return any(
+        "INFORMATION_SCHEMA" in part.upper() or part.upper() in _DATASET_METADATA_TABLES
+        for ref in refs or ()
+        for part in ref
+    )
 
 
 def _is_view(object_type: str | None) -> bool:
@@ -545,10 +584,10 @@ def object_type_lookup(bq: Any, version: str) -> Callable[[Reference], str | Non
     return _lookup
 
 
-def gate_active() -> bool:
-    from src.source_access.modes import any_bigquery_passthrough
+def gate_active(snapshot: Any = None) -> bool:
+    from src.source_access.modes import current_snapshot
 
-    return any_bigquery_passthrough()
+    return bool((snapshot or current_snapshot()).protected_rows())
 
 
 def _refuse(user: Any, verdict: ReferenceVerdict) -> None:
@@ -592,6 +631,9 @@ def classify_statement(
         raise SourceAccessRefusal(
             "passthrough_path_unsupported", hint=INFORMATION_SCHEMA_HINT, user_id=acting_user_id(user)
         )
+    except StatementTooLarge:
+        logger.info("service BigQuery statement refused: larger than %d bytes", MAX_STATEMENT_BYTES)
+        raise SourceAccessRefusal("passthrough_path_unsupported", hint=TOO_LARGE_HINT, user_id=acting_user_id(user))
     except UnparseableStatement as exc:
         logger.info("service BigQuery statement refused: unparseable (%s)", exc)
         raise SourceAccessRefusal("passthrough_path_unsupported", hint=UNPARSED_HINT, user_id=acting_user_id(user))
@@ -633,10 +675,13 @@ def assert_service_statement(
     query_parameters: list | None = None,
     refuse_information_schema: bool = False,
 ) -> ReferenceVerdict | None:
-    if not gate_active():
+    from src.source_access.modes import current_snapshot
+
+    snapshot = current_snapshot()
+    if not gate_active(snapshot):
         _record_service_statement(bq, sql, labels=labels, query_parameters=query_parameters)
         return None
-    targets = RegistryTargets.load()
+    targets = RegistryTargets.load(snapshot)
 
     def _dry_run() -> DryRun:
         memo = _DRY_RUNS.get()
@@ -658,3 +703,87 @@ def assert_service_statement(
         object_type=object_type_lookup(bq, targets.version),
         refuse_information_schema=refuse_information_schema,
     )
+
+
+def _admitted(key: tuple[str, str], version: str) -> bool:
+    import time
+
+    with _ADMITTED_LOCK:
+        if _ADMITTED_VERSION[0] != version:
+            _ADMITTED.clear()
+            _ADMITTED_VERSION[0] = version
+        stamp = _ADMITTED.get(key)
+        return stamp is not None and time.monotonic() - stamp < ADMISSION_TTL_SECONDS
+
+
+def _admit(key: tuple[str, str], version: str) -> None:
+    import time
+
+    with _ADMITTED_LOCK:
+        if _ADMITTED_VERSION[0] == version:
+            _ADMITTED[key] = time.monotonic()
+
+
+def _service_row_path(row: Mapping[str, Any], default_project: str | None, bq: Any) -> str | None:
+    from connectors.bigquery.access import bq_row_target
+
+    dataset, table, project = bq_row_target(dict(row))
+    project = project or default_project or getattr(getattr(bq, "projects", None), "data", None)
+    parts = [str(p or "") for p in (project, dataset, table)]
+    if not all(parts) or any(_UNSAFE_PATH_CHARACTERS.search(p) for p in parts):
+        return None
+    return ".".join(parts)
+
+
+def assert_service_rows_admissible(user: Any, rows: Iterable[Mapping[str, Any]], *, bq: Any = None) -> None:
+    from src.source_access.modes import current_snapshot, is_bigquery_row
+
+    snapshot = current_snapshot()
+    if not gate_active(snapshot):
+        return
+    candidates = [
+        r
+        for r in rows
+        if is_bigquery_row(r) and (r.get("query_mode") or "") == "remote" and not snapshot.is_protected(r)
+    ]
+    if not candidates:
+        return
+    targets = RegistryTargets.load(snapshot)
+    for row in candidates:
+        _admit_service_row(user, row, snapshot=snapshot, targets=targets, bq=bq)
+
+
+def _service_access(user: Any, bq: Any) -> Any:
+    if bq is not None:
+        return bq
+    from connectors.bigquery.access import get_bq_access
+
+    try:
+        return get_bq_access()
+    except Exception as exc:
+        raise _dry_run_refusal(user, exc) from exc
+
+
+def _admit_service_row(user: Any, row: Mapping[str, Any], *, snapshot: Any, targets: RegistryTargets, bq: Any) -> None:
+    from app.auth.session_binding import acting_user_id
+
+    label = str(row.get("name") or row.get("id") or "")
+    bq = _service_access(user, bq)
+    path = _service_row_path(row, snapshot.default_project, bq)
+    if path is None:
+        raise SourceAccessRefusal(
+            "passthrough_path_unsupported", hint=DRY_RUN_FAILED_HINT, user_id=acting_user_id(user)
+        )
+    key = (str(row.get("id")), path)
+    if _admitted(key, targets.version):
+        return
+    try:
+        checked = service_dry_run(bq, f"SELECT 1 FROM `{path}`")
+    except Exception as exc:
+        raise _dry_run_refusal(user, exc) from exc
+    verdict = targets.classify_referenced(checked, object_type=object_type_lookup(bq, targets.version))
+    if verdict.passthrough:
+        logger.info("service BigQuery table %r refused: BigQuery reports a passthrough table behind it", label)
+        _refuse(user, ReferenceVerdict(service=(label,), passthrough=verdict.passthrough))
+    _refuse(user, verdict)
+    _admit(key, targets.version)

@@ -187,3 +187,58 @@ def test_the_agent_owner_driving_a_grantees_session_refuses_its_reads(state_back
     assert exc.value.reason == "principal_unresolvable"
     assert exc.value.extra["session_origin"] == "foreign_driver"
     assert manager.sent == [own, driven, driven]
+
+
+def _fork_env(chat_repo, monkeypatch):
+    from src.source_access import session_origin as so
+
+    monkeypatch.setattr(so, "_get_session", chat_repo.get_session)
+    return so
+
+
+def test_a_co_session_forked_from_an_escalated_session_inherits_the_refusal(chat_repo, monkeypatch):
+    so = _fork_env(chat_repo, monkeypatch)
+    source = chat_repo.create_session(user_email="u@x", surface=Surface.WEB, origin="foreign_driver")
+    co = chat_repo.fork_session_as_co_session(
+        source.id,
+        owner_email="u@x",
+        owner_user_id="u1",
+        invitee_email="v@x",
+        invitee_user_id="v1",
+        origin=so.inherited_origin(source.id),
+    )
+    assert chat_repo.get_session(co.id).origin == "foreign_driver"
+    private = chat_repo.fork_co_session_to_private(
+        source_session_id=co.id, owner_email="v@x", origin=so.inherited_origin(co.id)
+    )
+    assert chat_repo.get_session(private).origin == "foreign_driver"
+    from src.source_access.refusals import SourceAccessRefusal
+
+    with pytest.raises(SourceAccessRefusal):
+        so.assert_session_id_reads_as_person(private, {"id": "v1"})
+
+
+def test_the_fork_routes_write_the_inherited_origin(monkeypatch):
+    from app.api import chat_copresence
+
+    calls: list[dict] = []
+
+    class _Repo:
+        def get_session_participants(self, sid):
+            return [SimpleNamespace(user_email="v@x", left_at=None)]
+
+        def get_session(self, sid):
+            return SimpleNamespace(user_email="v@x", private_since=None)
+
+        def fork_co_session_to_private(self, **kw):
+            calls.append(kw)
+            return "new"
+
+    monkeypatch.setattr(chat_copresence, "_get_repo", lambda request: _Repo())
+    monkeypatch.setattr(chat_copresence, "_engine_session_id", lambda request: None)
+    monkeypatch.setattr(chat_copresence, "inherited_origin", lambda sid: f"inherited:{sid}")
+    import asyncio
+
+    out = asyncio.run(chat_copresence.fork("co_1", SimpleNamespace(), user={"id": "v1", "email": "v@x"}, conn=None))
+    assert out == {"session_id": "new"}
+    assert calls[0]["origin"] == "inherited:co_1"

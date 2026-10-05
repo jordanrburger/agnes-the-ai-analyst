@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 from datetime import datetime
 from typing import Any
 
@@ -45,7 +46,7 @@ class SourceUserCredentialsPgRepository:
                            subject           = EXCLUDED.subject,
                            display_key       = EXCLUDED.display_key,
                            status            = 'active',
-                           generation        = source_user_credentials.generation + 1,
+                           generation        = nextval('source_user_credentials_generation_seq'),
                            updated_at        = CURRENT_TIMESTAMP"""
                 ),
                 {
@@ -128,6 +129,38 @@ class SourceUserCredentialsPgRepository:
             params["g"] = expected_generation
         with self._engine.begin() as conn:
             result = conn.execute(sa.text(sql), params)
+            return (result.rowcount or 0) > 0
+
+    def invalidate_access_token(
+        self, connection_key: str, user_id: str, *, expected_generation: int, rejected_token: str
+    ) -> bool:
+        params = {"k": connection_key, "u": user_id, "g": expected_generation}
+        with self._engine.begin() as conn:
+            stored = conn.execute(
+                sa.text(
+                    """SELECT access_token_enc FROM source_user_credentials
+                       WHERE connection_key = :k AND user_id = :u
+                         AND status = 'active' AND generation = :g
+                       FOR UPDATE"""
+                ),
+                params,
+            ).first()
+            if stored is None:
+                return False
+            current = decrypt_optional(
+                stored[0], context=f"source_user_credentials.access_token[{connection_key}/{user_id}]"
+            )
+            if current is None or not hmac.compare_digest(current.encode(), rejected_token.encode()):
+                return False
+            result = conn.execute(
+                sa.text(
+                    """UPDATE source_user_credentials
+                       SET expires_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+                       WHERE connection_key = :k AND user_id = :u
+                         AND status = 'active' AND generation = :g"""
+                ),
+                params,
+            )
             return (result.rowcount or 0) > 0
 
     def delete(self, connection_key: str, user_id: str) -> int:

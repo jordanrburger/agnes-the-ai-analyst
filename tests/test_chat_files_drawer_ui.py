@@ -444,7 +444,7 @@ def test_an_engine_without_a_files_channel_still_says_so_in_the_drawer():
     assert "if (!supported)" in render_fn
     assert "doesn't expose them yet" in render_fn
     # Every render call site passes the flag through, or the notice is dead code.
-    assert js.count("renderFileList(chatId, files, truncated, supported)") == 3
+    assert js.count("renderFileList(chatId, files, truncated, supported)") == 4
 
 
 def test_open_session_is_the_one_place_that_announces_a_conversation_change():

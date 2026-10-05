@@ -81,6 +81,7 @@ from src.repositories import (
     use_pg,
     users_repo,
 )
+from src.source_access import session_audience
 from src.source_access.session_origin import inherited_origin
 
 if TYPE_CHECKING:  # import cost only where it is free
@@ -681,9 +682,9 @@ _MAX_DELEGATION_DEPTH = 1
 
 
 def _default_origin_for_surface(surface, agent_id: str | None = None) -> str | None:
-    if surface == Surface.SLACK_THREAD and agent_id:
-        return "slack_routed"
-    return "slack" if surface in (Surface.SLACK_DM, Surface.SLACK_THREAD) else None
+    if surface == Surface.SLACK_THREAD:
+        return "slack_routed" if agent_id else "slack_thread"
+    return "slack_dm" if surface == Surface.SLACK_DM else None
 
 
 #: Frame types that carry the turn's id to the client (spec 3.2). Only the
@@ -1965,7 +1966,9 @@ class ChatManager:
             status=status,
             # Only a turn that produced an answer has one to summarize; a
             # failed turn must not have a "what I did" invented for it.
-            summary=summarize_answer(frame.get("content")) if status == "succeeded" else None,
+            summary=summarize_answer(frame.get("content"))
+            if status == "succeeded" and not session_audience.is_private(live.chat_id)
+            else None,
             error_code=error_code,
             error_message=error_message,
             usage=usage,
@@ -2067,6 +2070,7 @@ class ChatManager:
         profile_context: str | None = None,
         delegation_depth: int = 0,
         profile_context_json: dict | None = None,
+        memory_off: bool = False,
         keep_session_ids: set[str] | None = None,
         origin: str | None = None,
     ) -> ChatSession:
@@ -2195,6 +2199,7 @@ class ChatManager:
             delegation_depth=delegation_depth,
             profile_context=profile_context_json,
             origin=origin if origin is not None else _default_origin_for_surface(surface, agent_id),
+            memory_off=memory_off,
         )
         # Record it in-process only where the backend cannot and the
         # fail-closed fallback would get it wrong — in practice an agent-API

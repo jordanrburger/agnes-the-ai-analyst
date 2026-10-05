@@ -115,7 +115,21 @@ def test_unchecked_data_scope_logs_in_without_a_credential(env):
     _callback(env)
     assert _stored(env) == []
     assert not _actions(env, "source_access.connect")
-    assert not _actions(env, "source_access.connect_refused")
+    [refused] = _actions(env, "source_access.connect_refused")
+    assert refused["params"] == {"connection": "bigquery", "reason": "scope_not_granted"}
+
+
+def test_an_unresolvable_mode_asks_for_the_sign_in_scopes_only(real_oauth, monkeypatch):
+    from src.source_access import modes
+    from src.source_access.refusals import EnforcementUnresolvable
+
+    def _unreadable():
+        raise EnforcementUnresolvable("registry_unreadable")
+
+    monkeypatch.setattr(modes, "any_bigquery_passthrough", _unreadable)
+    params = _login_params(real_oauth)
+    assert params["scope"].split() == ["openid", "email", "profile"]
+    assert "access_type" not in params
 
 
 def test_missing_refresh_token_is_never_stored(env):

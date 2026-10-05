@@ -1069,6 +1069,18 @@ def _resolve_bq_projects() -> BqProjects | None:
     return bq_projects_for_default_connection(resolve_source_connection("bigquery"))
 
 
+def bigquery_project_inputs() -> tuple[str, str, str]:
+    import os
+
+    from app.instance_config import get_value
+
+    return (
+        os.environ.get("BIGQUERY_PROJECT", "").strip(),
+        str(get_value("data_source", "bigquery", "project", default="") or "").strip(),
+        str(get_value("data_source", "bigquery", "billing_project", default="") or "").strip(),
+    )
+
+
 def bigquery_projects() -> BqProjects | None:
     return _resolve_bq_projects()
 
@@ -1084,12 +1096,35 @@ def bigquery_attach_url(projects: BqProjects) -> str:
     return f"project={projects.data}"
 
 
-def bigquery_attach_url_project(url: str | None) -> str:
+def _attach_url_parts(url: str | None) -> dict[str, str]:
+    parts: dict[str, str] = {}
     for part in (url or "").split():
         key, _, value = part.partition("=")
-        if key == "project":
-            return value
-    return ""
+        parts.setdefault(key, value)
+    return parts
+
+
+def bigquery_attach_url_project(url: str | None) -> str:
+    return _attach_url_parts(url).get("project", "")
+
+
+def bigquery_attach_url_projects(url: str | None) -> BqProjects | None:
+    parts = _attach_url_parts(url)
+    data = parts.get("project", "")
+    if not data:
+        return None
+    return BqProjects(billing=parts.get("billing_project") or data, data=data)
+
+
+def attach_url_matches(recorded: str | None, projects: BqProjects | None) -> bool:
+    if projects is None or not projects.data:
+        return False
+    parts = _attach_url_parts(recorded)
+    if parts.get("project") != projects.data:
+        return False
+    if "billing_project" not in parts:
+        return True
+    return parts["billing_project"] == (projects.billing or projects.data)
 
 
 def bq_projects_for_default_connection(

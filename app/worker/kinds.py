@@ -1182,8 +1182,9 @@ def _carry_unattended_denials(out: dict, run_result: dict) -> None:
 
 
 def _agent_response_origin(payload: dict) -> str | None:
-    origin = payload.get("origin")
-    return origin if isinstance(origin, str) and origin else None
+    from src.source_access.session_origin import stored_origin
+
+    return stored_origin(payload.get("origin"))
 
 
 def _run_agent_response(payload: dict) -> dict:

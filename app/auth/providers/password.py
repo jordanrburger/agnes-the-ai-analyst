@@ -443,6 +443,9 @@ async def password_login_web(
     from app.auth._common import safe_next_path
 
     target = safe_next_path(next, user_id=user["id"])
+    from app.api.source_credentials import sign_in_landing
+
+    target = await sign_in_landing(request, user["id"], target, provider="password")
     response = RedirectResponse(url=target, status_code=302)
     _set_login_cookie(response, user["id"], user["email"], request)
     audit_login_success(user["id"], provider="password", request=request)
@@ -947,9 +950,12 @@ async def setup_confirm(
         updates["name"] = name.strip()
     repo.update(id=user["id"], **updates)
 
+    from app.api.source_credentials import sign_in_landing
     from app.auth._common import resolve_post_login_redirect
 
-    response = RedirectResponse(url=resolve_post_login_redirect(user["id"]), status_code=302)
+    home = resolve_post_login_redirect(user["id"])
+    target = await sign_in_landing(request, user["id"], home, provider="password")
+    response = RedirectResponse(url=target, status_code=302)
     _set_login_cookie(response, user["id"], user["email"], request)
     # Two events, not one: the invite was consumed, and the person is now
     # signed in. Collapsing them would lose the fact that this particular

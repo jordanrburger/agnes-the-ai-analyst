@@ -200,3 +200,35 @@ def test_a_mode_only_change_needs_no_repoint_confirmation(api):
     r = c.put(f"{BASE}/{cid}", json={"config": _config("passthrough")}, headers=_auth(token))
     assert r.status_code == 200, r.text
     assert r.json()["enforcement_mode"] == "passthrough"
+
+
+def _scheduled(monkeypatch) -> list[int]:
+    import app.api.admin as admin
+
+    calls: list[int] = []
+    monkeypatch.setattr(admin, "_schedule_bq_materialize", lambda background: calls.append(1) or False)
+    return calls
+
+
+def test_a_connection_mode_change_queues_the_rebuild(api, monkeypatch):
+    c, token = api
+    connection_id = _created(c, token, "bq-default", mode="service", is_default=True)
+    _seed("bq_t", query_mode="remote")
+    calls = _scheduled(monkeypatch)
+
+    r = _put(c, token, connection_id, {"enforcement_mode": "passthrough"})
+
+    assert r.status_code == 200, r.text
+    assert calls == [1]
+
+
+def test_a_connection_edit_that_changes_no_mode_queues_nothing(api, monkeypatch):
+    c, token = api
+    connection_id = _created(c, token, "bq-default", mode="service", is_default=True)
+    _seed("bq_t", query_mode="remote")
+    calls = _scheduled(monkeypatch)
+
+    r = _put(c, token, connection_id, {"name": "renamed"})
+
+    assert r.status_code == 200, r.text
+    assert calls == []

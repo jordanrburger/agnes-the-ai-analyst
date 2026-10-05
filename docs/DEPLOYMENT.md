@@ -1626,8 +1626,36 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
   actually running, the daily backup also `pg_dump`s the control-plane DB
   into the same dated backup directory and restore-canaries it (restore
   into a throwaway database, run a sanity query, drop) before declaring
-  success — same 7-day retention and webhook alerting as the existing
+  success — same retention and webhook alerting as the existing
   `system.duckdb` path. DuckDB-only deployments are unaffected.
+- **Daily-backup retention is `retention.daily_backups_days`** (default 8,
+  the number the earlier fixed `-mtime +7` sweep kept; at least 1), editable in `/admin/server-config`. It counts dated backup
+  directories, the one being taken included: `1` keeps only the newest, `3`
+  keeps it plus the two before it. Unlike the `retention.*_days` trail
+  windows, `0` does not mean "forever"; the save refuses it.
+  - **Resolution.** The job reads the key on every nightly run, with the
+    same precedence as the application: the state overlay
+    (`/data/state/instance.yaml`, what the admin panel writes) wins, then the
+    static `/opt/agnes/config/instance.yaml` (mounted into the containers as
+    `/app/config`). A value that is not a positive integer falls back to 8.
+    A save applies at the next run with no restart.
+  - **Order.** The sweep runs in two passes, and today's directory is never
+    removed:
+    1. Before the new dump and restore canary, it keeps the newest `N`
+       earlier backups and removes the rest. At least one earlier backup
+       therefore always survives this pass, and lowering the limit on a
+       nearly full disk frees space for that same night's dump.
+    2. Only once the dump and every canary pass, it applies the limit with
+       today's backup counted, keeping `N` in total. If the dump or a canary
+       fails, this pass is skipped, so a failed night never removes the last
+       verified backup.
+
+    Lower the limit when the dumps grow: the canary restores into scratch
+    space on the same disk and is the first thing to fail when the dumps no
+    longer fit beside the database.
+  - **Failure.** A sweep that cannot list the backup directory or remove a
+    backup is logged as `sweep=FAILED`, fires the webhook and fails the
+    unit. The backup and its verification still run.
 - **`agnes-auto-upgrade.sh` does a sequential `/readyz`-gated rolling
   recreate** when it detects a role-split (m-tier) topology (dedicated
   `worker` + `gateway` services alongside 2+ named `api` replicas in the
@@ -1991,8 +2019,9 @@ Google credential instead of the service identity. What it changes and every ref
   Read API refuses the `cloud-platform.read-only` scope. Grant through Google
   groups rather than per person.
 - **Outbound traffic.** The app server calls `oauth2.googleapis.com` (token
-  exchange, refresh, revocation) and `bigquery.googleapis.com` /
-  `bigquerystorage.googleapis.com` per person; see
+  exchange, refresh, revocation) and `bigquery.googleapis.com` per person
+  (never `bigquerystorage.googleapis.com`: results come back through
+  `jobs.query` and the REST result pages); see
   [`on-prem-deployment.md` → Appendix A](on-prem-deployment.md#appendix-a--what-leaves-your-network).
 - **Topology.** Not available while the analytics backend is DuckLake with a
   DuckDB-file catalog (`409 passthrough_blocked_by_ducklake_file_catalog`);

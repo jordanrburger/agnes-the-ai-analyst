@@ -65,6 +65,30 @@
   profile included, is refused `passthrough_path_unsupported`.
 
 ### Changed
+- **A BigQuery table whose mode Agnes cannot work out is refused, not read as
+  passthrough.** An unreadable registry, connection list or project setting,
+  a stored mode that is not `service` or `passthrough`, or a pin to a
+  connection that is not a BigQuery connection makes the mode unresolvable:
+  reads of the affected tables and `/api/sync/manifest` answer
+  `503 enforcement_unresolvable` with `Retry-After` and do nothing (the
+  manifest for every user who can see a broken table, until an admin fixes
+  it), the materialize pass skips the table, and no manifest mark or
+  documentation page is derived from it. A mode-changing admin write answers
+  the same only when the modes cannot be read at all; next to one broken row
+  it goes through, the broken row counts as passthrough when deciding whether
+  the write widens access, and repairing it to passthrough is refused exactly
+  as from `service`. `/api/admin/registry` and the source-connections list
+  show such a mode as `null` with `enforcement_error`.
+- **Each request decides BigQuery modes from one consistent snapshot.** The
+  registry rows, connections and default connection are read in one
+  `REPEATABLE READ` transaction, so a request never combines states from
+  before and after an admin change, and a table's own row comes from that
+  snapshot. A database trigger bumps an epoch on every BigQuery registry or
+  connection write, and each process reuses its snapshot until the epoch
+  moves: a request costs one small read, and a change is seen by the next
+  request. The long-lived DuckLake reader no longer reopens (cutting off
+  running queries) when the modes cannot be read; it refuses BigQuery
+  statements for that request instead.
 - **Making a connection or table passthrough is refused in two cases.** It
   answers 409 `passthrough_blocked_by_materialized` (naming the tables) while
   a `materialized` table would read as passthrough, and 409
@@ -80,6 +104,9 @@
   dialog, Unregister, the settings page and the setup wizard ask). The audit
   rows record the widened tables. Registry rows carry
   `enforcement_shared_with`.
+- **A write that changes which BigQuery tables read as passthrough queues a
+  rebuild**, so the analytics database drops the view of a table that became
+  passthrough at once instead of at the next sync.
 - **BigQuery enforcement writes take one lock with a 15-second wait.** A
   write that cannot get it answers 409 `enforcement_change_in_progress` and
   changes nothing; retry it.
@@ -95,6 +122,12 @@
 ### Internal
 - Alembic revisions `0184_source_user_credentials`, `0185_chat_session_origin`,
   `0186_merge_source_access`, `0187_table_enforcement_mode`,
-  `0188_merge_agent_wallet` and the merge onto `main`,
-  `0196_merge_source_access_core`. The credential, OAuth-flow and session
+  `0188_merge_agent_wallet`, the merge onto `main`,
+  `0200_merge_source_access_core`, and `0201_bigquery_enforcement_epoch`
+  (the epoch table and its triggers). The credential, OAuth-flow and session
   `origin` schema they create stays unused until delegated reads land.
+- `formal/source_permissions/ModeTornRead.tla` models the torn read the
+  snapshot removes: the two pre-snapshot read orders are kept as expected
+  violations, the snapshot configuration checks clean.
+- The orchestrator's view attach takes its set of withheld passthrough views
+  as a required keyword, so no caller can default to withholding nothing.

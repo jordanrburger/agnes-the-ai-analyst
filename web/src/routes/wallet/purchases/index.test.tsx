@@ -134,6 +134,22 @@ describe('Wallet purchases', () => {
     await waitForParams((p) => p.get('sort') === 'amount' && p.get('order') === 'desc')
   })
 
+  it('shows a visible label for every payment state checkbox', async () => {
+    renderAt(PAGE)
+    await screen.findByText('Research agent')
+    const group = screen.getByRole('group', { name: 'Payment state' })
+    for (const label of [
+      'Reserved',
+      'Signed, not settled',
+      'Settled',
+      'Released, nothing paid',
+      'Refused',
+    ]) {
+      expect(within(group).getByText(label)).toBeVisible()
+      expect(within(group).getByRole('checkbox', { name: label })).toBeInTheDocument()
+    }
+  })
+
   it('unresolved preset filters reserved and signed', async () => {
     renderAt(PAGE)
     await screen.findByText('Research agent')

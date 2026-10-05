@@ -16,7 +16,7 @@ OTHER_REF = ("other-prj", "fin", "ue_src")
 
 @pytest.fixture
 def cross_project(mixed, monkeypatch):
-    monkeypatch.setattr("src.source_access.modes.default_data_project", lambda: PROJECT)
+    monkeypatch.setattr("src.source_access.modes._default_project", lambda *_a: PROJECT)
     _register(
         "bq.fin.ue_other",
         name="ue_other",

@@ -584,6 +584,68 @@ class TestOrchestratorBqDriftSync:
         orch._sync_bq_remote_attach_with_overlay(tmp_path / "extracts")
         assert called == []
 
+    @staticmethod
+    def _extract_with_url(tmp_path, url: str):
+        bq_dir = tmp_path / "extracts" / "bigquery"
+        bq_dir.mkdir(parents=True)
+        conn = duckdb.connect(str(bq_dir / "extract.duckdb"))
+        try:
+            conn.execute(
+                "CREATE TABLE _remote_attach (alias VARCHAR, extension VARCHAR, url VARCHAR, token_env VARCHAR)"
+            )
+            conn.execute("INSERT INTO _remote_attach VALUES ('bq', 'bigquery', ?, '')", [url])
+        finally:
+            conn.close()
+        return tmp_path / "extracts"
+
+    @staticmethod
+    def _recording_jobs(monkeypatch) -> list[tuple[str, str | None]]:
+        enqueued: list[tuple[str, str | None]] = []
+
+        class _Jobs:
+            def enqueue(self, kind, payload=None, idempotency_key=None, **kwargs):
+                enqueued.append((kind, idempotency_key))
+                return {"id": "job-1", "deduped": False}
+
+        monkeypatch.setattr("src.repositories.jobs_repo", lambda: _Jobs())
+        return enqueued
+
+    def test_startup_queues_the_rewrite_of_a_pre_upgrade_extract(self, tmp_path, monkeypatch):
+        from connectors.bigquery.access import BqProjects
+        from src.orchestrator import queue_bigquery_attach_rewrite_if_drifted
+
+        extracts = self._extract_with_url(tmp_path, "project=data-proj")
+        monkeypatch.setattr(
+            "connectors.bigquery.access._resolve_bq_projects",
+            lambda: BqProjects(billing="bill-proj", data="data-proj"),
+        )
+        enqueued = self._recording_jobs(monkeypatch)
+
+        assert queue_bigquery_attach_rewrite_if_drifted(extracts) is True
+        assert enqueued == [("analytics-rebuild", "analytics-rebuild")]
+
+    def test_startup_queues_nothing_for_a_current_extract(self, tmp_path, monkeypatch):
+        from connectors.bigquery.access import BqProjects
+        from src.orchestrator import queue_bigquery_attach_rewrite_if_drifted
+
+        extracts = self._extract_with_url(tmp_path, "project=data-proj billing_project=bill-proj")
+        monkeypatch.setattr(
+            "connectors.bigquery.access._resolve_bq_projects",
+            lambda: BqProjects(billing="bill-proj", data="data-proj"),
+        )
+        enqueued = self._recording_jobs(monkeypatch)
+
+        assert queue_bigquery_attach_rewrite_if_drifted(extracts) is False
+        assert enqueued == []
+
+    def test_startup_queues_nothing_without_a_bigquery_extract(self, tmp_path, monkeypatch):
+        from src.orchestrator import queue_bigquery_attach_rewrite_if_drifted
+
+        enqueued = self._recording_jobs(monkeypatch)
+
+        assert queue_bigquery_attach_rewrite_if_drifted(tmp_path / "extracts") is False
+        assert enqueued == []
+
 
 # ----------------------------------------------------------------------
 # validate_bigquery_startup_config

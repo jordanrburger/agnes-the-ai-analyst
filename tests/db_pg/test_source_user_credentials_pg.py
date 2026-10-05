@@ -61,10 +61,11 @@ def test_upsert_get_roundtrips_decrypted_tokens(repo):
 
 def test_second_upsert_bumps_generation_and_resets_status(repo):
     _save(repo)
+    first = _gen(repo)
     repo.mark_expired(CONN, "u1")
     _save(repo, access="at-2")
     row = repo.get(CONN, "u1")
-    assert row["generation"] == 2
+    assert row["generation"] > first
     assert row["status"] == "active"
     assert row["access_token"] == "at-2"
 
@@ -120,7 +121,7 @@ def test_mark_expired_with_stale_generation_spares_a_reconnect(repo):
     _save(repo, access="reconnected")
     assert repo.mark_expired(CONN, "u1", expected_generation=stale) is False
     assert repo.get(CONN, "u1")["status"] == "active"
-    assert repo.mark_expired(CONN, "u1", expected_generation=stale + 1) is True
+    assert repo.mark_expired(CONN, "u1", expected_generation=_gen(repo)) is True
     assert repo.get(CONN, "u1")["status"] == "expired"
 
 

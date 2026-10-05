@@ -271,3 +271,66 @@ def test_pg_catalog_reader_reopens_without_bigquery_while_the_extract_is_on_a_mo
     assert ds._read_conn.execute("SELECT path FROM duckdb_databases() WHERE database_name = 'bq'").fetchall() == [
         ("new-proj",)
     ]
+
+
+def test_pg_catalog_reader_keeps_bigquery_for_a_pre_upgrade_extract_once_a_billing_project_resolves(
+    ducklake_reader_pg_env, monkeypatch
+):
+    import src.ducklake_session as ds
+    from tests._remote_attach_gate_util import allow_every_remote_source
+    from tests.helpers.bigquery_mode import set_bigquery_connection_mode
+    from tests.test_stale_bigquery_attach import _bigquery_extension_available, _resolve_projects, _write_bq_extract
+
+    if not _bigquery_extension_available():
+        pytest.skip("DuckDB 'bigquery' extension unavailable")
+    data_dir = ducklake_reader_pg_env["data_dir"]
+    monkeypatch.setattr("src.db.get_metadata_token", lambda: "service-token")
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(data_dir / "no-adc.json"))
+    set_bigquery_connection_mode("service")
+    _register_remote("bigquery", "y_service")
+    allow_every_remote_source(monkeypatch)
+    _write_bq_extract(data_dir, "project=data-proj")
+    _resolve_projects(monkeypatch, data="data-proj", billing="bill-proj")
+
+    ds.get_ducklake_read().close()
+
+    assert _bigquery_extension_loaded(ds._read_conn)
+    assert {"bigquery", "bq"} <= _databases(ds._read_conn)
+    assert ds._read_conn.execute("SELECT path FROM duckdb_databases() WHERE database_name = 'bq'").fetchall() == [
+        ("data-proj",)
+    ]
+
+
+def test_an_unresolvable_mode_neither_reopens_the_reader_nor_serves_bigquery(ducklake_reader_pg_env, monkeypatch):
+    import src.ducklake_session as ds
+    from src.ducklake_session import get_ducklake_read
+    from src.orchestrator import SyncOrchestrator
+    from src.source_access import modes
+    from src.source_access.refusals import SourceAccessRefusal
+    from tests.helpers.bigquery_mode import set_bigquery_connection_mode
+    from tests.source_access.test_per_row_enforcement import _register_pinned, _write_two_table_extract
+
+    _write_two_table_extract(ducklake_reader_pg_env["data_dir"])
+    set_bigquery_connection_mode("service")
+    _register_pinned("bq.fin.svc", name="svc", connection_id="bq-mode")
+    SyncOrchestrator().rebuild()
+
+    in_flight = get_ducklake_read()
+    opened = ds._read_conn
+    assert in_flight.execute("SELECT v FROM svc").fetchall() == [("svc-row",)]
+
+    def _unresolvable(*_a, **_k):
+        raise RuntimeError("app-state down")
+
+    monkeypatch.setattr(modes, "bigquery_read_posture", _unresolvable)
+    during = get_ducklake_read()
+    try:
+        assert ds._read_conn is opened
+        assert in_flight.execute("SELECT 41 + 1").fetchall() == [(42,)]
+        assert during.execute("SELECT 41 + 1").fetchall() == [(42,)]
+        with pytest.raises(SourceAccessRefusal) as exc:
+            during.execute("SELECT v FROM svc")
+        assert exc.value.reason == "enforcement_unresolvable"
+    finally:
+        during.close()
+        in_flight.close()

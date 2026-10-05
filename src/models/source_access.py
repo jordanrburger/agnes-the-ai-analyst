@@ -3,11 +3,25 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, LargeBinary, String, Text, text
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Integer,
+    LargeBinary,
+    Sequence,
+    SmallInteger,
+    String,
+    Text,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
+
+CREDENTIAL_GENERATION_SEQ = Sequence("source_user_credentials_generation_seq")
 
 
 class SourceUserCredential(Base):
@@ -22,7 +36,9 @@ class SourceUserCredential(Base):
     subject: Mapped[str] = mapped_column(String, nullable=False)
     display_key: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'active'"))
-    generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    generation: Mapped[int] = mapped_column(
+        Integer, CREDENTIAL_GENERATION_SEQ, nullable=False, server_default=CREDENTIAL_GENERATION_SEQ.next_value()
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -41,6 +57,15 @@ class SourceOAuthFlow(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
+
+
+class BigQueryEnforcementEpoch(Base):
+    __tablename__ = "bigquery_enforcement_epoch"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_bigquery_enforcement_epoch_single_row"),)
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    token: Mapped[str] = mapped_column(String, nullable=False)
+    epoch: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
 
 
 class MaterializedResultBases(Base):

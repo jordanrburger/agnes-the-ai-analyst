@@ -13768,6 +13768,11 @@
             ],
             "title": "Agent Slug"
           },
+          "memory_off": {
+            "default": false,
+            "title": "Memory Off",
+            "type": "boolean"
+          },
           "preview_skill": {
             "anyOf": [
               {
@@ -21732,6 +21737,148 @@
         "title": "InvokeResponse",
         "type": "object"
       },
+      "IssueComment": {
+        "additionalProperties": true,
+        "description": "One comment in a report's thread, with the files uploaded onto it.",
+        "properties": {
+          "author_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Display Name"
+          },
+          "author_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Email"
+          },
+          "author_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Id"
+          },
+          "author_kind": {
+            "title": "Author Kind",
+            "type": "string"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "issue_id": {
+            "title": "Issue Id",
+            "type": "string"
+          },
+          "removed_attachments": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Removed Attachments",
+            "type": "array"
+          },
+          "uploads": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/IssueCommentUpload"
+            },
+            "title": "Uploads",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "issue_id",
+          "author_kind",
+          "body",
+          "created_at"
+        ],
+        "title": "IssueComment",
+        "type": "object"
+      },
+      "IssueCommentUpload": {
+        "additionalProperties": true,
+        "description": "A file attached to a comment; ``deletable`` says whether the caller may remove it.",
+        "properties": {
+          "comment_id": {
+            "title": "Comment Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "deletable": {
+            "default": false,
+            "title": "Deletable",
+            "type": "boolean"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "boolean"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "boolean"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "comment_id",
+          "filename",
+          "media_type",
+          "size_bytes",
+          "created_at",
+          "sent",
+          "removed"
+        ],
+        "title": "IssueCommentUpload",
+        "type": "object"
+      },
       "IssueCreate": {
         "description": "One report. Only the title is required.\n\nThe caps are the point of declaring these at all: ``context`` is\nclient-captured (browser, recent errors) and an uncapped field is an\ninvitation to store megabytes of paste per row.",
         "properties": {
@@ -21798,6 +21945,271 @@
           "title"
         ],
         "title": "IssueCreate",
+        "type": "object"
+      },
+      "IssueDetail": {
+        "additionalProperties": true,
+        "description": "One report and its comment thread, as ``GET /api/issues/{id}`` returns it.",
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "comment_count": {
+            "title": "Comment Count",
+            "type": "integer"
+          },
+          "comments": {
+            "items": {
+              "$ref": "#/components/schemas/IssueComment"
+            },
+            "title": "Comments",
+            "type": "array"
+          },
+          "context_json": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Json"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "created_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Email"
+          },
+          "external_attempts": {
+            "title": "External Attempts",
+            "type": "integer"
+          },
+          "external_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Category"
+          },
+          "external_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Error"
+          },
+          "external_filed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Filed At"
+          },
+          "external_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Key"
+          },
+          "external_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Updated At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "format": "date-time",
+            "title": "Last Activity At",
+            "type": "string"
+          },
+          "next_attempt_at": {
+            "format": "date-time",
+            "title": "Next Attempt At",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "page_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Url"
+          },
+          "removed_attachment_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed Attachment Ids"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "screenshot_expected": {
+            "title": "Screenshot Expected",
+            "type": "boolean"
+          },
+          "screenshot_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screenshot Path"
+          },
+          "source_surface": {
+            "title": "Source Surface",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "webhook_delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Delivered At"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "title",
+          "kind",
+          "status",
+          "created_by",
+          "source_surface",
+          "created_at",
+          "updated_at",
+          "last_activity_at",
+          "next_attempt_at",
+          "external_attempts",
+          "screenshot_expected",
+          "comment_count",
+          "comments"
+        ],
+        "title": "IssueDetail",
         "type": "object"
       },
       "IssueQueueEnvelope": {
@@ -24966,6 +25378,17 @@
           "action": {
             "title": "Action",
             "type": "string"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
           }
         },
         "required": [
@@ -25370,6 +25793,167 @@
           "pending_review_count"
         ],
         "title": "MemoryOverviewResponse",
+        "type": "object"
+      },
+      "MemorySignalOut": {
+        "properties": {
+          "audience_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience Hint"
+          },
+          "conversation_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation End"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "entities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entities",
+            "type": "array"
+          },
+          "evidence_quote": {
+            "title": "Evidence Quote",
+            "type": "string"
+          },
+          "evidence_turn_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Evidence Turn Ids",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "pii_findings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pii Findings",
+            "type": "array"
+          },
+          "prompt_version": {
+            "title": "Prompt Version",
+            "type": "integer"
+          },
+          "signal_kind": {
+            "title": "Signal Kind",
+            "type": "string"
+          },
+          "signal_ordinal": {
+            "title": "Signal Ordinal",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "thread_id",
+          "signal_ordinal",
+          "prompt_version",
+          "conversation_end",
+          "user_id",
+          "signal_kind",
+          "subject",
+          "statement",
+          "evidence_quote",
+          "evidence_turn_ids",
+          "audience_hint",
+          "entities",
+          "pii_findings",
+          "model",
+          "created_at"
+        ],
+        "title": "MemorySignalOut",
+        "type": "object"
+      },
+      "MemorySignalsResponse": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "signals": {
+            "items": {
+              "$ref": "#/components/schemas/MemorySignalOut"
+            },
+            "title": "Signals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "signals",
+          "counts"
+        ],
+        "title": "MemorySignalsResponse",
         "type": "object"
       },
       "MemoryStatsResponse": {
@@ -26325,6 +26909,27 @@
         "title": "NextActionAcceptBody",
         "type": "object"
       },
+      "NoticeControlResult": {
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/WalletNoticeView"
+          },
+          "after_is_current": {
+            "title": "After Is Current",
+            "type": "boolean"
+          },
+          "before": {
+            "$ref": "#/components/schemas/WalletNoticeView"
+          }
+        },
+        "required": [
+          "before",
+          "after",
+          "after_is_current"
+        ],
+        "title": "NoticeControlResult",
+        "type": "object"
+      },
       "NoticeItemView": {
         "properties": {
           "acknowledged_at": {
@@ -26366,6 +26971,10 @@
             "title": "Kind",
             "type": "string"
           },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
           "notice_id": {
             "title": "Notice Id",
             "type": "string"
@@ -26391,6 +27000,10 @@
               }
             ],
             "title": "Resolved At"
+          },
+          "resolved_automatically": {
+            "title": "Resolved Automatically",
+            "type": "boolean"
           },
           "resolved_by": {
             "anyOf": [
@@ -26428,6 +27041,15 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "workflow": {
+            "enum": [
+              "condition",
+              "investigation",
+              "activity"
+            ],
+            "title": "Workflow",
+            "type": "string"
           }
         },
         "required": [
@@ -26437,16 +27059,74 @@
           "notice_id",
           "kind",
           "severity",
+          "workflow",
           "status",
           "title",
+          "message",
           "created_at",
           "acknowledged_by",
           "acknowledged_at",
           "resolved_by",
           "resolved_at",
+          "resolved_automatically",
           "related"
         ],
         "title": "NoticeItemView",
+        "type": "object"
+      },
+      "NoticeResolutionBody": {
+        "properties": {
+          "note": {
+            "title": "Note"
+          }
+        },
+        "title": "NoticeResolutionBody",
+        "type": "object"
+      },
+      "NoticeSettings": {
+        "properties": {
+          "eligible_for": {
+            "enum": [
+              "wallet_notices",
+              "addressed_only"
+            ],
+            "title": "Eligible For",
+            "type": "string"
+          },
+          "email_available": {
+            "title": "Email Available",
+            "type": "boolean"
+          },
+          "email_mode": {
+            "enum": [
+              "all",
+              "urgent",
+              "none"
+            ],
+            "title": "Email Mode",
+            "type": "string"
+          },
+          "explanation": {
+            "title": "Explanation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email_mode",
+          "eligible_for",
+          "email_available",
+          "explanation"
+        ],
+        "title": "NoticeSettings",
+        "type": "object"
+      },
+      "NoticeSettingsBody": {
+        "properties": {
+          "email_mode": {
+            "title": "Email Mode"
+          }
+        },
+        "title": "NoticeSettingsBody",
         "type": "object"
       },
       "OAuthClientConfigRequest": {
@@ -26533,6 +27213,379 @@
           }
         },
         "title": "OkResponse",
+        "type": "object"
+      },
+      "OktaBinding": {
+        "properties": {
+          "attempted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempted At"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "last_outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Outcome"
+          },
+          "login_at_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login At Link"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "email",
+          "external_id",
+          "login_at_link",
+          "last_outcome",
+          "attempted_at",
+          "synced_at"
+        ],
+        "title": "OktaBinding",
+        "type": "object"
+      },
+      "OktaBindings": {
+        "properties": {
+          "bindings": {
+            "items": {
+              "$ref": "#/components/schemas/OktaBinding"
+            },
+            "title": "Bindings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bindings"
+        ],
+        "title": "OktaBindings",
+        "type": "object"
+      },
+      "OktaConfigBody": {
+        "properties": {
+          "client_id": {
+            "title": "Client Id",
+            "type": "string"
+          },
+          "domain": {
+            "title": "Domain",
+            "type": "string"
+          },
+          "group_prefix": {
+            "default": "",
+            "title": "Group Prefix",
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain",
+          "client_id"
+        ],
+        "title": "OktaConfigBody",
+        "type": "object"
+      },
+      "OktaSourceStatus": {
+        "properties": {
+          "bound_users": {
+            "title": "Bound Users",
+            "type": "integer"
+          },
+          "client_id": {
+            "title": "Client Id",
+            "type": "string"
+          },
+          "conflicts": {
+            "title": "Conflicts",
+            "type": "integer"
+          },
+          "domain": {
+            "title": "Domain",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "group_prefix": {
+            "title": "Group Prefix",
+            "type": "string"
+          },
+          "it_request": {
+            "title": "It Request",
+            "type": "string"
+          },
+          "key_present": {
+            "title": "Key Present",
+            "type": "boolean"
+          },
+          "last_failure_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure At"
+          },
+          "last_failure_outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure Outcome"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "not_eligible_users": {
+            "title": "Not Eligible Users",
+            "type": "integer"
+          },
+          "okta_memberships": {
+            "title": "Okta Memberships",
+            "type": "integer"
+          },
+          "per_user_problems": {
+            "title": "Per User Problems",
+            "type": "integer"
+          },
+          "public_jwk": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Jwk"
+          },
+          "vault_ready": {
+            "title": "Vault Ready",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "domain",
+          "client_id",
+          "group_prefix",
+          "key_present",
+          "public_jwk",
+          "vault_ready",
+          "bound_users",
+          "conflicts",
+          "per_user_problems",
+          "not_eligible_users",
+          "okta_memberships",
+          "last_success_at",
+          "last_failure_at",
+          "last_failure_outcome",
+          "it_request"
+        ],
+        "title": "OktaSourceStatus",
+        "type": "object"
+      },
+      "OktaStateBody": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "OktaStateBody",
+        "type": "object"
+      },
+      "OktaStateResult": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "removed_memberships": {
+            "title": "Removed Memberships",
+            "type": "integer"
+          },
+          "test": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OktaTestResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "removed_memberships",
+          "test"
+        ],
+        "title": "OktaStateResult",
+        "type": "object"
+      },
+      "OktaTestBody": {
+        "properties": {
+          "login": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login"
+          }
+        },
+        "title": "OktaTestBody",
+        "type": "object"
+      },
+      "OktaTestGroup": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mirrored": {
+            "title": "Mirrored",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "type",
+          "mirrored"
+        ],
+        "title": "OktaTestGroup",
+        "type": "object"
+      },
+      "OktaTestResult": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/OktaTestGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "login": {
+            "title": "Login",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "okta_user_id": {
+            "title": "Okta User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "enabled",
+          "error_code",
+          "hint",
+          "okta_user_id",
+          "login",
+          "groups"
+        ],
+        "title": "OktaTestResult",
         "type": "object"
       },
       "OnboardedRequest": {
@@ -30539,7 +31592,10 @@
             "type": "string"
           },
           "type": {
-            "const": "purchase",
+            "enum": [
+              "purchase",
+              "merchant"
+            ],
             "title": "Type",
             "type": "string"
           }
@@ -30557,6 +31613,17 @@
           "content": {
             "title": "Content",
             "type": "string"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
           }
         },
         "required": [
@@ -34504,6 +35571,186 @@
         "title": "SourceToolDTO",
         "type": "object"
       },
+      "SpendDay": {
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "pending_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Usd"
+          },
+          "settled_usd": {
+            "title": "Settled Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "day",
+          "settled_usd",
+          "pending_usd"
+        ],
+        "title": "SpendDay",
+        "type": "object"
+      },
+      "SpendTrend": {
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "basis": {
+            "enum": [
+              "reservation",
+              "chain"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct"
+          },
+          "current_period_complete": {
+            "title": "Current Period Complete",
+            "type": "boolean"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/SpendDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "pending_total_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Total Usd"
+          },
+          "previous_recorded_basis_entries": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Recorded Basis Entries"
+          },
+          "previous_since": {
+            "format": "date",
+            "title": "Previous Since",
+            "type": "string"
+          },
+          "previous_total_usd": {
+            "title": "Previous Total Usd",
+            "type": "string"
+          },
+          "previous_until": {
+            "format": "date",
+            "title": "Previous Until",
+            "type": "string"
+          },
+          "reconciled_through_block": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconciled Through Block"
+          },
+          "recorded_basis_entries": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded Basis Entries"
+          },
+          "scan_checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Checked At"
+          },
+          "since": {
+            "format": "date",
+            "title": "Since",
+            "type": "string"
+          },
+          "timezone": {
+            "const": "UTC",
+            "title": "Timezone",
+            "type": "string"
+          },
+          "total_usd": {
+            "title": "Total Usd",
+            "type": "string"
+          },
+          "until": {
+            "format": "date",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "basis",
+          "timezone",
+          "as_of",
+          "since",
+          "until",
+          "previous_since",
+          "previous_until",
+          "days",
+          "total_usd",
+          "pending_total_usd",
+          "previous_total_usd",
+          "change_pct",
+          "current_period_complete",
+          "recorded_basis_entries",
+          "previous_recorded_basis_entries",
+          "reconciled_through_block",
+          "scan_checked_at"
+        ],
+        "title": "SpendTrend",
+        "type": "object"
+      },
       "SplitApplyBody": {
         "description": "``POST \u2026/splits`` \u2014 how many sibling connections to create and, for\neach, the per-connection extraction knobs a split usually wants set from\nthe start (see :func:`apply_split`). ``n`` is capped at\n:data:`_SPLIT_MAX_N` \u2014 this endpoint fans out ``n`` Graph Search calls\nper top-level folder plus ``n`` connection creates; nothing here needs\nmore than a few dozen even on a genuinely huge site.",
         "properties": {
@@ -36711,6 +37958,17 @@
             ],
             "title": "Effective Sync Schedule"
           },
+          "enforcement_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforcement Error"
+          },
           "enforcement_mode": {
             "anyOf": [
               {
@@ -37734,6 +38992,123 @@
           "allow_mutating"
         ],
         "title": "ToolGrantRow",
+        "type": "object"
+      },
+      "TopSpend": {
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "basis": {
+            "const": "reservation",
+            "title": "Basis",
+            "type": "string"
+          },
+          "dimension": {
+            "enum": [
+              "merchant",
+              "person",
+              "agent"
+            ],
+            "title": "Dimension",
+            "type": "string"
+          },
+          "order_by": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Order By",
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/TopSpendRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "since": {
+            "format": "date",
+            "title": "Since",
+            "type": "string"
+          },
+          "timezone": {
+            "const": "UTC",
+            "title": "Timezone",
+            "type": "string"
+          },
+          "until": {
+            "format": "date",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dimension",
+          "basis",
+          "timezone",
+          "as_of",
+          "since",
+          "until",
+          "order_by",
+          "rows"
+        ],
+        "title": "TopSpend",
+        "type": "object"
+      },
+      "TopSpendRow": {
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "merchant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MerchantRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pending_usd": {
+            "title": "Pending Usd",
+            "type": "string"
+          },
+          "person": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "purchase_count": {
+            "title": "Purchase Count",
+            "type": "integer"
+          },
+          "settled_usd": {
+            "title": "Settled Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "settled_usd",
+          "pending_usd",
+          "purchase_count"
+        ],
+        "title": "TopSpendRow",
         "type": "object"
       },
       "TransferOwnershipBody": {
@@ -40576,8 +41951,194 @@
         "title": "WalletKeyResponse",
         "type": "object"
       },
+      "WalletNoticeDetail": {
+        "properties": {
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "acknowledged_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivered At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "incident_key": {
+            "title": "Incident Key",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "related": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RelatedRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_automatically": {
+            "title": "Resolved Automatically",
+            "type": "boolean"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "severity": {
+            "enum": [
+              "urgent",
+              "warning",
+              "info"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "acknowledged",
+              "resolved"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "workflow": {
+            "enum": [
+              "condition",
+              "investigation",
+              "activity"
+            ],
+            "title": "Workflow",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "severity",
+          "incident_key",
+          "title",
+          "message",
+          "related",
+          "created_at",
+          "delivered_at",
+          "workflow",
+          "status",
+          "acknowledged_by",
+          "acknowledged_at",
+          "resolved_by",
+          "resolved_at",
+          "resolved_automatically",
+          "resolution_note",
+          "payload"
+        ],
+        "title": "WalletNoticeDetail",
+        "type": "object"
+      },
       "WalletNoticeView": {
         "properties": {
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "acknowledged_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -40621,6 +42182,43 @@
               }
             ]
           },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_automatically": {
+            "title": "Resolved Automatically",
+            "type": "boolean"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "severity": {
             "enum": [
               "urgent",
@@ -40630,8 +42228,26 @@
             "title": "Severity",
             "type": "string"
           },
+          "status": {
+            "enum": [
+              "open",
+              "acknowledged",
+              "resolved"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
           "title": {
             "title": "Title",
+            "type": "string"
+          },
+          "workflow": {
+            "enum": [
+              "condition",
+              "investigation",
+              "activity"
+            ],
+            "title": "Workflow",
             "type": "string"
           }
         },
@@ -40644,13 +42260,25 @@
           "message",
           "related",
           "created_at",
-          "delivered_at"
+          "delivered_at",
+          "workflow",
+          "status",
+          "acknowledged_by",
+          "acknowledged_at",
+          "resolved_by",
+          "resolved_at",
+          "resolved_automatically",
+          "resolution_note"
         ],
         "title": "WalletNoticeView",
         "type": "object"
       },
       "WalletNotices": {
         "properties": {
+          "can_manage_notices": {
+            "title": "Can Manage Notices",
+            "type": "boolean"
+          },
           "notices": {
             "items": {
               "$ref": "#/components/schemas/WalletNoticeView"
@@ -40660,23 +42288,15 @@
           }
         },
         "required": [
-          "notices"
+          "notices",
+          "can_manage_notices"
         ],
         "title": "WalletNotices",
         "type": "object"
       },
       "WalletOverview": {
         "properties": {
-          "address": {
-            "title": "Address",
-            "type": "string"
-          },
-          "asset": {
-            "const": "USDC",
-            "title": "Asset",
-            "type": "string"
-          },
-          "attention": {
+          "action_items": {
             "items": {
               "discriminator": {
                 "mapping": {
@@ -40694,11 +42314,39 @@
                 }
               ]
             },
-            "title": "Attention",
+            "title": "Action Items",
             "type": "array"
+          },
+          "action_truncated": {
+            "title": "Action Truncated",
+            "type": "boolean"
+          },
+          "activity_items": {
+            "items": {
+              "$ref": "#/components/schemas/NoticeItemView"
+            },
+            "title": "Activity Items",
+            "type": "array"
+          },
+          "activity_truncated": {
+            "title": "Activity Truncated",
+            "type": "boolean"
+          },
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "asset": {
+            "const": "USDC",
+            "title": "Asset",
+            "type": "string"
           },
           "can_control": {
             "title": "Can Control",
+            "type": "boolean"
+          },
+          "can_manage_notices": {
+            "title": "Can Manage Notices",
             "type": "boolean"
           },
           "chain": {
@@ -40822,8 +42470,12 @@
           "timezone",
           "last_deposit",
           "low_balance_threshold_usd",
-          "attention",
-          "can_control"
+          "action_items",
+          "action_truncated",
+          "activity_items",
+          "activity_truncated",
+          "can_control",
+          "can_manage_notices"
         ],
         "title": "WalletOverview",
         "type": "object"
@@ -52172,6 +53824,463 @@
         "summary": "Facts Stats Rebuild",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/admin/group-sources/okta": {
+      "get": {
+        "description": "Settings, key presence and health of the Okta group source. Never returns the signing key.",
+        "operationId": "get_okta_source_api_admin_group_sources_okta_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OktaSourceStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Okta Source",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/okta/bindings": {
+      "get": {
+        "description": "Accounts bound to an Okta user, or only those in conflict.",
+        "operationId": "list_okta_bindings_api_admin_group_sources_okta_bindings_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "only_conflicts",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Only Conflicts",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OktaBindings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Okta Bindings",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/okta/bindings/{user_id}": {
+      "delete": {
+        "description": "Forget an account's Okta binding and remove its Okta memberships; the next refresh matches by login again.",
+        "operationId": "unlink_okta_binding_api_admin_group_sources_okta_bindings__user_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unlink Okta Binding",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/okta/config": {
+      "put": {
+        "description": "Save the Okta domain, client ID and group prefix. Changing the domain or client ID turns the source off.",
+        "operationId": "put_okta_config_api_admin_group_sources_okta_config_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OktaConfigBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OktaSourceStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Okta Config",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/okta/key": {
+      "post": {
+        "description": "Generate a new signing key, store the private part in the vault and return the public part. Turns the source off.",
+        "operationId": "rotate_okta_key_api_admin_group_sources_okta_key_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OktaSourceStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rotate Okta Key",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/okta/state": {
+      "put": {
+        "description": "Turn the source on or off. On runs the test for the caller's own login and enables only if it passes; off removes every membership the source wrote, groups and their grants stay.",
+        "operationId": "set_okta_source_state_api_admin_group_sources_okta_state_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OktaStateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OktaStateResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Okta Source State",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/okta/test": {
+      "post": {
+        "description": "Look one login up in Okta and list its groups. Writes nothing.",
+        "operationId": "test_okta_source_api_admin_group_sources_okta_test_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OktaTestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OktaTestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Okta Source",
+        "tags": [
+          "admin-group-sources"
         ]
       }
     },
@@ -88919,7 +91028,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/IssueDetail"
+                }
               }
             },
             "description": "Successful Response"
@@ -89064,7 +91175,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/IssueComment"
+                }
               }
             },
             "description": "Successful Response"
@@ -96694,6 +98807,90 @@
         ]
       }
     },
+    "/api/memory/signals": {
+      "get": {
+        "description": "Memory signals recorded by session analysis: what users taught, corrected or found missing. Admin only.",
+        "operationId": "list_memory_signals_api_memory_signals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemorySignalsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Memory Signals",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/stats": {
       "get": {
         "description": "Get corporate memory statistics.\n\nAggregations exclude personal items for non-privileged callers \u2014 otherwise\n`total` and the `by_*` counts would change in observable ways when a\ncolleague flags or unflags a personal item, leaking existence info per\nADR Decision 1.\n\nUses SQL aggregation rather than ``repo.list_items()`` to keep the\nendpoint cheap on large knowledge bases (the loader path materializes\nevery row + parses JSON tags/contributors per row, which blocks the\nevent loop on N>1k items). Audience filter mirrors what list_items\napplies: ``audience IS NULL OR audience = 'all'`` plus, for non-admins,\nmembership in any of the caller's group-prefixed audiences.",
@@ -99624,6 +101821,22 @@
             "schema": {
               "title": "Connection",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "next",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Next"
             }
           },
           {
@@ -110325,6 +112538,89 @@
         ]
       }
     },
+    "/api/v1/wallet/finance/agents": {
+      "get": {
+        "description": "Agents that made a purchase or hold a Spending Mandate, to filter records by.\n\nMatches id or name; an empty query lists them all up to `limit`. A deleted agent keeps the id and shows\n`deleted: true`. Agent names are untrusted text.",
+        "operationId": "search_wallet_agents_api_v1_wallet_finance_agents_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentRef"
+                  },
+                  "title": "Response Search Wallet Agents Api V1 Wallet Finance Agents Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Wallet Agents",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
     "/api/v1/wallet/finance/exposure": {
       "get": {
         "description": "Remaining Exposure of a scope right now: money reserved or signed that has not settled or been released.\n\n`id` names the person, mandate or merchant; it defaults to the live wallet for `scope=wallet` and is required\notherwise (`id_required`). An id that names nothing and has nothing pending is `exposure_scope_not_found`, never\na zero.",
@@ -110808,6 +113104,71 @@
         ]
       }
     },
+    "/api/v1/wallet/finance/mandates/{mandate_id}": {
+      "get": {
+        "description": "One Spending Mandate: its Funding User and agent, usage in the enforcement window, effective limits and lifecycle.\n\n`task` is untrusted text stated when the mandate was requested, possibly by the agent itself.\nA `monthly` mandate reports the current UTC month by reservation date (`usage_window` carries its\nbounds), a lifetime one every purchase. `effective_limits` adds the Funding User's remaining\nallowance, the instance ceiling, the wallet's available balance, and notes that per-merchant\nlimits apply at purchase time; `mandate_remaining_usd` is headroom, not guaranteed spending power.\nA revoked mandate names who revoked it, when and why. Its purchases are paged by\n`GET /api/v1/wallet/finance/purchases?mandate_id=`. An unknown id answers `404 mandate_not_found`.",
+        "operationId": "get_finance_mandate_api_v1_wallet_finance_mandates__mandate_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mandate_id",
+            "required": true,
+            "schema": {
+              "title": "Mandate Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinanceMandateView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Finance Mandate",
+        "tags": [
+          "wallet-mandates"
+        ]
+      }
+    },
     "/api/v1/wallet/finance/mandates/{mandate_id}/revocation": {
       "put": {
         "description": "Revoke an active Spending Mandate as an Agent Wallet manager; `reason` is required.\n\nAnswers the mandate before and after and its Remaining Exposure before and after, each with its\nown `as_of`: purchases already reserved or signed under it still settle or release.\n`404 mandate_not_found`, `409 mandate_not_active`, `422 reason_required`.",
@@ -110880,6 +113241,71 @@
         "summary": "Revoke Finance Mandate",
         "tags": [
           "wallet-mandates"
+        ]
+      }
+    },
+    "/api/v1/wallet/finance/people/{user_id}": {
+      "get": {
+        "description": "One person by id who appears on Agent Wallet records.\n\nThat is a Spending Allowance holder, a mandate's or purchase's Funding User, or a person recorded as acting on\nan allowance, mandate, wallet, Merchant or notice. Anyone else answers `404 user_not_found`.",
+        "operationId": "get_wallet_person_api_v1_wallet_finance_people__user_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonRef"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Wallet Person",
+        "tags": [
+          "wallet-finance"
         ]
       }
     },
@@ -111281,6 +113707,234 @@
           }
         },
         "summary": "Wallet Reconciliation",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/finance/top": {
+      "get": {
+        "description": "The Merchants, Funding Users or agents with the most spend in a period, by reservation date (UTC).\n\nRows are ordered by settled spend, then pending spend, both descending, then by id; `order_by` states it.\nA deleted person or agent keeps the id with `deleted: true`. Merchant `display_name` and `origin` are untrusted\ntext. `purchase_count` counts settled and pending purchases; released and refused ones are not spend.",
+        "operationId": "wallet_top_spend_api_v1_wallet_finance_top_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "dimension",
+            "required": true,
+            "schema": {
+              "enum": [
+                "merchant",
+                "person",
+                "agent"
+              ],
+              "title": "Dimension",
+              "type": "string"
+            }
+          },
+          {
+            "description": "First UTC day (inclusive); defaults to 30 days before `until`.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First UTC day (inclusive); defaults to 30 days before `until`.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "UTC day the period ends before (exclusive); defaults to tomorrow.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "UTC day the period ends before (exclusive); defaults to tomorrow.",
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 5,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopSpend"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wallet Top Spend",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/finance/trend": {
+      "get": {
+        "description": "Daily spend of the Agent Wallet over a period of at most 366 UTC days, next to the period of the same length just before it.\n\n`basis=reservation` dates a purchase by its reservation date and reports settled and pending spend per day, the\nbasis of allowance and mandate usage; the chain-only fields below are null on it. `basis=chain` dates settled\nspend by the block time of its settlement and reports no pending figure; `recorded_basis_entries` and\n`previous_recorded_basis_entries` count, per period, settlements dated by their recording time because no block\ntime was stored, and `reconciled_through_block` with `scan_checked_at` say how far reconciliation has got: days\nafter `scan_checked_at` may still be incomplete. A day without purchases is a real zero. `change_pct` compares\nsettled totals and is null when the previous period has none. `current_period_complete` is false while the\nperiod still includes today, so the change compares a partial day with full ones and reads as \"so far\".",
+        "operationId": "wallet_spend_trend_api_v1_wallet_finance_trend_get",
+        "parameters": [
+          {
+            "description": "First UTC day (inclusive); defaults to 30 days before `until`.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First UTC day (inclusive); defaults to 30 days before `until`.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "UTC day the period ends before (exclusive); defaults to tomorrow.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "UTC day the period ends before (exclusive); defaults to tomorrow.",
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "basis",
+            "required": false,
+            "schema": {
+              "default": "reservation",
+              "enum": [
+                "reservation",
+                "chain"
+              ],
+              "title": "Basis",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpendTrend"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wallet Spend Trend",
         "tags": [
           "wallet-finance"
         ]
@@ -111751,9 +114405,129 @@
         ]
       }
     },
+    "/api/v1/wallet/notice-settings": {
+      "get": {
+        "description": "Your own Agent Wallet email preference, which notices you are eligible for, and whether email works here.\n\nThe preference only filters notices you already receive: `wallet_notices` for people who manage the Agent Wallet,\n`addressed_only` for everyone else, such as a Funding User. Any signed-in person may read and set their own\npreference; it never widens which notices they receive. In-app delivery is never turned off.",
+        "operationId": "get_notice_settings_api_v1_wallet_notice_settings_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticeSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Notice Settings",
+        "tags": [
+          "wallet-finance"
+        ]
+      },
+      "put": {
+        "description": "Set your own Agent Wallet email preference: `all`, `urgent` or `none`.\n\nDelivery reads the preference at every attempt, so a change applies to notices still waiting to be sent.",
+        "operationId": "set_notice_settings_api_v1_wallet_notice_settings_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoticeSettingsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticeSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Notice Settings",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
     "/api/v1/wallet/notices": {
       "get": {
-        "description": "Every Agent Wallet notice, delivered or not, newest first.\n\nThis list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and\nemail goes out only where the instance has mail configured. `kind` narrows it to one notice kind. `before` (with\n`before_id` to break a tie) is an exclusive keyset cursor: pass the `created_at` and `id` of the last notice of\nthe previous page to get the next, older one. `incident_key` groups a notice with the live condition it belongs\nto; `related` links the record it is about. Title and message may quote untrusted text.",
+        "description": "Every Agent Wallet notice, delivered or not, newest first.\n\nThis list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and\nemail goes out only where the instance has mail configured. `kind` narrows it to one notice kind and `status` to\n`open`, `acknowledged`, `resolved` or `unresolved` (open and acknowledged together). `before` (with `before_id` to break a tie) is an exclusive keyset cursor:\npass the `created_at` and `id` of the last notice of the previous page to get the next, older one.\n`incident_key` groups a notice with the live condition it belongs to; `related` links the record it is about.\nTitle, message and resolution note may quote untrusted text. `workflow` is `condition`, `investigation` or\n`activity`; `resolved_automatically` is true for a notice Agnes closed itself, and `can_manage_notices` says\nwhether the caller may acknowledge and resolve.",
         "operationId": "list_wallet_notices_api_v1_wallet_notices_get",
         "parameters": [
           {
@@ -111782,6 +114556,22 @@
                 }
               ],
               "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
             }
           },
           {
@@ -111868,9 +114658,221 @@
         ]
       }
     },
+    "/api/v1/wallet/notices/{notice_id}": {
+      "get": {
+        "description": "One Agent Wallet notice with its workflow state: who acknowledged or resolved it, when, and the note.\n\n`incident_key` names the incident the notice belongs to; acknowledging or resolving a notice never ends the live\ncondition with the same key. Title, message, resolution note and payload are untrusted text.",
+        "operationId": "get_wallet_notice_api_v1_wallet_notices__notice_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notice_id",
+            "required": true,
+            "schema": {
+              "title": "Notice Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletNoticeDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Wallet Notice",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/notices/{notice_id}/acknowledgement": {
+      "put": {
+        "description": "Acknowledge a notice: record who saw it and when. The condition it reports stays on the queue while it lasts.\n\nNeeds the Agent Wallet or the Agent Wallet investigator grant and a human credential.\n\nReturns the notice before and after; 409 `notice_already_acknowledged` or `notice_already_resolved` when there is\nnothing to acknowledge.",
+        "operationId": "acknowledge_wallet_notice_api_v1_wallet_notices__notice_id__acknowledgement_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notice_id",
+            "required": true,
+            "schema": {
+              "title": "Notice Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticeControlResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Acknowledge Wallet Notice",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/notices/{notice_id}/resolution": {
+      "put": {
+        "description": "Resolve a notice with a required note (1-1000 characters) saying what was done.\n\nResolving removes this notice from the attention queue only; other notices of the same or another incident stay\nas they are, and a live condition stays until it ends. Returns the notice before and after.",
+        "operationId": "resolve_wallet_notice_api_v1_wallet_notices__notice_id__resolution_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notice_id",
+            "required": true,
+            "schema": {
+              "title": "Notice Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/NoticeResolutionBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticeControlResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Wallet Notice",
+        "tags": [
+          "wallet-finance"
+        ]
+      }
+    },
     "/api/v1/wallet/overview": {
       "get": {
-        "description": "The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs attention.\n\n`current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is\nnull when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and\nthis month are dated by reservation date in UTC.",
+        "description": "The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs action.\n\n`current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is\nnull when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and\nthis month are dated by reservation date in UTC. `action_items` lists live conditions first, then every unresolved\nnotice of a condition or an investigation, newest first, whatever its age, up to a cap; `action_truncated` is true\nwhen older ones were left out, and `GET /api/v1/wallet/notices?status=unresolved` lists them. `activity_items`\nlists notices that only inform (a new Merchant, a top-up, an allowance threshold, an expiry), resolved or not,\nfrom the attention window, newest first, up to its own cap with its own `activity_truncated`; a long run of\nactivity never hides an item that needs action. Every notice item carries a plain-text `message` that may quote\nuntrusted text. A notice that Agnes closed itself once the condition recovered has `resolved_automatically` true\nand no `resolved_by`. `can_manage_notices` is true when the caller may acknowledge and resolve notices.",
         "operationId": "wallet_overview_api_v1_wallet_overview_get",
         "parameters": [
           {
@@ -118295,7 +121297,7 @@
     },
     "/me/issues": {
       "get": {
-        "description": "A reporter's own \"Report a problem\" filings \u2014 step 3 of the issue-\nreporting design, pulled forward on its own (see\ndocs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).\n\nThe page itself is a static shell: list, filter and detail are all\nfetched client-side from the EXISTING JSON API (``GET /api/issues/mine``,\n``GET /api/issues/{id}``, ``POST /api/issues/{id}/comments``) by\n``issue_pages.js`` \u2014 no new REST surface. Gated the same way the rail's\n\"Report a problem\" button and dialog are: issue reports are a\nPostgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed\ninstance redirects home rather than rendering a page that fetches a\n501 on load.",
+        "description": "A reporter's own \"Report a problem\" filings \u2014 step 3 of the issue-\nreporting design, pulled forward on its own (see\ndocs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).\n\nThe page itself is a static shell: list, filter and detail are all\nfetched client-side from the EXISTING JSON API (``GET /api/issues/mine``,\n``GET /api/issues/{id}``, ``POST /api/issues/{id}/comments``) by\n``issue_pages.js`` \u2014 no new REST surface. Gated the same way the rail's\n\"Report a problem\" button and dialog are: issue reports are a\nPostgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed\ninstance redirects home rather than rendering a page that fetches a\n501 on load. Also answers at ``/_legacy/me/issues`` \u2014 same mirror\npattern as ``admin_issues_page`` below.",
         "operationId": "me_issues_page_me_issues_get",
         "parameters": [
           {

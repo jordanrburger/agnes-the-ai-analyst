@@ -106,12 +106,14 @@ class ChatSession(Base):
     # created as a delegate target, 0 otherwise. NULL = unknown (a pre-migration
     # agent-API row that could be a delegate child), which the guard refuses.
     delegation_depth: Mapped[int | None] = mapped_column(Integer, server_default=text("0"), nullable=True)
+    memory_off: Mapped[bool | None] = mapped_column(Boolean, server_default=text("false"), nullable=True)
     # 0171: the server-owned binding of an `artifact-companion` conversation
     # — `{"artifact_id", "version", "agent_id"}` and nothing else (no rendered
     # prompt, no grant, no cached decision). NULL for every other session.
     # Un-indexed like its 0145 siblings: only ever read by session id.
     profile_context: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     origin: Mapped[str | None] = mapped_column(String, nullable=True)
+    private_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("idx_chat_sessions_user", "user_email", "last_message_at"),

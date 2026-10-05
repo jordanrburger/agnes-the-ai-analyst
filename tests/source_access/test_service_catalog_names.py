@@ -25,7 +25,7 @@ HIDDEN_REF = (PROJECT, "fin", "hidden_v")
 @pytest.fixture
 def renamed_view(with_passthrough_view, monkeypatch):
     _register("bq.fin.hr_view", name="hr_view", bucket="fin", source_table="hidden_v")
-    monkeypatch.setattr("src.source_access.modes.default_data_project", lambda: PROJECT)
+    monkeypatch.setattr("src.source_access.modes._default_project", lambda *_a: PROJECT)
     views = {(PROJECT, "fin", "ue_view"), (PROJECT, "ops", "svc_view"), HIDDEN_REF}
     monkeypatch.setattr(
         "connectors.bigquery.access.bq_object_type",
@@ -97,6 +97,8 @@ def test_a_configured_project_number_matches_any_project():
     class _All:
         def is_passthrough(self, r):
             return True
+
+        is_protected = is_passthrough
 
     targets = RegistryTargets.from_rows([row], resolver=_All(), default_project="991519178344")
     assert targets.classify_named([("test-data-prj", "fin", "hidden_v")]).passthrough == ("hr_view",)
@@ -185,9 +187,7 @@ def test_the_catalog_names_refusal_says_what_to_use(renamed_view, analyst_with_s
         "SELECT * FROM svc CROSS JOIN `test-data-prj`.fin.hidden_v",
     ],
 )
-def test_an_analyst_refusal_says_what_to_use_and_never_names_an_ungranted_table(
-    renamed_view, analyst_with_svc, sql
-):
+def test_an_analyst_refusal_says_what_to_use_and_never_names_an_ungranted_table(renamed_view, analyst_with_svc, sql):
     r = _post(renamed_view, analyst_with_svc, sql)
 
     assert r.status_code == 403, r.text
@@ -346,3 +346,49 @@ def test_a_cte_name_hides_a_table_only_inside_the_query_that_defines_it():
     with pytest.raises(UnparseableStatement):
         named_references(sql, job_project=PROJECT)
     assert named_references("WITH hidden_v AS (SELECT 1) SELECT * FROM hidden_v", job_project=PROJECT) == ()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM (SELECT * FROM fin.ue)",
+        "SELECT * FROM svc JOIN (SELECT * FROM fin.ue) USING (id)",
+        "SELECT * FROM (SELECT * EXCEPT (a) FROM fin.ue)",
+        "SELECT * FROM ((SELECT * FROM fin.ue))",
+    ],
+)
+def test_the_lexical_gate_reads_a_derived_table_after_from_or_join(sql):
+    from src.source_access.catalog_names import physical_reference, table_position_names
+
+    assert ["fin", "ue"] in table_position_names(sql)
+    assert physical_reference(sql) == "a BigQuery path"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT 1 FROM svc WHERE id IN ((SELECT 1) UNION ALL FROM fin.ue)",
+        "SELECT 1 FROM svc WHERE EXISTS(((SELECT 1)) EXCEPT DISTINCT FROM fin.ue)",
+    ],
+)
+def test_the_lexical_gate_reads_a_from_first_operand_after_a_parenthesised_query(sql):
+    from src.source_access.catalog_names import physical_reference, table_position_names
+
+    assert ["fin", "ue"] in table_position_names(sql)
+    assert physical_reference(sql) == "a BigQuery path"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT EXTRACT(DAY FROM ts) FROM svc",
+        "SELECT * FROM UNNEST([1, 2]) AS n",
+        "SELECT * FROM (svc)",
+        "SELECT COUNT(*) FROM svc WHERE (a) IS NOT DISTINCT FROM (b)",
+        "SELECT * FROM (SELECT * FROM svc)",
+    ],
+)
+def test_the_lexical_gate_keeps_function_from_and_catalog_names(sql):
+    from src.source_access.catalog_names import physical_reference
+
+    assert physical_reference(sql, catalog_names=["svc"]) is None
