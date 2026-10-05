@@ -375,7 +375,7 @@ def test_a_successful_media_upload_registers_an_attachment_chip():
       })();
     """)
     assert out["addUploadedCalls"] == [
-        {"uploadName": "notes.rtf", "path": "uploads/notes.rtf", "kind": "document", "deliveryWarning": None}
+        {"uploadName": "notes.rtf", "path": "uploads/notes.rtf", "kind": "document", "deliveryWarning": None, "uploadChatId": None}
     ]
 
 
@@ -419,7 +419,7 @@ def test_a_successful_data_upload_registers_an_attachment_chip_too():
       })();
     """)
     assert out["addUploadedCalls"] == [
-        {"uploadName": "q1.csv", "path": "uploads/q1.csv", "kind": "data", "deliveryWarning": None}
+        {"uploadName": "q1.csv", "path": "uploads/q1.csv", "kind": "data", "deliveryWarning": None, "uploadChatId": None}
     ]
 
 

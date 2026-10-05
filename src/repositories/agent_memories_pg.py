@@ -120,7 +120,7 @@ class AgentMemoriesPgRepository:
                 )
         return [dict(r) for r in rows]
 
-    def approve(self, id: str) -> None:
+    def approve(self, id: str, content: str | None = None) -> None:
         with self._engine.begin() as conn:
             owner = conn.execute(sa.text("SELECT agent_id FROM agent_memories WHERE id = :id"), {"id": id}).scalar()
             if owner is None:
@@ -132,12 +132,12 @@ class AgentMemoriesPgRepository:
                     sa.text(
                         """
                         UPDATE agent_memories
-                        SET status = 'active', activated_at = :now
+                        SET status = 'active', activated_at = :now, content = COALESCE(:content, content)
                         WHERE id = :id AND status = 'pending'
                         RETURNING agent_id, replaces_id
                         """
                     ),
-                    {"now": now, "id": id},
+                    {"now": now, "id": id, "content": content},
                 )
                 .mappings()
                 .first()
@@ -146,6 +146,60 @@ class AgentMemoriesPgRepository:
                 return
             _retire_lineage(
                 conn, agent_id=activated["agent_id"], replaced=activated["replaces_id"], keep_id=id, now=now
+            )
+
+    def revert(self, id: str) -> None:
+        with self._engine.begin() as conn:
+            owner = conn.execute(sa.text("SELECT agent_id FROM agent_memories WHERE id = :id"), {"id": id}).scalar()
+            if owner is None:
+                return
+            _lock_agent_memories(conn, owner)
+            reverted = (
+                conn.execute(
+                    sa.text(
+                        """
+                        UPDATE agent_memories
+                        SET status = 'pending', activated_at = NULL
+                        FROM (
+                            SELECT id AS note_id, activated_at AS was_activated_at
+                            FROM agent_memories
+                            WHERE id = :id AND status = 'active'
+                            FOR UPDATE
+                        ) AS prior
+                        WHERE agent_memories.id = prior.note_id
+                        RETURNING agent_memories.agent_id, agent_memories.replaces_id, prior.was_activated_at
+                        """
+                    ),
+                    {"id": id},
+                )
+                .mappings()
+                .first()
+            )
+            if reverted is None or not reverted["replaces_id"] or reverted["was_activated_at"] is None:
+                return
+            conn.execute(
+                sa.text(
+                    """
+                    WITH RECURSIVE lineage(id) AS (
+                        SELECT CAST(:replaced AS TEXT)
+                        UNION
+                        SELECT m.id FROM agent_memories m
+                        JOIN lineage l ON m.replaces_id = l.id
+                        WHERE m.agent_id = :agent_id
+                    )
+                    UPDATE agent_memories
+                    SET status = 'active', archived_at = NULL
+                    WHERE agent_id = :agent_id AND status = 'archived' AND id <> :id
+                      AND archived_at = :retired_at
+                      AND id IN (SELECT id FROM lineage)
+                    """
+                ),
+                {
+                    "replaced": reverted["replaces_id"],
+                    "agent_id": reverted["agent_id"],
+                    "retired_at": reverted["was_activated_at"],
+                    "id": id,
+                },
             )
 
     def archive(self, id: str) -> None:
