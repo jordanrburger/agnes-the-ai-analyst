@@ -488,6 +488,7 @@ def test_interactive_owner_session_allowed_via_real_auth(passthrough, sessions):
     assert r.status_code == 200, r.text
     assert passthrough.token_calls == ["analyst1"]
     assert passthrough.runner.calls[0]["bq"].user_id == "analyst1"
+    assert passthrough.claims == [("sess_web", "analyst1")]
 
 
 def test_delegated_child_of_agent_pat_session_refused(passthrough, sessions):

@@ -778,6 +778,8 @@ def records_for_session_ids(
             continue
         if _owned_by_system_identity(repo_bundle, getattr(session, "user_email", None)):
             continue
+        if getattr(session, "private_since", None) is not None:
+            continue
         sessions_by_id[sid] = session
     resolved_ids = list(sessions_by_id.keys())
     if not resolved_ids:

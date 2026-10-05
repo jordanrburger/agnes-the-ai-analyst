@@ -1596,6 +1596,11 @@ CATALOG: dict[str, AuditEvent] = {
         "auth",
         "A user's attempt to connect their own source account, through the connect flow or Google sign-in, was refused (identity mismatch, cross-session or replayed state).",
     ),
+    "source_access.session_private": AuditEvent(
+        "source_access.session_private",
+        "mutation",
+        "A chat session became private to its starter before its first read under their own source credential.",
+    ),
     "source_access.disconnect": AuditEvent(
         "source_access.disconnect",
         "mutation",

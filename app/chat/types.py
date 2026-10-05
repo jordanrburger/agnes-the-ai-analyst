@@ -108,6 +108,7 @@ class ChatSession:
     #: reads None back for every row.
     profile_context: Optional[dict] = None
     origin: Optional[str] = None
+    private_since: datetime | None = None
 
 
 @dataclass

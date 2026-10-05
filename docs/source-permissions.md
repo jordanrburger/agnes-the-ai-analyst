@@ -17,7 +17,9 @@ passthrough data (no snapshot, scan, materialized table or cache shared
 between people) and never fall back to the service identity: every case they
 cannot serve under the person's own credential is a structured refusal (see
 [Refusals](#refusals)). What a person was shown does persist in places scoped
-to that person, and three features can carry it on to other people; see
+to that person. A chat session becomes private to its starter before its
+first read as them (see [Private sessions](#private-sessions)); agent memory
+and what an agent publishes can still carry rows on to other people; see
 [Limits and trade-offs](#limits-and-trade-offs).
 
 This page is the operator and user reference. The formal model is
@@ -640,7 +642,7 @@ whatever mode its neighbours have.
 |---|---|
 | `POST /api/query`, `agnes query`, MCP `query` | runs as the person |
 | Artifact live data, viewer mode | runs as the viewer |
-| Data apps in viewer identity | run as the viewer (refused inside a refused session, below) |
+| Data apps in viewer identity | run as the viewer inside Agnes; the app receives the rows, never the credential (refused inside a refused session and under view-as, below) |
 | `GET /api/v2/sample/{table_id}` (`agnes describe`, MCP `describe`) | runs as the person; a billed `jobs.query` with the same cap, never cached |
 | `POST /api/v2/scan`, `/api/v2/scan/estimate`, `agnes snapshot create`, `agnes query --remote --auto-snapshot` | refused `local_copy_forbidden`: a snapshot is a copy |
 | Artifact live data, shared (owner) mode | refused `passthrough_path_unsupported` when the artifact reads a passthrough table: shared data needs a service account (a later phase); use viewer mode. A snapshot stored before the change is refused too, on the reader host, public and password links, REST and MCP, and the reader host's data listing (`GET /p/{share_id}/data`) withholds its row counts, truncation flags and errors |
@@ -664,7 +666,11 @@ A passthrough read needs exactly one person. These are refused
 - service accounts and system identities;
 - agent PATs and hosted data-app (`data-app:<slug>`) tokens;
 - users authenticated by the Keboola `X-StorageApi-Token` header;
-- an admin using view-as;
+- an admin using view-as, on the main host and on the artifact reader host
+  alike: the view-as actor travels with the request (the main host's
+  identity, the reader host's data token) to the check, cached viewer rows of
+  a passthrough artifact are not served under view-as, and no data-app
+  viewer token is minted while any BigQuery table reads as passthrough;
 - a co-session (shared) credential.
 
 A plain user PAT and a browser session are the person. An agent run by
@@ -684,6 +690,7 @@ session whose origin is refused answer `principal_unresolvable` with a
 | routed or service Slack thread (`slack_routed`), which answers everyone in a channel as the agent's owner | refused; ask in a direct message |
 | a Slack channel thread (`slack_thread`), even one a person started: everyone in the channel reads it | refused; ask in a direct message |
 | driven by anyone other than the person who started it (`foreign_driver`) | refused from then on, including the starter's own later turns |
+| shared by its starter with someone else (`shared`, set by an invite) | refused from then on |
 | started by an agent webhook trigger (`webhook`) or an artifact watch (`artifact_watch`) | refused; nobody is asking in person. Ask the question yourself in a new conversation |
 | service credential (`service`) | refused |
 | sessions with no recorded origin | mapped by surface: web chat reads as `session`, a Slack direct message as `slack_dm`; agent-API and other API sessions, Teams and Slack threads are refused |
@@ -710,6 +717,40 @@ Related guards:
 - Artifact viewer-mode data backed by BigQuery, cached rows included, is
   checked against the session before it is served.
 
+### Private sessions
+
+A read under a person's delegated credential is allowed outside any chat
+session for a caller who is that person (`/api/query`, `agnes query`, MCP
+`query` outside chat, `/api/v2/sample`), and inside a chat session only when
+the session is **private**: only its starter can read it, drive it or receive
+its results. One `UPDATE … RETURNING` marks the session private
+(`chat_sessions.private_since`) before the credential's token is fetched, so
+before any result exists, and the mark is never removed. The read is allowed
+only when, in that same statement:
+
+1. the person reading is the session's starter;
+2. the session's origin reads as a person (the allowed list above);
+3. it is not a co-session and nobody but the starter is a live participant;
+4. it has no agent, or the agent's owner is the starter (a grantee's session
+   on someone else's agent is readable by that owner and its agent PAT, so it
+   is never private);
+5. it is not a Slack channel thread.
+
+Otherwise the read is refused `403 session_not_private`. The claim is checked
+again when BigQuery returns, before the rows are released.
+
+| Entry point | Private session | Answer |
+|---|---|---|
+| `GET /api/v1/sessions/{id}`, `/artifacts`, `/artifacts/{aid}`, and every drive route (`/messages`, approvals, questions, cancel, delete) | caller is not the starter (an agent PAT counts as its agent's owner) | `404 session_not_found`, as for any session the caller cannot see |
+| `POST /api/chat/{id}/invite` | the conversation to share | `403 session_private`; sharing a conversation that is not private first marks it `shared`, so a later delegated read in it is refused |
+| `POST /api/chat/{id}/join-ticket`, WebSocket `/api/chat/sessions/{id}/join`, `POST /api/chat/{id}/fork` by anyone but the starter | | `403 session_private` (the WebSocket closes `4403 session_private`) |
+| Agent run close (web chat, `/responses`, background jobs) | | the run's `summary` is not stored |
+| Conversation corpus (`GET /api/admin/conversations/corpus`, the push sink, session facets) | | the session is left out |
+
+A web co-drive participant's turn marks the session `foreign_driver`, as the
+API drive path does, so a delegated read in it is refused from then on; the
+participant's existence already keeps the session from becoming private.
+
 ## Refusals
 
 Every refusal has the same shape (HTTP 403 unless noted):
@@ -729,6 +770,8 @@ query.
 | `credential_missing` | the person never connected | connect (`connect_url` in the body), then retry |
 | `credential_expired` | Google refused to refresh the grant (revoked, or killed by session control) | reconnect (`connect_url`), then retry |
 | `principal_unresolvable` | no single person behind the request (service credential, agent PAT, refused chat session, view-as) | make the request as a signed-in person, or start a new conversation of your own |
+| `session_not_private` | a delegated read inside a chat session that cannot be private to the reader: shared, co-driven, joined, someone else's agent, a Slack channel thread, or a reader who is not the starter (see [Private sessions](#private-sessions)) | start your own conversation and ask there |
+| `session_private` | sharing, joining or forking a conversation that already read data as its starter | only the starter can use it; start a new conversation to share |
 | `identity_mismatch` | at connect: the Google account is not the Agnes account (shown on [My connections](/me/connections) as `connect_error=identity_mismatch`, not as a JSON body) | connect the Google account that matches your sign-in |
 | `cross_source_passthrough_unsupported` (400) | a passthrough table mixed with another source in one statement | query the BigQuery tables on their own |
 | `enforcement_unresolvable` (503, `Retry-After`) | Agnes cannot work out the table's mode right now (see [When a mode cannot be worked out](#when-a-mode-cannot-be-worked-out)); nothing ran | retry; if it persists, an admin checks the BigQuery connections and the table's mode |
@@ -774,7 +817,9 @@ id.
     of their chat messages on the server. Later BigQuery revocations do not
     remove them.
   - **Server-side session corpora.** Session analysis and other features
-    that read chat history read these rows as well.
+    that read chat history read these rows as well, except that a private
+    session is left out of the conversation corpus export and the session
+    facet walk.
   - **The per-viewer artifact cache.** Viewer-mode live data is cached per
     viewer for two refresh intervals of the artifact. Until the entry
     expires it can still be served to that viewer, even after BigQuery
@@ -782,18 +827,21 @@ id.
   - **Uploaded Claude Code transcripts.** `agnes push` uploads them, and
     they can hold a person's passthrough results. This is an accepted limit
     of this phase.
-- **Three features can carry one person's rows to other people.** None is
-  refused in this phase; tracking where a row came from (provenance) is a
+- **Delegated reads only in private sessions.** A shared conversation,
+  someone else's shared agent and a Slack channel thread cannot read as a
+  person at all (`session_not_private`); a session that did read as its
+  starter stays private to them for good. See
+  [Private sessions](#private-sessions).
+- **Two features can still carry one person's rows to other people.** Neither
+  is refused in this phase; tracking where a row came from (provenance) is a
   later phase:
-  - **Agent memory notebooks.** An agent run by someone other than its
-    owner reads as that person; with `memory_write_mode` `auto` or `propose`
-    the run can write a note holding those rows, and active notes are put
-    into every later run of the agent, for the owner and every other caller.
+  - **Agent memory notebooks.** In a private session on the starter's own
+    agent, with `memory_write_mode` `auto` or `propose`, the run can write a
+    note holding those rows, and active notes are put into every later run of
+    the agent, for every other caller the owner shares it with.
   - **Published artifacts and static content.** An agent can build an
-    artifact from the person's rows in their session and publish it to
-    groups or a public link.
-  - **Shared and co-driven conversations.** Tool results hold the rows the
-    starter was shown; everyone the conversation is shared with sees them.
+    artifact from the person's rows in their private session and publish it
+    to groups or a public link.
 - **No pre-execution estimate.** The cost guard is BigQuery's own
   `maximumBytesBilled`. A sample bills a real query.
 - **No cross-source joins** with a passthrough table in one statement, and no
@@ -810,8 +858,11 @@ id.
   until service accounts granted by an admin arrive in a later phase.
 - **Schema metadata** is still read under the service identity, so table and
   column names are visible to anyone Agnes grants the table to.
-- **Viewer-identity data apps** run their author's code with the viewer's
-  credential. That is inherent to viewer mode; publish only apps you trust.
+- **Viewer-identity data apps** read passthrough tables with the viewer's own
+  login, through Agnes: the delegated credential never reaches the container,
+  but the app's code receives exactly the rows the viewer may read and
+  decides where they go. That is inherent to viewer mode; publish only apps
+  you trust.
 - **Daily byte quota** under-counts queries over row-level-security tables,
   because BigQuery does not report their bytes.
 - **Non-admins name tables by catalog name** on the service path while any
@@ -832,6 +883,7 @@ id.
 |---|---|
 | `source_access.connect` / `source_access.connect_refused` | a person connected, or a connect callback or Google sign-in was refused for a security reason; `params.source` on `connect` is `connect` or `google_sign_in` |
 | `source_access.disconnect` | a person disconnected |
+| `source_access.session_private` | a chat session became private to its starter before its first delegated read (`resource` names the session) |
 | `source_access.token_refresh_failed` | a refresh failed: a revoked grant (the credential is marked expired) or a transient failure (nothing is marked) |
 | `source_access.credential_rejected` | BigQuery rejected the person's token during a read even after renewing it; `params.invalidated` says whether the stored token's expiry was moved to now so the next request refreshes it (false when a reconnect won the race or the write failed). The credential is never marked expired by this |
 | `source_access.materialize_skipped` | the materialize pass skipped a `materialized` BigQuery table because it reads as passthrough |

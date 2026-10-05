@@ -21,6 +21,7 @@ ORIGINS: frozenset[str] = frozenset(
         "foreign_driver",
         "webhook",
         "artifact_watch",
+        "shared",
         UNKNOWN_AGENT_API,
         UNKNOWN_SLACK_THREAD,
         UNKNOWN_ORIGIN,
@@ -54,6 +55,10 @@ _SLACK_THREAD_HINT = (
     "Everyone in this Slack channel reads this thread. Reads under a person's own source identity "
     "are not available in it; ask in a direct message instead."
 )
+_SHARED_HINT = (
+    "This conversation has been shared with someone else. Reads under a person's own source identity "
+    "are not available in it any more; start a new conversation of your own."
+)
 _TRIGGER_HINT = (
     "This conversation was started by a webhook or an artifact watch, not by a person asking. "
     "Reads under a person's own source identity are not available to it; ask the question "
@@ -65,6 +70,7 @@ _HINTS = {
     "slack_routed": _SLACK_ROUTED_HINT,
     UNKNOWN_SLACK_THREAD: _SLACK_ROUTED_HINT,
     "slack_thread": _SLACK_THREAD_HINT,
+    "shared": _SHARED_HINT,
     "foreign_driver": _FOREIGN_DRIVER_HINT,
 }
 

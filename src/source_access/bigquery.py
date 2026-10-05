@@ -7,8 +7,9 @@ from typing import TYPE_CHECKING
 
 from connectors.bigquery.access import BqAccess, BqAccessError, BqProjects, BqQueryTimeout, get_bq_access
 from src.source_access.credentials import get_valid_access_token, refreshed_access_token
-from src.source_access.principal import resolve_passthrough_human
+from src.source_access.principal import PassthroughHuman, resolve_passthrough_human
 from src.source_access.refusals import SourceAccessRefusal
+from src.source_access.session_audience import claim_private
 
 if TYPE_CHECKING:
     import pyarrow as pa
@@ -19,10 +20,21 @@ _CONNECTION = "bigquery"
 
 
 class UserBqAccess(BqAccess):
-    def __init__(self, projects: BqProjects, *, user_id: str, credential_generation: int, **kwargs) -> None:
+    def __init__(
+        self,
+        projects: BqProjects,
+        *,
+        user_id: str,
+        credential_generation: int,
+        person: PassthroughHuman | None = None,
+        session_id: str | None = None,
+        **kwargs,
+    ) -> None:
         super().__init__(projects, **kwargs)
         self.user_id = user_id
         self.credential_generation = credential_generation
+        self.person = person
+        self.session_id = session_id
 
 
 def _renewing_credentials(user_id: str, token: str, generation: int, quota_project_id: str):
@@ -44,11 +56,12 @@ def _renewing_credentials(user_id: str, token: str, generation: int, quota_proje
     return held["credentials"]
 
 
-def user_bq_access(user) -> BqAccess:
+def user_bq_access(user, *, session_id: str | None) -> BqAccess:
     human = resolve_passthrough_human(user)
     projects = get_bq_access().projects
     if not projects.billing:
         raise BqAccessError("not_configured", "BigQuery project not configured")
+    claim_private(session_id, human)
     token, generation = get_valid_access_token(human.user_id, connection_key=_CONNECTION)
 
     from google.cloud import bigquery
@@ -66,6 +79,8 @@ def user_bq_access(user) -> BqAccess:
         projects,
         user_id=user_id,
         credential_generation=generation,
+        person=human,
+        session_id=session_id,
         client_factory=_client_factory,
         duckdb_session_factory=_forbidden_duckdb_session,
     )
@@ -131,6 +146,8 @@ def run_user_query_to_arrow(
     else:
         rows = job.result()
     table = rows.to_arrow(create_bqstorage_client=False)
+    if bq.person is not None:
+        claim_private(bq.session_id, bq.person)
     return table, _job_info(client, job, location)
 
 

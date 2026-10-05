@@ -97,7 +97,7 @@ from src.repositories import (
     user_journey_repo,
 )
 from src.session_purge import PurgeReport, purge_chat_sessions
-from src.source_access.session_origin import origin_for_request
+from src.source_access.session_origin import mark_driven_by_foreign_principal, origin_for_request
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -3666,6 +3666,11 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
     if not any(p.user_email == participant_email and p.left_at is None for p in parts):
         await ws.close(code=4403, reason="not_a_live_participant")
         return
+    joined = repo.get_session(session_id)
+    if joined is not None and getattr(joined, "private_since", None) is not None:
+        await ws.close(code=4403, reason="session_private")
+        return
+    drives_for_someone_else = joined is None or (joined.user_email or "").lower() != participant_email.lower()
 
     await ws.accept()
     # CRITICAL fix (2026-07-18): same seat-before-replay gate as ws_stream
@@ -3715,6 +3720,8 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     )
                     if composed is None:
                         continue
+                    if drives_for_someone_else:
+                        await asyncio.to_thread(mark_driven_by_foreign_principal, session_id)
                     await _deliver_user_msg(
                         ws, mgr, session_id, composed, sender_email=participant_email, client_msg_id=client_msg_id
                     )

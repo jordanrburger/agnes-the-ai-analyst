@@ -19,6 +19,8 @@ REASONS: frozenset[str] = frozenset(
         "source_unavailable",
         "mixed_enforcement_unsupported",
         "enforcement_unresolvable",
+        "session_not_private",
+        "session_private",
     }
 )
 
@@ -42,6 +44,13 @@ _DEFAULT_HINT: dict[str, str] = {
     "enforcement_unresolvable": (
         "Agnes could not work out whose identity reads this BigQuery data right now, so nothing was read. "
         "Retry in a moment; if it keeps failing, an admin checks the BigQuery connections and table settings."
+    ),
+    "session_not_private": (
+        "Shared or co-driven conversations, and conversations someone else can read, cannot read data as you. "
+        "Start your own conversation and ask there."
+    ),
+    "session_private": (
+        "This conversation read data as the person who started it, so only they can read, share or join it."
     ),
     "mixed_enforcement_unsupported": (
         "This statement reads BigQuery tables that run under different identities: some as each person "

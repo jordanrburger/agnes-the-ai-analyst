@@ -62,9 +62,18 @@ renews your access while the query runs.
   - a conversation an automation started, such as a webhook or an artifact
     watch;
   - a Slack channel thread, even one you started: everyone in the channel reads it;
-  - a conversation someone else has taken over.
+  - a conversation someone else has taken over, joined or been invited to;
+  - a conversation with an agent someone else owns and shared with you,
+    because its owner can read it.
 
   Start a new conversation of your own, or ask in a direct message.
+- **A conversation that read BigQuery as you becomes private.** From its
+  first such answer on, only you can open, continue or share it: an invite
+  or a join is refused, an agent's owner cannot read it, its run history
+  keeps no summary of the answer, and it is left out of conversation
+  exports. Agent memory is the exception: a note your own agent writes from
+  the rows can reach the agent's other users, so keep data out of notes on
+  agents you share.
 - **Name tables the way the catalog lists them.** A question over tables that
   use the shared account must use the table names `agnes catalog` shows, not
   BigQuery paths such as `dataset.table` or a name in backticks. Write an

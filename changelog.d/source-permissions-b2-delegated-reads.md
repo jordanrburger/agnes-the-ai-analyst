@@ -4,11 +4,30 @@
   policies apply per person and Agnes can only narrow them. Live reads that
   answered `409 passthrough_reads_unavailable` (`/api/query`, `agnes query`,
   MCP `query`, catalog samples, viewer-mode artifact live data,
-  viewer-identity data apps) now run as the person. Three features can still
-  carry one person's rows to others and are not refused in this release: agent
-  memory notebooks, published artifacts or static content an agent builds from
-  the rows, and shared or co-driven conversations. Postgres app-state only.
+  viewer-identity data apps) now run as the person. Postgres app-state only.
   See `docs/source-permissions.md`.
+- **A chat session that reads data as its starter becomes private to them.**
+  Before the first such read, one atomic update marks the session private;
+  from then on only the starter can read, drive, share or join it: the agent's
+  owner and agent PATs get `404 session_not_found` on `/api/v1/sessions/{id}`
+  and its artifacts, invite, join and fork answer `403 session_private`, run
+  history stores no summary of the answer, and the conversation corpus export
+  and session facets leave it out. A read in a session that cannot be private
+  (shared or co-driven conversations, someone else's shared agent, Slack
+  channel threads) is refused `403 session_not_private`; inviting someone into
+  a conversation marks it `shared` first, so the two can never both happen.
+  A web co-drive participant's turn marks the session `foreign_driver`, as the
+  API drive path does. Audit action `source_access.session_private`. Agent
+  memory notebooks and artifacts an agent publishes from the rows can still
+  carry them to others and are not refused in this release.
+- **View-as never reads as the viewed-as person.** The view-as actor travels
+  with the request to the check on the main host and the artifact reader host
+  alike: a viewer-mode refresh and cached viewer rows of an artifact that
+  reads passthrough BigQuery are refused `principal_unresolvable` under
+  view-as, and no data-app viewer token is minted under view-as while any
+  BigQuery table reads as passthrough. A viewer-identity data app reads
+  passthrough tables with the viewer's own login through Agnes; its code
+  receives exactly the rows the viewer may read, never the credential.
 - **Signing in another way connects BigQuery in the next step.** After a
   browser sign-in through single sign-on (including Okta), Microsoft,
   Keboola, an email link or a password, a person without an active BigQuery
@@ -92,6 +111,10 @@
   Older web chats and Slack direct messages read as their owner.
 
 ### Internal
+- New Alembic revision `0203_chat_session_private_since`:
+  `chat_sessions.private_since`, set once by the claim that makes a session
+  private before its first delegated read. The TLA+ model `SessionFlow.tla`
+  pins the private-session rule.
 - New Alembic revision `0202_source_cred_generation_seq`: the credential
   generation comes from the sequence `source_user_credentials_generation_seq`
   (existing rows renumbered from it), so a disconnect and reconnect never

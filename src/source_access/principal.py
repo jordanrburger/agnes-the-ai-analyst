@@ -6,6 +6,11 @@ from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 from src.source_access.refusals import SourceAccessRefusal
 
 _DATA_APP_SCOPE_PREFIX = "data-app"
+READ_ACTOR_KEY = "_passthrough_read_actor"
+VIEW_AS_HINT = (
+    "You are viewing Agnes as another person. Reads under their own source identity are not available "
+    "in view-as; exit view-as and read as yourself, or ask them."
+)
 
 
 @dataclass(frozen=True)
@@ -14,10 +19,50 @@ class PassthroughHuman:
     email: str
 
 
-def _refuse(user_id: object) -> SourceAccessRefusal:
+def _refuse(user_id: object, hint: str | None = None) -> SourceAccessRefusal:
     return SourceAccessRefusal(
-        "principal_unresolvable", user_id=user_id if isinstance(user_id, str) and user_id else None
+        "principal_unresolvable", hint=hint, user_id=user_id if isinstance(user_id, str) and user_id else None
     )
+
+
+@dataclass(frozen=True)
+class ReadActor:
+    actor_user_id: str | None
+    subject_user_id: str | None
+    via: str
+
+
+def with_read_actor(user: dict, *, actor_user_id: str | None, via: str) -> dict:
+    marked = dict(user)
+    marked[READ_ACTOR_KEY] = {"actor_user_id": actor_user_id, "subject_user_id": user.get("id"), "via": via}
+    return marked
+
+
+def read_actor(user: object) -> ReadActor | None:
+    if not isinstance(user, dict):
+        return None
+    carried = user.get(READ_ACTOR_KEY)
+    if not isinstance(carried, dict):
+        return None
+    return ReadActor(
+        actor_user_id=carried.get("actor_user_id"),
+        subject_user_id=carried.get("subject_user_id"),
+        via=str(carried.get("via") or ""),
+    )
+
+
+def is_view_as(user: object) -> bool:
+    actor = read_actor(user)
+    if actor is not None and (not actor.actor_user_id or actor.actor_user_id != actor.subject_user_id):
+        return True
+    from app.auth.view_as import active_ticket
+
+    return active_ticket() is not None
+
+
+def refuse_view_as(user: object) -> SourceAccessRefusal:
+    actor = read_actor(user)
+    return _refuse(actor.actor_user_id if actor is not None else None, VIEW_AS_HINT)
 
 
 def _human(user_id: object, email: object) -> PassthroughHuman:
@@ -81,7 +126,9 @@ def resolve_passthrough_human(user) -> PassthroughHuman:
 
         ticket = active_ticket()
         if ticket is not None:
-            raise _refuse(ticket.viewer_user_id)
+            raise _refuse(ticket.viewer_user_id, VIEW_AS_HINT)
+        if is_view_as(user):
+            raise refuse_view_as(user)
         if _is_service_credential(user) or not _is_person(user):
             raise _refuse(user.get("id"))
         return _human(user.get("id"), user.get("email"))

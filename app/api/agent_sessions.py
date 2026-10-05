@@ -466,7 +466,10 @@ def require_session_principal(
     if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
         raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
 
-    return SessionRuntimePrincipal(user=user, agent=agent, session=session)
+    principal = SessionRuntimePrincipal(user=user, agent=agent, session=session)
+    if getattr(session, "private_since", None) is not None and _drives_someone_elses_session(principal):
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+    return principal
 
 
 def require_driving_session_principal(

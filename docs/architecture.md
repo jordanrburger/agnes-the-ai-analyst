@@ -860,6 +860,15 @@ app (the new
 or MCP `data_app_set_data_identity`. Full rationale:
 [`docs/superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md`](superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md).
 
+With a BigQuery table in `passthrough` enforcement mode, a viewer-identity
+app's reads of it run inside Agnes under the viewer's own delegated Google
+credential (`src/source_access/bigquery.py`); the credential never reaches the
+container, only result rows do. The app's code therefore receives exactly the
+rows the viewer may read, and the author's code decides where they go next.
+Under admin view-as the proxy mints no `X-Agnes-Viewer-Token` while any
+BigQuery table reads as passthrough (`403 principal_unresolvable`). See
+[`source-permissions.md`](source-permissions.md#limits-and-trade-offs).
+
 That token's `data-app:<slug>` scope is enforced fail-closed in
 `app/auth/pat_resolver.py`: it is admitted only on the app data surface —
 `/api/query`, `/api/data`, the `/api/catalog` read routes, `/api/metrics`,

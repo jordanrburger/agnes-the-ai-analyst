@@ -83,6 +83,14 @@ all teams side by side, because Viewer would quietly show some people fewer
 rows than the chart is meant to compare. {{ brand }} only tells you about the
 rules; it never switches the mode for you.
 
+Where BigQuery reads as each person (see
+[Connecting your Google account for BigQuery](/documentation/connect-bigquery-account)), a
+Viewer app reads BigQuery with the viewer's own Google account. The app never
+receives that account's credentials, only the rows: an app's code gets
+exactly the rows the person viewing it may read, so publish Viewer apps only
+from authors you trust. An admin viewing {{ brand }} as someone else cannot
+open such an app's data in that person's name.
+
 ## Collecting data: app-owned tables
 
 A form or survey app can save what people submit into its own tables.

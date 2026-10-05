@@ -109,6 +109,7 @@ from src.repositories import (
     llm_usage_repo,
 )
 from src.repositories.agent_runs_pg import MAX_LIMIT as MAX_RUN_LIMIT
+from src.source_access import session_audience
 from src.source_access.session_origin import origin_for_request
 from src.wallet.mandates import MandateRefused, MandateSpec, check_mandate_request
 
@@ -663,7 +664,9 @@ def _close_sync_run(
         agent_runs_repo().close_run,
         run_id,
         status,
-        summary=summarize_answer(run_result.get("answer")) if ok else None,
+        summary=summarize_answer(run_result.get("answer"))
+        if ok and not session_audience.is_private(run_result.get("chat_id"))
+        else None,
         session_id=run_result.get("chat_id"),
         outcome=outcome,
         attention_reason=attention_reason,

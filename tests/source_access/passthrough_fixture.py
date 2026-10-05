@@ -120,6 +120,8 @@ def passthrough(seeded_app, monkeypatch):
         return f"tok-{user_id}", 1
 
     monkeypatch.setattr(sa_bq, "get_valid_access_token", _token)
+    claims: list[tuple[str | None, str]] = []
+    monkeypatch.setattr(sa_bq, "claim_private", lambda session_id, person: claims.append((session_id, person.user_id)))
 
     def _no_dry_run(*a, **k):
         raise AssertionError("_bq_dry_run_bytes (jobs.insert) ran in passthrough mode")
@@ -142,6 +144,7 @@ def passthrough(seeded_app, monkeypatch):
         analytics=analytics,
         runner=runner,
         token_calls=token_calls,
+        claims=claims,
         monkeypatch=monkeypatch,
         seeded=seeded_app,
     )

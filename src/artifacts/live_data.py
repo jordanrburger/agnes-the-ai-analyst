@@ -273,6 +273,8 @@ class LiveDataService:
                 f"this artifact has no query named {name!r}",
                 hint="GET /p/{share_id}/data lists the queries this artifact publishes",
             )
+        if mode == "viewer" and viewer is not None:
+            self.refuse_view_as_passthrough(artifact, viewer)
         if mode == "viewer":
             cached = self._viewer_cached(artifact, viewer) if viewer else None
             if cached is None or viewer is None:
@@ -537,6 +539,7 @@ class LiveDataService:
 
     def refresh_viewer(self, artifact: dict, *, viewer: dict, http_request: Any = None) -> dict:
         self._require_mode(artifact, "viewer")
+        self.refuse_view_as_passthrough(artifact, viewer)
         self.require_person_session(artifact, viewer, http_request)
         if not self.manifest(artifact).queries:
             raise _no_queries()
@@ -655,6 +658,12 @@ class LiveDataService:
             "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
             "refreshed": True,
         }
+
+    def refuse_view_as_passthrough(self, artifact: dict, viewer: Any) -> None:
+        from src.source_access.principal import is_view_as, refuse_view_as
+
+        if is_view_as(viewer) and self._reads_passthrough_bigquery(artifact):
+            raise refuse_view_as(viewer)
 
     def require_person_session(self, artifact: dict, viewer: Any, http_request: Any) -> None:
         if http_request is None:

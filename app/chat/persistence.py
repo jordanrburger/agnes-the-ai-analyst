@@ -508,6 +508,32 @@ class ChatRepository:
             return self._sessions_pg.escalate_origin(chat_id, origin, keep=keep)
         return False
 
+    def claim_private(
+        self,
+        chat_id: str,
+        user_id: str,
+        *,
+        allowed_origins: list[str],
+        legacy_surfaces: list[str],
+        legacy_slack: str,
+    ) -> bool | None:
+        if self._sessions_pg is None:
+            from src.repository_errors import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("private chat sessions")
+        return self._sessions_pg.claim_private(
+            chat_id,
+            user_id,
+            allowed_origins=allowed_origins,
+            legacy_surfaces=legacy_surfaces,
+            legacy_slack=legacy_slack,
+        )
+
+    def mark_shared(self, chat_id: str, origin: str, *, keep: tuple[str, ...]) -> bool:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.mark_shared(chat_id, origin, keep=keep)
+        return True
+
     def set_title(self, chat_id: str, title: str) -> None:
         """Persist a new title for a session. Safe to call after
         ``chat_messages`` rows exist — ``title`` is not part of any

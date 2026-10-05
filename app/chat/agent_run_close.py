@@ -283,6 +283,7 @@ def close_agent_run_for_job(
         # already `failed`: that status already has the owner's attention,
         # and demoting it here would overwrite the real failure reason.
         from src.agent_runs import failure_attention_reason, unattended_denial_outcome, unattended_denied_tool
+        from src.source_access import session_audience
 
         run_status, attention_reason = unattended_denial_outcome(result, run_status)
         if run_status == "failed":
@@ -294,7 +295,7 @@ def close_agent_run_for_job(
             repo.close_by_job_id,
             job["id"],
             run_status,
-            summary=summarize_answer(result.get("answer")),
+            summary=None if session_audience.is_private(session_id) else summarize_answer(result.get("answer")),
             session_id=session_id,
             outcome=outcome,
             attention_reason=attention_reason,

@@ -122,7 +122,7 @@ def bigquery_at(env, monkeypatch):  # noqa: F811
 
 
 def _read():
-    bq = sa_bq.user_bq_access({"id": "u1", "email": "u1@example.com"})
+    bq = sa_bq.user_bq_access({"id": "u1", "email": "u1@example.com"}, session_id=None)
     try:
         return sa_bq.run_user_query_to_arrow(bq, "SELECT 7 AS n", timeout_s=30)
     except SourceAccessRefusal:

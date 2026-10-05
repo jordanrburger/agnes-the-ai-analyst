@@ -5091,7 +5091,7 @@ def _passthrough_bq_or_none(
 ) -> _Passthrough | None:
     if _bigquery_enforcement_of(rows, user) != "passthrough":
         return None
-    from app.auth.session_binding import acting_user_id
+    from app.auth.session_binding import acting_user_id, request_chat_session_id
     from src.source_access import bigquery as _sa_bq
     from src.source_access.session_origin import assert_session_reads_as_person
 
@@ -5115,7 +5115,7 @@ def _passthrough_bq_or_none(
                 user_id=acting_user_id(user),
             )
     assert_session_reads_as_person(http_request, user)
-    bq = _sa_bq.user_bq_access(user)
+    bq = _sa_bq.user_bq_access(user, session_id=request_chat_session_id(http_request, user))
     cap = _default_remote_query_cap_bytes()
     return _Passthrough(bq=bq, inner_sql=inner_sql, max_bytes_billed=cap if cap > 0 else None)
 

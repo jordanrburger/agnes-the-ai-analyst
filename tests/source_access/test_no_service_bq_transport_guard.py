@@ -403,3 +403,40 @@ def test_each_named_behavioural_test_exists(entry):
     for node_id in BEHAVIOUR[entry]:
         relative_file, _, function = node_id.partition("::")
         assert function in _test_functions(relative_file), f"{node_id} does not exist"
+
+
+def _calls_named(tree: ast.AST, name: str) -> list[ast.Call]:
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            called = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+            if called == name:
+                found.append(node)
+    return found
+
+
+def test_every_delegated_read_names_its_chat_session_explicitly():
+    callers = []
+    for root in SCAN_ROOTS:
+        for path in (REPO_ROOT / root).rglob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for call in _calls_named(tree, "user_bq_access"):
+                callers.append((str(path.relative_to(REPO_ROOT)), call))
+    assert callers
+    for path, call in callers:
+        assert any(kw.arg == "session_id" for kw in call.keywords), f"{path}:{call.lineno} omits session_id="
+
+
+def test_the_session_is_claimed_private_before_the_token_is_fetched():
+    source = (REPO_ROOT / "src/source_access/bigquery.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "user_bq_access")
+    claim = _calls_named(fn, "claim_private")
+    token = _calls_named(fn, "get_valid_access_token")
+    assert claim and token
+    assert claim[0].lineno < token[0].lineno
+    run = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "run_user_query_to_arrow")
+    reclaim = _calls_named(run, "claim_private")
+    fetch = _calls_named(run, "to_arrow")
+    assert reclaim and fetch and reclaim[0].lineno > fetch[0].lineno

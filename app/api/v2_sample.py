@@ -244,6 +244,7 @@ def _fetch_bq_sample_as_user(
         _concurrent_slot_http,
         _default_remote_query_cap_bytes,
     )
+    from app.auth.session_binding import request_chat_session_id
     from connectors.bigquery.access import translate_bq_error
     from src.source_access import bigquery as sa_bq
     from src.source_access.session_origin import assert_session_reads_as_person
@@ -255,7 +256,7 @@ def _fetch_bq_sample_as_user(
     if job_info is not None:
         job_info["credential"] = "delegated"
     assert_session_reads_as_person(http_request, user)
-    user_bq = sa_bq.user_bq_access(user)
+    user_bq = sa_bq.user_bq_access(user, session_id=request_chat_session_id(http_request, user))
     data_project = project or user_bq.projects.data
     if not data_project:
         raise BqAccessError("not_configured", "BigQuery project not configured")

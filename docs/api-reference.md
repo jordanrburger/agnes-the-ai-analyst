@@ -6534,7 +6534,8 @@ accounts, system identities, agent and data-app PATs, Keboola header users
 and view-as are refused.
 
 Modes, prerequisites, which paths serve passthrough data and every refusal
-reason (`credential_missing`, `protected_in_source`, …) with its next step:
+reason (`credential_missing`, `protected_in_source`, `session_not_private`,
+`session_private`, …) with its next step:
 [`source-permissions.md`](source-permissions.md).
 
 - `GET /api/source-credentials/{connection}/connect` — browser navigation;
@@ -7052,6 +7053,8 @@ There is no artifact event on this stream. Sandbox artifacts are harvested by a 
 While the response is open the server emits an SSE comment line `: keepalive` every 15 s of silence — transport liveness only (proxies, the CLI's 320 s read timeout); it never counts as runner progress. A turn with a card pending gets its idle allowance stretched to that card's `timeout_seconds` plus a 30 s grace, never shortened below the default idle window.
 
 `GET /api/v1/sessions/{id}` — `{session_id, agent_id, state, messages: [...]}` — session state (`active`/`archived`) plus full message history.
+
+A session that has read BigQuery under its starter's own credential is private to the starter: every `/api/v1/sessions/{id}` route answers anyone else (the agent's owner, an agent PAT of an agent the starter does not own) `404 session_not_found`, and its runs store no `summary`. A delegated read in a session that cannot be private (someone else's agent, a shared or co-driven conversation) answers `403 session_not_private`. See [`source-permissions.md`](source-permissions.md#private-sessions).
 
 `POST /api/v1/sessions/{id}/cancel` — `202 {}` — cancels the in-flight turn (if any); the session itself is preserved (contrast `DELETE`, which archives it).
 

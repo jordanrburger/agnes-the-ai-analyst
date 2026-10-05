@@ -227,6 +227,9 @@ def test_the_fork_routes_write_the_inherited_origin(monkeypatch):
         def get_session_participants(self, sid):
             return [SimpleNamespace(user_email="v@x", left_at=None)]
 
+        def get_session(self, sid):
+            return SimpleNamespace(user_email="v@x", private_since=None)
+
         def fork_co_session_to_private(self, **kw):
             calls.append(kw)
             return "new"

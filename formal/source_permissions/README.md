@@ -63,3 +63,18 @@ code.
 | `CredentialLifecycle__cooldown.cfg` | `EXPECT: violation NoInheritedCooldown` | pre-fix: the cooldown of the old credential refused the new one |
 | `CredentialLifecycle__revoke_fails.cfg` | `EXPECT: violation NoStaleToken` | pre-fix, with a failed revoke: an in-flight refresh wrote the old grant's token over the new row |
 | `CredentialLifecycle__lapse.cfg` | `EXPECT: violation HealthyNeverExpired` | pre-fix: a token that lapsed mid-query expired a healthy credential |
+
+## Where a passthrough result goes (`SessionFlow.tla`)
+
+A chat session in which the starter's delegated credential reads rows, and
+the people who could drive or read that session: a co-drive participant, an
+invitee, the shared agent's owner and its agent PAT. The header maps each
+action to the code.
+
+| Config | Verdict | What it pins |
+|---|---|---|
+| `SessionFlow.cfg` | clean | the code: a session is claimed private before its first delegated read, and a private session is the starter's alone (`NoForeignRequester`, `NoResultLeak`) |
+| `SessionFlow__codrive.cfg` | `EXPECT: violation NoForeignRequester` | pre-fix: a web co-drive participant's turn read under the starter's credential |
+| `SessionFlow__owner_reads.cfg` | `EXPECT: violation NoResultLeak` | pre-fix: the agent owner or its agent PAT read a grantee's transcript |
+| `SessionFlow__join_after_read.cfg` | `EXPECT: violation NoResultLeak` | pre-fix: someone invited after the read saw the rows in the shared transcript |
+| `SessionFlow__memory.cfg` | `EXPECT: violation NoResultLeak` | accepted limit: an agent memory note carries rows to the agent's next caller, private session or not |

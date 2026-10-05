@@ -81,6 +81,7 @@ from src.repositories import (
     use_pg,
     users_repo,
 )
+from src.source_access import session_audience
 from src.source_access.session_origin import inherited_origin
 
 if TYPE_CHECKING:  # import cost only where it is free
@@ -1965,7 +1966,9 @@ class ChatManager:
             status=status,
             # Only a turn that produced an answer has one to summarize; a
             # failed turn must not have a "what I did" invented for it.
-            summary=summarize_answer(frame.get("content")) if status == "succeeded" else None,
+            summary=summarize_answer(frame.get("content"))
+            if status == "succeeded" and not session_audience.is_private(live.chat_id)
+            else None,
             error_code=error_code,
             error_message=error_message,
             usage=usage,

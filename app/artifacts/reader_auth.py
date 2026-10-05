@@ -1171,7 +1171,12 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
     from src.artifacts.audience import require_audience
 
     require_audience(artifact, status_code=403)
-    return DataContext(artifact=artifact, user=dict(user), level=str(level), claims=claims)
+    reader = dict(user)
+    if claims.get("vas"):
+        from src.source_access.principal import with_read_actor
+
+        reader = with_read_actor(reader, actor_user_id=None, via="reader_host_view_as")
+    return DataContext(artifact=artifact, user=reader, level=str(level), claims=claims)
 
 
 def renew_data_token(request: Request, share_id: str) -> tuple[str, int]:

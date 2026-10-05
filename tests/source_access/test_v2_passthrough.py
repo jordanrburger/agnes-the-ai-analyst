@@ -84,6 +84,8 @@ def v2(seeded_app, monkeypatch):
         return f"tok-{user_id}", 1
 
     monkeypatch.setattr(sa_bq, "get_valid_access_token", _token)
+    claims: list[tuple[str | None, str]] = []
+    monkeypatch.setattr(sa_bq, "claim_private", lambda session_id, person: claims.append((session_id, person.user_id)))
 
     def _forbidden(*a, **k):
         raise AssertionError("a service-identity BigQuery path ran in passthrough mode")
@@ -107,6 +109,7 @@ def v2(seeded_app, monkeypatch):
         runner=runner,
         quota=quota,
         token_calls=token_calls,
+        claims=claims,
         monkeypatch=monkeypatch,
     )
     v2_sample._sample_cache.clear()
@@ -143,6 +146,7 @@ def test_sample_cache_bypassed_in_passthrough(v2):
     assert first.json()["rows"][0]["owner"] == "admin1"
     assert second.json()["rows"][0]["owner"] == "analyst1"
     assert third.json()["rows"][0]["owner"] == "admin1"
+    assert v2.claims == [(None, "admin1"), ("sess_none", "analyst1"), (None, "admin1")]
     assert len(v2.runner.calls) == 3
     assert v2_sample._sample_cache.get("bq.fin.ue|5") is None
 
