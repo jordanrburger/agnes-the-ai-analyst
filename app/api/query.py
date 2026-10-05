@@ -55,6 +55,7 @@ from src.access_policy import (
 from src.access_policy_udf import POLICY_UDF_NAMES
 from src.audit_helpers import client_kind_from_user
 from src.db import _open_duckdb, get_analytics_db_readonly
+from src.duckdb_sql_lexer import duckdb_sql_spans
 from src.query_deadline import arm_query_deadline
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 from src.rbac import get_accessible_tables, require_table_access
@@ -981,16 +982,6 @@ _SQL_IDENT_PATH = re.compile(
 )
 
 
-# DuckDB dollar-quoted string literal opener: `$$` or `$tag$`, where a tag
-# must start with a letter/underscore (matching DuckDB's own rule — verified
-# empirically: `$1$…$1$` is a parser error, `$tag1$…$tag1$` is not). Anchored
-# via `.match(sql, i)` (never `.search`), so this is one bounded attempt per
-# `$` encountered, not a scan — no catastrophic backtracking (security
-# playbook rule #5: the body has no nested/overlapping quantifiers, so a
-# failed match backtracks the trailing `\w*` at most once, linearly).
-_DOLLAR_QUOTE_OPEN_RE = re.compile(r"\$([A-Za-z_]\w*)?\$")
-
-
 class _UnterminatedSqlLiteralError(ValueError):
     """A quoted span (string literal, quoted identifier, dollar-quoted
     string) or a block comment never closed before end-of-string.
@@ -1063,114 +1054,12 @@ def _scan_and_mask_sql(
     ``strict`` — see ``_UnterminatedSqlLiteralError``.
     """
     out = list(sql)
-    i, n = 0, len(sql)
-    while i < n:
-        ch = sql[i]
-        if ch in ('"', "`"):
-            close = sql.find(ch, i + 1)
-            if close == -1:
-                if strict:
-                    raise _UnterminatedSqlLiteralError("unterminated quoted identifier")
-                i = n
-            else:
-                i = close + 1
-        elif (
-            ch in ("E", "e")
-            and i + 1 < n
-            and sql[i + 1] == "'"
-            and (i == 0 or not (sql[i - 1].isalnum() or sql[i - 1] in "_$"))
-        ):
-            # DuckDB E-strings: `E'...'` / `e'...'` accept BACKSLASH escapes
-            # on top of the usual `''` (verified against the engine:
-            # `SELECT E'\''` yields `'`, and `SELECT E'a\'` is a parser
-            # error because the `\'` escapes the quote and the literal
-            # never closes). A scanner that ignored the prefix would read
-            # `E'\''` as an unterminated literal and refuse a valid query,
-            # and would end `E'\'; DROP TABLE x --'` early — exposing text
-            # DuckDB itself treats as data. Both mismatches fail CLOSED
-            # (a 400/403 on a valid query, never a hidden statement), but
-            # false positives are exactly what this masking exists to
-            # remove. The identifier guard on the preceding character keeps
-            # a trailing `e` of some longer word from starting an E-string.
-            j = i + 2
-            closed = False
-            while j < n:
-                if sql[j] == "\\" and j + 1 < n:
-                    j += 2
-                    continue
-                if sql[j] == "'":
-                    if j + 1 < n and sql[j + 1] == "'":
-                        j += 2
-                        continue
-                    closed = True
-                    break
-                j += 1
-            if not closed and strict:
-                raise _UnterminatedSqlLiteralError("unterminated E-string literal")
-            end = j + 1 if closed else n
-            if mask_literals:
-                for k in range(i, end):
-                    out[k] = " "
-            i = end
-        elif ch == "'":
-            j = i + 1
-            closed = False
-            while j < n:
-                if sql[j] == "'":
-                    if j + 1 < n and sql[j + 1] == "'":  # '' escape
-                        j += 2
-                        continue
-                    closed = True
-                    break
-                j += 1
-            if not closed and strict:
-                raise _UnterminatedSqlLiteralError("unterminated string literal")
-            end = j + 1 if closed else n
-            if mask_literals:
-                for k in range(i, end):
-                    out[k] = " "
-            i = end
-        elif ch == "$" and (m := _DOLLAR_QUOTE_OPEN_RE.match(sql, i)) is not None:
-            delim = m.group(0)
-            close = sql.find(delim, m.end())
-            if close == -1:
-                if strict:
-                    raise _UnterminatedSqlLiteralError("unterminated dollar-quoted string")
-                end = n
-            else:
-                end = close + len(delim)
-            if mask_literals:
-                for k in range(i, end):
-                    out[k] = " "
-            i = end
-        elif ch == "-" and i + 1 < n and sql[i + 1] == "-":
-            j = sql.find("\n", i)
-            j = n if j == -1 else j
-            if mask_comments:
-                for k in range(i, j):
-                    out[k] = " "
-            i = j
-        elif ch == "/" and i + 1 < n and sql[i + 1] == "*":
-            depth = 1
-            j = i + 2
-            while j < n and depth > 0:
-                if sql[j] == "/" and j + 1 < n and sql[j + 1] == "*":
-                    depth += 1
-                    j += 2
-                elif sql[j] == "*" and j + 1 < n and sql[j + 1] == "/":
-                    depth -= 1
-                    j += 2
-                else:
-                    j += 1
-            if depth > 0 and strict:
-                raise _UnterminatedSqlLiteralError("unterminated block comment")
-            end = j if depth == 0 else n
-            if mask_comments:
-                for k in range(i, end):
-                    out[k] = " "
-            i = end
-        else:
-            i += 1
+    for span in duckdb_sql_spans(sql):
+        if not span.closed and strict:
+            raise _UnterminatedSqlLiteralError(span.unterminated_message)
+        if (span.kind == "literal" and mask_literals) or (span.kind == "comment" and mask_comments):
+            for k in range(span.start, span.end):
+                out[k] = " "
     return "".join(out)
 
 

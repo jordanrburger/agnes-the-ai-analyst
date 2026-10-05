@@ -18,11 +18,6 @@ here:
 - ``_SQL_DOLLAR_QUOTE_RE`` (``\\$(\\w*)\\$[\\s\\S]*?\\$\\1\\$``): many DISTINCT tags that never
   close is quadratic (a string like ``$t0$x$t1$x...`` is fast, because each token closes the
   one before it; the hostile shape is many openers whose closer never appears).
-
-Both replacements must produce a BYTE-FOR-BYTE identical string to the old regex, including
-the five-pass ORDER -- the comments on ``_strip_sql_noise`` explain that a lexer desync here
-hides a state-table reference from the denylist scan while DuckDB still executes it as live
-SQL.
 """
 
 from __future__ import annotations
@@ -30,6 +25,8 @@ from __future__ import annotations
 import random
 import re
 import time
+
+import duckdb
 
 from connectors.internal.access import _strip_sql_noise
 
@@ -39,18 +36,34 @@ from connectors.internal.access import _strip_sql_noise
 # other three passes are the module's own, unchanged by this fix).
 # ---------------------------------------------------------------------------
 
-_OLD_SQL_DOLLAR_QUOTE_RE = re.compile(r"\$(\w*)\$[\s\S]*?\$\1\$")
+_DUCKDB_DOLLAR_DELIMITER_RE = re.compile(r"\$(?:[A-Za-z_\x80-\U0010ffff][A-Za-z0-9_\x80-\U0010ffff]*)?\$")
+
+
+def _duckdb_strip_dollar_quotes(text: str) -> str:
+    out: list[str] = []
+    copied = 0
+    for offset, kind in duckdb.tokenize(text):
+        start = len(text.encode()[:offset].decode())
+        if kind != duckdb.token_type.string_const or start < copied or not text.startswith("$", start):
+            continue
+        delimiter = _DUCKDB_DOLLAR_DELIMITER_RE.match(text, start).group(0)
+        close = text.find(delimiter, start + len(delimiter))
+        if close == -1:
+            continue
+        out.append(text[copied:start])
+        out.append("''")
+        copied = close + len(delimiter)
+    out.append(text[copied:])
+    return "".join(out)
+
+
 _OLD_SQL_BLOCK_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
 
 
 def _old_strip_sql_noise(sql: str) -> str:
-    """``_strip_sql_noise`` as it was while both patterns still backtracked. Kept HERE, as
-    the oracle the replacement is compared with; the escape-string, single-quote and
-    line-comment passes are the module's own, imported fresh each call so a change to THOSE
-    (out of scope for this fix) is reflected here too rather than silently drifting."""
     from connectors.internal.access import _SQL_ESCAPE_STRING_RE, _SQL_LINE_COMMENT_RE, _SQL_STRING_LITERAL_RE
 
-    s = _OLD_SQL_DOLLAR_QUOTE_RE.sub("''", sql)
+    s = _duckdb_strip_dollar_quotes(sql)
     s = _SQL_ESCAPE_STRING_RE.sub("''", s)
     s = _SQL_STRING_LITERAL_RE.sub("''", s)
     s = _OLD_SQL_BLOCK_COMMENT_RE.sub(" ", s)
@@ -187,12 +200,6 @@ _SHARED_ALPHABET = [
 
 
 class TestStripSqlNoiseReadsExactlyAsTheOldPipelineDid:
-    """Replacing the two backtracking patterns with a linear scan was a change of
-    algorithm, not of behaviour, so the old five-pass pipeline is the oracle: the edge cases
-    above, plus tens of thousands of seeded blocks over the characters that matter to either
-    pattern (comment/tag delimiters, `\\w` and its case/Unicode look-alikes -- verified equal
-    to ``str.isalnum() or ch == "_"`` over all 1,114,112 code points -- and generic SQL soup)."""
-
     def test_the_full_pipeline_matches_the_old_one(self):
         rng = random.Random(20260929)
         structured = _BLOCK_COMMENT_EDGE_CASES + _DOLLAR_QUOTE_EDGE_CASES
@@ -219,13 +226,11 @@ class TestStripSqlNoiseReadsExactlyAsTheOldPipelineDid:
         for text in _BLOCK_COMMENT_EDGE_CASES + fuzz:
             assert access_module._strip_block_comments(text) == old_block_comment_only(text), repr(text)
 
-    def test_dollar_quote_alone_matches_the_old_pattern(self):
-        """Reaches the replacement through the module attribute so a not-yet-implemented
-        function fails the test with a clean AttributeError rather than a collection error."""
+    def test_dollar_quote_alone_matches_duckdb(self):
         from connectors.internal import access as access_module
 
         def old_dollar_quote_only(text: str) -> str:
-            return _OLD_SQL_DOLLAR_QUOTE_RE.sub("''", text)
+            return _duckdb_strip_dollar_quotes(text)
 
         rng = random.Random(20260931)
         alphabet = ["$", "a", "b", "c", "_", "1", "2", " ", "\n", "-", "."]
