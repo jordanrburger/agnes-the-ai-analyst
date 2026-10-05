@@ -114,7 +114,7 @@ def page_state(artifact: dict, user: Any) -> tuple[RequestState, dict | None]:
     return RequestState.FORM, None
 
 
-def create_request(share_id: str, user: Any, message: str) -> tuple[dict, bool]:
+def create_request(share_id: str, user: Any, message: str, *, notify: bool = True) -> tuple[dict, bool]:
     artifact = resolve_link(share_id)
     if artifact is None or not request_eligible(artifact, user):
         raise NotFound("artifact not found")
@@ -142,7 +142,8 @@ def create_request(share_id: str, user: Any, message: str) -> tuple[dict, bool]:
             if existing is None:
                 raise RequestClosed("the request could not be created, try again")
             return existing, False
-    _notify_owner_of(created)
+    if notify:
+        _notify_owner_of(created)
     return created, True
 
 
@@ -305,11 +306,19 @@ def approve(request_id: str, decider: Any) -> dict:
     return updated
 
 
-def decline(request_id: str, decider: Any) -> dict:
+def decline(request_id: str, decider: Any, *, notify: bool = True) -> dict:
     row, artifact = _load_for_decision(request_id, decider)
     resolved = _reconcile(row, artifact, decider)
     if resolved is not None:
         return resolved
     declined = _close(request_id, "declined", decider)
-    _notify_requester_declined(declined)
+    if notify:
+        _notify_requester_declined(declined)
     return declined
+
+
+def request_page_state(share_id: str, user: Any) -> tuple[RequestState, dict | None]:
+    artifact = resolve_link(share_id)
+    if artifact is None or not _is_person_account(user) or _view_as_active():
+        raise NotFound("artifact not found")
+    return page_state(artifact, user)
