@@ -1,9 +1,3 @@
-/* mcp_icon.js — hydrate a source/catalog-entry icon slot with its real
-   vendor mark (static/icons/mcp/<slug>.svg), falling back to a colored
-   initials monogram when no mark exists for that slug. Paired CSS:
-   css/mcp_icon.css. Shared by the MCP sources list, the catalog grid, the
-   connect modal, and the source Detail page — one hydration path so all
-   four render the same source identically. */
 (function (window) {
   'use strict';
 
@@ -20,13 +14,6 @@
     return (words[0][0] + words[1][0]).toUpperCase();
   }
 
-  // Not every catalog entry has a real vendor mark yet (a brand with no SVG
-  // in static/icons/mcp/, or one deliberately left out — see mcp_icon.css).
-  // Those fall back to an initials monogram, and a flat gray monogram next
-  // to real logos reads as "broken" (UX review). Reusing the existing
-  // --ds-kind-* categorical tokens (already dark-mode-safe, no new raw hex)
-  // gives each one a stable, distinct tint instead — same idea as a
-  // Slack/Google Calendar colored-initial avatar.
   const MONO_HUES = ['data', 'plugin', 'memory', 'library', 'recipe', 'skill', 'agent'];
   function monoHueClass(seed) {
     let h = 0;

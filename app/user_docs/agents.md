@@ -1,0 +1,262 @@
+---
+title: Agents
+summary: Build a named, focused agent over your own access — its role, the data and tools it may use, its schedule — and run it from chat, the CLI or the API.
+section: Building with Agnes
+order: 10
+requires: agent_profiles
+---
+
+## What an agent is
+
+An agent is a narrower version of the chat you already use: one role, only
+the data you give it, only the tools you enable. "Revenue analyst", "Weekly
+support digest" or "Onboarding helper" are typical agents.
+
+Two rules hold for every agent:
+
+- **It can never see more than you.** An agent works on *your* access,
+  narrowed to what you attach to it. If you lose access to a table, your
+  agent loses it too, straight away.
+- **The builder sees what you see; the agent sees what you attach.** The
+  conversation that helps you build an agent works on your whole access, like
+  your chat. The finished agent reaches only the data packages, memory and
+  files you attach under **Data & resources**, plus the semantic models you
+  hold or that belong to an attached data package. Data you can see in chat
+  but did not attach is out of its reach.
+- **Outside its scope it says it cannot help**, rather than guessing from
+  data it was not given.
+
+Every person also has a **default** agent. It is the ordinary chat, so every
+conversation you have is attributed to it, and it cannot be deleted.
+
+## Building an agent
+
+Open [Agents](/agents) and choose to create a new agent. You can start blank
+or **start from a template** — a template gives the agent its role and
+instructions, and you still choose what it can reach. Templates you have
+added from the [Library](/library) show up in that list.
+
+The builder pairs a conversation with the configuration. Describe what you
+need ("an agent that answers revenue questions from our sales data") and it
+fills in the configuration for you, grounded in things you can actually
+access. The configuration panel is always editable by hand.
+
+Already written it down? Attach your notes instead of retyping them: use the
+paperclip in the conversation, drop the file on it, or paste it in. The builder
+reads Markdown, plain text, CSV, JSON, YAML, SQL and log files up to 512 KB
+(the first 20,000 characters of a longer file) and drafts the configuration
+from them. Pasting a long text works the same way: anything longer than a
+message can be (4,000 characters) is attached as notes instead.
+
+The builder reads the file with that one message; when the builder
+runs as a chat, the message stays in this conversation's history, which only
+you can see. The agent gets only what you save, and nothing is saved until you
+press **Save**. A file fills in what is still empty. Where the configuration
+already has something, such as instructions, the builder shows what the file
+would change and asks: **Replace** or **Keep current**. Anything it wrote can
+be undone from the same card, and a file never switches a surface off.
+
+The configuration panel's sections:
+
+| Section | What you set |
+|---|---|
+| **Identity** | Role (one line), Instructions, Tone, Greeting and Name |
+| **Data & resources** | The data, memory and files it may reach |
+| **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups, and the agent uses the agent owner's login for that system |
+| **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
+| **Schedules** | Unattended runs on a cadence (see below) |
+| **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run |
+| **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation |
+
+Try it in **Preview** before you finish. Preview is a real conversation with
+the agent. Your changes are saved before each message, and the conversation
+keeps the configuration it started with: if you change the configuration
+afterwards, Preview says so. Choose **Restart preview** to start a fresh
+conversation with the configuration as it now stands. If a save fails
+before a conversation is running, Preview does not start and your message
+comes back to the box.
+
+Preview and the builder's own conversation run as chats whenever you have
+chat access, and then count against **your daily AI spend limit** — one limit
+per person, set by your admin for the whole workspace, covering every chat you
+have here. (Without chat access the builder answers through a simpler
+assistant that this limit does not meter.) When the limit is used up, both
+stop answering until it resets at midnight UTC; **Boundaries** shows how much
+of it you had used when you opened the page. It is not the agent's monthly
+token cap, which is set on the agent itself.
+
+When you are happy, **Mark ready**. An agent needs a name and a role before
+it can be marked ready. Marking it ready does two things: it puts the agent
+in the agent picker for new chats, and it **fixes the agent's address** (the
+short name scripts and the CLI use to reach it). While the agent is a draft
+the address follows the name; after that it never changes. Until then you
+can **Save as draft** and come back later.
+
+## Writing good instructions
+
+The **Instructions** field replaces the default analyst prompt. {{ brand }}
+still adds its own data-access rules on top, so write the persona and the
+task — not how to query data.
+
+- **Lead with the job.** "You answer questions about subscription revenue
+  for the sales team" beats "You are a helpful assistant."
+- **Say what to avoid.** "Never estimate a number you did not query. If a
+  question is about marketing spend, say it is out of scope."
+- **Point at the canonical sources.** "Always use the organization's metric
+  definitions for MRR and churn; cite the table you queried."
+- **Describe the output.** "Answer in three bullets, then a table. Dates as
+  YYYY-MM-DD."
+- **Keep it short and specific.** A few precise paragraphs work better than
+  pages of general advice.
+- **Attach only what the job needs.** A tight scope makes answers faster and
+  more reliable, and keeps the agent from wandering into unrelated data.
+
+Then test it in Preview with the questions real users will ask, including
+one it should refuse.
+
+## Using an agent
+
+- **In chat:** choose the agent in the agent picker when you start a new
+  chat, or use **Chat** on its card at [Agents](/agents).
+- **On a schedule:** in **Schedules**, add a run with a name, a cadence and
+  a prompt. Cadences are `every 30m` / `every 2h`, `daily 07:00` (several
+  times comma-separated) or `cron 0 7 * * 1-5` — all times are UTC. You can
+  pick a skill to draft the prompt for you. A new schedule does not fire
+  immediately; its first run is the next tick. Each run executes on your
+  identity with the agent's usual scope. An agent can have up to 20
+  schedules. **Edit** changes a schedule without losing its history (a new
+  cadence counts from the edit, so it never fires a catch-up run), and
+  **Run now** tests it once without moving its next run.
+
+**When a schedule needs you.** Every schedule across your agents is on the
+**Schedules** tab of [Agents](/agents/schedules), with its next run and how
+the last one went. A run that failed, asked a question or had a tool call
+refused while nobody was watching adds to the count beside
+[Agents](/agents), and the tab's **N schedules need you** card lists each schedule once
+with one next step:
+
+- **Try again** for a problem that is usually temporary (the model was busy,
+  a restart).
+- **Answer in chat** answers a question for that run; **Edit the prompt**
+  puts the answer in the schedule's prompt so later runs don't ask again.
+- **Allow the tool it needed** opens the agent's Unattended approvals on the
+  refused tool.
+- **Raise the run budget** / **See its monthly token cap** open the part of
+  the agent that sets them; a cause only an admin can fix says so.
+
+A run that reaches its run budget stops there: the conversation says the
+run budget was reached, and the run is recorded as failed for that reason, so
+it is never filed as a generic engine error. Raising the budget is the fix.
+
+A later successful run clears a schedule's earlier failures on its own.
+**Dismiss** (or **Dismiss all**) stops the rest asking once you have dealt
+with them; the runs stay in the schedule's history.
+
+If the agents page tells you that you cannot chat yet, web chat has not been
+turned on for any of your groups — ask an admin.
+
+## Sharing an agent
+
+An agent shared with one of your groups appears in your own list at
+[Agents](/agents), marked with its owner. You can chat with it, but only the
+owner can change or delete it.
+
+To share one of your agents with a group, ask an admin — agent sharing is
+managed by admins, and on some instances a share request waits for an
+admin's approval.
+
+**Before you share, check what you attached.** A shared agent works within
+*your* access, narrowed to what you attached — not the other person's. Treat
+everything under **Data & resources** as something the people you share it
+with may get answers from.
+
+## Agent memory
+
+An agent can keep a private notebook of things it has learned, separate from
+your organization's shared knowledge. Only you (its owner) and the agent see
+it. How it writes is set per agent:
+
+| Mode | What happens |
+|---|---|
+| `off` | The agent cannot write memories. |
+| `propose` (default) | New memories wait for your approval; only approved ones are used in future runs. |
+| `auto` | New memories take effect immediately. |
+
+Keep `propose` unless you have a good reason. An agent that reads untrusted
+content could otherwise be tricked into remembering something harmful and
+carrying it into every future run.
+
+There is no page for memories yet: you review them, and see the current mode
+(`agnes agent show <slug>`), with the CLI commands below. The mode itself is
+changed through the agent API (`memory_write_mode`).
+
+## For technical users: CLI and API
+
+These commands use the {{ brand }} CLI (see
+[The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code)).
+
+```bash
+agnes agent list                          # your agents and ones shared with you
+agnes agent show <slug>                   # full configuration
+agnes chat <slug>                         # interactive terminal chat with the agent
+agnes chat <slug> --once "Summarise last week's churn"   # one prompt, then exit
+agnes agent ask <slug> "Top 5 accounts by MRR?"          # one-shot answer
+agnes agent memory list <slug>            # review the agent's notebook
+agnes agent memory approve <slug> <memory-id>
+agnes agent memory archive <slug> <memory-id>
+agnes agent schedule list [<slug>]        # every schedule you own when no slug is given
+agnes agent schedule edit <slug> <name> --prompt "…"
+agnes agent schedule run <slug> <name>    # Run now
+agnes agent runs <slug>                   # recent runs and their status
+```
+
+`list`, `show`, `ask` and `chat` work with your normal CLI login.
+Reading memories needs a full-access token, and anything that *changes* an
+agent — creating, scoping, approving or archiving memories, issuing tokens —
+needs an interactive sign-in: the server refuses those for a personal access
+token. If one of these answers with a 403, that is why; make the change at
+[Agents](/agents) where you can, or ask your admin.
+
+**Scheduled structured output.** A schedule can be given a JSON Schema to check and store
+each run's answer against (`response_format`, set through the API — there is no UI or CLI
+control for it yet), so a later run — or you, via `agnes agent runs <slug>` — can read back
+what a previous one found. Unlike a direct API call below, which asks for JSON only, a
+scheduled run still writes its answer like an ordinary chat message, prose and all, ending
+with the JSON in a ```json block: the run's conversation stays readable, and only the JSON
+is checked and stored. See [API documentation](/documentation/api) for the schema contract.
+
+**Calling an agent as an API.** An automation (a cron job, a workflow tool,
+another system) can call an agent with
+`POST {{ server_url }}/api/v1/agents/<slug>/responses` and a Bearer token.
+`agnes agent token <slug> --name <label>` issues an agent token that can act
+only as that agent. Tokens can be issued only for an agent whose scope is
+fully selected — never for the default agent or one that mirrors your whole
+stack — and the token is shown once. The full reference is at
+[API documentation](/documentation/api).
+
+**Fetching a run's generated files.** A one-shot run (`agent_ask` /
+`POST /responses`) that writes a file — a report, a spreadsheet, a generated
+deck — used to leave it reachable only from the web chat UI. From Desktop or
+an MCP client, list a job's files with the `agent_job_files` tool and fetch
+one with `agent_job_file_download`, both keyed on the job id `agent_ask`
+returned. A small file (under 256 KB) comes back inline in the tool's
+response; a larger one comes back as a `download_url` you fetch yourself with
+the same bearer token. Same REST routes: `GET /api/v1/jobs/<job_id>/files` and
+`GET /api/v1/jobs/<job_id>/files/download`.
+
+## Handing a request to another agent
+
+During a live conversation an agent can pass one sub-request to another agent
+you are allowed to run. Delegation goes one hop only: the agent that receives
+the request cannot hand it on again, and this limit holds across server
+restarts. Conversations started through the agent API before this release
+cannot delegate; start a new conversation to delegate.
+
+## Tips
+
+- One agent, one job. Two narrow agents beat one that does everything.
+- Name it last, once you know what it is for — the address is fixed when
+  you mark it ready.
+- Re-test in Preview after you change instructions or scope.
+- Test a new schedule with **Run now** before you rely on it.
+- If a schedule keeps asking the same question, answer it in the prompt.

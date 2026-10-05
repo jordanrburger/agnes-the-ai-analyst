@@ -348,10 +348,14 @@ def llm_assist_grade(
 
             vertex = vertex_config_or_none()
             if vertex is not None:
-                from connectors.llm.vertex_provider import create_vertex_client, to_vertex_model_id
+                from connectors.llm.vertex_provider import (
+                    create_vertex_client,
+                    to_vertex_model_id,
+                    vertex_region_for_model,
+                )
 
                 project_id, region = vertex
-                client = create_vertex_client(project_id=project_id, region=region)
+                client = create_vertex_client(project_id=project_id, region=vertex_region_for_model(model, region))
                 effective_model = to_vertex_model_id(model)
         if client is None:
             import anthropic

@@ -1,6 +1,3 @@
-"""``GET /api/admin/mcp-catalog`` and the duplicate-detection fields on
-``GET /api/admin/mcp-sources`` (#2828).
-"""
 
 from __future__ import annotations
 
@@ -42,8 +39,6 @@ def test_registering_a_catalog_endpoint_marks_it_connected(seeded_app):
 
 
 def test_url_variant_still_matches_the_catalog_entry(seeded_app):
-    """A trailing-slash / case difference from how an admin originally typed
-    the endpoint must not stop it from being recognized as connected."""
     _register("cat_gh2", "gh", "HTTPS://API.githubcopilot.com/mcp")
     client = seeded_app["client"]
 
@@ -91,14 +86,6 @@ def test_catalog_endpoint_requires_admin(seeded_app):
     client = seeded_app["client"]
     r = client.get("/api/admin/mcp-catalog", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"})
     assert r.status_code == 403
-
-
-# ---------------------------------------------------------------------------
-# The same two fields, on the single-source detail endpoint (#2828 follow-up:
-# the Detail page's status strip carries the same dup badge and brand icon
-# the list row does, rather than a reader having to cross-reference the two
-# pages to notice a source shares an endpoint).
-# ---------------------------------------------------------------------------
 
 
 def test_detail_carries_the_catalog_match_for_icon_display(seeded_app):

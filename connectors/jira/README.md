@@ -97,7 +97,7 @@ Real-time sync of Jira support tickets for AI-powered analysis.
 | Setting | Value |
 |---------|-------|
 | URL | `https://your-instance.example.com/webhooks/jira` |
-| Secret | Same as `JIRA_WEBHOOK_SECRET` in server `.env` |
+| Secret | Same value as the `webhook_secret` stored with `agnes admin jira-secret set webhook_secret` |
 | JQL Filter | `project = "Your Project"` |
 
 **Subscribed Events:**
@@ -159,8 +159,8 @@ class JiraService:
         # GET /rest/api/3/issue/{key}?expand=renderedFields,changelog&fields=*all
 
     def fetch_refresh_fields(issue_key) -> dict | None
-        # GET the configured JIRA_REFRESH_FIELDS with the primary token
-        # (domain URL, or api.atlassian.com gateway when JIRA_CLOUD_ID is set)
+        # GET the configured jira.refresh_fields with the primary token
+        # (domain URL, or api.atlassian.com gateway when jira.cloud_id is set)
 
     def save_issue(issue_data) -> Path
         # 1. Fetch remote links
@@ -341,57 +341,78 @@ T+Xsec   Analyst: agnes query — sees latest data
 
 ## Configuration
 
-### Server Environment Variables
+The connector resolves its configuration on every call, so a change needs no
+restart. Settings live in the `jira:` section of `instance.yaml` (editable in
+`/admin/server-config`); the two secrets live in the server vault.
 
-In `<install-dir>/.env` (typically the directory you run `docker compose` from):
+### Settings (`instance.yaml`)
 
-```bash
-# Jira webhook integration (single token)
-JIRA_WEBHOOK_SECRET=<random 64-char hex string>
-JIRA_DOMAIN=your-org.atlassian.net
-JIRA_EMAIL=integration-user@your-domain.com
-JIRA_API_TOKEN=<API token from Atlassian; the account needs a JSM Agent licence for SLA>
-
-# Custom fields to refresh onto tickets — generic, no defaults (per instance).
-# field_id or field_id:column, comma-separated. Discover with:
-#   python -m connectors.jira.scripts.verify_sla_access --list-fields
-# Each becomes a JSON column on `issues` named by the alias (or field id). A column
-# that would collide with a built-in issues column (e.g. `resolution`, `status`) is
-# prefixed with `cf_` so the built-in is never overwritten.
-JIRA_REFRESH_FIELDS=customfield_10328:first_response,customfield_10161:time_to_resolution
-
-# Optional: set ONLY for a scoped API token (forces the api.atlassian.com
-# gateway). Classic tokens use the site domain URL and need nothing here.
-JIRA_CLOUD_ID=
+```yaml
+jira:
+  domain: your-org.atlassian.net
+  email: integration-user@your-domain.com
+  # Custom fields to refresh onto tickets — generic, no defaults (per instance).
+  # field_id or field_id:column, comma-separated. Discover with:
+  #   python -m connectors.jira.scripts.verify_sla_access --list-fields
+  # Each becomes a JSON column on `issues` named by the alias (or field id). A column
+  # that would collide with a built-in issues column (e.g. `resolution`, `status`) is
+  # prefixed with `cf_` so the built-in is never overwritten.
+  refresh_fields: customfield_10328:first_response,customfield_10161:time_to_resolution
+  # JSM organization details copied onto `organizations`: detail_key or detail_key:column.
+  org_detail_fields: ""
+  # Optional: set ONLY for a scoped API token (forces the api.atlassian.com
+  # gateway). Classic tokens use the site domain URL and need nothing here.
+  cloud_id: ""
+  # Optional: the project key the consistency check limits its search to.
+  project: ""
 ```
 
-### Secrets
+### Secrets (vault)
 
-All of these live in the server's `.env` (or the instance vault), never in the repo:
+```bash
+agnes admin jira-secret set api_token        # the account needs a JSM Agent licence for SLA
+agnes admin jira-secret set webhook_secret   # HMAC secret for webhook verification
+agnes admin jira-secret status               # where each value resolves from; never a value
+```
 
-| Secret | Description |
-|--------|-------------|
-| `JIRA_WEBHOOK_SECRET` | HMAC secret for webhook verification |
-| `JIRA_DOMAIN` | Jira Cloud domain |
-| `JIRA_EMAIL` | Email for API authentication |
-| `JIRA_API_TOKEN` | Primary API token (account needs a JSM Agent licence for SLA) |
-| `JIRA_REFRESH_FIELDS` | Custom fields to refresh onto tickets (field_id or field_id:column) |
-| `JIRA_CLOUD_ID` | Optional; set only for a scoped API token |
+The same two values can be set in the Jira secrets card of `/admin/server-config`.
+
+### Legacy environment variables
+
+Until every instance has moved its values, the connector still reads the old
+variables as a fallback, used only while `instance.yaml` / the vault hold no
+value for that key:
+
+| Variable | Fallback for |
+|----------|--------------|
+| `JIRA_DOMAIN` | `jira.domain` |
+| `JIRA_EMAIL` | `jira.email` |
+| `JIRA_CLOUD_ID` | `jira.cloud_id` |
+| `JIRA_REFRESH_FIELDS` | `jira.refresh_fields` |
+| `JIRA_ORG_DETAIL_FIELDS` | `jira.org_detail_fields` |
+| `JIRA_PROJECT` | `jira.project` |
+| `JIRA_API_TOKEN` | vault `jira/api_token` |
+| `JIRA_WEBHOOK_SECRET` | vault `jira/webhook_secret` |
+
+`JIRA_DATA_DIR` stays an environment variable (a deployment path). The SLA
+poll and the consistency check read and write parquets under the served
+`${DATA_DIR}/extracts/jira/data`, the same tree the webhooks write;
+`JIRA_PARQUET_DIR` only overrides that and is not needed on a standard
+deployment.
 
 ### Getting Jira API Token
 
 1. Go to https://id.atlassian.com/manage-profile/security/api-tokens
 2. Click "Create API token"
 3. Name it (e.g., "Data Analyst Integration")
-4. Copy token to `JIRA_API_TOKEN`
+4. Store it: `agnes admin jira-secret set api_token`
 
 **⚠️ IMPORTANT: API tokens expire after 365 days maximum (Atlassian limitation).**
 
 Set a calendar reminder to rotate the token before expiration. When rotating:
 1. Create new token in Atlassian
-2. Update `JIRA_API_TOKEN` in the server `.env`
-3. Restart the app: `docker compose restart app`
-4. Test: `curl https://your-instance.example.com/webhooks/jira/health`
+2. Store it: `agnes admin jira-secret set api_token` (takes effect on the next request, no restart)
+3. Test: `curl https://your-instance.example.com/webhooks/jira/health`
 
 ## Directory Structure
 
@@ -501,13 +522,12 @@ if not hmac.compare_digest(signature, expected):
 
 ### Signature verification fails
 
-1. Verify `JIRA_WEBHOOK_SECRET` matches in both Jira and server `.env`
-2. Check for trailing whitespace in secret
-3. Restart webapp after changing `.env`
+1. Verify the webhook secret in Jira matches the stored one (`agnes admin jira-secret status` shows where it resolves from; re-set it with `agnes admin jira-secret set webhook_secret`)
+2. Check for trailing whitespace in the secret configured in Jira
 
 ### Attachments not downloading
 
-1. Check `JIRA_API_TOKEN` is valid
+1. Check the `api_token` vault secret is valid (`agnes admin jira-secret status`)
 2. Verify API token has read access to attachments
 3. Check disk space on `/data` partition
 4. Large attachments (>50MB) are skipped by design
@@ -690,11 +710,8 @@ For initial setup or recovery, use the backfill script to download all historica
 # Download all SUPPORT tickets (idempotent, skips existing)
 python -m connectors.jira.scripts.backfill --parallel 4
 
-# Environment variables required:
-JIRA_DOMAIN=your-org.atlassian.net
-JIRA_EMAIL=integration-user@your-domain.com
-JIRA_API_TOKEN=<API token>
-JIRA_DATA_DIR=/data/src_data/raw/jira  # optional, default path
+# Needs jira.domain, jira.email and the api_token vault secret (see Configuration);
+# JIRA_DATA_DIR=/data/src_data/raw/jira is optional (default path)
 ```
 
 **Features:**
@@ -709,17 +726,17 @@ JIRA_DATA_DIR=/data/src_data/raw/jira  # optional, default path
 **File:** `connectors/jira/scripts/backfill_sla.py`
 
 ```bash
-# Fetch the configured JIRA_REFRESH_FIELDS for all issues
+# Fetch the configured jira.refresh_fields for all issues
 python -m connectors.jira.scripts.backfill_sla --parallel 8
 
 # Dry run (count files needing update):
 python -m connectors.jira.scripts.backfill_sla --dry-run
 ```
 
-The configured fields (`JIRA_REFRESH_FIELDS`, no defaults) are ordinary issue
+The configured fields (`jira.refresh_fields`, no defaults) are ordinary issue
 custom fields, fetched with the primary token and embedded into existing raw JSON
 files — the site domain URL, or the `api.atlassian.com` gateway when
-`JIRA_CLOUD_ID` is set (scoped token). The account needs whatever read permission
+`jira.cloud_id` is set (scoped token). The account needs whatever read permission
 each field requires (e.g. a JSM Agent licence for SLA fields). Discover field ids
 via `verify_sla_access --list-fields`.
 
@@ -741,7 +758,7 @@ cp -r /data/extracts/jira/data/organizations ~/server/parquet/jira/
 
 ## Organizations Table (Daily Refresh)
 
-Tickets carry organization **ids** in `issues.organization_ids` (a JSON array — the Jira field is multi-valued). The `organizations` table resolves those ids to the organization's current name plus one column per organization detail field named in `JIRA_ORG_DETAIL_FIELDS`.
+Tickets carry organization **ids** in `issues.organization_ids` (a JSON array — the Jira field is multi-valued). The `organizations` table resolves those ids to the organization's current name plus one column per organization detail field named in `jira.org_detail_fields`.
 
 **File:** `connectors/jira/organizations.py` · **Job kind:** `jira-org-refresh` · **Cadence:** `daily 05:00`
 
@@ -751,8 +768,9 @@ Tickets carry organization **ids** in `issues.organization_ids` (a JSON array �
 
 **Configuration** (no defaults — detail ids are per-instance):
 
-```bash
-JIRA_ORG_DETAIL_FIELDS=38:crm_account_id,41:region
+```yaml
+jira:
+  org_detail_fields: 38:crm_account_id,41:region
 ```
 
 Each key is matched against a detail's `id` first, then its `name`. Prefer the id: it survives a rename of the detail field. An alias colliding with a built-in column (`org_id`, `name`) is prefixed `detail_`, as is an entry with no usable alias.
@@ -768,7 +786,7 @@ GET https://api.atlassian.com/jsm/csm/cloudid/{cloudId}/api/v1/organization/{org
 
 **Failure semantics.** Enumeration failure aborts before any write — a partial list is indistinguishable from organizations having been deleted. A per-organization fetch failure carries the previous row forward, so a transient 429 or 5xx costs freshness but never data. Only a 404 (organization gone) drops a row.
 
-A sweep that would drop more than half the existing rows is refused rather than published, and logs what to check. Rows disappear in two ways that never show up in the failure count: an enumerated organization 404ing on the CSM read — which means enumerated-but-unreadable (a wrong `JIRA_CLOUD_ID`, or an account without Customer Service Management access), since a genuinely deleted organization is simply absent from enumeration — and a short enumeration losing organizations by omission. The guard does not clear itself: if the removals are real, re-run with `--force`.
+A sweep that would drop more than half the existing rows is refused rather than published, and logs what to check. Rows disappear in two ways that never show up in the failure count: an enumerated organization 404ing on the CSM read — which means enumerated-but-unreadable (a wrong `jira.cloud_id`, or an account without Customer Service Management access), since a genuinely deleted organization is simply absent from enumeration — and a short enumeration losing organizations by omission. The guard does not clear itself: if the removals are real, re-run with `--force`.
 
 **When the refresh refuses.** Five outcomes leave the existing rows standing rather than publishing, and each one fails the job (visible in job history) instead of finishing green:
 
@@ -832,7 +850,7 @@ Use the comma form only when you deliberately want organization-bearing tickets 
 
 ## Field Refresh Polling (Open Tickets)
 
-Configured field values (`JIRA_REFRESH_FIELDS`) only update on the ticket when a webhook fires. For idle open tickets these values go stale, so a poll re-fetches them periodically.
+Configured field values (`jira.refresh_fields`) only update on the ticket when a webhook fires. For idle open tickets these values go stale, so a poll re-fetches them periodically.
 
 **File:** `connectors/jira/scripts/poll_sla.py`
 
@@ -867,7 +885,7 @@ python -m connectors.jira.scripts.poll_sla --verbose
 - `failed` — API error or transform failure
 
 **Querying refreshed fields:** each configured field is a JSON-text column on
-`issues` (column = the alias from `JIRA_REFRESH_FIELDS`). Extract parts with
+`issues` (column = the alias from `jira.refresh_fields`). Extract parts with
 DuckDB's JSON functions — e.g. for an SLA field aliased `first_response`:
 ```sql
 SELECT issue_key,

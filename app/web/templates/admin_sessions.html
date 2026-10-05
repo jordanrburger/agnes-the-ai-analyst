@@ -1218,7 +1218,15 @@ remain in the table above either way.">Failing tools in this window</h3>
       // says `~` rather than presenting a guess as a measurement.
       const guessed = r.cost_usd != null && r.priced_as == null;
       const costText = guessed ? '~' + fmtCost(r.cost_usd) : fmtCost(r.cost_usd);
-      const costTitle = guessed
+      const costModels = Array.isArray(r.cost_models) && r.cost_models.length
+        ? r.cost_models.map(function (m) {
+            return (m.model || '(unrecorded)') + ' ' + fmtCost(m.cost_usd)
+              + (m.priced_as ? '' : ' (fallback rate)');
+          }).join(' · ')
+        : '';
+      const costTitle = costModels
+        ? ' title="Priced per model from recorded turns: ' + escapeHtml(costModels) + '"'
+        : guessed
         ? ' title="Model ' + escapeHtml(r.primary_model || '(unrecorded)')
           + ' is not in the price table — charged at the fallback guardrail rate, so this is an upper bound."'
         : (r.priced_as ? ' title="Priced as ' + escapeHtml(r.priced_as) + '"' : '');

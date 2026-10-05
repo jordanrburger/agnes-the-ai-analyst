@@ -2,267 +2,18 @@
 {% block title %}MCP sources — {{ config.INSTANCE_NAME }}{% endblock %}
 
 {% block head_extra %}
-{# Design-system component macros. JS-generated per-row actions use the
-   shared `.icon-btn` component (css/icon_btn.css). The catalog cards reuse the visual language
-   of `.cc-*` (css/catalog_card.css, the same component /library, /skills and
-   /agents render their cards with) but NOT the shared `catalog_card()` macro
-   itself — that macro's footer action is an "add to my stack" RBAC toggle,
-   a different interaction model than "connect a credentialed external
-   server", so this page draws its own card markup in the same visual
-   language instead of overloading that contract (#2828).
+{# Design-system component macros — the toolbar's "+ Add MCP source" renders
+   via `ds.button`. JS-generated per-row actions use the shared `.icon-btn`
+   component (css/icon_btn.css).
 
    This page used to carry its own create modal, with three paired
-   `ds.dropdown()` selects. It is gone: registering a CUSTOM source is the
-   guided builder at /admin/mcp-sources/new, which refuses to save until it
-   has reached the server, and a second door with the opposite rule is what
-   made the admin nav the unsafe route. A well-known source is now the
-   catalog below instead — pre-filled, so there is nothing to guide. #}
+   `ds.dropdown()` selects. It is gone: registering a source is the guided
+   builder at /admin/mcp-sources/new, which refuses to save until it has
+   reached the server, and a second door with the opposite rule is what made
+   the admin nav the unsafe route. #}
 <link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/icon_btn.css') }}">
-<link rel="stylesheet" href="{{ static_url('css/catalog_card.css') }}">
-<!-- The catalog's category filter is the same .fbar toolbar /library and
-     /chats use (search, a Filter button opening a popover of checkboxes,
-     removable chips) — not a bespoke left rail. A page-local rail would have
-     been a THIRD vertical rail next to the admin nav and its own Content
-     sub-nav, and it would have made this page's filtering behave differently
-     from every other page that filters a list (design review). -->
-<link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
-{# Vendor-logo / initials-monogram swatch, and the connected/needs-auth/…
-   status pill — both shared with the source Detail page (js/mcp_icon.js
-   and js/mcp_status.js, loaded below, are their JS twins — same lockstep
-   pattern kind_glyph.js and catalog_card.css use). #}
-<link rel="stylesheet" href="{{ static_url('css/mcp_icon.css') }}">
-<link rel="stylesheet" href="{{ static_url('css/mcp_status.css') }}">
-<style>
-  .mcp-search {
-    padding: 8px 12px 8px 32px; min-width: 280px;
-    border: 1px solid var(--ds-border); border-radius: 8px;
-    font-size: 13px;
-    background: var(--ds-surface) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2'><circle cx='11' cy='11' r='8'/><path d='m21 21-4.35-4.35'/></svg>") no-repeat 10px center;
-  }
-  /* Deliberately smaller/quieter than the catalog search below — filtering a
-     handful of already-registered rows is a different, lower-stakes job than
-     browsing the catalog, and the two boxes looking identical made it a
-     guess which one a given keystroke went into (UX audit). Only shown once
-     there is at least one connected source to filter. */
-  .mcp-search--mini {
-    min-width: 220px; padding: 6px 10px 6px 28px; font-size: 12px;
-    background-size: 11px 11px;
-  }
-  .mcp-connected-collapsed {
-    display: none; align-items: center; gap: 6px; flex-wrap: wrap;
-    border: 1px solid var(--ds-border); border-radius: 8px;
-    background: var(--ds-surface-dim); color: var(--ds-text-secondary);
-    padding: 12px 14px; font-size: 13px; margin-bottom: 14px;
-  }
-  .mcp-connected-collapsed a { color: var(--ds-primary); }
-
-  /* Connected sources is the one page; Catalog is an action ("+ Connect a
-     source") that opens a large takeover overlay, not a peer nav tab —
-     closing it always drops the admin back on Connected sources, already
-     showing whatever just changed. A two-tab split read as two equal-weight
-     sections of content and lost the admin's place on every reload (no URL
-     state); a modal this size (not this codebase's usual ~480px confirm
-     dialog) is the same job Slack's/Zapier's/Notion's own "add an
-     integration" flow solves the same way (UX audit, #2828 follow-up).
-     `.cc-btn`'s own default height (38px) is sized for the roomier catalog
-     cards, not this dense `.fbar--ranked` row where search/Filter are both
-     32px — same fix /library applies to its own "+ Add" (`.lib-new__btn`):
-     shrink to match its neighbors. Reused for both the header's "+ Connect a
-     source" trigger and the catalog modal's own "+ Add custom MCP". */
-  .mcp-add-btn { height: 32px; font-size: 13px; flex: 0 0 auto; margin-left: auto; }
-
-  .mcp-section-head {
-    display: flex; align-items: baseline; justify-content: space-between;
-    gap: 12px; margin: 32px 0 12px; flex-wrap: wrap;
-  }
-  .mcp-section-head:first-of-type { margin-top: 0; }
-  /* The filter input + "+ Connect a source" button crammed into one row's
-     right side is the exact overflow this page's own Detail-page pass
-     already found and fixed for its own header row (.src-card-head) — same
-     fix here, applied before shipping rather than after a report. */
-  .mcp-section-head > div:last-child { flex-wrap: wrap; gap: 10px; }
-  .mcp-section-sub { font-size: 12.5px; color: var(--ds-text-muted); margin: 2px 0 0; }
-
-  /* ── Connected sources table ─────────────────────────────────────── */
-  .mcp-source-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .mcp-source-text { min-width: 0; }
-  .mcp-name { font-weight: 600; color: var(--ds-text-primary); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
-  .mcp-name:hover { color: var(--ds-primary); text-decoration: underline; }
-  .mcp-source-sub {
-    font-size: 11.5px; color: var(--ds-text-muted); margin-top: 2px;
-    font-family: var(--font-mono, ui-monospace, monospace);
-    max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
-
-  .mcp-dup-badge {
-    display: inline-flex; align-items: center; color: var(--ds-accent-warn-ink);
-    cursor: help;
-  }
-  .mcp-dup-badge svg { width: 14px; height: 14px; }
-
-  .mcp-dup-banner {
-    display: flex; gap: 10px; align-items: flex-start;
-    background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
-    border: 1px solid var(--ds-accent-warn-ink); border-radius: 10px;
-    padding: 10px 14px; font-size: 13px; margin-bottom: 14px;
-  }
-  .mcp-dup-banner svg { width: 16px; height: 16px; flex-shrink: 0; margin-top: 1px; }
-  .mcp-dup-banner b { font-weight: 700; }
-  .mcp-dup-banner .sub { font-size: 12px; opacity: 0.9; margin-top: 2px; }
-
-  .secret-pill {
-    display: inline-block; padding: 2px 8px; border-radius: 999px;
-    font-size: 11px; font-weight: 600; margin-left: 6px;
-    background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
-  }
-
-  .tool-count {
-    display: inline-block; min-width: 22px; padding: 2px 8px;
-    border-radius: 999px; background: color-mix(in srgb, var(--ds-accent-info-bg) 80%, transparent); color: var(--ds-accent-info-ink);
-    font-size: 11px; font-weight: 600; text-align: center;
-  }
-
-  /* Detail stays the one PRIMARY action; Disable is a neutral icon-only
-     toggle; Delete is deliberately the smallest, quietest control of the
-     three — text-only, muted, only reading as dangerous on hover — so the
-     destructive action is never equal-weight with the two safe ones. */
-  .row-actions { display: flex; gap: 10px; justify-content: flex-end; align-items: center; flex-wrap: nowrap; }
-  .mcp-delete-link {
-    background: none; border: none; padding: 0; font-size: 12px;
-    color: var(--ds-text-muted); cursor: pointer; text-decoration: underline;
-    text-decoration-color: transparent; transition: color .12s, text-decoration-color .12s;
-  }
-  .mcp-delete-link:hover { color: var(--ds-accent-danger-ink); text-decoration-color: currentColor; }
-
-  .mcp-empty, .mcp-loading {
-    text-align: center; padding: 48px 16px;
-    color: var(--ds-text-secondary); font-size: 13px;
-  }
-  .mcp-empty .big { font-size: 15px; color: var(--ds-text-primary); margin-bottom: 6px; font-weight: 500; }
-
-  /* ── Catalog ──────────────────────────────────────────────────────── */
-  /* Search + a "Filter" button opening a popover of category checkboxes +
-     removable chips — the shared `.fbar` toolbar (filter_toolbar.css/js)
-     /library and /chats already use, driven here by FilterToolbar.init()
-     below. Replaces both the original pill row (wrapped to two lines with
-     11 categories, no counts, alphabetical) and a left-hand rail tried next
-     (admin pages already have two vertical rails — the admin nav and its
-     Content sub-nav — and a page-local third one filtered differently from
-     every other list page besides). */
-  /* `.fbar--ranked` zeroes the bar's own margin on purpose — on /library and
-     /chats the surrounding page wrapper supplies the gap instead. This page
-     has no such wrapper, so the toolbar row and whatever follows it (the
-     chips row, or the result count when no chips are showing) rendered
-     flush against each other with no visible gap at all. Scoped to this
-     page rather than touching the shared rule, which is correct as-is for
-     the pages that already rely on it. */
-  .mcp-sources-page .fbar--ranked { margin-bottom: 14px; }
-
-  .mcp-result-line { font-size: 12px; color: var(--ds-text-muted); margin: 10px 0 14px; }
-
-  .mcp-catalog-grid {
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-    gap: 14px;
-  }
-  .mcp-auth-tag {
-    font-size: 10.5px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase;
-    color: var(--ds-text-muted);
-  }
-
-  /* Modal — identical to admin_marketplaces.html, plus the connect variant */
-  .modal-backdrop {
-    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55);
-    display: none; align-items: center; justify-content: center; z-index: 1000;
-    padding: 16px;
-  }
-  .modal-backdrop.is-open { display: flex; }
-  .modal-card {
-    background: var(--ds-surface); border-radius: 12px;
-    padding: 24px; width: 100%; max-width: 480px;
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
-    max-height: 90vh; overflow-y: auto;
-  }
-  .modal-card h3 { margin: 0 0 6px; font-size: 17px; font-weight: 600; }
-  .modal-card p.sub { margin: 0 0 18px; font-size: 13px; color: var(--ds-text-secondary); }
-  .modal-card label { display: block; font-size: 12px; font-weight: 500; color: var(--ds-text-secondary); margin: 12px 0 6px; }
-  .modal-card .help { font-size: 11px; color: var(--ds-text-muted); margin-top: 4px; }
-  .modal-card input[type="text"], .modal-card input[type="password"], .modal-card input[type="url"] {
-    width: 100%; padding: 9px 12px; border: 1px solid var(--ds-border);
-    border-radius: 8px; font-size: 13px; box-sizing: border-box;
-    background: var(--ds-surface); color: var(--ds-text-primary);
-    font-family: inherit;
-  }
-  .modal-card input:focus { outline: 2px solid var(--ds-primary); outline-offset: -1px; }
-  .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
-
-  /* The catalog takeover — a real browse surface (search + filter + a
-     multi-column grid), not this page's other modals (confirm/connect,
-     ~480px). Sits BEHIND those on purpose: opening "Connect" on a card nests
-     the connect-modal on top rather than closing the catalog first, so
-     Cancel-ing an early, nothing-created-yet step returns to the still-open
-     catalog to try another entry, while every real completion path (grant,
-     skip, done, connect-own-account) closes both and lands on Connected
-     sources. */
-  #catalog-modal { z-index: 900; }
-  .modal-card--catalog {
-    max-width: 1180px; width: 92vw; max-height: 88vh;
-    display: flex; flex-direction: column; position: relative;
-  }
-  .modal-close-x {
-    position: absolute; top: 20px; right: 20px; width: 32px; height: 32px;
-    border-radius: 8px; border: none; background: transparent;
-    color: var(--ds-text-secondary); cursor: pointer;
-    display: flex; align-items: center; justify-content: center;
-  }
-  .modal-close-x:hover { background: var(--ds-surface-dim); color: var(--ds-text-primary); }
-  .modal-close-x svg { width: 18px; height: 18px; }
-  .modal-card--catalog h2 { margin: 0 0 4px; padding-right: 40px; font-size: 19px; font-weight: 600; }
-  /* Toolbar + chips + result count stay put; only the grid scrolls, so the
-     search/filter/sort controls never leave view while browsing ~74 cards. */
-  .mcp-catalog-scroll { overflow-y: auto; flex: 1; min-height: 0; }
-
-  .mcp-connect-head { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
-  .mcp-connect-error {
-    background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink);
-    border-radius: 8px; padding: 8px 12px; font-size: 12.5px; margin-top: 12px;
-  }
-  .mcp-connect-note { font-size: 12.5px; color: var(--ds-text-secondary); line-height: 1.5; }
-
-  .mcp-curation-list { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
-  .mcp-curation-row {
-    display: flex; align-items: flex-start; gap: 10px; padding: 10px 4px;
-    border-bottom: 1px solid var(--ds-border-light); cursor: pointer;
-  }
-  .mcp-curation-row:last-child { border-bottom: none; }
-  .mcp-curation-check { margin-top: 2px; flex-shrink: 0; }
-  .mcp-curation-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .mcp-curation-name {
-    font-size: 13px; font-weight: 600; color: var(--ds-text-primary);
-    font-family: var(--font-mono, ui-monospace, monospace); display: flex; align-items: center; gap: 6px;
-  }
-  .mcp-curation-write {
-    font-family: inherit; font-size: 10px; font-weight: 700; text-transform: uppercase;
-    letter-spacing: .02em; padding: 1px 6px; border-radius: 999px;
-    background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
-  }
-  .mcp-curation-desc { font-size: 12px; color: var(--ds-text-secondary); line-height: 1.4; }
-
-  /* Toast — same vocabulary as the other admin pages */
-  .toast-stack {
-    position: fixed; bottom: 24px; right: 24px; z-index: 2000;
-    display: flex; flex-direction: column; gap: 8px; pointer-events: none;
-  }
-  .toast {
-    background: var(--ds-text-primary); color: var(--ds-text-inverse); padding: 10px 16px;
-    border-radius: 8px; font-size: 13px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
-    opacity: 0; transform: translateY(8px); transition: opacity 0.2s, transform 0.2s;
-    pointer-events: auto; max-width: 380px;
-  }
-  .toast.show { opacity: 1; transform: translateY(0); }
-  .toast.success { background: var(--ds-accent-success-ink); }
-  .toast.error { background: var(--ds-accent-danger-ink); }
-</style>
+<link rel="stylesheet" href="{{ static_url('css/admin_mcp_sources.css') }}">
 {% endblock %}
 
 {% block admin_content %}
@@ -271,143 +22,40 @@
   {% set page_hero_title = "MCP sources" %}
   {% set page_hero_plain = True %}
   {# Block form: `_page_hero.html` renders the subtitle with `| safe`, so the brand must be escaped by the block. #}
-  {% set page_hero_subtitle %}Inbound Model Context Protocol servers {{ instance_brand or 'Agnes' }} connects to. Connect a popular service from the catalog in a couple of clicks, or add a custom one.{% endset %}
+  {% set page_hero_subtitle %}Inbound Model Context Protocol servers {{ instance_brand or 'Agnes' }} connects to. Discovered tools can be materialized into the table registry or exposed as passthrough lookups.{% endset %}
   {% include "_page_hero.html" %}
 
-  <!-- One page, one job: Connected sources is the whole story of what's
-       registered, always. Catalog used to be a second tab of equal visual
-       weight — a two-tab split lost the admin's place on every reload (pure
-       client-side state, no URL) and read as two sections of content rather
-       than "my stuff" plus an action. It's now a single "+ Connect a source"
-       trigger that opens the catalog as a takeover overlay (#catalog-modal,
-       below) — closing it, by any path, always lands back here, already
-       showing whatever just changed (UX audit, #2828 follow-up). -->
-  <div id="mcp-panel-connected">
-    <div class="mcp-section-head">
-      <div>
-        <p class="mcp-section-sub">Servers already registered on this instance.</p>
-      </div>
-      <div style="display:flex; align-items:center; gap:10px;">
-        <input id="mcp-search" type="search" class="mcp-search mcp-search--mini" placeholder="Filter by name, transport, URL…" aria-label="Filter connected sources" autocomplete="off" style="display:none;">
-        <button type="button" class="cc-btn cc-btn--primary mcp-add-btn" id="mcp-open-catalog-btn">+ Connect a source</button>
-      </div>
-    </div>
+  <div class="mcp-toolbar">
+    <input id="mcp-search" type="search" class="mcp-search" placeholder="Filter by name, transport, or URL…" aria-label="Filter by name, transport, or URL" autocomplete="off">
+    {# The GUIDED path, not the modal that used to live here.
 
-    <div id="mcp-dup-banner-slot"></div>
+       Two doors with opposite safety rules is worse than either: the builder
+       refuses to register until it has actually reached the server and read
+       its tool list, while this page's modal posted whatever was typed — so
+       the route the admin nav leads to was the one that produced enabled,
+       grantable sources exposing nothing. One creation path. #}
+    {{ ds.button('+ Add MCP source', variant='primary', href='/admin/mcp-sources/new') }}
+  </div>
 
-    <!-- Hidden by default, same reasoning as #mcp-connected-table-wrap below:
-         we don't know the real count until loadSources() resolves, so the
-         "definitely empty" state must not render before that — otherwise it
-         (and its OWN "+ Connect a source" button) paints alongside the
-         header's identical button on every load, if only for a flash, and
-         permanently on a failed fetch (design review — this is the exact
-         "two identical buttons" bug, reachable through the SSR default this
-         markup shipped with rather than through renderSources()'s logic). -->
-    <div id="mcp-connected-collapsed" class="mcp-empty" hidden>
-      <div class="big">No MCP sources connected yet</div>
-      <div>Browse the catalog for a one-click setup, or register any other MCP server by hand.</div>
-      <button type="button" class="cc-btn cc-btn--primary" id="mcp-open-catalog-btn-empty" style="margin-top:14px;">+ Connect a source</button>
-    </div>
-
-    <div class="data-table-wrap" id="mcp-connected-table-wrap" style="display:none;">
-      <table class="data-table data-table--pinned-actions" id="mcp-sources-table">
-        <thead>
-          <tr>
-            <th>Source</th>
-            <th title="Tools registered for this source (materialize + passthrough)">Tools</th>
-            <th>Status</th>
-            <th class="num">Actions</th>
-          </tr>
-        </thead>
-        <tbody id="mcp-tbody"></tbody>
-      </table>
-    </div>
+  <div class="data-table-wrap">
+    <table class="data-table data-table--pinned-actions" id="mcp-sources-table">
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Transport</th>
+          <th>Endpoint</th>
+          <th title="Tools registered for this source (materialize + passthrough)">Tools</th>
+          <th>Status</th>
+          <th class="num">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="mcp-tbody"></tbody>
+    </table>
     <div id="mcp-loading" class="mcp-loading">Loading MCP sources…</div>
-  </div>
-
-  <!-- Catalog takeover — opened by "+ Connect a source" above (or a source's
-       own catalog-slug "Connect" links elsewhere), addressable via ?add=1
-       (same convention /admin/data-sources?add=1 already uses) so it
-       survives a reload/share rather than resetting to nothing. -->
-  <div class="modal-backdrop" id="catalog-modal" role="dialog" aria-modal="true" aria-labelledby="catalog-modal-title">
-    <div class="modal-card modal-card--catalog">
-      <button type="button" class="modal-close-x" data-close-modal="catalog-modal" aria-label="Close catalog">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
-      </button>
-      <h2 id="catalog-modal-title">Connect a source</h2>
-      <p class="mcp-section-sub" style="margin-bottom: 14px;">Popular MCP servers, pre-filled. Pick one to connect it in a couple of clicks.</p>
-
-      <div class="fbar fbar--ranked" role="group" aria-label="Search and filter the MCP catalog">
-        <div class="fbar__search" role="search">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4.3-4.3"></path></svg>
-          <input type="search" id="mcp-catalog-search" placeholder="Search the catalog…" autocomplete="off" aria-label="Search the catalog">
-        </div>
-        <div class="fbar-filter">
-          <button type="button" class="fbar-filter__btn" id="mcp-filter-btn" aria-haspopup="true" aria-expanded="false">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"></path></svg>
-            Filter
-            <span class="fbar-filter__n" hidden>0</span>
-          </button>
-          <div class="fbar-menu fbar-menu--cats" id="mcp-filter-menu" role="menu" aria-label="Filter by category" hidden>
-            <p class="fbar-menu__title">Category</p>
-            <div id="mcp-filter-options"></div>
-            <div class="fbar-menu__foot">
-              <button type="button" data-fbar-clear>Clear</button>
-              <button type="button" data-fbar-done>Done</button>
-            </div>
-          </div>
-        </div>
-        {# 74 entries came back in the catalog data file's own (arbitrary,
-           historical) order — no relevance signal exists to rank them by, so
-           "meaningful order" means a sort control, same as /library's grid-view
-           sort <select> (FilterToolbar's built-in `sort`, not a bespoke one). #}
-        <div class="fbar-select" id="mcp-sortwrap">
-          <select id="mcp-sort" aria-label="Sort the MCP catalog" class="ds-dropdown-native">
-            <option value="name_asc">Name A–Z</option>
-            <option value="name_desc">Name Z–A</option>
-            <option value="category_asc">Category A–Z</option>
-            <option value="category_desc">Category Z–A</option>
-          </select>
-          {{ ds.dropdown(
-            id='mcp-sort-dd', target='mcp-sort',
-            aria_label='Sort the MCP catalog', selected='name_asc',
-            options=[
-              {'value': 'name_asc', 'label': 'Name A–Z'},
-              {'value': 'name_desc', 'label': 'Name Z–A'},
-              {'value': 'category_asc', 'label': 'Category A–Z'},
-              {'value': 'category_desc', 'label': 'Category Z–A'},
-            ],
-          ) }}
-        </div>
-        <a class="cc-btn cc-btn--primary mcp-add-btn" href="/admin/mcp-sources/new">+ Add custom MCP</a>
-      </div>
-      <div class="fbar-chips" id="mcp-chips" hidden></div>
-      <p id="mcp-result-line" class="mcp-result-line"></p>
-
-      <div class="mcp-catalog-scroll">
-        <div id="mcp-catalog-grid" class="mcp-catalog-grid"></div>
-        <div id="mcp-catalog-loading" class="mcp-loading">Loading catalog…</div>
-        <div id="mcp-catalog-empty" class="mcp-empty" hidden>
-          <div class="big">Nothing matches these filters</div>
-          <div>Try a shorter search term, or take a filter off above.</div>
-          <button type="button" class="cc-btn" data-fbar-reset style="margin-top:10px;">Clear search and filters</button>
-        </div>
-      </div>
+    <div id="mcp-empty" class="mcp-empty" style="display:none;">
+      <div class="big">No MCP sources registered</div>
+      <div><a href="/admin/mcp-sources/new">Add an MCP source</a> to connect your first server.</div>
     </div>
-  </div>
-</div>
-
-<!-- Connect modal -->
-<div class="modal-backdrop" id="connect-modal" role="dialog" aria-modal="true" aria-labelledby="connect-title">
-  <div class="modal-card">
-    <div class="mcp-connect-head">
-      <div id="connect-icon-slot" class="mcp-icon-slot mcp-icon-slot--lg"></div>
-      <h3 id="connect-title" style="margin:0;">Connect</h3>
-    </div>
-    <p class="sub" id="connect-desc"></p>
-    <div id="connect-body"></div>
-    <div id="connect-error" class="mcp-connect-error" style="display:none;"></div>
-    <div class="modal-actions" id="connect-actions"></div>
   </div>
 </div>
 
@@ -427,14 +75,14 @@
 <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
-<script src="{{ static_url('js/filter_toolbar.js') }}"></script>
-<script src="{{ static_url('js/mcp_icon.js') }}"></script>
-<script src="{{ static_url('js/mcp_status.js') }}"></script>
 <script>
-const SOURCES_API = "/api/admin/mcp-sources";
-const CATALOG_API = "/api/admin/mcp-catalog";
-const TOOLS_API = "/api/admin/mcp-tools";
-const GROUPS_API = "/api/admin/groups";
+const API = "/api/admin/mcp-sources";
+
+// Keep a paired `.ds-dropdown`'s label + aria-checked state in sync when JS
+// sets the underlying <select>'s value directly (form reset below), bypassing
+// ds_dropdown.js's own selectItem() — that module only reacts to clicks on
+// its own menu items, so a direct .value= assignment would otherwise leave
+// the custom dropdown showing a stale label under the paper theme.
 
 /* Escapes both quote forms, not only `&`, `<`, `>`. The `textContent` ->
    `innerHTML` round-trip this replaced covers what a TEXT node needs, and
@@ -451,6 +99,9 @@ function esc(s) {
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
+// Parse a KEY=VALUE-per-line textarea into an object. Blank lines and
+// lines without an `=` are skipped; only the first `=` splits the pair.
+
 function toast(msg, kind = "") {
   const el = document.createElement("div");
   el.className = "toast " + kind;
@@ -460,191 +111,33 @@ function toast(msg, kind = "") {
   setTimeout(() => { el.classList.remove("show"); setTimeout(() => el.remove(), 250); }, 3500);
 }
 
-// Tracks open order so Escape closes only the TOPMOST modal — needed now
-// that the connect flow nests on top of the catalog takeover (open the
-// catalog, click Connect on a card, the small connect-modal stacks over it).
-// Escape closing BOTH at once would silently discard the catalog's own
-// search/filter state along with a connect step the admin only meant to
-// back out of one level.
-let modalStack = [];
-
 function openModal(id) {
   document.getElementById(id).classList.add("is-open");
-  modalStack = modalStack.filter(x => x !== id);
-  modalStack.push(id);
   const focusable = document.querySelector(`#${id} input, #${id} button.btn-primary`);
   focusable && focusable.focus();
 }
-function closeModal(id) {
-  document.getElementById(id).classList.remove("is-open");
-  modalStack = modalStack.filter(x => x !== id);
-  if (id === "connect-modal" && connectAbandonOnClose) {
-    // Escape/backdrop during the OAuth-registration-failed or manual-entry
-    // phase now matches the phase's own "Close" button instead of silently
-    // keeping a row that can never do anything useful either way.
-    runConnectAbandon();
-  } else if (id === "connect-modal" && connectSourceId) {
-    // Dismissing the connect modal ANY way — Cancel, backdrop click, Escape,
-    // or an explicit action button — must not strand the page showing stale
-    // data. By the grant/oauth-done phase a source (and for bearer/none, its
-    // tools) already exists server-side; without this, closing via
-    // backdrop/Escape instead of the phase's own button left the catalog
-    // card still saying "Connect" and the table still empty until a hard
-    // refresh (UX review). Cheap and safe to run even when an explicit
-    // handler already reloaded — these are idempotent GETs, not a second
-    // mutation.
-    Promise.all([loadSources(), loadCatalog()]);
-  }
-  // The catalog is addressable via ?add=1 (below) so it survives a reload;
-  // closing it — any way — must drop that param, or a later refresh would
-  // silently reopen a surface the admin just dismissed.
-  if (id === "catalog-modal") {
-    const url = new URL(window.location.href);
-    if (url.searchParams.has("add")) {
-      url.searchParams.delete("add");
-      window.history.replaceState({}, "", url);
-    }
-  }
-}
+function closeModal(id) { document.getElementById(id).classList.remove("is-open"); }
 document.querySelectorAll("[data-close-modal]").forEach(el =>
   el.addEventListener("click", () => closeModal(el.dataset.closeModal)));
 document.querySelectorAll(".modal-backdrop").forEach(el => {
-  el.addEventListener("click", e => { if (e.target === el) closeModal(el.id); });
+  el.addEventListener("click", e => { if (e.target === el) el.classList.remove("is-open"); });
 });
 document.addEventListener("keydown", e => {
-  if (!modalStack.length) return;
-  const top = document.getElementById(modalStack[modalStack.length - 1]);
-  if (e.key === "Escape") { closeModal(top.id); return; }
-  // Minimal focus trap so Tab cycles within whichever modal is topmost —
-  // same pattern _privacy_modal.html already uses for its own single modal,
-  // generalized to the current top of the stack. Without this, Tab walked
-  // straight into the page behind the overlay (UX/accessibility review).
-  if (e.key !== "Tab") return;
-  const focusables = top.querySelectorAll(
-    'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-  );
-  if (!focusables.length) return;
-  const first = focusables[0], last = focusables[focusables.length - 1];
-  if (e.shiftKey && document.activeElement === first) {
-    e.preventDefault(); last.focus();
-  } else if (!e.shiftKey && document.activeElement === last) {
-    e.preventDefault(); first.focus();
-  }
+  if (e.key === "Escape") document.querySelectorAll(".modal-backdrop.is-open").forEach(m => m.classList.remove("is-open"));
 });
 
-// "+ Connect a source" (header and empty-state) both open the same takeover;
-// ?add=1 (matching /admin/data-sources?add=1's own convention for "open the
-// add flow") makes it a real, bookmarkable/shareable/back-button-friendly
-// state instead of the tab bar's old pure-client-side toggle.
-function openCatalogModal() {
-  openModal("catalog-modal");
-  const url = new URL(window.location.href);
-  if (url.searchParams.get("add") !== "1") {
-    url.searchParams.set("add", "1");
-    window.history.replaceState({}, "", url);
-  }
-}
-document.getElementById("mcp-open-catalog-btn").addEventListener("click", openCatalogModal);
-document.getElementById("mcp-open-catalog-btn-empty").addEventListener("click", openCatalogModal);
+// Transport selector — show/hide the fields appropriate for the chosen transport.
 
-// Every REAL completion of the connect flow (a source now exists and
-// nothing further is pending on it) closes both modals, landing the admin
-// back on Connected sources — already showing what just changed. An early
-// abandon/cancel (nothing created, or the admin backing out to try a
-// different card) closes only the connect-modal on purpose, leaving the
-// still-open catalog to pick from.
-function finishConnecting() {
-  closeModal("connect-modal");
-  closeModal("catalog-modal");
-}
-
-function readJson(r) {
-  return r.json().catch(() => ({})).then(j => {
-    if (!r.ok) {
-      const d = j && j.detail;
-      const msg = typeof d === "string" ? d : (d && (d.message || d.hint || d.kind)) || ("HTTP " + r.status);
-      const e = new Error(msg);
-      e.status = r.status;
-      e.detail = d;
-      throw e;
-    }
-    return j;
-  });
-}
-function api(url, opts) {
-  return fetch(url, Object.assign({ credentials: "same-origin" }, opts || {})).then(readJson);
-}
-function postJson(url, body, method) {
-  return api(url, {
-    method: method || "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-}
-
-/* ── Icon / monogram hydration — shared by both sections ─────────────────
-   Delegates to js/mcp_icon.js (loaded above), which the source Detail page
-   now also uses — one hydration path so the same source renders the same
-   swatch on every MCP surface, not three copies that can drift. */
-function hydrateIconSlots(root) { window.McpIcon.hydrate(root); }
-function iconSlotHtml(sizeClass, slug, name) { return window.McpIcon.slotHtml(sizeClass, slug, name); }
-
-/* ── Connected sources ────────────────────────────────────────────────── */
+// State
 let allSources = [];
 let filterText = "";
 let pendingDeleteId = null;
 
-// Delegates to js/mcp_status.js, which the source Detail page's status
-// strip now also uses — one status read so the two pages can't disagree.
-function sourceStatus(s) { return window.McpStatus.sourceStatus(s); }
-
-function renderDupBanner() {
-  const slot = document.getElementById("mcp-dup-banner-slot");
-  const dups = allSources.filter(s => s.possible_duplicate);
-  if (!dups.length) { slot.innerHTML = ""; return; }
-  const names = dups.map(s => esc(s.name || s.id)).join(", ");
-  slot.innerHTML = `
-    <div class="mcp-dup-banner">
-      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 9v4M12 16.5h.01M10.29 3.86 1.82 18a1.5 1.5 0 0 0 1.3 2.25h17.76a1.5 1.5 0 0 0 1.3-2.25L13.71 3.86a1.5 1.5 0 0 0-2.42 0Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
-      <div>
-        <b>${dups.length} connected source${dups.length > 1 ? "s" : ""} share an endpoint with another one</b>
-        <div class="sub">${names} — likely duplicate registrations. Nothing is merged automatically; open Detail on each to compare and remove the one you don't need.</div>
-      </div>
-    </div>`;
-}
-
 function renderSources() {
   const tbody = document.getElementById("mcp-tbody");
   const loading = document.getElementById("mcp-loading");
-  const searchInput = document.getElementById("mcp-search");
-  const headerAddBtn = document.getElementById("mcp-open-catalog-btn");
-  const collapsed = document.getElementById("mcp-connected-collapsed");
-  const tableWrap = document.getElementById("mcp-connected-table-wrap");
+  const empty = document.getElementById("mcp-empty");
   loading.style.display = "none";
-
-  renderDupBanner();
-
-  // No auto-opened catalog here for an empty instance (the old default-tab
-  // logic's equivalent) — a takeover overlay appearing unprompted on page
-  // load is a different, more intrusive thing than a pre-selected tab was.
-  // The empty state's own "+ Connect a source" button is the one thing
-  // there is to do, front and center, without a trigger the admin didn't
-  // ask for. The HEADER's own copy of that same button hides here too —
-  // otherwise the empty state showed two identical "+ Connect a source"
-  // buttons on screen at once, which reads as a mistake, not a choice
-  // (design review). Exactly one is ever visible: the header's once there's
-  // a list to manage alongside it, the empty state's own before that.
-  if (allSources.length === 0) {
-    searchInput.style.display = "none";
-    headerAddBtn.style.display = "none";
-    tableWrap.style.display = "none";
-    collapsed.hidden = false;
-    tbody.innerHTML = "";
-    return;
-  }
-  collapsed.hidden = true;
-  searchInput.style.display = "";
-  headerAddBtn.style.display = "";
-  tableWrap.style.display = "";
 
   const ft = filterText.trim().toLowerCase();
   const filtered = ft
@@ -654,8 +147,15 @@ function renderSources() {
                           || (s.command || "").toLowerCase().includes(ft))
     : allSources;
 
+  if (allSources.length === 0) {
+    empty.style.display = "block";
+    tbody.innerHTML = "";
+    return;
+  }
+  empty.style.display = "none";
+
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="4" class="mcp-loading">No matches for "${esc(filterText)}"</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" class="mcp-loading">No matches for "${esc(filterText)}"</td></tr>`;
     return;
   }
 
@@ -663,47 +163,38 @@ function renderSources() {
   for (const s of filtered) {
     const tr = document.createElement("tr");
     const endpoint = s.transport === "stdio"
-      ? (s.command ? `${s.transport} · ${esc(s.command)}` : s.transport)
-      : (s.url ? `${esc(s.transport)} · ${esc(s.url)}` : esc(s.transport || ""));
+      ? (s.command ? `${esc(s.command)}${s.args && s.args.length ? " " + s.args.map(esc).join(" ") : ""}` : "<span style='color:var(--ds-text-muted)'>—</span>")
+      : (s.url ? esc(s.url) : "<span style='color:var(--ds-text-muted)'>—</span>");
+    const enabled = s.enabled !== false;
     const toolCount = (typeof s.tool_count === "number") ? s.tool_count : 0;
-    const status = sourceStatus(s);
-    const dup = s.possible_duplicate
-      ? `<span class="mcp-dup-badge" title="Another connected source has the same endpoint — possible duplicate">
-           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 9v4M12 16.5h.01M10.29 3.86 1.82 18a1.5 1.5 0 0 0 1.3 2.25h17.76a1.5 1.5 0 0 0 1.3-2.25L13.71 3.86a1.5 1.5 0 0 0-2.42 0Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
-         </span>`
-      : "";
     tr.innerHTML = `
       <td>
-        <div class="mcp-source-cell">
-          ${iconSlotHtml("mcp-icon-slot--row", s.catalog_slug, s.catalog_icon_name || s.name)}
-          <div class="mcp-source-text">
-            <a class="mcp-name" href="/admin/mcp-sources/${encodeURIComponent(s.id)}">${esc(s.name || s.id)}${dup}</a>
-            <div class="mcp-source-sub" title="${esc(s.url || s.command || "")}">${endpoint}</div>
-          </div>
-        </div>
+        <a class="mcp-name" href="/admin/mcp-sources/${encodeURIComponent(s.id)}">${esc(s.name || s.id)}</a>
       </td>
+      <td><span class="transport-pill transport-${esc(s.transport || "stdio")}">${esc(s.transport || "stdio")}</span></td>
+      <td><span class="mcp-endpoint" title="${esc(s.url || s.command || "")}">${endpoint}</span></td>
       <td>${toolCount > 0 ? `<span class="tool-count">${toolCount}</span>` : `<span style="color:var(--ds-text-muted)">0</span>`}</td>
       <td>
-        <span class="status-pill ${status.cls}">${status.label}</span>
+        <span class="status-pill ${enabled ? "status-enabled" : "status-disabled"}">${enabled ? "Enabled" : "Disabled"}</span>
         ${s.has_vault_secret ? `<span class="secret-pill" title="A vault-stored secret is set for this source">vault</span>` : ""}
       </td>
       <td>
         <div class="row-actions">
-          <button class="icon-btn" data-act="toggle" data-id="${esc(s.id)}" data-enabled="${s.enabled !== false}">${s.enabled !== false ? "Disable" : "Enable"}</button>
+          <button class="icon-btn" data-act="toggle" data-id="${esc(s.id)}" data-enabled="${enabled}">${enabled ? "Disable" : "Enable"}</button>
           <a class="icon-btn primary" href="/admin/mcp-sources/${encodeURIComponent(s.id)}">Detail</a>
-          <button class="mcp-delete-link" data-act="delete" data-id="${esc(s.id)}" data-name="${esc(s.name || s.id)}">Delete</button>
+          <button class="icon-btn danger" data-act="delete" data-id="${esc(s.id)}" data-name="${esc(s.name || s.id)}">Delete</button>
         </div>
       </td>
     `;
     tbody.appendChild(tr);
   }
-  hydrateIconSlots(tbody);
 }
 
 document.getElementById("mcp-search").addEventListener("input", (e) => {
   filterText = e.target.value;
   renderSources();
 });
+
 
 document.getElementById("mcp-tbody").addEventListener("click", async (e) => {
   const btn = e.target.closest("[data-act]");
@@ -721,7 +212,7 @@ document.getElementById("mcp-tbody").addEventListener("click", async (e) => {
     const enabled = btn.dataset.enabled === "true";
     btn.disabled = true;
     try {
-      const r = await fetch(`${SOURCES_API}/${encodeURIComponent(id)}`, {
+      const r = await fetch(`${API}/${encodeURIComponent(id)}`, {
         method: "PUT", credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled: !enabled }),
@@ -747,14 +238,14 @@ document.getElementById("confirm-ok-btn").addEventListener("click", async () => 
   const btn = document.getElementById("confirm-ok-btn");
   btn.disabled = true;
   try {
-    const r = await fetch(`${SOURCES_API}/${encodeURIComponent(pendingDeleteId)}`, {
+    const r = await fetch(`${API}/${encodeURIComponent(pendingDeleteId)}`, {
       method: "DELETE", credentials: "include",
     });
     if (r.ok) {
       toast("MCP source deleted", "success");
       closeModal("confirm-modal");
       pendingDeleteId = null;
-      await Promise.all([loadSources(), loadCatalog()]);
+      await loadSources();
     } else {
       let detail = r.statusText;
       try { detail = (await r.json()).detail || detail; } catch (_) {}
@@ -770,9 +261,11 @@ document.getElementById("confirm-ok-btn").addEventListener("click", async () => 
 async function loadSources() {
   document.getElementById("mcp-loading").style.display = "block";
   try {
-    const r = await fetch(SOURCES_API, { credentials: "include" });
+    const r = await fetch(API, { credentials: "include" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     const data = await r.json();
+    // Backend currently returns a bare array; accept both shapes so a
+    // future ``{sources: [...]}`` wrapper doesn't break this page.
     allSources = Array.isArray(data) ? data : (Array.isArray(data.sources) ? data.sources : []);
     renderSources();
   } catch (e) {
@@ -781,679 +274,6 @@ async function loadSources() {
   }
 }
 
-/* ── Catalog ──────────────────────────────────────────────────────────── */
-let allCatalog = [];
-// FilterToolbar (filter_toolbar.css/js) is the same search+Filter-menu+chips
-// engine /library and /chats already run — reused rather than reinvented, so
-// this page filters the way every other list page does (design review,
-// following the earlier UX audit of this page). It owns matching, the count
-// text, the chips row and the no-results panel; this page only has to keep
-// each card's `data-search`/`data-category` attributes current and tell the
-// engine to re-scan after a reload.
-let catalogToolbar = null;
-let catalogMenuBuilt = false;
-
-const AUTH_LABEL = { none: "No auth needed", bearer: "API token", oauth: "OAuth" };
-
-// Built once — the category SET is stable across reloads (only each entry's
-// connected state changes), so rebuilding it on every loadCatalog() would
-// just re-wire the same checkboxes for no reason.
-function buildCategoryMenu() {
-  const counts = {};
-  allCatalog.forEach(e => { counts[e.category] = (counts[e.category] || 0) + 1; });
-  const catNames = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
-  document.getElementById("mcp-filter-options").innerHTML = catNames.map(name => `
-    <label class="fbar-menu__opt">
-      <input type="checkbox" data-facet="category" value="${esc(name)}">
-      <span class="fbar-menu__opt-text">${esc(name)}</span>
-      <span class="fbar-menu__opt-n">${counts[name]}</span>
-    </label>`).join("");
-}
-
-function renderCatalogGrid() {
-  const grid = document.getElementById("mcp-catalog-grid");
-  // "Connect" is deliberately the neutral `.cc-btn`, not `.cc-btn--primary` —
-  // with ~70 cards on screen, a primary-filled button on every one of them
-  // competed with "+ Add custom MCP" (the toolbar's real primary) and gave
-  // the grid no single focal action at all (UX review). "Connected" stays a
-  // muted success state, not a CTA, so it's unaffected.
-  grid.innerHTML = allCatalog.map(e => {
-    const action = e.connected
-      ? `<a class="cc-btn cc-btn--instack" href="/admin/mcp-sources/${encodeURIComponent(e.connected_source_id)}">
-           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg> Connected
-         </a>`
-      : `<button type="button" class="cc-btn" data-connect-slug="${esc(e.slug)}">Connect</button>`;
-    return `
-      <article class="cc-card" data-search="${esc((e.name + " " + e.description).toLowerCase())}" data-category="${esc(e.category)}" data-name="${esc(e.name)}">
-        <div class="cc-head">
-          ${iconSlotHtml("mcp-icon-slot--card", e.slug, e.name)}
-          <div class="cc-titlewrap">
-            <h3 class="cc-title"><a href="${esc(e.docs_url)}" target="_blank" rel="noopener noreferrer">${esc(e.name)}</a></h3>
-            <div class="cc-eyebrow">
-              <span>${esc(e.category)}</span>
-              <span class="cc-sep">·</span>
-              <span class="mcp-auth-tag">${esc(AUTH_LABEL[e.auth_type] || e.auth_type)}</span>
-            </div>
-          </div>
-        </div>
-        <p class="cc-desc">${esc(e.description)}</p>
-        <div class="cc-foot">
-          <span class="cc-meta"></span>
-          ${action}
-        </div>
-      </article>`;
-  }).join("");
-  hydrateIconSlots(grid);
-}
-
-document.getElementById("mcp-catalog-grid").addEventListener("click", (e) => {
-  const btn = e.target.closest("[data-connect-slug]");
-  if (!btn) return;
-  const entry = allCatalog.find(x => x.slug === btn.dataset.connectSlug);
-  if (entry) openConnectModal(entry);
-});
-
-async function loadCatalog() {
-  const loading = document.getElementById("mcp-catalog-loading");
-  loading.style.display = "block";
-  try {
-    const r = await fetch(CATALOG_API, { credentials: "include" });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    const data = await r.json();
-    allCatalog = Array.isArray(data.entries) ? data.entries : [];
-    // The catalog data file's entries have no server-side order worth
-    // keeping (see the sort control above), and FilterToolbar only re-sorts
-    // in response to the control changing — it deliberately trusts the
-    // server to have rendered rows in whatever order the sort <select>'s
-    // default option already claims (true on /library, false here). Without
-    // this, the page loaded showing "Name A–Z" selected over cards that
-    // were not actually in that order until touched (UX review).
-    allCatalog.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
-    document.getElementById("mcp-catalog-search").placeholder = allCatalog.length
-      ? `Search ${allCatalog.length} MCP servers…`
-      : "Search the catalog…";
-
-    renderCatalogGrid();
-    loading.style.display = "none";
-
-    if (!catalogMenuBuilt) {
-      buildCategoryMenu();
-      catalogMenuBuilt = true;
-      catalogToolbar = FilterToolbar.init({
-        rows: "#mcp-catalog-grid .cc-card",
-        search: { el: "#mcp-catalog-search", attr: "data-search" },
-        facets: [{ key: "category", attr: "data-category", label: "Category" }],
-        filterBtn: "#mcp-filter-btn", menu: "#mcp-filter-menu", chips: "#mcp-chips",
-        // The catalog data file's entries have no inherent order worth
-        // keeping (no popularity/recency signal exists to rank them by), so
-        // this is the ONLY order control for the page — unlike /library's
-        // sort, which yields to sortable column headers in table view.
-        sort: { el: "#mcp-sort", keys: { name: "data-name", category: "data-category" } },
-        count: { el: "#mcp-result-line", noun: "server" },
-        noResults: "#mcp-catalog-empty",
-      });
-    } else {
-      catalogToolbar.refresh();
-      // refresh() re-applies search/filter but never sort — renderCatalogGrid()
-      // just rebuilt every card from scratch (fresh nodes, back in the
-      // pre-sorted-by-name default order), which would silently discard
-      // whatever order the admin actually had selected. Re-asserting the
-      // select's OWN current value re-sorts the new cards to match it.
-      catalogToolbar.setSort(document.getElementById("mcp-sort").value);
-    }
-  } catch (e) {
-    loading.textContent = "Failed to load catalog: " + e.message;
-    toast("Failed to load the catalog: " + e.message, "error");
-  }
-}
-
-/* ── Connect flow ─────────────────────────────────────────────────────────
-   Three phases in one modal:
-     "form"       — the auth-specific question (nothing / a token / an OAuth
-                    explainer), ending in a registered + tested source.
-     "grant"      — bearer/none only: tools were just discovered and
-                    registered (passthrough, read-only unless the server says
-                    otherwise), and here the admin explicitly picks which
-                    group(s) get to use them. Mirrors the existing guided
-                    builder's own pattern (register, THEN curate/grant as a
-                    deliberate step) rather than auto-granting "Everyone" —
-                    an admin origin/main already requires an explicit group
-                    pick for exactly this reason (#2828 follow-up).
-     "oauth-done" — oauth only: the SOURCE and its OAuth client are
-                    registered (org-wide, one-time), but an OAuth token is
-                    inherently personal — nobody has one yet, so there is
-                    nothing to introspect. Connecting your OWN account here
-                    is offered, never forced: it is the fastest way to
-                    bootstrap tool discovery (introspecting needs SOME
-                    working token), not a requirement to "finish" on behalf
-                    of anyone else. Whoever connects — via My Connections or
-                    from here — still curates + grants from Detail
-                    afterward, same as the existing builder's edit mode.
-   ─────────────────────────────────────────────────────────────────────── */
-let connectEntry = null;
-let connectNameOverride = null;
-let connectSourceId = null;
-let connectBusy = false;
-// True only during the two OAuth phases where a source row exists with no
-// working credential and never will unless the admin retries (client
-// registration failed, or the manual-entry form is showing). Dismissing the
-// modal ANY way during those two phases must have the same consequence as
-// their own "Close" button — deleting the unusable row — or Escape/backdrop
-// silently keeps what Close explicitly throws away (design review).
-let connectAbandonOnClose = false;
-
-function showConnectError(msg) {
-  const el = document.getElementById("connect-error");
-  el.textContent = msg;
-  el.style.display = "block";
-}
-function hideConnectError() {
-  document.getElementById("connect-error").style.display = "none";
-}
-function setActions(html) {
-  const el = document.getElementById("connect-actions");
-  el.innerHTML = html;
-  // Every phase transition (form → curation → grant → oauth-done, or the
-  // OAuth failure/manual-entry detours) replaces this innerHTML wholesale,
-  // which silently drops focus to <body> even though whatever the admin
-  // just clicked is still right there under a new button (accessibility
-  // review). Land on the primary action so Tab/Enter keep working the way
-  // they did before the phase changed.
-  const btn = el.querySelector(".btn-primary") || el.querySelector("button");
-  btn && btn.focus();
-}
-function setBusyOn(selector, busy, busyLabel, idleLabel) {
-  const btn = document.querySelector(selector);
-  if (!btn) return;
-  btn.disabled = busy;
-  btn.textContent = busy ? busyLabel : idleLabel;
-}
-
-function renderFormActions() {
-  setActions(`
-    <button type="button" class="btn btn-secondary" data-close-modal="connect-modal">Cancel</button>
-    <button type="button" class="btn btn-primary" data-connect-action="submit">Connect</button>
-  `);
-}
-
-function openConnectModal(entry) {
-  connectEntry = entry;
-  connectNameOverride = null;
-  connectSourceId = null;
-  connectAbandonOnClose = false;
-  hideConnectError();
-
-  document.getElementById("connect-title").textContent = `Connect ${entry.name}`;
-  document.getElementById("connect-desc").textContent = entry.description;
-  const iconSlot = document.getElementById("connect-icon-slot");
-  iconSlot.className = "mcp-icon-slot mcp-icon-slot--lg";
-  iconSlot.dataset.hydrate = "1";
-  iconSlot.dataset.slug = entry.slug;
-  iconSlot.dataset.name = entry.name;
-  iconSlot.innerHTML = "";
-  hydrateIconSlots(document.getElementById("connect-modal"));
-
-  const body = document.getElementById("connect-body");
-  if (entry.auth_type === "none") {
-    body.innerHTML = `<p class="mcp-connect-note">No credentials needed — ${esc(instanceBrand)} connects directly and runs a quick connection test.</p>`;
-  } else if (entry.auth_type === "bearer") {
-    body.innerHTML = `
-      <label for="connect-token">API token</label>
-      <input type="password" id="connect-token" placeholder="Paste your ${esc(entry.name)} token" autocomplete="off">
-      <p class="help">Stored encrypted in ${esc(instanceBrand)}'s credential vault, shared by everyone using this connection — see the <a href="${esc(entry.docs_url)}" target="_blank" rel="noopener noreferrer">${esc(entry.name)} docs</a> for where to generate one.</p>`;
-  } else if (entry.auth_type === "oauth") {
-    body.innerHTML = `<p class="mcp-connect-note">This registers ${esc(entry.name)} on the instance. An OAuth token belongs to a person, so nobody is connected yet — each analyst (including you, if you use it yourself) connects their own account afterward.</p>`;
-  } else {
-    body.innerHTML = "";
-  }
-  renderFormActions();
-  openModal("connect-modal");
-}
-
-/* mcp_sources.name must be a safe SQL identifier (letters/digits/underscore,
-   not starting with a digit — the sync engine's ATTACH path refuses anything
-   else) — the SAME constraint the existing builder's own name field enforces.
-   A catalog entry's display name/slug is free text ("Cloudflare API",
-   "DigitalOcean App Platform (DEX)") and was being sent straight through:
-   every multi-word or hyphenated entry 400'd on Connect. Mirrors the
-   builder's own toIdentifier() (mcp_builder.js) so a source this flow
-   creates looks exactly like one the builder would have suggested. */
-function toIdentifier(raw) {
-  let v = String(raw || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-  if (!v) return "";
-  if (/^[0-9]/.test(v)) v = `mcp_${v}`;
-  return v.slice(0, 64);
-}
-
-function catalogSourceName(entry) {
-  return toIdentifier(entry.slug) || toIdentifier(entry.name) || "mcp_source";
-}
-
-function suggestAltName(name) {
-  // Must stay a safe identifier too — "(2)" is not one.
-  return `${name}_2`.slice(0, 64);
-}
-
-function toolIsMutating(tool) {
-  // The server's own readOnlyHint, mirrored from the existing builder's
-  // registerTool(): unannotated counts as mutating — "the server said
-  // nothing" is not "this is safe".
-  return tool.read_only !== true;
-}
-
-async function registerDiscoveredTools(sourceId, tools) {
-  for (const t of tools) {
-    await api(`${TOOLS_API}`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        tool_id: `${sourceId}__${t.name}`,
-        source_id: sourceId,
-        original_name: t.name,
-        exposed_name: t.name,
-        mode: "passthrough",
-        description: t.description || null,
-        input_schema: t.input_schema || null,
-        mutating: toolIsMutating(t),
-        enabled: true,
-      }),
-    }).catch((e) => { if (e.status === 409) return null; throw e; }); // already registered — fine, same tool
-  }
-}
-
-async function runConnect() {
-  if (connectBusy || !connectEntry) return;
-  hideConnectError();
-
-  let token = null;
-  if (connectEntry.auth_type === "bearer") {
-    token = (document.getElementById("connect-token") || {}).value?.trim();
-    if (!token) { showConnectError("Enter a token to continue."); return; }
-  }
-
-  connectBusy = true;
-  setBusyOn('[data-connect-action="submit"]', true, "Connecting…", "Connect");
-  try {
-    // Resumable, same as the existing guided builder's own Save: a retry
-    // after a partial failure (say, the secret PUT below throws because
-    // AGNES_VAULT_KEY isn't set) must continue the row already created, not
-    // re-POST the same name — which would 409 and, before this fix, read as
-    // "name taken" and offer to create a SECOND, duplicate source rather
-    // than resuming the first, still-orphaned one.
-    if (!connectSourceId) {
-      const name = connectNameOverride || catalogSourceName(connectEntry);
-      const createBody = {
-        name,
-        transport: connectEntry.transport,
-        url: connectEntry.endpoint,
-        enabled: true,
-        scope: connectEntry.auth_type === "oauth" ? "per_user" : "shared",
-      };
-      if (connectEntry.auth_type === "bearer") createBody.auth_method = "bearer";
-      if (connectEntry.auth_type === "oauth") createBody.auth_method = "oauth";
-
-      let created;
-      try {
-        created = await postJson(SOURCES_API, createBody);
-      } catch (e) {
-        if (e.status === 409) {
-          connectNameOverride = suggestAltName(name);
-          showConnectError(`A source named "${name}" already exists. Retrying as "${connectNameOverride}" — press Connect again, or open Detail on the existing one to check whether it's the same connection.`);
-          return;
-        }
-        throw e;
-      }
-      connectSourceId = created.id;
-    }
-
-    if (connectEntry.auth_type === "bearer") {
-      await api(`${SOURCES_API}/${encodeURIComponent(connectSourceId)}/secret`, {
-        method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ value: token }),
-      });
-    }
-
-    if (connectEntry.auth_type === "oauth") {
-      // A distinct try/catch from the outer one: by this point the SOURCE
-      // itself already exists (the create step above succeeded), so a
-      // failure here is not "nothing happened, try again" — the row is
-      // already in Connected sources with a Needs-auth status, whether or
-      // not this modal is ever reopened. Saying so, instead of showing the
-      // raw backend error under the same Cancel/Connect pair as an
-      // unstarted attempt, is what the previous copy got wrong (design
-      // review: a Cancel here silently left an unexplained row behind).
-      try {
-        await postJson(`${SOURCES_API}/${encodeURIComponent(connectSourceId)}/oauth/register`, {});
-      } catch (e) {
-        // Every discovery failure the backend considers recoverable this way
-        // says so in its own message (see connectors/mcp/oauth_client.py) —
-        // an authorization server with no registration_endpoint, one that
-        // grants an auth method Agnes doesn't implement, or one that issues
-        // an unusable registration. Detecting on that phrase, rather than a
-        // fixed list of messages, means a new discovery failure the backend
-        // adds automatically gets the same treatment here. Anything else
-        // (network error, the 409 for an unconfigured server.public_url) is
-        // not something pasting client details would fix, so it keeps the
-        // generic retry-or-Detail message instead.
-        if ((e.message || "").includes("oauth/client")) {
-          renderOauthManualPhase(e.detail || e.message);
-          return;
-        }
-        connectAbandonOnClose = true;
-        showConnectError(
-          `${connectEntry.name}'s OAuth client could not be created: ${e.message} ` +
-          `Press Connect to retry, or Close to remove the incomplete registration — nothing was set up yet, so there's nothing kept.`
-        );
-        setActions(`
-          <button type="button" class="btn btn-secondary" data-connect-action="abandon">Close</button>
-          <button type="button" class="btn btn-primary" data-connect-action="submit">Connect</button>
-        `);
-        return;
-      }
-      renderOauthDonePhase();
-      return;
-    }
-
-    // bearer / none: a working credential exists right now — discover its
-    // tools (existing /introspect primitive, the same call the guided
-    // builder makes). Which ones actually get REGISTERED is the admin's
-    // call, not automatic — see renderCurationPhase() below.
-    let tools = [];
-    try {
-      const introspected = await postJson(`${SOURCES_API}/${encodeURIComponent(connectSourceId)}/introspect`, {});
-      tools = introspected.tools || [];
-    } catch (e) {
-      finishConnecting();
-      toast(`Registered ${connectEntry.name}, but the connection test failed: ${e.message}. Open Detail to fix it.`, "error");
-      await Promise.all([loadSources(), loadCatalog()]);
-      return;
-    }
-
-    if (!tools.length) {
-      finishConnecting();
-      toast(`Connected to ${connectEntry.name}, but it didn't report any tools.`, "success");
-      await Promise.all([loadSources(), loadCatalog()]);
-      return;
-    }
-
-    renderCurationPhase(tools);
-  } catch (e) {
-    showConnectError(e.message || "Something went wrong.");
-  } finally {
-    connectBusy = false;
-    setBusyOn('[data-connect-action="submit"]', false, "Connecting…", "Connect");
-  }
-}
-
-/* ── Tool curation phase (bearer/none) ────────────────────────────────
-   The guided builder never registers a tool the admin hasn't reviewed —
-   each one defaults ON only if the server itself declared it read-only;
-   anything unmarked or mutating starts OFF and the admin switches it on
-   deliberately. The first pass of this flow skipped straight to
-   registering everything as enabled, which meant a connection was "live"
-   with its full read surface exposed the instant Connect succeeded, no
-   review step at all. This mirrors the builder's own default instead of
-   inventing a new rule (#2828 follow-up audit). */
-let curationTools = [];
-
-function renderCurationPhase(tools) {
-  curationTools = tools;
-  document.getElementById("connect-title").textContent = `${connectEntry.name} — choose tools`;
-  document.getElementById("connect-desc").textContent =
-    `${tools.length} tool${tools.length === 1 ? "" : "s"} discovered. Turn on the ones agents and analysts should be able to call — anything left off is never registered.`;
-  hideConnectError();
-  document.getElementById("connect-body").innerHTML = `
-    <div class="mcp-curation-list">
-      ${tools.map((t, i) => {
-        const defaultOn = t.read_only === true;
-        const mutating = toolIsMutating(t);
-        return `
-        <label class="mcp-curation-row">
-          <input type="checkbox" class="mcp-curation-check" data-idx="${i}" ${defaultOn ? "checked" : ""}>
-          <span class="mcp-curation-text">
-            <span class="mcp-curation-name">${esc(t.name)}${mutating ? '<span class="mcp-curation-write">writes</span>' : ""}</span>
-            ${t.description ? `<span class="mcp-curation-desc">${esc(t.description)}</span>` : ""}
-          </span>
-        </label>`;
-      }).join("")}
-    </div>`;
-  setActions(`
-    <button type="button" class="btn btn-secondary" data-close-modal="connect-modal">Cancel</button>
-    <button type="button" class="btn btn-primary" data-connect-action="continue-curation">Continue</button>
-  `);
-}
-
-async function runCurationContinue() {
-  const checked = Array.from(document.querySelectorAll(".mcp-curation-check:checked"))
-    .map((el) => curationTools[Number(el.dataset.idx)]);
-  setBusyOn('[data-connect-action="continue-curation"]', true, "Registering…", "Continue");
-  try {
-    if (checked.length) {
-      await registerDiscoveredTools(connectSourceId, checked);
-      renderGrantPhase(checked.length);
-    } else {
-      finishConnecting();
-      toast(`Connected to ${connectEntry.name} — no tools turned on yet. Enable some from Detail whenever you're ready.`, "success");
-      await Promise.all([loadSources(), loadCatalog()]);
-    }
-  } catch (e) {
-    showConnectError(e.message || "Could not register the selected tools.");
-  } finally {
-    setBusyOn('[data-connect-action="continue-curation"]', false, "Registering…", "Continue");
-  }
-}
-
-/* ── Grant phase (bearer/none) ───────────────────────────────────────── */
-function renderGrantPhase(toolCount) {
-  document.getElementById("connect-title").textContent = `${connectEntry.name} connected`;
-  document.getElementById("connect-desc").textContent =
-    `${toolCount} tool${toolCount === 1 ? "" : "s"} discovered and registered. Who can use ${connectEntry.name}?`;
-  document.getElementById("connect-body").innerHTML = `<div id="connect-groups-list" class="mcp-connect-note">Loading groups…</div>`;
-  hideConnectError();
-  setActions(`
-    <button type="button" class="btn btn-secondary" data-connect-action="skip-grant">Skip for now</button>
-    <button type="button" class="btn btn-primary" data-connect-action="grant">Grant access</button>
-  `);
-  api(GROUPS_API).then((body) => {
-    const groups = Array.isArray(body) ? body : (body.groups || []);
-    const list = document.getElementById("connect-groups-list");
-    if (!groups.length) {
-      list.innerHTML = `<p class="mcp-connect-note">No groups exist yet — create one on <a href="/admin/access" target="_blank" rel="noopener noreferrer">Access</a>, then grant it from this source's Detail page.</p>`;
-      return;
-    }
-    list.innerHTML = groups.map((g) => `
-      <label style="display:flex; align-items:center; gap:8px; padding:6px 0; font-size:13px; font-weight:400; color:var(--ds-text-primary);">
-        <input type="checkbox" class="connect-group-check" value="${esc(g.id)}"> ${esc(g.name)}
-      </label>`).join("");
-  }).catch(() => {
-    document.getElementById("connect-groups-list").innerHTML =
-      `<p class="mcp-connect-note">Couldn't load groups — you can grant access from this source's Detail page instead.</p>`;
-  });
-}
-
-async function runGrant() {
-  const checked = Array.from(document.querySelectorAll(".connect-group-check:checked")).map((el) => el.value);
-  if (!checked.length) { showConnectError("Pick at least one group, or Skip for now."); return; }
-  hideConnectError();
-  setBusyOn('[data-connect-action="grant"]', true, "Granting…", "Grant access");
-  try {
-    for (const groupId of checked) {
-      await postJson(`${SOURCES_API}/${encodeURIComponent(connectSourceId)}/grants`, { group_id: groupId });
-    }
-    finishConnecting();
-    toast(`${connectEntry.name} connected and granted to ${checked.length} group${checked.length === 1 ? "" : "s"}.`, "success");
-    await Promise.all([loadSources(), loadCatalog()]);
-  } catch (e) {
-    showConnectError(e.message || "Could not grant access.");
-  } finally {
-    setBusyOn('[data-connect-action="grant"]', false, "Granting…", "Grant access");
-  }
-}
-
-/* ── OAuth manual client entry (authorization servers without DCR) ────
-   Mirrors the Detail page's own "Enter manually instead" form (same six
-   fields, same PUT …/oauth/client payload) so a server that can't complete
-   RFC 7591 dynamic registration — HubSpot, notably — doesn't dead-end the
-   connect flow at a page trip to Detail. Reached only from runConnect()'s
-   oauth branch, when the discovery failure itself names this as the fix. */
-function renderOauthManualPhase(detail) {
-  connectAbandonOnClose = true;
-  // `detail` is the register endpoint's error body — an object carrying
-  // authorization_endpoint/token_endpoint/issuer whenever RFC 9728+8414
-  // discovery itself succeeded and only DCR (registration) didn't (the
-  // common case), or a bare string/undefined otherwise. Those endpoints are
-  // real, just-verified values the server already has in hand — pre-filling
-  // them means the admin only has to supply what discovery COULDN'T have
-  // found: the client ID/secret from an OAuth app they create on the
-  // vendor's site.
-  const info = (detail && typeof detail === "object") ? detail : { message: String(detail || "") };
-  const reason = (info.message || "").replace(/^oauth_discovery_failed:\s*/, "");
-  document.getElementById("connect-title").textContent = `${connectEntry.name} — enter OAuth client details`;
-  document.getElementById("connect-desc").textContent = info.authorization_endpoint
-    ? `${connectEntry.name} is registered on the instance, but its authorization server doesn't support automatic client setup (${reason}). Its authorization and token endpoints were already found and are filled in below — paste the client ID (and secret, if it has one) from an OAuth app you create there.`
-    : `${connectEntry.name} is registered on the instance, but its authorization server doesn't support automatic client setup (${reason}). Paste the client details from one you create there instead.`;
-  hideConnectError();
-  document.getElementById("connect-body").innerHTML = `
-    <label for="connect-oauth-clientid">Client ID</label>
-    <input type="text" id="connect-oauth-clientid" placeholder="Client ID" autocomplete="off">
-    <label for="connect-oauth-secret">Client secret</label>
-    <input type="password" id="connect-oauth-secret" placeholder="Leave blank for a public/PKCE-only client" autocomplete="new-password">
-    <label for="connect-oauth-authz">Authorization endpoint</label>
-    <input type="url" id="connect-oauth-authz" placeholder="https://…" value="${esc(info.authorization_endpoint || "")}">
-    <label for="connect-oauth-token">Token endpoint</label>
-    <input type="url" id="connect-oauth-token" placeholder="https://…" value="${esc(info.token_endpoint || "")}">
-    <label for="connect-oauth-issuer">Issuer <span style="font-weight:400; color:var(--ds-text-muted);">(optional — defaults to the authorization endpoint's origin)</span></label>
-    <input type="text" id="connect-oauth-issuer" placeholder="https://…" value="${esc(info.issuer || "")}">
-    <label for="connect-oauth-scopes">Scopes <span style="font-weight:400; color:var(--ds-text-muted);">(optional, space-separated)</span></label>
-    <input type="text" id="connect-oauth-scopes" placeholder="e.g. read write">`;
-  setActions(`
-    <button type="button" class="btn btn-secondary" data-connect-action="abandon">Close</button>
-    <button type="button" class="btn btn-primary" data-connect-action="save-oauth-manual">Save &amp; continue</button>
-  `);
-}
-
-async function runOauthManualSave() {
-  const clientId = document.getElementById("connect-oauth-clientid").value.trim();
-  const authzEndpoint = document.getElementById("connect-oauth-authz").value.trim();
-  const tokenEndpoint = document.getElementById("connect-oauth-token").value.trim();
-  if (!clientId || !authzEndpoint || !tokenEndpoint) {
-    showConnectError("Client ID, authorization endpoint and token endpoint are required.");
-    return;
-  }
-  const payload = {
-    client_id: clientId,
-    authorization_endpoint: authzEndpoint,
-    token_endpoint: tokenEndpoint,
-    // Always sent, even blank: the backend treats an OMITTED client_secret as
-    // "leave the stored one alone" but an explicit "" as "clear it — this is
-    // now a public PKCE-only client" (same contract the Detail page's own
-    // manual form relies on).
-    client_secret: document.getElementById("connect-oauth-secret").value,
-  };
-  const issuer = document.getElementById("connect-oauth-issuer").value.trim();
-  if (issuer) payload.issuer = issuer;
-  const scopes = document.getElementById("connect-oauth-scopes").value.trim();
-  if (scopes) payload.scopes = scopes;
-
-  hideConnectError();
-  setBusyOn('[data-connect-action="save-oauth-manual"]', true, "Saving…", "Save & continue");
-  try {
-    await postJson(`${SOURCES_API}/${encodeURIComponent(connectSourceId)}/oauth/client`, payload, "PUT");
-    renderOauthDonePhase();
-  } catch (e) {
-    showConnectError(e.message || "Could not save the OAuth client.");
-  } finally {
-    setBusyOn('[data-connect-action="save-oauth-manual"]', false, "Saving…", "Save & continue");
-  }
-}
-
-/* "Close" in either OAuth failure state (the generic retry-or-Detail message,
-   or the manual-entry form) used to route through the plain modal-dismiss
-   handler, which keeps whatever was already created — accurate to what
-   happens, but not what an admin clicking "Close" on a failed setup expects:
-   the source had no working OAuth client yet, so nothing was actually
-   accomplished, and leaving a "Needs auth" ghost row behind reads as the
-   connection having silently half-succeeded (design review). Nothing of
-   value can exist on this row yet — tool discovery and grants both require a
-   working token, which never existed in this state — so deleting it here is
-   safe, not just convenient. */
-async function runConnectAbandon() {
-  const id = connectSourceId;
-  const name = connectEntry ? connectEntry.name : "the source";
-  connectSourceId = null;
-  connectAbandonOnClose = false;
-  // Modal-closing itself is the caller's job now (closeModal() invokes this,
-  // whether from the explicit "Close" button or a generic Escape/backdrop
-  // dismiss — one path for both, so they can't disagree on the outcome).
-  if (!id) return;
-  try {
-    await api(`${SOURCES_API}/${encodeURIComponent(id)}`, { method: "DELETE" });
-    toast(`${name} wasn't kept.`, "success");
-  } catch (e) {
-    toast(`Couldn't remove the incomplete ${name} registration: ${e.message}. It's still in Connected sources.`, "error");
-  }
-  await Promise.all([loadSources(), loadCatalog()]);
-}
-
-/* ── OAuth completion phase ──────────────────────────────────────────── */
-function renderOauthDonePhase() {
-  // A real, working OAuth client now exists — this row is worth keeping
-  // regardless of how the modal closes from here.
-  connectAbandonOnClose = false;
-  document.getElementById("connect-title").textContent = `${connectEntry.name} registered`;
-  document.getElementById("connect-desc").textContent = "";
-  document.getElementById("connect-body").innerHTML = `
-    <p class="mcp-connect-note">${esc(connectEntry.name)} is registered and ready for the whole organization.</p>
-    <p class="mcp-connect-note" style="margin-top:8px;">Nobody's connected yet — OAuth needs a real sign-in before its tools can be discovered. Connect your own account now to pick which tools are on and who can use them right away, or leave it for later: anyone can connect from <a href="/me/connections">My Connections</a>, and you'll finish tool selection and access from this source's Detail page once someone has.</p>`;
-  hideConnectError();
-  setActions(`
-    <button type="button" class="btn btn-secondary" data-connect-action="done">Done for now</button>
-    <button type="button" class="btn btn-primary" data-connect-action="connect-own-account">Connect your account</button>
-  `);
-}
-
-document.getElementById("connect-actions").addEventListener("click", (e) => {
-  const closeBtn = e.target.closest("[data-close-modal]");
-  if (closeBtn) { closeModal(closeBtn.dataset.closeModal); return; }
-  const act = e.target.closest("[data-connect-action]");
-  if (!act) return;
-  const action = act.dataset.connectAction;
-  if (action === "submit") { runConnect(); return; }
-  if (action === "save-oauth-manual") { runOauthManualSave(); return; }
-  // Goes through closeModal(), not runConnectAbandon() directly — the flag
-  // it checks (connectAbandonOnClose) is what makes Escape/backdrop match
-  // this exact button instead of just quietly refreshing (see closeModal()).
-  if (action === "abandon") { closeModal("connect-modal"); return; }
-  if (action === "continue-curation") { runCurationContinue(); return; }
-  if (action === "grant") { runGrant(); return; }
-  if (action === "skip-grant") {
-    finishConnecting();
-    toast(`${connectEntry.name} connected — grant a group access from Detail when you're ready.`, "success");
-    Promise.all([loadSources(), loadCatalog()]);
-    return;
-  }
-  if (action === "connect-own-account") {
-    // Full browser navigation — a real OAuth authorization-code redirect
-    // chain, not a fetch. It lands back on /me/connections when the
-    // vendor's sign-in completes (see the note in the modal above).
-    window.location.href = `/api/mcp/sources/${encodeURIComponent(connectSourceId)}/oauth/authorize`;
-    return;
-  }
-  if (action === "done") {
-    finishConnecting();
-    Promise.all([loadSources(), loadCatalog()]);
-  }
-});
-
-const instanceBrand = {{ (instance_brand or "Agnes") | tojson }};
-
 loadSources();
-loadCatalog();
-
-// A deep link (?add=1 — the shared/bookmarked/back-button case) opens the
-// catalog immediately. Data loads async regardless; the modal's own
-// loading state covers the gap the same way it always has.
-if (new URLSearchParams(window.location.search).get("add") === "1") {
-  openModal("catalog-modal");
-}
 </script>
 {% endblock %}

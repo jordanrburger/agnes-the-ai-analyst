@@ -1,4 +1,3 @@
-"""``src/mcp_catalog.py`` — the one-click MCP catalog loader (#2828)."""
 
 from __future__ import annotations
 

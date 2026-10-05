@@ -1,0 +1,25 @@
+Northwind commerce dashboard - refresh failure log
+===================================================
+
+Reported by: analyst.one@example.com
+Dashboard:   Northwind commerce overview
+Widget:      Monthly net revenue (bar chart)
+Reference:   AGNX-8102
+
+Steps to reproduce
+1. Open the Northwind commerce overview dashboard.
+2. Change the date range to the last 12 months.
+3. Wait for the monthly net revenue chart to refresh.
+
+Expected
+The chart shows twelve monthly bars that add up to the net revenue tile.
+
+Actual
+The chart stays empty and shows "query timed out after 30 s". The net revenue
+tile still shows the old value. Reloading the page does not help; switching
+the range back to 3 months works again.
+
+Query log excerpt
+2026-02-27T09:14:02Z  start   metric=revenue/net_revenue variant=by_month range=12m
+2026-02-27T09:14:32Z  cancel  reason=timeout elapsed_ms=30004 rows_scanned=2000
+2026-02-27T09:14:32Z  render  widget=monthly_net_revenue state=error

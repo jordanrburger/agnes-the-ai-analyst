@@ -136,6 +136,7 @@ class TestRegistration:
 
         assert set(JOB_KINDS) == {
             "data-refresh",
+            "artifact-mention-deliver",
             "marketplaces-sync",
             "session-collector",
             "corporate-memory",
@@ -148,9 +149,12 @@ class TestRegistration:
             "artifacts-blob-delete",
             "artifacts-reserved-expire",
             "artifacts-reconcile",
+            "artifacts-index",
             "artifacts-expiry-reminders",
             "artifacts-usage-telemetry-flush",
             "artifacts-usage-daily",
+            "wallet-reconcile",
+            "wallet-catalog-sync",
             "artifacts-refresh",
             "artifact-webhook-deliver",
             "artifact-watch-deliver",

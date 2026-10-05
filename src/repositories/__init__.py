@@ -59,7 +59,7 @@ from __future__ import annotations
 
 import os
 from importlib import import_module
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 # Re-exports of the legacy DuckDB connection helpers — many callers
 # still ``from src.repositories import get_system_db``. Keep them here
@@ -71,6 +71,9 @@ from src.db import get_analytics_db, get_system_db
 # a new class and silently unbind the app-wide 501 handler. See
 # ``src/repository_errors.py``.
 from src.repository_errors import PoliciedRowDistributionError, RequiresPostgresBackend
+
+if TYPE_CHECKING:
+    from src.repositories.wallet_finance_pg import WalletFinancePgRepository
 
 __all__ = [
     "get_system_db",
@@ -210,6 +213,7 @@ __all__ = [
     "chat_uploads_repo",
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
+    "memory_signals_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
     "sharepoint_state_repo",
     # SharePoint crawl per-file state (ctag/failed_items/empty_items) — Postgres-only
@@ -225,8 +229,14 @@ __all__ = [
     # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
     "llm_calls_repo",
     "chat_message_feedback_repo",
+    "web_journeys_repo",
+    # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
+    "process_restart_requests_repo",
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — Postgres-only
     "export_watermarks_repo",
+    # Per-user Google Workspace group sync clock — Postgres-only
+    "google_group_sync_state_repo",
+    "group_sync_state_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_tables_repo",
@@ -240,8 +250,10 @@ __all__ = [
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
     "artifact_watches_repo",
+    "artifact_decisions_repo",
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
+    "client_sessions_repo",
     # Knowledge item follow-ups (0123_knowledge_item_follow_ups) — Postgres-only
     "knowledge_follow_ups_repo",
     # Human annotations on a session (0138_session_annotations) — Postgres-only
@@ -254,6 +266,10 @@ __all__ = [
     "agent_execution_profiles_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
+    "wallet_repo",
+    "wallet_finance_repo",
+    "wallet_access_repo",
+    "ui_preview_feedback_repo",
     # Session-analysis clustering (0146_session_topics) — Postgres-only
     "session_facet_embeddings_repo",
     "session_topics_repo",
@@ -801,6 +817,20 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "chat_message_feedback": {
         PG: ("src.repositories.chat_message_feedback_pg", "ChatMessageFeedbackPgRepository"),
     },
+    # Client-side web-chat journey timings (#2951 phase 1) — POSTGRES-ONLY,
+    # same reasoning as llm_calls above. The ingest route's PG gate
+    # (app/api/web_telemetry.py) raises the typed 501 before ever resolving
+    # this key on a DuckDB-backed instance.
+    "web_journeys": {
+        PG: ("src.repositories.web_journeys_pg", "WebJourneysPgRepository"),
+    },
+    # Admin-triggered restarts of Agnes's own processes (spec 2026-09-29) —
+    # POSTGRES-ONLY. The admin routes (app/api/admin_processes.py) let the
+    # typed RequiresPostgresBackend become a 501; the per-process restart
+    # watcher (app/process_restart_watch.py) never starts on DuckDB.
+    "process_restart_requests": {
+        PG: ("src.repositories.process_restart_requests_pg", "ProcessRestartRequestsPgRepository"),
+    },
     # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY,
     # A3 ratchet: no DuckDB backend. Resolving this key on a DuckDB-backed
     # instance raises RequiresPostgresBackend (translated to a typed 501 by
@@ -809,6 +839,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # never fails detection itself over a missing observability table.
     "memory_detection_runs": {
         PG: ("src.repositories.memory_detection_runs_pg", "MemoryDetectionRunsPgRepository"),
+    },
+    "memory_signals": {
+        PG: ("src.repositories.memory_signals_pg", "MemorySignalsPgRepository"),
     },
     # SharePoint crawl/facts per-connection state (horizontal-scale
     # extraction workers) — POSTGRES-ONLY, A3 ratchet: no DuckDB backend.
@@ -866,6 +899,16 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "export_watermarks": {
         PG: ("src.repositories.export_watermarks_pg", "ExportWatermarksPgRepository"),
     },
+    # Per-user Google Workspace group sync clock (migration
+    # 0175_google_group_sync_state) — POSTGRES-ONLY, A3 ratchet. The only
+    # caller, ``app/auth/group_resync.py``, swallows RequiresPostgresBackend:
+    # on DuckDB the background resync is a no-op.
+    "google_group_sync_state": {
+        PG: ("src.repositories.google_group_sync_state_pg", "GoogleGroupSyncStatePgRepository"),
+    },
+    "group_sync_state": {
+        PG: ("src.repositories.group_sync_state_pg", "GroupSyncStatePgRepository"),
+    },
     # App-owned tables for hosted data apps (write-back declarations,
     # migration 0120_data_app_tables) — POSTGRES-ONLY, A3 ratchet: brand-new
     # app-state table, no DuckDB backend.
@@ -907,11 +950,17 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_watches": {
         PG: ("src.repositories.artifact_watches_pg", "ArtifactWatchesPgRepository"),
     },
+    "artifact_decisions": {
+        PG: ("src.repositories.artifact_decisions_pg", "ArtifactDecisionsPgRepository"),
+    },
     # Session facets (0122_session_facets) — POSTGRES-ONLY under the A3
     # ratchet. No DuckDB sibling; resolving this on a DuckDB-backed instance
     # raises RequiresPostgresBackend, which app/main.py turns into a 501.
     "session_facets": {
         PG: ("src.repositories.session_facets_pg", "SessionFacetsPgRepository"),
+    },
+    "client_sessions": {
+        PG: ("src.repositories.client_sessions_pg", "ClientSessionsPgRepository"),
     },
     # Human annotations on a session (0138_session_annotations) —
     # POSTGRES-ONLY under the A3 ratchet, same shape as session_facets above.
@@ -939,6 +988,18 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # the management routes answer the typed 501.
     "agent_credentials": {
         PG: ("src.repositories.agent_credentials_pg", "AgentCredentialsPgRepository"),
+    },
+    "wallet": {
+        PG: ("src.repositories.wallet_pg", "WalletPgRepository"),
+    },
+    "wallet_finance": {
+        PG: ("src.repositories.wallet_finance_pg", "WalletFinancePgRepository"),
+    },
+    "wallet_access": {
+        PG: ("src.repositories.wallet_access_pg", "WalletAccessPgRepository"),
+    },
+    "ui_preview_feedback": {
+        PG: ("src.repositories.ui_preview_feedback_pg", "UiPreviewFeedbackPgRepository"),
     },
     # Session-analysis clustering (0146_session_topics) — POSTGRES-ONLY under
     # the A3 ratchet, same as session_facets above. No DuckDB siblings.
@@ -1463,6 +1524,10 @@ def memory_detection_runs_repo() -> Any:
     return _build("memory_detection_runs")
 
 
+def memory_signals_repo() -> Any:
+    return _build("memory_signals")
+
+
 # SharePoint crawl/facts per-connection state — POSTGRES-ONLY. Callers go
 # through connectors.sharepoint.state_store, which checks use_pg() itself
 # before ever calling this factory, so RequiresPostgresBackend never reaches
@@ -1523,6 +1588,17 @@ def chat_message_feedback_repo() -> Any:
     return _build("chat_message_feedback")
 
 
+# Client-side web-chat journey timings (#2951 phase 1) — POSTGRES-ONLY, same
+# posture as llm_calls_repo above.
+def web_journeys_repo() -> Any:
+    return _build("web_journeys")
+
+
+# Admin-triggered process restarts (spec 2026-09-29) — POSTGRES-ONLY.
+def process_restart_requests_repo() -> Any:
+    return _build("process_restart_requests")
+
+
 # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — POSTGRES-ONLY,
 # same posture as llm_calls_repo above. The ``conversation-export`` worker
 # job never reaches this factory on a DuckDB-backed instance: it resolves
@@ -1530,6 +1606,17 @@ def chat_message_feedback_repo() -> Any:
 # RequiresPostgresBackend before ever asking for a watermark.
 def export_watermarks_repo() -> Any:
     return _build("export_watermarks")
+
+
+# Per-user Google Workspace group sync clock — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance; the only caller
+# (app/auth/group_resync.py) treats that as "feature off".
+def google_group_sync_state_repo() -> Any:
+    return _build("google_group_sync_state")
+
+
+def group_sync_state_repo() -> Any:
+    return _build("group_sync_state")
 
 
 # App-owned tables for hosted data apps (write-back declarations) —
@@ -1588,10 +1675,19 @@ def artifact_watches_repo() -> Any:
     return _build("artifact_watches")
 
 
+def artifact_decisions_repo() -> Any:
+    """Decisions recorded against an artifact (PG-only)."""
+    return _build("artifact_decisions")
+
+
 # Session facets (0122_session_facets) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
 def session_facets_repo() -> Any:
     return _build("session_facets")
+
+
+def client_sessions_repo() -> Any:
+    return _build("client_sessions")
 
 
 # Human annotations on a session (0138_session_annotations) — POSTGRES-ONLY.
@@ -1624,6 +1720,23 @@ def agent_execution_profiles_repo() -> Any:
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
 def agent_credentials_repo() -> Any:
     return _build("agent_credentials")
+
+
+def wallet_repo() -> Any:
+    return _build("wallet")
+
+
+def wallet_finance_repo() -> WalletFinancePgRepository:
+    repo: WalletFinancePgRepository = _build("wallet_finance")
+    return repo
+
+
+def wallet_access_repo() -> Any:
+    return _build("wallet_access")
+
+
+def ui_preview_feedback_repo() -> Any:
+    return _build("ui_preview_feedback")
 
 
 # Session-analysis clustering (0146_session_topics) — POSTGRES-ONLY, same as

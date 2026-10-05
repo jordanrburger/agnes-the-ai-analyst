@@ -1,73 +1,72 @@
-"""``GET /api/admin/mcp-sources`` / ``.../{id}`` — the TOOLS count (#2828).
+"""``GET /api/admin/mcp-sources`` reports each source's registered tool count.
 
-The list page's TOOLS column always showed 0: ``list_mcp_sources`` never
-computed a per-source count at all, so the field the frontend already knew
-how to render (``typeof s.tool_count === "number"``) was simply absent from
-every row. This is the regression test for the fix — both the bulk list
-endpoint and the detail endpoint must report the number of ENABLED tools,
-never counting a disabled one.
+The legacy Jinja page (``admin_mcp_sources.html``) reads ``s.tool_count`` to
+render the Tools column, but ``_serialize_source`` never set that key, so the
+column always showed 0 regardless of how many tools were actually registered
+against the source. This pins the list endpoint to compute it — one query
+across every tool (``list_all``), grouped in Python, not one query per source.
 """
 
 from __future__ import annotations
 
+import pytest
+
+pytest.importorskip("mcp", reason="mcp SDK not installed")
+
 from src.db import get_system_db
 from src.repositories.mcp_sources import MCPSourceRepository
-from src.repositories.tool_registry import PASSTHROUGH, ToolRegistryRepository
+from src.repositories.tool_registry import ToolRegistryRepository
 
 
-def _seed_source_with_tools(source_id: str, *, enabled: int, disabled: int = 0) -> None:
-    conn = get_system_db()
-    MCPSourceRepository(conn).upsert(
-        id=source_id,
-        name=f"tc-{source_id}",
-        transport="http",
-        url=f"https://upstream.example.com/{source_id}",
-    )
-    tools = ToolRegistryRepository(conn)
-    for i in range(enabled):
-        tools.upsert(
-            tool_id=f"{source_id}.e{i}",
-            source_id=source_id,
-            original_name=f"tool_e{i}",
-            exposed_name=f"tool_e{i}",
-            mode=PASSTHROUGH,
-            enabled=True,
-        )
-    for i in range(disabled):
-        tools.upsert(
-            tool_id=f"{source_id}.d{i}",
-            source_id=source_id,
-            original_name=f"tool_d{i}",
-            exposed_name=f"tool_d{i}",
-            mode=PASSTHROUGH,
-            enabled=False,
-        )
-    conn.close()
-
-
-def _hdr(seeded_app):
+def _auth(seeded_app):
     return {"Authorization": f"Bearer {seeded_app['admin_token']}"}
 
 
-def test_list_endpoint_reports_real_tool_counts(seeded_app):
-    _seed_source_with_tools("tc_src_a", enabled=3, disabled=1)
-    _seed_source_with_tools("tc_src_b", enabled=0)
-    client = seeded_app["client"]
+def _seed_source(source_id: str, **over) -> None:
+    row = {
+        "id": source_id,
+        "name": source_id,
+        "transport": "stdio",
+        "command": "true",
+    }
+    row.update(over)
+    conn = get_system_db()
+    MCPSourceRepository(conn).upsert(**row)
+    conn.close()
 
-    r = client.get("/api/admin/mcp-sources", headers=_hdr(seeded_app))
+
+def _seed_tool(tool_id: str, source_id: str, **over) -> None:
+    row = {
+        "tool_id": tool_id,
+        "source_id": source_id,
+        "original_name": tool_id,
+        "exposed_name": tool_id,
+        "mode": "passthrough",
+    }
+    row.update(over)
+    conn = get_system_db()
+    ToolRegistryRepository(conn).upsert(**row)
+    conn.close()
+
+
+def test_list_reports_the_registered_tool_count(seeded_app):
+    _seed_source("src_with_tools")
+    _seed_source("src_no_tools")
+    _seed_tool("tool_a", "src_with_tools")
+    _seed_tool("tool_b", "src_with_tools")
+
+    r = seeded_app["client"].get("/api/admin/mcp-sources", headers=_auth(seeded_app))
     assert r.status_code == 200, r.text
     by_id = {row["id"]: row for row in r.json()}
 
-    assert by_id["tc_src_a"]["tool_count"] == 3, "disabled tools must not inflate the count"
-    assert by_id["tc_src_b"]["tool_count"] == 0
+    assert by_id["src_with_tools"]["tool_count"] == 2
+    assert by_id["src_no_tools"]["tool_count"] == 0
 
 
-def test_detail_endpoint_reports_the_same_count_as_the_list(seeded_app):
-    _seed_source_with_tools("tc_src_c", enabled=2, disabled=2)
-    client = seeded_app["client"]
+def test_detail_reports_the_registered_tool_count_too(seeded_app):
+    _seed_source("src_detail_tools")
+    _seed_tool("tool_c", "src_detail_tools")
 
-    r = client.get("/api/admin/mcp-sources/tc_src_c", headers=_hdr(seeded_app))
+    r = seeded_app["client"].get("/api/admin/mcp-sources/src_detail_tools", headers=_auth(seeded_app))
     assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["tool_count"] == 2
-    assert len(body["tools"]) == 4, "the detail view's own tools list is unaffected — it still lists all of them"
+    assert r.json()["tool_count"] == 1

@@ -104,6 +104,7 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from app.api.admin_sharepoint import _require_sharepoint_enabled
 from app.auth.access import require_admin
 from src.audit_helpers import log_safe
 
@@ -1090,13 +1091,18 @@ def _fleet_row_cost(run: Optional[Dict[str, Any]], facts_ingest_usage: Dict[str,
     }
 
 
+def _require_admin_with_sharepoint(user: dict = Depends(require_admin)) -> dict:
+    _require_sharepoint_enabled()
+    return user
+
+
 @router.get("/extraction/runs")
 def fleet_extraction_runs(
     active: bool = Query(False, description="Only connections with a currently running run (the default scope)"),
     show_all: bool = Query(
         False, alias="all", description="Every SharePoint connection, running or not — wins over `active`"
     ),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(_require_admin_with_sharepoint),
 ):
     """One row per SharePoint connection — the fleet dashboard for an
     operator running several crawls at once: is it on pace, is anything
@@ -1541,10 +1547,23 @@ def cancel_extraction_run(
        the per-item state on disk is durable as of the last checkpoint
        regardless of how the run ended.
 
-    ``404 run_not_found`` for an unknown run id. ``409 run_not_active`` when
-    the run's STORED status is not ``running`` — a finished run (including
-    one already cancelled) is not cancellable again; the caller sees the
-    current state in the error body rather than a silent no-op. Returns
+    4. Before step 3 closes the row — for a top-level run (sharded or still
+       planning) — every queued/running
+       ``corpus-extraction-shard`` job naming it is force-finalized too and its
+       still-running child rows closed
+       (:func:`connectors.sharepoint.crawler.cancel_shard_children`, #2954) — a
+       shard stuck in one file otherwise keeps every later trigger refused.
+
+    ``404 run_not_found`` for an unknown run id. ``503
+    shard_cancel_incomplete`` when a shard job could not be cancelled: the
+    parent is left ``running`` so a repeat can finish the job. A run whose
+    STORED status is no longer ``running`` but that still owns live shard
+    jobs (a repeat after that 503, once the planner closed the parent on the
+    stop flag) has them swept and answers ``200`` (or ``503`` again).
+    ``409 run_not_active`` only when the run is closed AND nothing is left
+    to sweep — a finished run (including one already cancelled) is not
+    cancellable again; the caller sees the current state in the error body
+    rather than a silent no-op. Returns
     ``{connection_id, ...}`` where the rest is the run's new projection
     (:func:`_run_out`), the same shape every other run read in this module
     returns, so the caller can repaint immediately without a second fetch.
@@ -1561,6 +1580,42 @@ def cancel_extraction_run(
     if run is None:
         raise HTTPException(status_code=404, detail="run_not_found")
     stored_status = str(run.get("status") or "")
+    if stored_status != "running" and not run.get("parent_run_id") and run.get("connection_id"):
+        # A closed top-level run can still own live shard jobs: an earlier
+        # cancel answered 503 for one it could not reach, and the planner
+        # then closed the parent itself on the stop flag. Sweep them rather
+        # than answer 409 while they keep blocking every new trigger.
+        from connectors.sharepoint.crawler import cancel_shard_children
+
+        leftover = cancel_shard_children(str(run["connection_id"]), run_id)
+        if leftover["jobs_failed"]:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "shard_cancel_incomplete",
+                    "message": (
+                        f"cancelled {leftover['jobs_cancelled']} leftover shard job(s) but could not cancel "
+                        f"{leftover['jobs_failed']} — retry the cancel"
+                    ),
+                    "shard_jobs_cancelled": leftover["jobs_cancelled"],
+                    "shard_jobs_failed": leftover["jobs_failed"],
+                },
+            )
+        if leftover["jobs_cancelled"] or leftover["child_runs_closed"]:
+            log_safe(
+                user_id=user.get("id"),
+                action="sharepoint_extraction_run.cancel",
+                resource=f"extraction_run:{run_id}",
+                params={
+                    "connection_id": run.get("connection_id"),
+                    "job_id": run.get("job_id"),
+                    "job_cancelled": False,
+                    "leftover_sweep": True,
+                    "shard_jobs_cancelled": leftover["jobs_cancelled"],
+                    "shard_runs_closed": leftover["child_runs_closed"],
+                },
+            )
+            return {"connection_id": run.get("connection_id"), **_run_out(repo.get(run_id))}
     if stored_status != "running":
         raise HTTPException(
             status_code=409,
@@ -1587,6 +1642,34 @@ def cancel_extraction_run(
 
         job_cancelled = jobs_repo().cancel(str(job_id), error="cancelled_by_admin")
 
+    # A sharded parent's children are separate jobs: one stuck in a file
+    # keeps heartbeating and would block every later trigger for this
+    # connection (`_PreviousRunStillDraining`) unless cancelled with it.
+    # Any top-level run: a planner still enqueueing has no `shards_total`
+    # yet but may already have children (its own enqueue loop also fences
+    # on this row's status and sweeps what it created after the cancel).
+    shard_counts: Dict[str, int] = {"jobs_cancelled": 0, "jobs_failed": 0, "child_runs_closed": 0}
+    if connection_id and not run.get("parent_run_id"):
+        from connectors.sharepoint.crawler import cancel_shard_children
+
+        shard_counts = cancel_shard_children(connection_id, run_id)
+    if shard_counts["jobs_failed"]:
+        # Leave the parent open, so repeating the cancel can finish the job:
+        # a closed parent would answer 409 while the survivors keep blocking
+        # every new trigger for this connection.
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "shard_cancel_incomplete",
+                "message": (
+                    f"cancelled {shard_counts['jobs_cancelled']} shard job(s) but could not cancel "
+                    f"{shard_counts['jobs_failed']}; the run is left open — retry the cancel"
+                ),
+                "shard_jobs_cancelled": shard_counts["jobs_cancelled"],
+                "shard_jobs_failed": shard_counts["jobs_failed"],
+            },
+        )
+
     existing_report = dict(run.get("report") or {})
     existing_report["interrupted"] = True
     existing_report["interrupted_reason"] = "cancelled"
@@ -1608,6 +1691,8 @@ def cancel_extraction_run(
             "job_id": job_id,
             "job_cancelled": job_cancelled,
             "stop_requested_at": stop_requested_at,
+            "shard_jobs_cancelled": shard_counts["jobs_cancelled"],
+            "shard_runs_closed": shard_counts["child_runs_closed"],
         },
     )
 
@@ -2975,7 +3060,7 @@ def _extraction_config_rows(connection: Optional[Dict[str, Any]] = None) -> List
             note=(
                 "a real ceiling on one run: at expiry the crawl stops, persists its state and the "
                 "job fails. Nothing already ingested is lost and the next run resumes from the "
-                "persisted deltaLinks/cTags, so a timeout costs re-work, never coverage. 0 = unbounded."
+                "persisted deltaLinks/cTags, so a timeout costs re-work, never coverage."
             ),
         ),
         _config_row(

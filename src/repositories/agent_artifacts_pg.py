@@ -7,8 +7,8 @@ covered by ``tests/db_pg/test_agent_artifacts_contract.py``.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -24,13 +24,14 @@ class AgentArtifactsPgRepository:
         self,
         id: str,
         session_id: str,
-        agent_id: Optional[str],
+        agent_id: str | None,
         owner_user_id: str,
         filename: str,
         object_key: str,
         size_bytes: int,
-        content_type: Optional[str],
-        md5: Optional[str],
+        content_type: str | None,
+        md5: str | None,
+        turn_id: str | None = None,
     ) -> None:
         with self._engine.begin() as conn:
             conn.execute(
@@ -38,10 +39,10 @@ class AgentArtifactsPgRepository:
                     """
                     INSERT INTO agent_artifacts
                       (id, session_id, agent_id, owner_user_id, filename, object_key,
-                       size_bytes, content_type, md5, created_at)
+                       size_bytes, content_type, md5, turn_id, created_at)
                     VALUES
                       (:id, :session_id, :agent_id, :owner_user_id, :filename, :object_key,
-                       :size_bytes, :content_type, :md5, :created_at)
+                       :size_bytes, :content_type, :md5, :turn_id, :created_at)
                     """
                 ),
                 {
@@ -54,16 +55,17 @@ class AgentArtifactsPgRepository:
                     "size_bytes": size_bytes,
                     "content_type": content_type,
                     "md5": md5,
-                    "created_at": datetime.now(timezone.utc),
+                    "turn_id": turn_id,
+                    "created_at": datetime.now(UTC),
                 },
             )
 
-    def get(self, id: str) -> Optional[Dict[str, Any]]:
+    def get(self, id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = conn.execute(sa.text("SELECT * FROM agent_artifacts WHERE id = :id"), {"id": id}).mappings().first()
         return dict(row) if row else None
 
-    def list_for_session(self, session_id: str) -> List[Dict[str, Any]]:
+    def list_for_session(self, session_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -98,7 +100,7 @@ class AgentArtifactsPgRepository:
         has_more = len(page) > limit
         return page[:limit], has_more
 
-    def list_for_agent(self, agent_id: str) -> List[Dict[str, Any]]:
+    def list_for_agent(self, agent_id: str) -> list[dict[str, Any]]:
         """See `AgentArtifactsRepository.list_for_agent`'s docstring."""
         with self._engine.connect() as conn:
             rows = (

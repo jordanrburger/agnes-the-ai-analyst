@@ -16,9 +16,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from app.auth.access import can_access
-from app.auth.dependencies import get_current_user, _get_db
-from app.chat.profiles import ARTIFACT_COMPANION_SLUG
+from app.auth.access import can_access, require_chat_access
+from app.auth.dependencies import _get_db
+from app.chat.artifact_chat import is_artifact_bound
 from app.chat.session_principal_guard import deny_principal
 from app.resource_types import ResourceType
 from src.repositories import users_repo
@@ -73,15 +73,12 @@ def _engine_session_id(request: Request):
 async def co_session_messages(
     session_id: str,
     request: Request,
-    user=Depends(get_current_user),
-    conn=Depends(_get_db),
+    user=Depends(require_chat_access),
 ):
     """List messages for a co-session.  Accessible to any live participant
     who STILL holds CHAT access (membership alone is not enough — a revoked
     CHAT grant must take effect immediately, even mid-session)."""
     deny_principal(user)
-    if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
-        raise HTTPException(403, "no chat access")
     repo = _get_repo(request)
     s = repo.get_session(session_id)
     if s is None:
@@ -115,7 +112,7 @@ async def invite(
     session_id: str,
     body: InviteBody,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_chat_access),
     conn=Depends(_get_db),
 ):
     """Fork S0 into a co-session and invite body.invitee_email.
@@ -129,8 +126,9 @@ async def invite(
     s0 = repo.get_session(session_id)
     if s0 is None or s0.user_email != user["email"]:
         raise HTTPException(403, "only the owner can invite")
-    if getattr(s0, "profile", None) == ARTIFACT_COMPANION_SLUG:
-        # An `artifact-companion` transcript is private to the reader who
+    if is_artifact_bound(s0):
+        # An `artifact-companion` transcript — and an artifact-bound Discuss
+        # conversation's (#2983) — is private to the reader who
         # opened it (Ask Agnes phase 2, B10): no invite and no co-session
         # conversion, so neither an artifact editor nor a pin owner can
         # reach another reader's conversation through co-presence. The
@@ -183,7 +181,7 @@ async def invite(
 async def join_ticket(
     session_id: str,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_chat_access),
     conn=Depends(_get_db),
 ):
     """Issue a short-lived WS ticket for a live participant of a co-session.
@@ -222,7 +220,7 @@ async def join_ticket(
 async def leave(
     session_id: str,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_chat_access),
     conn=Depends(_get_db),
 ):
     """Leave a co-session.  Owner leave kills the session; collaborator leave
@@ -264,7 +262,7 @@ async def leave(
 async def fork(
     session_id: str,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(require_chat_access),
     conn=Depends(_get_db),
 ):
     """Fork a co-session into a private session for the calling participant.

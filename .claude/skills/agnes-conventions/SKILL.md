@@ -11,12 +11,26 @@ first, then load the one playbook matching your task:
 
 - `references/connector.md` — new data-source connector (the `extract.duckdb` contract)
 - `references/endpoint-rbac.md` — new REST endpoint + the correct RBAC gate
-- `references/web-page.md` — new HTML dashboard page (design-system page shell)
+- `references/web-page.md` — new HTML dashboard page (design-system page shell), or a React SPA page (archetypes, mirrors, `legacy: false`)
 - `references/design-system.md` — visual standard for ANY UI work: `--ds-*` tokens, theme switch (`paper` default, `blue` etc. still supported), the rail chrome (the only layout), accent vocabularies, scoping rules
 - `references/repo-parity.md` — new repository / method with DuckDB↔Postgres parity
 - `references/migration.md` — schema migration on both the DuckDB and Alembic ladders
 - `references/command-ux.md` — new/changed CLI command, MCP tool, or search surface (scope model, flag vocabulary, error hints, transport parity)
 - `references/audit.md` — audit coverage: posture declaration for any new route/job/tool/bot command, action naming, what is exempt, and the seven places a new `/api/*` route must touch. **Read whenever a change adds or changes a surface a user or admin can reach.**
 - `references/security.md` — handling untrusted input (SQL identifiers, HTML/`innerHTML`, Jinja2 sandboxing, ReDoS, path traversal, secrets on argv/URLs, credential egress, XFF trust, CSRF, infra blast radius). **Read whenever a change touches request/upload/connector/marketplace/message input.**
+
+Three rules apply whatever the playbook — each is blocking in review, and the
+full text is in `CLAUDE.md` → *Rules every code change follows*:
+
+- **On-prem parity** — no new dependency on a cloud provider's own service
+  without explicit approval, and the PR names the on-prem outcome: the same
+  code path through a portable seam (the default), an on-prem alternative
+  behind the same interface, or deliberately unavailable on-prem with a clean
+  failure.
+- **No comments in code** — added or changed lines carry none; the why goes
+  in the PR description.
+- **Configuration and secrets** — a setting is an `instance.yaml` overlay key
+  editable in `/admin/server-config`, a secret is a vault row; both read on
+  every call, never a new env var.
 
 Each playbook cites `file:line` anchors verified against the current codebase.

@@ -514,6 +514,43 @@ PY
     fi
 fi
 
+%{ if artifacts_host != "" ~}
+if [ -f "$INSTANCE_YAML" ]; then
+    if ! python3 -c 'import yaml' 2>/dev/null; then
+        echo "WARN: python3-yaml unavailable — cannot set artifacts.object_store.backend in $INSTANCE_YAML this boot; will retry next boot" >&2
+    else
+        IY_OWNER=$(stat -c '%u:%g' "$INSTANCE_YAML")
+        IY_MODE=$(stat -c '%a' "$INSTANCE_YAML")
+        if python3 - "$INSTANCE_YAML" "${artifacts_store_backend}" <<'PY'
+import sys, os, yaml
+path, value = sys.argv[1], sys.argv[2]
+try:
+    with open(path) as f:
+        existing = yaml.safe_load(f.read()) or {}
+except (OSError, yaml.YAMLError, UnicodeDecodeError) as exc:
+    print(f"cannot read {path}: {exc}", file=sys.stderr)
+    sys.exit(1)
+artifacts = dict(existing.get("artifacts") or {})
+object_store = dict(artifacts.get("object_store") or {})
+if object_store.get("backend") != value:
+    object_store["backend"] = value
+    artifacts["object_store"] = object_store
+    existing["artifacts"] = artifacts
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        yaml.safe_dump(existing, f, default_flow_style=False, sort_keys=True)
+    os.replace(tmp, path)
+PY
+        then
+            chown "$IY_OWNER" "$INSTANCE_YAML"
+            chmod "$IY_MODE" "$INSTANCE_YAML"
+        else
+            echo "WARN: setting artifacts.object_store.backend in $INSTANCE_YAML failed — will retry next boot" >&2
+        fi
+    fi
+fi
+
+%{ endif ~}
 # --- 3. App directory + extract host artifacts from the pinned image ---
 APP_DIR="/opt/agnes"
 mkdir -p "$APP_DIR"
@@ -1155,6 +1192,13 @@ esac
 ${env_name}_QUOTED=$(printf '%s' "$${${env_name}}" | sed -e 's/[\\"$`]/\\&/g' || true)
 %{ endfor ~}
 # --- runtime-secret-env-plain end ---
+%{ if artifacts_host != "" && artifacts_store_backend == "s3" ~}
+for artifacts_key_var in AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY; do
+    if [ -z "$${!artifacts_key_var:-}" ]; then
+        echo "WARNING: $artifacts_key_var is empty — its Artifacts secret had no readable version at boot, so the environment key pair is incomplete; Artifacts storage still works if the vault holds an Artifacts key pair, otherwise it fails until the secret exists and this VM is replaced or its .env is corrected" >&2
+    fi
+done
+%{ endif ~}
 
 # Multiline secrets (`runtime_secret_env_multiline`, e.g. a SharePoint
 # cert+key PEM): base64-encoded to a single line so the value survives the
@@ -1163,23 +1207,6 @@ ${env_name}_QUOTED=$(printf '%s' "$${${env_name}}" | sed -e 's/[\\"$`]/\\&/g' ||
 %{ for secret_name, env_name in runtime_secret_env_multiline ~}
 ${env_name}=$(gcloud secrets versions access latest --secret=${secret_name} 2>/dev/null | base64 -w0 || echo "")
 %{ endfor ~}
-
-# Opt-in OTLP export (per-VM otlp_* fields): the headers value is the
-# collector's credential, fetched here exactly like a runtime_secret_env
-# value and written double-quoted with the same escape set. Missing/403 →
-# empty string: the exporter then sends no auth header and the collector's
-# refusal shows up in the app log, never in a broken boot.
-# --- otlp-headers begin (rendered + executed by tests/test_infra_otlp_export.py) ---
-%{ if otlp_headers_secret != "" ~}
-OTLP_HEADERS=$(gcloud secrets versions access latest --secret=${otlp_headers_secret} 2>/dev/null || echo "")
-case "$OTLP_HEADERS" in *$'\n'*)
-    echo "WARNING: secret '${otlp_headers_secret}' has a multiline value; refusing to write OTEL_EXPORTER_OTLP_HEADERS into .env" >&2
-    OTLP_HEADERS=""
-    ;;
-esac
-OTLP_HEADERS_QUOTED=$(printf '%s' "$OTLP_HEADERS" | sed -e 's/[\\"$`]/\\&/g' || true)
-%{ endif ~}
-# --- otlp-headers end ---
 
 # AGNES_VERSION, RELEASE_CHANNEL, AGNES_COMMIT_SHA are baked into the image
 # itself as ENV (see Dockerfile ARG/ENV + release.yml build-args). We do NOT
@@ -1418,7 +1445,18 @@ fi
 # Without this, a reboot of a cloud/duckdb instance re-engaged the side-car and
 # ran the one-shot `migrate` against it, which fails and blocks app startup via
 # depends_on.
-PERSISTED_BACKEND=$(sed -n 's/^[[:space:]]*backend:[[:space:]]*//p' "$INSTANCE_YAML" 2>/dev/null | tr -d '"' | head -1)
+agnes_database_backend() {
+    python3 -c 'import sys, yaml
+try:
+    data = yaml.safe_load(open(sys.argv[1]).read()) or {}
+except yaml.YAMLError:
+    data = {}
+database = data.get("database") if isinstance(data, dict) else None
+backend = database.get("backend") if isinstance(database, dict) else None
+print(backend if isinstance(backend, str) else "")' "$1" 2>/dev/null && return 0
+    awk -v quote="'" '/^[^ \t#]/ { in_database = ($0 ~ /^database:[ \t]*(#.*)?$/); child = -1; next } !in_database || /^[ \t]*(#.*)?$/ { next } { match($0, /^[ \t]*/); if (child < 0) child = RLENGTH; if (RLENGTH != child) next; line = substr($0, RLENGTH + 1); if (line !~ /^backend:/) next; sub(/^backend:[ \t]*/, "", line); sub(/[ \t]+#.*$/, "", line); gsub(/"/, "", line); gsub(quote, "", line); sub(/[ \t]+$/, "", line); print line; exit }' "$1" 2>/dev/null
+}
+PERSISTED_BACKEND=$(agnes_database_backend "$INSTANCE_YAML")
 if [ "$PERSISTED_BACKEND" = "side_car" ]; then
     COMPOSE_FILE_VALUE="docker-compose.yml:docker-compose.prod.yml:docker-compose.postgres.yml:docker-compose.host-mount.yml:docker-compose.postgres-host-mount.yml"
 else
@@ -2035,13 +2073,6 @@ SCHEDULER_API_TOKEN=$SCHEDULER_API_TOKEN
 AGNES_VAULT_KEY=$AGNES_VAULT_KEY
 LOG_LEVEL=info
 AGNES_DEPLOYMENT_ENV=${deployment_env}
-%{ if otlp_endpoint != "" ~}
-OTEL_EXPORTER_OTLP_ENDPOINT=${otlp_endpoint}
-%{ if otlp_headers_secret != "" ~}
-OTEL_EXPORTER_OTLP_HEADERS="$OTLP_HEADERS_QUOTED"
-%{ endif ~}
-AGNES_OTEL_CAPTURE_CONTENT=${otlp_capture_content}
-%{ endif ~}
 DOMAIN=$DOMAIN
 AGNES_TAG=$EFFECTIVE_AGNES_TAG
 AGNES_IMAGE_REPO=$IMAGE_REPO
@@ -2093,10 +2124,12 @@ AGNES_ARTIFACTS_ENABLED=true
 AGNES_ARTIFACTS_HOST=${artifacts_host}
 AGNES_ARTIFACTS_OBJECT_STORE_BUCKET=${artifacts_bucket}
 AGNES_ARTIFACTS_OBJECT_STORE_PREFIX=${artifacts_prefix}
+%{ if artifacts_store_backend == "s3" ~}
 AGNES_ARTIFACTS_OBJECT_STORE_ENDPOINT_URL=https://storage.googleapis.com
 AGNES_ARTIFACTS_OBJECT_STORE_REGION=auto
 AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY_ENV=AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
 AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY_ENV=AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
+%{ endif ~}
 %{ endif ~}
 POSTGRES_PASSWORD=$POSTGRES_PASSWORD
 DATABASE_URL=postgresql+psycopg://agnes:$POSTGRES_PASSWORD@postgres:5432/agnes

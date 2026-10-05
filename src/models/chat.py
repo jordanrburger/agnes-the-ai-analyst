@@ -102,6 +102,11 @@ class ChatSession(Base):
     # is already inside one user's rows, which idx_chat_sessions_user covers.
     profile: Mapped[str | None] = mapped_column(String, nullable=True)
     profile_subject_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Delegation-depth migration: the depth-1 delegation guard's durable input — 1 for a session
+    # created as a delegate target, 0 otherwise. NULL = unknown (a pre-migration
+    # agent-API row that could be a delegate child), which the guard refuses.
+    delegation_depth: Mapped[int | None] = mapped_column(Integer, server_default=text("0"), nullable=True)
+    memory_off: Mapped[bool | None] = mapped_column(Boolean, server_default=text("false"), nullable=True)
     # 0171: the server-owned binding of an `artifact-companion` conversation
     # — `{"artifact_id", "version", "agent_id"}` and nothing else (no rendered
     # prompt, no grant, no cached decision). NULL for every other session.

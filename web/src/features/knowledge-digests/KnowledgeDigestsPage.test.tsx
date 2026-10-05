@@ -106,7 +106,7 @@ function mount(overrides: Record<string, Handler> = {}) {
   const bootstrap: Bootstrap = {
     user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
     csrf_token: 'csrf-test',
-    instance: { name: 'Agnes' },
+    instance: { name: 'Agnes', brand: 'Agnes' },
     route: PILOT,
     routes: [{ path: PILOT, spa: true }],
   }

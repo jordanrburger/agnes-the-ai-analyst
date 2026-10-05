@@ -46,6 +46,7 @@ EXPECTED: dict[ResourceType, ResourceFamily] = {
     ResourceType.DATA_APP_AUTHORING: ResourceFamily.CAPABILITY,
     ResourceType.CHAT: ResourceFamily.SURFACE,
     ResourceType.SLACK_CHANNEL: ResourceFamily.SURFACE,
+    ResourceType.WALLET: ResourceFamily.SURFACE,
 }
 
 

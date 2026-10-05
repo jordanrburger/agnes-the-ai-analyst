@@ -48,6 +48,7 @@ class SessionFacet(Base):
     contains_code: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
     tools_used: Mapped[list | None] = mapped_column(JSON, nullable=True)
     tool_count_by_name: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    knowledge_signals: Mapped[list | None] = mapped_column(JSON, nullable=True)
     tool_error_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     last_message_role: Mapped[str | None] = mapped_column(String, nullable=True)
     assistant_responded_after_last_tool: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=true())

@@ -29,13 +29,14 @@ implemented; see ``app/api/mcp_policy.py`` and ``app/api/mcp_user_secrets.py``).
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app.api.mcp_policy import (
     AgentIdentityUnavailable,
+    CallerAuthority,
     GrantDenied,
     MutatingNotAllowed,
     PerUserCredentialMissing,
@@ -43,6 +44,8 @@ from app.api.mcp_policy import (
     SourceUrlRefused,
     agent_call_authority,
     caller_authority,
+    caller_safe_upstream_error,
+    check_mutating,
     connection_scope_ids,
     credential_agent_id,
     enforce_passthrough_access,
@@ -53,7 +56,7 @@ from app.api.mcp_policy import (
 )
 from app.auth.access import _user_group_ids
 from app.auth.dependencies import get_current_user
-from connectors.mcp.client import call_tool_async, credential_origin, exc_summary
+from connectors.mcp.client import call_tool_async, credential_origin
 from src.audit_helpers import log_safe
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
@@ -75,8 +78,8 @@ class PassthroughToolDTO(BaseModel):
     source_id: str
     source_name: str
     exposed_name: str
-    description: Optional[str] = None
-    input_schema: Optional[Dict[str, Any]] = None
+    description: str | None = None
+    input_schema: dict[str, Any] | None = None
     #: The row's recorded write flag — the stdio mirror turns it into the
     #: tool's ``readOnlyHint`` (issue #2161), the same way the server
     #: transports do at registration.
@@ -84,13 +87,29 @@ class PassthroughToolDTO(BaseModel):
 
 
 class InvokeRequest(BaseModel):
-    arguments: Dict[str, Any] = {}
+    arguments: dict[str, Any] = {}
 
 
 class InvokeResponse(BaseModel):
     is_error: bool
     text: str
-    data: Optional[Any] = None
+    data: Any | None = None
+
+
+class SourceToolDTO(BaseModel):
+    name: str
+    description: str
+    mutating: bool
+    allowed: bool
+
+
+class SourceDetailDTO(BaseModel):
+    id: str
+    name: str
+    scope: str
+    auth_kind: str | None = None
+    state: str | None = None
+    tools: list[SourceToolDTO]
 
 
 # ---------------------------------------------------------------------------
@@ -98,7 +117,7 @@ class InvokeResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-def _to_dto(tool: Dict[str, Any], source_name: str) -> PassthroughToolDTO:
+def _to_dto(tool: dict[str, Any], source_name: str) -> PassthroughToolDTO:
     input_schema = tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else None
     return PassthroughToolDTO(
         tool_id=tool["tool_id"],
@@ -111,7 +130,7 @@ def _to_dto(tool: Dict[str, Any], source_name: str) -> PassthroughToolDTO:
     )
 
 
-def _visible_passthrough_tools(user: Any) -> List[Dict[str, Any]]:
+def _visible_passthrough_tools(user: Any) -> list[dict[str, Any]]:
     """List of passthrough tool rows the caller is allowed to see.
 
     Admin sees every enabled passthrough tool. Non-admin sees the
@@ -140,7 +159,9 @@ def _visible_passthrough_tools(user: Any) -> List[Dict[str, Any]]:
         return []
     tools_repo = tool_registry_repo()
     if authority.is_admin:
-        rows = tools_repo.list_by_mode(PASSTHROUGH, enabled_only=True)
+        from src.wallet.access_classify import without_purchased
+
+        rows = without_purchased(tools_repo.list_by_mode(PASSTHROUGH, enabled_only=True), key="source_id")
     else:
         rows = tools_repo.list_passthrough_for_groups(list(_user_group_ids(authority.user_id)))
         # TCRD-236: the tool's MCP source must ALSO be visible under
@@ -157,12 +178,76 @@ def _visible_passthrough_tools(user: Any) -> List[Dict[str, Any]]:
     return [t for t in rows if t.get("source_id") in allowed_sources]
 
 
+def _may_call(tool: dict[str, Any], *, is_admin: bool, group_ids: list[str]) -> bool:
+    try:
+        check_mutating(tool, is_admin=is_admin, group_ids=group_ids)
+    except MutatingNotAllowed:
+        return False
+    return True
+
+
+def visible_passthrough_sources(user: Any) -> list[dict[str, Any]]:
+    authority = caller_authority(user)
+    group_ids = list(_user_group_ids(authority.user_id)) if authority.user_id and not authority.is_admin else []
+    tools_by_source: dict[str, list[dict[str, Any]]] = {}
+    for tool in _visible_passthrough_tools(authority):
+        entry = {
+            "name": tool["exposed_name"],
+            "description": tool.get("description") or "",
+            "mutating": bool(tool.get("mutating")),
+            "allowed": _may_call(tool, is_admin=authority.is_admin, group_ids=group_ids),
+        }
+        tools_by_source.setdefault(tool["source_id"], []).append(entry)
+    if not tools_by_source:
+        return []
+    sources: list[dict[str, Any]] = []
+    for row in mcp_sources_repo().list_all(enabled_only=True):
+        tools = tools_by_source.get(row["id"]) or []
+        if not any(tool["allowed"] for tool in tools):
+            continue
+        per_user = (row.get("scope") or "shared").lower() == "per_user"
+        auth_kind = None
+        if per_user:
+            auth_kind = "oauth" if (row.get("auth_method") or "").lower() == "oauth" else "secret"
+        sources.append(
+            {
+                "id": row["id"],
+                "name": row.get("name") or row["id"],
+                "scope": "per_user" if per_user else "shared",
+                "auth_kind": auth_kind,
+                "created_at": row.get("created_at"),
+                "tools": sorted(tools, key=lambda tool: tool["name"]),
+            }
+        )
+    return sources
+
+
+def source_detail_payload(
+    source_id: str, user: Any, conn: Any = None, *, authority: CallerAuthority | None = None
+) -> dict[str, Any] | None:
+    from app.services.per_user_connections import connection_state_by_source
+
+    visible = visible_passthrough_sources(authority or user)
+    source = next((s for s in visible if s["id"] == source_id), None)
+    if source is None:
+        return None
+    state = connection_state_by_source(user).get(source_id) if source["scope"] == "per_user" else None
+    return {
+        "id": source["id"],
+        "name": source["name"],
+        "scope": source["scope"],
+        "auth_kind": source["auth_kind"],
+        "state": state,
+        "tools": source["tools"],
+    }
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
 
 
-def _resolve_agent_or_503(user: dict, request: Request) -> Optional[str]:
+def _resolve_agent_or_503(user: dict, request: Request) -> str | None:
     """The agent a passthrough call runs for (see ``credential_agent_id``).
     A lookup failure is a retryable 503 — never a silent fall back to the
     owner's authority."""
@@ -172,11 +257,11 @@ def _resolve_agent_or_503(user: dict, request: Request) -> Optional[str]:
         raise HTTPException(status_code=503, detail="agent_identity_unavailable") from None
 
 
-@router.get("/tools", response_model=List[PassthroughToolDTO])
+@router.get("/tools", response_model=list[PassthroughToolDTO])
 async def list_passthrough_tools(
     request: Request,
     user: dict = Depends(get_current_user),
-) -> List[PassthroughToolDTO]:
+) -> list[PassthroughToolDTO]:
     """List passthrough MCP tools visible to the caller.
 
     Used by the stdio MCP server (``agnes mcp``) at startup so analyst
@@ -188,8 +273,8 @@ async def list_passthrough_tools(
     agent_id = _resolve_agent_or_503(user, request)
     authority = agent_call_authority(user, agent_id)
     # Index sources once so each tool can resolve its source name cheaply.
-    source_names: Dict[str, str] = {s["id"]: s["name"] for s in mcp_sources_repo().list_all(enabled_only=True)}
-    out: List[PassthroughToolDTO] = []
+    source_names: dict[str, str] = {s["id"]: s["name"] for s in mcp_sources_repo().list_all(enabled_only=True)}
+    out: list[PassthroughToolDTO] = []
     for tool in _visible_passthrough_tools(authority):
         source_name = source_names.get(tool["source_id"])
         if source_name is None:
@@ -198,6 +283,41 @@ async def list_passthrough_tools(
             continue
         out.append(_to_dto(tool, source_name))
     return out
+
+
+@router.get("/sources/{source_id}", response_model=SourceDetailDTO)
+async def get_passthrough_source(
+    source_id: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+) -> SourceDetailDTO:
+    """One MCP source the caller's agents can reach: its tools and, for a personal connection, whether the caller is signed in."""
+    authority = agent_call_authority(user, _resolve_agent_or_503(user, request))
+    detail = source_detail_payload(source_id, user, authority=authority)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="connection_not_found")
+    return SourceDetailDTO(**detail)
+
+
+def _source_url_refused(exc: SourceUrlRefused, source: dict[str, Any], authority: CallerAuthority) -> HTTPException:
+    logger.warning(
+        "mcp passthrough refused for source %s: url failed the runtime policy (%s)",
+        source.get("id"),
+        exc.reason,
+    )
+    detail: dict[str, Any] = {
+        "error": "mcp_source_url_refused",
+        "message": (
+            str(exc)
+            if authority.is_admin
+            else f"{source.get('name') or source.get('id')} is not configured correctly. Ask an admin to check it."
+        ),
+    }
+    if authority.is_admin:
+        detail["reason"] = exc.reason
+        detail["admin_report"] = exc.admin_report_hint
+        detail["switch"] = exc.switch
+    return HTTPException(status_code=409, detail=detail)
 
 
 @router.post("/tools/{tool_id}/call", response_model=InvokeResponse)
@@ -267,46 +387,10 @@ async def invoke_passthrough_tool(
     if source is None or not source.get("enabled", True):
         raise HTTPException(status_code=409, detail="upstream MCP source missing or disabled")
 
-    # Runtime twin of the admin-time url policy (#1216), behind
-    # mcp.source_url_runtime_enforce (default off). Refuses a credentialed
-    # dial to a url the CURRENT policy would refuse, even on a row enabled
-    # before the policy — or this switch — existed. Shared with the SSE /
-    # Streamable-HTTP transport closures (app/api/mcp/tools_generator) via one
-    # helper so the two seams cannot drift apart.
     try:
         enforce_source_url_runtime_policy(source)
     except SourceUrlRefused as exc:
-        # The operator-routing facts (reason / admin report / switch) go to an
-        # ADMIN caller and to the log; a non-admin gets the friendly sentence
-        # only. ``exc.reason`` embeds the source's literal network address
-        # (``address_in_blocked_range: 169.254.169.254``), and the sibling
-        # analyst-reachable url-policy gate deliberately withholds exactly
-        # that (``app/api/mcp_user_secrets.py``, per the rbac reviewer on
-        # #1204): this must not become the first place a non-admin learns a
-        # source's address. The pre-existing 502 branch below does surface the
-        # upstream url, but that is a different question (an upstream that
-        # answered) and is not a reason to widen this one (Devin Review on
-        # PR #1301).
-        logger.warning(
-            "mcp passthrough refused for source %s: url failed the runtime policy (%s)",
-            source.get("id"),
-            exc.reason,
-        )
-        detail: Dict[str, Any] = {
-            "error": "mcp_source_url_refused",
-            "message": (
-                str(exc)
-                if authority.is_admin
-                else (
-                    f"{source.get('name') or source.get('id')} is not configured correctly. Ask an admin to check it."
-                )
-            ),
-        }
-        if authority.is_admin:
-            detail["reason"] = exc.reason
-            detail["admin_report"] = exc.admin_report_hint
-            detail["switch"] = exc.switch
-        raise HTTPException(status_code=409, detail=detail) from exc
+        raise _source_url_refused(exc, source, authority) from exc
 
     # Fail-closed guard for per-user sources — shared with the SSE / Streamable
     # transport closures (app/api/mcp/tools_generator) so the pre-forward guard
@@ -331,22 +415,18 @@ async def invoke_passthrough_tool(
             caller_user_id=authority.user_id,
             caller_agent_id=agent_id,
         )
+    except SourceUrlRefused as exc:
+        raise _source_url_refused(exc, source, authority) from exc
     except Exception as exc:
         logger.exception("passthrough call to %s failed", tool_id)
         # 502 — Agnes IS reachable, but the upstream MCP we're proxying isn't.
         # exc_summary unwraps the SDK's anyio ExceptionGroup so the caller
         # (often a chat agent) sees the upstream's actionable message, not
         # "unhandled errors in a TaskGroup (1 sub-exception)".
-        #
-        # Exposure decision (deliberate): the leaf message can carry the
-        # upstream URL / JSON-RPC error.message, and every RBAC-authorized
-        # caller of this tool sees it — that's the point (an actionable
-        # remedy beats an opaque wrapper). Agnes's own stored credential is
-        # never part of str(exc): auth rides only in the Authorization
-        # header (connectors/mcp/client._build_http_headers), which no
-        # exception type in this chain stringifies. Keep it that way — do
-        # not add query-string or URL-embedded auth to the client.
-        raise HTTPException(status_code=502, detail=f"upstream call failed: {exc_summary(exc)}") from exc
+        raise HTTPException(
+            status_code=502,
+            detail=caller_safe_upstream_error(exc, source, is_admin=authority.is_admin),
+        ) from exc
 
     redacted_text, redacted_data = redact_response(
         text=result.text,

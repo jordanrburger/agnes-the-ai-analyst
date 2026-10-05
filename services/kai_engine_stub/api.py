@@ -61,6 +61,7 @@ import hmac
 import itertools
 import json
 import os
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -149,6 +150,14 @@ def _tool_call(call_id: str, name: str, args: dict) -> dict:
     return {"type": "tool-input-available", "toolCallId": call_id, "toolName": name, "input": args}
 
 
+def _tool_start(call_id: str, name: str) -> dict:
+    return {"type": "tool-input-start", "toolCallId": call_id, "toolName": name}
+
+
+def _pause(steps: int) -> dict:
+    return {"type": "stub-pause", "steps": steps}
+
+
 def _tool_output(call_id: str, output: Any) -> dict:
     return {"type": "tool-output-available", "toolCallId": call_id, "output": output}
 
@@ -163,6 +172,77 @@ def _tool_error(call_id: str, message: str) -> dict:
 def _mcp_envelope(payload: Any) -> dict:
     text = payload if isinstance(payload, str) else json.dumps(payload, indent=1)
     return {"content": [{"type": "text", "text": text}]}
+
+
+_REMEMBER_TOOL_NAME = "mcp__host__remember"
+
+_REMEMBER_VARIANTS: dict[str, dict[str, str]] = {
+    "remember-replace": {
+        "lead": "You asked for litres again — I'll update what I remember.\n\n",
+        "content": "Report volumes in litres.",
+        "origin": "stated",
+        "reason": "",
+        "replaces": "stub-old-note",
+        "closing": "I've proposed updating that note.",
+    },
+    "remember-observed": {
+        "lead": "You keep asking for a brand breakdown — I'll note that.\n\n",
+        "content": "Break revenue down by brand.",
+        "origin": "observed",
+        "reason": "You asked for a brand breakdown three times here.",
+        "replaces": "",
+        "closing": "I've proposed a note about that.",
+    },
+    "remember": {
+        "lead": "Got it — I'll keep that in mind.\n\n",
+        "content": "Report volumes in hectolitres.",
+        "origin": "stated",
+        "reason": "",
+        "replaces": "",
+        "closing": "I've proposed a note about that.",
+    },
+}
+
+
+def _remember_token(message: str, name: str, default: str) -> str:
+    found = re.search(rf"\b{name}=([A-Za-z0-9_-]+)", message)
+    return found.group(1) if found else default
+
+
+def _remember_events(key: str, message: str) -> list[dict]:
+    variant = _REMEMBER_VARIANTS[key]
+    note_id = _remember_token(message, "note", "stub-note")
+    agent_id = _remember_token(message, "agent", "stub-agent")
+    replaces = _remember_token(message, "replaces", variant["replaces"]) if variant["replaces"] else ""
+    args = {
+        "content": variant["content"],
+        "origin": variant["origin"],
+        "reason": variant["reason"],
+        "replaces": replaces,
+    }
+    result = {
+        "ok": True,
+        "id": note_id,
+        "status": "pending",
+        "replaces": replaces or None,
+        "agent_id": agent_id,
+    }
+    return [
+        _text(variant["lead"]),
+        _tool_call("call_remember", _REMEMBER_TOOL_NAME, args),
+        {"type": "tool-approval-request", "toolCallId": "call_remember"},
+        _tool_output("call_remember", _mcp_envelope(result)),
+        _text(variant["closing"]),
+        {"type": "finish"},
+    ]
+
+
+def _remember_scenario(message: str) -> list[dict] | None:
+    low = (message or "").lower()
+    for key in ("remember-replace", "remember-observed", "remember"):
+        if key in low:
+            return _assign_part_ids(_remember_events(key, message or ""))
+    return None
 
 
 SCENARIOS: dict[str, list[dict]] = {
@@ -189,6 +269,15 @@ SCENARIOS: dict[str, list[dict]] = {
             },
         ),
         _text("\n\n**CZ leads** with 1204 sessions, ahead of DE at 998."),
+        {"type": "finish"},
+    ],
+    "composing": [
+        _text("I'll compute that with a short script. "),
+        _tool_start("call_compose", "Bash"),
+        _pause(10),
+        _tool_call("call_compose", "Bash", {"command": "python revenue_by_week.py"}),
+        _tool_output("call_compose", {"columns": ["week", "revenue"], "rows": [["W38", 1204], ["W39", 1311]]}),
+        _text("\n\nRevenue rose from 1204 to 1311 week over week."),
         {"type": "finish"},
     ],
     # The turn shape from #1974: a research question that opens with a RUN of
@@ -590,6 +679,27 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("All 22 steps ran. Final answer: the number you were looking for is 42."),
         {"type": "finish"},
     ],
+    # A hand-drawn chart fenced as ```svg — what a model does after its
+    # matplotlib import fails and it writes the SVG itself. The chart channel
+    # is raw inline <svg>, but the fence must still come out as the chart, not
+    # its markup; streamed in pieces so the half-written fence is on screen
+    # for a while (it stays code until its </svg> arrives).
+    "svgchart": [
+        _text("Revenue per open day held up until August:\n\n```svg\n"),
+        _text('<svg viewBox="0 0 960 300" width="960" height="300" xmlns="http://www.w3.org/2000/svg">\n'),
+        _text('<text x="20" y="24" font-family="sans-serif" font-size="17" font-weight="bold">'),
+        _text("Revenue per open day (thousand CZK)</text>\n"),
+        _text('<line x1="60" y1="240" x2="920" y2="240" stroke="#999"/>\n'),
+        _text('<polyline points="70,179 172,106 275,104 377,113 480,120 582,166 685,72 787,200 890,150" '),
+        _text('fill="none" stroke="#8a5a2b" stroke-width="3"/>\n'),
+        _text('<g font-family="sans-serif" font-size="12" fill="#555" text-anchor="middle">'),
+        _text('<text x="70" y="260">Jan</text><text x="685" y="260">Jul</text>'),
+        _text('<text x="787" y="260">Aug</text><text x="890" y="260">Sep*</text></g>\n'),
+        _text('<text x="60" y="285" font-family="sans-serif" font-size="11" fill="#777">'),
+        _text("* September up to the 26th</text>\n</svg>\n```\n\n"),
+        _text("## Conclusion\n\nAugust was the weakest month; September is recovering.\n"),
+        {"type": "finish"},
+    ],
     # An AskUserQuestion round-trip. The engine parks the question on the
     # approval channel (`tool-approval-request` on a call named
     # AskUserQuestion) and the provider turns it into Agnes's own question
@@ -674,13 +784,17 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("```next_actions\n- Make it stricter about numbers\n- Add the HR handbook\n```\n"),
         {"type": "finish"},
     ],
+    "remember-replace": _remember_events("remember-replace", ""),
+    "remember-observed": _remember_events("remember-observed", ""),
+    "remember": _remember_events("remember", ""),
     "default": [
         _text("You said something I have no script for, so here is the default turn. "),
         _tool_call("call_d", "server_info", {}),
         _tool_output("call_d", _mcp_envelope({"authenticated": True, "health": {"status": "ok"}})),
         _text(
             "\n\nTry `interleaved`, `wall`, `table`, `fail`, `approval`, `askuser`, `error`, `markdown`, "
-            "`tabular`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer` or `manysteps`."
+            "`tabular`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer`, `manysteps`, "
+            "`remember`, `remember-replace` or `remember-observed`."
         ),
         {"type": "finish"},
     ],
@@ -718,7 +832,55 @@ def _assign_part_ids(events: list[dict]) -> list[dict]:
 SCENARIOS = {key: _assign_part_ids(events) for key, events in SCENARIOS.items()}
 
 
+_FILE_BLOCK = re.compile(
+    r"--- BEGIN ATTACHED FILE: (?P<name>[^\n]*?)(?: — the first [^\n]*)? ---\n(?P<body>.*?)\n--- END ATTACHED FILE ---",
+    re.DOTALL,
+)
+
+
+def _file_scenario(message: str) -> list[dict] | None:
+    """The agent builder's file turn (`attachedBlock` in agents.html).
+
+    Without this a file turn fell through to whichever keyword the FILE
+    happened to contain — a design doc mentioning "table" got the table demo
+    and proposed nothing, so the page's whole file flow (fill, offer, undo)
+    could not be seen locally. Drafts a proposal from the file the way a
+    model would in outline: title → name, first paragraph → role, the body →
+    instructions. A stand-in, not a simulation of quality.
+    """
+    m = _FILE_BLOCK.search(message or "")
+    if not m:
+        return None
+    name, body = m.group("name").strip(), m.group("body")
+    title = next((ln.lstrip("# ").strip() for ln in body.splitlines() if ln.startswith("#")), "")
+    title = title or name.rsplit(".", 1)[0].replace("-", " ").replace("_", " ").strip().title()
+    paras = [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip() and not p.strip().startswith("#")]
+    role = " ".join(paras[0].split())[:190] if paras else f"Built from {name}."
+    instructions = (f"You are {title}.\n\n" + "\n\n".join(paras[:6]))[:4000]
+    events = [
+        _text(f"Reading {name}.\n\n"),
+        _tool_call(
+            "call_f1",
+            "MCP_HOST_AGENT_BUILDER_PROPOSE",
+            {"agent_id": "(from context)", "patch": {"name": title[:120], "role": role, "instructions": instructions}},
+        ),
+        _tool_output("call_f1", {"accepted": {"name": title[:120]}}),
+        _text(
+            f"Took the name, role and instructions from {name}. Anything that would replace what is already "
+            "in the panel is offered to you rather than applied.\n\n"
+        ),
+        {"type": "finish"},
+    ]
+    return _assign_part_ids(events)
+
+
 def _pick_scenario(message: str) -> list[dict]:
+    file_turn = _file_scenario(message)
+    if file_turn is not None:
+        return file_turn
+    remember_turn = _remember_scenario(message)
+    if remember_turn is not None:
+        return remember_turn
     low = (message or "").lower()
     for key, events in SCENARIOS.items():
         if key != "default" and key in low:
@@ -736,6 +898,29 @@ def _record(event: dict) -> bytes:
     return f"data: {json.dumps(event, ensure_ascii=False)}\n\n".encode()
 
 
+def _stub_photos() -> dict[str, bytes]:
+    from io import BytesIO
+
+    from PIL import Image, ImageDraw
+
+    def encode(im: Image.Image, fmt: str, **kw: object) -> bytes:
+        buf = BytesIO()
+        im.save(buf, fmt, **kw)
+        return buf.getvalue()
+
+    photos: dict[str, bytes] = {}
+    palette = [(214, 96, 77), (67, 147, 195), (120, 180, 90), (230, 180, 60), (150, 110, 190)]
+    for i, color in enumerate(palette, start=1):
+        size = (3000, 2000) if i % 2 else (1200, 1800)
+        im = Image.new("RGB", size, color)
+        draw = ImageDraw.Draw(im)
+        draw.ellipse((size[0] // 4, size[1] // 4, size[0] * 3 // 4, size[1] * 3 // 4), fill=(255, 255, 255))
+        photos[f"outputs/{i:02d}.jpg"] = encode(im, "JPEG", quality=90)
+    frames = [Image.new("RGB", (200, 200), c) for c in palette[:2]]
+    photos["outputs/06.gif"] = encode(frames[0], "GIF", save_all=True, append_images=frames[1:], duration=300, loop=0)
+    return photos
+
+
 @app.post("/api/chat")
 async def chat(request: Request, authorization: str | None = Header(default=None)):
     _verify_session_jwt(authorization)
@@ -747,6 +932,8 @@ async def chat(request: Request, authorization: str | None = Header(default=None
     approvals_supported = bool(body.get("supportsApprovalRequestedEvent"))
     chat_id = str(body["id"])
     _touch_sandbox(chat_id)
+    if "photos" in message.lower():
+        _session_files[chat_id].update(_stub_photos())
     if "deliverable" in message.lower():
         _session_files[chat_id].update(
             {
@@ -760,7 +947,16 @@ async def chat(request: Request, authorization: str | None = Header(default=None
         # and `finish`, and emitting them anyway keeps the stub honest about
         # what the real stream contains.
         yield _record({"type": "start"})
+        announced: set[str] = set()
         for event in events:
+            if event.get("type") == "stub-pause":
+                await asyncio.sleep(_STEP_DELAY_SECONDS * int(event.get("steps", 1)))
+                continue
+            if event.get("type") == "tool-input-start":
+                announced.add(event["toolCallId"])
+            elif event.get("type") == "tool-input-available" and event["toolCallId"] not in announced:
+                announced.add(event["toolCallId"])
+                yield _record(_tool_start(event["toolCallId"], event["toolName"]))
             if event.get("type") == "tool-approval-request":
                 if not approvals_supported:
                     # The real engine parks the approval on a UI heuristic

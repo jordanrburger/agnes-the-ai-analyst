@@ -11,9 +11,6 @@
 # Complements (does not replace) disk-level PD snapshots: a snapshot
 # preserves a corrupted file faithfully; this catches the corruption.
 #
-# Keeps 7 daily backups. FAILED verify -> webhook alert (shared config in
-# /etc/agnes-watchdog.env). Runs as root via agnes-db-backup.timer.
-#
 # Postgres coverage: when the deployment has migrated to the on-VM Postgres
 # side-car (instance.yaml::database.backend == side_car — same persisted
 # field startup-script.sh.tpl reads to pick the compose overlay, plus a
@@ -26,9 +23,7 @@
 # docker exec talks to the container over its local unix socket, and the
 # postgres:16-alpine entrypoint always writes a "local ... trust" pg_hba.conf
 # line regardless of POSTGRES_HOST_AUTH_METHOD (the same reason
-# agnes-state-applier.sh's `pg_isready -U agnes` needs no password). Same
-# 7-day retention and webhook as the DuckDB path; a FAILED pg canary alerts
-# the same way a FAILED DuckDB verify does.
+# agnes-state-applier.sh's `pg_isready -U agnes` needs no password).
 #
 # Forward reference: once the DuckLake catalog lands (a later wave), its
 # metadata lives in this same Postgres instance, so this pg_dump already
@@ -58,9 +53,66 @@ LABEL="${ENV_LABEL:-$EMOJI ${STAGE^^} ($HOST)}"
 # instance.yaml::database.backend with the same sed pattern, then confirm
 # the side-car container is actually up (a backend value can persist across
 # a reboot or mid-migration state even when the container isn't running).
+agnes_database_backend() {
+    python3 -c 'import sys, yaml
+try:
+    data = yaml.safe_load(open(sys.argv[1]).read()) or {}
+except yaml.YAMLError:
+    data = {}
+database = data.get("database") if isinstance(data, dict) else None
+backend = database.get("backend") if isinstance(database, dict) else None
+print(backend if isinstance(backend, str) else "")' "$1" 2>/dev/null && return 0
+    awk -v quote="'" '/^[^ \t#]/ { in_database = ($0 ~ /^database:[ \t]*(#.*)?$/); child = -1; next } !in_database || /^[ \t]*(#.*)?$/ { next } { match($0, /^[ \t]*/); if (child < 0) child = RLENGTH; if (RLENGTH != child) next; line = substr($0, RLENGTH + 1); if (line !~ /^backend:/) next; sub(/^backend:[ \t]*/, "", line); sub(/[ \t]+#.*$/, "", line); gsub(/"/, "", line); gsub(quote, "", line); sub(/[ \t]+$/, "", line); print line; exit }' "$1" 2>/dev/null
+}
+
+agnes_daily_backup_retention_raw() {
+    [ -f "$1" ] || return 0
+    python3 -c 'import sys, yaml
+try:
+    data = yaml.safe_load(open(sys.argv[1]).read()) or {}
+except (OSError, yaml.YAMLError):
+    data = {}
+section = data.get("retention") if isinstance(data, dict) else None
+if isinstance(section, dict) and "daily_backups_days" in section:
+    value = section["daily_backups_days"]
+    print(value if isinstance(value, int) and not isinstance(value, bool) else "invalid")' "$1" 2>/dev/null \
+        || awk '/^[^ \t#]/ { in_section = ($0 ~ /^retention:[ \t]*(#.*)?$/); child = -1; next } !in_section || /^[ \t]*(#.*)?$/ { next } { match($0, /^[ \t]*/); if (child < 0) child = RLENGTH; if (RLENGTH != child) next; line = substr($0, RLENGTH + 1); if (line !~ /^daily_backups_days:/) next; sub(/^daily_backups_days:[ \t]*/, "", line); sub(/[ \t]+#.*$/, "", line); sub(/[ \t]+$/, "", line); print (line == "" ? "invalid" : line); exit }' "$1" 2>/dev/null
+}
+
+agnes_daily_backup_retention_days() {
+    local days="" source
+    for source in "$@"; do
+        days=$(agnes_daily_backup_retention_raw "$source")
+        [ -n "$days" ] && break
+    done
+    if [[ "$days" =~ ^[1-9][0-9]{0,4}$ ]]; then
+        echo "$days"
+    else
+        echo 8
+    fi
+}
+
+agnes_sweep_old_backups() {
+    local root="$1" skip_name="$2" keep="$3" listing sorted name rc=0 kept=0
+    local -a names
+    listing=$(find "$root" -mindepth 1 -maxdepth 1 -type d -name '20[0-9][0-9][0-9][0-9][0-9][0-9]' -printf '%f\n') || return 1
+    sorted=$(printf '%s\n' "$listing" | sort -r) || return 1
+    mapfile -t names <<< "$sorted"
+    for name in "${names[@]}"; do
+        [ -n "$name" ] || continue
+        [ "$name" = "$skip_name" ] && continue
+        if [ "$kept" -lt "$keep" ]; then
+            kept=$((kept + 1))
+            continue
+        fi
+        rm -rf -- "${root:?}/$name" || rc=1
+    done
+    return "$rc"
+}
+
 pg_backend_active() {
     local backend
-    backend=$(sed -n 's/^[[:space:]]*backend:[[:space:]]*//p' "$INSTANCE_YAML" 2>/dev/null | tr -d '"' | head -1)
+    backend=$(agnes_database_backend "$INSTANCE_YAML")
     [ "$backend" = "side_car" ] || return 1
     docker ps --format '{{.Names}}' 2>/dev/null | grep -Fxq "$POSTGRES_CONTAINER"
 }
@@ -109,9 +161,15 @@ pg_restore_canary() {
 }
 
 TS=$(date -u +%Y%m%d)
+RETENTION_DAYS=$(agnes_daily_backup_retention_days "$INSTANCE_YAML" /opt/agnes/config/instance.yaml)
 ROOT=/data/backups/system-duckdb
 DEST=$ROOT/$TS
 mkdir -p "$DEST"
+if agnes_sweep_old_backups "$ROOT" "$TS" "$RETENTION_DAYS"; then
+    SWEEP_STATUS=OK
+else
+    SWEEP_STATUS=FAILED
+fi
 # A Postgres-backend instance may have no system.duckdb at all — born on
 # Postgres, or the frozen post-migration snapshot was retired. Nothing to
 # back up is not a failed backup: skip the copy (and the verify below picks
@@ -167,16 +225,21 @@ else
 fi
 echo "$STATUS $(date -u +%FT%TZ)" > "$DEST/STATUS"
 
-find "$ROOT" -maxdepth 1 -type d -name '20*' -mtime +7 -exec rm -rf {} \;
+if { [ "$STATUS" = "OK" ] || [ "$STATUS" = "SKIPPED" ]; } && { [ -z "$PG_STATUS" ] || [ "$PG_STATUS" = "OK" ]; }; then
+    agnes_sweep_old_backups "$ROOT" "$TS" "$((RETENTION_DAYS - 1))" || SWEEP_STATUS=FAILED
+fi
 
 if [ -n "$PG_STATUS" ]; then
     MSG="[agnes-db-backup] $LABEL | $TS verify=$STATUS pg=$PG_STATUS size=$(du -sh "$DEST" | cut -f1)"
 else
     MSG="[agnes-db-backup] $LABEL | $TS verify=$STATUS size=$(du -sh "$DEST" | cut -f1)"
 fi
+if [ "$SWEEP_STATUS" = "FAILED" ]; then
+    MSG="$MSG sweep=FAILED"
+fi
 logger -t agnes-db-backup "$MSG"
 echo "$MSG" >> /var/log/agnes-watchdog.log
-if { [ "$STATUS" = "FAILED" ] || [ "$PG_STATUS" = "FAILED" ]; } && [ -n "$WEBHOOK_URL" ]; then
+if { [ "$STATUS" = "FAILED" ] || [ "$PG_STATUS" = "FAILED" ] || [ "$SWEEP_STATUS" = "FAILED" ]; } && [ -n "$WEBHOOK_URL" ]; then
     # Same JSON escaping as agnes-watchdog.sh — $MSG embeds the
     # operator-configurable ENV_LABEL, and this is the one alert that must
     # not silently break on a quote or backslash.
@@ -188,7 +251,9 @@ fi
 # SKIPPED counts as success for the exit code: it is the designed outcome
 # for an instance with no DuckDB state, and the systemd unit's failure
 # state should mean "a backup that should exist could not be produced".
-if [ -n "$PG_STATUS" ]; then
+if [ "$SWEEP_STATUS" = "FAILED" ]; then
+    exit 1
+elif [ -n "$PG_STATUS" ]; then
     { [ "$STATUS" = "OK" ] || [ "$STATUS" = "SKIPPED" ]; } && [ "$PG_STATUS" = "OK" ]
 else
     # No side-car: STATUS can only be OK or FAILED here — the branch above

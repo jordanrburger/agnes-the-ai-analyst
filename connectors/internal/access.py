@@ -26,12 +26,12 @@ from __future__ import annotations
 
 import logging
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.remote_engines import strip_one_trailing_semicolon
 from src.sql_ident import quote_ident
-from src.sql_masking import terminate_subquery_body
+from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
 
 logger = logging.getLogger(__name__)
 
@@ -210,7 +210,12 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "session_id": "UUID of the owning session.",
             "user_id": "Canonical owner key (users.id); the row-level filter keys on this.",
             "surface": "Where the turn happened: claude_code, web, slack_dm, slack_thread, telegram, …",
-            "turn_uuid": "Unique id of the turn within its session file (idempotency key with session_file).",
+            "turn_uuid": (
+                "Unique id of the turn within its session file (idempotency key with session_file). "
+                "A Claude Code message written over several transcript lines is one turn, "
+                "keyed by the uuid of its first line. A message copied into a forked session "
+                "is recorded once, under the session file that was recorded first."
+            ),
             "parent_uuid": "UUID of the parent transcript event, when known.",
             "model": "Model that served this turn.",
             "input_tokens": "Uncached input tokens for this turn.",
@@ -611,12 +616,95 @@ _TABLE_REF_RE = re.compile(
     re.IGNORECASE,
 )
 
+
 # DuckDB dollar-quoted string literals: $$...$$ or $tag$...$tag$. Their body
 # can contain single quotes, so they MUST be stripped before the single-quote
 # scanner runs — otherwise a `'` inside a dollar-quoted block desyncs it,
 # blanking the wrong span and hiding a state-table reference from the scanners
 # below while DuckDB still executes it as live SQL.
-_SQL_DOLLAR_QUOTE_RE = re.compile(r"\$(\w*)\$[\s\S]*?\$\1\$")
+#
+# ReDoS note (security audit F5): this pattern used to be a single regex,
+# ``\$(\w*)\$[\s\S]*?\$\1\$``. A string like ``$t0$x$t1$x...`` (each token
+# closes the one before it) is fast, but many DISTINCT tags that never close
+# is quadratic: `.sub()` retries the lazy body from every opener, and a
+# failed body scan to the next same-tag closer (or end of string) is repeated
+# for each one. ``_strip_dollar_quotes`` below finds the same leftmost-match
+# result without backtracking: every ``$tag$`` TOKEN (opener-shaped span, not
+# yet paired with a closer) is indexed once, up front, into a sorted position
+# list per tag. Indexing itself is linear because every ``$`` character's own
+# tag -- the maximal run of ``\w`` characters right after it (verified equal
+# to ``ch.isalnum() or ch == "_"`` over all 1,114,112 code points), if a `$`
+# immediately follows -- is checked independently, and no two ``$``
+# characters can ever share a character of that run (a ``$`` is never itself
+# a ``\w`` character, so one can't be hiding inside another's run). Each
+# opener then bisects its own tag's list for the first later token, which is
+# its closer if one exists. Overlapping tokens count (``$a$b$`` has tokens at
+# both `$a$` and `$b$`) -- unlike the block comment below, a failed opener
+# does NOT rule out a later one, because a later opener can have a different
+# tag with its own closer.
+def _is_dollar_tag_char(ch: str) -> bool:
+    return ch.isalnum() or ch == "_"
+
+
+def _dollar_quote_tokens(sql: str) -> list[tuple[int, str | None]]:
+    """Every ``$`` character's position in ``sql``, in order, paired with the tag it opens
+    (the text between it and the next ``$``, if the run in between is entirely ``\\w``
+    characters) or ``None`` if it does not open a valid ``$tag$`` shape at all."""
+    n = len(sql)
+    tokens: list[tuple[int, str | None]] = []
+    pos = sql.find("$")
+    while pos != -1:
+        j = pos + 1
+        while j < n and _is_dollar_tag_char(sql[j]):
+            j += 1
+        tokens.append((pos, sql[pos + 1 : j] if j < n and sql[j] == "$" else None))
+        pos = sql.find("$", pos + 1)
+    return tokens
+
+
+def _strip_dollar_quotes(sql: str) -> str:
+    """Equivalent to the old ``_SQL_DOLLAR_QUOTE_RE.sub("''", sql)``, but linear."""
+    tokens = _dollar_quote_tokens(sql)
+    if not tokens:
+        return sql
+    positions_by_tag: dict[str, list[int]] = {}
+    for pos, tag in tokens:
+        if tag is not None:
+            positions_by_tag.setdefault(tag, []).append(pos)
+
+    out: list[str] = []
+    copied = 0  # sql[:copied] is already accounted for in `out`.
+    i = 0
+    total = len(tokens)
+    while i < total:
+        opener_start, tag = tokens[i]
+        if tag is None:
+            i += 1
+            continue
+        opener_end = opener_start + len(tag) + 2  # "$" + tag + "$"
+        candidates = positions_by_tag[tag]
+        k = bisect_left(candidates, opener_end)
+        if k == len(candidates):
+            # No later same-tag token -- this opener has no closer. A LATER
+            # opener may still have one (a different tag), so keep scanning
+            # instead of stopping (unlike the block comment below, whose
+            # single fixed closer makes a failed opener rule out every
+            # later one too).
+            i += 1
+            continue
+        closer_start = candidates[k]
+        match_end = closer_start + len(tag) + 2
+        out.append(sql[copied:opener_start])
+        out.append("''")
+        copied = match_end
+        # `.sub()` is non-overlapping: resume past the whole match, so skip
+        # every already-indexed `$` that falls inside it.
+        i += 1
+        while i < total and tokens[i][0] < match_end:
+            i += 1
+    out.append(sql[copied:])
+    return "".join(out)
+
 
 # DuckDB Postgres-style escape strings: E'...' / e'...' where a backslash
 # escapes the next char (so `E'\''` is the literal `'`). The plain single-quote
@@ -644,8 +732,42 @@ _SQL_STRING_LITERAL_RE = re.compile(r"'(?:''|[^'])*'")
 # SQL comments — block `/* … */` and `--` line forms. Stripped so a
 # comment-wrapped table name (`/**/users/**/`) can't slip past the
 # identifier scan downstream.
-_SQL_BLOCK_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
+#
+# ReDoS note (security audit F5): the block-comment pattern used to be a
+# single regex, ``/\*[\s\S]*?\*/``, applied with ``.sub(" ", s)``. An
+# unterminated ``/*`` repeated many times is quadratic: `.sub()` retries the
+# lazy body from every opener, rescanning to the next `*/` (or end of string)
+# each time. ``_strip_block_comments`` below finds the same leftmost-match
+# result without backtracking: on the FIRST opener with no closer, stop
+# entirely -- a later opener's closer-search window is a SUBSET of an
+# earlier failed one's (it starts later, same end), so if nothing closes the
+# first opener, nothing can close any later one either. Two `/*` can never
+# overlap (the second character of one would have to be the first of the
+# next, but it is fixed as `*`), so `str.find` naturally returns each opener
+# once, left to right.
 _SQL_LINE_COMMENT_RE = re.compile(r"--[^\n]*")
+
+
+def _strip_block_comments(sql: str) -> str:
+    """Equivalent to the old ``_SQL_BLOCK_COMMENT_RE.sub(" ", sql)``, but linear."""
+    opener_pos = sql.find("/*")
+    if opener_pos == -1:
+        return sql
+    out: list[str] = []
+    copied = 0  # sql[:copied] is already accounted for in `out`.
+    while opener_pos != -1:
+        # The closer must start at least 2 characters after the opener, so
+        # "/*/" is not a complete comment (there is no room for both).
+        closer_end = sql.find("*/", opener_pos + 2)
+        if closer_end == -1:
+            break
+        closer_end += 2
+        out.append(sql[copied:opener_pos])
+        out.append(" ")
+        copied = closer_end
+        opener_pos = sql.find("/*", closer_end)
+    out.append(sql[copied:])
+    return "".join(out)
 
 
 def _strip_sql_noise(sql: str) -> str:
@@ -654,10 +776,10 @@ def _strip_sql_noise(sql: str) -> str:
     and E'' escape strings first (their bodies can contain `'` and would desync
     the single-quote scanner), then single-quoted literals, then comments.
     String content is replaced with empty `''` to keep token spacing intact."""
-    s = _SQL_DOLLAR_QUOTE_RE.sub("''", sql)
+    s = _strip_dollar_quotes(sql)
     s = _SQL_ESCAPE_STRING_RE.sub("''", s)
     s = _SQL_STRING_LITERAL_RE.sub("''", s)
-    s = _SQL_BLOCK_COMMENT_RE.sub(" ", s)
+    s = _strip_block_comments(s)
     s = _SQL_LINE_COMMENT_RE.sub(" ", s)
     return s
 

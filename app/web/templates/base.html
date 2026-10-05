@@ -94,6 +94,7 @@
     {% endfor %}
 </head>
 <body {% block body_attrs %}{% endblock %}>
+    {% include '_skip_link.html' %}
     {# Self-guarded: renders nothing outside a read-only view-as session. #}
     {% include '_view_as_banner.html' %}
     {# Production nav — the fixed left sidebar. The topnav chrome
@@ -126,7 +127,7 @@
         {% endif %}
         {% endwith %}
 
-        <main>
+        <main id="main-content" tabindex="-1">
             {% block content %}{% endblock %}
         </main>
 

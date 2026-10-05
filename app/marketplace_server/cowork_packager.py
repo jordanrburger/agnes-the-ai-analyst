@@ -49,6 +49,7 @@ from cachetools import TTLCache
 
 from app.marketplace_server.packager import _write_zip_entry
 from src import marketplace_filter
+from src.store_guardrails._frontmatter import match_frontmatter
 
 
 class CoworkZipError(Exception):
@@ -87,7 +88,6 @@ _MAX_FILE_BYTES = 512 * 1024 * 1024
 _MAX_TOTAL_BYTES = 512 * 1024 * 1024
 
 _SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
-_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---", re.DOTALL)
 
 # Built-zip cache (prefixed_name → (zip_bytes, etag)). Building a big plugin
 # walks + concatenates thousands of files; without this every download (and
@@ -263,15 +263,16 @@ def _emit_frontmatter(fields: List[Tuple[str, Any]], body: str) -> str:
 
 def filter_skill_frontmatter(text: str, folder_name: str) -> str:
     """Keep name/description/compatibility; folder name wins for name."""
-    m = _FRONTMATTER_RE.match(text)
+    m = match_frontmatter(text)
     if not m:
         # No frontmatter — synthesize a minimal one so Cowork has name+description.
         return _emit_frontmatter(
             [("name", folder_name), ("description", folder_name)],
             "\n" + text.lstrip("\n"),
         )
-    parsed = _parse_frontmatter_block(m.group(1)) or {}
-    body = text[m.end() :]
+    body_start, body_end, match_end = m
+    parsed = _parse_frontmatter_block(text[body_start:body_end]) or {}
+    body = text[match_end:]
 
     fields: List[Tuple[str, Any]] = [("name", folder_name)]
     if "description" in parsed:
@@ -318,9 +319,7 @@ def _is_stripped(rel_parts: tuple) -> bool:
         return True
     if any(p == ".DS_Store" for p in rel_parts):
         return True
-    if marketplace_filter.is_unserved_path(rel_parts):
-        return True
-    return False
+    return marketplace_filter.is_unserved_path(rel_parts)
 
 
 def _transform_file(rel_parts: tuple, raw_bytes: bytes, plugin: dict) -> bytes:

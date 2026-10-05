@@ -251,3 +251,12 @@ def test_a_coincidental_reconciliation_is_reproduced_not_corrected(monkeypatch):
         "equal totals reconcile, so the turn split is used — the same answer the drill-down gives, right or wrong"
     )
     assert got["u1"] != pytest.approx(usage_stats.price(CHEAP, whole))
+
+
+def test_a_user_with_unpriced_usage_has_no_leaderboard_cost(monkeypatch):
+    _fake_reads(
+        monkeypatch,
+        summary_rows=[_summary("u1", CHEAP, 100_000), _summary("u1", "gpt-6-luna", 100_000)],
+        turn_rows=[],
+    )
+    assert "u1" not in usage_stats.costs_for_users(["u1"], SINCE)

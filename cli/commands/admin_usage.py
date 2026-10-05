@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 
 import typer
 
-from cli.client import get_client
+from cli.client import api_delete, api_get, api_post, api_put, get_client
 
 app = typer.Typer(help="Telemetry export and admin queries.")
 
@@ -54,13 +56,9 @@ def _handle_llm_error(resp, context: str) -> None:
 def export(
     format: str = typer.Option("csv", "--format", help="csv|json|parquet"),
     since: Optional[str] = typer.Option(
-        None, "--since",
-        help="ISO date or datetime, e.g. '2026-01-01' or '2026-05-01T00:00:00Z'."
+        None, "--since", help="ISO date or datetime, e.g. '2026-01-01' or '2026-05-01T00:00:00Z'."
     ),
-    until: Optional[str] = typer.Option(
-        None, "--until",
-        help="ISO date or datetime (exclusive upper bound)."
-    ),
+    until: Optional[str] = typer.Option(None, "--until", help="ISO date or datetime (exclusive upper bound)."),
     user: Optional[str] = typer.Option(None, "--user"),
     source: Optional[str] = typer.Option(None, "--source"),
     out: Optional[Path] = typer.Option(None, "--out", help="Write to file; else stdout."),
@@ -138,6 +136,7 @@ def summary(
 
     if json_out:
         import json
+
         typer.echo(json.dumps(qt, indent=2))
         return
 
@@ -153,10 +152,7 @@ def summary(
         typer.echo("  (no query activity in this window)")
         return
     typer.echo("")
-    typer.echo(
-        f"  {'table':<52} {'queries':>8} {'failed':>7} {'remote':>7} "
-        f"{'local':>6} {'scan_bytes':>14}"
-    )
+    typer.echo(f"  {'table':<52} {'queries':>8} {'failed':>7} {'remote':>7} {'local':>6} {'scan_bytes':>14}")
     for t in tables:
         # A `*` marks an id that is not in the table registry: it was parsed
         # out of query SQL and may not name a real table. The column is wide
@@ -388,6 +384,61 @@ def llm_cost(
         typer.echo(f"  note: {note}")
 
 
+@app.command("web-journeys")
+def web_journeys(
+    window: str = typer.Option("7d", "--window", help="1d|7d|30d"),
+    json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a table."),
+):
+    """Client-measured web-chat journey timings (#2951 phase 1): p50/p75/p95
+    duration plus long-task and layout-shift figures per journey
+    (chat_load/chat_new/chat_open/chat_first_token). Postgres-backed
+    instances only (typed 501 otherwise — see docs/migrations.md).
+    """
+    if window not in ("1d", "7d", "30d"):
+        typer.echo(f"[err] window must be 1d|7d|30d, got {window!r}", err=True)
+        raise typer.Exit(1)
+
+    client = get_client(timeout=60)
+    try:
+        resp = client.get("/api/admin/telemetry/web-journeys", params={"window": window})
+    except Exception as e:
+        typer.echo(f"[err] cannot reach server: {e}", err=True)
+        raise typer.Exit(1)
+    _handle_llm_error(resp, "web-journeys")
+    data = resp.json()
+
+    if json_out:
+        import json
+
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+
+    typer.echo(f"Web-chat journey timings — window {data.get('window', window)}")
+    journeys = data.get("journeys") or []
+    if not journeys:
+        typer.echo("  (no web-journey samples recorded in this window)")
+    else:
+        typer.echo("")
+        typer.echo(
+            f"  {'journey':<20} {'n':>6} {'p50 ms':>9} {'p75 ms':>9} {'p95 ms':>9} "
+            f"{'lt mean':>8} {'lt p95':>8} {'cls p75':>8}"
+        )
+        for j in journeys:
+
+            def _fmt(v):
+                return f"{v:.1f}" if isinstance(v, (int, float)) else "n/a"
+
+            typer.echo(
+                f"  {str(j.get('journey') or '-')[:19]:<20} {j.get('n', 0):>6} "
+                f"{_fmt(j.get('p50_ms')):>9} {_fmt(j.get('p75_ms')):>9} {_fmt(j.get('p95_ms')):>9} "
+                f"{_fmt(j.get('long_tasks_mean')):>8} {_fmt(j.get('long_task_ms_p95')):>8} "
+                f"{_fmt(j.get('layout_shift_p75')):>8}"
+            )
+    for note in data.get("notes") or []:
+        typer.echo("")
+        typer.echo(f"  note: {note}")
+
+
 @app.command("llm-calls")
 def llm_calls(
     session_id: Optional[str] = typer.Option(None, "--session-id"),
@@ -546,7 +597,12 @@ def reprocess():
 def prune(
     json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of summary."),
 ):
-    """Prune usage_events older than USAGE_EVENTS_RETENTION_DAYS env var on the server."""
+    """Prune usage_events older than the server's retention window.
+
+    The window is USAGE_EVENTS_RETENTION_DAYS or retention.usage_events_days on the server. On the DuckDB
+    app-state backend one run deletes at most a fixed batch, oldest first: run it again to continue, or
+    let the daily job do it.
+    """
     client = get_client(timeout=60)
     try:
         resp = client.post("/api/admin/telemetry/prune")
@@ -565,12 +621,202 @@ def prune(
     data = resp.json()
     if json_out:
         import json
+
         typer.echo(json.dumps(data, indent=2))
         return
     if data.get("status") == "skipped":
         typer.echo(f"Skipped: {data.get('reason')}")
     else:
         typer.echo(
-            f"Pruned {data['deleted']} events older than {data['retention_days']} days; "
-            f"{data['remaining']} remain."
+            f"Pruned {data['deleted']} events older than {data['retention_days']} days; {data['remaining']} remain."
         )
+        if data.get("capped"):
+            typer.echo(
+                "This run was capped at its per-run limit (DuckDB app-state backend); there may be more. "
+                "Run it again to continue, or wait for the daily job."
+            )
+
+
+_OTLP_HEADERS_PATH = "/api/admin/observability/otlp-headers"
+
+
+def _read_otlp_headers_value() -> str:
+    """The headers value for `otlp-headers set`, never a command argument:
+    argv is visible to every process on the box and to the shell history.
+    Hidden prompt on a terminal, one line from stdin when piped."""
+    if sys.stdin.isatty():
+        return typer.prompt("Auth headers (k1=v1,k2=v2)", hide_input=True)
+    return sys.stdin.readline().rstrip("\n")
+
+
+@app.command("otlp-headers")
+def otlp_headers(
+    action: str = typer.Argument(..., help="set | clear | status"),
+):
+    """The OTLP trace collector's auth headers, a write-only vault secret —
+    `PUT`/`DELETE`/`GET /api/admin/observability/otlp-headers`. The endpoint
+    itself is `observability.otlp.endpoint` in /admin/server-config."""
+    if action == "set":
+        value = _read_otlp_headers_value()
+        if not value:
+            typer.echo("[err] no headers value provided", err=True)
+            raise typer.Exit(2)
+        resp = api_put(_OTLP_HEADERS_PATH, json={"value": value})
+        _handle_error(resp, "otlp-headers set")
+        typer.echo("OTLP headers set")
+    elif action == "clear":
+        resp = api_delete(_OTLP_HEADERS_PATH)
+        _handle_error(resp, "otlp-headers clear")
+        typer.echo("OTLP headers cleared")
+    elif action == "status":
+        resp = api_get(_OTLP_HEADERS_PATH)
+        _handle_error(resp, "otlp-headers status")
+        typer.echo(f"has_value={resp.json().get('has_value')}")
+    else:
+        typer.echo("[err] action must be one of set|clear|status", err=True)
+        raise typer.Exit(2)
+
+
+@app.command("otlp-test")
+def otlp_test(
+    json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of summary."),
+):
+    """Send one synthetic span to the OTLP trace collector now, with the vault
+    headers — `POST /api/admin/observability/otlp-test`. Exits 1 when the
+    collector did not accept it."""
+    resp = api_post("/api/admin/observability/otlp-test")
+    _handle_error(resp, "otlp-test")
+    data = resp.json()
+    if json_out:
+        import json
+
+        typer.echo(json.dumps(data, indent=2))
+    elif data.get("ok"):
+        typer.echo(
+            f"OK: {data.get('endpoint_host')} accepted the test span (HTTP {data.get('status_code')}, {data.get('duration_ms')} ms)"
+        )
+    else:
+        typer.echo(f"FAILED: {data.get('error')}", err=True)
+    if not data.get("ok"):
+        raise typer.Exit(1)
+
+
+@app.command("otlp-status")
+def otlp_status(
+    json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of summary."),
+):
+    """Where OTLP trace export goes and the effective content-export policy
+    (read-only; it changes in instance.yaml) — `GET /api/admin/observability/otlp-status`."""
+    resp = api_get("/api/admin/observability/otlp-status")
+    _handle_error(resp, "otlp-status")
+    data = resp.json()
+    if json_out:
+        import json
+
+        typer.echo(json.dumps(data, indent=2))
+        return
+    typer.echo(
+        f"source={data.get('source')} endpoint_host={data.get('endpoint_host')} "
+        f"endpoint_refused={data.get('endpoint_refused')} endpoint_pinned={data.get('endpoint_pinned')} "
+        f"headers_set={data.get('headers_set')} "
+        f"headers_valid={data.get('headers_valid')}"
+    )
+    ce = data.get("content_export") or {}
+    typer.echo(
+        f"content_export: mode={ce.get('mode')} requested_mode={ce.get('requested_mode')} "
+        f"placement={ce.get('placement') or '-'} approved_by={ce.get('approved_by') or '-'} "
+        f"approved_at={ce.get('approved_at') or '-'} basis_recorded={ce.get('basis_recorded')} "
+        f"workloads={','.join(ce.get('workloads') or []) or 'all'}"
+    )
+    for warning in ce.get("warnings") or []:
+        typer.echo(f"warning: {warning}")
+
+
+_IDENTITIES_PATH = "/api/admin/telemetry/identities"
+
+
+def _identity_error(resp, context: str) -> None:
+    if resp.status_code == 404:
+        try:
+            code = (resp.json().get("detail") or {}).get("code")
+        except Exception:
+            code = None
+        if code == "identity_not_found":
+            typer.echo(
+                "[err] identity not found — list ids with `agnes admin telemetry identities`",
+                err=True,
+            )
+            raise typer.Exit(1)
+        if code == "user_not_found":
+            typer.echo(
+                "[err] user not found — pass an existing account e-mail or user id",
+                err=True,
+            )
+            raise typer.Exit(1)
+    if resp.status_code == 422:
+        try:
+            code = (resp.json().get("detail") or {}).get("code")
+        except Exception:
+            code = None
+        if code == "user_not_assignable":
+            typer.echo("[err] that account cannot own telemetry sessions — assign a human account", err=True)
+            raise typer.Exit(1)
+    _handle_llm_error(resp, context)
+
+
+@app.command("ingest-status")
+def ingest_status(
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of summary."),
+):
+    """Show session telemetry ingest: last batch, counts, unassigned and claimed sessions, identities."""
+    resp = api_get("/api/admin/telemetry/ingest")
+    _identity_error(resp, "telemetry ingest-status")
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    typer.echo(f"last batch: {data.get('last_received_at') or 'never'}")
+    typer.echo(
+        f"sessions: {data['sessions']['total']} ({data['sessions']['last_24h']} in 24 h), "
+        f"unassigned {data['unassigned_sessions']}, claimed {data['claimed_sessions']}"
+    )
+    typer.echo(f"identities: {data['identities']['total']} ({data['identities']['unassigned']} unassigned)")
+
+
+@app.command("identities")
+def identities(
+    unassigned: bool = typer.Option(False, "--unassigned", help="Only identities without an account."),
+    limit: int = typer.Option(100, "--limit", min=1, max=500, help="Maximum rows."),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a list."),
+):
+    """List client identities seen through shared tokens."""
+    resp = api_get(_IDENTITIES_PATH, params={"unassigned": unassigned, "limit": limit})
+    _identity_error(resp, "telemetry identities")
+    rows = resp.json()["identities"]
+    if as_json:
+        typer.echo(json.dumps(rows, indent=2, default=str))
+        return
+    for r in rows:
+        typer.echo(
+            f"{r['id']}  {r['kind']:8s} {r['value']}  -> {r.get('user_email') or 'unassigned'}  "
+            f"({r.get('sessions', 0)} sessions)"
+        )
+
+
+@app.command("assign")
+def assign(
+    identity_id: str = typer.Argument(..., help="Identity id from `identities`"),
+    user: str = typer.Argument(..., help="Account e-mail or user id"),
+):
+    """Assign a client identity to an account."""
+    resp = api_put(f"{_IDENTITIES_PATH}/{quote(identity_id, safe='')}", json={"user": user})
+    _identity_error(resp, "telemetry assign")
+    typer.echo(f"assigned; {resp.json()['reowned_sessions']} sessions moved")
+
+
+@app.command("unassign")
+def unassign(identity_id: str = typer.Argument(..., help="Identity id from `identities`")):
+    """Remove a client identity's assignment."""
+    resp = api_delete(f"{_IDENTITIES_PATH}/{quote(identity_id, safe='')}")
+    _identity_error(resp, "telemetry unassign")
+    typer.echo("unassigned")

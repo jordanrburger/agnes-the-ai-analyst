@@ -38,11 +38,11 @@ from src.remote_engines import (
     name_reference_re,
     qualified_path_re,
     rewrite_bare_names,
-    strip_one_trailing_semicolon,
 )
 from src.sql_masking import (
     UnterminatedSqlLiteralError,
     mask_engine_sql,
+    strip_one_trailing_semicolon,
     strip_trailing_statement_separator,
 )
 

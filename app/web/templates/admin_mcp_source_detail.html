@@ -7,19 +7,9 @@
    `dropdown` macro. #}
 <link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/icon_btn.css') }}">
-{# Vendor-logo swatch and the connected/needs-auth/… status pill — the same
-   two components the sources list renders each row with (js/mcp_icon.js,
-   js/mcp_status.js below are their JS twins), so this page's hero shows the
-   same brand mark and the same status word the list row already promised
-   (UX review — this page previously showed neither). #}
 <link rel="stylesheet" href="{{ static_url('css/mcp_icon.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/mcp_status.css') }}">
 <style>
-  /* ── Hero: icon + name + at-a-glance status strip ─────────────────────
-     Previously a bare "MCP source · {name}" text title with no visual
-     identity and no summary — an admin had to read through four separate
-     cards below (Enabled, Vault secret, OAuth client, Your connection) to
-     work out whether the thing was actually working (UX review). */
   .src-hero-title { display: inline-flex; align-items: center; gap: 12px; }
   .src-status-strip {
     display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
@@ -36,9 +26,6 @@
     font-size: 12px; color: var(--ds-accent-warn-ink);
   }
   .src-dup-note svg { width: 13px; height: 13px; }
-  /* Explains an Error/possible-duplicate status pill in the strip above —
-     an admin who opens this page from a direct link, never the list row's
-     own hover tooltip, still needs to see WHY without hovering (UX review). */
   .src-status-detail[hidden] { display: none; }
   .src-status-detail {
     display: block; margin: 0 0 14px; padding: 8px 10px; border-radius: 8px;
@@ -50,10 +37,6 @@
   .src-status-detail p { margin: 0; }
   .src-status-detail p + p { margin-top: 4px; }
 
-  /* ── Section grouping — a light-touch eyebrow above each cluster of
-     cards, not a new container, so the three questions this page answers
-     (how Agnes reaches it, who's allowed to use it, what it can do) are
-     scannable without restructuring every card's own markup/JS wiring. */
   .src-group-label {
     font-size: 11px; font-weight: 700; text-transform: uppercase;
     letter-spacing: 0.04em; color: var(--ds-text-muted);
@@ -107,9 +90,6 @@
     color: var(--ds-text-primary);
     font-size: 13px;
   }
-  /* Monospace is for values that ARE code (an id, a URL, an env var name) —
-     applying it to every cell blanket-style made plain words like "oauth"
-     and "yes" read as raw/unfinished (UX review). Opt in per cell. */
   .cfg-table td.mono {
     font-family: var(--font-mono, ui-monospace, monospace);
     font-size: 12px;
@@ -233,10 +213,6 @@
   {% set page_hero_subtitle = "Configure the connection, introspect to discover tools, and curate which ones become materialized tables or passthrough lookups." %}
   {% include "_page_hero.html" %}
 
-  {# At-a-glance status strip — the SAME status pill (js/mcp_status.js) and
-     tool count the sources list row shows, so an admin lands here already
-     knowing whether the thing works instead of piecing it together from
-     four separate cards below (UX review). #}
   <div class="src-status-strip" id="src-status-strip"></div>
   <div class="src-status-detail" id="src-status-detail" hidden></div>
 
@@ -375,12 +351,6 @@
     </div>
   </div>
 
-  <!-- Vault secret card — auth_method='bearer' sources, or any source that
-       still has one stored from before its auth_method changed. A
-       vault-stored shared secret is meaningless for 'none' (nothing to
-       authenticate) and for 'oauth' (per-user browser tokens, no shared
-       secret at all); showing it unconditionally read as "do I need to fill
-       this in too?" on every OAuth source (UX review). -->
   <div class="src-card" id="vault-secret-card" hidden>
     <div class="src-card-head">
       <h3>Vault secret</h3>
@@ -408,13 +378,6 @@
   </div>
 
   <p class="src-group-label" id="group-label-access" hidden>Access</p>
-  <!-- Per-user secret coverage — who has connected their OWN credential for
-       this source, and when. Never the secret value. Independent of `scope`:
-       PUT …/my-secret is not scope-gated, so a source flipped away from
-       per_user can still carry rows here — worth showing, not hiding (but
-       hidden when scope is 'shared' AND nothing to grandfather in, so a
-       shared-scope source doesn't show an empty "no one's connected yet"
-       card for a concept that can't apply to it — UX review). -->
   <div class="src-card" id="peruser-card" hidden>
     <div class="src-card-head">
       <h3>Per-user secret coverage</h3>
@@ -679,18 +642,11 @@ async function loadSource() {
   }
 }
 
-// Same friendly words the catalog page's cards use (AUTH_LABEL in
-// admin_mcp_sources.html) — this page previously showed the raw enum value
-// ("oauth", "bearer", ""), a different vocabulary for the same fact.
 const AUTH_LABEL = { "": "No auth needed", bearer: "API token", oauth: "OAuth" };
 
 function renderConfigSummary() {
   if (!source) return;
   document.getElementById("hero-source-name").textContent = source.name || source.id;
-  // Reset to a clean, un-hydrated slot before re-hydrating — renderConfigSummary()
-  // re-runs after every save, and hydrate() only ever ADDS a class/child, so
-  // hydrating the same node twice without this would leave a stale monogram
-  // class beside a fresh <img>, or two <img>s, rather than replacing either.
   const iconSlot = document.getElementById("hero-icon-slot");
   iconSlot.className = "mcp-icon-slot mcp-icon-slot--lg";
   iconSlot.textContent = "";
@@ -722,9 +678,6 @@ function renderConfigSummary() {
   updateAccessGroupVisibility();
 }
 
-// The same status word (js/mcp_status.js) and tool count the sources list
-// row shows — an admin lands here already knowing whether the connection
-// works, instead of piecing it together from four separate cards below.
 function renderStatusStrip() {
   const el = document.getElementById("src-status-strip");
   const detailEl = document.getElementById("src-status-detail");
@@ -732,7 +685,7 @@ function renderStatusStrip() {
   const status = window.McpStatus.sourceStatus(source);
   const parts = [`<span class="status-pill ${status.cls}">${esc(status.label)}</span>`];
   const toolCount = source.tool_count || 0;
-  parts.push(`<span class="src-status-fact">${toolCount} tool${toolCount === 1 ? "" : "s"} enabled</span>`);
+  parts.push(`<span class="src-status-fact">${toolCount} tool${toolCount === 1 ? "" : "s"}</span>`);
   parts.push(`<span class="src-status-fact">${esc(AUTH_LABEL[source.auth_method || ""] || source.auth_method)}</span>`);
   if (source.possible_duplicate) {
     parts.push(
@@ -743,10 +696,6 @@ function renderStatusStrip() {
   }
   el.innerHTML = parts.join(`<span class="src-status-sep">&middot;</span>`);
 
-  // Same info the pill/badge above already carries, but spelled out — a
-  // hover-only tooltip on a page an admin can land on directly (a bookmark,
-  // a shared link) never gets discovered (UX review: the list page's own
-  // possible-duplicate banner is already visible text, not a tooltip).
   if (detailEl) {
     const lines = [];
     if (status.cls === "status-error" && source.url_policy_verdict?.reasons?.length) {
@@ -760,9 +709,6 @@ function renderStatusStrip() {
   }
 }
 
-// "Access" groups Per-user secret coverage, OAuth client and Your connection
-// — whichever of the three apply to this source's auth_method/scope. Hidden
-// entirely when none do, so an empty group label never sits over nothing.
 function updateAccessGroupVisibility() {
   const label = document.getElementById("group-label-access");
   if (!label) return;
@@ -782,15 +728,6 @@ function renderPerUserCoverage() {
   const count = document.getElementById("peruser-count");
   if (!card || !tbody || !empty || !count) return;
   const rows = (source && Array.isArray(source.per_user_secrets)) ? source.per_user_secrets : [];
-  // This table is PerUserSecretsRepository — a pasted personal BEARER token,
-  // a different mechanism from an OAuth per-user connection (that one's own
-  // status is the "Your connection" card below). Relevant for a per_user
-  // bearer source, or — scope/auth_method changed since rows were written —
-  // there is still real coverage data to show. Neither applies to a plain
-  // shared source (the concept can't exist yet there) or an oauth source
-  // (nothing ever writes here for one); an empty "no one's connected yet"
-  // card for either read as a pending task rather than the structural
-  // non-applicability it is.
   const perUserApplies = source.scope === "per_user" && (source.auth_method || "").toLowerCase() !== "oauth";
   card.hidden = !perUserApplies && !rows.length;
   count.textContent = rows.length ? `${rows.length} user(s)` : "";
@@ -815,15 +752,7 @@ function renderSecretStatus() {
   const el = document.getElementById("secret-status");
   const card = document.getElementById("vault-secret-card");
   if (!el || !source) return;
-  // Relevant for a bearer-auth source, or — auth_method changed since a
-  // secret was set — there is still a stored one to see and clear. Neither
-  // applies to 'none' or 'oauth' with nothing on file, where a vault secret
-  // cannot exist yet and the card was pure clutter (UX review).
   if (card) card.hidden = (source.auth_method || "").toLowerCase() !== "bearer" && !source.has_vault_secret;
-  // A per_user bearer source keeps this card (it still backs the caller-less
-  // materialize path — enforce_per_user_credential() never borrows it for an
-  // identified caller), but showing it with no context read as "which secret
-  // actually wins?" next to the per-analyst cards below (UX review).
   const perUserNote = document.getElementById("vault-peruser-note");
   if (perUserNote) perUserNote.hidden = (source.scope || "shared") !== "per_user";
   if (source.has_vault_secret) {
@@ -1126,17 +1055,10 @@ async function registerOauthClient(btnId) {
       document.getElementById("oauthclient-manual-form").style.display = "none";
       await loadSource();
     } else {
-      // `body.detail` is an object carrying authorization_endpoint/token_endpoint
-      // /issuer whenever discovery itself succeeded and only DCR (dynamic
-      // registration) didn't — the common "this vendor doesn't support DCR"
-      // case — or a bare string otherwise (see admin_mcp.py's oauth/register).
       const detail = body.detail;
       const info = (detail && typeof detail === "object") ? detail : { message: detail };
       const msg = info.message || r.statusText;
       if ((msg || "").includes("oauth/client")) {
-        // Those endpoints are real, just-discovered values — drop straight
-        // into the manual form pre-filled, instead of leaving the admin to
-        // notice "Enter manually instead" and re-type what's already known.
         document.getElementById("oauthclient-manual-form").style.display = "flex";
         document.getElementById("oauthclient-manual-authz").value = info.authorization_endpoint || "";
         document.getElementById("oauthclient-manual-token").value = info.token_endpoint || "";
@@ -1246,9 +1168,6 @@ async function renderMyConnection() {
     return;
   }
   if (hasClient) {
-    // origin=admin: the callback returns here instead of /me/connections —
-    // an admin who clicked Connect from this page landing on the
-    // analyst-facing My connections page afterward is not "back", it's lost.
     document.getElementById("myconn-oauth-connect-link").href =
       `/api/mcp/sources/${encodeURIComponent(SOURCE_ID)}/oauth/authorize?origin=admin`;
   }
@@ -1811,12 +1730,6 @@ document.getElementById("registered-tbody").addEventListener("click", async (e) 
   }
 });
 
-// The admin's own "Connect your account" round-trips through an
-// authorization server and back to THIS page (?origin=admin on the link) —
-// same fixed-message banner /me/connections shows a normal analyst,
-// resolved server-side (app/web/router.py) from the same CONNECT_ERROR_
-// MESSAGES so a crafted link can't put its own words in it. Stripped from
-// the URL after showing so a reload doesn't replay it.
 const CONNECT_ERROR = {{ connect_error | tojson }};
 const JUST_CONNECTED = {{ just_connected | tojson }};
 if (CONNECT_ERROR) toast("Connect failed: " + CONNECT_ERROR, "error");

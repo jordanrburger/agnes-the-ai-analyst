@@ -211,10 +211,18 @@
     --username-preview-color: #64748b;
 }
 
-* {
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
+/* The reset sits in a cascade layer so it ranks below `@keboola/design`'s own
+   layers (base, utilities) on SPA pages. Unlayered, it beat every DS utility
+   regardless of specificity and stripped the padding off SearchInput and
+   friends. This file loads first, so `agnes-reset` is the lowest layer
+   declared; it still overrides UA defaults and, having zero specificity,
+   already lost to every other legacy rule, so Jinja pages render as before. */
+@layer agnes-reset {
+    * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+    }
 }
 
 body {
@@ -531,7 +539,14 @@ html[data-ui-layout="rail"] body.detail-page footer {
        the title says the same thing in words). */
     color: var(--ds-warn-ink);
 }
-.pnote-body { min-width: 0; }
+.pnote-body { min-width: 0; flex: 1 1 auto; }
+/* The one action a notice may carry: a small secondary button at the right
+   edge, centred on the panel, never shrinking under a long sentence. */
+.pnote-cta { flex-shrink: 0; align-self: center; margin-left: 8px; white-space: nowrap; }
+@media (max-width: 640px) {
+    .pnote--acts { flex-wrap: wrap; }
+    .pnote-cta { margin-left: 25px; }
+}
 .pnote-title {
     display: flex;
     align-items: center;
@@ -674,7 +689,7 @@ a.logo:hover h1 { color: var(--primary); }
 }
 
 .btn-primary:hover {
-    background-color: var(--ds-primary-dark);
+    background-color: var(--ds-primary-hover, var(--ds-primary-dark));
     box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-primary) 30%, transparent);
 }
 
@@ -3275,6 +3290,10 @@ a.slack-badge:hover {
     background: linear-gradient(135deg, #0f1b3a 0%, #0a1430 100%);
 }
 
+:root[data-theme="dark"] .login-features {
+    background: linear-gradient(135deg, var(--ds-hero-bg) 0%, var(--ds-hero-bg-deep) 100%);
+}
+
 .features-content {
     max-width: 480px;
 }
@@ -3347,7 +3366,7 @@ a.slack-badge:hover {
     text-transform: uppercase;
     vertical-align: middle;
     border-radius: var(--radius-sm);
-    background: rgba(255, 255, 255, 0.2);
+    background: rgba(0, 0, 0, 0.25);
     color: white;
     border: 1px solid rgba(255, 255, 255, 0.35);
 }
@@ -3355,7 +3374,7 @@ a.slack-badge:hover {
 .feature-text p {
     font-size: var(--text-sm);
     line-height: 1.5;
-    color: rgba(255, 255, 255, 0.8);
+    color: white;
     margin: 0;
 }
 
@@ -3367,8 +3386,16 @@ a.slack-badge:hover {
     align-items: center;
     gap: var(--space-2);
     margin-top: var(--space-5);
-    color: rgba(255, 255, 255, 0.8);
+    color: white;
     font-size: var(--text-sm);
+}
+
+.pre-auth-privacy-link a {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--ds-surface);
+    color: var(--ds-text-secondary);
 }
 
 .login-made-by .made-by-logo {
@@ -3534,6 +3561,28 @@ a.slack-badge:hover {
     text-align: left;
 }
 
+.version-badge {
+    position: fixed;
+    bottom: 0.5rem;
+    right: 0.75rem;
+    font-size: 0.7rem;
+    color: var(--ds-text-muted);
+    background: var(--ds-surface);
+    border: 1px solid var(--ds-border);
+    padding: 0.25rem 0.5rem;
+    border-radius: 0.25rem;
+    z-index: 9999;
+    pointer-events: auto;
+}
+
+.pre-auth-privacy-link {
+    position: fixed;
+    bottom: 0.5rem;
+    left: 0.75rem;
+    font-size: 0.7rem;
+    z-index: 9999;
+}
+
 /* Responsive: Tablet */
 @media (max-width: 1024px) {
     .login-split {
@@ -3579,6 +3628,17 @@ a.slack-badge:hover {
 
 /* Responsive: Mobile */
 @media (max-width: 640px) {
+    .login-card-wrapper {
+        order: -1;
+    }
+
+    .version-badge,
+    .pre-auth-privacy-link {
+        position: static;
+        width: fit-content;
+        margin: var(--space-2) var(--space-3);
+    }
+
     .login-features {
         padding: var(--space-5);
     }
@@ -4647,16 +4707,33 @@ a.news-cta:hover { background: #0056A3; }
 .btn-primary:hover,
 .btn-primary-v2:hover,
 .modal-btn.primary:hover {
-    background-color: var(--ds-primary-dark);
-    border-color: var(--ds-primary-dark);
+    background-color: var(--ds-primary-hover, var(--ds-primary-dark));
+    border-color: var(--ds-primary-hover, var(--ds-primary-dark));
     box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-primary) 30%, transparent);
 }
 
 .btn-secondary {
     background-color: var(--surface);
     color: var(--text-primary);
-    border: 1px solid var(--border);
+    /* border split into longhands, not `border: 1px solid var(--border)` —
+       proven no-op for Jinja pages (same var(--border), same value, same
+       shorthand-vs-longhand rendering), but load this page's `.btn-secondary`
+       inside the React SPA mount (#agnes-spa) and `@keboola/design`'s own
+       compiled stylesheet re-scopes ITS OWN `--border` token to that same id
+       (an ID beats this file's `:root`), as a bare RGB triplet consumed
+       elsewhere as `rgb(var(--border) / <alpha>)` rather than this file's hex
+       colour. A shorthand referencing the shadowed name substitutes an
+       invalid <color> and drops the WHOLE shorthand — width and style too,
+       not just color (#3039). Longhands confine the fallout to
+       border-color alone, and the `#agnes-spa` rule below gives that one
+       longhand a token the design system does not shadow — an invalid
+       border-color would otherwise fall back to currentColor (a dark
+       outline). `--ds-border` is what `--border` resolves to on Jinja pages. */
+    border-width: 1px;
+    border-style: solid;
+    border-color: var(--border);
 }
+#agnes-spa .btn-secondary { border-color: var(--ds-border); }
 .btn-secondary:hover,
 .btn-secondary-v2:hover,
 .modal-btn:not(.primary):not(.danger):hover {
@@ -4781,6 +4858,10 @@ a.news-cta:hover { background: #0056A3; }
 
 .btn:focus { outline: none; }
 .btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.btn-primary:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: var(--ds-focus-outline-offset);
+}
 
 /* =====================================================
    Canonical form controls (Task 5)
@@ -5054,6 +5135,14 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     color: var(--ds-text-secondary);
 }
 
+/* The Agents area head (macros/_agent_tabs.html `head`): shared by /agents
+   and /agents/schedules so the tab strip below it sits at one height. */
+.ag-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; margin: 8px 0 0; padding-bottom: 24px; }
+.ag-head h1 { display: flex; align-items: center; gap: 10px; }
+/* A page-level notice is the FIRST thing in the surface band, under the tab
+   strip, on every page of an area — never in the head, where it would move
+   the strip. One margin below it, whatever follows. */
+.idx-band-inner > .pnote, .idx-band-inner > div > .pnote { margin: 0 0 20px; }
 .page-title,
 .page-header--plain .page-header__title {
     margin: 0;
@@ -5619,7 +5708,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     background: var(--ds-surface-dim);
     border-bottom: 1px solid var(--ds-border);
     font-weight: var(--font-semibold);
-    color: var(--ds-text-muted);
+    color: var(--ds-text-secondary);
     font-size: var(--text-xs);
     text-transform: uppercase;
     letter-spacing: 0.4px;

@@ -1,0 +1,252 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApiClient } from '../../api/client'
+import type { Bootstrap } from '../../bootstrap'
+import { createAppRouter } from '../../router'
+
+// Rendered at its real route so the recomposed page — hooks plus one
+// <IndexPage> — is exercised exactly as production mounts it (see
+// features/knowledge-digests/KnowledgeDigestsPage.test.tsx for the same pattern).
+const PILOT = '/admin/mcp-sources'
+
+type Handler = (req: Request) => Response | Promise<Response>
+const handlers = new Map<string, Handler>()
+const calls: { method: string; path: string; body: unknown }[] = []
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+beforeEach(() => {
+  handlers.clear()
+  calls.length = 0
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init)
+    const url = new URL(req.url)
+    const text = await req.clone().text()
+    calls.push({ method: req.method, path: url.pathname, body: text ? JSON.parse(text) : null })
+    const handler = handlers.get(`${req.method} ${url.pathname}`)
+    if (!handler) return json({ detail: `unhandled ${req.method} ${url.pathname}` }, 500)
+    return handler(req)
+  })
+})
+afterEach(() => vi.unstubAllGlobals())
+
+const STDIO_SOURCE = {
+  id: 's1',
+  name: 'Local tools',
+  transport: 'stdio',
+  command: 'my-mcp-server',
+  args: ['--flag'],
+  env: {},
+  url: null,
+  auth_method: null,
+  auth_secret_env: null,
+  enabled: true,
+  scope: 'shared',
+  connect_hint: null,
+  has_vault_secret: false,
+  vault_secret_updated_at: null,
+  url_policy_verdict: null,
+  tool_count: 3,
+  created_at: null,
+  updated_at: null,
+}
+const HTTP_SOURCE = {
+  ...STDIO_SOURCE,
+  id: 's2',
+  name: 'Remote API',
+  transport: 'http',
+  command: null,
+  url: 'https://mcp.example.com',
+  enabled: false,
+  has_vault_secret: true,
+  tool_count: 0,
+}
+const SOURCES = [STDIO_SOURCE, HTTP_SOURCE]
+
+function rowOf(name: string) {
+  return screen.getByText(name).closest('tr') as HTMLElement
+}
+
+function mount(overrides: Record<string, Handler> = {}) {
+  handlers.set('GET /api/admin/mcp-sources', () => json(SOURCES))
+  for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  const api = createApiClient('csrf-test', 'http://localhost')
+  const bootstrap: Bootstrap = {
+    user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
+    csrf_token: 'csrf-test',
+    instance: { name: 'Acme Analyst', brand: 'Agnes' },
+    route: PILOT,
+    routes: [{ path: PILOT, spa: true }],
+  }
+  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PILOT] }))
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+}
+
+describe('MCPSourcesPage', () => {
+  it('renders one row per source with the legacy columns', async () => {
+    mount()
+    await screen.findByText('Local tools')
+    expect(screen.getByText('stdio')).toHaveClass('transport-pill', 'transport-stdio')
+    expect(screen.getByText('http')).toHaveClass('transport-pill', 'transport-http')
+    expect(screen.getByText('my-mcp-server --flag')).toBeInTheDocument()
+    expect(screen.getByText('https://mcp.example.com')).toBeInTheDocument()
+    expect(screen.getByText('3')).toHaveClass('tool-count')
+    expect(screen.getByText('Enabled')).toHaveClass('status-pill', 'status-enabled')
+    expect(screen.getByText('Disabled')).toHaveClass('status-pill', 'status-disabled')
+    expect(screen.getByText('vault')).toHaveClass('secret-pill')
+  })
+
+  it('mentions the instance brand in the subtitle, like the legacy page', async () => {
+    mount()
+    await screen.findByText('Local tools')
+    expect(
+      screen.getByText(/Inbound Model Context Protocol servers Agnes connects to/),
+    ).toBeInTheDocument()
+  })
+
+  it('shows the empty state when there are no sources', async () => {
+    mount({ 'GET /api/admin/mcp-sources': () => json([]) })
+    await screen.findByText('No MCP sources registered')
+  })
+
+  it('shows the no-match row when the filter excludes everything', async () => {
+    mount()
+    await screen.findByText('Local tools')
+    await userEvent.type(screen.getByLabelText('Filter by name, transport, or URL'), 'zzz')
+    expect(screen.getByText('No matches for "zzz"').closest('[data-state-kind]')).toHaveAttribute(
+      'data-state-kind',
+      'nothing_found',
+    )
+    expect(screen.queryByText('No MCP sources registered')).toBeNull()
+  })
+
+  it('filters client-side on name, transport, url and command', async () => {
+    mount()
+    await screen.findByText('Local tools')
+    await userEvent.type(screen.getByLabelText('Filter by name, transport, or URL'), 'example.com')
+    expect(screen.queryByText('Local tools')).toBeNull()
+    expect(screen.getByText('Remote API')).toBeInTheDocument()
+  })
+
+  it('toggles a source and reports it, like the legacy page', async () => {
+    mount({
+      'PUT /api/admin/mcp-sources/s1': () => json({ ...STDIO_SOURCE, enabled: false }),
+    })
+    await screen.findByText('Local tools')
+    await userEvent.click(within(rowOf('Local tools')).getByRole('button', { name: 'Disable' }))
+    await screen.findByText('Source disabled')
+    const put = calls.find((c) => c.method === 'PUT' && c.path === '/api/admin/mcp-sources/s1')
+    expect(put?.body).toEqual({ enabled: false })
+  })
+
+  it('keeps the toggle disabled until the list shows the new status', async () => {
+    let finishRefetch: ((r: Response) => void) | undefined
+    let listCalls = 0
+    mount({
+      'GET /api/admin/mcp-sources': () => {
+        listCalls += 1
+        if (listCalls === 1) return json(SOURCES)
+        return new Promise<Response>((resolve) => {
+          finishRefetch = resolve
+        })
+      },
+      'PUT /api/admin/mcp-sources/s1': () => json({ ...STDIO_SOURCE, enabled: false }),
+    })
+    await screen.findByText('Local tools')
+    const toggle = within(rowOf('Local tools')).getByRole('button', { name: 'Disable' })
+    await userEvent.click(toggle)
+    await screen.findByText('Source disabled')
+    expect(toggle).toBeDisabled()
+
+    finishRefetch?.(json([{ ...STDIO_SOURCE, enabled: false }, HTTP_SOURCE]))
+    const reversed = await within(rowOf('Local tools')).findByRole('button', { name: 'Enable' })
+    await waitFor(() => expect(reversed).toBeEnabled())
+  })
+
+  it('reports a failed toggle with the server detail', async () => {
+    mount({
+      'PUT /api/admin/mcp-sources/s1': () => json({ detail: 'boom' }, 400),
+    })
+    await screen.findByText('Local tools')
+    await userEvent.click(within(rowOf('Local tools')).getByRole('button', { name: 'Disable' }))
+    await screen.findByText('Update failed: boom')
+  })
+
+  it('deletes after confirmation and reports it', async () => {
+    mount({ 'DELETE /api/admin/mcp-sources/s1': () => new Response(null, { status: 204 }) })
+    await screen.findByText('Local tools')
+    await userEvent.click(within(rowOf('Local tools')).getByRole('button', { name: 'Delete' }))
+    expect(
+      screen.getByText('Remove "Local tools" and all its registered tools?'),
+    ).toBeInTheDocument()
+    const dialog = screen.getByRole('dialog', { name: 'Delete MCP source?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await screen.findByText('MCP source deleted')
+    expect(calls.some((c) => c.method === 'DELETE' && c.path === '/api/admin/mcp-sources/s1')).toBe(
+      true,
+    )
+  })
+
+  it('disables the confirm button while the delete request is in flight', async () => {
+    let finishDelete: ((r: Response) => void) | undefined
+    mount({
+      'DELETE /api/admin/mcp-sources/s1': () =>
+        new Promise<Response>((resolve) => {
+          finishDelete = resolve
+        }),
+    })
+    await screen.findByText('Local tools')
+    await userEvent.click(within(rowOf('Local tools')).getByRole('button', { name: 'Delete' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete MCP source?' })
+    const confirm = within(dialog).getByRole('button', { name: 'Delete' })
+    await userEvent.click(confirm)
+    await waitFor(() => expect(confirm).toBeDisabled())
+
+    finishDelete?.(new Response(null, { status: 204 }))
+    await screen.findByText('MCP source deleted')
+  })
+
+  it('reports a failed delete with the server detail', async () => {
+    mount({ 'DELETE /api/admin/mcp-sources/s1': () => json({ detail: 'in use' }, 409) })
+    await screen.findByText('Local tools')
+    await userEvent.click(within(rowOf('Local tools')).getByRole('button', { name: 'Delete' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete MCP source?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await screen.findByText('Delete failed: in use')
+  })
+
+  it('shows the legacy failure text and toast when the list request fails', async () => {
+    mount({ 'GET /api/admin/mcp-sources': () => json({ detail: 'boom' }, 500) })
+    await screen.findByText('Failed to load: boom')
+    expect(await screen.findByText('Failed to load sources: boom')).toHaveClass('toast', 'error')
+  })
+
+  it('links Name and Detail to the source detail page', async () => {
+    mount()
+    await screen.findByText('Local tools')
+    const row = rowOf('Local tools')
+    expect(within(row).getByRole('link', { name: 'Local tools' })).toHaveAttribute(
+      'href',
+      '/admin/mcp-sources/s1',
+    )
+    expect(within(row).getByRole('link', { name: 'Detail' })).toHaveAttribute(
+      'href',
+      '/admin/mcp-sources/s1',
+    )
+  })
+})

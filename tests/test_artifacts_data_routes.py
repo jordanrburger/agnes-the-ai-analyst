@@ -412,6 +412,20 @@ def test_a_data_read_from_a_sandboxed_document_carries_the_cors_grant(data_clien
     assert response.headers["access-control-allow-origin"] == "null"
 
 
+def test_a_disabled_host_grants_no_preflight_to_a_sandboxed_document(data_client, artifacts_on):
+    preflight = {"Origin": "null", "Access-Control-Request-Method": "GET"}
+    assert data_client.options(f"/p/{SHARE}/data", headers=preflight).status_code == 204
+
+    artifacts_on["enabled"] = False
+    refused = data_client.options(f"/p/{SHARE}/data", headers=preflight)
+    assert refused.status_code != 204
+    assert refused.headers.get("access-control-allow-origin") != "null"
+    assert data_client.get(f"/p/{SHARE}/data", headers={"Origin": "null"}).status_code == 404
+
+    artifacts_on["enabled"] = True
+    assert data_client.options(f"/p/{SHARE}/data", headers=preflight).status_code == 204
+
+
 def test_the_null_origin_grant_is_scoped_to_the_data_routes(data_client, shared_app):
     """Everything else keeps the app-wide CORS answer: another reader route,
     a real foreign origin on a data route, and the main origin."""
@@ -597,7 +611,7 @@ def test_the_document_carries_the_helper_and_a_token_for_a_signed_in_reader(
     monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": READER})
     # The session the token is bound to (a token with nothing to bind to is
     # never minted — tests/test_artifacts_credential_boundaries.py).
-    data_client.cookies.set(reader_auth.VIEWER_COOKIE, mint_viewer_cookie(READER, HOST), domain=HOST)
+    data_client.cookies.set("__Host-" + reader_auth.VIEWER_COOKIE, mint_viewer_cookie(READER, HOST), domain=HOST)
     body = data_client.get(f"/p/{SHARE}").text
     assert 'src="/_static/agnes-artifact.js"' in body
     assert 'data-token="' in body
@@ -810,7 +824,7 @@ def test_the_document_tag_says_how_long_its_token_lives(data_client, reader_stat
     from src.artifacts.secrets import mint_viewer_cookie
 
     monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": READER})
-    data_client.cookies.set(reader_auth.VIEWER_COOKIE, mint_viewer_cookie(READER, HOST), domain=HOST)
+    data_client.cookies.set("__Host-" + reader_auth.VIEWER_COOKIE, mint_viewer_cookie(READER, HOST), domain=HOST)
     body = data_client.get(f"/p/{SHARE}").text
     import re
 
@@ -829,7 +843,7 @@ def test_a_live_data_document_without_the_reader_menu_still_carries_the_status_b
 
     reader_state["artifact"]["reader_menu"] = False
     monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": READER})
-    data_client.cookies.set(reader_auth.VIEWER_COOKIE, mint_viewer_cookie(READER, HOST), domain=HOST)
+    data_client.cookies.set("__Host-" + reader_auth.VIEWER_COOKIE, mint_viewer_cookie(READER, HOST), domain=HOST)
     body = data_client.get(f"/p/{SHARE}").text
     assert "reader-menu.js" not in body
     assert 'src="/_static/status-bar.js"' in body

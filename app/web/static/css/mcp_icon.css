@@ -1,30 +1,8 @@
-/* mcp_icon.css — the vendor-logo / initials-monogram swatch shared by every
-   MCP surface that shows a source's icon (the sources list, the catalog
-   grid, the connect modal, the source Detail page). One stylesheet so the
-   same source always renders the same swatch everywhere, and a size/tint
-   fix lands in one place instead of drifting per page. Paired JS:
-   js/mcp_icon.js. */
 
 .mcp-icon-slot { flex-shrink: 0; display: grid; place-items: center; border-radius: 8px; overflow: hidden; }
 .mcp-icon-slot--row { width: 28px; height: 28px; }
 .mcp-icon-slot--card { width: 36px; height: 36px; border-radius: 9px; }
 .mcp-icon-slot--lg { width: 40px; height: 40px; border-radius: 10px; }
-/* Real vendor marks ship as un-inlined <img> files, so they cannot inherit
-   the page's `color` the way an inline `--ds-kind-*` glyph can. A fixed
-   light swatch (not a `--ds-*` token, which would go dark in dark mode and
-   make a black brand mark disappear) is the standard "third-party logo
-   badge" treatment — npm, the GitHub Marketplace and the Slack App
-   Directory all do the same thing.
-
-   The SVGs themselves (static/icons/mcp/*.svg) are Simple Icons' CC0
-   marks with each brand's own hex baked into `fill` (not `currentColor` —
-   an <img>-loaded SVG can't pick that up anyway), so they render in their
-   real brand color rather than flat black. A brand with no file here
-   falls back to the initials monogram below, either because Simple Icons
-   doesn't carry it or — Heroku, Slack, Tableau, Power BI, AWS — because
-   the rightsholder had it removed from Simple Icons' current release;
-   that's a legal call, not a gap to "fix" by pulling the mark from
-   somewhere else. */
 .mcp-icon-slot.mcp-icon-swatch { background: white; border: 1px solid var(--ds-border); }
 .mcp-icon-slot--row.mcp-icon-swatch img { width: 16px; height: 16px; }
 .mcp-icon-slot--card.mcp-icon-swatch img,
@@ -34,11 +12,6 @@
   font-weight: 700; font-size: 11px; letter-spacing: 0.02em;
 }
 .mcp-icon-slot--card.mcp-mono, .mcp-icon-slot--lg.mcp-mono { font-size: 13px; }
-/* A varied, deterministic tint (assigned in JS via monoHueClass) for entries
-   with no vendor mark file yet, instead of every one of them reading as the
-   same flat gray "missing" placeholder. Reuses the categorical --ds-kind-*
-   tokens rather than introducing new colors (design-system contract: no raw
-   hex outside design-tokens.css). */
 .mcp-icon-slot.mcp-mono--data    { background: var(--ds-kind-data-soft);    color: var(--ds-kind-data); }
 .mcp-icon-slot.mcp-mono--plugin  { background: var(--ds-kind-plugin-soft);  color: var(--ds-kind-plugin); }
 .mcp-icon-slot.mcp-mono--memory  { background: var(--ds-kind-memory-soft);  color: var(--ds-kind-memory); }

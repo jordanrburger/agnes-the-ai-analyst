@@ -1,6 +1,3 @@
-/* mcp_status.css — the connected/needs-auth/needs-setup/error/disabled pill,
-   shared by the sources list and the source Detail page's status strip.
-   Paired JS: js/mcp_status.js (McpStatus.sourceStatus). */
 
 .status-pill {
   display: inline-block; padding: 2px 8px; border-radius: 999px;

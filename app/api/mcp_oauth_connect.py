@@ -121,24 +121,6 @@ def _get_source_or_404(source_id: str) -> dict[str, Any]:
 def _err_redirect(
     code: str, retry_source_id: str | None = None, *, origin: str = "connections", source_id: str | None = None
 ) -> RedirectResponse:
-    """Land the browser back where the flow started, with a short error CODE
-    from :data:`CONNECT_ERROR_MESSAGES` — never free text (the page maps the
-    code to a fixed message), never a raw 500/400 page, and never token/code
-    material in the query string (spec §3/§6).
-
-    ``origin="admin"`` returns to the admin's own source Detail page instead
-    of the analyst-facing ``/me/connections`` — the page a click there
-    already came from, not a spot with no context for what just failed.
-    ``source_id`` is required in that case (the Detail page is per-source,
-    with no query-string identifier the way ``/me/connections`` needs
-    ``retry`` for). ``retry_source_id`` only applies to the ``connections``
-    origin, which has no page of its own to retry from otherwise.
-
-    ``retry_source_id`` (when the failing source is known) lets the page
-    render a one-click "Try again" link — the page re-validates the id
-    against the caller's own connectable sources before rendering, so the
-    parameter can't point anyone at a source they couldn't reach anyway
-    (UX round on #1130)."""
     if code not in CONNECT_ERROR_MESSAGES:
         code = "connect_failed"  # renders CONNECT_ERROR_FALLBACK on the page
     if origin == "admin" and source_id:
@@ -157,22 +139,7 @@ async def authorize_oauth_connect(
     origin: str = "connections",
     user: dict | None = Depends(get_optional_user),
 ):
-    """Kick off the browser authorization-code + PKCE flow for ``source_id``.
-
-    ``deny_principal`` — connect is human-only, an agent/co-session token
-    must never mint a token for its owner without the owner's live browser
-    interaction. ``_require_source_grant`` — an ungranted caller must not be
-    able to park a token for a source they cannot use. Responds ``302`` to
-    the upstream authorization endpoint built from the stored
-    ``mcp_source_oauth_clients`` row (never from request data).
-
-    ``origin`` says where to land the browser on success/error —
-    ``"admin"`` (the source's own Detail page) or the default
-    ``"connections"`` (``/me/connections``, every caller before this
-    existed). Not an arbitrary return URL — a closed, validated pair,
-    carried through the round-trip in the signed ``state`` rather than
-    trusted again at the callback (see ``oauth_connect_state.py``).
-    """
+    """Kick off the browser authorization-code + PKCE flow for ``source_id``."""
     from app.api.admin_mcp import _oauth_redirect_uri, _require_oauth_source
     from app.api.mcp_policy import RateLimited, check_rate_limit
     from app.api.mcp_user_secrets import _require_source_grant
@@ -193,19 +160,8 @@ async def authorize_oauth_connect(
         return RedirectResponse(url=f"/login?next={quote(next_url)}", status_code=303)
     deny_principal(user)
     if origin == "admin" and not is_admin_session(user):
-        # `origin=admin` only means "return to the source's Detail page", a
-        # page a non-admin's own callback redirect would just 403 against —
-        # not a privilege check bypass (adversarial review on this diff).
-        # Clamping it here rather than trusting the caller keeps the intent
-        # explicit instead of accidental: nothing upstream of this line
-        # restricts the query param to admins, so an unclamped value would
-        # silently depend on the destination's own gate to save it.
         origin = "connections"
     # This GET is a browser navigation (the Connect button / the CLI-opened
-    # URL) — every human-reachable failure mode lands back on the
-    # `origin` page with a fixed banner code, mirroring the callback, never
-    # a raw JSON error page (Devin Review on #1130). deny_principal above
-    # still raises: restricted principals are programmatic callers.
     src = mcp_sources_repo().get(source_id)
     if src is None:
         return _err_redirect("source_missing", origin=origin, source_id=source_id)
@@ -279,19 +235,7 @@ async def oauth_connect_callback(
     error_description: str | None = None,
     user: dict | None = Depends(get_optional_user),
 ):
-    """Authorization-code redemption — the upstream AS redirects the user's
-    browser here after they authorize (or decline).
-
-    A browser landing page, not a JSON API: every failure mode redirects
-    back to ``?connect_error=…`` with a short, redacted message rather than
-    raising a raw 4xx/5xx (spec §3) — ``/me/connections`` for a normal
-    per-user connect, or the admin's own source Detail page when that's
-    where the flow was launched from (the signed ``state``'s ``origin``,
-    recovered even on a decline/error — RFC 6749 §4.1.2.1 has the AS echo
-    ``state`` back either way). ``deny_principal`` still applies — this
-    route requires the caller's normal authenticated web session (cookie or
-    bearer), never a restricted principal.
-    """
+    """Authorization-code redemption: the upstream AS redirects the browser here after authorize or decline."""
     from app.api.admin_mcp import _require_oauth_source
     from app.api.mcp_user_secrets import _require_source_grant
     from connectors.mcp.oauth_client import (
@@ -310,14 +254,6 @@ async def oauth_connect_callback(
         return RedirectResponse(url="/login?next=/me/connections", status_code=303)
     deny_principal(user)
 
-    # Best-effort origin recovery for the two branches below that return
-    # before the REAL state verification (with its own distinct error code)
-    # runs a few lines down. RFC 6749 §4.1.2.1 requires the AS echo `state`
-    # back even on decline, so on every ordinary failure there IS a state to
-    # read `origin`/`source_id` from; a genuinely malformed one just means no
-    # signal, falling back to the `connections` default this mechanism
-    # predates. Verifying twice is safe — it only decodes and checks the
-    # signature/age, no side effect, unlike the single-use nonce consume below.
     early_origin, early_source_id = "connections", None
     if state:
         try:
@@ -401,8 +337,6 @@ async def oauth_connect_callback(
         redirect_uri = _oauth_redirect_uri()
     except HTTPException:
         # public_url unset raises HTTPException(409) — on the browser-facing
-        # callback EVERY failure mode must land back where the flow started,
-        # not a raw error page (Devin Review on #1130).
         return _err_redirect("public_url_unset", retry_source_id=source_id, origin=origin, source_id=source_id)
 
     try:

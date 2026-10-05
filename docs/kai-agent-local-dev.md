@@ -87,6 +87,7 @@ default turn, which names the others.
 | ------------------ | -------------------------------------------------------------- |
 | `everything`       | EVERY renderable shape in one turn — a lone step, a group with failures in it, all four result renderers, both language arg panels, the full markdown vocabulary, and the sources / next_actions trailers. Start here when eyeballing the chat surface as a whole. (`approval` and `deliverable` stay separate: one blocks on a human decision, the other needs the sandbox file store.) |
 | `interleaved`      | text → tool → text → tool → text; an MCP envelope and a 6-row table. The #1504 shape. |
+| `composing`        | a tool call announced (`tool-input-start`) well before its arguments arrive — the gap where the wait indicator names the tool beside the dots instead of leaving a caret on a finished sentence |
 | `wall`             | six CONSECUTIVE calls, three failing, before the first sentence — the #1974 shape: the tool-call group, the failure diagnosis on the header line, and an internal endpoint that must stay text |
 | `table`            | a 400-row result, to see the preview cap and the "show all rows" route |
 | `fail`             | a tool that fails with `tool-output-error` — red card, its error on the header line |
@@ -96,6 +97,7 @@ default turn, which names the others.
 | `propose`          | the builder's PRIMARY channel: two `agent_builder_propose` tool calls (the second correcting the first) whose arguments the `/agents` page reads off the `tool_call` frames — the panel fills while the turn is still running |
 | `error`            | a mid-turn engine `error` event after partial text             |
 | `markdown`         | a tool returning a markdown table, rendered as a real table    |
+| `svgchart`         | a hand-written chart fenced as ` ```svg `, streamed in pieces — it must stay a code block while half-written and become the chart once its `</svg>` arrives, not stay markup |
 | `tabular`          | a table the MODEL writes, streamed a few characters per delta — the header row must not flash as raw pipes and the table must be styled while it grows (TCRD-288) |
 | `nextactions`      | the production tail: prose, then the `next_actions` and `sources` trailers — for the withheld-fence window, the mid-stream chips and the strip; its three `assumption:` lines cover a stated origin + rationale, an `origin: judgment`, and a legacy line with neither (the "origin not stated" badge) |
 | `console`          | a rich box-drawing table, the shape `agnes query`/`agnes catalog` actually print — for the `<pre>` route that keeps its column alignment |
@@ -104,6 +106,11 @@ default turn, which names the others.
 | `deliverable`      | a turn that registers `outputs/report.docx` + `outputs/deck.pptx` in the stub's sandbox file store — for the **Files** overlay |
 | `longanswer`       | thirty headed sections, comfortably over `COLLAPSE_THRESHOLD_PX` — the #2497 shape: does the "Show more" toggle actually reach the end of a clipped answer |
 | `manysteps`        | twenty-two consecutive tool calls before the answer — the other #2497 shape: does a long run fold into one collapsed group instead of burying the answer under a wall of expanded cards |
+| `remember`         | the chat agent proposes a note with `mcp__host__remember` ("Report volumes in hectolitres.", stated) and the provider answers the engine's approval request itself, so no card appears — for the line under the answer |
+| `remember-observed`| the same call with `origin: observed` and a reason line |
+| `remember-replace` | the same call carrying `replaces`, so the line offers to update an existing note |
+
+The three `remember` scenarios cannot write a note, so the ids in the tool result come from your message: add `note=<id>`, `agent=<id>` and (for `remember-replace`) `replaces=<id>` anywhere in it, for example `remember-replace note=n1 agent=a1 replaces=n0`; absent tokens fall back to `stub-note`, `stub-agent` and `stub-old-note`.
 
 Knobs: `KAI_STUB_STEP_DELAY` (seconds between SSE records, default `0.35` so
 the interleaving is visible to a human), `KAI_STUB_APPROVAL_TIMEOUT`,

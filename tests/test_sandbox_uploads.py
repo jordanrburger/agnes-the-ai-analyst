@@ -186,7 +186,9 @@ def test_the_archive_selection_takes_the_budget_the_rest_of_the_tree_leaves(uplo
     _write(uploads, "newest.bin", b"n" * 40, age_seconds=0)
     _write(uploads, "older.bin", b"o" * 40, age_seconds=60)
 
-    assert [e.name for e in selected_archive_uploads(uploads, budget_bytes=50, visible_names=_all(uploads))] == ["newest.bin"]
+    assert [e.name for e in selected_archive_uploads(uploads, budget_bytes=50, visible_names=_all(uploads))] == [
+        "newest.bin"
+    ]
     assert selected_archive_uploads(uploads, budget_bytes=0, visible_names=_all(uploads)) == []
 
 
@@ -338,3 +340,243 @@ def test_the_undeliverable_note_names_the_file_and_forbids_pretending(uploads):
 
     assert "huge.pptx" in note
     assert "Do not claim to have read it" in note
+
+
+def test_uploads_the_current_message_names_ship_before_newer_ones(tmp_path):
+    import os
+
+    from app.chat.sandbox_uploads import pending_turn_uploads
+
+    (tmp_path / "old.png").write_bytes(b"o" * 60)
+    (tmp_path / "new.png").write_bytes(b"n" * 60)
+    os.utime(tmp_path / "old.png", ns=(1_000_000_000, 1_000_000_000))
+    os.utime(tmp_path / "new.png", ns=(2_000_000_000, 2_000_000_000))
+    visible = frozenset({"old.png", "new.png"})
+    plain, _ = pending_turn_uploads(tmp_path, {}, budget_bytes=100, visible_names=visible)
+    named, _ = pending_turn_uploads(
+        tmp_path, {}, budget_bytes=100, visible_names=visible, priority_names=frozenset({"old.png"})
+    )
+    assert [e.name for e in plain] == ["new.png"]
+    assert [e.name for e in named] == ["old.png"]
+
+
+def _entry(uploads, name: str, size: int):
+    from app.chat.sandbox_uploads import list_uploads as _list
+
+    _write(uploads, name, b"x" * size)
+    return next(e for e in _list(uploads, visible_names=_all(uploads)) if e.name == name)
+
+
+@pytest.fixture
+def fresh_extractions():
+    from app.chat import sandbox_uploads
+
+    sandbox_uploads._extractions.clear()
+    yield
+    sandbox_uploads._extractions.clear()
+
+
+def _room(extra: int) -> int:
+    from app.chat.sandbox_uploads import _NOTE_ALLOWANCE_BYTES
+
+    return _NOTE_ALLOWANCE_BYTES + extra
+
+
+def test_a_document_too_big_for_a_turn_is_offered_as_extracted_text(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import sidecar_part, text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "Revenue grew 12% year over year.")
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    (sidecar,) = text_sidecars([entry], _room(100_000)).sidecars
+
+    assert sidecar.name == "cim.pdf.txt"
+    assert sidecar.source is entry
+    assert sidecar.truncated is False
+    assert sidecar_part(sidecar)["filename"] == "cim.pdf.txt"
+
+
+def test_a_sidecar_that_exceeds_the_room_is_cut_and_says_so(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import sidecar_note, text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "ž" * 5000)
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    (sidecar,) = text_sidecars([entry], _room(2048)).sidecars
+
+    assert sidecar.truncated is True
+    assert len(sidecar.text.encode("utf-8")) <= 2048
+    assert "cut at the size limit" in sidecar_note([sidecar])
+
+
+def test_only_documents_get_a_text_sidecar(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "text")
+    sheet = _entry(uploads, "sales.csv", 5000)
+    image = _entry(uploads, "chart.png", 5000)
+
+    plan = text_sidecars([sheet, image], _room(100_000))
+
+    assert plan.sidecars == []
+    assert plan.failed == [sheet, image]
+
+
+def test_a_document_with_no_room_left_is_deferred_not_failed(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "text")
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    plan = text_sidecars([entry], _room(512))
+
+    assert plan.sidecars == [] and plan.failed == []
+    assert plan.deferred == [entry]
+
+
+def test_a_sidecar_never_replaces_a_file_the_user_already_has(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "text")
+    entry = _entry(uploads, "cim.pdf", 5000)
+    _write(uploads, "cim.pdf.txt", b"the user's own notes")
+
+    assert text_sidecars([entry], _room(100_000)).failed == [entry]
+
+
+def test_a_document_with_no_readable_text_fails(uploads, fresh_extractions):
+    from app.chat.sandbox_uploads import text_sidecars
+
+    entry = _entry(uploads, "scan.pdf", 5000)
+
+    assert text_sidecars([entry], _room(100_000)).failed == [entry]
+
+
+def test_a_turn_carries_at_most_a_bounded_number_of_sidecars(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "text")
+    entries = [_entry(uploads, f"doc{i}.pdf", 5000) for i in range(12)]
+
+    plan = text_sidecars(entries, _room(500_000))
+
+    assert len(plan.sidecars) == sandbox_uploads._MAX_SIDECARS_PER_TURN
+    assert len(plan.deferred) == 12 - sandbox_uploads._MAX_SIDECARS_PER_TURN
+
+
+def test_the_undeliverable_note_names_a_bounded_number_of_files():
+    note = undeliverable_note([f"f{i}.pdf" for i in range(40)])
+
+    assert "f0.pdf" in note and "and 35 more" in note
+    assert "f39.pdf" not in note
+
+
+def test_a_text_extraction_that_runs_too_long_yields_no_sidecar(uploads, monkeypatch, fresh_extractions):
+    import time
+
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+    from src.ingest import text_extract
+
+    monkeypatch.setattr(sandbox_uploads, "EXTRACTION_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(text_extract, "extract_text", lambda path: time.sleep(0.5))
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    assert text_sidecars([entry], _room(100_000)).failed == [entry]
+
+
+def test_a_slow_extraction_is_shared_by_later_turns_not_restarted(uploads, monkeypatch, fresh_extractions):
+    import threading
+
+    from app.chat import sandbox_uploads
+    from src.ingest import text_extract
+
+    started = []
+    release = threading.Event()
+
+    def slow(path):
+        started.append(path)
+        release.wait(5)
+        return text_extract.ExtractResult(full_text="finally")
+
+    monkeypatch.setattr(sandbox_uploads, "EXTRACTION_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(text_extract, "extract_text", slow)
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    assert sandbox_uploads._document_text(entry.path) == ""
+    assert sandbox_uploads._document_text(entry.path) == ""
+    assert len(started) == 1
+
+    release.set()
+    monkeypatch.setattr(sandbox_uploads, "EXTRACTION_TIMEOUT_S", 5)
+    assert sandbox_uploads._document_text(entry.path) == "finally"
+    assert len(started) == 1
+
+
+def test_a_sidecar_never_replaces_a_visible_file_stored_elsewhere(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "text")
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    plan = text_sidecars([entry], _room(100_000), frozenset({"cim.pdf", "cim.pdf.txt"}))
+
+    assert plan.failed == [entry] and plan.sidecars == []
+
+
+def test_a_document_still_queued_for_extraction_is_deferred_not_failed(uploads, monkeypatch, fresh_extractions):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    release = threading.Event()
+    pool = ThreadPoolExecutor(max_workers=1)
+    pool.submit(release.wait, 5)
+    monkeypatch.setattr(sandbox_uploads, "_extraction_pool", pool)
+    monkeypatch.setattr(sandbox_uploads, "EXTRACTION_TIMEOUT_S", 0.05)
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    plan = text_sidecars([entry], _room(100_000))
+
+    release.set()
+    pool.shutdown(wait=True)
+    assert plan.deferred == [entry] and plan.failed == [] and plan.sidecars == []
+
+
+def test_a_stalled_extraction_does_not_stop_finished_ones_being_evicted(uploads, monkeypatch, fresh_extractions):
+    import threading
+    from concurrent.futures import Future
+
+    from app.chat import sandbox_uploads
+
+    stalled = Future()
+    stalled.set_running_or_notify_cancel()
+    sandbox_uploads._extractions[("stalled", 0, 0)] = stalled
+    release = threading.Event()
+    monkeypatch.setattr(
+        sandbox_uploads._extraction_pool, "submit", lambda fn, path: _finished_future(path), raising=False
+    )
+    for i in range(30):
+        sandbox_uploads._extraction_future(uploads / f"doc{i}.pdf")
+
+    finished = [f for f in sandbox_uploads._extractions.values() if f.done()]
+    release.set()
+    stalled.cancel()
+    assert len(finished) <= sandbox_uploads._FINISHED_EXTRACTIONS_KEPT
+
+
+def _finished_future(path):
+    from concurrent.futures import Future
+
+    future = Future()
+    future.set_result(path)
+    return future

@@ -24,11 +24,13 @@ class TestMcpSourcesListingHasNoCreateForm:
     """
 
     def test_no_create_selects_remain(self, seeded_app):
-        resp = seeded_app["client"].get("/admin/mcp-sources", headers=_auth(seeded_app))
+        # /admin/mcp-sources itself is now the React shell (web/spa-routes.json);
+        # /_legacy/admin/mcp-sources is the Jinja rendering this test targets.
+        resp = seeded_app["client"].get("/_legacy/admin/mcp-sources", headers=_auth(seeded_app))
         assert resp.status_code == 200
         for dead in ('id="new-transport"', 'id="new-scope"', 'id="new-auth-method"', "syncDropdown"):
             assert dead not in resp.text, f"the create modal is back: {dead}"
 
     def test_the_add_button_opens_the_builder(self, seeded_app):
-        resp = seeded_app["client"].get("/admin/mcp-sources", headers=_auth(seeded_app))
+        resp = seeded_app["client"].get("/_legacy/admin/mcp-sources", headers=_auth(seeded_app))
         assert "/admin/mcp-sources/new" in resp.text

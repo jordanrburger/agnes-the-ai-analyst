@@ -122,6 +122,15 @@ def _headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {access.token}"}
 
 
+def _transport_label() -> str:
+    from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID
+
+    access = get_access_token()
+    if getattr(access, "client_id", None) == KAI_BROKER_CLIENT_ID:
+        return "kai"
+    return "mcp_streamable"
+
+
 def _current_caller_id() -> str | None:
     """Resolve the current request's caller user id from the verified access
     token, for passthrough tools to forward per-user identity into
@@ -178,6 +187,15 @@ def _current_caller_agent_id() -> str | None:
     from app.api.mcp_policy import credential_agent_id
 
     return credential_agent_id(str(sub), chat_session_id=str(session_id))
+
+
+def _caller_may_remember() -> bool:
+    access = get_access_token()
+    if access is None or not access.token:
+        return False
+    from app.chat import user_memory
+
+    return user_memory.caller_may_remember(f"Bearer {access.token}")
 
 
 def _oauth_client_registration_options() -> ClientRegistrationOptions:
@@ -658,7 +676,9 @@ def _make_streamable_app() -> ASGIApp:
 
     # ── tools ─────────────────────────────────────────────────────────────
     # Shared with the SSE server (mcp_http.py) — see foundation_tools.py.
-    register_foundation_tools(mcp, base_url=_BASE, headers_fn=_headers)
+    register_foundation_tools(
+        mcp, base_url=_BASE, headers_fn=_headers, transport="mcp_streamable", transport_fn=_transport_label
+    )
 
     _register_dynamic_tools(mcp)
 
@@ -708,7 +728,11 @@ def _register_dynamic_tools(mcp: FastMCP) -> None:
     # time and a runtime grant-resolution error fails closed (see the helper).
     try:
         install_grant_filtered_list_tools(
-            mcp, caller_id_fn=_current_caller_id, passthrough_names=names, caller_agent_fn=_current_caller_agent_id
+            mcp,
+            caller_id_fn=_current_caller_id,
+            passthrough_names=names,
+            caller_agent_fn=_current_caller_agent_id,
+            caller_may_remember_fn=_caller_may_remember,
         )
     except Exception:
         logger.exception("Streamable MCP: grant-filtered tools/list install failed")

@@ -475,6 +475,18 @@ def _make_keboola_extract(path: Path, alias: str, url: str) -> None:
     c.close()
 
 
+@pytest.fixture(scope="module")
+def installed_keboola_extension():
+    conn = duckdb.connect()
+    try:
+        conn.execute("INSTALL keboola FROM community")
+    except duckdb.Error as e:
+        pytest.skip(f"the keboola DuckDB extension cannot be installed here: {e}")
+    finally:
+        conn.close()
+
+
+@pytest.mark.usefixtures("installed_keboola_extension")
 class TestQueryPathKeboolaRemoteAttachCredential:
     def test_named_connection_alias_resolves_via_its_own_vault_slot(self, orch_env, monkeypatch, tmp_path):
         from src.db import _reattach_remote_extensions

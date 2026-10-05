@@ -74,8 +74,9 @@ import threading
 import time
 import uuid
 from base64 import urlsafe_b64encode
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -83,11 +84,13 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.api.broker import _require_scope, require_broker_ticket
-from app.auth.access import can_access, require_resource_access
+from app.auth.access import can_access, require_chat_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
+from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID
 from app.chat import sandbox_uploads
-from app.chat.artifact_companion import CompanionRefused, is_companion_session
-from app.chat.artifact_companion import validate_session as validate_companion_session
+from app.chat.artifact_chat import is_artifact_bound
+from app.chat.artifact_chat import validate_bound_session as validate_companion_session
+from app.chat.artifact_companion import CompanionRefused
 from app.chat.memory_rules import RULES_SUBDIR  # the `.claude/rules/` arcname prefix
 from app.chat.types import Surface
 from app.resource_types import ResourceType
@@ -95,23 +98,12 @@ from src.agent_credentials import agent_has_git_credential
 from src.audit_helpers import log_safe
 from src.repositories import audit_repo, chat_session_repo, ticket_repo
 
+if TYPE_CHECKING:
+    from app.chat.marketplace_payload import PluginRoots
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/kai", tags=["kai"])
-
-#: The SAME gate every native chat route carries (`app/api/chat.py`, 13 call
-#: sites): cloud chat is an RBAC resource, denied to everyone by default and
-#: granted to a group on `/admin/access`. `POST /api/kai/sessions` creates an
-#: ordinary `chat_sessions` row and hands back a 12 h session token plus the
-#: `kai_session` credential behind it — which mints `llm` tickets and drives
-#: `/api/broker/anthropic/*` on the instance's LLM budget. So it decides who
-#: may run an agent at all, and an authenticated user an admin deliberately
-#: left out of the chat grant must not reach it merely because this instance
-#: sets `KAI_HOST_JWT_SECRET`. Not a cross-user escalation either way (the
-#: turn runs as the caller and downstream RBAC still applies) — it is the
-#: entry gate itself. The resource is a singleton, so the path template is
-#: the fixed id "chat"; admins short-circuit via god-mode.
-require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
 
 #: Lifetime of a Kai session token *and* of the credential it carries. The
 #: engine hard-caps ``exp`` at 24 h and rejects anything longer (there is no
@@ -206,27 +198,6 @@ def _broker_mcp_enabled() -> bool:
     from app.instance_config import feature_enabled
 
     return feature_enabled("kai", "broker_mcp_enabled", env_var="KAI_BROKER_MCP_ENABLED", default=False)
-
-
-def _broker_otlp_enabled() -> bool:
-    """Whether this instance issues the ``kai_otlp`` ticket scope.
-
-    Not a switch of its own: the scope exists exactly when
-    ``src.observability.otel.collector`` names somewhere to forward to — the
-    SAME function ``POST /api/broker/otlp/v1/{signal}`` resolves its target
-    from — so a ticket can never exist for a route that would answer 503.
-    (Deliberately not ``endpoint_configured()``: a per-signal
-    ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`` alone runs this process's own
-    exporter but is no base for a relay's ``/v1/metrics`` or ``/v1/logs``.)
-    The engine side is the mirror image: the sandbox only initializes OTel
-    when its host declares an ``otlp`` upstream (``HOST_BROKER_OTLP_URL``), and
-    an ACTIVE scope with no ticket fails every turn before the prompt is sent,
-    which is why the URL must never reach an engine ahead of the app version
-    carrying the route.
-    """
-    from src.observability.otel import collector
-
-    return collector() is not None
 
 
 def _b64url(raw: bytes) -> str:
@@ -639,6 +610,12 @@ async def issue_kai_tickets(
     brokers no MCP upstream simply omits it — here that means
     ``KAI_BROKER_MCP_ENABLED`` unset.
 
+    ``otlp`` is always issued. The engine fails every turn when its ``otlp``
+    relay scope is active (``HOST_BROKER_OTLP_URL``) and no ticket arrives,
+    while the collector is a runtime setting an admin may clear at any time;
+    without one, ``POST /api/broker/otlp/v1/{signal}`` accepts and drops the
+    batch, so "export off" never takes chat down.
+
     Minting retires the session's previous egress tickets, so one live set
     exists per chat and a stale turn's ticket cannot be replayed — mirroring
     the engine's own contract ("minting retires the chat's previous set").
@@ -646,8 +623,6 @@ async def issue_kai_tickets(
     scopes = dict(_EGRESS_SCOPES)
     if not _broker_mcp_enabled():
         scopes.pop("mcp", None)
-    if not _broker_otlp_enabled():
-        scopes.pop("otlp", None)
     # Git broker (§D): a `git` ticket (broker scope `kai_git`, which only
     # `/api/broker/git/*` accepts) exists only when the session's agent holds a
     # git credential — the same condition that puts `git: true` in the
@@ -717,7 +692,7 @@ _MCP_ACCESS_TOKEN_REFRESH_MARGIN_SECONDS = 60
 #: client — nothing in the verify path requires one — but it labels the rows
 #: so an operator reading `oauth_access_tokens` can tell brokered engine
 #: traffic from a real connector.
-_MCP_CLIENT_ID = "kai-agent-broker"
+_MCP_CLIENT_ID = KAI_BROKER_CLIENT_ID
 
 #: Scopes the brokered token carries. Must be exactly the MCP app's own
 #: vocabulary — `AuthSettings(required_scopes=["read"])` in
@@ -1097,7 +1072,7 @@ async def kai_mcp(
 #: than how to work inside one. They are meaningless in another engine's
 #: sandbox — it has its own image — so they are not shipped. Everything else in
 #: the template is workspace content and goes as-is.
-_WORKSPACE_EXCLUDED_TOPLEVEL = frozenset({"docker-sandbox"})
+_WORKSPACE_EXCLUDED_TOPLEVEL = frozenset({"docker-sandbox", "uploads"})
 
 #: Directory names dropped at ANY depth, and the suffix that goes with them.
 #: ``__pycache__`` is not workspace content: it is bytecode the SERVER's
@@ -1226,7 +1201,7 @@ def _editor_prompt_overrides_a_git_template() -> bool:
         return False
 
 
-def _workspace_prompt_for(session: Any, *, override_active: bool = False) -> str | None:
+def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_overview: bool = False) -> str | None:
     """This session's rendered Workspace Prompt, or ``None`` to ship the
     template's static ``CLAUDE.md`` unchanged.
 
@@ -1285,7 +1260,10 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False) -> str
     # to recover from — seen in real transcripts on a dev instance. The same
     # surface is reachable here as MCP tools of the same name.
     rendered = render_sandbox_workspace_prompt(
-        session.user_email, has_cli=False, now=getattr(session, "started_at", None)
+        session.user_email,
+        has_cli=False,
+        now=getattr(session, "started_at", None),
+        data_overview=data_overview,
     )
     # Same emptiness guard as `WorkdirManager`: a prompt that renders blank
     # must not blank out the template's own instructions.
@@ -1331,6 +1309,10 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
     agent_id = getattr(session, "agent_id", None)
     if not agent_id:
         return {}
+    # Read outside the best-effort block: a session with no surface is a
+    # caller bug, not a degraded overlay — the persona's greeting paragraph
+    # depends on it (`agent_profile.GREETING_SURFACES`).
+    surface = session.surface
     try:
         from app.chat import agent_profile
         from src.repositories import agents_repo
@@ -1341,7 +1323,10 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
 
         members: dict[str, bytes] = {}
         profile = agent_profile.build_profile(
-            agent, advertise_memory_write=False, user_email=getattr(session, "user_email", None)
+            agent,
+            surface=surface,
+            advertise_memory_write=False,
+            user_email=getattr(session, "user_email", None),
         )
         if profile is not None:
             members[_WORKSPACE_PROMPT_ARCNAME] = profile.claude_md.encode("utf-8")
@@ -1476,6 +1461,185 @@ def _memory_rule_members(
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
 
 
+def _data_overview_arcname() -> str:
+    from app.chat.data_overview import DATA_OVERVIEW_FILENAME
+
+    return f"{RULES_SUBDIR}/{DATA_OVERVIEW_FILENAME}"
+
+
+def _data_overview_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("chat_data_overview"))
+
+
+def _overview_user(user_email: str, conn: Any) -> dict[str, Any] | None:
+    from app.chat.workspace_prompt import resolve_prompt_user
+
+    return resolve_prompt_user(user_email, conn)
+
+
+def _gather_overview_inputs(user: dict[str, Any], conn: Any, *, as_of: Any) -> Any:
+    from app.chat.data_overview_source import gather_overview_inputs
+
+    return gather_overview_inputs(user, conn, as_of=as_of)
+
+
+def _semantic_rows_for(user: dict[str, Any], conn: Any) -> list[dict[str, Any]]:
+    from app.api.semantic_models import _accessible_valid_rows
+
+    return _accessible_valid_rows(user, conn)
+
+
+def _render_semantic_cache(rows: list[dict[str, Any]], *, generated_at: str) -> dict[str, str]:
+    from src.semantic.cache_render import render_semantic_cache
+
+    return render_semantic_cache(rows, generated_at=generated_at)
+
+
+_SEMANTIC_ARC_PREFIX = "semantic/"
+
+
+def _semantic_members(user: dict[str, Any], conn: Any, started_at: Any) -> dict[str, bytes]:
+    stamp = started_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+    out: dict[str, bytes] = {}
+    for relpath, text in _render_semantic_cache(_semantic_rows_for(user, conn), generated_at=stamp).items():
+        if relpath.startswith("/") or any(part in ("", ".", "..") for part in relpath.split("/")):
+            logger.warning("kai workspace: dropped a semantic cache path that escapes its directory")
+            continue
+        out[f"{_SEMANTIC_ARC_PREFIX}{relpath}"] = text.encode("utf-8")
+    return out
+
+
+def _data_overview_members(
+    session: Any,
+    conn: Any = None,
+    owner: dict[str, Any] | None = None,
+) -> dict[str, bytes]:
+    if not _data_overview_enabled():
+        return {}
+    if session is None or getattr(session, "is_co_session", False):
+        return {}
+    user_email = getattr(session, "user_email", None)
+    started_at = getattr(session, "started_at", None)
+    if not user_email or started_at is None:
+        return {}
+    if getattr(session, "agent_id", None):
+        if owner is None:
+            return {}
+        from app.chat.session_identity import content_principal, narrows_the_caller
+
+        principal = content_principal(session, owner)
+        if principal is None or narrows_the_caller(principal, owner):
+            return {}
+    try:
+        user = _overview_user(user_email, conn)
+        if user is None:
+            return {}
+        inputs = _gather_overview_inputs(user, conn, as_of=started_at)
+        if inputs is None:
+            return {}
+    except Exception:
+        logger.exception("kai workspace: data overview failed")
+        return {}
+    try:
+        semantic = _semantic_members(user, conn, started_at)
+    except Exception:
+        logger.exception("kai workspace: semantic cache files failed")
+        semantic = {}
+    packed = {name.split("/", 2)[1] for name in semantic}
+    try:
+        import dataclasses
+
+        from app.chat.data_overview import render_data_overview
+
+        text = render_data_overview(
+            dataclasses.replace(inputs, models=tuple(m for m in inputs.models if m.slug in packed))
+        )
+    except Exception:
+        logger.exception("kai workspace: data overview failed")
+        return {}
+    if not text:
+        return {}
+    return {_data_overview_arcname(): text.encode("utf-8"), **semantic}
+
+
+def _paths_without_replaced_semantic(paths: dict[str, Path], members: dict[str, bytes]) -> dict[str, Path]:
+    replaced = {name.split("/", 2)[1] for name in members if name.startswith(_SEMANTIC_ARC_PREFIX)}
+    return {
+        name: path
+        for name, path in paths.items()
+        if not (name.startswith(_SEMANTIC_ARC_PREFIX) and name.split("/", 2)[1] in replaced)
+    }
+
+
+def _user_memory_arcname() -> str:
+    from app.chat.user_memory_rules import USER_MEMORY_FILENAME
+
+    return f"{RULES_SUBDIR}/{USER_MEMORY_FILENAME}"
+
+
+def _chat_user_memory_available() -> bool:
+    from app.chat.user_memory import chat_user_memory_available
+
+    return chat_user_memory_available()
+
+
+def _agent_row(agent_id: str) -> dict[str, Any] | None:
+    from src.repositories import agents_repo
+
+    return agents_repo().get_by_id(agent_id)
+
+
+def _as_utc(moment: datetime) -> datetime:
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+def _active_notes_in_budget(agent_id: str, as_of: datetime | None) -> list[dict[str, Any]]:
+    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
+    from src.repositories import agent_memories_repo
+
+    notes = agent_memories_repo().list_active(agent_id)
+    if as_of is not None:
+        cutoff = _as_utc(as_of)
+        notes = [note for note in notes if note.get("activated_at") is None or _as_utc(note["activated_at"]) <= cutoff]
+    in_budget, _shadowed = select_in_budget(notes, _MEMORY_BUDGET_CHARS)
+    return in_budget
+
+
+def _user_memory_agent(session: Any, owner: dict[str, Any] | None) -> dict[str, Any] | None:
+    from app.chat.user_memory import session_agent_in_scope
+
+    if not _chat_user_memory_available():
+        return None
+    agent_id = getattr(session, "agent_id", None)
+    if session is None or not agent_id:
+        return None
+    try:
+        agent = _agent_row(agent_id)
+    except Exception:
+        logger.exception("kai workspace: user memory agent lookup failed")
+        return None
+    if not session_agent_in_scope(session, agent, owner.get("id") if owner else None):
+        return None
+    return agent
+
+
+def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes]:
+    from app.chat.user_memory import memory_on_for
+
+    if not memory_on_for(session, agent):
+        return {}
+    try:
+        from app.chat.user_memory_rules import render_user_memory_rules
+
+        text = render_user_memory_rules(_active_notes_in_budget(agent["id"], getattr(session, "started_at", None)))
+    except Exception:
+        logger.exception("kai workspace: user memory rule file failed")
+        return {}
+    return {_user_memory_arcname(): text.encode("utf-8")}
+
+
 def _uploads_dir_for(session: Any) -> Path | None:
     """Where this session's chat uploads live, or ``None`` for a session that
     has none. They are packed at ``uploads/<name>``, the path the composer's
@@ -1522,23 +1686,23 @@ def _uploads_dir_for(session: Any) -> Path | None:
     return user_uploads_dir(user_email)
 
 
-def _visible_upload_names_for(session: Any) -> frozenset[str]:
+def _visible_upload_names_for(session: Any) -> dict[str, Path]:
     """This session's chat-scoped subset of ``_uploads_dir_for`` (TEAG-212).
 
     Same co-session / missing-email short-circuit as :func:`_uploads_dir_for`
-    (an empty set either way, so the archive carries no uploads for a session
+    (an empty mapping either way, so the archive carries no uploads for a session
     that has none by design) — the chat id is what narrows the shared
     directory down to what THIS chat may see.
     """
     if session is None or getattr(session, "is_co_session", False):
-        return frozenset()
+        return {}
     user_email = getattr(session, "user_email", None)
     chat_id = getattr(session, "id", None)
     if not user_email or not chat_id:
-        return frozenset()
-    from app.chat.sandbox_uploads import visible_upload_names
+        return {}
+    from app.chat.sandbox_uploads import visible_upload_paths
 
-    return visible_upload_names(user_email, chat_id)
+    return visible_upload_paths(user_email, chat_id)
 
 
 #: Project-scope settings file inside the shipped tree — where a plugin's hooks
@@ -1615,6 +1779,53 @@ def _marketplace_components(
         return empty
 
 
+def _marketplace_plugin_roots(conn: Any, owner: dict[str, Any] | None) -> PluginRoots | None:
+    if owner is None:
+        return None
+    try:
+        from app.chat.config import load_chat_config
+        from app.chat.marketplace_payload import materialize_plugin_roots
+        from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
+        from app.secrets import _state_dir
+
+        if marketplace_delivery(load_chat_config(_state_dir() / "instance.yaml")) == DELIVERY_NONE:
+            return None
+        return materialize_plugin_roots(conn, owner)
+    except Exception:
+        logger.warning("kai workspace: plugin roots unavailable, shipping flattened components only", exc_info=True)
+        return None
+
+
+def _plugin_root_members(
+    plugin_roots: PluginRoots,
+    overlay: dict[str, Path],
+    paths: dict[str, Path],
+    synthesized: dict[str, bytes],
+) -> dict[str, bytes]:
+    rendered = {
+        arcname: payload
+        for arcname, payload in plugin_roots.rendered.items()
+        if arcname in overlay and paths.get(arcname) == overlay[arcname]
+    }
+    return {
+        arcname: payload
+        for arcname, payload in {**plugin_roots.members, **rendered}.items()
+        if arcname not in synthesized and not _is_workspace_junk(arcname)
+    }
+
+
+def _workspace_member_bytes(paths: dict[str, Path], synthesized: dict[str, bytes]) -> int:
+    total = sum(len(payload) for payload in synthesized.values())
+    for arcname, path in paths.items():
+        if arcname in synthesized or _is_workspace_junk(arcname):
+            continue
+        try:
+            total += path.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
 def _merged_json_member(template_bytes: bytes | None, key: str, additions: dict[str, Any]) -> bytes | None:
     """The template's JSON file with ``additions`` merged under ``key``.
 
@@ -1622,16 +1833,6 @@ def _merged_json_member(template_bytes: bytes | None, key: str, additions: dict[
     template's own file untouched. A template file that is not a JSON object is
     left alone too — overwriting an operator's settings with a synthesized one
     would be a worse failure than not delivering hooks.
-
-    ``sort_keys`` so the bytes do not depend on the order the plugins were
-    merged in. ``resolve_user_marketplace`` does document a deterministic order
-    (admin entries by registration time + name, then Store entries by entity
-    id), but the engine re-fetches this archive on every SDK respawn and
-    compares bytes — resting that on an ordering guarantee three modules away is
-    the kind of coupling that breaks quietly. Sorting here makes the stability
-    local and unconditional. List order inside a block is untouched: a hook
-    array's order is the author's execution order. Found by Devin Review on
-    #1552.
     """
     if not additions:
         return None
@@ -1647,7 +1848,12 @@ def _merged_json_member(template_bytes: bytes | None, key: str, additions: dict[
         base = parsed
     block = base.get(key)
     merged = dict(block) if isinstance(block, dict) else {}
-    merged.update(additions)
+    for name, value in additions.items():
+        existing = merged.get(name)
+        if isinstance(existing, list) and isinstance(value, list):
+            merged[name] = [*existing, *value]
+        else:
+            merged[name] = value
     base[key] = merged
     return (json.dumps(base, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
@@ -1690,17 +1896,18 @@ def _preview_skill_dir(session: Any) -> Path | None:
     contract is 200-or-204, so a missing directory is a None and never a
     raise.
     """
-    from pathlib import Path as _Path
-
     sid = getattr(session, "id", None)
     email = getattr(session, "user_email", None)
     if not sid or not email:
         return None
     # Same derivation WorkdirManager uses — imported rather than reimplemented,
     # so a change to the on-disk layout cannot leave these two disagreeing.
-    from app.chat.workdir import _safe_email_dir
+    from app.chat.workdir import session_dir_for
 
-    root = _Path(os.getenv("DATA_DIR", "data")) / "users" / _safe_email_dir(email) / "sessions" / str(sid)
+    try:
+        root = session_dir_for(email, str(sid))
+    except ValueError:
+        return None
     skills = root / ".claude" / "skills"
     if not skills.is_dir():
         return None
@@ -1719,12 +1926,12 @@ def _preview_skill_dir(session: Any) -> Path | None:
     return candidate if candidate.is_dir() else None
 
 
-def _build_workspace_archive(
+def _build_workspace_archive_once(
     session: Any = None,
     *,
     conn: Any = None,
     owner: dict[str, Any] | None = None,
-) -> bytes | None:
+) -> tuple[bytes | None, int]:
     """Pack this caller's workspace into the gzipped tar the engine expects,
     or ``None`` when there is nothing to ship.
 
@@ -1776,19 +1983,21 @@ def _build_workspace_archive(
     failing someone's turn. Directories are implicit.
     """
     started = time.monotonic()
-    # An `artifact-companion` is validated BEFORE the missing-root early
+    # An artifact-bound session (an `artifact-companion`, or a bound
+    # `artifact-discuss` conversation — `is_artifact_bound`) is validated
+    # BEFORE the missing-root early
     # return below (B6): "no workspace" (204 → the engine's bare defaults)
     # is a plain chat, which a companion may never become. Refused when the
     # binding no longer holds, refused when there is no tree to carry its
     # persona; both reach the engine as a fatal status, never as silence.
-    companion = is_companion_session(session)
+    companion = is_artifact_bound(session)
     if companion:
         validate_companion_session(session, owner)
     root, override_active = _workspace_source()
     if not root.is_dir():
         if companion:
             raise CompanionRefused("companion_workspace_unavailable", 409)
-        return None
+        return None, 0
 
     # The agent overlay first: a persona REPLACES the rendered Workspace
     # Prompt (native parity — `_materialize_profile` writes the profile's
@@ -1815,9 +2024,15 @@ def _build_workspace_archive(
         # pinned agent contributes instructions only, through the profile.
         agent_members = {} if companion else {k: v for k, v in agent_members.items() if k == _AGENT_MEMORY_ARCNAME}
         agent_members.update(profile_members)
+    overview_members = {} if profile_members else _data_overview_members(session, conn, owner)
+    memory_agent = None if profile_members else _user_memory_agent(session, owner)
+    if memory_agent is not None:
+        agent_members.pop(_AGENT_MEMORY_ARCNAME, None)
     claude_md = None
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
-        claude_md = _workspace_prompt_for(session, override_active=override_active)
+        claude_md = _workspace_prompt_for(
+            session, override_active=override_active, data_overview=bool(overview_members)
+        )
 
     paths: dict[str, Path] = {}
     for path in sorted(root.rglob("*")):
@@ -1830,7 +2045,9 @@ def _build_workspace_archive(
 
     # Resolved for the session's effective identity: a narrowing agent gets
     # the intersection-filtered set, not its caller's whole stack.
-    overlay, hooks, mcp_servers = _marketplace_components(conn, _marketplace_identity(session, owner))
+    marketplace_identity = _marketplace_identity(session, owner)
+    overlay, hooks, mcp_servers = _marketplace_components(conn, marketplace_identity)
+    plugin_roots = _marketplace_plugin_roots(conn, marketplace_identity)
     if profile_members:
         # A profiled session drops the workspace's BUNDLED skills — they are
         # written for a chat user and out-shout the persona — exactly as
@@ -1886,9 +2103,48 @@ def _build_workspace_archive(
     # convergence, and "server-managed" has to mean the same thing here.
     paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
     synthesized.update(_memory_rule_members(session, conn, owner))
+    paths.pop(_data_overview_arcname(), None)
+    paths = _paths_without_replaced_semantic(paths, overview_members)
+    synthesized.update(overview_members)
+    if _chat_user_memory_available():
+        paths.pop(_user_memory_arcname(), None)
+    if memory_agent is not None:
+        synthesized.update(_user_memory_members(session, memory_agent))
+    if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
+        # Whatever the CLAUDE.md is — the render, or the template's own file
+        # shipped verbatim in override mode — it must ask for the ```sources
+        # block the chat renders, or every answer with a figure reads
+        # "Sources — none declared". Native parity: `WorkdirManager.run_init`.
+        from app.chat.agent_profile import ensure_provenance_rails
+
+        if claude_md is None and (template_md := paths.get(_WORKSPACE_PROMPT_ARCNAME)) is not None:
+            try:
+                claude_md = template_md.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                logger.warning("kai workspace: template CLAUDE.md unreadable", exc_info=True)
+        # `is not None`: a zero-byte template file still gets the contract,
+        # as it does natively.
+        if claude_md is not None:
+            claude_md = ensure_provenance_rails(claude_md)
     if claude_md:
         synthesized[_WORKSPACE_PROMPT_ARCNAME] = claude_md.encode("utf-8")
     settings_additions: dict[str, Any] = dict(hooks)
+    executable_members: frozenset[str] = frozenset()
+    if plugin_roots is not None and plugin_roots.members:
+        from app.chat.marketplace_payload import plugin_path_hooks
+
+        root_members = _plugin_root_members(plugin_roots, overlay, paths, synthesized)
+        if _chat_user_memory_available():
+            root_members.pop(_user_memory_arcname(), None)
+        budget = _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES
+        if _workspace_member_bytes(paths, {**synthesized, **root_members}) > budget:
+            logger.warning("kai workspace: plugin roots do not fit the archive, shipping flattened components only")
+        else:
+            synthesized.update(root_members)
+            executable_members = plugin_roots.executables
+            for event, groups in plugin_path_hooks(plugin_roots.executable_dirs).items():
+                existing = settings_additions.get(event)
+                settings_additions[event] = [*(existing if isinstance(existing, list) else []), *groups]
     for arcname, key, additions in (
         (_MCP_ARCNAME, "mcpServers", mcp_servers),
         (_SETTINGS_ARCNAME, "hooks", settings_additions),
@@ -1923,14 +2179,7 @@ def _build_workspace_archive(
     # bound, so they are the ones that yield; a base tree that alone exceeds
     # the ceiling is an operator problem and is raised as one, here, rather
     # than as an opaque engine-side failure per turn.
-    base_bytes = sum(len(payload) for payload in synthesized.values())
-    for arcname, path in paths.items():
-        if arcname in synthesized or _is_workspace_junk(arcname):
-            continue
-        try:
-            base_bytes += path.stat().st_size
-        except OSError:
-            continue
+    base_bytes = _workspace_member_bytes(paths, synthesized)
     if base_bytes > _MAX_WORKSPACE_ARCHIVE_BYTES:
         raise HTTPException(status_code=500, detail="kai_workspace_too_large")
     upload_entries = sandbox_uploads.selected_archive_uploads(
@@ -1969,7 +2218,7 @@ def _build_workspace_archive(
                 payload = synthesized[arcname]
                 info = tarfile.TarInfo(name=arcname)
                 info.size = len(payload)
-                info.mode = 0o644
+                info.mode = 0o755 if arcname in executable_members else 0o644
                 body: Any = io.BytesIO(payload)
             else:
                 path = paths[arcname]
@@ -1985,7 +2234,7 @@ def _build_workspace_archive(
             members += 1
 
     if members == 0:
-        return None
+        return None, 0
     archive = buffer.getvalue()
     if len(archive) > _MAX_WORKSPACE_ARCHIVE_BYTES:
         raise HTTPException(status_code=500, detail="kai_workspace_too_large")
@@ -2012,7 +2261,52 @@ def _build_workspace_archive(
         len(archive),
         int((time.monotonic() - started) * 1000),
     )
-    return archive
+    return archive, members
+
+
+def _verify_workspace_archive(archive: bytes, *, expected_members: int) -> None:
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(archive), mode="rb") as gz:
+            with tarfile.open(fileobj=gz, mode="r|") as tar:
+                found = sum(1 for _ in tar)
+            while gz.read(1 << 20):
+                pass
+    except (OSError, EOFError, tarfile.TarError) as exc:
+        raise ValueError(f"unreadable archive: {exc}") from exc
+    if found != expected_members:
+        raise ValueError(f"members {found} != expected {expected_members}")
+
+
+def _build_workspace_archive(
+    session: Any = None,
+    *,
+    conn: Any = None,
+    owner: dict[str, Any] | None = None,
+) -> bytes | None:
+    last: Exception | None = None
+    for attempt in (1, 2):
+        packed = False
+        try:
+            archive, members = _build_workspace_archive_once(session, conn=conn, owner=owner)
+            if archive is None:
+                return None
+            packed = True
+            _verify_workspace_archive(archive, expected_members=members)
+        except (OSError, tarfile.TarError, ValueError) as exc:
+            last = exc
+            logger.warning("kai workspace archive attempt %d failed: %s", attempt, exc)
+            if packed:
+                sandbox_uploads.clear_archive_uploads(str(getattr(session, "id", "") or ""))
+            continue
+        logger.info(
+            "kai workspace archive verified: attempt=%d bytes=%d sha256=%s",
+            attempt,
+            len(archive),
+            hashlib.sha256(archive).hexdigest()[:16],
+        )
+        return archive
+    logger.error("kai workspace archive invalid after retry: %s", last)
+    raise HTTPException(status_code=500, detail="kai_workspace_invalid")
 
 
 @router.get(

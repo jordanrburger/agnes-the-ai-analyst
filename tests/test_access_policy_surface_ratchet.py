@@ -347,6 +347,7 @@ EXEMPT: frozenset[str] = frozenset(
         # and no caller of it forwards min/max/sample_values/top_values,
         # because it never returns them.
         "app/api/chat_citation.py::_table",
+        "app/api/catalog.py::get_catalog_table_detail",
         # `_metric` resolves a `metric:` chip out of `metric_definitions` —
         # a DEFINITION (description, grain, expression, the SQL text as
         # authored), never a registered table's rows or columns. Its
@@ -657,13 +658,6 @@ EXEMPT: frozenset[str] = frozenset(
         # admin/no-policy case in app/api/catalog.py's profile endpoints
         # has something to show); returns nothing to any HTTP caller.
         "app/api/sync.py::_run_sync",
-        # Materializes an UPLOADED FILE into a brand-new, per-user
-        # extract.duckdb -- explicitly documented as never touching
-        # table_registry ("This intentionally does NOT mutate the
-        # server-side admin table_registry"). Table access policies apply
-        # to REGISTERED tables; this path creates one that was never
-        # registered in the first place.
-        "app/api/chat_uploads.py::_register_workspace_table",
         # ── issue #2147 backlog item 5: the expanded scan roots
         # (services/, app/worker/, app/chat/, cli/, src/) ────────────────
         # `agnes admin autodoc-tables` -- a local, operator-run typer CLI
@@ -681,7 +675,7 @@ EXEMPT: frozenset[str] = frozenset(
         # the ALREADY-POLICY-FILTERED result to a local parquet and
         # registers a LOCAL DuckDB view over it. Enforcement already
         # happened server-side by the time this code runs.
-        "cli/commands/snapshot.py::_create_snapshot",
+        "cli/lib/snapshot.py::create_snapshot_core",
         # `agnes pull` -- client-side CLI, same "already enforced server-side"
         # shape as the snapshot command above: these three functions rebuild
         # LOCAL DuckDB views over parquets `agnes pull` already downloaded
@@ -705,6 +699,8 @@ EXEMPT: frozenset[str] = frozenset(
         # by the same stack check `app/api/metrics.py::list_metrics` already
         # covers as EXEMPT above -- never a metric's SQL, let alone a row.
         "src/claude_md.py::_metrics_summary",
+        "app/chat/data_overview_source.py::_accessible_table_ids",
+        "app/chat/data_overview_source.py::_metrics_for",
         # `get_ducklake_write`'s docstring PROSE describes the writer's
         # `CREATE OR REPLACE TABLE ... AS SELECT * FROM read_parquet(...)`
         # shape -- the `read_parquet(` substring the scanner matches lives
@@ -720,10 +716,13 @@ EXEMPT: frozenset[str] = frozenset(
         # repo().register(...)` is ever called a few lines later -- the
         # table_id does not exist in the registry yet at the point this scan
         # root's detector fires, so no access policy could possibly be
-        # attached to it. Same "creates a table that was never registered in
-        # the first place" shape as `app/api/chat_uploads.py::
-        # _register_workspace_table` above.
+        # attached to it.
         "src/ingest/tabular.py::ingest_tabular",
+        # `master_view_answers` runs a `SELECT 1 ... LIMIT 0` existence probe
+        # against the master view of a table the ingest worker has just
+        # written, and returns only a bool -- no row, column or value reaches
+        # any caller, and it has no principal to filter by.
+        "src/ingest/collection_lock.py::master_view_answers",
         # `SyncOrchestrator._attach_and_create_views` -- ATTACHes each
         # source's `extract.duckdb` and creates the RAW master views
         # themselves: the exact `SELECT * FROM <name>` base view every

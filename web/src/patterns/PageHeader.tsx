@@ -14,7 +14,9 @@ export interface PageHeaderProps {
     decoration (`aria-hidden`), so the link's name is the label alone. */
 export function PageHeader({ eyebrow, title, subtitle, back, actions }: PageHeaderProps) {
   return (
-    <section className="page-header page-header--plain">
+    <section
+      className={`page-header page-header--plain${actions ? ' page-header--with-actions' : ''}`}
+    >
       <div className="page-header__main">
         {back && (
           <a className="page-header__back" href={back.href}>

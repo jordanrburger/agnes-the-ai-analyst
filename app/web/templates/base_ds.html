@@ -122,6 +122,12 @@
        it. Same inert-until-used pattern as tour.css above. #}
     <link rel="stylesheet" href="{{ static_url('css/chat_row_menu.css') }}">
 
+    {# The agent mark on a conversation row (js/components/agent_mark.js, and
+       Jinja on /chats). Global for the same reason as chat_row_menu.css above:
+       all three conversation-list renderers draw it, and two of them live on
+       pages that load neither chat.css nor chats.css. #}
+    <link rel="stylesheet" href="{{ static_url('css/agent_mark.css') }}">
+
     {# Read-only view-as banner (_view_as_banner.html, included at the top of
        <body> below). Loaded unconditionally like dev_preview.css above: the
        partial renders nothing outside a view-as session, and a conditional
@@ -156,6 +162,7 @@
     {% endfor %}
 </head>
 <body {% block body_attrs %}{% endblock %}>
+    {% include '_skip_link.html' %}
 
     {# Read-only view-as banner — FIRST in <body>, before the rail and any
        page chrome, so the mode is the first thing on the page in the source
@@ -205,7 +212,7 @@
         {% endwith %}
         {% endblock %}
 
-        <main>
+        <main id="main-content" tabindex="-1">
             {% block content %}{% endblock %}
         </main>
 

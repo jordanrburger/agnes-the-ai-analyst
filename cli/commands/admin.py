@@ -4,9 +4,10 @@ import json
 
 import typer
 
-from cli.client import api_delete, api_get, api_post, api_put, error_detail, error_detail_object
+from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail, error_detail_object
 from cli.commands.admin_activity import activity_app
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
+from cli.commands.admin_artifacts import admin_artifacts_app
 from cli.commands.admin_ask import app as admin_ask_app
 from cli.commands.admin_autodoc import autodoc_tables
 from cli.commands.admin_config import admin_config_app
@@ -16,7 +17,10 @@ from cli.commands.admin_data_package import admin_data_package_app
 from cli.commands.admin_digest import admin_digest_app
 from cli.commands.admin_doctor import doctor_app as admin_doctor_app
 from cli.commands.admin_graph import admin_graph_app
+from cli.commands.admin_group_source import admin_group_source_app
 from cli.commands.admin_issue import admin_issue_app
+from cli.commands.admin_ui_preview import admin_ui_preview_app
+from cli.commands.admin_jira import admin_jira_secret_app
 from cli.commands.admin_jobs import admin_jobs_app
 from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
 from cli.commands.admin_marketplace import admin_marketplace_app
@@ -24,7 +28,7 @@ from cli.commands.admin_mcp import mcp_app as admin_mcp_app
 from cli.commands.admin_memory_domain import admin_memory_domain_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
-from cli.commands.admin_artifacts import admin_artifacts_app
+from cli.commands.admin_process import admin_process_app
 from cli.commands.admin_semantic import admin_semantic_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
 from cli.commands.admin_sessions import sessions_app as admin_sessions_app
@@ -34,6 +38,7 @@ from cli.commands.admin_sso import admin_sso_app
 from cli.commands.admin_store import admin_store_app
 from cli.commands.admin_support import admin_support_secret_app
 from cli.commands.admin_usage import app as admin_usage_app
+from cli.commands.admin_wallet import admin_wallet_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
 from src.repositories import (
@@ -66,6 +71,12 @@ knowledge_app.add_typer(
 admin_app.add_typer(knowledge_app, name="knowledge")
 admin_app.add_typer(admin_db_app, name="db", help="Manage app-state DB backend (DuckDB / Postgres)")
 admin_app.add_typer(admin_sso_app, name="sso", help="External SSO login (Entra ID OIDC) runtime config")
+admin_app.add_typer(admin_group_source_app, name="group-source", help="Group sources that mirror a directory's groups")
+admin_app.add_typer(
+    admin_jira_secret_app,
+    name="jira-secret",
+    help="Jira connector secrets: API token and webhook secret (write-only, vault-backed)",
+)
 admin_app.add_typer(
     admin_support_secret_app,
     name="support-secret",
@@ -77,6 +88,9 @@ admin_app.add_typer(
     help="Service-account identities (headless, own grants, own PATs) — issue #1534",
 )
 admin_app.add_typer(admin_sharepoint_app, name="sharepoint", help="SharePoint connector maintenance triggers")
+admin_app.add_typer(
+    admin_process_app, name="process", help="Restart Agnes's own processes (scheduler, worker, api, gateway)"
+)
 admin_app.add_typer(
     admin_doctor_app, name="doctor", help="Deployment-gate diagnostics (`agnes admin doctor --new-instance`)"
 )
@@ -97,12 +111,14 @@ admin_app.add_typer(
     admin_config_app, name="config", help="Export/apply the server-config overlay as reviewable YAML (Track D3)"
 )
 admin_app.add_typer(admin_skills_app, name="skill", help="Contributed skills management")
+admin_app.add_typer(admin_wallet_app, name="wallet", help="Agent Wallet key and RPC provisioning (experimental)")
 admin_app.add_typer(admin_jobs_app, name="jobs", help="Job queue admin (wave-2B worker runtime)")
 admin_app.add_typer(admin_analytics_app, name="analytics", help="DuckLake analytics-backend migration (wave-2G)")
 admin_app.add_typer(admin_graph_app, name="graph", help="Node-graph maintenance (TCRD-296 synthesis E.21)")
 # Retired `agnes admin facts …` verb — see cli/main.py for the rationale.
 admin_app.add_typer(admin_graph_app, name="facts", hidden=True)
 admin_app.add_typer(admin_issue_app, name="issue", help="Issue reports from users: the queue, replies, resolution")
+admin_app.add_typer(admin_ui_preview_app, name="ui-preview", help="Opt-in UI previews: visits, votes and comments")
 admin_app.add_typer(
     admin_conversations_app,
     name="conversations",
@@ -769,12 +785,23 @@ def unregister_table(
     if resp.status_code == 404:
         typer.echo(f"Not registered: {table_id}", err=True)
         raise typer.Exit(1)
-    try:
-        detail = resp.json().get("detail", resp.text)
-    except Exception:
-        detail = resp.text
+    detail = _response_detail(resp)
+    _echo_refusal_fix(detail, resp.status_code)
     typer.echo(f"Failed: {detail}", err=True)
     raise typer.Exit(1)
+
+
+def _response_detail(resp):
+    try:
+        return resp.json().get("detail", resp.text)
+    except Exception:
+        return resp.text
+
+
+def _echo_refusal_fix(detail, status_code: int) -> None:
+    if isinstance(detail, dict) and detail.get("fix"):
+        typer.echo(f"Refused ({detail.get('reason', status_code)}): {detail['fix']}.", err=True)
+        raise typer.Exit(1)
 
 
 @admin_app.command("update-table")
@@ -944,10 +971,8 @@ def update_table(
     if resp.status_code == 404:
         typer.echo(f"Not registered: {table_id}", err=True)
         raise typer.Exit(1)
-    try:
-        detail = resp.json().get("detail", resp.text)
-    except Exception:
-        detail = resp.text
+    detail = _response_detail(resp)
+    _echo_refusal_fix(detail, resp.status_code)
     typer.echo(f"Failed: {detail}", err=True)
     # design doc §3.1 — a policy write rejected because the table is
     # neither query_mode='remote' nor server_only. Name the exact next
@@ -1313,7 +1338,7 @@ def _resolve_user_id(ref: str) -> str:
     """Accept either a UUID or an email; look up email → id via list."""
     if "@" not in ref:
         return ref
-    resp = api_get("/api/users")
+    resp = api_get("/api/users", params={"search": ref})
     if resp.status_code != 200:
         typer.echo(f"Could not list users: {resp.text}", err=True)
         raise typer.Exit(1)
@@ -1367,6 +1392,29 @@ def activate(user_ref: str = typer.Argument(..., help="User id or email")):
     uid = _resolve_user_id(user_ref)
     resp = api_post(f"/api/users/{uid}/activate")
     _print_user_result(resp, f"Activated {user_ref}")
+
+
+@admin_app.command("set-name")
+def set_name(
+    user_ref: str = typer.Argument(..., help="User id or email"),
+    name: str = typer.Argument(..., help="New display name (up to 120 characters)."),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Change another account's display name.
+
+    The email address does not change. To change your own name without admin
+    rights, use `agnes auth set-name`.
+    """
+    uid = _resolve_user_id(user_ref)
+    resp = api_patch(f"/api/users/{uid}", json={"name": name})
+    if resp.status_code != 200:
+        typer.echo(f"Failed: {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    saved = resp.json()
+    if as_json:
+        typer.echo(json.dumps({"id": saved.get("id"), "email": saved.get("email"), "name": saved.get("name")}))
+    else:
+        typer.echo(f"Display name of {saved.get('email') or user_ref} set to: {saved.get('name')}")
 
 
 @admin_app.command("reset-password")

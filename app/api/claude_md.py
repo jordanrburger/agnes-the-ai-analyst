@@ -85,6 +85,7 @@ _VALIDATION_STUB_CONTEXT = {
     # Whether the surface being rendered actually ships the `agnes` binary.
     # True here because a validation render stands in for the laptop document.
     "has_cli": True,
+    "data_overview": {"shipped": False},
     "chat_icons": list(CHAT_INLINE_ICON_NAMES),
 }
 

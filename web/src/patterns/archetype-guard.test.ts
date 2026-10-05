@@ -11,7 +11,9 @@ function routeFiles(dir = ROUTES): string[] {
   return readdirSync(dir).flatMap((name) => {
     const full = join(dir, name)
     if (statSync(full).isDirectory()) return routeFiles(full)
-    return name.endsWith('.tsx') && name !== '__root.tsx' ? [full] : []
+    return name.endsWith('.tsx') && !name.endsWith('.test.tsx') && name !== '__root.tsx'
+      ? [full]
+      : []
   })
 }
 
@@ -72,7 +74,7 @@ export function archetypeBindings(source: string): Map<string, string> {
     if (
       ts.isImportDeclaration(node) &&
       ts.isStringLiteral(node.moduleSpecifier) &&
-      /(^|\/)patterns(\/index)?$/.test(node.moduleSpecifier.text) &&
+      /(^|\/)patterns(\/index|\/FormPage)?$/.test(node.moduleSpecifier.text) &&
       node.importClause?.namedBindings &&
       ts.isNamedImports(node.importClause.namedBindings)
     )
@@ -107,7 +109,7 @@ describe('archetype guard', () => {
       return ok
         ? []
         : [
-            `${rel}: root is ${tags.join(', ') || 'nothing'} — compose IndexPage/DetailPage/FormPage imported from patterns, and declare no local component of that name (see .claude/rules/frontend-patterns.md)`,
+            `${rel}: root is ${tags.join(', ') || 'nothing'} — compose IndexPage/DetailPage imported from patterns (FormPage from patterns/FormPage), and declare no local component of that name (see .claude/rules/frontend-patterns.md)`,
           ]
     })
     expect(offenders).toEqual([])
@@ -139,6 +141,13 @@ describe('archetype guard', () => {
     expect(bindings.get('IndexPage')).toBe('IndexPage')
     expect(bindings.get('Listing')).toBe('IndexPage')
     expect(bindings.has('Other')).toBe(false)
+  })
+  it('resolves FormPage from its own entry, which keeps the form runtime out of the shared chunk', () => {
+    const bindings = archetypeBindings(
+      `import { FormPage } from '../../patterns/FormPage'\nimport { DetailPage } from './patterns/DetailPage'`,
+    )
+    expect(bindings.get('FormPage')).toBe('FormPage')
+    expect(bindings.has('DetailPage')).toBe(false)
   })
   it('drops an imported archetype the file also declares, at any depth', () => {
     // Deliberately scope-blind: a nested `IndexPage` shadows the import only inside its own

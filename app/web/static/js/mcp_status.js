@@ -1,8 +1,3 @@
-/* mcp_status.js — the single connected/needs-auth/needs-setup/error/disabled
-   read on an MCP source row. Shared by the sources list and the source
-   Detail page's status strip so the two can never disagree about what
-   state a source is in (the same status-pill vocabulary the badge itself
-   also gets from — see css/mcp_status.css). */
 (function (window) {
   'use strict';
 

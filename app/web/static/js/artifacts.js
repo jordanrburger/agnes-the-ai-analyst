@@ -126,6 +126,7 @@
     const titleInput = $("pub-new-title-input");
     const visibilitySelect = $("pub-new-visibility");
     const designSystemSelect = $("pub-new-design-system");
+    const contentSystemSelect = $("pub-new-content-system");
 
     // The mode switch is `ds.tabs(kind='button')` — the design system's own
     // tab strip, so "which half of this form am I filling in" looks the same
@@ -158,6 +159,11 @@
     }
 
     if (openBtn) openBtn.addEventListener("click", function () { reset(); openModal(modal); fileInput.focus(); });
+    if (new URLSearchParams(window.location.search).get("new") === "1") {
+      reset();
+      openModal(modal);
+      fileInput.focus();
+    }
     if (cancelBtn) cancelBtn.addEventListener("click", function () { closeModal(modal); });
     modal.addEventListener("click", function (e) { if (e.target === modal) closeModal(modal); });
     if (uploadModeBtn) uploadModeBtn.addEventListener("click", function () { setMode("upload"); });
@@ -187,6 +193,7 @@
         visibility: visibilitySelect.value,
         design_system: designSystemSelect.value || null,
       };
+      if (contentSystemSelect && contentSystemSelect.value) payload.content_system = contentSystemSelect.value;
       try {
         const uploading = uploadModeBtn.getAttribute("aria-selected") === "true";
         if (uploading) {
@@ -242,7 +249,7 @@
       setBusy(submitBtn, false, "Create");
     }
 
-    if (openBtn) openBtn.addEventListener("click", function () { reset(); openModal(modal); slugInput.focus(); });
+    if (openBtn) openBtn.addEventListener("click", function () { reset(); openModal(modal); const aiCopy = $("ds-new-ai-copy"); if (aiCopy) aiCopy.focus(); });
     if (cancelBtn) cancelBtn.addEventListener("click", function () { closeModal(modal); });
     modal.addEventListener("click", function (e) { if (e.target === modal) closeModal(modal); });
 
@@ -284,9 +291,15 @@
         }
         const body = await res.json();
         const added = (body.imported || []).length;
-        toast("success", added
-          ? "Imported " + added + " design system" + (added === 1 ? "" : "s")
-          : "Every starter design system was already here");
+        const upgraded = (body.upgraded || []).length;
+        const conflicts = (body.conflicts || []).length;
+        const parts = [];
+        if (added) parts.push("imported " + added);
+        if (upgraded) parts.push("updated " + upgraded);
+        if (conflicts) parts.push(conflicts + " left alone because they were changed");
+        toast("success", parts.length
+          ? "Starter design systems: " + parts.join(", ")
+          : "Every starter design system was already current");
         window.location.reload();
       } catch (e) {
         await window.alertModal("Could not import the starter design systems: " + (e && e.message ? e.message : e));
@@ -500,7 +513,7 @@
     // name/actions row is scrolled out of view.
     (function stickyBar() {
       const bar = $("pd-stickybar");
-      const heroBar = document.querySelector(".detail-hero__bar");
+      const heroBar = document.querySelector(".detail-hero__title-row");
       if (!bar || !heroBar || !("IntersectionObserver" in window)) return;
       new IntersectionObserver(function (entries) {
         const hidden = !entries[0].isIntersecting;
@@ -869,8 +882,28 @@
     }
 
     // For readers — what a reader sees on the document itself: presentation
-    // mode and the reader menu. Same PATCH endpoint as Lifecycle, its own
-    // Save (fix round: moved out of Lifecycle and People & access, 2026-09-26).
+    // mode, the document menu, and which of the menu's shortcuts show. Same
+    // PATCH endpoint as Lifecycle, its own Save (fix round: moved out of
+    // Lifecycle and People & access, 2026-09-26; Menu shortcuts fieldset
+    // added 2026-09-28).
+    const menuItemsFieldset = $("pd-menu-items");
+    const readerMenuBox = $("pd-reader-menu");
+    // The master checkbox toggles the fieldset's own `disabled` rather than
+    // each checkbox's: the browser cascades that to every control inside it
+    // and remembers each one's checked state on its own, so re-enabling
+    // never needs JS to restore anything.
+    if (readerMenuBox && menuItemsFieldset) {
+      readerMenuBox.addEventListener("change", function () {
+        menuItemsFieldset.disabled = !readerMenuBox.checked;
+      });
+    }
+    const showAllBtn = $("pd-menu-items-show-all");
+    if (showAllBtn && menuItemsFieldset) {
+      // Client-side only — nothing is saved until the Save click below.
+      showAllBtn.addEventListener("click", function () {
+        menuItemsFieldset.querySelectorAll("[data-menu-item]").forEach(function (box) { box.checked = true; });
+      });
+    }
     const saveReadersBtn = $("pd-save-readers");
     if (saveReadersBtn) saveReadersBtn.addEventListener("click", async function () {
       setBusy(saveReadersBtn, true, "Saving…");
@@ -878,8 +911,16 @@
         const body = {};
         const presentationSelect = $("pd-presentation");
         if (presentationSelect) body.presentation = presentationSelect.value;
-        const readerMenuBox = $("pd-reader-menu");
         if (readerMenuBox) body.reader_menu = readerMenuBox.checked;
+        // The deny-list (`reader_menu_hidden`): every declared shortcut
+        // whose checkbox is unchecked, in the fieldset's own (canonical)
+        // order — always sent alongside `reader_menu` so unchecking a
+        // shortcut without touching the master still saves.
+        if (menuItemsFieldset) {
+          body.reader_menu_hidden = Array.from(menuItemsFieldset.querySelectorAll("[data-menu-item]"))
+            .filter(function (box) { return !box.checked; })
+            .map(function (box) { return box.getAttribute("data-menu-item"); });
+        }
         const res = await patchJSON(base, body);
         if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save")); return; }
         toast("success", "Saved");
@@ -899,6 +940,13 @@
     const chatAgentSelect = $("pd-chat-agent");
     const chatEnabledInitial = chatEnabledBox ? chatEnabledBox.checked : false;
     const chatAgentInitial = chatAgentSelect ? chatAgentSelect.value : "";
+    // Suggested questions (issue #2983): one per line in the textarea; blank
+    // lines are dropped, the server trims, dedupes and bounds the rest. Sent
+    // only when the list changed (an empty list clears it).
+    const chatQuestionsBox = $("pd-chat-questions");
+    const readChatQuestions = () => (chatQuestionsBox ? chatQuestionsBox.value : "")
+      .split(/\r?\n/).map((q) => q.trim()).filter(Boolean);
+    const chatQuestionsInitial = readChatQuestions().join("\n");
     if (saveChatBtn) saveChatBtn.addEventListener("click", async function () {
       setBusy(saveChatBtn, true, "Saving…");
       try {
@@ -907,6 +955,10 @@
         if (chatAgentSelect && chatAgentSelect.value !== chatAgentInitial) {
           // "" is the None option: an explicit null clears the pin.
           body.chat_agent_id = chatAgentSelect.value === "" ? null : chatAgentSelect.value;
+        }
+        if (chatQuestionsBox) {
+          const questions = readChatQuestions();
+          if (questions.join("\n") !== chatQuestionsInitial) body.chat_suggested_questions = questions;
         }
         if (Object.keys(body).length === 0) { toast("success", "Nothing to save"); return; }
         const res = await patchJSON(base, body);
@@ -955,6 +1007,7 @@
       const options = $("pd-access-add-options");
       const commentsOpenBox = $("pd-access-comments-open");
       const commentsVisibleBox = $("pd-access-comments-visible");
+      const formResponsesBox = $("pd-access-form-responses");
       const saveBtn = $("pd-access-save");
       const errEl = $("pd-access-err");
       const dirtyEl = $("pd-access-dirty");
@@ -966,10 +1019,12 @@
       const peopleAddInput = $("pd-people-add-input");
       const peopleAddBtn = $("pd-people-add");
       const peopleOptions = $("pd-people-add-options");
+      const peopleErrEl = $("pd-people-err");
       const initial = {
         reach: panel.dataset.reach,
         commentsOpen: commentsOpenBox ? commentsOpenBox.checked : null,
         commentsVisible: commentsVisibleBox ? commentsVisibleBox.checked : null,
+        formResponses: formResponsesBox ? formResponsesBox.checked : null,
       };
       const LEVELS = ["read", "contribute", "manage"];
       // The same words the server-rendered rows use (artifact_detail.html
@@ -1124,7 +1179,7 @@
           markDirty();
         });
       });
-      [commentsOpenBox, commentsVisibleBox].forEach(function (box) { if (box) box.addEventListener("change", markDirty); });
+      [commentsOpenBox, commentsVisibleBox, formResponsesBox].forEach(function (box) { if (box) box.addEventListener("change", markDirty); });
 
       // The refusal a reader of this page can act on, in words — the codes
       // the sharing/settings APIs answer with (`audience_exceeded` is a 409
@@ -1224,13 +1279,14 @@
       if (peopleAddInput) peopleAddInput.addEventListener("input", function () {
         const q = peopleAddInput.value.trim();
         if (peopleDebounce) window.clearTimeout(peopleDebounce);
-        if (q.length < 2) { peopleResults = []; refreshPeopleOptions(); clearErr(errEl); return; }
+        if (q.length < 2) { peopleResults = []; refreshPeopleOptions(); clearErr(peopleErrEl); return; }
+        if (findPerson(q)) { clearErr(peopleErrEl); return; }
         peopleDebounce = window.setTimeout(function () {
           fetch("/api/artifacts/people?q=" + encodeURIComponent(q) + "&limit=10", { credentials: "same-origin" })
             .then(function (r) {
               if (peopleAddInput.value.trim() !== q) return null;  // superseded by a later query
               if (r.status === 429) {
-                showErr(errEl, "Too many searches, try again in a minute.");
+                showErr(peopleErrEl, "Too many searches, try again in a minute.");
                 return [];
               }
               return r.ok ? r.json() : { data: [] };
@@ -1289,10 +1345,10 @@
         if (!typed) { peopleAddInput.focus(); return; }
         const target = findPerson(typed);
         if (!target) {
-          showErr(errEl, "No person matches “" + typed + "”. Type at least 2 characters and pick one from the list.");
+          showErr(peopleErrEl, "No person matches “" + typed + "”. Type at least 2 characters and pick one from the list.");
           return;
         }
-        clearErr(errEl);
+        clearErr(peopleErrEl);
         const tr = newPersonRow(target);
         peopleTbody.insertBefore(tr, peopleEmptyRow);
         wirePersonRow(tr);
@@ -1330,6 +1386,7 @@
           const rules = {};
           if (commentsOpenBox && commentsOpenBox.checked !== initial.commentsOpen) rules.comments_open = commentsOpenBox.checked;
           if (commentsVisibleBox && commentsVisibleBox.checked !== initial.commentsVisible) rules.comments_visible = commentsVisibleBox.checked;
+          if (formResponsesBox && formResponsesBox.checked !== initial.formResponses) rules.form_responses = formResponsesBox.checked;
           if (Object.keys(rules).length) {
             const res = await patchJSON(base, rules);
             if (!res.ok) { fail("the comment settings", await refusal(res, "Request failed")); return; }
@@ -1908,6 +1965,11 @@
       const submitBtn = $("pd-comments-submit");
       const canManage = wrap.dataset.canManage === "true";
       const reviewUrl = wrap.dataset.reviewUrl || "";
+      // "Incorporate into a new version": the "Discuss in Agnes" address
+      // (`/chat?artifact=<share id>`), stamped by the router only for an
+      // Editor who may start a chat on an artifact that still takes a
+      // version. Empty → no such button on any row.
+      const foldUrl = wrap.dataset.foldUrl || "";
       const liveVersions = (wrap.dataset.liveVersions || "").split(",").filter(Boolean)
         .map(function (n) { return parseInt(n, 10); }).sort(function (a, b) { return b - a; });
 
@@ -1941,6 +2003,17 @@
       function actionsFor(row) {
         const bar = el("div", "pd-comments__actions");
         if (canManage && row.status === "open") {
+          if (foldUrl) {
+            // Same tab, and the link carries ONLY the comment id: the chat
+            // page fetches the comment as the signed-in user and builds the
+            // request from a fixed template, so nothing an author wrote —
+            // and nothing a crafted link says — becomes the message. The
+            // request is pre-filled there, never sent; the new version and
+            // the status change still go through the chat's approval cards.
+            const foldLink = el("a", "btn btn-secondary btn-sm", "Incorporate into a new version");
+            foldLink.href = foldUrl + "&comment=" + encodeURIComponent(row.id);
+            bar.appendChild(foldLink);
+          }
           if (liveVersions.length) {
             const sel = document.createElement("select");
             sel.setAttribute("aria-label", "Version that addressed it");

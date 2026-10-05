@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -15,6 +17,8 @@ from services.session_processors.usage_lib import (
     _aggregate_events,
 )
 from src.repository_errors import RequiresPostgresBackend
+
+logger = logging.getLogger(__name__)
 
 # Group-by buckets shared by the /telemetry/query endpoint. The first element
 # is the SQL expression, the second a stable alias the UI keys on.
@@ -319,6 +323,41 @@ class UsageRepository:
             "local_queries": int(totals[2] or 0),
             "snapshot_creates": int(totals[3] or 0),
         }
+
+    def table_usage_ranking(self, *, since: datetime, until: datetime, user_id: str | None = None) -> list[dict]:
+        table_id_expr = "lower(split_part(substr(resource, 7), ':as:', 1))"
+        failed_expr = "SUM(CASE WHEN result LIKE 'error%' THEN 1 ELSE 0 END)"
+        identity_keys = _registry_identity_keys(
+            [
+                {"id": r[0], "name": r[1], "source_type": r[2], "bucket": r[3], "source_table": r[4], "bq_fqn": r[5]}
+                for r in self.conn.execute(
+                    """SELECT id, name, source_type, bucket, source_table, bq_fqn
+                       FROM table_registry
+                       ORDER BY registered_at, id"""
+                ).fetchall()
+            ],
+            _configured_bq_data_project(),
+        )
+        where = (
+            "timestamp >= ? AND timestamp < ? AND action IN ('query.remote', 'query.local') AND resource LIKE 'table:%'"
+        )
+        args: list = [since, until]
+        if user_id is not None:
+            where += " AND user_id = ?"
+            args.append(user_id)
+        rows = self.conn.execute(
+            f"""SELECT {table_id_expr} AS table_id,
+                       COUNT(*) AS queries,
+                       {failed_expr} AS failed,
+                       0 AS scan_bytes,
+                       SUM(CASE WHEN action = 'query.remote' THEN 1 ELSE 0 END) AS remote,
+                       SUM(CASE WHEN action = 'query.local'  THEN 1 ELSE 0 END) AS local
+                FROM audit_log
+                WHERE {where}
+                GROUP BY table_id""",
+            args,
+        ).fetchall()
+        return _merge_top_tables(rows, identity_keys, 0)
 
     def telemetry_facets(self, since: datetime) -> dict:
         users = self.conn.execute(
@@ -893,6 +932,58 @@ class UsageRepository:
             }
             for r in rows
         ]
+
+    def sessions_priced_token_groups(self, filters: dict, *, unit: str | None = None) -> list[dict]:
+        if unit is not None and unit not in self._BUCKET_UNITS:
+            raise ValueError(f"unit must be one of {self._BUCKET_UNITS}, got {unit!r}")
+        where_sql, params = self._sessions_where(filters)
+        if unit is None:
+            bucket_expr = "CAST(NULL AS TIMESTAMP)"
+        else:
+            bucket_expr = f"date_trunc('{unit}', {self._anchor_col(filters.get('anchor'))})"
+        rows = self.conn.execute(
+            f"""SELECT {bucket_expr} AS bucket,
+                      primary_model,
+                      SUM(COALESCE(input_tokens, 0)),
+                      SUM(COALESCE(output_tokens, 0)),
+                      SUM(COALESCE(cache_read_tokens, 0)),
+                      SUM(COALESCE(cache_creation_tokens, 0)),
+                      SUM(CASE WHEN ({self._TOKENS_SUM}) > 0 THEN 1 ELSE 0 END)
+               FROM usage_session_summary WHERE {where_sql}
+               GROUP BY 1, 2 ORDER BY 1, 2""",
+            params,
+        ).fetchall()
+        return [
+            {
+                "bucket": r[0],
+                "model": r[1],
+                "basis": "primary_model",
+                "input_tokens": int(r[2] or 0),
+                "output_tokens": int(r[3] or 0),
+                "cache_read_tokens": int(r[4] or 0),
+                "cache_creation_tokens": int(r[5] or 0),
+                "measured_sessions": int(r[6] or 0),
+            }
+            for r in rows
+        ]
+
+    def sessions_cost_basis_counts(self, filters: dict, unpriced_models: list[str | None]) -> dict:
+        where_sql, params = self._sessions_where(filters)
+        named = [m for m in unpriced_models if m is not None]
+        terms = ["primary_model IS NULL"] if None in unpriced_models else []
+        if named:
+            terms.append(f"primary_model IN ({', '.join('?' for _ in named)})")
+        if not terms:
+            return {"per_model_sessions": 0, "default_priced_sessions": 0}
+        row = self.conn.execute(
+            f"""SELECT COUNT(*) FROM usage_session_summary
+               WHERE {where_sql} AND ({self._TOKENS_SUM}) > 0 AND ({" OR ".join(terms)})""",
+            [*params, *named],
+        ).fetchone()
+        return {"per_model_sessions": 0, "default_priced_sessions": int(row[0] or 0) if row else 0}
+
+    def sessions_model_split(self, session_files: list[str]) -> dict[str, list[dict]]:
+        return {}
 
     def sessions_duration_percentiles(self, filters: dict) -> dict:
         """``{p50, p95}`` of active seconds — ``None`` on an empty window.
@@ -1696,10 +1787,38 @@ class UsageRepository:
 
     def purge_for_session(self, session_file: str) -> int:
         """DELETE events + summary for one session — used on reprocess."""
-        r = self.conn.execute("DELETE FROM usage_events WHERE session_file = ?", [session_file])
-        events_deleted = r.rowcount if r.rowcount else 0
+        events = self.conn.execute(
+            "DELETE FROM usage_events WHERE session_file = ? RETURNING 1", [session_file]
+        ).fetchall()
         self.conn.execute("DELETE FROM usage_session_summary WHERE session_file = ?", [session_file])
-        return events_deleted
+        return len(events)
+
+    def session_keys_for_user(self, user_id: str, dir_names: Sequence[str] = ()) -> list[tuple[str, str]]:
+        prefixes = [f"{name}/" for name in dir_names if name]
+        where = ["user_id = ?"] + ["starts_with(session_file, ?)" for _ in prefixes]
+        rows = self.conn.execute(
+            f"SELECT session_file, session_id FROM usage_session_summary WHERE {' OR '.join(where)} "
+            "ORDER BY session_file",
+            [user_id, *prefixes],
+        ).fetchall()
+        return [(r[0], r[1]) for r in rows]
+
+    def session_ids_claimed_by_other_files(self, session_ids: Sequence[str], session_files: Sequence[str]) -> set[str]:
+        ids = [i for i in dict.fromkeys(session_ids) if i]
+        if not ids:
+            return set()
+        files = list(dict.fromkeys(session_files))
+        sql = (
+            f"SELECT DISTINCT session_id FROM usage_session_summary WHERE session_id IN ({','.join('?' for _ in ids)})"
+        )
+        if files:
+            sql += f" AND session_file NOT IN ({','.join('?' for _ in files)})"
+        return {r[0] for r in self.conn.execute(sql, [*ids, *files]).fetchall()}
+
+    def purge_for_user(self, user_id: str) -> int:
+        events = self.conn.execute("DELETE FROM usage_events WHERE user_id = ? RETURNING 1", [user_id]).fetchall()
+        self.conn.execute("DELETE FROM usage_session_summary WHERE user_id = ?", [user_id])
+        return len(events)
 
     def emit_server_event(
         self,
@@ -1807,37 +1926,71 @@ class UsageRepository:
             return None
         return {"id": r[0], "user_id": r[1], "username": r[2], "occurred_at": r[3], "props": _decode_props(r[4])}
 
-    def delete_older_than(self, days: int) -> int:
-        """Retention prune — DELETE events older than now - days."""
+    def delete_older_than(self, days: int, *, limit: int | None = None) -> int:
+        """Retention prune — DELETE events older than now - days.
+
+        ``limit`` bounds how many rows this ONE call deletes, oldest first (``None`` = every
+        expired row). Callers on this backend pass one because duckdb 1.5.2 aborts the whole
+        process at the next checkpoint when a single DELETE (nearly) empties a large
+        ``usage_events`` table (six secondary indexes; measured: leaving 0 or 1 of 300,000 rows
+        crashed 3 of 3, leaving 100 or more did not, and emptying a table of up to 150,000 rows
+        did not), so a bounded call keeps a big backlog off that path and the backlog drains
+        over successive calls. Postgres has no such limit.
+        """
+        if limit is not None and limit < 1:
+            raise ValueError("limit must be at least 1, or None for no limit")
         # DuckDB DELETE without RETURNING reports rowcount = -1, so count the
         # RETURNING rows instead (matches reset_all / the other delete methods).
-        rows = self.conn.execute(
-            """
-            DELETE FROM usage_events
-            WHERE occurred_at < (CURRENT_TIMESTAMP - INTERVAL (?) DAY)
-            RETURNING 1
-            """,
-            [days],
-        ).fetchall()
+        if limit is None:
+            rows = self.conn.execute(
+                """
+                DELETE FROM usage_events
+                WHERE occurred_at < (CURRENT_TIMESTAMP - INTERVAL (?) DAY)
+                RETURNING 1
+                """,
+                [days],
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                """
+                DELETE FROM usage_events
+                WHERE id IN (
+                    SELECT id FROM usage_events
+                    WHERE occurred_at < (CURRENT_TIMESTAMP - INTERVAL (?) DAY)
+                    ORDER BY occurred_at, id
+                    LIMIT ?
+                )
+                RETURNING 1
+                """,
+                [days, limit],
+            ).fetchall()
         return len(rows)
 
     def count_events(self) -> int:
         """Total usage_events row count."""
         return int(self.conn.execute("SELECT COUNT(*) FROM usage_events").fetchone()[0] or 0)
 
-    def reset_all(self, *, clear_processors: list[str] | None = None) -> dict[str, int]:
-        """Wipe all usage fact + rollup tables in ONE transaction, returning
-        per-table deleted counts.
+    _EVENTS_RESET_BATCH_SIZE = 50_000
 
-        When ``clear_processors`` is given, the matching
-        ``session_processor_state`` checkpoint rows are deleted in the SAME
-        transaction (reported under ``state_rows``). This keeps the
-        ``reprocess_usage`` admin reset all-or-nothing: clearing the rollups
-        without their processor checkpoints (or vice-versa) would leave the
-        scheduler inconsistent. ``session_processor_state`` isn't a usage table,
-        but it IS the checkpoint for the usage processors, so resetting both
-        together is a cohesive usage-domain operation."""
+    def reset_all(self, *, clear_processors: list[str] | None = None) -> dict[str, int]:
         out: dict[str, int] = {}
+
+        events_deleted = 0
+        while True:
+            deleted = self.conn.execute(
+                "DELETE FROM usage_events WHERE id IN (SELECT id FROM usage_events LIMIT ?) RETURNING 1",
+                [self._EVENTS_RESET_BATCH_SIZE],
+            ).fetchall()
+            n = len(deleted)
+            events_deleted += n
+            if n == 0:
+                break
+            try:
+                self.conn.cursor().execute("CHECKPOINT")
+            except Exception as exc:
+                logger.warning("reset_all: CHECKPOINT refused mid-batch (%s); continuing", exc)
+        out["events"] = events_deleted
+
         self.conn.execute("BEGIN")
         try:
             if clear_processors:
@@ -1848,7 +2001,6 @@ class UsageRepository:
                 ).fetchall()
                 out["state_rows"] = len(state_deleted)
             for key, table in (
-                ("events", "usage_events"),
                 ("session_summary", "usage_session_summary"),
                 ("tool_daily", "usage_tool_daily"),
                 ("marketplace_item_daily", "usage_marketplace_item_daily"),

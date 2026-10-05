@@ -1,0 +1,448 @@
+# Agnes
+
+The domain language of Agnes, grouped by area. Agnes is broad, so no area
+claims a generic word on its own: a stage or unit that belongs to one area
+carries that area's qualifier (**Claim Extraction**, not "extraction"; a
+**Store Item** is not an **Entity**).
+
+A change that introduces, renames or redefines a term updates this file in the
+same PR. How: the `agnes-domain-language` skill
+(`.claude/skills/agnes-domain-language/`).
+
+## Knowledge Graph
+
+Typed knowledge extracted from the Documents in Collections, where every
+assertion keeps the Document it came from and the verbatim Quote that
+supports it.
+
+**Knowledge Graph**:
+The graph of Entities and the Relationships between them, extracted from the Documents in Collections and filtered per caller by what each caller may read. "The graph" is the short form.
+_Avoid_: Fact graph, node graph, knowledge base
+
+**Entity**:
+A real-world thing the Knowledge Graph knows about, such as a company, a person or an engagement.
+_Avoid_: Fact, subject, object
+
+**Relationship**:
+A typed, directed connection between two Entities, such as one company being the client of an engagement.
+_Avoid_: Relation, link, fact
+
+**Node**:
+The Knowledge Graph's representation of one Entity. Use it when talking about the graph's structure (traversal, neighbours, hops); use Entity when talking about what it stands for.
+_Avoid_: Fact, vertex
+
+**Edge**:
+The Knowledge Graph's representation of one Relationship. Structural counterpart of Relationship, as Node is of Entity.
+_Avoid_: Link, fact
+
+**Attribute**:
+A named value an Entity or a Relationship carries, such as a company's revenue or the role in an engagement. Its value always comes from Claims; which Attributes each type carries is defined by the Ontology.
+_Avoid_: Attrs, property, field
+
+**Attribute Conflict**:
+Claims a caller may read, dated the same and most recent, that give different values for one Attribute. Seen per caller: a caller who can read only one side sees a single value.
+_Avoid_: Contradiction, conflict (unqualified)
+
+**Claim**:
+One Document asserting one thing about one Entity or Relationship, carried with the Quote that says it and the Document's date. The unit of evidence everything else in the graph is derived from.
+_Avoid_: Statement, fact, evidence
+
+**Quote**:
+The verbatim text of a Document that a Claim cites as its support.
+_Avoid_: Passage, snippet, excerpt
+
+**Fact**:
+Something the Knowledge Graph asserts to a given caller because at least one Claim they may read supports it; many Claims can support one Fact. Never stored on its own, so two callers can see different Facts.
+_Avoid_: Using "fact" for a Node, a table, or the extraction stage
+
+**Alias**:
+An identifier an Entity is known by and searched by; one Entity can have several, gathered by Entity Resolution. A caller sees only the Aliases that came from Collections they may read. An Alias is for matching, not for display: a name to show is an Attribute's job.
+_Avoid_: Natural key, slug, producer id, label, name
+
+**Correction**:
+An admin's verdict, always with a reason, on a whole Entity or Relationship that overrides what its Claims alone would show. Never made on a single Claim.
+_Avoid_: Override, flag, feedback
+
+**Wrong**:
+A Correction saying the graph asserts something false. Withheld from everyone, and Claim Producers are told so they stop producing it.
+_Avoid_: Rejected, invalid
+
+**Restricted**:
+A Correction saying something is true but must not be shown, such as a legal hold. Withheld from everyone, whatever their access.
+_Avoid_: Hidden, private, confidential
+
+**Revealed**:
+A Correction publishing knowledge that is not itself restricted, even though the Documents it came from are: the Entity or Relationship and its Aliases are shown to every signed-in user, while its Quotes and Documents stay withheld.
+_Avoid_: Public, published, unrestricted
+
+**Graph Review Item**:
+A question about the graph that a person has to decide, such as a possible duplicate Entity or an Attribute Conflict.
+_Avoid_: Review item (unqualified)
+
+A semantic model's **relationship** (a join between two datasets) is a
+different concept from a Knowledge Graph **Relationship**, even though an
+Ontology is stored as a semantic model.
+
+### Ontology
+
+**Ontology**:
+The shared definition of which Entity Types and Relationship Types exist, and which Attributes and evidence each is expected to have. Claim Extraction may not go beyond it: information that fits no type or Attribute is dropped, and the Ontology changes only by a human decision.
+_Avoid_: Schema (only as loose shorthand), taxonomy
+
+**Entity Type**:
+A kind of Entity the Ontology defines, such as Company or Person. Every Node has exactly one.
+_Avoid_: Node type, fact type, class
+
+**Relationship Type**:
+A kind of Relationship the Ontology defines, naming which Entity Types it connects. Every Edge has exactly one.
+_Avoid_: Edge type, relation type, predicate
+
+**Ontology Curation** _(not built yet)_:
+Deciding changes to the Ontology based on what the Knowledge Graph holds, and consolidating Attribute Conflicts.
+_Avoid_: Ontology sync, ontology update
+
+**Entity Resolution**:
+Deciding that two mentions, or two Nodes, denote the same real-world Entity.
+_Avoid_: Dedup, merging (as the name of the concept)
+
+### Filling the graph
+
+**Claim Extraction**:
+Reading Documents with an LLM against the Ontology to produce Claims.
+_Avoid_: Extraction (unqualified), facts extraction, knowledge extraction
+
+**Claim Extraction Pass**:
+One execution of Claim Extraction over a set of Documents.
+_Avoid_: Facts pass, run, job
+
+**Claim Producer**:
+Anything that sends Claims to Graph Ingest: Agnes's own Claim Extraction or an external pipeline.
+_Avoid_: Producer (unqualified), caller, crawler
+
+**Graph Ingest**:
+Accepting Claims from a Claim Producer into the Knowledge Graph, checking each against its Document before it is kept.
+_Avoid_: Ingest (unqualified), import
+
+**Graph Ingest Batch**:
+One delivery of Claims from a Claim Producer to Graph Ingest, with its own report of what was kept, deferred and rejected.
+_Avoid_: Ingest run, run
+
+**Deferred Claim**:
+A Claim Graph Ingest holds back because its Document is known but not yet ready to check the Quote against; the Claim Producer sends it again later.
+_Avoid_: Pending claim
+
+**Rejected Claim**:
+A Claim Graph Ingest refuses because its Document is unknown or its Quote is not found verbatim in it. Unlike a Deferred Claim, it is not expected back on its own: sending it again helps only once the cause is fixed, such as the missing Document arriving.
+_Avoid_: Rejected fact
+
+## Collections
+
+**Collection**:
+A named set of Documents a caller can be granted access to; the unit the Knowledge Graph's evidence is scoped by.
+_Avoid_: Corpus, file corpus
+
+**Document**:
+One file in a Collection, either uploaded by a person or brought in by Document Intake; a Collection fed by a Scope accepts no uploads.
+_Avoid_: File, corpus file, item, source document
+
+**Chunk**:
+A piece of a Document's text, the unit Collections are searched by.
+_Avoid_: Passage, segment
+
+### Audience Tiers
+
+**Tiered Collection**:
+A Collection whose Scope defines Audience Tiers, so being able to read the Collection is not enough to see everything in it.
+_Avoid_: Tiered corpus, tiered scope
+
+**Audience Tier**:
+A named, ranked group of readers of a Tiered Collection, such as `full` or `redacted`, defined by an admin on the Scope and mapped to Agnes groups. A reader of a tier also sees everything written for the tiers below it; a reader holds every tier whose groups they belong to, and admins hold all of them.
+_Avoid_: Audience (unqualified), audience class, tier (unqualified), label, sensitivity
+
+**Most Privileged Tier**:
+The highest Audience Tier of a Tiered Collection; only its readers and admins get the Collection's document text itself, everyone else sees Claims and listings only.
+_Avoid_: Top class, top tier
+
+**Least Privileged Tier**:
+The lowest Audience Tier of a Tiered Collection; the one an agent or a co-session gets unless an Audience Tier Pin says otherwise.
+_Avoid_: Default class, lowest class
+
+**Audience Tier Pin**:
+An admin's choice to give an agent a higher Audience Tier than the Least Privileged one for one Tiered Collection, honoured only while the agent's owner still holds that tier or a higher one.
+_Avoid_: Class pin
+
+**Tiered Claim**:
+A Claim written for one Audience Tier. Tiered Claims from the same Document about the same Entity or Relationship are versions of each other, and a reader sees the version for the highest tier they hold.
+_Avoid_: Claim variant, tagged claim
+
+**Untiered Claim**:
+A Claim written for no Audience Tier. Normal in a Collection that is not tiered; in a Tiered Collection, Audience Isolation decides who sees it.
+_Avoid_: Untagged claim
+
+**Audience Isolation**:
+The instance-wide choice of how strictly Audience Tiers are kept apart: **Strict** (a leak across tiers must be impossible, so anything whose tier is unknown is withheld) or **Best Effort** (a leak should be unlikely). Strict is the default.
+_Avoid_: Guarantee mode, leak guarantee, cross-audience-leak posture
+
+### Document Intake
+
+**Document Intake**:
+Bringing Documents from an external system into Collections: crawling, converting, optionally anonymizing, and indexing them.
+_Avoid_: Extraction, ingest
+
+**Connection**:
+A configured link to one external document system, such as a SharePoint site.
+_Avoid_: Data source (that means a table source), source
+
+**Scope**:
+The part of a Connection, a drive or a folder, whose Documents Document Intake brings into exactly one Collection. One Collection can be fed by several Scopes, from one Connection or several.
+_Avoid_: Source scope, mapping
+
+**Permission Zone**:
+A folder inside a mirrored Scope whose source permissions differ from the Scope's, found automatically and given its own Collection so each Collection keeps one set of permissions. Permission Zones can nest; the deepest one wins.
+_Avoid_: Zone (unqualified), subtree, sub-scope
+
+**Crawl**:
+One execution of Document Intake for a Connection.
+_Avoid_: Extraction run, run
+
+**Shard**:
+One slice of a Crawl that covers one drive or folder, run in parallel with its siblings; a single remainder Shard covers everything the others do not.
+_Avoid_: Split, child run, parallel crawl
+
+## Store
+
+**Store**:
+The community marketplace where any signed-in user uploads their own skills, agents and plugins, gets them reviewed, and shares them; other users install, rate and vote on them.
+_Avoid_: Flea Market
+
+**Store Item**:
+One skill, agent or plugin uploaded to the Store, with its versions, review status and votes.
+_Avoid_: Entity, store entity
+
+**Content system (Store)**:
+A Store Item that is a skill carrying a content system: exactly one `SKILL.md`, generated by Agnes from one `content-system.json`, and nothing else. It is published from the payload, never from a hand-written `SKILL.md`, and keeps the name it was published with.
+_Avoid_: Writing skill, template skill
+
+**Held Review**:
+A Store Item's automated review that has not started because no LLM provider was ready when it was submitted or released; it waits for an admin to retry it or override it. A review that has started and not finished is **In flight**, and an admin cannot start a second one.
+_Avoid_: Stuck review, paused review
+
+## Artifacts
+
+**Artifact**:
+A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments.
+_Avoid_: Publication, page, report (as the name of the thing)
+
+**Artifact Object Store**:
+Where an instance keeps the files of every Artifact: an S3-compatible bucket, a Google Cloud Storage bucket or a directory on the server's disk. Its access keys, when it needs any, are its object store credentials: an admin sets them and Agnes never shows them again.
+_Avoid_: Store (the community marketplace), artifact storage, blob store
+
+**Design system**:
+A versioned brand kit for Artifacts: design tokens, role aliases, components, and written guidance on how a document in that brand looks. An Artifact version records the design-system version it was authored against; a new version keeps its base version's design system unless the publish replaces or removes it.
+_Avoid_: Theme (that is the Agnes UI's colour scheme), brand kit, template (as the name)
+
+**Content system**:
+A versioned guide to a document's structure and wording: its outline (sections in order, each with the question it answers and a word budget), the method for writing it, its voice and banned phrases, and a checklist. It says how an Artifact is composed and written, as a Design system says how it looks; the two are independent. Built-in ones are referenced as `agnes/<slug>@<n>`, Store ones as `<store item id>@<version>`. An Artifact version records the content system it follows, pinned by digest; a new version keeps its base version's content system unless the publish replaces or removes it. A content system authorises nothing: it shapes the document, never what the agent may do.
+_Avoid_: Template, recipe (an SQL query template), writing style, playbook, document type
+
+**Decision**:
+A record on one Artifact of something decided about it: what was decided and why, its outcome (accepted, rejected or deferred), who decided and when, and the comments it came from. Editors record Decisions and every reader of the Artifact sees them; a later accepted Decision can replace an earlier one, which then reads as superseded. A Decision is a record beside the document and never changes it.
+_Avoid_: Resolution, verdict, ruling, version note (a note describes a version; a Decision is its own record)
+
+**Form response**:
+An answer a reader sends from a form built into an Artifact, after confirming it in a window Agnes controls. It is stored as a document comment marked as a form answer, so it follows the Artifact's comment rules; a person's latest answer that has not been withdrawn is their current one. Off until an Editor turns on the Artifact's form responses setting.
+_Avoid_: Submission (a Store Item is submitted for review), survey result, vote
+
+**Knowledge map**:
+What an Artifact is tied to: the artifacts it is related to (linked by an Editor), the artifacts it references, the artifacts that reference it, and its Decisions. Shown as a map or a list in the Knowledge map card and read with `agnes artifact connections`. Not the Knowledge Graph (Entities extracted from Collections), and not Links to share, which are the URLs where the Artifact itself can be opened.
+_Avoid_: Knowledge graph (that is a different thing), Links (alone), context, relations
+
+**People filter**:
+The control on an Artifact's review page that narrows the comment threads to those the chosen people wrote or replied to; a mention alone does not count. It combines with the status filter and works only over the comments the viewer may already see.
+_Avoid_: Author filter (a person who only replied also matches), user filter
+
+**Topic**:
+A subject an Artifact is about, taken from the keywords of its latest version, lower-cased and tidied, with a few filler words ignored. A list row shows at most two Topics, and filtering by one narrows the list to the Artifacts that carry it.
+_Avoid_: Tag or Label (a Label is private to one person and set by them; a Topic comes from the document), keyword (as the name shown to users)
+
+**Made by my agents**:
+The Artifacts list view of everything that one of your own agents published. It appears only when you have at least one such Artifact.
+_Avoid_: Agent artifacts, bot artifacts
+
+**UI preview**:
+An opt-in alternative version of a page that an admin can switch on, which people try beside the current page and rate with a thumbs up or down and an optional comment. The Artifacts list preview is the first one; the current page stays available throughout.
+_Avoid_: Beta, experiment, feature flag (a UI preview is one page, and the rating is part of it)
+
+**Mention**:
+A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
+_Avoid_: Tag, ping
+
+## Memory
+
+What Agnes keeps between conversations, in two separate stores. Corporate Memory is the organization's shared knowledge, reviewed before any agent is given it. A Memory Notebook holds what one agent keeps for the person it works for. Nothing crosses between them on its own: a Memory Note never becomes organizational knowledge without going through Corporate Memory's review, and organizational knowledge is never stored as a note. Where the two disagree on a definition, metric or business rule, the organization's knowledge wins; a note only shapes how answers are presented and what a person focuses on.
+
+**Corporate Memory**:
+The organization's shared knowledge about how to read its data — rules, caveats, known pitfalls — curated and reviewed, and given to every agent that may use it.
+_Avoid_: Knowledge base (alone), shared memory, memory (alone)
+
+**Memory Signal**:
+A sign, found by session analysis in a conversation, that knowledge about the organization was taught, corrected, discovered after a long search, or found missing — stored with a verbatim quote as evidence. Input to Corporate Memory, never delivered to agents on its own.
+_Avoid_: Signal (alone), lesson, insight
+
+**Memory Notebook**:
+An agent's private set of Memory Notes, kept between conversations and used only by that agent; its owner can inspect and curate it. The owner decides whether the agent may write to it: not at all, by proposing notes for approval, or directly.
+_Avoid_: Agent memory (alone), memory (alone; corporate memory is the organization's shared knowledge, a different thing), knowledge base
+
+**Memory Note**:
+One short statement in a Memory Notebook, such as a standing preference for how answers should look or what a person works on. A note the agent proposes is either Stated (the person said it outright) or Observed (the agent noticed it across a conversation and says what it saw). A note counts only once it is active, and it may replace an older note, which is retired when the replacement becomes active.
+_Avoid_: Memory (for one item), fact, preference, Decision
+
+**User Memory**:
+The Memory Notebook of a person's default agent, as their own conversations with it use it: the active notes are read when a conversation starts, and the agent may propose new ones. It exists only on an instance that turned it on; a person can turn it off for themselves, and can start a single conversation without it.
+_Avoid_: Personalization, profile, chat history, long-term memory
+
+**Conversation without memory**:
+A conversation the person started with memory off: it loads none of their Memory Notes and the agent proposes none. The choice is made before the first message and cannot change afterwards.
+_Avoid_: Incognito chat, private chat (it is saved like any other), temporary chat
+
+## Agent Wallet
+
+**Agent Wallet**:
+The instance's operating wallet agents pay from.
+_Avoid_: Account, purse, treasury (the company's own wallet outside Agnes)
+
+**Spending Allowance**:
+A user's daily and monthly limit on what agents may spend on their behalf.
+_Avoid_: Quota, budget (alone)
+
+**Spending Mandate**:
+The amount, task, expiry and optional per-purchase cap a user gives an agent or one run; the whole authorization to spend.
+_Avoid_: Grant, approval, budget (alone)
+
+**Funding User**:
+The human whose session a Wallet Purchase runs in; their Spending Mandate and Spending Allowance pay.
+_Avoid_: Payer (that is the wallet address on chain)
+
+**Wallet Purchase**:
+One paid request, from reservation to settlement.
+_Avoid_: Payment (alone), transaction (the on-chain record)
+
+**Merchant**:
+An x402 service an agent paid, identified by origin, payee address and network.
+_Avoid_: Provider, vendor, seller
+
+**Access Adapter**:
+Agnes's reviewed description of how one Merchant sells access: where to buy it, where the credential is in the answer, and which endpoint and tools it opens. An agent can buy access only through one.
+_Avoid_: Integration, plugin, connector (that is a data source)
+
+**Purchased Access**:
+Prepaid access an agent bought from a Merchant through an Access Adapter; Agnes keeps the credential, and the agent and whoever it is shared with call the Merchant's tools through Agnes.
+_Avoid_: Subscription, license, account
+
+**Access Usage**:
+The record of each call made through a Purchased Access: who called which tool, when, and how it ended. It counts calls, not money.
+_Avoid_: Consumption, spend (call counts are not costs)
+
+**Service Discovery**:
+Searching the x402 Catalog for paid services the Agent Wallet can pay; a listing is not an endorsement.
+_Avoid_: Marketplace, store
+
+**x402 Catalog**:
+Agnes's hourly copy of the public x402 Bazaar listing that Service Discovery searches.
+_Avoid_: Registry, directory
+
+**Settlement**:
+The on-chain transfer that completes a Wallet Purchase, proven by its receipt.
+_Avoid_: Confirmation
+
+**Payment State**:
+Where a Wallet Purchase's money stands: reserved, signed, settled or released. Released returns the reservation and is not a refund.
+_Avoid_: Status (alone), payment result
+
+**Pending Purchases**:
+Wallet Purchases that are reserved or signed but neither settled nor released; the signed ones are a subset that can still settle.
+_Avoid_: Outstanding, open payments
+
+**Delivery Outcome**:
+What the Merchant answered a Wallet Purchase's request — a response, an error, no response, or not sent — independent of its Payment State and of whether Agnes kept the response body.
+_Avoid_: Success, result, delivery status
+
+**Wallet Reconciliation**:
+Proving the Agent Wallet's ledger against the chain for a period: opening balance plus deposits, minus settled and unexplained outflows, plus or minus adjustments, gives the closing balance, dated by the chain and compared with the balance the chain reports.
+_Avoid_: Balance check, audit
+
+**Unreconciled Difference**:
+The chain balance minus the ledger balance, given only while Wallet Reconciliation is current; pending purchases and deposits not read yet make it non-zero without any money being lost.
+_Avoid_: Unexplained difference, discrepancy
+
+**Wallet Notice**:
+A recorded alert about the Agent Wallet that a person acknowledges and resolves; it stays until someone resolves it.
+_Avoid_: Alert (alone), notification (the delivery of a notice)
+
+**Needs action**:
+The Overview list of Live Conditions and unresolved Wallet Notices about a condition or an investigation, whatever their age.
+_Avoid_: Attention queue, alerts
+
+**Recent activity**:
+The Overview list of Wallet Notices that only inform, from the attention window, resolved or not.
+_Avoid_: Feed, history
+
+**Live Condition**:
+An ongoing state of the Agent Wallet detected now — low balance, a halted scan, an overdue settlement — that ends by itself when the state ends and cannot be acknowledged.
+_Avoid_: Alert, incident, Wallet Notice
+
+**Finance Reader**:
+A person who may read and export Agent Wallet records but cannot use any control.
+_Avoid_: Auditor, viewer, controller (as a role name)
+
+**Agent Wallet investigator**:
+A person who may read and export Agent Wallet records and acknowledge or resolve its notices but cannot use any spending control.
+_Avoid_: Analyst, finance operator
+
+**Remaining Exposure**:
+The pending money a control does not stop — signed Wallet Purchases that can still settle after a freeze, block or revocation.
+_Avoid_: Risk, outstanding amount
+
+## Session Telemetry
+
+Coding-agent sessions Agnes receives over OpenTelemetry.
+
+**Client Identity**:
+Who a coding-agent client says it is — an account id, an e-mail, or an install id — recorded when a session arrives with a shared token. An admin assigns it to an account.
+_Avoid_: user, device
+
+**Claimed Owner**:
+The account a session is attributed to on a client's word (an e-mail sent with a shared token), not on a person's own token. Replaced when the person's own token or upload arrives.
+_Avoid_: verified owner, assumed owner
+
+**Telemetry Token**:
+A token that only the session telemetry endpoint accepts. The only token that may never expire.
+_Avoid_: OTEL key, ingest key
+
+## Access
+
+Who may reach what in Agnes, and where the groups that decide it come from.
+
+**Group Source**:
+A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace or Okta. It only reads; it never changes the directory.
+_Avoid_: Group sync provider, directory connector, source
+
+## Usage
+
+What a person's sessions consumed and what that is worth.
+
+**Estimated Cost**:
+The dollar value of usage, priced from Agnes's price table for each model. It is an estimate, not a bill, and a subscription is not priced per token.
+_Avoid_: Spend, bill, charge
+
+**Unknown Cost**:
+The cost of usage on a model Agnes has no price for. It is shown as unknown, never as zero, and a total that includes it is marked incomplete (`cost_complete: false`).
+_Avoid_: Free, zero-cost, unpriced estimate
+
+## CLI
+
+The `agnes` command-line tool an analyst runs on their own computer.
+
+**CLI profile**:
+A named pairing of an Agnes instance and a sign-in that the `agnes` command-line tool keeps side by side with others; `default` is the one a single-instance user already has. A workspace stays bound to the profile it was set up with.
+_Avoid_: Context, connection, account, configuration, instance (as the name of the profile — an instance is the server)

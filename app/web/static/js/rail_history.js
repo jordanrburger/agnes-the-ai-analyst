@@ -264,25 +264,28 @@
       li.dataset.pinned = "1";
       li.classList.add("is-pinned");
     }
-    li.title = s.title || `Untitled · ${s.id}`;
-    li.setAttribute("role", "button");
-    li.tabIndex = 0;
-    li.setAttribute("aria-label", `Open ${s.title || "untitled conversation"}`);
-    const go = () => {
-      window.location.href = `/chat?session=${encodeURIComponent(s.id)}`;
-    };
-    li.addEventListener("click", go);
-    li.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        go();
-      }
-    });
+    // Both carry the agent as well: the mark appended below is aria-hidden,
+    // so this is where a monogram becomes a name — on hover, and for AT.
+    const describe =
+      (window.agentMark && window.agentMark.describe) || ((_s, t) => t);
+    const link = document.createElement("a");
+    link.className = "cloud-chat-list-link";
+    link.href = `/chat?session=${encodeURIComponent(s.id)}`;
+    link.title = describe(s, s.title || `Untitled · ${s.id}`);
+    link.setAttribute("aria-label", describe(s, s.title || "Untitled chat"));
+    li.appendChild(link);
+
+    // WHO answered. Same component chat.js uses, so the row this file draws on
+    // /library and the row chat.js draws on /chat are the same row — which is
+    // the whole reason the mark is a shared component and the monogram is
+    // derived on the server (js/components/agent_mark.js).
+    const mark = window.agentMark && window.agentMark.el(s);
+    if (mark) link.appendChild(mark);
 
     const label = document.createElement("span");
     label.className = "cloud-chat-list-label";
     label.textContent = s.title || "Untitled chat";
-    li.appendChild(label);
+    link.appendChild(label);
 
     // Live status dot, from the same owner chat.js's copy of this renderer
     // calls (js/chat_session_status.js) — the whole point of having one owner
@@ -296,7 +299,16 @@
       badge.className = "cloud-chat-surface-badge";
       badge.textContent = "Slack";
       badge.setAttribute("aria-hidden", "true");
-      li.appendChild(badge);
+      link.appendChild(badge);
+    } else if (s.unattended) {
+      // "You didn't start this" — a scheduled run or a delegation. These are
+      // filtered out of the recent feed below; the pill is for the ones that
+      // reach the rail anyway, by being pinned.
+      const badge = document.createElement("span");
+      badge.className = "chat-origin-badge";
+      badge.textContent = "Automated";
+      badge.setAttribute("aria-hidden", "true");
+      link.appendChild(badge);
     }
 
     // Pinned-state indicator. NOT a control — the pin ACTION lives in the row
@@ -308,7 +320,7 @@
       flag.className = "cloud-chat-pin-flag";
       flag.setAttribute("aria-hidden", "true");
       flag.innerHTML = PIN_SVG;
-      li.appendChild(flag);
+      link.appendChild(flag);
     }
 
     // One "⋮" for all three row actions (Pin/Unpin · Rename · Archive). Inline
@@ -345,7 +357,19 @@
     // the count) keeps the row.
     const shown = sessions.filter((s) => s.message_count !== 0);
     const pinned = pinnedList ? shown.filter((s) => s.pinned) : [];
-    const dated = pinnedList ? shown.filter((s) => !s.pinned) : shown;
+    const dated = (pinnedList ? shown.filter((s) => !s.pinned) : shown).filter(
+      // Conversations the caller never started — a scheduled run, or one agent
+      // delegating to another. Both create a real `Surface.API` session owned
+      // by the caller, so they have always appeared here looking exactly like
+      // work someone did. One agent on a daily schedule makes thirty a month
+      // against a five-row feed whose job is "put me back into what I was
+      // doing", so they are kept out of it and stay on /chats, which has a
+      // filter and a search box. A PIN still wins (it is handled above, and is
+      // an explicit "keep this in front of me"). chat.js mirrors this in
+      // `_isBackgroundRun`, which additionally exempts the OPEN conversation —
+      // a page this file draws has no open conversation to exempt.
+      (s) => !s.unattended,
+    );
     if (pinnedList) {
       pinnedList.innerHTML = "";
       for (const s of pinned) pinnedList.appendChild(makeRow(s));

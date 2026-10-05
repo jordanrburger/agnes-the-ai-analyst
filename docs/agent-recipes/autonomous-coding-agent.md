@@ -58,6 +58,10 @@ session_analysis:
   enabled: true                   # optional: outcomes feed the success verdicts
 ```
 
+On the kai engine the limits are also capped by the engine's own bounds
+(1000 turns, 7200 s per tool call, 1000 USD per turn): a higher ceiling is
+accepted by Agnes, but the claim sent to the engine is clamped to them.
+
 - **Sandbox image with your tools.** Build an image FROM the stock sandbox
   image with what the agent needs (for example `uv` and your project's CLI;
   `gh` is not needed because GitHub goes through MCP and git through the

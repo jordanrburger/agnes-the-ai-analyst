@@ -93,9 +93,19 @@ def test_the_deep_link_prefills_but_never_sends():
     assert "value.trim()" in prefill
 
     deep_link = _slice(_chat(), "const _artifactId = _takeArtifactIdFromUrl();", "initChatOnboarding(")
-    assert "_prefillArtifactStarter()" in deep_link
+    assert "_prefillArtifactStarter(" in deep_link
+    # (Whether the Editor's suggested questions stand in for the starter is
+    # decided inside `_prefillArtifactStarter` — issue #2983,
+    # tests/test_suggested_questions_chips.py.)
     # Only once a session actually exists: `newChat` can swallow a failure.
-    assert "if (_artifactId && currentChatId) _prefillArtifactStarter();" in deep_link
+    # (The two arguments are the `&comment=` fold request's — see
+    # tests/test_artifacts_fold_comment.py; without one the starter is as before.)
+    # Pinned to the id `newChat` resolves with — the session it created —
+    # not to whatever conversation is current once its awaits settle.
+    assert (
+        "if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart);"
+        in deep_link
+    )
 
 
 def test_css_uses_design_tokens_only():
@@ -104,3 +114,20 @@ def test_css_uses_design_tokens_only():
     assert "var(--ds-" in block
     assert not re.search(r"#[0-9a-fA-F]{3,8}\b", block), "raw hex colour"
     assert "var(--primary)" not in block
+
+
+def test_the_version_reads_as_a_dot_separated_suffix():
+    body = _fn("_syncSubjectLine")
+    assert "`\\u00b7 v${subject.version}`" in body
+    assert "(v${" not in body
+
+
+def test_an_artifact_bound_conversation_hides_the_agent_picker_and_names_no_agent():
+    chat = _chat()
+    assert "if (_boundDiscussMeta()) return false;" in _fn("_pendingPickChangesAgent")
+    select = _fn("_syncAgentSelect")
+    assert "_boundDiscussMeta()" in select and "wrap.hidden = true" in select
+    identity = _fn("_syncAgentIdentity")
+    assert "ARTIFACT_BOUND_AGENT_LABEL" in identity
+    assert 'const ARTIFACT_BOUND_AGENT_LABEL = "About this artifact";' in chat
+    assert "_syncAgentSelect();" in _fn("_syncSubjectLine")

@@ -88,11 +88,12 @@ PR has merged.
    environment, including one that can't push tags):
 
    ```bash
-   gh workflow run tag-release.yml -f tag=vX.Y.Z
+   gh workflow run tag-release.yml -f tag=vX.Y.Z \
+     -f target=$(gh pr view <cut PR> --json mergeCommit --jq .mergeCommit.oid)
    ```
 
-   (omit `target` to default to `main`'s current HEAD — correct immediately
-   after the cut PR's merge, as long as nothing else has landed since). It
+   (name the cut's merge commit; `main`'s HEAD is wrong whenever anything
+   landed after the cut, including in the same merge-queue push). It
    validates server-side and is safe to re-dispatch. If dispatch genuinely
    isn't available, fall back to the local path:
 

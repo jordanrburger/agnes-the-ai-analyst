@@ -416,6 +416,7 @@ def test_lockable_paths_cover_every_credential_endpoint_from_2515():
             ("data_source", "keboola", "stack_url"),
             ("data_source", "databricks", "host"),
             ("support", "intake_url"),
+            ("observability", "otlp", "endpoint"),
         }
     )
 
@@ -799,3 +800,47 @@ def test_the_rendered_env_lines_are_quoted():
     )
     assert 'AGNES_CONFIG_ENDPOINT_LOCKS="data_source.keboola.stack_url=https://connection.example.com"' in rendered
     assert 'AGNES_LLM_BASE_URL_HOST_ALLOWLIST="litellm.example.com"' in rendered
+
+
+_IPV6_COLLECTOR_PIN = "observability.otlp.endpoint=http://[fd00::5]:4318"
+
+
+def _validation_pattern(var: str) -> str:
+    import re
+
+    variables = (MODULE / "variables.tf").read_text()
+    block = variables[variables.index(f'variable "{var}"') :]
+    block = block[: block.index("\n}\n")]
+    m = re.search(r'can\(regex\("(.+?)", var\.', block)
+    assert m, f"{var} has no validation regex"
+    return m.group(1).replace("\\\\", "\\")
+
+
+def test_terraform_accepts_a_pin_naming_an_ipv6_collector():
+    import re
+
+    assert re.match(_validation_pattern("config_endpoint_locks"), _IPV6_COLLECTOR_PIN)
+
+
+def test_an_ipv6_pin_survives_the_sourced_env_unchanged(tmp_path):
+    import shutil
+    import subprocess
+
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash is not available")
+    line = next(
+        line
+        for line in _render(config_endpoint_locks=_IPV6_COLLECTOR_PIN).splitlines()
+        if line.startswith("AGNES_CONFIG_ENDPOINT_LOCKS=")
+    )
+    (tmp_path / ".env").write_text(line + "\n")
+    proc = subprocess.run(
+        [bash, "-c", 'set -euo pipefail; set -a; . ./.env; set +a; printf "%s" "$AGNES_CONFIG_ENDPOINT_LOCKS"'],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout == _IPV6_COLLECTOR_PIN

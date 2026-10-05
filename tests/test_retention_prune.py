@@ -147,6 +147,66 @@ class TestPruneTrail:
         result = prune_trail("llm_calls", retention_days=10)
         assert result == {"pruned": 0, "skipped": False}
 
+    def test_dispatches_web_journeys_to_prune_older_than(self):
+        """web_journey_samples (#2951 phase 1) joins the same sweep, same
+        shape as chat_feedback/llm_calls above."""
+        from src.audit_retention import prune_trail
+
+        class _FakeRepo:
+            def prune_older_than(self, days):
+                return 5
+
+        result = prune_trail("web_journeys", retention_days=10, repo=_FakeRepo())
+        assert result == {"pruned": 5, "skipped": False}
+
+    def test_web_journeys_swallows_requires_postgres_backend(self, monkeypatch):
+        from src.audit_retention import prune_trail
+        from src.repositories import RequiresPostgresBackend
+
+        def _raise():
+            raise RequiresPostgresBackend("web_journey_samples")
+
+        monkeypatch.setattr("src.repositories.web_journeys_repo", _raise)
+        result = prune_trail("web_journeys", retention_days=10)
+        assert result == {"pruned": 0, "skipped": False}
+
+    def test_dispatches_client_sessions_to_prune_sessions(self):
+        from src.audit_retention import prune_trail
+
+        class _Repo:
+            def prune_sessions(self, days):
+                self.days = days
+                return 4
+
+        repo = _Repo()
+        assert prune_trail("client_sessions", retention_days=30, repo=repo) == {"pruned": 4, "skipped": False}
+        assert repo.days == 30
+
+    def test_dispatches_telemetry_batches_to_drop_batches_before(self):
+        from datetime import UTC, datetime, timedelta
+
+        from src.audit_retention import prune_trail
+
+        class _Repo:
+            def drop_batches_before(self, day):
+                self.day = day
+                return 2
+
+        repo = _Repo()
+        assert prune_trail("telemetry_batches", retention_days=7, repo=repo) == {"pruned": 2, "skipped": False}
+        assert repo.day == (datetime.now(UTC) - timedelta(days=7)).date()
+
+    @pytest.mark.parametrize("trail", ["client_sessions", "telemetry_batches"])
+    def test_session_telemetry_trails_swallow_requires_postgres_backend(self, monkeypatch, trail):
+        from src.audit_retention import prune_trail
+        from src.repositories import RequiresPostgresBackend
+
+        def _raise():
+            raise RequiresPostgresBackend("client_sessions")
+
+        monkeypatch.setattr("src.repositories.client_sessions_repo", _raise)
+        assert prune_trail(trail, retention_days=7) == {"pruned": 0, "skipped": False}
+
     def test_uses_repo_factory_by_default(self, monkeypatch):
         from src.audit_retention import prune_trail
 
@@ -172,6 +232,22 @@ class TestPruneTrail:
 
 
 class TestRunRetentionSweep:
+    def test_raw_batches_are_dropped_even_when_the_session_prune_fails(self, monkeypatch):
+        from src import audit_retention
+
+        dropped = []
+
+        def _fail(days, repo=None):
+            raise RuntimeError("session prune failed")
+
+        monkeypatch.setitem(audit_retention._TRAIL_PRUNERS, "client_sessions", _fail)
+        monkeypatch.setitem(
+            audit_retention._TRAIL_PRUNERS, "telemetry_batches", lambda days, repo=None: dropped.append(days) or 1
+        )
+        with pytest.raises(RuntimeError):
+            audit_retention.run_retention_sweep({"client_sessions": 30, "telemetry_batches": 7})
+        assert dropped == [7]
+
     def test_default_config_prunes_nothing(self):
         """The safe-default proof: an empty windows dict (every trail
         implicitly 0 = keep forever) must not touch any repo at all."""
@@ -184,6 +260,10 @@ class TestRunRetentionSweep:
             "agent_scope_snapshots": {"pruned": 0, "skipped": True},
             "llm_calls": {"pruned": 0, "skipped": True},
             "chat_feedback": {"pruned": 0, "skipped": True},
+            "web_journeys": {"pruned": 0, "skipped": True},
+            "session_transcripts": {"pruned": 0, "skipped": True},
+            "client_sessions": {"pruned": 0, "skipped": True},
+            "telemetry_batches": {"pruned": 0, "skipped": True},
         }
 
     def test_zero_windows_prunes_nothing(self):
@@ -223,7 +303,17 @@ class TestRunRetentionSweep:
 
         result = run_retention_sweep({"chat_messages": 30, "sync_history": 0})
         assert "chat_messages" not in result
-        assert set(result) == {"sync_history", "llm_usage", "agent_scope_snapshots", "llm_calls", "chat_feedback"}
+        assert set(result) == {
+            "sync_history",
+            "llm_usage",
+            "agent_scope_snapshots",
+            "llm_calls",
+            "chat_feedback",
+            "web_journeys",
+            "session_transcripts",
+            "client_sessions",
+            "telemetry_batches",
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -298,6 +388,40 @@ class TestRetentionDaysConfig:
         assert getattr(ic, getter_name)() == 0
 
 
+class TestWebJourneyRetentionDaysConfig:
+    """``get_web_journey_retention_days`` (#2951 phase 1) deliberately does
+    NOT share the zero-default parametrize above: unlike the opt-in-only
+    trails, its rows carry no content and no user id, so its default is a
+    bounded 90 days, not 0/off."""
+
+    def test_default_is_ninety(self, monkeypatch):
+        import app.instance_config as ic
+
+        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: default)
+        assert ic.get_web_journey_retention_days() == 90
+
+    def test_reads_configured_value(self, monkeypatch):
+        import app.instance_config as ic
+
+        def _get_value(*keys, default=None):
+            return 30 if keys == ("retention", "web_journeys_days") else default
+
+        monkeypatch.setattr(ic, "get_value", _get_value)
+        assert ic.get_web_journey_retention_days() == 30
+
+    def test_negative_value_clamped_to_zero(self, monkeypatch):
+        import app.instance_config as ic
+
+        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: -10)
+        assert ic.get_web_journey_retention_days() == 0
+
+    def test_invalid_value_falls_back_to_default(self, monkeypatch):
+        import app.instance_config as ic
+
+        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: "garbage")
+        assert ic.get_web_journey_retention_days() == 90
+
+
 class TestUsageEventsRetentionDaysReconciliation:
     def test_default_is_zero(self, monkeypatch):
         import app.instance_config as ic
@@ -345,14 +469,21 @@ class TestRunRetentionPruneEndpoint:
     def test_default_config_reports_all_skipped_and_deletes_nothing(self, seeded_app, admin_user):
         """The end-to-end safe-default proof: on a freshly-seeded instance
         (no retention.* configured), the endpoint must report every trail
-        skipped — nothing pruned."""
+        skipped — nothing pruned. ``web_journeys`` is the one deliberate
+        exception (#2951): its default is 90 days, not 0, since the rows it
+        prunes carry no content and no user id, so it runs (and reports
+        nothing pruned since a DuckDB-backed test instance has no such
+        Postgres-only table to touch) rather than sitting off by default."""
         c = seeded_app["client"]
         resp = c.post("/api/admin/run-retention-prune", headers=admin_user)
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["ok"] is True
-        for trail_result in body["details"].values():
-            assert trail_result == {"pruned": 0, "skipped": True}
+        for trail, trail_result in body["details"].items():
+            if trail in ("web_journeys", "telemetry_batches"):
+                assert trail_result == {"pruned": 0, "skipped": False}
+            else:
+                assert trail_result == {"pruned": 0, "skipped": True}
 
     def test_admin_can_trigger_prune_when_configured(self, seeded_app, admin_user, monkeypatch):
         import app.instance_config as ic
@@ -389,6 +520,26 @@ class TestRunRetentionPruneEndpoint:
         remaining = check_conn.execute("SELECT id FROM sync_history WHERE id = ?", [old_hist_id]).fetchall()
         check_conn.close()
         assert remaining == []
+
+    def test_client_sessions_follow_the_transcript_window_and_batches_keep_seven_days(
+        self, seeded_app, admin_user, monkeypatch
+    ):
+        import app.instance_config as ic
+
+        def _get_value(*keys, default=None):
+            return 45 if keys == ("retention", "session_transcripts_days") else default
+
+        seen = {}
+
+        def _sweep(windows):
+            seen.update(windows)
+            return {}
+
+        monkeypatch.setattr(ic, "get_value", _get_value)
+        monkeypatch.setattr("src.audit_retention.run_retention_sweep", _sweep)
+        resp = seeded_app["client"].post("/api/admin/run-retention-prune", headers=admin_user)
+        assert resp.status_code == 200, resp.text
+        assert seen["client_sessions"] == 45 and seen["telemetry_batches"] == 7
 
     def test_writes_its_own_audit_row(self, seeded_app, admin_user):
         c = seeded_app["client"]
@@ -448,3 +599,65 @@ class TestRetentionPruneSchedulerJob:
 
         jobs = {j[0]: j for j in build_jobs()}
         assert jobs["audit-prune"][1] != jobs["retention-prune"][1]
+
+
+class TestSessionTranscriptsRetention:
+    def test_the_window_is_off_until_an_admin_sets_one(self, monkeypatch):
+        import app.instance_config as ic
+
+        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: default)
+        assert ic.get_session_transcripts_retention_days() == 0
+
+    @pytest.mark.parametrize(("configured", "expected"), [(30, 30), ("45", 45), (-5, 0), ("soon", 0), (None, 0)])
+    def test_the_window_reads_retention_session_transcripts_days(self, monkeypatch, configured, expected):
+        import app.instance_config as ic
+
+        def _get_value(*keys, default=None):
+            return configured if keys == ("retention", "session_transcripts_days") else default
+
+        monkeypatch.setattr(ic, "get_value", _get_value)
+        assert ic.get_session_transcripts_retention_days() == expected
+
+    def test_the_window_is_read_on_every_call(self, monkeypatch):
+        import app.instance_config as ic
+
+        current = {"days": 30}
+        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: current["days"])
+        assert ic.get_session_transcripts_retention_days() == 30
+        current["days"] = 7
+        assert ic.get_session_transcripts_retention_days() == 7
+
+    def test_the_admin_form_declares_the_field(self):
+        from app.api.admin import _KNOWN_FIELDS
+
+        field = _KNOWN_FIELDS["retention"]["session_transcripts_days"]
+        assert field["kind"] == "int"
+        assert field["default"] == 0
+
+    def test_the_sweep_deletes_expired_transcripts_and_reports_them(self, seeded_app, admin_user, monkeypatch):
+        import os
+        from datetime import datetime, timedelta, timezone
+
+        import app.instance_config as ic
+
+        session_root = seeded_app["env"]["data_dir"] / "user_sessions"
+        monkeypatch.setenv("SESSION_DATA_DIR", str(session_root))
+        expired = session_root / "u-1" / "old.jsonl"
+        fresh = session_root / "u-1" / "new.jsonl"
+        expired.parent.mkdir(parents=True)
+        expired.write_text('{"type": "user"}\n')
+        fresh.write_text('{"type": "user"}\n')
+        long_ago = (datetime.now(timezone.utc) - timedelta(days=90)).timestamp()
+        os.utime(expired, (long_ago, long_ago))
+
+        def _get_value(*keys, default=None):
+            return 30 if keys == ("retention", "session_transcripts_days") else default
+
+        monkeypatch.setattr(ic, "get_value", _get_value)
+
+        resp = seeded_app["client"].post("/api/admin/run-retention-prune", headers=admin_user)
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["details"]["session_transcripts"] == {"pruned": 1, "skipped": False}
+        assert not expired.exists()
+        assert fresh.exists()

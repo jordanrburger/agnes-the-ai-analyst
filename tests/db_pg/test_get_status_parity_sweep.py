@@ -57,6 +57,29 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/admin/telemetry/ingest": (
+        "reads client_sessions / client_identities, PG-only tables (0197_client_sessions, A3 ratchet)"
+    ),
+    "GET /api/admin/telemetry/identities": (
+        "reads client_sessions / client_identities, PG-only tables (0197_client_sessions, A3 ratchet)"
+    ),
+    "GET /api/admin/processes/restarts": (
+        "process_restart_requests_repo() is PG-only (0174_process_restart_requests, spec "
+        "2026-09-29, A3 ratchet) -- DuckDB has no implementation to resolve; see "
+        "src/repositories/process_restart_requests_pg.py. A DuckDB instance is single-process "
+        "by construction and is restarted from the host."
+    ),
+    "GET /api/admin/processes/restart-signal": (
+        "same PG-only repo as /api/admin/processes/restarts above; the gate resolves before the "
+        "required `target` query parameter is validated, so DuckDB answers 501 where Postgres "
+        "answers 422 for the sweep's parameter-less call"
+    ),
+    "GET /api/admin/telemetry/web-journeys": (
+        "web_journeys_repo() is PG-only (0172_web_journey_samples, #2951, A3 ratchet) -- DuckDB "
+        "has no implementation to resolve; see src/repositories/web_journeys_pg.py. A DuckDB "
+        "instance never collects a sample (the chat page does not enable the client there), so "
+        "the 501 says so rather than reporting an empty distribution as if it were measured."
+    ),
     "GET /api/chat/uploads": (
         "chat_uploads_repo() is PG-only (0164_chat_upload_visibility, TEAG-212, A3 ratchet) -- "
         "DuckDB has no implementation to resolve; see src/repositories/chat_uploads_pg.py. The "
@@ -96,9 +119,6 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/sessions/views": (
         "session_saved_views_repo() is PG-only (0144_session_saved_views, A3 ratchet) -- DuckDB "
         "has no implementation to resolve; see src/repositories/session_saved_views_pg.py"
-    ),
-    "GET /api/admin/sharepoint/extraction/runs": (
-        "the extraction fleet feed reads `extraction_runs`, a PG-only table (fleet view, 2026-09-02)"
     ),
     "GET /api/admin/semantic-model/coverage": (
         "cross-domain coverage reads `resource_source_tags`, a PG-only table (F4.1)"
@@ -159,6 +179,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "graph_ingest_runs_repo() is PG-only (A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/graph_ingest_runs_pg.py"
     ),
+    "GET /api/admin/group-sources/okta": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
+    ),
+    "GET /api/admin/group-sources/okta/bindings": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
+    ),
     # External SSO login config (design 2026-08-28) — both parameter-free
     # GETs reach a PG-only repo before any other validation.
     "GET /api/admin/sso/config": (
@@ -191,6 +217,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "memory_detection_runs_repo() is PG-only (A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/memory_detection_runs_pg.py"
     ),
+    "GET /api/memory/signals": "memory_signals is a Postgres-only table; DuckDB answers the typed 501",
     # Issue reporting (step 1) — both parameter-free and reach
     # issue_reports_repo() before any other validation: DuckDB -> typed 501,
     # Postgres -> 200 (empty envelope, nothing filed).
@@ -223,15 +250,6 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "llm_calls_repo() / chat_message_feedback_repo() are PG-only (A3 ratchet) "
         "-- DuckDB has no implementation to resolve; see src/repositories/llm_calls_pg.py"
     ),
-    # Artifacts (spec 2026-09-15, plan Task 6) -- every route resolves
-    # `_service()`, which builds `artifacts_repo()` (PG-only) FIRST --
-    # DuckDB -> typed 501 before anything else runs.
-    "GET /api/artifacts": "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py",
-    "GET /api/artifacts/tags": (
-        "artifact_user_tags_repo() and artifacts_repo() are PG-only (0156_artifact_user_tags, A3 "
-        "ratchet); the route resolves `_service()` first, so DuckDB answers the typed 501 before the "
-        "tags repo is touched -- see src/repositories/artifact_user_tags_pg.py"
-    ),
     "GET /api/admin/artifacts/usage": (
         "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
@@ -242,65 +260,82 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/artifacts/usage-telemetry/status": (
         "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
-    # Readers' watches (0128) -- `artifact_watches_repo()` is PG-only; DuckDB
-    # answers the typed 501, Postgres the feature-off 503 of a sweep app
-    # without `artifacts.enabled`.
-    "GET /api/me/artifact-watch-channels": (
-        "artifact_watches_repo() is PG-only (0159_artifact_watches, A3 ratchet); "
-        "see src/repositories/artifact_watches_pg.py"
+    "GET /api/admin/wallet/secrets": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
-    "GET /api/me/artifact-watches": (
-        "artifact_watches_repo() is PG-only (0159_artifact_watches, A3 ratchet); "
-        "see src/repositories/artifact_watches_pg.py"
+    "GET /api/v1/wallet/services": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
-    # Design systems (spec §12) -- `_repo` resolves `design_systems_repo()`
-    # (PG-only) before the handler body runs.
-    "GET /api/design-systems": (
-        "design_systems_repo() is PG-only (A3 ratchet); see src/repositories/design_systems_pg.py"
+    "GET /api/v1/wallet/allowances": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/purchases": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/mandates": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/merchants": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/notices": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/funding-users": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/agents": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/trend": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/notice-settings": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/ledger": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/mandates": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/reconciliation": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/people": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
+    ),
+    "GET /api/v1/wallet/access": (
+        "wallet_access_repo() is PG-only (0189_wallet_purchased_access, A3 ratchet); "
+        "see src/repositories/wallet_access_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/access": (
+        "wallet_access_repo() is PG-only (0189_wallet_purchased_access, A3 ratchet); "
+        "see src/repositories/wallet_access_pg.py"
+    ),
+    "GET /api/v1/wallet/finance/access/usage": (
+        "wallet_access_repo() is PG-only (0189_wallet_purchased_access, A3 ratchet); "
+        "see src/repositories/wallet_access_pg.py"
+    ),
+    "GET /api/v1/wallet/overview": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
 }
 
-# A different shape of the same A3 divergence: `/me/issues` and `/admin/issues`
-# (issue reporting, step 3 of the design, pulled forward) are PAGE routes, not
-# JSON API routes — they gate on the SAME flag as their JSON siblings above
-# (`_issue_reporting_available()` == `use_pg()`), but a page that redirects
-# home rather than 501s reads better than one whose every client-side fetch
-# fails after the shell has already rendered (same reasoning `/news` and
-# `/admin/news` already apply to their own off-by-default flags). So their
-# clean-failure shape on DuckDB is "redirects to /" (302), not the typed 501
-# `_PG_ONLY_ROUTE_EXEMPTIONS` / `assert_pg_only_exemptions_fail_clean` prove —
-# hence a second, purpose-built exemption dict with its own proof just below,
-# rather than stretching that mechanism to cover a status it was not built for.
-_PG_ONLY_PAGE_REDIRECT_EXEMPTIONS: dict[str, str] = {
-    "GET /me/issues": (
-        "gated on _issue_reporting_available() (A3 ratchet, issue_reports is "
-        "Postgres-only) -- redirects home on DuckDB rather than rendering a "
-        "shell whose fetches would all 501"
-    ),
-    "GET /admin/issues": (
-        "gated on _issue_reporting_available() (A3 ratchet, issue_reports is "
-        "Postgres-only) -- redirects home on DuckDB rather than rendering a "
-        "shell whose fetches would all 501"
-    ),
-}
-
-
-def _assert_page_redirect_exemptions_fail_clean(duck: dict[str, int], exempt: dict[str, str]) -> None:
-    """Sibling of ``assert_pg_only_exemptions_fail_clean`` for the redirect
-    shape: every exempted page must actually redirect (302) on DuckDB, not
-    silently 200 (which would mean the gate regressed) or crash."""
-    bad = {}
-    for key, reason in exempt.items():
-        if not reason or not reason.strip():
-            bad[key] = "exemption has no reason recorded"
-            continue
-        got = duck.get(key)
-        if got != 302:
-            bad[key] = f"expected a clean 302 redirect on DuckDB, got {got}"
-    assert not bad, (
-        "PG-only page-redirect exemption(s) did not fail clean on DuckDB "
-        "(expected a 302 redirect home):\n" + "\n".join(f"  {k}: {v}" for k, v in sorted(bad.items()))
-    )
+# `/me/issues` and `/admin/issues` used to be a different shape of the same
+# A3 divergence (PG-only feature, redirects home on DuckDB instead of 501ing)
+# and needed their own exemption here. TCRD-396 added the `issue_reports`
+# switch (`app/switches.py`) to `_issue_reporting_available()`, requiring
+# BOTH it and Postgres — neither this sweep nor its `build_seeded_client`
+# fixture sets the switch, so it resolves to its OFF default on both the
+# DuckDB and the Postgres client built below, and both pages redirect home
+# identically for that reason, not because the predicate is unconditional.
+# The purpose-built exemption mechanism that used to carry these two routes
+# (`_PG_ONLY_PAGE_REDIRECT_EXEMPTIONS` / `_assert_page_redirect_exemptions_
+# fail_clean`) was removed rather than left empty. If a future change makes
+# this sweep exercise the switch ON, the PG/DuckDB divergence this comment
+# describes reappears and needs its exemption back — `diff_statuses` below
+# will say so plainly (a real, un-exempted mismatch), not fail silently.
 
 
 def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engine):
@@ -317,7 +352,6 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
     # so re-querying `duck_client` after that point would silently exercise
     # Postgres repos through DuckDB-configured routes.
     assert_pg_only_exemptions_fail_clean(duck_client, duck_token, _PG_ONLY_ROUTE_EXEMPTIONS)
-    _assert_page_redirect_exemptions_fail_clean(duck, _PG_ONLY_PAGE_REDIRECT_EXEMPTIONS)
 
     # The fail-clean check MUST run before the pg client is built:
     # build_seeded_client("pg", ...) sets AGNES_DB_URL, and use_pg() reads it
@@ -331,7 +365,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
     pg_client, pg_token = build_seeded_client("pg", tmp_path / "pg", monkeypatch, pg_engine)
     pg = collect_statuses(pg_client, pg_token, methods={"GET"}, skip_substr=_SKIP_SUBSTR)
 
-    divergences = diff_statuses(duck, pg, exempt={**_PG_ONLY_ROUTE_EXEMPTIONS, **_PG_ONLY_PAGE_REDIRECT_EXEMPTIONS})
+    divergences = diff_statuses(duck, pg, exempt=_PG_ONLY_ROUTE_EXEMPTIONS)
     assert not divergences, "GET status diverges between DuckDB and Postgres (backend-split):\n" + "\n".join(
         f"  {k}: duck={d} pg={g}" for k, (d, g) in sorted(divergences.items())
     )

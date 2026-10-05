@@ -73,8 +73,8 @@
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-primary:hover {
-    background: var(--ds-primary-dark);
-    border-color: var(--ds-primary-dark);
+    background: var(--ds-primary-hover, var(--ds-primary-dark));
+    border-color: var(--ds-primary-hover, var(--ds-primary-dark));
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary,
@@ -90,23 +90,29 @@
 }
 
 /* ── Inputs — tight corners, hairline borders, emerald focus ──── */
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="text"],
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="search"],
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="email"],
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="password"],
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="url"],
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="number"],
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) textarea,
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) select {
+/* Not inside a `@keboola/design` component: every one puts
+   `.tailwindcss-preflight` on its own root element (SearchInput's wrapper
+   included), inside `#agnes-spa` as well as in the portal div. Its input is a
+   transparent field in a wrapper that owns the border, fill and radius, and
+   painting the inner field too gave SearchInput a white box inside a tinted
+   one. `:where` keeps the specificity these rules had. */
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="text"]:where(:not(.tailwindcss-preflight *)),
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="search"]:where(:not(.tailwindcss-preflight *)),
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="email"]:where(:not(.tailwindcss-preflight *)),
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="password"]:where(:not(.tailwindcss-preflight *)),
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="url"]:where(:not(.tailwindcss-preflight *)),
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="number"]:where(:not(.tailwindcss-preflight *)),
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) textarea:where(:not(.tailwindcss-preflight *)),
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) select:where(:not(.tailwindcss-preflight *)) {
     border-radius: 12px;
     border-color: var(--ds-border);
     background: var(--ds-surface);
     color: var(--ds-text-primary);
 }
 
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input:focus-visible,
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) textarea:focus-visible,
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) select:focus-visible {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input:focus-visible:where(:not(.tailwindcss-preflight *)),
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) textarea:focus-visible:where(:not(.tailwindcss-preflight *)),
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) select:focus-visible:where(:not(.tailwindcss-preflight *)) {
     border-color: var(--ds-primary);
 }
 
@@ -256,6 +262,11 @@
     --ds-brand-accent: #a7f3d0;
 }
 
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .cbn-cta {
+    --ds-primary: var(--ds-agnes);
+    --ds-primary-dark: color-mix(in srgb, var(--ds-agnes) 82%, var(--ds-text-primary));
+}
+
 /* …and it keeps its SHAPE too. The banner CTA is authored fully-round
    (style-custom.css) — the marketing idiom the connect surface is built on —
    and paper no longer squares it down to `--ds-radius-btn`. The pill is what
@@ -402,7 +413,7 @@
 /* ── Tables — quiet chrome, wash header ───────────────────────── */
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .data-table th {
     background: var(--ds-surface-dim);
-    color: var(--ds-text-muted);
+    color: var(--ds-text-secondary);
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.06em;

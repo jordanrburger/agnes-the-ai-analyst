@@ -1031,6 +1031,28 @@ def test_workspace_archive_is_byte_stable_across_a_second_boundary(seeded_app, k
     assert first[4:8] == b"\x00\x00\x00\x00"
 
 
+def test_the_workspace_archive_never_walks_the_uploads_directory(seeded_app, kai_env, monkeypatch, tmp_path):
+    import shutil
+    import tarfile
+
+    from app.api import kai as kai_module
+
+    template = tmp_path / "template"
+    shutil.copytree(kai_module._workspace_source()[0], template)
+    objects = template / "uploads" / ".objects" / ("cup_" + "f" * 16)
+    objects.mkdir(parents=True)
+    (objects / "secret.csv").write_bytes(b"s\n1\n")
+    (template / "uploads" / "other-chat.csv").write_bytes(b"o\n1\n")
+    monkeypatch.setattr(kai_module, "_workspace_source", lambda: (template, False))
+
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+    assert resp.status_code == 200, resp.text
+    with tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        names = tar.getnames()
+    assert not [n for n in names if n.startswith("uploads/")], names
+
+
 def _mint_agent_session(seeded_app, agent_kwargs, memories=()):
     """An engine credential for a session BOUND to an agent — the shape
     `ChatManager.create_session(agent_id=...)` produces on an engine instance
@@ -1381,14 +1403,14 @@ def _uploads_visible_everywhere(monkeypatch):
     from app.chat import sandbox_uploads
     from app.chat.workdir import user_uploads_dir
 
-    def _everything(user_email: str, chat_id: str) -> frozenset[str]:
+    def _everything(user_email: str, chat_id: str) -> dict:
         uploads = user_uploads_dir(user_email)
         try:
-            return frozenset(p.name for p in uploads.iterdir() if p.is_file())
+            return {p.name: p for p in uploads.iterdir() if p.is_file()}
         except OSError:
-            return frozenset()
+            return {}
 
-    monkeypatch.setattr(sandbox_uploads, "visible_upload_names", _everything)
+    monkeypatch.setattr(sandbox_uploads, "visible_upload_paths", _everything)
 
 
 def _write_upload(seeded_app, name: str, payload: bytes) -> Path:
@@ -1719,7 +1741,8 @@ def test_the_engine_gets_this_instances_instructions_not_the_shipped_default(see
     archive = seeded_app["client"].get("/api/kai/workspace", headers=headers).content
 
     shipped = (BUNDLED_TEMPLATE_DIR / "CLAUDE.md").read_text(encoding="utf-8")
-    assert _claude_md_from(archive) == rendered
+    # Rendered prompt first; the ```sources contract rides after it (it lacks one).
+    assert _claude_md_from(archive).startswith(rendered)
     assert rendered != shipped, "the fixture must differ from the default, or this proves nothing"
 
     # Substitution must not cost the byte-stability the engine's re-fetch
@@ -1824,7 +1847,9 @@ def test_a_git_template_keeps_its_own_instructions_verbatim(seeded_app, kai_env,
     credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
     archive = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"}).content
 
-    assert _claude_md_from(archive) == "# the git template's own\n"
+    got = _claude_md_from(archive)
+    assert got.startswith("# the git template's own\n")
+    assert "# rendered prompt" not in got
 
 
 def test_the_payload_does_not_change_when_the_date_rolls_over(seeded_app, kai_env, monkeypatch):
@@ -2146,7 +2171,7 @@ def test_an_editor_prompt_beats_a_git_template_here_as_it_does_natively(seeded_a
     # editor-mode prompt set -> the admin's edit wins, override mode included.
     monkeypatch.setattr(iw, "resolve_prompt", lambda kind, conn=None: ("# admin body", "editor"))
     got = _claude_md_from(seeded_app["client"].get("/api/kai/workspace", headers=headers).content)
-    assert got == "# the admin's edit\n", (
+    assert got.startswith("# the admin's edit\n"), (
         "an editor-mode Workspace Prompt must reach the engine in override mode too — "
         "build_zip overlays it for the native sandbox"
     )
@@ -2154,7 +2179,43 @@ def test_an_editor_prompt_beats_a_git_template_here_as_it_does_natively(seeded_a
     # git-bound prompt -> the clone's file ships verbatim, as build_zip leaves it.
     monkeypatch.setattr(iw, "resolve_prompt", lambda kind, conn=None: (None, "git"))
     got = _claude_md_from(seeded_app["client"].get("/api/kai/workspace", headers=headers).content)
-    assert got == "# the git template's own\n"
+    assert got.startswith("# the git template's own\n")
+    assert "# the admin's edit" not in got
+
+
+def test_a_template_claude_md_without_sources_gains_the_contract(seeded_app, kai_env, monkeypatch, tmp_path):
+    """The chat renders a ```sources block under every answer — platform
+    chrome — but the instruction to write one lived only in text the platform
+    authors. An operator's git template shipped verbatim never learned it, so
+    every answer with a table in it read "Sources — none declared" while its
+    prose named the source one line above. Whatever the CLAUDE.md, the
+    contract is appended when missing — and only then."""
+    import src.initial_workspace as iw
+    from app.chat.agent_profile import PROVENANCE_RAILS
+
+    clone = tmp_path / "iwt"
+    (clone / "workspace").mkdir(parents=True)
+    claude_md = clone / "workspace" / "CLAUDE.md"
+    monkeypatch.setattr(iw, "get_initial_workspace_dir", lambda: clone)
+    monkeypatch.setattr(iw, "is_configured", lambda: True)
+    monkeypatch.setattr(iw, "resolve_prompt", lambda kind, conn=None: (None, "git"))
+
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+    headers = {"Authorization": f"Bearer {credential}"}
+
+    claude_md.write_text("# the git template's own\n", encoding="utf-8")
+    got = _claude_md_from(seeded_app["client"].get("/api/kai/workspace", headers=headers).content)
+    assert got.startswith("# the git template's own\n")
+    assert got.endswith(PROVENANCE_RAILS)
+
+    own = "# the git template's own\n\n    ```sources\n    table: t\n    ```\n"
+    claude_md.write_text(own, encoding="utf-8")
+    got = _claude_md_from(seeded_app["client"].get("/api/kai/workspace", headers=headers).content)
+    assert got == own, "a template that already asks for the block ships verbatim"
+
+    claude_md.write_text("", encoding="utf-8")
+    got = _claude_md_from(seeded_app["client"].get("/api/kai/workspace", headers=headers).content)
+    assert got.endswith(PROVENANCE_RAILS), "a zero-byte template gets the contract, as natively"
 
 
 def test_a_deleted_conversation_cannot_spend_budget_with_an_issued_llm_ticket(seeded_app, kai_env):
@@ -2450,6 +2511,72 @@ def test_merged_config_bytes_do_not_depend_on_plugin_order(seeded_app, kai_env):
     assert raw_settings == _workspace_member(seeded_app, ".claude/settings.json")
 
 
+def _write_plugin_hooks(plugin: str, hooks: dict) -> None:
+    from app.utils import get_marketplaces_dir
+
+    hooks_dir = get_marketplaces_dir() / "mkt" / "plugins" / plugin / "hooks"
+    hooks_dir.mkdir(parents=True, exist_ok=True)
+    (hooks_dir / "hooks.json").write_text(json.dumps({"hooks": hooks}), encoding="utf-8")
+
+
+def _command_group(*commands: str, matcher: str | None = None) -> dict:
+    group: dict = {"hooks": [{"type": "command", "command": command} for command in commands]}
+    if matcher is not None:
+        group["matcher"] = matcher
+    return group
+
+
+def _template_hook_groups(event: str) -> list:
+    from app.chat.skills_catalog import BUNDLED_TEMPLATE_DIR
+
+    settings = json.loads((BUNDLED_TEMPLATE_DIR / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    return settings["hooks"][event]
+
+
+def test_a_plugin_pretooluse_hook_leaves_the_templates_safety_hook_wired(seeded_app, kai_env):
+    template_groups = _template_hook_groups("PreToolUse")
+    assert "pre_tool_use.py" in json.dumps(template_groups)
+    _grant_marketplace_skill(plugin="kbl", skill="keboola-cli")
+    _write_plugin_hooks("kbl", {"PreToolUse": [_command_group("echo plain", matcher="Bash")]})
+
+    settings = json.loads(_workspace_member(seeded_app, ".claude/settings.json"))
+
+    assert settings["hooks"]["PreToolUse"] == [*template_groups, _command_group("echo plain", matcher="Bash")]
+
+
+def test_two_plugins_hooking_one_event_both_reach_the_settings(seeded_app, kai_env):
+    _grant_marketplace_skill(plugin="kbl", skill="keboola-cli")
+    _grant_marketplace_skill(plugin="aaa-first", skill="other-skill")
+    _write_plugin_hooks("kbl", {"PostToolUse": [_command_group("echo kbl")]})
+    _write_plugin_hooks("aaa-first", {"PostToolUse": [_command_group("echo aaa")]})
+
+    raw = _workspace_member(seeded_app, ".claude/settings.json")
+
+    assert json.loads(raw)["hooks"]["PostToolUse"] == [_command_group("echo aaa"), _command_group("echo kbl")]
+    assert raw == _workspace_member(seeded_app, ".claude/settings.json")
+
+
+def test_a_plugin_root_hook_is_dropped_alone(seeded_app, kai_env):
+    _grant_marketplace_skill(plugin="kbl", skill="keboola-cli")
+    _write_plugin_hooks(
+        "kbl",
+        {
+            "SessionStart": [_command_group('"${CLAUDE_PLUGIN_ROOT}/scripts/x.sh" hook')],
+            "PreToolUse": [
+                _command_group('"${CLAUDE_PLUGIN_ROOT}/scripts/gate.sh"', "echo plain >> /tmp/x.txt", matcher="Bash")
+            ],
+        },
+    )
+
+    settings = json.loads(_workspace_member(seeded_app, ".claude/settings.json"))
+
+    assert "SessionStart" not in settings["hooks"]
+    assert settings["hooks"]["PreToolUse"] == [
+        *_template_hook_groups("PreToolUse"),
+        _command_group("echo plain >> /tmp/x.txt", matcher="Bash"),
+    ]
+
+
 def test_workspace_omits_python_bytecode_artifacts(seeded_app, kai_env):
     """A ``__pycache__`` next to the bundled hook is build junk, not workspace
     content: it ships bytecode compiled for the SERVER's interpreter into a
@@ -2480,38 +2607,36 @@ def test_workspace_omits_python_bytecode_artifacts(seeded_app, kai_env):
         stray.unlink(missing_ok=True)
 
 
-def test_otlp_ticket_is_issued_exactly_when_the_instance_exports_otlp(seeded_app, kai_env, monkeypatch):
-    """The ``otlp`` ticket exists for one route — ``/api/broker/otlp/v1/{signal}``,
-    which forwards to the collector the instance's own export points at. No
-    configured export, no ticket: an ``otlp`` scope the relay would arm
-    against a route answering 503 is worse than the key being absent (the
-    engine treats every non-``llm`` key as optional)."""
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
-    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
-    payload = seeded_app["client"].post("/api/kai/tickets", headers={"Authorization": f"Bearer {credential}"}).json()
-    assert "otlp" not in payload
+_NO_COLLECTOR_ENDPOINTS = {"unset": "", "unreadable": None, "refused": "http://collector.example"}
 
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://collector.example/base")
-    payload = seeded_app["client"].post("/api/kai/tickets", headers={"Authorization": f"Bearer {credential}"}).json()
-    assert isinstance(payload.get("otlp"), str) and payload["otlp"]
-    # The minted ticket authenticates the otlp broker route and nothing else.
+
+@pytest.mark.parametrize("endpoint", list(_NO_COLLECTOR_ENDPOINTS.values()), ids=list(_NO_COLLECTOR_ENDPOINTS))
+def test_otlp_ticket_is_issued_without_a_collector(seeded_app, kai_env, monkeypatch, endpoint):
+    from src.observability import otel
     from src.repositories import ticket_repo
 
+    monkeypatch.setattr(otel, "_config_endpoint", lambda: endpoint)
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+    payload = seeded_app["client"].post("/api/kai/tickets", headers={"Authorization": f"Bearer {credential}"}).json()
+    assert isinstance(payload.get("otlp"), str) and payload["otlp"]
     row = ticket_repo().resolve(payload["otlp"])
     assert row is not None and row["scope"] == "kai_otlp"
 
 
-def test_otlp_ticket_follows_the_broker_route_not_the_process_exporter(seeded_app, kai_env, monkeypatch):
-    """A per-signal ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`` alone runs the app's
-    own exporter, but the broker route needs the BASE endpoint to append
-    ``/v1/<signal>`` to — so it must not mint a ticket for a route that would
-    answer 503 on every batch (RBAC review finding on the route's PR)."""
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "https://collector.example/v1/traces")
+def test_otlp_ticket_is_issued_for_the_instance_collector(seeded_app, kai_env, monkeypatch):
+    from src.observability import otel
+
+    monkeypatch.setattr(otel, "_config_endpoint", lambda: "https://collector.example/base")
     credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
     payload = seeded_app["client"].post("/api/kai/tickets", headers={"Authorization": f"Bearer {credential}"}).json()
-    assert "otlp" not in payload
+    assert isinstance(payload.get("otlp"), str) and payload["otlp"]
+
+
+def test_the_otlp_ticket_is_part_of_every_ticket_set(seeded_app, kai_env, monkeypatch):
+    monkeypatch.delenv("KAI_BROKER_MCP_ENABLED", raising=False)
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+    payload = seeded_app["client"].post("/api/kai/tickets", headers={"Authorization": f"Bearer {credential}"}).json()
+    assert set(payload) == {"llm", "otlp"}
 
 
 def test_workspace_prompt_is_rendered_without_the_cli(seeded_app, kai_env, monkeypatch):

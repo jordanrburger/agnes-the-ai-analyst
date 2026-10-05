@@ -304,12 +304,7 @@ class TestPostServerConfigAPI:
         assert resp.status_code == 400
         assert "thmee" in resp.json()["detail"]
 
-    def test_post_jira_section_rejected(self, seeded_app):
-        """Regression guard: `jira:` was a dead editable-config section — the
-        Jira connector reads `JIRA_*` env directly and never consulted
-        `get_value("jira", ...)` — deleted from `_STATIC_EDITABLE_SECTIONS` /
-        `_SECTION_BASELINE_EFFECT` (D1 slice 1). A `jira:` patch must be
-        rejected loudly, not silently accepted-and-ignored."""
+    def test_post_jira_section_rejects_unknown_keys(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
         resp = c.post(
@@ -317,8 +312,8 @@ class TestPostServerConfigAPI:
             json={"sections": {"jira": {"anything": "value"}}},
             headers=_auth(token),
         )
-        assert resp.status_code == 400
-        assert "jira" in resp.json()["detail"]
+        assert resp.status_code == 422
+        assert "unknown jira key" in resp.json()["detail"]
 
     def test_post_openmetadata_section_rejected(self, seeded_app):
         """Regression guard: `openmetadata:` was the config surface for the
@@ -619,15 +614,46 @@ class TestPostServerConfigChatSection:
         assert resp.status_code == 422, resp.text
 
 
-class TestPostServerConfigServerSection:
-    """`server.public_url` — the field the outbound MCP OAuth connect flow's
-    own 409 names but an admin previously had no UI path to set. `server` is
-    an existing danger section (it also carries `hostname`/`host`, which can
-    break the inbound OAuth login callback), so every save here needs
-    `confirm_danger` — this field rides that existing gate rather than
-    carving out an exception, which is arguably correct on its own merits:
-    a wrong value here also affects an OAuth redirect target."""
+class TestPostServerConfigDailyBackupRetention:
+    def test_admin_can_set_the_daily_backup_retention(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
 
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"retention": {"daily_backups_days": 3}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        saved = yaml.safe_load((tmp_path / "state" / "instance.yaml").read_text())
+        assert saved["retention"]["daily_backups_days"] == 3
+
+    def test_the_field_is_declared_with_the_historical_default(self):
+        from app.api.admin import _KNOWN_FIELDS
+
+        spec = _KNOWN_FIELDS["retention"]["daily_backups_days"]
+        assert spec["kind"] == "int"
+        assert spec["default"] == 8
+
+    @pytest.mark.parametrize("bad", [0, -1, 100000, "lots", True])
+    def test_a_value_the_backup_job_would_ignore_is_refused(self, seeded_app, tmp_path, monkeypatch, bad):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"retention": {"daily_backups_days": bad}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 422, resp.text
+        assert not (tmp_path / "state" / "instance.yaml").exists()
+
+
+class TestPostServerConfigServerSection:
     def test_post_server_section_without_confirmation_rejected(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
@@ -658,9 +684,6 @@ class TestPostServerConfigServerSection:
         saved = yaml.safe_load((tmp_path / "state" / "instance.yaml").read_text())
         assert saved["server"]["public_url"] == "https://data.acme.com"
 
-        # And the runtime resolves it fresh, no restart needed to READ it —
-        # the "restart" classification on this section is about the ONE
-        # snapshotted consumer (the Slack dispatcher), not this one.
         import app.instance_config as ic
 
         ic.reset_cache()
@@ -690,17 +713,12 @@ class TestPostServerConfigServerSection:
         "bad_url",
         [
             "not-a-url",
-            "data.acme.com",  # no scheme
-            "ftp://data.acme.com",  # wrong scheme
+            "data.acme.com",
+            "ftp://data.acme.com",
             "javascript:alert(1)",
         ],
     )
     def test_a_malformed_public_url_is_refused_rather_than_stored(self, seeded_app, tmp_path, monkeypatch, bad_url):
-        """Deliberately NOT the SSRF gate (`_validate_url_not_private`) —
-        nothing server-side dials this URL, it is only ever embedded in a
-        redirect target or a link shown to a user. This is a plain format
-        check so a typo fails loudly at save time instead of silently
-        breaking the OAuth connect flow's redirect_uri later."""
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         (tmp_path / "state").mkdir(parents=True, exist_ok=True)
         c = seeded_app["client"]
@@ -716,10 +734,6 @@ class TestPostServerConfigServerSection:
         assert not (tmp_path / "state" / "instance.yaml").exists()
 
     def test_a_private_host_public_url_is_accepted(self, seeded_app, tmp_path, monkeypatch):
-        """The opposite of the SSRF-guarded fields' test above — confirms
-        this field is deliberately NOT in that gate. An internal reverse
-        proxy address is a legitimate public_url (the instance may only be
-        reachable on a private network), and nothing here ever dials it."""
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         (tmp_path / "state").mkdir(parents=True, exist_ok=True)
         c = seeded_app["client"]

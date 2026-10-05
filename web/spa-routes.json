@@ -2,7 +2,7 @@
   "routes": [
     {
       "path": "/admin/knowledge-digests",
-      "spa": false,
+      "spa": true,
       "title": "Knowledge digests",
       "chrome": "admin",
       "guard": "knowledge_digests",
@@ -17,6 +17,325 @@
       "admin": true,
       "entity": "data_package",
       "stylesheets": ["css/section_card.css", "css/admin_package_detail.css"]
+    },
+    {
+      "path": "/admin/data-packages",
+      "spa": true,
+      "title": "Data Packages",
+      "chrome": "admin",
+      "admin": true,
+      "section_tabs": true,
+      "stylesheets": [
+        "css/filter_toolbar.css",
+        "css/catalog_card.css",
+        "css/admin_data_packages.css"
+      ]
+    },
+    {
+      "path": "/admin/mcp-sources",
+      "spa": true,
+      "title": "MCP sources",
+      "chrome": "admin",
+      "admin": true,
+      "stylesheets": ["css/icon_btn.css", "css/admin_mcp_sources.css"]
+    },
+    {
+      "path": "/admin/mcp-tools/{tool_id}/grants",
+      "spa": false,
+      "title": "Tool grants",
+      "chrome": "admin",
+      "admin": true,
+      "entity": "mcp_tool"
+    },
+    {
+      "path": "/admin/agents",
+      "spa": false,
+      "title": "Agents",
+      "chrome": "admin",
+      "admin": true,
+      "section_tabs": true
+    },
+    {
+      "path": "/admin/studio",
+      "spa": false,
+      "title": "Studio",
+      "chrome": "app",
+      "guard": "studio",
+      "admin": false
+    },
+    {
+      "path": "/admin/studio/suggestions",
+      "spa": false,
+      "title": "Studio suggestions",
+      "chrome": "admin",
+      "guard": "studio",
+      "admin": true,
+      "stylesheets": ["css/icon_btn.css", "css/admin_studio_suggestions.css"]
+    },
+    {
+      "path": "/admin/issues",
+      "spa": false,
+      "title": "Issue reports",
+      "chrome": "admin",
+      "guard": "issue_reports",
+      "admin": true,
+      "stylesheets": ["css/filter_toolbar.css", "css/issue_pages.css"]
+    },
+    {
+      "path": "/admin/store",
+      "spa": false,
+      "title": "Store moderation",
+      "chrome": "admin",
+      "guard": "store_moderation",
+      "admin": true
+    },
+    {
+      "path": "/admin/store/lint",
+      "spa": true,
+      "title": "Store lint",
+      "chrome": "admin",
+      "admin": true,
+      "stylesheets": ["css/admin_store_lint.css"]
+    },
+    {
+      "path": "/admin/store/submissions",
+      "spa": false,
+      "title": "Submissions",
+      "chrome": "admin",
+      "admin": true,
+      "stylesheets": ["css/admin_store_submissions.css"]
+    },
+    {
+      "path": "/admin/store/submissions/{submission_id}",
+      "spa": false,
+      "title": "Submission detail",
+      "chrome": "admin",
+      "admin": true,
+      "entity": "store_submission"
+    },
+    {
+      "path": "/admin/tokens",
+      "spa": false,
+      "title": "Access tokens",
+      "chrome": "admin",
+      "admin": true,
+      "section_tabs": true,
+      "stylesheets": ["css/admin_tokens.css"]
+    },
+    {
+      "path": "/admin/sync",
+      "spa": false,
+      "title": "Sync",
+      "chrome": "admin",
+      "admin": true,
+      "section_tabs": true
+    },
+    {
+      "path": "/admin/marketplaces",
+      "spa": false,
+      "title": "Marketplaces",
+      "chrome": "admin",
+      "admin": true
+    },
+    {
+      "path": "/artifacts-preview",
+      "spa": true,
+      "title": "Artifacts (new)",
+      "chrome": "app",
+      "guard": "artifacts_list_preview",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/documentation",
+      "spa": false,
+      "title": "Documentation",
+      "chrome": "app",
+      "admin": false
+    },
+    {
+      "path": "/admin/database",
+      "spa": false,
+      "title": "Database backend",
+      "chrome": "admin",
+      "admin": true
+    },
+    {
+      "path": "/me/memory-mining",
+      "spa": false,
+      "title": "Memory mining",
+      "chrome": "app",
+      "admin": false,
+      "stylesheets": ["css/section_card.css"]
+    },
+    {
+      "path": "/me/issues",
+      "spa": false,
+      "title": "My reports",
+      "chrome": "app",
+      "guard": "issue_reports",
+      "admin": false
+    },
+    {
+      "path": "/connections/{source_id}",
+      "spa": false,
+      "title": "Connection",
+      "chrome": "app",
+      "admin": false,
+      "entity": "mcp_source"
+    },
+    {
+      "path": "/admin/semantic-sources",
+      "spa": false,
+      "title": "Semantic sources",
+      "chrome": "admin",
+      "admin": true,
+      "section_tabs": true
+    },
+    {
+      "path": "/catalog/t/{table_id}",
+      "spa": false,
+      "title": "Table",
+      "chrome": "app",
+      "admin": false,
+      "entity": "table"
+    },
+    {
+      "path": "/catalog/p/{slug}",
+      "spa": false,
+      "title": "Data package",
+      "chrome": "app",
+      "admin": false,
+      "entity": "data_package_by_slug",
+      "detail_back": "data_package"
+    },
+    {
+      "path": "/apps",
+      "spa": false,
+      "title": "Data apps",
+      "chrome": "app",
+      "admin": false
+    },
+    {
+      "path": "/wallet",
+      "spa": true,
+      "title": "Wallet",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/purchases",
+      "spa": true,
+      "title": "Wallet purchases",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/purchases/{purchase_id}",
+      "spa": true,
+      "title": "Wallet purchase",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "entity": "wallet_purchase",
+      "legacy": false
+    },
+    {
+      "path": "/wallet/reconciliation",
+      "spa": true,
+      "title": "Wallet reconciliation",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/mandates",
+      "spa": true,
+      "title": "Wallet mandates",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/mandates/{mandate_id}",
+      "spa": true,
+      "title": "Wallet mandate",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "entity": "wallet_mandate",
+      "legacy": false
+    },
+    {
+      "path": "/wallet/merchants",
+      "spa": true,
+      "title": "Wallet merchants",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/merchants/{merchant_id}",
+      "spa": true,
+      "title": "Wallet merchant",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "entity": "wallet_merchant",
+      "legacy": false
+    },
+    {
+      "path": "/wallet/allowances",
+      "spa": true,
+      "title": "Wallet allowances",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/allowances/{user_id}",
+      "spa": true,
+      "title": "Wallet person",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "entity": "wallet_person",
+      "legacy": false
+    },
+    {
+      "path": "/wallet/access",
+      "spa": true,
+      "title": "Wallet purchased access",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/notices",
+      "spa": true,
+      "title": "Wallet notices",
+      "chrome": "app",
+      "access": "wallet",
+      "admin": false,
+      "legacy": false
+    },
+    {
+      "path": "/wallet/settings",
+      "spa": true,
+      "title": "Wallet settings",
+      "chrome": "app",
+      "access": "wallet_settings",
+      "admin": false,
+      "legacy": false
     }
   ]
 }

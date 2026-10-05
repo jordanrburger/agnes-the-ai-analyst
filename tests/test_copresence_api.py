@@ -280,7 +280,24 @@ def test_leave_unknown_session_404(co_api_joined):
     assert r.status_code == 404, r.text
 
 
-def test_a_companion_session_cannot_be_invited_into_a_co_session(co_api, monkeypatch):
+#: The artifact-bound rows these refusals cover (#2983): a companion, and an
+#: `artifact-discuss` conversation bound to the artifact's chat settings.
+_ARTIFACT_BOUND_ROWS = [
+    pytest.param(
+        "artifact-companion",
+        {"artifact_id": "shr_1", "version": 1, "agent_id": None, "pin_fingerprint": None},
+        id="companion",
+    ),
+    pytest.param(
+        "artifact-discuss",
+        {"kind": "artifact_chat", "artifact_id": "shr_1", "agent_id": None, "pin_fingerprint": None},
+        id="bound_discuss",
+    ),
+]
+
+
+@pytest.mark.parametrize(("profile", "context"), _ARTIFACT_BOUND_ROWS)
+def test_a_companion_session_cannot_be_invited_into_a_co_session(co_api, monkeypatch, profile, context):
     """B10: a companion transcript is private to the reader; no invite, no
     co-session conversion, so an artifact editor or a pin owner can never
     obtain another reader's conversation through co-presence."""
@@ -296,9 +313,9 @@ def test_a_companion_session_cannot_be_invited_into_a_co_session(co_api, monkeyp
         if row is not None and sid == s0:
             return dataclasses.replace(
                 row,
-                profile="artifact-companion",
+                profile=profile,
                 profile_subject_id="shr_1",
-                profile_context={"artifact_id": "shr_1", "version": 1, "agent_id": None, "pin_fingerprint": None},
+                profile_context=context,
             )
         return row
 
@@ -308,3 +325,184 @@ def test_a_companion_session_cannot_be_invited_into_a_co_session(co_api, monkeyp
     assert r.json()["detail"] == {"error": "companion_session"}
     conn = get_system_db()
     assert conn.execute("SELECT COUNT(*) FROM chat_sessions WHERE is_co_session = TRUE").fetchone()[0] == 0
+
+
+class _ManagerSpy:
+    def __init__(self):
+        self.calls = []
+
+    async def kill(self, session_id, reason=None):
+        self.calls.append(("kill", session_id))
+
+    async def leave_session(self, session_id, email):
+        self.calls.append(("leave_session", session_id, email))
+
+
+@pytest.fixture
+def co_api_revocable(e2e_env, shared_app, monkeypatch):
+    conn = get_system_db()
+    owner_token, collab_token, _ = _setup_users_and_chat_grant(conn)
+
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+
+    repo = ChatRepository(conn)
+    s0 = repo.create_session(user_email="owner@example.com", surface=Surface.WEB)
+    s1 = repo.fork_session_as_co_session(
+        source_id=s0.id,
+        owner_email="owner@example.com",
+        owner_user_id="owner1",
+        invitee_email="collab@example.com",
+        invitee_user_id="collab1",
+    )
+
+    import app.api.chat as chat_api
+    import app.api.chat_copresence as copresence
+
+    manager = _ManagerSpy()
+    monkeypatch.setattr(copresence, "_get_manager", lambda request: manager)
+    tickets = []
+    real_issue = chat_api._issue_ticket
+
+    def _spy_issue(session_id, email):
+        ticket = real_issue(session_id, email)
+        tickets.append((session_id, email))
+        return ticket
+
+    monkeypatch.setattr(chat_api, "_issue_ticket", _spy_issue)
+
+    chat_group_id = UserGroupsRepository(conn).get_by_name("chat-users")["id"]
+    members = UserGroupMembersRepository(conn)
+
+    def revoke(user_id):
+        assert members.remove_member(user_id, chat_group_id)
+
+    from fastapi.testclient import TestClient
+
+    shared_app.state.chat_repo = repo
+    yield {
+        "client": TestClient(shared_app),
+        "conn": conn,
+        "s0": s0.id,
+        "s1": s1.id,
+        "owner_hdr": {"Authorization": f"Bearer {owner_token}"},
+        "collab_hdr": {"Authorization": f"Bearer {collab_token}"},
+        "revoke": revoke,
+        "manager": manager,
+        "tickets": tickets,
+    }
+    conn.close()
+
+
+def _co_session_count(conn):
+    return conn.execute("SELECT COUNT(*) FROM chat_sessions WHERE is_co_session = TRUE").fetchone()[0]
+
+
+def _sessions_owned_by(conn, email):
+    return conn.execute("SELECT COUNT(*) FROM chat_sessions WHERE user_email = ?", [email]).fetchone()[0]
+
+
+def test_invite_refused_once_the_owners_chat_grant_is_revoked(co_api_revocable):
+    env = co_api_revocable
+    client, conn = env["client"], env["conn"]
+    before = _co_session_count(conn)
+    env["revoke"]("owner1")
+    r = client.post(
+        f"/api/chat/{env['s0']}/invite", json={"invitee_email": "collab@example.com"}, headers=env["owner_hdr"]
+    )
+    assert r.status_code == 403, r.text
+    assert _co_session_count(conn) == before
+
+
+def test_join_ticket_refused_once_the_participants_chat_grant_is_revoked(co_api_revocable):
+    env = co_api_revocable
+    env["revoke"]("collab1")
+    r = env["client"].post(f"/api/chat/{env['s1']}/join-ticket", headers=env["collab_hdr"])
+    assert r.status_code == 403, r.text
+    assert env["tickets"] == []
+
+
+def test_leave_refused_once_the_participants_chat_grant_is_revoked(co_api_revocable):
+    env = co_api_revocable
+    env["revoke"]("collab1")
+    r = env["client"].post(f"/api/chat/{env['s1']}/leave", headers=env["collab_hdr"])
+    assert r.status_code == 403, r.text
+    assert env["manager"].calls == []
+
+
+def test_leave_refused_once_the_owners_chat_grant_is_revoked(co_api_revocable):
+    env = co_api_revocable
+    env["revoke"]("owner1")
+    r = env["client"].post(f"/api/chat/{env['s1']}/leave", headers=env["owner_hdr"])
+    assert r.status_code == 403, r.text
+    assert env["manager"].calls == []
+
+
+def test_fork_refused_once_the_participants_chat_grant_is_revoked(co_api_revocable):
+    env = co_api_revocable
+    conn = env["conn"]
+    before = _sessions_owned_by(conn, "collab@example.com")
+    env["revoke"]("collab1")
+    r = env["client"].post(f"/api/chat/{env['s1']}/fork", headers=env["collab_hdr"])
+    assert r.status_code == 403, r.text
+    assert _sessions_owned_by(conn, "collab@example.com") == before
+
+
+def test_messages_refused_once_the_participants_chat_grant_is_revoked(co_api_revocable):
+    env = co_api_revocable
+    env["revoke"]("collab1")
+    r = env["client"].get(f"/api/chat/{env['s1']}/messages", headers=env["collab_hdr"])
+    assert r.status_code == 403, r.text
+
+
+def test_a_participant_holding_the_grant_keeps_every_co_presence_route(co_api_revocable):
+    env = co_api_revocable
+    client, s1, hdr = env["client"], env["s1"], env["collab_hdr"]
+    assert client.get(f"/api/chat/{s1}/messages", headers=hdr).status_code == 200
+    assert client.post(f"/api/chat/{s1}/join-ticket", headers=hdr).status_code == 200
+    assert env["tickets"] == [(s1, "collab@example.com")]
+    fork = client.post(f"/api/chat/{s1}/fork", headers=hdr)
+    assert fork.status_code == 200, fork.text
+    assert fork.json()["session_id"] != s1
+    assert client.post(f"/api/chat/{s1}/leave", headers=hdr).status_code == 200
+    assert env["manager"].calls == [("leave_session", s1, "collab@example.com")]
+
+
+def test_an_owner_holding_the_grant_keeps_invite_and_leave(co_api_revocable):
+    env = co_api_revocable
+    client, hdr = env["client"], env["owner_hdr"]
+    r = client.post(f"/api/chat/{env['s0']}/invite", json={"invitee_email": "collab@example.com"}, headers=hdr)
+    assert r.status_code == 200, r.text
+    assert client.get(f"/api/chat/{env['s1']}/messages", headers=hdr).status_code == 200
+    assert client.post(f"/api/chat/{env['s1']}/leave", headers=hdr).status_code == 200
+    assert env["manager"].calls == [("kill", env["s1"])]
+
+
+def test_invite_still_refused_when_the_invitee_lacks_chat(co_api_revocable):
+    env = co_api_revocable
+    conn = env["conn"]
+    before = _co_session_count(conn)
+    r = env["client"].post(
+        f"/api/chat/{env['s0']}/invite", json={"invitee_email": "other@example.com"}, headers=env["owner_hdr"]
+    )
+    assert r.status_code == 403, r.text
+    assert _co_session_count(conn) == before
+
+
+def test_an_admin_without_an_explicit_chat_grant_can_still_invite(co_api_revocable):
+    env = co_api_revocable
+    conn = env["conn"]
+    from app.auth.jwt import create_access_token
+    from app.chat.types import Surface
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.users import UserRepository
+
+    UserRepository(conn).create(id="admin9", email="admin9@example.com", name="Admin")
+    admin_gid = conn.execute("SELECT id FROM user_groups WHERE name = ?", [SYSTEM_ADMIN_GROUP]).fetchone()[0]
+    UserGroupMembersRepository(conn).add_member("admin9", admin_gid, source="system_seed")
+    s = env["client"].app.state.chat_repo.create_session(user_email="admin9@example.com", surface=Surface.WEB)
+    hdr = {"Authorization": f"Bearer {create_access_token('admin9', 'admin9@example.com')}"}
+    r = env["client"].post(f"/api/chat/{s.id}/invite", json={"invitee_email": "collab@example.com"}, headers=hdr)
+    assert r.status_code == 200, r.text

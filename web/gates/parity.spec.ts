@@ -15,7 +15,7 @@ import { resolve } from 'node:path'
 import { test, expect } from '@playwright/test'
 import { PNG } from 'pngjs'
 import { loadManifest, loadSpaRoutes, slugForPath, OUTPUT_DIR } from './lib/manifest'
-import { renderOnce, runSeed } from './lib/render'
+import { renderOnce, runSeed, warmUp } from './lib/render'
 import { comparePng } from './lib/compare'
 
 const manifest = loadManifest()
@@ -106,13 +106,14 @@ test.describe('parity: selftest (each page against itself)', () => {
   for (const entry of manifest.pages) {
     test(`${entry.path} renders deterministically`, async ({ page }) => {
       test.skip(Boolean(entry.skip ?? entry.skipParity), entry.skip ?? entry.skipParity)
-      // Two full renders of one page, and on the tallest of them — the rendered
-      // API reference — a single `fullPage` screenshot is most of the budget. On
-      // CI's two-worker runner that overran the 60s global timeout, failing as a
-      // timeout rather than a diff. `test.slow()` triples the budget for the
-      // tests that render twice; nothing about the comparison gets more tolerant.
+      // Two full renders of one page plus one throwaway warm-up (see `warmUp`), and on the
+      // tallest of them — the rendered API reference — a single `fullPage` screenshot is most
+      // of the budget. On CI's two-worker runner two renders already overran the 60s global
+      // timeout, failing as a timeout rather than a diff. `test.slow()` triples the budget for
+      // the tests that render more than once; nothing about the comparison gets more tolerant.
       test.slow()
       const path = await runSeed(page, entry, manifest)
+      await warmUp(page, path, entry, manifest)
       const first = await renderOnce(page, path, entry, manifest)
       const second = await renderOnce(page, path, entry, manifest)
       const result = comparePng(first, second, 'exact')
@@ -133,7 +134,7 @@ test.describe('parity: selftest (each page against itself)', () => {
 })
 
 test.describe('parity: legacy (React page against its Jinja mirror)', () => {
-  const pairs = loadSpaRoutes().filter((r) => r.spa)
+  const pairs = loadSpaRoutes().filter((r) => r.spa && r.legacy)
   test.skip(
     pairs.length === 0,
     'no spa:true route in web/spa-routes.json yet — nothing has been flipped to React',
@@ -148,8 +149,10 @@ test.describe('parity: legacy (React page against its Jinja mirror)', () => {
         `${route.path} is spa:true but not in web/gates/pages.json — run scripts/list_web_routes.py --write`,
       ).toBeDefined()
       test.skip(Boolean(entry!.skip ?? entry!.skipParity), entry!.skip ?? entry!.skipParity)
-      test.slow() // renders twice, same budget as the selftest above
+      test.slow() // renders twice plus warm-up per path, same budget as the selftest above
       const path = await runSeed(page, entry!, manifest)
+      await warmUp(page, path, entry!, manifest)
+      await warmUp(page, `/_legacy${path}`, entry!, manifest)
       const react = await renderOnce(page, path, entry!, manifest)
       const legacy = await renderOnce(page, `/_legacy${path}`, entry!, manifest)
       const result = comparePng(react, legacy)

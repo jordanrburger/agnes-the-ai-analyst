@@ -97,7 +97,10 @@ def pull(
 
     explicit_workspace = bool(workspace_str)
     if workspace_str:
+        from cli.profile import check_workspace_binding
+
         workspace = Path(workspace_str).resolve()
+        check_workspace_binding(workspace)
     else:
         from cli.lib.workspace_resolve import resolve_data_workspace
 

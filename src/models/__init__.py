@@ -29,13 +29,17 @@ from src.models.agents import (
 from src.models.artifacts import (
     Artifact,
     ArtifactBlobDeletion,
+    ArtifactCommentMention,
     ArtifactCommentReply,
     ArtifactCommentThread,
     ArtifactCounter,
     ArtifactDataSnapshot,
+    ArtifactDecision,
     ArtifactExpiryNotice,
     ArtifactGrant,
+    ArtifactLink,
     ArtifactRead,
+    ArtifactSearchIndex,
     ArtifactUsageEvent,
     ArtifactUsageTelemetryState,
     ArtifactUserGrant,
@@ -49,6 +53,7 @@ from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
 from src.models.chat_broker_tickets import ChatBrokerTicket
 from src.models.chat_uploads import ChatUpload
+from src.models.client_sessions import ClientIdentity, ClientSession, ClientSessionEvent, TelemetryBatch
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
@@ -67,6 +72,8 @@ from src.models.graph_collection_stats import (
 )
 from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasSource, IngestRun
 from src.models.facts_llm_cache import FactsLlmCache
+from src.models.google_group_sync_state import GoogleGroupSyncState
+from src.models.group_sync_state import GroupSyncState
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.jobs import Job
 from src.models.knowledge import (
@@ -101,6 +108,7 @@ from src.models.mcp import (
     ToolRegistry,
 )
 from src.models.memory_detection_runs import MemoryDetectionRun
+from src.models.memory_signals import MemorySignal, MemorySignalCapture
 from src.models.misc import (
     NewsTemplate,
     PendingCode,
@@ -111,6 +119,7 @@ from src.models.misc import (
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
+from src.models.process_restart import ProcessRestartRequest
 from src.models.rbac import (
     ResourceGrant,
     User,
@@ -160,8 +169,33 @@ from src.models.telemetry import (
 )
 from src.models.user_journey import UserJourneyState
 from src.models.vault import SystemSecret
+from src.models.wallet import (
+    Merchant,
+    SpendingMandate,
+    Wallet,
+    WalletAllowance,
+    WalletChainEvent,
+    WalletJournalEntry,
+    WalletNotice,
+    WalletPurchase,
+)
+from src.models.wallet_access import AccessCredential, AccessUsage, PurchasedAccess, PurchasedAccessGroup
+from src.models.web_journeys import WebJourneySample
+from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "AccessCredential",
+    "AccessUsage",
+    "PurchasedAccess",
+    "PurchasedAccessGroup",
+    "Merchant",
+    "SpendingMandate",
+    "Wallet",
+    "WalletAllowance",
+    "WalletChainEvent",
+    "WalletJournalEntry",
+    "WalletNotice",
+    "WalletPurchase",
     "AccessPolicyRevision",
     "Agent",
     "AgentArtifact",
@@ -178,13 +212,17 @@ __all__ = [
     "AgentWebhook",
     "Artifact",
     "ArtifactBlobDeletion",
+    "ArtifactCommentMention",
     "ArtifactCommentReply",
     "ArtifactCommentThread",
     "ArtifactCounter",
     "ArtifactDataSnapshot",
+    "ArtifactDecision",
     "ArtifactExpiryNotice",
     "ArtifactGrant",
+    "ArtifactLink",
     "ArtifactRead",
+    "ArtifactSearchIndex",
     "ArtifactUsageEvent",
     "ArtifactUsageTelemetryState",
     "ArtifactUserGrant",
@@ -201,6 +239,9 @@ __all__ = [
     "ChatSession",
     "ChatUpload",
     "Claim",
+    "ClientIdentity",
+    "ClientSession",
+    "ClientSessionEvent",
     "ColumnMetadata",
     "ConnectionSecret",
     "CorpusChunk",
@@ -230,6 +271,8 @@ __all__ = [
     "FactsLlmCache",
     "FileCorpus",
     "GlossaryTerm",
+    "GoogleGroupSyncState",
+    "GroupSyncState",
     "IdempotencyKey",
     "IngestRun",
     "InstanceTemplate",
@@ -258,6 +301,8 @@ __all__ = [
     "MemoryDetectionRun",
     "MemoryDomain",
     "MemoryDomainSuggestion",
+    "MemorySignal",
+    "MemorySignalCapture",
     "MetricDefinition",
     "NewsTemplate",
     "OAuthAccessToken",
@@ -267,6 +312,7 @@ __all__ = [
     "OntologyDraft",
     "PendingCode",
     "PersonalAccessToken",
+    "ProcessRestartRequest",
     "Recipe",
     "ResourceGrant",
     "ResourceSourceTag",
@@ -280,6 +326,7 @@ __all__ = [
     "SessionFacetEmbedding",
     "SessionProcessorState",
     "SessionSavedView",
+    "UiPreviewFeedback",
     "SessionTopic",
     "SessionTopicAssignment",
     "SessionTopicRun",
@@ -302,6 +349,7 @@ __all__ = [
     "TableProfile",
     "TableRegistry",
     "TelegramLink",
+    "TelemetryBatch",
     "ToolGrant",
     "ToolRegistry",
     "UsageEvent",
@@ -323,4 +371,5 @@ __all__ = [
     "UserWorkdir",
     "VerificationEvidence",
     "ViewOwnership",
+    "WebJourneySample",
 ]

@@ -32,6 +32,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
+from connectors.sharepoint.crawler import PLAN_FORMAT_VERSION
+
 BASE = "/api/admin/sharepoint/connections"
 
 
@@ -62,8 +64,8 @@ def _self_signed_pem() -> str:
         .issuer_name(issuer)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
-        .not_valid_before(datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1))
-        .not_valid_after(datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1))
+        .not_valid_before(datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=1))
+        .not_valid_after(datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=1))
         .sign(key, hashes.SHA256())
     )
     cert_pem = cert.public_bytes(serialization.Encoding.PEM).decode()
@@ -359,6 +361,36 @@ class TestSiteByUrl:
         self._mock_graph(monkeypatch, handler)
         c = seeded_app["client"]
         conn_id = _create_connection(c, seeded_app["admin_token"], name="drives-403")
+        r = c.get(
+            f"{BASE}/{conn_id}/tree",
+            params={"site_id": "s1", "drive_id": "d1"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert r.status_code == 502, r.text
+        assert r.json()["detail"]["error"] == "sharepoint_graph_error"
+
+    def test_site_level_403_is_a_typed_not_granted_error(self, seeded_app, monkeypatch):
+        """Listing a NAMED site's drives and getting a 403 is that site's
+        missing grant — typed like the by-URL case, so "Test connection"
+        can tell a revoked grant from throttling or an outage (#2952)."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(403, json={"error": {"code": "accessDenied"}})
+
+        self._mock_graph(monkeypatch, handler)
+        c = seeded_app["client"]
+        conn_id = _create_connection(c, seeded_app["admin_token"], name="site-403")
+        r = c.get(f"{BASE}/{conn_id}/tree", params={"site_id": "s1"}, headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 502, r.text
+        assert r.json()["detail"]["error"] == "sharepoint_site_not_granted"
+
+    def test_site_level_non_403_keeps_the_generic_graph_error(self, seeded_app, monkeypatch):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(429, json={"error": {"code": "throttled"}})
+
+        self._mock_graph(monkeypatch, handler)
+        c = seeded_app["client"]
+        conn_id = _create_connection(c, seeded_app["admin_token"], name="site-429")
         r = c.get(f"{BASE}/{conn_id}/tree", params={"site_id": "s1"}, headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 502, r.text
         assert r.json()["detail"]["error"] == "sharepoint_graph_error"
@@ -3181,6 +3213,41 @@ class TestExtractionTrigger:
         assert r.status_code == 202, r.text
 
 
+class TestShardRerunRejectsAnUnversionedPlan:
+    def _unversioned_drive_plan(self):
+        return {
+            "shards_total": 1,
+            "shards": [
+                {
+                    "scope_id": "b!drive1",
+                    "label": "part 1/1",
+                    "expected": 10,
+                    "exclude_prefixes": [],
+                    "targets": [{"drive_id": "b!drive1", "root_item_id": "f1", "state_key": "b!drive1:f1", "path": "A"}],
+                }
+            ],
+        }
+
+    def test_a_plan_without_a_format_version_is_refused_before_anything_moves(self, monkeypatch):
+        from fastapi import HTTPException
+
+        from app.api.admin_sharepoint import ExtractionRunOptions, _trigger_shard_rerun
+        from connectors.sharepoint import crawler
+
+        calls = []
+        monkeypatch.setattr(crawler, "load_state", lambda connection_id: {"shard_plan": self._unversioned_drive_plan()})
+        monkeypatch.setattr(crawler, "_enqueue_shard_plan", lambda *a, **k: calls.append("enqueue"))
+        monkeypatch.setattr(crawler, "_clear_stale_stop_for_trigger", lambda *a, **k: calls.append("clear"))
+        monkeypatch.setattr(crawler, "claim_run_generation", lambda *a, **k: calls.append("claim"))
+
+        with pytest.raises(HTTPException) as caught:
+            _trigger_shard_rerun("conn1", {"id": "conn1"}, [1], ExtractionRunOptions(shards=[1]))
+
+        assert caught.value.status_code == 409
+        assert caught.value.detail["error"] == "stale_shard_plan"
+        assert calls == []
+
+
 class TestExtractionTriggerShardRerun:
     """``POST .../extract`` with ``{"shards": [...]}`` — re-run named
     shards from the connection's last persisted plan (2026-09-03
@@ -3227,6 +3294,7 @@ class TestExtractionTriggerShardRerun:
                 "failed_items": {},
                 "empty_items": {},
                 "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
                     "parent_run_id": "er_old_parent",
                     "shards_total": 2,
                     "shards": [
@@ -3295,6 +3363,7 @@ class TestExtractionTriggerShardRerun:
                 "failed_items": {},
                 "empty_items": {},
                 "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
                     "parent_run_id": "er_old_parent",
                     "shards_total": 1,
                     "shards": [
@@ -3321,20 +3390,6 @@ class TestExtractionTriggerShardRerun:
         assert (row["config"].get("extraction") or {}).get("stop_requested_at") == stamp
 
     def test_409_stale_shard_plan_when_the_persisted_plan_predates_the_fix(self, seeded_app, monkeypatch):
-        """A named re-run must apply the SAME staleness rule an ordinary
-        trigger does (`_reusable_shard_plan`), or it becomes the one door
-        left open onto a pre-fix plan: shard 2 here is a FOLDER scope's
-        remainder still pointing at the drive root, so running it by index
-        would crawl the whole drive instead of that folder's leftovers.
-
-        The scope id carries the kind structurally (`_scope_kind`): "f!..."
-        has no comma and no "b!" prefix, so it is a folder — unlike the
-        "b!drive1" used by the sibling tests, whose remainder legitimately
-        has `root_item_id=None` too and must keep working. That negative
-        control is not repeated here: `test_named_shards_are_enqueued_as_a
-        _fresh_parent_run` below re-runs exactly such a drive-scope
-        remainder by index, so a guard that over-matched would fail it.
-        """
         monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_EXTRACTION_CONFIG))
         self._idle_running_repo(monkeypatch)
         c = seeded_app["client"]
@@ -3471,6 +3526,7 @@ class TestExtractionTriggerShardRerun:
                 "failed_items": {},
                 "empty_items": {},
                 "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
                     "parent_run_id": "er_old_parent",
                     "shards_total": 2,
                     "shards": [shard_a, shard_b],
@@ -3563,7 +3619,12 @@ class TestExtractionTriggerShardRerun:
                 "ctags": {},
                 "failed_items": {},
                 "empty_items": {},
-                "shard_plan": {"parent_run_id": "er_old_parent", "shards_total": 1, "shards": [shard]},
+                "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
+                    "parent_run_id": "er_old_parent",
+                    "shards_total": 1,
+                    "shards": [shard],
+                },
             },
         )
 
@@ -3640,7 +3701,12 @@ class TestExtractionTriggerShardRerun:
                 "ctags": {},
                 "failed_items": {},
                 "empty_items": {},
-                "shard_plan": {"parent_run_id": "er_old_parent", "shards_total": 1, "shards": [shard]},
+                "shard_plan": {
+                    "plan_format_version": PLAN_FORMAT_VERSION,
+                    "parent_run_id": "er_old_parent",
+                    "shards_total": 1,
+                    "shards": [shard],
+                },
             },
         )
 
@@ -3760,7 +3826,7 @@ class TestRetryEmptyExtraction:
         monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_EXTRACTION_CONFIG))
         c = seeded_app["client"]
         conn_id = _create_connection(c, seeded_app["admin_token"], name="retry-empty-dup")
-        first = c.post("{base}/{cid}/extract".format(base=BASE, cid=conn_id), headers=_auth(seeded_app["admin_token"]))
+        first = c.post(f"{BASE}/{conn_id}/extract", headers=_auth(seeded_app["admin_token"]))
         assert first.status_code == 202, first.text
 
         second = c.post(self.RETRY_EMPTY.format(base=BASE, cid=conn_id), headers=_auth(seeded_app["admin_token"]))
@@ -5164,6 +5230,138 @@ class TestAclSiteGroupMap:
         rows, _ = audit_repo().query(action="sharepoint_connection.acl_site_group_map_set", limit=10)
         assert len(rows) == 1
         assert _audit_params(rows[0]) == {"site_groups": 1, "group_ids": [group_id]}
+
+
+class TestAclSiteGroupMapScrubOnGroupDelete:
+    def _map(self, conn_id):
+        from src.repositories import source_connections_repo
+
+        return source_connections_repo().get(conn_id)["config"].get("acl_site_group_map")
+
+    def _make_group(self, c, token, name):
+        return c.post("/api/admin/groups", json={"name": name}, headers=_auth(token)).json()["id"]
+
+    def _set_map(self, c, token, conn_id, mapping):
+        r = c.patch(f"{BASE}/{conn_id}/acl-site-group-map", json={"mapping": mapping}, headers=_auth(token))
+        assert r.status_code == 200, r.text
+
+    def test_delete_scrubs_id_and_later_patch_is_not_blocked(self, seeded_app):
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="scrub-basic")
+        keep = self._make_group(c, token, "scrub-keep")
+        gone = self._make_group(c, token, "scrub-gone")
+        self._set_map(c, token, conn_id, {"Owners": [keep, gone], "Members": [keep]})
+
+        assert c.delete(f"/api/admin/groups/{gone}", headers=_auth(token)).status_code == 204
+
+        assert self._map(conn_id) == {"Owners": [keep], "Members": [keep]}
+        r = c.patch(
+            f"{BASE}/{conn_id}/acl-site-group-map",
+            json={"mapping": {"Owners": [keep], "Members": [keep]}},
+            headers=_auth(token),
+        )
+        assert r.status_code == 200, r.text
+
+    def test_site_group_mapped_only_to_the_deleted_id_is_dropped(self, seeded_app):
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="scrub-only")
+        keep = self._make_group(c, token, "scrub-only-keep")
+        gone = self._make_group(c, token, "scrub-only-gone")
+        self._set_map(c, token, conn_id, {"Owners": [gone], "Members": [keep]})
+
+        assert c.delete(f"/api/admin/groups/{gone}", headers=_auth(token)).status_code == 204
+
+        assert self._map(conn_id) == {"Members": [keep]}
+
+    def test_every_sharepoint_connection_is_scrubbed_and_others_untouched(self, seeded_app):
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_a = _create_connection(c, token, name="scrub-multi-a")
+        conn_b = _create_connection(c, token, name="scrub-multi-b")
+        conn_c = _create_connection(c, token, name="scrub-multi-c")
+        keep = self._make_group(c, token, "scrub-multi-keep")
+        gone = self._make_group(c, token, "scrub-multi-gone")
+        self._set_map(c, token, conn_a, {"Owners": [gone]})
+        self._set_map(c, token, conn_b, {"Visitors": [gone, keep]})
+        self._set_map(c, token, conn_c, {"Members": [keep]})
+
+        assert c.delete(f"/api/admin/groups/{gone}", headers=_auth(token)).status_code == 204
+
+        assert self._map(conn_a) == {}
+        assert self._map(conn_b) == {"Visitors": [keep]}
+        assert self._map(conn_c) == {"Members": [keep]}
+
+    def test_connection_without_a_map_is_left_alone(self, seeded_app):
+        from src.repositories import source_connections_repo
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="scrub-no-map")
+        gone = self._make_group(c, token, "scrub-no-map-gone")
+
+        assert c.delete(f"/api/admin/groups/{gone}", headers=_auth(token)).status_code == 204
+
+        assert "acl_site_group_map" not in source_connections_repo().get(conn_id)["config"]
+
+    def test_delete_still_audits_and_scrub_is_audited(self, seeded_app):
+        from src.repositories import audit_repo
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="scrub-audit")
+        gone = self._make_group(c, token, "scrub-audit-gone")
+        self._set_map(c, token, conn_id, {"Owners": [gone]})
+
+        assert c.delete(f"/api/admin/groups/{gone}", headers=_auth(token)).status_code == 204
+
+        deleted, _ = audit_repo().query(action="user_group.deleted", limit=10)
+        assert [r for r in deleted if r["resource"] == f"group:{gone}"]
+        scrubbed, _ = audit_repo().query(action="sharepoint_connection.acl_site_group_map_scrubbed", limit=10)
+        assert len(scrubbed) == 1
+        assert scrubbed[0]["resource"] == f"source_connection:{conn_id}"
+        assert _audit_params(scrubbed[0]) == {"group_id": gone, "site_groups_changed": 1}
+
+    def test_one_connection_failing_to_scrub_does_not_stop_the_others(self, seeded_app, monkeypatch):
+        from src.repositories import source_connections_repo
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        first = _create_connection(c, token, name="scrub-iso-first")
+        second = _create_connection(c, token, name="scrub-iso-second")
+        gone = self._make_group(c, token, "scrub-iso-gone")
+        self._set_map(c, token, first, {"Owners": [gone]})
+        self._set_map(c, token, second, {"Owners": [gone]})
+
+        repo_cls = type(source_connections_repo())
+        real = repo_cls.config_transform_key
+
+        def _flaky(self_, connection_id, key, transform):
+            if connection_id == first:
+                raise RuntimeError("boom")
+            return real(self_, connection_id, key, transform)
+
+        monkeypatch.setattr(repo_cls, "config_transform_key", _flaky)
+
+        assert c.delete(f"/api/admin/groups/{gone}", headers=_auth(token)).status_code == 204
+
+        assert self._map(first) == {"Owners": [gone]}
+        assert self._map(second) == {}
+
+    def test_a_failing_scrub_never_fails_the_delete(self, seeded_app, monkeypatch):
+        from connectors.sharepoint import site_group_map
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        gone = self._make_group(c, token, "scrub-boom-gone")
+
+        def _boom(*args, **kwargs):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(site_group_map, "scrub_group_from_connections", _boom)
+
+        assert c.delete(f"/api/admin/groups/{gone}", headers=_auth(token)).status_code == 204
 
 
 class TestConnectionClone:

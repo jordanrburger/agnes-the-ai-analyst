@@ -31,7 +31,6 @@ access decision itself stays cache-less.)
 from __future__ import annotations
 
 import logging
-import os
 import time
 from typing import Optional
 
@@ -59,13 +58,22 @@ def _maybe_resync_google_groups(user_id: str, email: str) -> bool:
     """Re-fetch Workspace groups for *user_id* if Google sync is configured
     and the per-user cooldown has passed.
 
-    Returns True when a resync was attempted (caller should re-read groups),
-    False when skipped (cooldown active, no Google config, or fetch error).
+    Returns True when a resync was attempted or another thread / replica
+    synced the user within the cooldown (either way the caller should re-read
+    groups), False when skipped (cooldown active in this process, no Google
+    config, or error).
+
+    Shares the persisted sync clock with the background freshness resync
+    (``app/auth/group_resync.py``), so the two never call Google twice for the
+    same user inside the cooldown. On the DuckDB backend (no clock) the
+    in-process dict alone governs, as before.
 
     Fail-soft: any exception is swallowed and logged; the existing membership
     snapshot is never cleared by this path.
     """
-    if "GOOGLE_ADMIN_SDK_SUBJECT" not in os.environ and "GOOGLE_ADMIN_SDK_MOCK_GROUPS" not in os.environ:
+    from app.auth.group_resync import google_sync_configured
+
+    if not google_sync_configured():
         return False
 
     now = time.monotonic()
@@ -74,17 +82,18 @@ def _maybe_resync_google_groups(user_id: str, email: str) -> bool:
 
     _google_resync_last[user_id] = now
     try:
-        from app.auth.group_sync import apply_user_groups
+        from app.auth.group_resync import resync_user
 
-        # apply_user_groups ignores conn and routes through the repo factory,
-        # so no raw connection is needed here (backend-safe on PG too).
-        result = apply_user_groups(user_id, email, None)
-        logger.info(
-            "google-group self-heal: user=%s applied=%s groups=%s",
-            user_id,
-            result.applied,
-            result.relevant,
-        )
+        outcome = resync_user(user_id, email, min_age_seconds=_RESYNC_COOLDOWN_SECONDS, trigger="self_heal")
+        if outcome == "unsupported":
+            # DuckDB backend: no persisted clock to claim — call directly.
+            from app.auth.group_sync import apply_user_groups
+
+            # apply_user_groups ignores conn and routes through the repo factory,
+            # so no raw connection is needed here (backend-safe on PG too).
+            result = apply_user_groups(user_id, email, None)
+            outcome = "applied" if result.applied else "denied" if result.denied else "soft_failed"
+        logger.info("google-group self-heal: user=%s outcome=%s", user_id, outcome)
         return True
     except Exception:
         logger.warning("google-group self-heal failed for user %s", user_id, exc_info=True)
@@ -190,6 +199,14 @@ def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None
         logger.warning("is_user_admin: Admin group missing in user_groups; denying access")
         return False
     return admin_id in _user_group_ids(user_id, conn=conn)
+
+
+def is_unrestricted_admin(user, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
+        return False
+    from src.rbac import _credential_surface
+
+    return bool(is_user_admin(user.get("id") or user.get("email") or "", conn) and _credential_surface(user) == "all")
 
 
 # ---------------------------------------------------------------------------
@@ -715,6 +732,71 @@ def require_graph_enabled() -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="facts_disabled")
 
 
+def require_wallet_spending_enabled() -> None:
+    from app.switches import switch_value
+
+    if not switch_value("wallet"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"kind": "wallet_disabled"})
+
+
+WALLET_READ_IDS: tuple[str, ...] = ("default", "finance-investigate", "finance-read")
+WALLET_NOTICE_MANAGE_IDS: tuple[str, ...] = ("default", "finance-investigate")
+
+
+def wallet_can_control(user) -> bool:
+    from src.wallet.notices import WALLET_GRANT_ID
+
+    if isinstance(user, PRINCIPAL_TYPES):
+        return False
+    return has_resource_access(user, ResourceType.WALLET, WALLET_GRANT_ID)
+
+
+def wallet_can_manage_notices(user) -> bool:
+    if isinstance(user, PRINCIPAL_TYPES):
+        return False
+    return any(has_resource_access(user, ResourceType.WALLET, rid) for rid in WALLET_NOTICE_MANAGE_IDS)
+
+
+def wallet_page_visible(user: dict | None) -> bool:
+    from app.switches import switch_value
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+
+    if not isinstance(user, dict) or not user.get("id"):
+        return False
+    if not any(has_resource_access(user, ResourceType.WALLET, rid) for rid in WALLET_READ_IDS):
+        return False
+    try:
+        repo = wallet_repo()
+    except RequiresPostgresBackend:
+        return False
+    if switch_value("wallet"):
+        return True
+    return repo.any_wallet_exists()
+
+
+def wallet_settings_visible(user: dict | None) -> bool:
+    from app.switches import switch_value
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+
+    if wallet_page_visible(user):
+        return True
+    if not isinstance(user, dict) or not user.get("id"):
+        return False
+    try:
+        repo = wallet_repo()
+    except RequiresPostgresBackend:
+        return False
+    if not (switch_value("wallet") or repo.any_wallet_exists()):
+        return False
+    return repo.get_allowance(user["id"]) is not None or repo.has_addressed_notice(user["id"])
+
+
+def wallet_intent_check_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("wallet_intent_check"))
+
+
 def require_sharepoint_enabled() -> None:
     """Dependency: 404 the whole request when the ``sharepoint`` switch is off.
 
@@ -768,7 +850,7 @@ def access_denied_detail(resource_type: ResourceType, resource_id: str) -> str:
     # whose id differs from its type name still gets it. (Devin Review on
     # #1263.)
     id_format = (getattr(spec, "id_format", "") or "").strip()
-    if id_format and "<" not in id_format and resource_id == id_format:
+    if id_format and "<" not in id_format and resource_id in {part.strip() for part in id_format.split("|")}:
         label = getattr(spec, "display_name", None) or resource_type.value
         return f"Access denied to {label} — it is not enabled for your account."
     return f"Access denied to {resource_type.value} {resource_id!r}"
@@ -855,6 +937,28 @@ def require_resource_access(
         return user
 
     return dep
+
+
+def require_any_resource_access(resource_type: ResourceType, resource_ids: tuple[str, ...]):
+    def dep(user=Depends(get_current_user)):
+        if any(has_resource_access(user, resource_type, rid) for rid in resource_ids):
+            return user
+        if resource_type == ResourceType.WALLET:
+            detail: dict[str, str] | str = {"code": "wallet_grant_required"}
+        else:
+            detail = access_denied_detail(resource_type, resource_ids[0])
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+
+    return dep
+
+
+def require_wallet_notice_manager(user=Depends(get_current_user)):
+    if wallet_can_manage_notices(user):
+        return user
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={"code": "wallet_grant_required"})
+
+
+require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
 
 
 def can_access_collection(

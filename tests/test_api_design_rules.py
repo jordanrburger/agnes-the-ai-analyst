@@ -251,6 +251,7 @@ _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
         # the resulting state rather than a bare confirmation. A bodyless
         # 204 cannot report that.
         "/api/library/{kind}/{item_id}/membership",
+        "/api/upload/sessions/{filename}",
     }
 )
 
@@ -331,10 +332,6 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         "/api/admin/initial-workspace",
         # Saved-view upsert — ON CONFLICT updates existing name rather than creating
         "/api/admin/observability/views",
-        # Tool-grant upsert — idempotent; re-POSTing an existing grant updates
-        # its allow_mutating flag in place rather than creating a new row. The
-        # GET on this path (added alongside the grants page's own read) is
-        # what makes the heuristic see a "collection" here at all.
         "/api/admin/mcp-tools/{tool_id}/grants",
         # Skill contribution — admin web-form page POST that re-renders HTML (200)
         # and upserts the pasted skill into the contributed marketplace; not a
@@ -426,39 +423,13 @@ def test_protected_endpoints_declare_auth_errors(spec):
     )
 
 
-# ---------------------------------------------------------------------------
-# Rule 5 — Every mutating /api/admin/ endpoint must carry Depends(require_admin)
-#
-# Rationale: admin endpoints gate privileged operations (user management,
-# registry mutations, server config, marketplace ingestion). A future author
-# who forgets the decorator opens an unauthenticated write path. Static code
-# review misses this; runtime dependency introspection via FastAPI's
-# ``route.dependant`` tree catches it automatically on every test run.
-#
-# Whitelist: intentional public-admin paths (none today). Add here only if
-# an endpoint genuinely must be reachable without authentication, with a
-# comment explaining the rationale.
-# ---------------------------------------------------------------------------
-
 _PUBLIC_ADMIN_MUTATING: frozenset[str] = frozenset(
     # Example entry shape (none currently):
     # "/api/admin/some-public-endpoint",  # reason: liveness probe, no secrets
 )
 
 
-def test_admin_mutating_endpoints_all_require_admin():
-    """Phase 7.12 — every POST/PUT/PATCH/DELETE under /api/admin/
-    must carry Depends(require_admin) somewhere in its dependency
-    chain.
-
-    Catches a future endpoint authored without the auth decorator.
-    The static rule (manual code-review for the decorator) is
-    brittle; this runtime introspection is enforceable every CI run.
-
-    If this test fails with a non-empty offenders list, it means an
-    unguarded write path exists in the admin API — do NOT whitelist
-    it without explicit security sign-off.
-    """
+def test_admin_endpoints_all_require_admin():
     from fastapi.routing import APIRoute
 
     from app.auth.access import require_admin, require_admin_all_surface
@@ -489,16 +460,14 @@ def test_admin_mutating_endpoints_all_require_admin():
             continue
         if not route.path.startswith("/api/admin/"):
             continue
-        mutating = route.methods - {"GET", "HEAD", "OPTIONS"}
-        if not mutating:
-            continue  # read-only endpoint — separate concern
-        if route.path in _PUBLIC_ADMIN_MUTATING:
-            continue  # explicitly whitelisted
+        if route.path in _PUBLIC_ADMIN_MUTATING and route.methods.isdisjoint({"GET", "HEAD", "OPTIONS"}):
+            continue
         if not _has_require_admin(route.dependant):
-            offenders.append(f"{','.join(sorted(mutating))} {route.path}")
+            offenders.append(f"{','.join(sorted(route.methods))} {route.path}")
 
     assert not offenders, (
-        "These mutating /api/admin/ endpoints lack Depends(require_admin):\n  "
+        "These /api/admin/ endpoints lack Depends(require_admin):\n  "
         + "\n  ".join(offenders)
-        + "\n\nDo NOT add to _PUBLIC_ADMIN_MUTATING without explicit security sign-off."
+        + "\n\nEvery method under /api/admin/ is admin-gated, reads included. "
+        "Do NOT add an exception here, or to _PUBLIC_ADMIN_MUTATING, without explicit security sign-off."
     )

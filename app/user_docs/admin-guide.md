@@ -1,0 +1,317 @@
+---
+title: "Admin guide: setting up your instance"
+summary: The first-day path for an admin, from connecting a data source to checking what your analysts will see.
+section: For admins
+order: 10
+audience: admin
+---
+
+This page gives a new admin an overview of the setup work, in the order it
+happens. Each step links to the page where you do it. For people, groups
+and permissions in depth, see [Admin guide: people, groups and
+access](/documentation/admin-access).
+
+## Start at the admin overview
+
+Open the [admin overview](/admin). It shows what needs your attention now,
+such as failing syncs and items waiting for review. It also has a setup
+checklist that tracks the steps below and marks each one done as you go.
+The checklist's last step, **Check what they'll see**, is a good way to
+confirm the whole chain works.
+
+The data setup follows one pipeline:
+
+**Connect a source → choose tables → group them into packages → share
+packages with groups.**
+
+Anything that stops partway through that chain never reaches anyone. For
+example, a table in no package can't be shared, and a package shared with
+no group is invisible to analysts.
+
+## 1. Connect a data source
+
+Open [Data sources](/admin/data-sources) and choose **+ Add source**. A
+guided flow walks you through four steps: connect, choose tables, bundle
+and share. You can stop after any step and come back later.
+
+If the button is disabled, the page shows a **Vault key not configured**
+notice. Source credentials are stored encrypted, so whoever runs the server
+has to set its vault key and restart it before you can add a source.
+
+The flow offers:
+
+| Source | How it works |
+|---|---|
+| Keboola project | Buckets and tables, as synced copies or live |
+| BigQuery | Live queries, no copy |
+| Snowflake | Live or materialized, via a SQL warehouse |
+| Databricks | Live queries and materialized results, Unity Catalog |
+| SharePoint | Documents become Library collections, scoped per folder |
+| Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Server config](/admin/server-config), API token and webhook secret in its Jira secrets card |
+| CSV and other files | No connector; people upload files through the [Library](/library) |
+
+Each source card on [Data sources](/admin/data-sources) shows the source's
+sync status. The **Sync** cell links to the run log. Credentials for data
+sources are kept encrypted in [Instance secrets](/admin/datasource-credentials).
+
+When you edit a Keboola table on [Tables](/admin/tables), **Test connection**
+checks the Keboola project selected in that window, using the token stored for
+that project. Only the **Instance-level Keboola (legacy)** choice checks the
+instance-wide token.
+
+The project picker opens on the table's own project. A table registered
+without a project opens on **Instance-level Keboola (legacy)**, because that is
+the project its sync reads. When your instance's main data source is not
+Keboola, Discover cannot browse that instance-level project; pick a Keboola
+project to discover its tables.
+
+## 2. Register the tables you want
+
+A source can hold thousands of tables. Only the ones you register are
+managed and synced, and appear in analysts' catalogs. That keeps sync time,
+storage and the catalog under control.
+
+You can choose tables in the **+ Add source** flow, or open
+[Tables](/admin/tables) to see every registered table. On Tables you can
+register more, and set each table's query mode and sync schedule. There are
+three kinds of table:
+
+- **Synced copies** (query mode `local` or `materialized`): the server keeps
+  a copy on a schedule, and analysts can copy it to their laptops with
+  `agnes pull`.
+- **Live** (query mode `remote`): every query goes straight to the source
+  and nothing is copied. This suits very large tables.
+- **Server only**: a synced table that can be queried but is never copied
+  to laptops. A row or column access policy can only be attached to a live
+  or server-only table.
+
+A table that came from a spreadsheet or CSV uploaded to a collection belongs
+to that file. It cannot be unregistered or moved to another source on Tables;
+to remove it, delete the file from its collection and the table goes with it.
+
+## 3. Group tables into data packages
+
+A data package is the thing people receive. You share packages, not
+individual tables. Open [Data packages](/admin/data-packages) to create a
+package, add tables to it and describe it.
+
+Build packages around a job or a team, for example "Sales pipeline" or
+"Finance close". Don't build one package per source. A clear name and
+description matter, because analysts see them in their
+[Library](/library).
+
+## 4. Share packages with groups
+
+On each package, choose which groups get it and how:
+
+- **Optional**: the package appears in members' [Library](/library) and
+  they add it themselves.
+- **Automatic**: the package lands in members' workspaces on their next
+  sync.
+
+With the default settings, members can query the package as soon as you
+share it either way; the choice only decides whether a copy is always kept on
+their laptop. (An instance that has turned automatic stack membership off is
+different — see [Required or available](/documentation/admin-access#required-or-available-automatic-and-optional).) See
+[Admin guide: people, groups and access](/documentation/admin-access) for
+groups, grants and the **Simulate a person** check.
+
+## 5. Get your people in
+
+If sign-in through your identity provider (Google or Microsoft) is set up,
+an account is created the first time each person signs in. To add someone
+yourself, open [People](/admin/users) and choose **+ Invite person**. You
+enter their email, optionally send an invitation link, and pick their
+groups in the same step.
+
+Every account joins the **Everyone** group automatically. Everything else
+reaches a person only through the groups they belong to.
+
+## 6. Add metrics and definitions
+
+Analysts and the agent look up canonical metric definitions before they
+compute anything, so this step pays off quickly.
+
+- **Semantic sources.** Open [Semantic sources](/admin/semantic-sources)
+  to register where your semantic model comes from: a git repository, a
+  pasted document, or a data-source connection's own native models. Each
+  source syncs on its own schedule. A model imported from a source is
+  read-only in {{ brand }}; change it at the source.
+- **Semantic layer health.** [Semantic layer](/admin/semantic-layer) shows
+  how complete and healthy the definitions are, for example which sources
+  are still missing metrics or a glossary, and whether any sync failed.
+- **What analysts see.** [Definitions](/semantic-layer) is the page
+  everyone uses to read metrics, glossary terms and models.
+
+### Importing metric definitions from YAML (technical)
+
+To load a directory of metric YAML files, use the admin CLI:
+
+```
+agnes admin metrics import path/to/metrics/ --dry-run
+agnes admin metrics import path/to/metrics/
+```
+
+The importer reads `<directory>/<category>/<name>.yml`, one level deep. A
+metric with no `category:` of its own takes its directory name. Files in any
+other place, such as a top-level `metrics.yml` or a deeper folder, are not
+read, and the command lists each one as skipped.
+
+Adding definitions never removes any on its own. If the directory is your
+source of truth, `--prune` removes metrics this importer wrote before that
+the directory no longer contains. Metrics authored elsewhere are never
+touched. Always run `--dry-run` first. `--source-ref <label>` keeps two
+directories from pruning each other's metrics.
+
+By default the command goes through the API of the instance you are logged
+in to (`agnes auth login`), so it works from your own machine. On the
+server host, `--scope local` writes straight into the instance's database
+instead. `--scope server` forces the API, and the default `--scope auto`
+uses the API whenever a server and token are configured. The same import is
+available to the API as `POST /api/admin/metrics/import` with
+`mode=directory`.
+
+## 7. Skills, plugins and tools
+
+- [Marketplaces](/admin/marketplaces): register the git repositories of
+  Claude Code plugins and skills that the instance ingests. They sync
+  nightly, and you can sync one on demand. Grant plugins to groups from
+  [Access](/admin/access).
+- [MCP sources](/admin/mcp-sources): offer external MCP servers and their
+  tools to people. **+ Add MCP source** connects the server, reads its tool
+  list and lets you grant it in one pass.
+- [Prompts](/admin/prompts): the managed prompts, and the template
+  repository every chat and analyst workspace starts from.
+
+## 8. Server configuration
+
+[Server config](/admin/server-config) holds the instance's settings: feature
+switches, limits and sign-in providers. Most changes apply as soon as you
+save. When a change needs a restart, the save confirmation tells you and
+offers a button to restart what needs it, for example **Restart scheduler
+now**. Secret values are masked; re-enter a secret to change it.
+A setting you have never changed follows the instance default; to go back
+to it through the API, send `null` for the key; that removes your saved value
+instead of storing an empty one.
+
+The **Restart processes** card on the same page restarts the scheduler,
+the worker, the API or the gateway without host access. Use it after a
+change that needs a restart, or to free a job queue that a stuck job is
+holding: cancel that job's run first, then restart the worker. Each
+process shuts down the way a deploy stops it and is back within about a
+minute. On an instance that runs everything in one process, restarting
+the worker, the API or the gateway briefly takes the whole site offline.
+The card needs the Postgres app-state backend. The same actions are
+available as `agnes admin process restart` and `agnes admin process
+restarts`.
+
+To send the instance's traces (model calls, agent turns) to your own
+OpenTelemetry collector, enter its address under **Trace export (OTLP)**
+and store the collector's credential in the **Trace export — auth
+headers, test & content policy** card on the same page (or with `agnes
+admin telemetry otlp-headers set`). Both take effect within seconds,
+without a restart. **Send test** sends one test span to the collector
+right away and tells you whether it was accepted. The card also shows what
+the traces may carry — sizes only, or conversation content too. That
+policy is read-only here: it changes only in the instance's
+`instance.yaml` (`observability.content_export`). The same checks are
+available as `agnes admin telemetry otlp-test` and `agnes admin telemetry
+otlp-status`.
+Clearing the address stops the export. The collector must be reachable at
+a public https address, unless whoever runs the server pins its address
+for the instance: a pinned collector may sit on the organization's private
+network, and the field then shows the pinned value and cannot be edited.
+
+If Artifacts are on, the **Object store credentials** card on the same page sets
+the access key pair of the Artifacts object store. It shows where the
+store's credentials come from (Vault, Environment (legacy), Default
+credential chain, or Invalid when only one key is stored) and whether the
+store is reachable, with the bucket, the endpoint of an S3-compatible
+store, and any error. A store on the `gcs` backend signs in as the server's
+own Google identity and one on the `local` backend reads the server's disk,
+so the card shows no key fields for them. Otherwise enter the
+access key ID and the secret access key and choose **Save credentials**;
+both are required, are stored encrypted, and are never shown again.
+**Clear credentials** removes them. Changes apply to the next store call,
+without a restart. The same actions are available as `agnes admin
+artifacts store-credentials`. The reachability shown on the card only lists
+the store, so a read-only key passes it; **Test write access** writes one
+small object, reads it back and deletes it, and reports a key that cannot
+write. From the command line: `agnes admin artifacts store-probe`.
+
+On an instance that runs its models on Google Vertex AI, **AI → vertex →
+model_regions** sends a named model to its own region. Vertex's EU and US
+multi-regions serve only Claude 4.7 and newer, so an instance whose region is
+`eu` needs `claude-haiku-4-5` mapped to `europe-west1`, or image
+transcription, scan OCR, auto-titles and the store's security review fail.
+A key matches every snapshot of the model, and the change applies to the next
+call. To remove a mapping, send `null` for it through the API.
+
+Several features are off until you turn them on here, for example row and
+column access policies, conversation analysis and some content pages. If a
+page in this guide sends you somewhere that redirects home, check whether
+its feature is switched on.
+
+## Coding-agent session telemetry
+
+{{ brand }} can receive coding-agent sessions (Claude Code, Codex) over
+OpenTelemetry, so they are recorded without anyone uploading a
+transcript. It needs the Postgres app-state backend.
+
+Each session is attributed to an account in one of three ways:
+
+- **Verified**: the client sends it with a person's own token, so the
+  session is theirs.
+- **Claimed**: the client sends it with a shared token (a service
+  account's token) and names an e-mail. The session is attributed to that
+  account on the client's word, until the person's own token or upload
+  for the same session arrives.
+- **Assigned by an admin**: a client identity seen through a shared token
+  (an account id, an e-mail or an install id) has no account yet, and you
+  assign it to one. Its unassigned sessions move to that account.
+
+Permanently deleting an account deletes the telemetry sessions it owns.
+Sessions follow the transcript retention window
+(`retention.session_transcripts_days` in
+[Server config](/admin/server-config)), counted from the last data
+received for a session; raw received batches are kept for 7 days.
+
+### From the CLI (technical)
+
+- `agnes admin telemetry ingest-status`: when the last batch arrived,
+  session counts, and how many sessions are unassigned or claimed.
+- `agnes admin telemetry identities [--unassigned]`: the client
+  identities seen through shared tokens.
+- `agnes admin telemetry assign <identity-id> <e-mail or user id>` and
+  `agnes admin telemetry unassign <identity-id>`.
+
+The same actions are in the admin API under `/api/admin/telemetry/ingest`
+and `/api/admin/telemetry/identities`.
+
+## After setup: keep an eye on things
+
+- [Audit log](/admin/activity): every admin action and every action that
+  changes a user's setup. It is also where to look for what failed today.
+- [Telemetry](/admin/telemetry): tool, skill and agent use, query activity
+  and AI cost.
+- [Analyst sessions](/admin/sessions): Claude Code and web chat
+  transcripts, with cost and outcome, to review how people actually use
+  {{ brand }}.
+- [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
+- [Corporate memory](/admin/corporate-memory): review and approve
+  knowledge before it reaches everyone.
+
+## Best practices
+
+- **Finish the chain before inviting people.** A person who signs in to an
+  empty Library rarely comes back. Check the setup checklist on the
+  [admin overview](/admin) first.
+- **Start small.** Register the tables for one team's real questions, ship
+  one well-described package, and grow from what people ask for.
+- **Prefer remote or server-only for very large or sensitive tables.** Only
+  copy to laptops what analysts genuinely need offline.
+- **Load metric definitions early.** Without them, the agent has to infer
+  how a metric is calculated from the columns.
+- **Verify as a real person.** Use **Simulate a person** on
+  [Access](/admin/access?lens=simulate) before you tell anyone their data
+  is ready.

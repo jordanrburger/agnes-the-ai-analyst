@@ -372,6 +372,32 @@
    strips are variously tablists and a radiogroup, and a tab that looks
    inactive while announcing itself selected is the worse half of that
    mismatch. */
+/* A count ON a tab — "there are N things waiting in here".
+   A tab is the right host for it: the strip is fixed page chrome, so a count
+   appearing or clearing never moves anything (a banner doing the same job
+   pushed the whole page down as it came and went), and it sits against the
+   word it counts, which is what makes a bare digit legible without a sentence
+   explaining it.
+
+   Danger, matching the rail's own badge — the two are the same count at two
+   levels of the same trail, and a reader should recognise the second from the
+   first. Inherits nothing from the tab's active/inactive ink: the number means
+   the same thing whichever tab you are on. */
+.tab-strip__count {
+    display: inline-grid;
+    place-items: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: var(--ds-radius-pill);
+    background: var(--ds-accent-danger-bg);
+    color: var(--ds-accent-danger-ink);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+}
+
 .tab-strip__item.is-active,
 .tab-strip__item[aria-selected="true"],
 .tab-strip .fbar-seg__btn.is-active,
@@ -431,3 +457,24 @@
    `display: none` would silently swallow it. */
 .page-toolbar { margin: 0 0 var(--space-5); }
 .page-toolbar:not(:has(*)) { margin-block-end: 0; }
+
+.skip-link {
+    position: fixed;
+    top: var(--space-2);
+    left: var(--space-2);
+    z-index: 10000;
+    padding: var(--space-2) var(--space-4);
+    background: var(--ds-surface);
+    color: var(--ds-text-primary);
+    border: 2px solid var(--ds-primary);
+    border-radius: var(--ds-radius-btn);
+    font-weight: 600;
+    text-decoration: none;
+    transform: translateY(-200%);
+}
+.skip-link:focus-visible {
+    transform: none;
+    outline: var(--ds-focus-outline);
+    outline-offset: var(--ds-focus-outline-offset);
+}
+#main-content:focus { outline: none; }

@@ -1,31 +1,3 @@
-"""The one-click MCP catalog — popular remote MCP servers Agnes knows how to
-pre-fill a connection for (issue #2828).
-
-The data itself lives in ``src/mcp_catalog_data.json``, not here, so that
-adding an entry is a one-line change to a data file rather than a code
-change: name / slug / description / category / endpoint / transport /
-auth_type / docs_url / icon. This module is the loader plus the two small
-pieces of logic every consumer (the catalog endpoint, the connected-sources
-list, the duplicate-detection banner) needs and must agree on:
-
-* :func:`load_catalog` — read + validate the data file once, cached.
-* :func:`normalize_endpoint` — the SAME url-normalization used both to match
-  an existing ``mcp_sources`` row against a catalog entry ("already
-  connected") and to group existing rows against EACH OTHER ("these two rows
-  look like duplicates"). One function, so the two checks can never
-  disagree about what counts as "the same endpoint".
-
-Deliberately NOT a database table. A catalog entry is not admin data — no
-instance customizes it, nothing here is a secret, and it ships with the
-application image like ``config/brands/*.json`` does. Matching against a
-live source is done by URL rather than a stored foreign key
-(``mcp_sources.catalog_slug``) because the DuckDB app-state schema ladder is
-frozen (see CLAUDE.md -> "Dual-backend discipline"): a new column on an
-existing pair only lands in Postgres, which would make "already connected"
-silently stop working on a DuckDB-backed instance. URL-matching needs no
-schema change at all and works identically on both backends — see the PR
-description's "Decisions to review" for the full tradeoff.
-"""
 
 from __future__ import annotations
 
@@ -40,25 +12,8 @@ _CATALOG_PATH = Path(__file__).with_name("mcp_catalog_data.json")
 _VALID_AUTH_TYPES = ("none", "bearer", "oauth")
 _VALID_TRANSPORTS = ("http", "sse")
 
-#: Icons ship locally under this static path (Simple Icons / official brand
-#: marks, vendored at build time — never hotlinked at runtime), served
-#: directly by the static file route. The frontend tries
-#: ``/static/icons/mcp/<slug>.svg`` and falls back to a generated monogram
-#: on a 404 (``hydrateIconSlots()`` in admin_mcp_sources.html) rather than
-#: this module telling it up front which slugs have one — one fewer thing
-#: the catalog payload and the icon directory have to stay in sync on.
-
 
 def normalize_endpoint(url: str | None) -> str:
-    """Canonical form of an MCP endpoint URL for equality comparisons.
-
-    Lowercases scheme + host, drops a default port, a trailing slash, and
-    any query/fragment (several vendors' docs show the same endpoint with
-    and without a trailing ``/``, e.g. GitHub's ``.../mcp`` vs ``.../mcp/``).
-    Returns ``""`` for anything that isn't a plausible http(s) URL, which
-    compares equal to no OTHER real endpoint — two blank/stdio rows are
-    never reported as duplicates of each other by this function alone.
-    """
     if not url:
         return ""
     try:
@@ -93,8 +48,6 @@ def _validate_entry(entry: dict[str, Any]) -> None:
 
 @lru_cache(maxsize=1)
 def load_catalog() -> list[dict[str, Any]]:
-    """The full catalog, in file order. Cached — this is static, versioned
-    data that changes only on a deploy, never at runtime."""
     raw = json.loads(_CATALOG_PATH.read_text())
     entries = raw["entries"] if isinstance(raw, dict) else raw
     slugs_seen: set[str] = set()
@@ -107,13 +60,6 @@ def load_catalog() -> list[dict[str, Any]]:
 
 
 def match_catalog_entry(url: str | None) -> dict[str, Any] | None:
-    """The catalog entry whose endpoint matches ``url``, or ``None``.
-
-    Used to recognize an EXISTING, manually-registered ``mcp_sources`` row
-    (e.g. one of the pre-existing "Github" / "github" duplicates) as "this is
-    actually the GitHub catalog entry" for icon + connected-state display,
-    without requiring the row to have been created through the catalog flow.
-    """
     norm = normalize_endpoint(url)
     if not norm:
         return None

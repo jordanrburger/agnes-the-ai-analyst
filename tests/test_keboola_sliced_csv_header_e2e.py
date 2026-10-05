@@ -13,7 +13,9 @@ poll, file detail, manifest, the table-detail lookup that now supplies the
 synthesized header, and two genuinely headerless slices — against a mocked
 `requests.Session`, then feeds the resulting CSV through
 `connectors.keboola.parquet_io.csv_to_parquet`: the exact call the issue
-traced the silent corruption to. Unit coverage for the header-synthesis
+traced the silent corruption to. It also exercises materialize_query's
+DuckDB conversion, where a synthesized CRLF header mixed with LF slices
+previously failed dialect sniffing. Unit coverage for the header-synthesis
 mechanism itself lives in `tests/test_keboola_storage_api.py`
 (`TestDownloadFile.test_sliced_concat_*`, `TestSlicedCsvHeaderSynthesis`);
 this is the one test that walks the whole pipe.
@@ -25,8 +27,10 @@ import json
 from unittest.mock import MagicMock
 
 import pyarrow.parquet as pq
+import pytest
 import requests
 
+from connectors.keboola import extractor
 from connectors.keboola.parquet_io import csv_to_parquet
 from connectors.keboola.storage_api import ExportFilter, KeboolaStorageClient
 
@@ -51,7 +55,8 @@ def _streaming_chunk_response(chunks) -> MagicMock:
     return resp
 
 
-def test_headerless_sliced_csv_export_produces_parquet_with_declared_column_names(tmp_path):
+@pytest.mark.parametrize("converter", ["legacy", "materialized"])
+def test_headerless_sliced_csv_export_produces_parquet_with_declared_column_names(tmp_path, monkeypatch, converter):
     """The exact bug: a sliced export whose slices carry only data (no
     slice, ever, has a header) must not let the first data row become the
     parquet's column names. Real-world-shaped values like `2026-09-14` or
@@ -99,15 +104,25 @@ def test_headerless_sliced_csv_export_produces_parquet_with_declared_column_name
     sess.get.side_effect = [job_resp, file_resp, manifest_resp, detail_resp, slice0, slice1]
 
     client = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-    csv_path = tmp_path / "export.csv"
-    client.export_table_to_csv("in.c-main.reports", csv_path, export_filter=ExportFilter())
-
-    # The CSV itself must carry the real header -- not "2026-09-14,..." as
-    # column names.
-    assert csv_path.read_text(encoding="utf-8").splitlines()[0] == "report_date,manager,count"
-
     parquet_path = tmp_path / "export.parquet"
-    csv_to_parquet(csv_path, parquet_path)
+    if converter == "materialized":
+        # Only metadata retyping is out of scope; export, header synthesis,
+        # slice concatenation, and DuckDB conversion all run for real.
+        monkeypatch.setattr(extractor, "_retype_best_effort", lambda *args: None)
+        result = extractor.materialize_query(
+            table_id="export",
+            bucket="in.c-main",
+            source_table="reports",
+            source_query='{"file_type":"csv"}',
+            storage_client=client,
+            output_dir=tmp_path,
+        )
+        assert result["rows"] == 2
+    else:
+        csv_path = tmp_path / "export.csv"
+        client.export_table_to_csv("in.c-main.reports", csv_path, export_filter=ExportFilter())
+        assert csv_path.read_bytes().startswith(b"report_date,manager,count\r\n")
+        csv_to_parquet(csv_path, parquet_path)
 
     table = pq.read_table(parquet_path)
     assert table.schema.names == ["report_date", "manager", "count"]

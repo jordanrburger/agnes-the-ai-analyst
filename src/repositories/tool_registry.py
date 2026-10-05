@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
 
 import duckdb
+
 
 MATERIALIZE = "materialize"
 PASSTHROUGH = "passthrough"
@@ -18,7 +19,7 @@ class ToolRegistryRepository:
         self.conn = conn
 
     @staticmethod
-    def _decode_json(d: dict[str, Any]) -> dict[str, Any]:
+    def _decode_json(d: Dict[str, Any]) -> Dict[str, Any]:
         for k in ("input_schema", "pii_fields", "projection_map"):
             if d.get(k) is not None and isinstance(d[k], str):
                 try:
@@ -27,7 +28,7 @@ class ToolRegistryRepository:
                     pass
         return d
 
-    def _rows_to_dicts(self, rows) -> list[dict[str, Any]]:
+    def _rows_to_dicts(self, rows) -> List[Dict[str, Any]]:
         if not rows:
             return []
         cols = [d[0] for d in self.conn.description]
@@ -41,21 +42,21 @@ class ToolRegistryRepository:
         original_name: str,
         exposed_name: str,
         mode: str,
-        table_id: str | None = None,
-        input_schema: dict[str, Any] | None = None,
-        description: str | None = None,
+        table_id: Optional[str] = None,
+        input_schema: Optional[Dict[str, Any]] = None,
+        description: Optional[str] = None,
         mutating: bool = False,
-        pii_fields: list[str] | None = None,
-        rate_limit_pm: int | None = None,
-        schedule: str | None = None,
+        pii_fields: Optional[List[str]] = None,
+        rate_limit_pm: Optional[int] = None,
+        schedule: Optional[str] = None,
         enabled: bool = True,
-        projection_map: dict[str, str] | None = None,
+        projection_map: Optional[Dict[str, str]] = None,
     ) -> None:
         if mode not in _VALID_MODES:
             raise ValueError(f"invalid mode: {mode}; must be one of {_VALID_MODES}")
         if mode == MATERIALIZE and not schedule:
             raise ValueError("materialize mode requires a schedule")
-        now = datetime.now(UTC)
+        now = datetime.now(timezone.utc)
         self.conn.execute(
             """INSERT INTO tool_registry
                (tool_id, source_id, original_name, exposed_name, mode, table_id,
@@ -102,7 +103,7 @@ class ToolRegistryRepository:
             ],
         )
 
-    def set_projection_map(self, tool_id: str, projection_map: dict[str, str] | None) -> None:
+    def set_projection_map(self, tool_id: str, projection_map: Optional[Dict[str, str]]) -> None:
         """Set (or clear, with ``None``) which columns the projection reads.
 
         Separate from ``upsert`` because the admin chooses this AFTER a fetch,
@@ -113,58 +114,39 @@ class ToolRegistryRepository:
             "UPDATE tool_registry SET projection_map = ?, updated_at = ? WHERE tool_id = ?",
             [
                 json.dumps(projection_map) if projection_map is not None else None,
-                datetime.now(UTC),
+                datetime.now(timezone.utc),
                 tool_id,
             ],
         )
 
-    def get(self, tool_id: str) -> dict[str, Any] | None:
+    def get(self, tool_id: str) -> Optional[Dict[str, Any]]:
         row = self.conn.execute("SELECT * FROM tool_registry WHERE tool_id = ?", [tool_id]).fetchone()
         if not row:
             return None
         cols = [d[0] for d in self.conn.description]
         return self._decode_json(dict(zip(cols, row)))
 
-    def list_all(self) -> list[dict[str, Any]]:
+    def list_all(self) -> List[Dict[str, Any]]:
         rows = self.conn.execute("SELECT * FROM tool_registry ORDER BY source_id, exposed_name").fetchall()
         return self._rows_to_dicts(rows)
 
-    def list_for_source(self, source_id: str) -> list[dict[str, Any]]:
+    def list_for_source(self, source_id: str) -> List[Dict[str, Any]]:
         rows = self.conn.execute(
             "SELECT * FROM tool_registry WHERE source_id = ? ORDER BY exposed_name",
             [source_id],
         ).fetchall()
         return self._rows_to_dicts(rows)
 
-    def count_by_source_ids(self, source_ids: list[str]) -> dict[str, int]:
-        """Enabled tool count per source, for ``source_ids`` — ``{source_id: count}``.
-
-        A source with zero enabled tools is simply absent from the result
-        (callers ``.get(id, 0)``), not a query per row: the sources list page
-        used to show every TOOLS cell as 0 because nothing ever populated it
-        (#2828) — this is the bulk primitive that fixes it without an N+1
-        ``list_for_source`` call per row.
-        """
-        if not source_ids:
-            return {}
-        placeholders = ",".join("?" * len(source_ids))
-        rows = self.conn.execute(
-            f"SELECT source_id, COUNT(*) FROM tool_registry "
-            f"WHERE source_id IN ({placeholders}) AND enabled = true GROUP BY source_id",
-            source_ids,
-        ).fetchall()
-        return {r[0]: int(r[1]) for r in rows}
-
-    def list_by_mode(self, mode: str, *, enabled_only: bool = True) -> list[dict[str, Any]]:
+    def list_by_mode(self, mode: str, *, enabled_only: bool = True) -> List[Dict[str, Any]]:
         sql = "SELECT * FROM tool_registry WHERE mode = ?"
-        params: list[Any] = [mode]
+        params: List[Any] = [mode]
         if enabled_only:
             sql += " AND enabled = true"
         sql += " ORDER BY source_id, exposed_name"
         rows = self.conn.execute(sql, params).fetchall()
         return self._rows_to_dicts(rows)
 
-    def list_passthrough_for_groups(self, group_ids: list[str]) -> list[dict[str, Any]]:
+    def list_passthrough_for_groups(self, group_ids: List[str]) -> List[Dict[str, Any]]:
         """Passthrough tools any of ``group_ids`` is granted on (DISTINCT).
 
         Empty ``group_ids`` returns empty — by design, since the RBAC layer
@@ -186,7 +168,7 @@ class ToolRegistryRepository:
         ).fetchall()
         return self._rows_to_dicts(rows)
 
-    def is_granted_to_groups(self, tool_id: str, group_ids: list[str]) -> bool:
+    def is_granted_to_groups(self, tool_id: str, group_ids: List[str]) -> bool:
         """True iff any of ``group_ids`` is in tool_grants for this tool."""
         if not group_ids:
             return False
@@ -210,7 +192,7 @@ class ToolRegistryRepository:
         except Exception:
             try:
                 self.conn.execute("ROLLBACK")
-            except Exception:  # noqa: BLE001, S110 — best-effort rollback; the original exception still propagates
+            except Exception:
                 pass
             raise
 
@@ -224,7 +206,7 @@ class ToolRegistryRepository:
 
     # tool_grants helpers --------------------------------------------------
 
-    def add_grant(self, tool_id: str, group_id: str, allow_mutating: bool | None = None) -> None:
+    def add_grant(self, tool_id: str, group_id: str, allow_mutating: Optional[bool] = None) -> None:
         """Insert-or-update a grant, tri-state on ``allow_mutating``:
 
         - ``None`` (default) — leave an existing grant's flag UNCHANGED
@@ -255,11 +237,11 @@ class ToolRegistryRepository:
             [tool_id, group_id],
         )
 
-    def grants_for_tool(self, tool_id: str) -> list[str]:
+    def grants_for_tool(self, tool_id: str) -> List[str]:
         rows = self.conn.execute("SELECT group_id FROM tool_grants WHERE tool_id = ?", [tool_id]).fetchall()
         return [r[0] for r in rows]
 
-    def grant_rows_for_tool(self, tool_id: str) -> list[dict[str, Any]]:
+    def grant_rows_for_tool(self, tool_id: str) -> List[Dict[str, Any]]:
         """Grants with their flags — ``[{"group_id", "allow_mutating"}, ...]``.
 
         ``grants_for_tool`` (bare group ids) stays for existing callers;
@@ -272,7 +254,7 @@ class ToolRegistryRepository:
         ).fetchall()
         return [{"group_id": r[0], "allow_mutating": bool(r[1])} for r in rows]
 
-    def is_mutating_granted_to_groups(self, tool_id: str, group_ids: list[str]) -> bool:
+    def is_mutating_granted_to_groups(self, tool_id: str, group_ids: List[str]) -> bool:
         """True iff any of ``group_ids`` holds a grant on this tool with
         ``allow_mutating=TRUE`` (the v121 opt-in consumed by
         ``app.api.mcp_policy.check_mutating``)."""

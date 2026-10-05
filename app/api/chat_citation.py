@@ -52,7 +52,8 @@ from urllib.parse import quote
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.auth.dependencies import _get_db, get_current_user
+from app.auth.access import require_chat_access
+from app.auth.dependencies import _get_db
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
 
 logger = logging.getLogger(__name__)
@@ -564,7 +565,7 @@ _RESOLVERS = {"metric": _metric, "glossary": _glossary, "table": _table, "docume
 async def get_citation(
     kind: str = Query(..., description="One of table / metric / glossary / document"),
     ref: str = Query(..., min_length=1, description="The claim's ref, exactly as the answer wrote it"),
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_chat_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """What the chat's citation panel should show for one `sources` claim.

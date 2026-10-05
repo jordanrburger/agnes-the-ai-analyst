@@ -781,11 +781,10 @@ def build_client(model: str, timeout_s: float, *, own_setting_path: tuple[str, .
             import anthropic  # noqa: F401 — presence probe, same posture as the anthropic branch below
         except ImportError as exc:  # pragma: no cover - SDK is a server dependency
             raise DetectionUnavailable("the anthropic SDK is not installed") from exc
-        from connectors.llm.vertex_provider import create_vertex_client, to_vertex_model_id
+        from connectors.llm.vertex_provider import create_vertex_client, to_vertex_model_id, vertex_region_for_model
 
-        return create_vertex_client(project_id=vertex[0], region=vertex[1], timeout=timeout_s), to_vertex_model_id(
-            model
-        )
+        region = vertex_region_for_model(model, vertex[1])
+        return create_vertex_client(project_id=vertex[0], region=region, timeout=timeout_s), to_vertex_model_id(model)
 
     key = _static_key()
     if not key:
