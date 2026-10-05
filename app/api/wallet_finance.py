@@ -956,6 +956,14 @@ def _notice_control(
     }
 
 
+def _muted_kinds(repo: Any, actor: Any) -> list[str]:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(actor, PRINCIPAL_TYPES):
+        return []
+    return repo.get_muted_kinds(actor["id"])
+
+
 def _can_manage_notices(request: Request, actor: dict) -> bool:
     if not wallet_can_manage_notices(actor):
         return False
@@ -1016,7 +1024,7 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
     )
     deposit = snapshot.last_deposit
     action_items, action_truncated = _action_lane(repo, conditions)
-    activity_items, activity_truncated = _activity_lane(repo, attention_since, repo.get_muted_kinds(actor["id"]))
+    activity_items, activity_truncated = _activity_lane(repo, attention_since, _muted_kinds(repo, actor))
     return {
         "address": wallet["address"],
         "network": wallet["network"],
