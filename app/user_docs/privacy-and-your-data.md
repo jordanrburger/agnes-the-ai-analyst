@@ -34,7 +34,7 @@ Your admin decides who gets access to what. To ask for more data, see
 | What | Where it comes from | Where you can see it |
 |---|---|---|
 | Web chat conversations | Every chat you have in {{ brand }} | [Chats](/chats) |
-| Claude Code session transcripts | Uploaded by `agnes push` from your workspace | [Activity center](/me/activity), Sessions view |
+| Claude Code and Codex session transcripts | Uploaded by `agnes push` from your workspace | [Activity center](/me/activity), Sessions view |
 | Your personal notes file (`CLAUDE.local.md`) | Uploaded by `agnes push` | Your own workspace |
 | Usage: sessions, tokens, cost, tools used | Your chats and uploaded sessions | [Activity center](/me/activity) |
 | The data you read and your workspace syncs | Queries and `agnes pull` | [Activity center](/me/activity) |
@@ -53,6 +53,12 @@ called, with their results. Whatever appeared in the session is part of it,
 including query results the agent printed. The data files copied to your
 laptop are not uploaded.
 
+If you fork a Claude Code session, the new session starts with a copy of the
+earlier conversation. {{ brand }} counts the tokens and cost of those earlier
+messages once, in the session that was uploaded first, because they were
+only paid for once. A forked session can therefore show fewer tokens than its
+transcript seems to contain, and a fork you never continued shows none.
+
 Some secrets that look like tokens are removed before upload. Don't rely on
 that. Never paste passwords or keys into a conversation.
 
@@ -65,12 +71,31 @@ To keep a Claude Code session from being uploaded, type this in the session:
 ```
 
 That session is then skipped by every later `agnes push`, and the Claude
-Code status bar shows it is private. It works any time before the session is
-uploaded, but an upload that already happened is not undone. If you think a
-session might be sensitive, mark it private at the start.
+Code status bar shows it is private. Marking a session private also removes
+any copy of it that was already uploaded. If the server cannot be reached at
+that moment, the next `agnes push` removes it. Marking it at the start is
+still the safest.
 
 `/agnes-private` only works in Claude Code. Web chat conversations are
 always stored on the server.
+
+### Codex sessions
+
+If your workspace is set up for Codex, `agnes push` uploads the Codex
+sessions that ran in that workspace in the same way, with the same removal of
+token-like secrets. A session that was started or resumed in another folder
+is never uploaded.
+
+To keep a Codex session from being uploaded, ask Codex in that session to
+run:
+
+```
+agnes mark-private
+```
+
+From a terminal outside the session, `agnes mark-private --session <id>` does
+the same for the session id you give it. As in Claude Code, a copy that was
+already uploaded is removed.
 
 ## Who can see your conversations
 

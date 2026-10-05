@@ -132,6 +132,9 @@ input.dispatchEvent = (ev) => { composerInputEvents.push(ev.type); return true; 
 class Event {
   constructor(type) { this.type = type; }
 }
+class CustomEvent extends Event {
+  constructor(type, init) { super(type); this.detail = init && init.detail; }
+}
 function autosizeComposer() {}
 const form = _mkEl("form");
 form.id = "chat-form";
@@ -147,6 +150,7 @@ const document = {
   activeElement: null,
   body: { nodeType: 1 },
   addEventListener(name, fn) { handlers[name] = fn; },
+  dispatchEvent() { return true; },
   createElement(tag) { return _mkEl(tag); },
   querySelector(sel) {
     return _overlayOpen && sel.indexOf("cloud-chat-upload-overlay") !== -1 ? _mkEl("div") : null;

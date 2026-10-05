@@ -591,6 +591,23 @@ def test_update_require_head_sends_the_flag(runner, api, tmp_path):
     assert "require_head" not in api.calls[-1][2]["json"]
 
 
+def test_update_keeps_sets_or_clears_the_design_system(runner, api, tmp_path):
+    html = tmp_path / "r.html"
+    html.write_text("<h1>hi</h1>")
+    api.route("POST", "/api/artifacts/p1/versions", httpx.Response(201, json={"number": 2, "state": "live"}))
+    base = ["artifact", "update", "p1", "--html", str(html), "--base-version", "1"]
+    assert runner.invoke(app, base).exit_code == 0
+    assert "design_system" not in api.calls[-1][2]["json"]
+    assert runner.invoke(app, [*base, "--design-system", "house@2"]).exit_code == 0
+    assert api.calls[-1][2]["json"]["design_system"] == "house@2"
+    assert runner.invoke(app, [*base, "--no-design-system"]).exit_code == 0
+    posted = api.calls[-1][2]["json"]
+    assert "design_system" in posted and posted["design_system"] is None
+    posts = sum(1 for call in api.calls if call[0] == "POST")
+    both = runner.invoke(app, [*base, "--design-system", "house@2", "--no-design-system"])
+    assert both.exit_code == 2 and sum(1 for call in api.calls if call[0] == "POST") == posts
+
+
 def test_data_shows_manifest(runner, api):
     api.route(
         "GET",
@@ -1497,11 +1514,21 @@ def test_design_system_import_examples(runner, api):
     api.route(
         "POST",
         "/api/admin/design-systems/import-examples",
-        httpx.Response(200, json={"imported": ["executive-report"], "skipped": ["tech-docs"]}),
+        httpx.Response(
+            200,
+            json={
+                "imported": ["executive-report"],
+                "skipped": ["tech-docs"],
+                "upgraded": ["board-deck"],
+                "conflicts": ["data-dashboard"],
+            },
+        ),
     )
     result = runner.invoke(app, ["design-system", "import-examples"])
     assert result.exit_code == 0, result.output
     assert "executive-report" in result.output and "tech-docs" in result.output
+    assert "upgraded (new version added): board-deck" in result.output
+    assert "conflicts (changed since shipped, untouched): data-dashboard" in result.output
 
 
 def test_admin_audience_without_flags_reads(runner, api):

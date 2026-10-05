@@ -17,6 +17,12 @@ Two rules hold for every agent:
 - **It can never see more than you.** An agent works on *your* access,
   narrowed to what you attach to it. If you lose access to a table, your
   agent loses it too, straight away.
+- **The builder sees what you see; the agent sees what you attach.** The
+  conversation that helps you build an agent works on your whole access, like
+  your chat. The finished agent reaches only the data packages, memory and
+  files you attach under **Data & resources**, plus the semantic models you
+  hold or that belong to an attached data package. Data you can see in chat
+  but did not attach is out of its reach.
 - **Outside its scope it says it cannot help**, rather than guessing from
   data it was not given.
 
@@ -56,7 +62,7 @@ The configuration panel's sections:
 |---|---|
 | **Identity** | Role (one line), Instructions, Tone, Greeting and Name |
 | **Data & resources** | The data, memory and files it may reach |
-| **Capabilities** | The plugins and skills it may use |
+| **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups, and the agent uses the agent owner's login for that system |
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Schedules** | Unattended runs on a cadence (see below) |
 | **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run |
@@ -137,6 +143,10 @@ with one next step:
   refused tool.
 - **Raise the run budget** / **See its monthly token cap** open the part of
   the agent that sets them; a cause only an admin can fix says so.
+
+A run that reaches its run budget stops there: the conversation says the
+run budget was reached, and the run is recorded as failed for that reason, so
+it is never filed as a generic engine error. Raising the budget is the fix.
 
 A later successful run clears a schedule's earlier failures on its own.
 **Dismiss** (or **Dismiss all**) stops the rest asking once you have dealt

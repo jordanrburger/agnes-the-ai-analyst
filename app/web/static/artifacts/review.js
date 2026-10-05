@@ -63,11 +63,17 @@
   var composerSend = null;
   var peopleFilter = [];
   var peopleNames = {};
-  var statusFilter = "all";
+  var STATUS_FILTER_KEY = "agnes.review.status-filter";
+  var STATUS_FILTERS = ["all", "open", "addressed", "dismissed"];
+  var STATUS_LABELS = { open: "Open", addressed: "Addressed", dismissed: "Dismissed" };
+  var THREAD_ORDER_KEY = "agnes.review.thread-order";
+  var THREAD_ORDERS = ["newest", "oldest"];
+  var statusFilter = storedChoice(STATUS_FILTER_KEY, STATUS_FILTERS, "all");
+  var threadOrder = storedChoice(THREAD_ORDER_KEY, THREAD_ORDERS, "newest");
   var peopleSearch = "";
-  var peopleOpen = false;
+  var filterMenuOpen = false;
+  var peopleListOpen = false;
   var pendingFocusKey = null;
-  var lastInsidePeopleClick = null;
   var pinnedOnOpen = [];
   var MENTION_DEBOUNCE_MS = 200;
   var MOBILE_QUERY = "(max-width: 55rem)";
@@ -442,7 +448,71 @@
 
   function visibleThreads() { return threads.filter(threadVisible); }
 
-  function filtersActive() { return statusFilter !== "all" || peopleFilter.length > 0; }
+  function storedChoice(key, allowed, fallback) {
+    try {
+      var saved = window.localStorage.getItem(key);
+      return allowed.indexOf(saved) === -1 ? fallback : saved;
+    } catch (err) {
+      return fallback;
+    }
+  }
+
+  function rememberChoice(key, value) {
+    try { window.localStorage.setItem(key, value); } catch (err) { return; }
+  }
+
+  function setStatusFilter(value, remember) {
+    statusFilter = STATUS_FILTERS.indexOf(value) === -1 ? "all" : value;
+    $("rv-status-filter").value = statusFilter;
+    if (remember) { rememberChoice(STATUS_FILTER_KEY, statusFilter); }
+  }
+
+  function setThreadOrder(value) {
+    threadOrder = THREAD_ORDERS.indexOf(value) === -1 ? "newest" : value;
+    $("rv-sort").value = threadOrder;
+    rememberChoice(THREAD_ORDER_KEY, threadOrder);
+  }
+
+  function orderedThreads(list) {
+    return threadOrder === "oldest" ? list.slice() : list.slice().reverse();
+  }
+
+  function findPostedThread(result, body) {
+    if (result && result.id) {
+      return threads.filter(function (t) { return String(t.id) === String(result.id); })[0];
+    }
+    var mine = threads.filter(function (t) { return t.mine && t.body === body; });
+    return mine[mine.length - 1];
+  }
+
+  function showPostedThread(result, body) {
+    var posted = findPostedThread(result, body);
+    if (!posted) { return; }
+    if (!threadVisible(posted)) {
+      revealThread(posted);
+      renderThreads();
+    }
+    if (threadOrder !== "oldest") { return; }
+    var node = $("rv-thread-" + posted.id);
+    if (node && node.scrollIntoView) { node.scrollIntoView({ block: "nearest" }); }
+  }
+
+  function revealThread(thread) {
+    if (threadVisible(thread)) { return; }
+    peopleFilter = [];
+    setStatusFilter("all", false);
+    sendAnchors();
+  }
+
+  function countLabel(shown) {
+    if (shown !== threads.length) { return shown + " of " + threads.length + " threads"; }
+    return threads.length + (threads.length === 1 ? " thread" : " threads");
+  }
+
+  function noMatchText(hidden) {
+    if (statusFilter !== "open" || peopleFilter.length) { return "No threads match these filters."; }
+    return "No open threads. " + hidden + " addressed or dismissed " + (hidden === 1 ? "is" : "are") + " hidden.";
+  }
 
   function applyFilters() {
     renderThreads();
@@ -473,26 +543,27 @@
 
   function clearFilters() {
     peopleFilter = [];
-    statusFilter = "all";
+    setStatusFilter("all", true);
     peopleSearch = "";
-    $("rv-status-filter").value = "all";
     $("rv-people-search").value = "";
     applyFilters();
   }
 
-  function openPeople() {
-    peopleOpen = true;
-    pinnedOnOpen = peopleFilter.slice();
-    $("rv-people-btn").setAttribute("aria-expanded", "true");
+  function setFilterMenu(open, refocus) {
+    filterMenuOpen = open;
+    peopleListOpen = false;
+    $("rv-filter-btn").setAttribute("aria-expanded", open ? "true" : "false");
+    show($("rv-filter-pop"), open);
     renderPeople();
-    $("rv-people-search").focus();
+    if (open) { $("rv-status-filter").focus(); }
+    if (refocus) { $("rv-filter-btn").focus(); }
   }
 
-  function closePeople(refocus) {
-    peopleOpen = false;
-    $("rv-people-btn").setAttribute("aria-expanded", "false");
-    show($("rv-people-pop"), false);
-    if (refocus) { $("rv-people-btn").focus(); }
+  function setPeopleList(open) {
+    if (open === peopleListOpen) { return; }
+    peopleListOpen = open;
+    if (open) { pinnedOnOpen = peopleFilter.slice(); }
+    renderPeople();
   }
 
   function peopleRow(key, name, count, checked, onChange) {
@@ -514,10 +585,9 @@
     var all = participants();
     all.forEach(function (person) { peopleNames[person.key] = person.name; });
     var shown = all.length >= 2 || peopleFilter.length > 0;
-    show($("rv-people-btn"), shown);
-    if (!shown && peopleOpen) { closePeople(false); }
-    show($("rv-people-pop"), shown && peopleOpen);
-    if (!peopleOpen) { return; }
+    show($("rv-people"), shown);
+    show($("rv-people-list"), peopleListOpen);
+    if (!shown || !filterMenuOpen || !peopleListOpen) { return; }
 
     var list = $("rv-people-list");
     var focused = document.activeElement;
@@ -555,9 +625,25 @@
     pendingFocusKey = null;
   }
 
+  function statusChip() {
+    var name = "Status: " + STATUS_LABELS[statusFilter];
+    var chip = el("li", "rv-chip rv-chip-status");
+    chip.appendChild(el("span", null, name));
+    var remove = el("button", "rv-chip-x", "\u00d7");
+    remove.type = "button";
+    remove.setAttribute("aria-label", "Remove filter: " + name);
+    remove.addEventListener("click", function () {
+      setStatusFilter("all", true);
+      applyFilters();
+    });
+    chip.appendChild(remove);
+    return chip;
+  }
+
   function renderChips() {
     var list = $("rv-chips");
     list.textContent = "";
+    if (statusFilter !== "all") { list.appendChild(statusChip()); }
     var present = {};
     participants().forEach(function (person) { present[person.key] = true; });
     peopleFilter.forEach(function (key) {
@@ -596,15 +682,14 @@
     if (!list) { return; }
     list.textContent = "";
     var shown = visibleThreads();
-    var noun = threads.length === 1 ? " thread" : " threads";
-    $("rv-count").textContent = filtersActive()
-      ? shown.length + " of " + threads.length + " threads"
-      : threads.length + noun;
+    $("rv-count").textContent = countLabel(shown.length);
+    $("rv-nomatch").textContent = noMatchText(threads.length - shown.length);
     show($("rv-empty"), threads.length === 0);
     show($("rv-nomatch"), threads.length > 0 && shown.length === 0);
-    show($("rv-filters"), threads.length > 0 || filtersActive());
-    show($("rv-clear-filters"), filtersActive());
-    shown.slice().reverse().forEach(function (thread) { list.appendChild(threadCard(thread)); });
+    show($("rv-filters"), threads.length > 0 || peopleFilter.length > 0);
+    show($("rv-clear-filters"), peopleFilter.length > 0 || shown.length < threads.length);
+    $("rv-filter-btn").classList[shown.length < threads.length ? "add" : "remove"]("is-on");
+    orderedThreads(shown).forEach(function (thread) { list.appendChild(threadCard(thread)); });
     renderPeople();
     renderChips();
     show($("rv-closed"), !canComment);
@@ -640,7 +725,7 @@
     var count = threads.length;
     var countButton = $("rv-mcount");
     if (countButton) {
-      countButton.textContent = count ? count + (count === 1 ? " thread" : " threads") : "No comments yet";
+      countButton.textContent = count ? countLabel(visibleThreads().length) : "No comments yet";
     }
     var reading = mview === "reading";
     var action = $("rv-maction");
@@ -979,9 +1064,9 @@
       onWait: function () { if (current()) { setWaiting($("rv-composer-error")); } },
       cancelled: function () { return !current(); },
       landed: function (list) { return countMyThreads(list, body) > before; }
-    }).then(function () {
+    }).then(function (result) {
       if (current()) { closeComposer(); }
-      return loadThreads();
+      return loadThreads().then(function () { showPostedThread(result, body); });
     }).catch(function (err) {
       if (err.cancelled || !current()) { return; }
       /* The quote and the typed text stay in the composer, so a refused
@@ -1008,12 +1093,12 @@
     }, {
       onWait: function () { setWaiting(errBox); },
       landed: function (list) { return countMyThreads(list, text) > before; }
-    }).then(function () {
+    }).then(function (result) {
       setError(errBox, "");
       box.value = "";
       documentMentions.reset();
       leaveComposing();
-      return loadThreads();
+      return loadThreads().then(function () { showPostedThread(result, text); });
     }).catch(function (err) {
       setError(errBox, err.message);
     }).then(function () { button.disabled = false; });
@@ -1204,29 +1289,38 @@
   }
   setMView("reading");
   $("rv-live-go").addEventListener("click", reloadFrame);
-  $("rv-status-filter").addEventListener("change", function () {
-    statusFilter = $("rv-status-filter").value || "all";
-    applyFilters();
-  });
-  $("rv-clear-filters").addEventListener("click", clearFilters);
-  $("rv-people-btn").addEventListener("click", function () {
-    if (peopleOpen) { closePeople(true); } else { openPeople(); }
-  });
-  $("rv-people-search").addEventListener("input", function () {
-    peopleSearch = $("rv-people-search").value;
-    renderPeople();
-  });
-  $("rv-people").addEventListener("click", function (event) { lastInsidePeopleClick = event; });
-  $("rv-people").addEventListener("keydown", function (event) {
-    if (event.key === "Escape" && peopleOpen) {
+  $("rv-filter-btn").addEventListener("click", function () { setFilterMenu(!filterMenuOpen, false); });
+  $("rv-fmenu").addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && filterMenuOpen) {
       event.preventDefault();
       event.stopPropagation();
-      closePeople(true);
+      setFilterMenu(false, true);
     }
   });
   document.addEventListener("click", function (event) {
-    if (!peopleOpen || event === lastInsidePeopleClick) { return; }
-    closePeople(false);
+    if (!filterMenuOpen) { return; }
+    if (!$("rv-fmenu").contains(event.target)) { setFilterMenu(false, false); return; }
+    if (!$("rv-people-field").contains(event.target)) { setPeopleList(false); }
+  }, true);
+  $("rv-fmenu").addEventListener("focusin", function (event) {
+    if (!$("rv-people-field").contains(event.target)) { setPeopleList(false); }
+  });
+  $("rv-sort").value = threadOrder;
+  $("rv-sort").addEventListener("change", function () {
+    setThreadOrder($("rv-sort").value);
+    renderThreads();
+  });
+  $("rv-status-filter").value = statusFilter;
+  $("rv-status-filter").addEventListener("change", function () {
+    setStatusFilter($("rv-status-filter").value, true);
+    applyFilters();
+  });
+  $("rv-clear-filters").addEventListener("click", clearFilters);
+  $("rv-people-search").addEventListener("focus", function () { setPeopleList(true); });
+  $("rv-people-search").addEventListener("click", function () { setPeopleList(true); });
+  $("rv-people-search").addEventListener("input", function () {
+    peopleSearch = $("rv-people-search").value;
+    if (peopleListOpen) { renderPeople(); } else { setPeopleList(true); }
   });
 
   /* ------------------------------------------------------------ start */
@@ -1246,6 +1340,7 @@
       })[0];
       if (!owner) { return; }
       targetReplyId = reply[1];
+      revealThread(owner);
       focusThread(owner.id);
       var row = $("rv-reply-" + reply[1]);
       if (row && row.scrollIntoView) { row.scrollIntoView({ block: "center" }); }
@@ -1255,7 +1350,10 @@
     if (!match) { return; }
     var wanted = match[1];
     targetReplyId = null;
-    if (threads.some(function (t) { return String(t.id) === wanted; })) { focusThread(wanted); }
+    var target = threads.filter(function (t) { return String(t.id) === wanted; })[0];
+    if (!target) { return; }
+    revealThread(target);
+    focusThread(wanted);
   }
 
   window.addEventListener("hashchange", focusThreadFromHash);

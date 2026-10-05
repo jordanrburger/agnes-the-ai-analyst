@@ -6,7 +6,7 @@ import pytest
 from scripts.bench_extraction.arms.base import ArmResult, merge
 from scripts.bench_extraction.corpus import load_corpus
 from scripts.bench_extraction.errors import BenchError
-from scripts.bench_extraction.score import Scoreboard, _entities, _er_collapse, score
+from scripts.bench_extraction.score import Scoreboard, _entities, _trap_merges, score
 
 _ROOT = Path(__file__).resolve().parents[1] / "tests/fixtures/eval/planted_corpus_small"
 
@@ -49,6 +49,15 @@ def test_relaxed_node_match_forgives_a_wrong_slug():
     assert board.node_f1_relaxed == 1.0  # names still match -> "found it, mis-IDed it"
 
 
+def _resolved_perfect_result(truth):
+    result = _perfect_result(truth)
+    for variant, canonical in _trap_merges(truth).items():
+        for node in result.nodes:
+            if node["id"] == variant:
+                node["id"] = canonical
+    return result
+
+
 def test_perfect_arm_scores_one_on_every_metric():
     """Covers attr_accuracy, evidence_validity, fabrication_trap_passed and
     er_collapse -- the four Scoreboard fields that had zero test coverage,
@@ -58,12 +67,13 @@ def test_perfect_arm_scores_one_on_every_metric():
     one id -- see the score.py module docstring and `_entities`).
     """
     docs, truth = load_corpus(_ROOT)
-    result = _perfect_result(truth)
+    result = _resolved_perfect_result(truth)
     board = score(result, truth, docs)
 
     assert board.node_f1_exact == 1.0
     assert board.edge_f1 == 1.0
     assert board.er_collapse == 1.0
+    assert board.er_purity == 1.0
     assert board.fabrication_trap_passed is True
 
     # Every attribute the ground truth carries scores 1.0 for a perfect arm.
@@ -150,39 +160,6 @@ def test_entities_gives_unkeyed_rows_singleton_folds():
     assert set(by_type) == {"person", "company"}
     assert by_type["person"]["attrs"] == {"name": "Alice"}
     assert by_type["company"]["attrs"] == {"name": "Acme Corp"}
-
-
-def test_er_collapse_catches_true_duplicates_under_distinct_ids():
-    """Open Finding 2 regression: round 1 removed `_er_collapse`'s id-suffix
-    fallback so it now calls `_node_name` and skips nodes it cannot name --
-    but that fix had no negative test, so a future refactor could reinstate
-    the id fallback without anything failing. Three `finding` nodes (the
-    ontology's `finding` type has no `name` attr, only `finding_type` and
-    `text`) sharing identical `text` under three distinct ids is exactly the
-    entity-resolution collapse this metric exists to catch: an id-suffix
-    fallback would score these as three singleton groups (1.0, "no collapse
-    detected"), which is the bug round 1 removed. Naming by `text` instead
-    correctly folds them into one 3-member group.
-    """
-    nodes = [
-        {
-            "id": "finding:1",
-            "type": "finding",
-            "attrs": {"finding_type": "risk", "text": "Legacy EDI integration is a single point of failure."},
-        },
-        {
-            "id": "finding:2",
-            "type": "finding",
-            "attrs": {"finding_type": "risk", "text": "Legacy EDI integration is a single point of failure."},
-        },
-        {
-            "id": "finding:3",
-            "type": "finding",
-            "attrs": {"finding_type": "risk", "text": "Legacy EDI integration is a single point of failure."},
-        },
-    ]
-
-    assert _er_collapse(nodes) < 1.0
 
 
 def test_scoreboard_carries_the_per_document_skipped_flag():

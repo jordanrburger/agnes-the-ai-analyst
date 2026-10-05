@@ -131,7 +131,9 @@ def search(
                 raise typer.Exit(1) from None
             # `auto` degrades rather than fails — and says so, never silently
             # (the playbook's "silent partial scope is forbidden").
-            typer.echo(f"[scope] server unreachable ({exc}) — searching local documents only", err=True)
+            from cli.query_hints import scope_line
+
+            typer.echo(scope_line(f"server unreachable ({exc}) — searching local documents only"), err=True)
             body = _local_body(query, k, flag_hint="--scope server")
         except V2ClientError as exc:
             # A real answer from the server (401, 403, 400, …) is not a

@@ -46,10 +46,13 @@ logic.
 `changelog.d/` fragment** (see the Changelog discipline section above).
 The version bump + CHANGELOG rename is cut once a day by
 `.github/workflows/daily-cut.yml`, which opens a PR labeled `release-cut` for
-a human to review and merge. It never merges or tags anything itself. After
-the bump it runs `uv lock`, so `uv.lock`'s own version line follows
-`pyproject.toml` — the image installs from the lock behind CI's blocking
-`lock-check`, and a cut PR that skipped this would fail its own checks.
+a human to review and merge. It never merges or tags anything itself. The cut
+rewrites `uv.lock`'s own version line in place, exactly as it does
+`pyproject.toml`'s — the image installs from the lock behind CI's blocking
+`lock-check`, and a cut PR that skipped this would fail its own checks. It
+does not run `uv lock`: a newer uv on the runner rewrites the lock's
+`revision` header, and `release-cut-approve.yml` then refuses the cut because
+`uv.lock` differs beyond the version line (this froze the 1.5.0 cut).
 
 This replaces the old rule ("the release-cut ships in the same PR that earns
 the version"), which made whichever PR happened to land last-with-content in
@@ -765,6 +768,20 @@ that job fails, the `rollback-on-smoke-fail` job calls the reusable
 to the previous known-good build, marks the failed image as `:deprecated-*`,
 and opens a tracking issue labeled `bug`.
 
+The workflow's concurrency group is one per ref, but `cancel-in-progress`
+is off on `main` (#2735). A run on `main` that has started always completes:
+by the time the next merge lands, `build-and-push` has usually already
+published `:stable`/`:rapid`, and cancelling the run at that point killed
+`smoke-test` and left `rollback-on-smoke-fail` skipped, so an image reached
+every rapid-channel instance without the only automatic gate finishing.
+Main pushes now queue instead: GitHub runs one at a time, keeps at most one
+pending run, and a newer push replaces a pending one that has not started
+(that commit publishes nothing of its own and is carried by the newer build).
+The queue is also what keeps the floating tags monotonic: two overlapping main
+builds could otherwise finish out of order and the older one would re-point
+`:stable`/`:rapid` back to itself. Feature branches keep cancelling
+superseded runs, which is the force-push dedup the group was written for.
+
 ### `rollback.yml` — reusable + manual rollback
 
 Two entry points:
@@ -803,8 +820,7 @@ Notes:
   a mid-step interruption leaves production healthy with at-worst missing
   audit metadata.
 - Concurrency: `cancel-in-progress: false` (overrides the caller workflow's
-  cancellation policy) so a subsequent push to `main` won't kill a
-  rollback mid-flight.
+  cancellation policy) so a rollback is never killed mid-flight.
 
 ### `promote-daily.yml` — the daily delivery channel
 

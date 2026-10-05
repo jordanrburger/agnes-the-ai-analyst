@@ -104,6 +104,11 @@ def frame_to_agui(frame: dict[str, Any]) -> dict[str, Any] | None:
         return start
     if ftype == "tool_result":
         end: dict[str, Any] = {"type": "TOOL_CALL_END", "result": frame.get("result")}
+        # The tool's name (same value as TOOL_CALL_START's `name`), so a
+        # client that never saw the start — joined mid-turn — can still say
+        # which tool this is the result of. Optional, like `tool_use_id`.
+        if frame.get("tool"):
+            end["name"] = frame.get("tool")
         if frame.get("tool_use_id"):
             end["tool_use_id"] = frame.get("tool_use_id")
         return end

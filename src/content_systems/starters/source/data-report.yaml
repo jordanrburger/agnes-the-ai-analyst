@@ -1,0 +1,82 @@
+include: [reader-contract, evidence-status, cite-inspected, conditional-sections, no-filler, bilingual-on-request]
+payload:
+  schema: 1
+  skill:
+    name: content-system-data-report
+    title: Data report
+    description: Explains what the data supports and what should follow.
+  purpose: Explain what the data supports and what should follow from it. A reader must be able to tell observation from interpretation, and know how far to trust each number.
+  when_to_use: A report, analysis or dashboard narrative built on numbers.
+  when_not_to_use: Proposing a system change (use design-proposal); live refresh of numbers is the live-data feature, not this content system.
+  method:
+    - step: Fix the frame
+      instruction: State the population, the period, the grain and the definitions before computing anything; use the canonical metric definition when one exists.
+    - step: Check the numbers
+      instruction: Re-check each calculation and the data quality (gaps, duplicates, late-arriving data) before you write about it.
+    - step: Challenge the comparison
+      instruction: Test denominator shifts, cohort comparability, seasonality and confounders. Association is not causation.
+    - step: Separate layers
+      instruction: Keep what the data shows apart from what you think explains it and from what you propose.
+  lead:
+    guidance: 'The finding in one or two sentences, with number, comparison and period. Bad: "Delivery improved." Good: "On-time rate rose 3.1 points (84.0% to 87.1%), 1 Sep-12 Oct, in matched cohorts."'
+    max_words: 80
+  sections:
+    - id: "changes"
+      title: "What changed"
+      answers: "What is different from the previous version?"
+      presence: "when-earlier-version"
+      max_words: 150
+      guidance: "Changed numbers old to new, with the reason (new data, corrected definition)."
+    - id: "frame"
+      title: "Analysis frame"
+      answers: "Which question, population and definitions do the numbers answer?"
+      presence: "required"
+      max_words: 180
+      guidance: "Question, population, exclusions, period and timezone, grain, denominator, baseline."
+    - id: "results"
+      title: "Results"
+      answers: "What does the data show, finding by finding?"
+      presence: "required"
+      max_words: 700
+      guidance: "Organise by finding, not by metric. Give baseline, current, absolute and relative change, sample size and uncertainty; include contrary segments."
+    - id: "interpretation"
+      title: "Interpretation"
+      answers: "What explains the results, and how sure are we?"
+      presence: "required"
+      max_words: 400
+      guidance: "Competing explanations, which the data favours and why, and what would settle it."
+    - id: "limitations"
+      title: "Limitations"
+      answers: "What is missing or unreliable in the data?"
+      presence: "required"
+      max_words: 300
+      guidance: "Gaps, bias and quality problems, each with its likely effect on the conclusion."
+    - id: "method"
+      title: "Method"
+      answers: "How were the numbers built, from which sources?"
+      presence: "required"
+      max_words: 400
+      guidance: "Sources with as-of dates, definitions, filters, calculations and checks, enough to reproduce."
+    - id: "actions"
+      title: "Actions"
+      answers: "What should happen next because of this?"
+      presence: "optional"
+      max_words: 250
+      guidance: "Each action with owner, due date and the evidence that shows it is done."
+    - id: "appendix"
+      title: "Appendix"
+      answers: "What supports the main text without changing its conclusion?"
+      presence: "optional"
+      max_words: 1500
+      guidance: "Detailed method, sources, raw tables and history, referenced from the body; decisive caveats stay in the main text."
+  hierarchy: Lead first, then frame and results. Query text, raw tables and definitions go into Method, the appendix or a collapsible block.
+  voice:
+    rules:
+      - Every number carries its unit and period.
+  visuals: One chart per question. Trend for time, bars for comparison, intervals for uncertainty. Show source, period and denominator; explain a truncated axis. Never a chart that only repeats one number.
+  checklist:
+    - Every number has a unit and a period.
+    - Interpretation is labelled as interpretation, not as result.
+    - Limitations name what the data lacks.
+    - Comparisons use compatible populations and definitions.
+    - Causal claims rest on more than correlation.

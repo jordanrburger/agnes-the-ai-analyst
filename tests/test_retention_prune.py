@@ -208,6 +208,7 @@ class TestRunRetentionSweep:
             "llm_calls": {"pruned": 0, "skipped": True},
             "chat_feedback": {"pruned": 0, "skipped": True},
             "web_journeys": {"pruned": 0, "skipped": True},
+            "session_transcripts": {"pruned": 0, "skipped": True},
         }
 
     def test_zero_windows_prunes_nothing(self):
@@ -254,6 +255,7 @@ class TestRunRetentionSweep:
             "llm_calls",
             "chat_feedback",
             "web_journeys",
+            "session_transcripts",
         }
 
 
@@ -520,3 +522,65 @@ class TestRetentionPruneSchedulerJob:
 
         jobs = {j[0]: j for j in build_jobs()}
         assert jobs["audit-prune"][1] != jobs["retention-prune"][1]
+
+
+class TestSessionTranscriptsRetention:
+    def test_the_window_is_off_until_an_admin_sets_one(self, monkeypatch):
+        import app.instance_config as ic
+
+        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: default)
+        assert ic.get_session_transcripts_retention_days() == 0
+
+    @pytest.mark.parametrize(("configured", "expected"), [(30, 30), ("45", 45), (-5, 0), ("soon", 0), (None, 0)])
+    def test_the_window_reads_retention_session_transcripts_days(self, monkeypatch, configured, expected):
+        import app.instance_config as ic
+
+        def _get_value(*keys, default=None):
+            return configured if keys == ("retention", "session_transcripts_days") else default
+
+        monkeypatch.setattr(ic, "get_value", _get_value)
+        assert ic.get_session_transcripts_retention_days() == expected
+
+    def test_the_window_is_read_on_every_call(self, monkeypatch):
+        import app.instance_config as ic
+
+        current = {"days": 30}
+        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: current["days"])
+        assert ic.get_session_transcripts_retention_days() == 30
+        current["days"] = 7
+        assert ic.get_session_transcripts_retention_days() == 7
+
+    def test_the_admin_form_declares_the_field(self):
+        from app.api.admin import _KNOWN_FIELDS
+
+        field = _KNOWN_FIELDS["retention"]["session_transcripts_days"]
+        assert field["kind"] == "int"
+        assert field["default"] == 0
+
+    def test_the_sweep_deletes_expired_transcripts_and_reports_them(self, seeded_app, admin_user, monkeypatch):
+        import os
+        from datetime import datetime, timedelta, timezone
+
+        import app.instance_config as ic
+
+        session_root = seeded_app["env"]["data_dir"] / "user_sessions"
+        monkeypatch.setenv("SESSION_DATA_DIR", str(session_root))
+        expired = session_root / "u-1" / "old.jsonl"
+        fresh = session_root / "u-1" / "new.jsonl"
+        expired.parent.mkdir(parents=True)
+        expired.write_text('{"type": "user"}\n')
+        fresh.write_text('{"type": "user"}\n')
+        long_ago = (datetime.now(timezone.utc) - timedelta(days=90)).timestamp()
+        os.utime(expired, (long_ago, long_ago))
+
+        def _get_value(*keys, default=None):
+            return 30 if keys == ("retention", "session_transcripts_days") else default
+
+        monkeypatch.setattr(ic, "get_value", _get_value)
+
+        resp = seeded_app["client"].post("/api/admin/run-retention-prune", headers=admin_user)
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["details"]["session_transcripts"] == {"pruned": 1, "skipped": False}
+        assert not expired.exists()
+        assert fresh.exists()
