@@ -229,9 +229,7 @@
     const ranked = groupsByTitle(groups, query);
     if (st.canChat) {
       const named = ranked.some((g) => g.rows.some((r) => titleRank(r, query) < 2));
-      const ask = { label: st.askLabel, rows: [askRow(query, "", st.askLabel)] };
-      if (looksLikeQuestion(query) && !named) ranked.unshift(ask);
-      else ranked.push(ask);
+      ranked.unshift({ label: st.askLabel, rows: [askRow(query, "", st.askLabel)], typed: true, lead: looksLikeQuestion(query) && !named });
     }
     return ranked;
   }
@@ -418,13 +416,17 @@
     groups.forEach((group, gi) => {
       const wrap = document.createElement("div");
       wrap.setAttribute("role", "group");
-      if (gi > 0 && gi === groups.length - 1 && group.rows.every((r) => r.ask)) wrap.className = "agnes-search-pinned";
-      const heading = document.createElement("div");
-      heading.className = "agnes-search-group";
-      heading.id = "agnes-search-group-" + gi;
-      heading.textContent = group.label;
-      wrap.setAttribute("aria-labelledby", heading.id);
-      wrap.appendChild(heading);
+      if (group.typed) {
+        wrap.className = "agnes-search-typed";
+        wrap.setAttribute("aria-label", group.label);
+      } else {
+        const heading = document.createElement("div");
+        heading.className = "agnes-search-group";
+        heading.id = "agnes-search-group-" + gi;
+        heading.textContent = group.label;
+        wrap.setAttribute("aria-labelledby", heading.id);
+        wrap.appendChild(heading);
+      }
       group.rows.forEach((row) => {
         const index = rows.length;
         const el = document.createElement("a");
@@ -484,7 +486,8 @@
     else if (terms.length && rows.every((r) => r.ask)) setStatus("No matches.");
     else setStatus("");
     const keep = previous ? rows.findIndex((r) => r.key === previous) : -1;
-    setActive(keep >= 0 ? keep : 0, false);
+    const best = groups.length && groups[0].typed && !groups[0].lead && rows.length > 1 ? 1 : 0;
+    setActive(keep >= 0 ? keep : best, false);
   }
 
   function setActive(index, scroll) {

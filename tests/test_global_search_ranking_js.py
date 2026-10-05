@@ -32,7 +32,7 @@ def _groups(query: str, **state) -> list[dict]:
         + json.dumps(query)
         + ", "
         + json.dumps(st)
-        + ");\nconsole.log(JSON.stringify(out.map((g) => ({label: g.label, rows: g.rows.map((r) => ({title: r.title, href: r.href, ask: !!r.ask}))}))));"
+        + ");\nconsole.log(JSON.stringify(out.map((g) => ({label: g.label, typed: !!g.typed, lead: !!g.lead, rows: g.rows.map((r) => ({title: r.title, href: r.href, ask: !!r.ask}))}))));"
     )
     out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
@@ -40,6 +40,8 @@ def _groups(query: str, **state) -> list[dict]:
 
 
 def _first_row(groups: list[dict]) -> dict:
+    if groups[0]["typed"] and not groups[0]["lead"] and len(groups) > 1:
+        return groups[1]["rows"][0]
     return groups[0]["rows"][0]
 
 
@@ -47,7 +49,7 @@ def test_an_exact_title_beats_asking_for_a_three_word_query():
     chats = [{"id": "c1", "title": "Q4 weighted pipeline", "message_count": 3}]
     groups = _groups("Q4 weighted pipeline", chats=chats)
     assert _first_row(groups)["title"] == "Q4 weighted pipeline"
-    assert groups[-1]["rows"][0]["ask"] is True
+    assert groups[0]["rows"][0]["ask"] is True, "asking stays one step above the match"
 
 
 def test_a_question_with_no_matching_title_asks_first():
@@ -56,10 +58,10 @@ def test_a_question_with_no_matching_title_asks_first():
     assert _first_row(groups)["href"] == "/chat?q=which%20deals%20slipped%20this%20quarter%3F"
 
 
-def test_a_short_query_offers_asking_last():
+def test_a_short_query_offers_asking_above_the_results_but_opens_the_match():
     groups = _groups("library")
     assert _first_row(groups)["title"] == "Library"
-    assert groups[-1]["rows"][0]["ask"] is True
+    assert groups[0]["typed"] and groups[0]["rows"][0]["ask"] and not groups[0]["lead"]
 
 
 def test_no_ask_row_without_chat():
@@ -159,7 +161,7 @@ def test_the_group_holding_the_title_match_leads():
     }
     groups = _groups("Partner Meeting Pack", agents=agents, server=server)
     assert _first_row(groups)["title"] == "Partner Meeting Pack: October"
-    assert [g["label"] for g in groups][:2] == ["Artifacts", "Agents"]
+    assert [g["label"] for g in groups][1:3] == ["Artifacts", "Agents"]
 
 
 def test_the_flyout_moves_focus_inside_when_it_opens():
@@ -287,10 +289,10 @@ def test_library_shortcuts_are_the_sections_this_person_has():
     assert "_sp('Library › Memory'" not in unified, "a fixed section list offered sections a member does not have"
 
 
-def test_the_ask_row_stays_in_view_below_a_long_result_list():
+def test_the_typed_question_sits_above_the_results():
+    groups = _groups("ser", pages=PAGES + [{"label": "Server config", "href": "/admin/server-config", "where": "Admin", "keywords": "", "sub": ""}])
+    assert groups[0]["typed"] and groups[0]["rows"][0]["title"] == "ser"
+    assert _first_row(groups)["title"] == "Server config", "Enter still opens the best match"
     src = SEARCH_JS.read_text(encoding="utf-8")
-    assert 'wrap.className = "agnes-search-pinned"' in src
-    css = (ROOT / "app" / "web" / "static" / "css" / "rail.css").read_text(encoding="utf-8")
-    pinned = css.split('html[data-ui-layout="rail"] .agnes-search-pinned {', 1)[1].split("}", 1)[0]
-    assert "position: sticky;" in pinned and "background: var(--ds-surface);" in pinned
-    assert ".agnes-search-results:has(> .agnes-search-pinned)" in css, "a row arrowed to must not hide under the pinned ask row"
+    assert "groups[0].typed && !groups[0].lead && rows.length > 1 ? 1 : 0" in src
+    assert "agnes-search-pinned" not in src

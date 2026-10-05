@@ -32,8 +32,9 @@
 - **Search everything from one place.** The **Search** row in the sidebar, or
   Ctrl+K (Cmd+K on a Mac) on any page, finds pages, conversations, artifacts,
   agents, Library items, and tables, metrics and documents, and admins also
-  find every admin page. When the text reads like a question, the first result
-  asks Agnes in a new chat. Before you type, it suggests questions about the
+  find every admin page. The top row always offers to ask Agnes the typed text
+  in a new chat, and Enter picks it when the text reads like a question and
+  nothing matches by name. Before you type, it suggests questions about the
   page you are on, such as how agents work on Agents or how to share an
   artifact on Artifacts, and admin checks in admin mode. It replaces the
   sidebar's inline search box and the conversation-only Ctrl+K palette on the

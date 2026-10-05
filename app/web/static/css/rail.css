@@ -672,22 +672,18 @@ html[data-ui-layout="rail"] .agnes-search-results {
     overflow-y: auto;
     padding: 6px;
 }
-html[data-ui-layout="rail"] .agnes-search-pinned {
-    position: sticky;
-    bottom: -6px;
-    margin: 6px -6px -6px;
-    padding: 0 6px 6px;
-    border-top: 1px solid var(--ds-border);
-    background: var(--ds-surface);
+html[data-ui-layout="rail"] .agnes-search-typed:not(:last-child) {
+    margin-bottom: 4px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--ds-border);
 }
-html[data-ui-layout="rail"] .agnes-search-pinned > .agnes-search-group {
-    display: none;
+html[data-ui-layout="rail"] .agnes-search-typed .agnes-search-row-main {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
 }
-html[data-ui-layout="rail"] .agnes-search-pinned > .agnes-search-row {
-    margin-top: 6px;
-}
-html[data-ui-layout="rail"] .agnes-search-results:has(> .agnes-search-pinned) {
-    scroll-padding-bottom: 72px;
+html[data-ui-layout="rail"] .agnes-search-typed .agnes-search-row-sub {
+    flex: none;
 }
 html[data-ui-layout="rail"] .agnes-search-group {
     padding: 10px 10px 4px;
