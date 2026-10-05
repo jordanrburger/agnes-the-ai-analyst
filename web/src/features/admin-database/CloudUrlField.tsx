@@ -1,4 +1,4 @@
-import { FormGroup, Label } from '@keboola/design'
+import { FormGroup, Label, PasswordInput } from '@keboola/design'
 
 export interface CloudUrlFieldProps {
   id: string
@@ -10,11 +10,12 @@ export function CloudUrlField({ id, value, onChange }: CloudUrlFieldProps) {
   return (
     <FormGroup>
       <Label htmlFor={id}>Cloud Postgres connection URL</Label>
-      <FormGroup.TextInput
+      <PasswordInput
         id={id}
         value={value}
         onValueChange={onChange}
         autoComplete="off"
+        allowPasswordToggle
         placeholder="postgresql://user:password@host:5432/dbname"
       />
     </FormGroup>

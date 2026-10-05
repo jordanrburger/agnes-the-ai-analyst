@@ -34,14 +34,16 @@ export function statusSection(state: DbState): DetailSection {
 }
 
 export interface MigrateSectionContext {
+  jobId: string | null
   job: DbJobStatus | undefined
   cancelling: boolean
   onTransitionClick: (target: string) => void
   onCancel: () => void
+  onDismiss: () => void
 }
 
 export function migrateSection(state: DbState, ctx: MigrateSectionContext): DetailSection {
-  const migrating = state.current_job_id !== null && state.current_job_id !== undefined
+  const migrating = ctx.jobId !== null
   const hasTransitions = state.allowed_transitions.length > 0
   return {
     id: 'db-migrate',
@@ -53,7 +55,12 @@ export function migrateSection(state: DbState, ctx: MigrateSectionContext): Deta
         : undefined,
     body: migrating ? (
       ctx.job ? (
-        <JobPanel job={ctx.job} cancelling={ctx.cancelling} onCancel={ctx.onCancel} />
+        <JobPanel
+          job={ctx.job}
+          cancelling={ctx.cancelling}
+          onCancel={ctx.onCancel}
+          onDismiss={ctx.onDismiss}
+        />
       ) : (
         <p>Loading migration status…</p>
       )

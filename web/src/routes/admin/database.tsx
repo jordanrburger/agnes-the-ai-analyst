@@ -20,12 +20,12 @@ const SUBTITLE = (
 const STATE_QUERY_KEY = ['db-state'] as const
 const JOB_QUERY_KEY = (jobId: string) => ['db-job', jobId] as const
 
-function pollIntervalMs(status: string | undefined): number | false {
-  return status === 'pending' || status === 'running' ? 2000 : false
+function isTerminal(status: string | undefined): boolean {
+  return status === 'success' || status === 'failed' || status === 'cancelled'
 }
 
-function isTerminal(status: string): boolean {
-  return status === 'success' || status === 'failed' || status === 'cancelled'
+function pollIntervalMs(status: string | undefined): number | false {
+  return isTerminal(status) ? false : 2000
 }
 
 function errorMessage(e: unknown): string {
@@ -45,10 +45,15 @@ function AdminDatabaseRoute() {
 
   const [confirmingTarget, setConfirmingTarget] = useState<string | null>(null)
   const [cloudUrl, setCloudUrl] = useState('')
+  const [trackedJobId, setTrackedJobId] = useState<string | null>(null)
 
   const stateQuery = useQuery({ queryKey: STATE_QUERY_KEY, queryFn: client.getState })
 
-  const jobId = stateQuery.data?.current_job_id ?? null
+  const activeJobId = stateQuery.data?.current_job_id ?? null
+  useEffect(() => {
+    if (activeJobId !== null) setTrackedJobId(activeJobId)
+  }, [activeJobId])
+  const jobId = trackedJobId ?? activeJobId
   const jobQuery = useQuery({
     queryKey: JOB_QUERY_KEY(jobId ?? 'none'),
     queryFn: () => client.getJob(jobId as string),
@@ -67,8 +72,9 @@ function AdminDatabaseRoute() {
   const migrate = useMutation({
     mutationFn: (target: string) =>
       client.migrate({ target, cloud_url: target === 'cloud' ? cloudUrl : undefined }),
-    onSuccess: () => {
+    onSuccess: (response) => {
       toast('Migration queued', 'success')
+      setTrackedJobId(response.job_id)
       setConfirmingTarget(null)
       setCloudUrl('')
       return invalidateState()
@@ -111,10 +117,12 @@ function AdminDatabaseRoute() {
       aside={(state) => [statusSection(state)]}
       sections={(state) => [
         migrateSection(state, {
+          jobId,
           job: jobQuery.data,
           cancelling: cancel.isPending,
           onTransitionClick: (target) => !isNotYetSupported(target) && setConfirmingTarget(target),
           onCancel: () => cancel.mutate(),
+          onDismiss: () => setTrackedJobId(null),
         }),
         rulesSection(),
       ]}
@@ -132,8 +140,9 @@ function AdminDatabaseRoute() {
         body={
           confirmingTarget && (
             <>
-              This starts a background migration. The app restarts onto the new backend once it
-              finishes; this cannot be undone.
+              This starts a background migration, and the app restarts onto the new backend once it
+              finishes. It cannot be cancelled once the copy completes, and migrating back to DuckDB
+              is not implemented yet.
               {confirmingTarget === 'cloud' && (
                 <CloudUrlField id={cloudUrlFieldId} value={cloudUrl} onChange={setCloudUrl} />
               )}

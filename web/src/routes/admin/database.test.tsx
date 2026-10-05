@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -176,6 +176,57 @@ describe('AdminDatabaseRoute', () => {
         }),
     })
     await screen.findByText('Migration failed: copy: disk full')
+  })
+
+  it('keeps a failed job on screen after the state stops reporting it', async () => {
+    let stateCalls = 0
+    mount({
+      'GET /api/admin/db/state': () => {
+        stateCalls += 1
+        return json(stateCalls === 1 ? MIGRATING_STATE : { ...IDLE_STATE, backend: 'duckdb' })
+      },
+      'GET /api/admin/db/job/job-1': () =>
+        json({ ...RUNNING_JOB, status: 'failed', error: { message: 'disk full' } }),
+    })
+    await screen.findByText('Migration failed: disk full')
+    await waitFor(() => expect(stateCalls).toBeGreaterThan(1))
+    expect(screen.getByRole('alert')).toHaveTextContent('Migration failed: disk full')
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    await screen.findByRole('button', { name: 'Enable side-car Postgres' })
+    expect(screen.queryByText('Migration failed: disk full')).not.toBeInTheDocument()
+  })
+
+  it('does not offer cancellation for a pending job', async () => {
+    mount({
+      'GET /api/admin/db/state': () => json(MIGRATING_STATE),
+      'GET /api/admin/db/job/job-1': () => json({ ...RUNNING_JOB, status: 'pending' }),
+    })
+    await screen.findByText('Queued — waiting for the host applier to pick up the job…')
+    expect(screen.queryByRole('button', { name: 'Cancel migration' })).not.toBeInTheDocument()
+  })
+
+  it('keeps polling the job after a failed first fetch', async () => {
+    let jobCalls = 0
+    mount({
+      'GET /api/admin/db/state': () => json(MIGRATING_STATE),
+      'GET /api/admin/db/job/job-1': () => {
+        jobCalls += 1
+        return jobCalls === 1 ? json({ detail: 'restarting' }, 502) : json(RUNNING_JOB)
+      },
+    })
+    await screen.findByText('Copying tables — users (2/5)', undefined, { timeout: 5000 })
+  })
+
+  it('masks the cloud URL input', async () => {
+    mount()
+    await screen.findByText('DuckDB (on-VM file)')
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Migrate straight to managed Postgres' }),
+    )
+    expect(screen.getByLabelText('Cloud Postgres connection URL')).toHaveAttribute(
+      'type',
+      'password',
+    )
   })
 
   it('shows the no-transitions message when none are allowed', async () => {

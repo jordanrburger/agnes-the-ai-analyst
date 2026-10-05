@@ -21,17 +21,53 @@ export interface JobPanelProps {
   job: DbJobStatus
   cancelling: boolean
   onCancel: () => void
+  onDismiss: () => void
 }
 
-export function JobPanel({ job, cancelling, onCancel }: JobPanelProps) {
+function DismissButton({ onDismiss }: { onDismiss: () => void }) {
+  return (
+    <ButtonGroup>
+      <Button type="button" variant="outline" onClick={onDismiss}>
+        Dismiss
+      </Button>
+    </ButtonGroup>
+  )
+}
+
+export function JobPanel({ job, cancelling, onCancel, onDismiss }: JobPanelProps) {
   if (job.status === 'failed') {
-    return <StateView state="failed" message={`Migration failed: ${errorMessage(job)}`} />
+    return (
+      <>
+        <div role="alert">
+          <StateView state="failed" message={`Migration failed: ${errorMessage(job)}`} />
+        </div>
+        <DismissButton onDismiss={onDismiss} />
+      </>
+    )
   }
   if (job.status === 'cancelled') {
-    return <Note tone="warn">Migration cancelled — the backend reverted to its source.</Note>
+    return (
+      <>
+        <Note tone="warn">Migration cancelled — the backend reverted to its source.</Note>
+        <DismissButton onDismiss={onDismiss} />
+      </>
+    )
   }
   if (job.status === 'success') {
-    return <Note tone="neutral">Migration complete.</Note>
+    return (
+      <>
+        <Note tone="neutral">Migration complete.</Note>
+        <DismissButton onDismiss={onDismiss} />
+      </>
+    )
+  }
+  if (job.status === 'pending') {
+    return (
+      <>
+        <Progress value={0} size="lg" />
+        <p>Queued — waiting for the host applier to pick up the job…</p>
+      </>
+    )
   }
   return (
     <>
