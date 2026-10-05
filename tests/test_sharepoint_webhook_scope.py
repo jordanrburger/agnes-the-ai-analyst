@@ -417,7 +417,7 @@ class _FinishedRuns:
     def get_running(self, connection_id: str) -> None:
         return None
 
-    def last_completed(self, connection_id: str) -> dict[str, Any]:
+    def last_finished(self, connection_id: str) -> dict[str, Any]:
         return {"id": "run-parent", "finished_at": self.finished_at}
 
 
@@ -426,6 +426,7 @@ class TestShardedCrawl:
         self, seeded_app, instance_config, graph, connection, monkeypatch
     ):
         monkeypatch.setattr("app.api.admin_sharepoint._extraction_run_already_in_flight", lambda _cid: "run-parent")
+        monkeypatch.setattr("connectors.sharepoint.crawler._shard_children_still_live", lambda _cid: True)
         graph.queue(_delta(*IN_SCOPE_CHAIN))
         _notify(seeded_app["client"], connection)
         assert _jobs(connection) == []
@@ -433,6 +434,29 @@ class TestShardedCrawl:
         params = _params(_received_audit(connection)[0])
         assert params["run_id"] == "run-parent"
         assert params["cursor_held"] is True
+
+    def test_a_running_row_with_no_live_work_does_not_block_a_new_crawl(
+        self, seeded_app, instance_config, graph, connection, monkeypatch
+    ):
+        monkeypatch.setattr("app.api.admin_sharepoint._extraction_run_already_in_flight", lambda _cid: "run-stale")
+        monkeypatch.setattr("connectors.sharepoint.crawler._shard_children_still_live", lambda _cid: False)
+        graph.queue(_delta(*IN_SCOPE_CHAIN))
+        _notify(seeded_app["client"], connection)
+        assert len(_jobs(connection)) == 1
+        assert _extraction(connection)["webhook_delta_cursors"] == {DRIVE: NEXT_CURSOR}
+
+    def test_an_unknown_shard_liveness_keeps_the_cursor_and_starts_nothing(
+        self, seeded_app, instance_config, graph, connection, monkeypatch
+    ):
+        def _unknown(_cid: str) -> bool:
+            raise RuntimeError("jobs repo down")
+
+        monkeypatch.setattr("app.api.admin_sharepoint._extraction_run_already_in_flight", lambda _cid: "run-parent")
+        monkeypatch.setattr("connectors.sharepoint.crawler._shard_children_still_live", _unknown)
+        graph.queue(_delta(*IN_SCOPE_CHAIN))
+        _notify(seeded_app["client"], connection)
+        assert _jobs(connection) == []
+        assert _extraction(connection)["webhook_delta_cursors"] == {DRIVE: CURSOR}
 
     def test_the_interval_runs_from_when_the_whole_sharded_crawl_finished(
         self, seeded_app, instance_config, graph, connection, monkeypatch

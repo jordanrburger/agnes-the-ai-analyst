@@ -391,14 +391,17 @@ spot-check shows pseudonyms, not names.
   starts a crawl once that one has finished, and the scheduled sweep covers it
   otherwise. On a sharded site the crawl counts as running until its last shard
   finishes, even though the planner job ended long before; no job is queued
-  then, and the audit row names the running crawl's `run_id`. A change that arrives while a crawl is only queued is
+  then, and the audit row names the running crawl's `run_id`. A run row left
+  `running` with no shard job queued or running does not block: the webhook
+  queues a crawl, which closes the abandoned row when it starts. A change that arrives while a crawl is only queued is
   covered by that crawl, which reads current state when it starts.
   Webhook-triggered crawls of one connection are spaced at least
   `extraction.webhook_min_interval_s` seconds apart (default 300; `0` keeps only
   the 60 s debounce), measured from when the previous webhook-started crawl
   actually finished (or started, while it runs) when that is later than its
   scheduled start, or from when the connection's last crawl finished as a
-  whole, its last shard included, when that is later still. A crawl inside the interval is deferred to its end, not
+  whole, its last shard included and whether it succeeded or failed, when
+  that is later still. A crawl inside the interval is deferred to its end, not
   dropped. A webhook dispatch does not touch `config.extraction.last_run_at`, so
   it never pushes the scheduled sweep back. The `webhook.sharepoint_received`
   audit row records `subscription_ids`, `resources`, `change_types`, the

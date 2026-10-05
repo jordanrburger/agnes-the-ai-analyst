@@ -242,7 +242,7 @@ def _previous_run_finished(connection_id: Any) -> datetime | None:
     if not isinstance(connection_id, str):
         return None
     try:
-        run = extraction_runs_repo().last_completed(connection_id)
+        run = extraction_runs_repo().last_finished(connection_id)
     except RequiresPostgresBackend:
         return None
     return _parse_iso(run.get("finished_at")) if run else None
@@ -350,13 +350,22 @@ async def _handle_verified_notifications(connection_id: str, verified: List[Dict
     )
 
 
+def _shard_crawl_still_live(connection_id: str) -> bool:
+    from connectors.sharepoint.crawler import _shard_children_still_live
+
+    try:
+        return _shard_children_still_live(connection_id)
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def _dispatch_extraction(connection_id: str) -> Dict[str, Any]:
     from app.api.admin_sharepoint import _extraction_idempotency_key, _extraction_run_already_in_flight
     from app.worker.registry import job_max_attempts
     from src.repositories import jobs_repo
 
     in_flight_run = _extraction_run_already_in_flight(connection_id)
-    if in_flight_run is not None:
+    if in_flight_run is not None and _shard_crawl_still_live(connection_id):
         return {"job_id": None, "run_id": in_flight_run, "deduped": True, "running": True}
     row = _sharepoint_connection(connection_id) or {}
     run_after = _earliest_run_after(row, datetime.now(timezone.utc))
