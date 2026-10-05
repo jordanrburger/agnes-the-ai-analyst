@@ -15,11 +15,14 @@ from app.api.wallet_refs import (
     person_ref,
 )
 from src.wallet.attention import (
+    NOTICE_CLASSES,
+    URGENT_NOTICE_KINDS,
     LiveCondition,
     group_attention,
     live_conditions,
     notice_incident_key,
     notice_severity,
+    notice_workflow,
     reconciliation_status,
 )
 
@@ -162,6 +165,7 @@ def _notice(notice_id, kind, payload, **kw):
         kind=kind,
         payload=payload,
         title="t",
+        message="m",
         created_at=NOW,
         wallet_id="w1",
         **kw,
@@ -271,3 +275,43 @@ def test_acknowledged_or_resolved_notice_keeps_live_condition():
     assert [n.status for n in groups["low_balance:wallet:w1"].notices] == ["acknowledged", "resolved"]
     assert [n.notice_id for n in groups["notice:merchant.new:merchant:m1"].notices] == ["n3"]
     assert groups["notice:merchant.new:merchant:m1"].notices[0].status == "open"
+
+
+def test_classification_table():
+    assert {k for k, c in NOTICE_CLASSES.items() if c.workflow == "condition"} == {
+        "purchase.unresolved",
+        "wallet.low_balance",
+        "wallet.scan_halted",
+        "wallet.rpc_mismatch",
+        "access.delivery_unrecoverable",
+        "access.low_balance",
+    }
+    assert {k for k, c in NOTICE_CLASSES.items() if c.workflow == "investigation"} == {
+        "wallet.outflow_unexplained",
+        "access.provisioning_failed",
+        "purchase.canceled",
+    }
+    assert notice_workflow("merchant.new") == "activity"
+    assert notice_workflow("allowance.80") == "activity"
+    assert notice_workflow("something.unknown") == "activity"
+    assert notice_severity("something.unknown") == "info"
+    assert notice_severity("access.low_balance") == "warning"
+    assert notice_severity("purchase.canceled") == "warning"
+    assert {"access.delivery_unrecoverable", "access.provisioning_failed"} <= URGENT_NOTICE_KINDS
+    assert "merchant.new" not in URGENT_NOTICE_KINDS
+
+
+def test_notice_item_flags_automatic_resolution():
+    automatic = _notice("n1", "wallet.low_balance", {"wallet_id": "w1"}, status="resolved", resolved_at=NOW)
+    human = _notice(
+        "n2",
+        "wallet.low_balance",
+        {"wallet_id": "w1"},
+        status="resolved",
+        resolved_at=NOW,
+        resolved_by=person_ref("u1", name=None, email=None, exists=False),
+    )
+    assert automatic.resolved_automatically is True
+    assert human.resolved_automatically is False
+    assert human.workflow == "condition"
+    assert _notice("n3", "wallet.low_balance", {"wallet_id": "w1"}).resolved_automatically is False
