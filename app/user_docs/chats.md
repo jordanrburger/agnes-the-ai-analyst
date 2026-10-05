@@ -160,6 +160,13 @@ Labels on a row tell you more about it:
 A conversation keeps its title automatically once it gets going; rename it
 to something you will recognize later.
 
+Your pinned and most recent conversations are also listed in the navigation
+on every page. Each one is a link: Cmd-click (Ctrl-click on Windows and Linux)
+or middle-click opens it in a new tab, and right-clicking shows your browser's
+link options, such as opening it in a new window or copying the link. A copied
+link opens that conversation for you; anyone else needs it to be shared with
+them first.
+
 ## Attaching files
 
 Click **+** next to the message box to add a file:
