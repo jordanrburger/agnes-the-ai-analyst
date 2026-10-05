@@ -149,15 +149,19 @@ def test_a_human_resolution_is_never_overwritten(env):
     assert repo.resolve_notices_automatically("wallet.low_balance", {"wallet_id": "w-a"}, "ok") == 0
     row = repo.get_notice(nid)
     assert row["resolved_by"] == "fin1" and row["resolution_note"] == "handled"
-    assert row["dedupe_key"] == f"k1#resolved:{nid}"
+    assert row["dedupe_key"] == "k1"
     assert _audit_rows("wallet.notice.auto_resolve") == []
 
 
-def test_a_human_resolution_lets_the_same_condition_raise_a_new_notice(env):
+def test_a_human_resolution_does_not_re_raise_the_same_day_but_an_automatic_one_does(env):
     repo = env["repo"]
     nid = _enqueue(env, "k1", "wallet.low_balance", {"wallet_id": "w-a"})
-    repo.resolve_notice(nid, "fin1", "handled")
-    assert repo.enqueue_notice("k1", "wallet.low_balance", {"grant": "wallet"}, {"wallet_id": "w-a"}) is True
+    repo.resolve_notice(nid, "fin1", "known, topping up tomorrow")
+    assert repo.enqueue_notice("k1", "wallet.low_balance", {"grant": "wallet"}, {"wallet_id": "w-a"}) is False
+    other = _enqueue(env, "k2", "wallet.low_balance", {"wallet_id": "w-b"})
+    assert repo.resolve_notices_automatically("wallet.low_balance", {"wallet_id": "w-b"}, "ok") == 1
+    assert repo.get_notice(other)["dedupe_key"] == f"k2#resolved:{other}"
+    assert repo.enqueue_notice("k2", "wallet.low_balance", {"grant": "wallet"}, {"wallet_id": "w-b"}) is True
 
 
 def test_audit_failure_rolls_the_automatic_resolution_back(env, monkeypatch):

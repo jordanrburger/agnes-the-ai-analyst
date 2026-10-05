@@ -1722,10 +1722,9 @@ class WalletPgRepository:
                 conn.execute(
                     sa.text(
                         "UPDATE wallet_notices SET resolved_by = :by, resolved_at = CURRENT_TIMESTAMP,"
-                        " resolution_note = :note, dedupe_key = dedupe_key || :suffix || id,"
-                        " updated_at = CURRENT_TIMESTAMP WHERE id = :id RETURNING *"
+                        " resolution_note = :note, updated_at = CURRENT_TIMESTAMP WHERE id = :id RETURNING *"
                     ),
-                    {"id": notice_id, "by": by, "note": note, "suffix": _RESOLVED_KEY_SUFFIX},
+                    {"id": notice_id, "by": by, "note": note},
                 ).first()
             )
             if audit is not None and after is not None:
