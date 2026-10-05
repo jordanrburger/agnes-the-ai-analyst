@@ -39,3 +39,17 @@ MIN_COMPAT_CLI_VERSION = "0.0.0"
 # `session-gzip`: POST /api/upload/sessions accepts a gzip-compressed
 # transcript when the part filename ends in `.gz`.
 SERVER_CAPABILITIES = "session-gzip"
+
+
+CAPABILITY_SWITCHES = (
+    ("claude_http_mcp", "claude-http-mcp"),
+    ("mcp_fast_start_windows", "mcp-fast-start-windows"),
+)
+
+
+def server_capabilities() -> str:
+    from app.switches import switch_value
+
+    tokens = [SERVER_CAPABILITIES]
+    tokens.extend(token for switch, token in CAPABILITY_SWITCHES if switch_value(switch))
+    return ",".join(tokens)

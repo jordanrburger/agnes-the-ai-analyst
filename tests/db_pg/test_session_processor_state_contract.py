@@ -490,3 +490,15 @@ class TestProcessorVersionInvalidation:
         pa = _processed_at_utc(repos, "usage", "alice/a.jsonl")
         _set_mtime(p, pa - timedelta(milliseconds=10))
         assert repos["repo"].scan_unprocessed_for("usage", sess, version=3) == []
+
+
+def test_delete_for_session_files_removes_every_processor_row_of_those_files(repos):
+    _seed(repos, "usage", "u-1/a.jsonl")
+    _seed(repos, "facets", "u-1/a.jsonl")
+    _seed(repos, "usage", "u-1/b.jsonl")
+
+    assert repos["repo"].delete_for_session_files(["u-1/a.jsonl"]) == 2
+
+    assert repos["repo"].processed_session_files("usage") == {"u-1/b.jsonl"}
+    assert repos["repo"].processed_session_files("facets") == set()
+    assert repos["repo"].delete_for_session_files([]) == 0

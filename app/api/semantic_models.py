@@ -33,12 +33,18 @@ from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, field_serializer
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import get_studio_enabled
 from app.resource_types import ResourceType
+from app.serialization import encode_datetime
+from app.services.semantic_object_detail import (
+    SemanticObjectDetail,
+    SemanticObjectNotFound,
+    build_semantic_object_detail,
+)
 from src.audit_helpers import client_kind_from_user
 from src.repositories import (
     RequiresPostgresBackend,
@@ -216,6 +222,56 @@ class SemanticSourceUpdate(BaseModel):
     enabled: bool | None = None
 
 
+class SemanticSourceSummary(BaseModel):
+    """``_annotated``'s shape, exactly — the repository row plus the two
+    derived fields (``owned_model_count``, ``scan_scope``), used as the
+    ``response_model`` for every semantic-sources read/write below."""
+
+    id: str
+    kind: str
+    name: str
+    adapter: str
+    config: dict | None = None
+    enabled: bool | None = True
+    last_sync_at: datetime | None = None
+    last_sync_status: str | None = None
+    last_sync_error: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    owned_model_count: int | None = None
+    owned_model_source_ref: str | None = None
+    scan_scope: str | None = None
+
+    @field_serializer("last_sync_at", "created_at", "updated_at", when_used="json")
+    def _isoformat(self, value: datetime | None) -> str | None:
+        return encode_datetime(value) if value is not None else None
+
+
+class SemanticSourceProjectionReport(BaseModel):
+    """``ProjectionReport``'s shape (``src/semantic/projection.py``)."""
+
+    metrics_written: int = 0
+    glossary_written: int = 0
+    columns_written: int = 0
+    metrics_pruned: int = 0
+    glossary_pruned: int = 0
+    name_collisions: int = 0
+    skipped: list[dict] = []
+    warehouse_only: list[dict] = []
+
+
+class SemanticSourceSyncReport(BaseModel):
+    """``ImportReport``'s shape (``src/semantic/importer.py``), used as the
+    ``response_model`` for the manual sync endpoint."""
+
+    models_written: int = 0
+    models_unchanged: int = 0
+    models_pruned: list[str] = []
+    invalid: list[dict] = []
+    projection: SemanticSourceProjectionReport | None = None
+    detached_excluded: bool = False
+
+
 _VALID_KINDS = ("git", "upload", "connection")
 
 
@@ -307,8 +363,14 @@ def _can_read_model(user: dict, model_row: dict, conn: duckdb.DuckDBPyConnection
     is worse than no control at all, because it reports success while granting
     nothing.
     """
-    from app.auth.access import can_access, is_user_admin
+    from app.auth.access import can_access, can_access_session, is_user_admin
+    from app.auth.session_principal import PRINCIPAL_TYPES
 
+    if isinstance(user, PRINCIPAL_TYPES):
+        if can_access_session(user, ResourceType.SEMANTIC_MODEL.value, model_row["id"]):
+            return True
+        package_ids = semantic_model_repo().list_packages_for_model(model_row["id"])
+        return any(can_access_session(user, ResourceType.DATA_PACKAGE.value, pkg_id) for pkg_id in package_ids)
     user_id = user.get("id") if isinstance(user, dict) else None
     if not user_id:
         return False
@@ -1107,7 +1169,7 @@ def _annotated(sources: list[dict]) -> list[dict]:
     return with_scan_scope(with_owned_model_count(sources))
 
 
-@router.get("/api/admin/semantic-sources")
+@router.get("/api/admin/semantic-sources", response_model=list[SemanticSourceSummary])
 async def list_semantic_sources(enabled_only: bool = False, user: dict = Depends(require_admin)):
     """Every registered source, each with the number of semantic models it
     OWNS (``owned_model_count``) and what it SCANS (``scan_scope``).
@@ -1127,7 +1189,7 @@ async def list_semantic_sources(enabled_only: bool = False, user: dict = Depends
     return _annotated(semantic_source_repo().list_all(enabled_only=enabled_only))
 
 
-@router.post("/api/admin/semantic-sources", status_code=201)
+@router.post("/api/admin/semantic-sources", status_code=201, response_model=SemanticSourceSummary)
 async def create_semantic_source(body: SemanticSourceCreate, user: dict = Depends(require_admin)):
     if not body.name.strip():
         raise HTTPException(status_code=400, detail="name is required")
@@ -1157,7 +1219,7 @@ async def create_semantic_source(body: SemanticSourceCreate, user: dict = Depend
     return _annotated([created])[0]
 
 
-@router.get("/api/admin/semantic-sources/{source_id}")
+@router.get("/api/admin/semantic-sources/{source_id}", response_model=SemanticSourceSummary)
 async def get_semantic_source(source_id: str, user: dict = Depends(require_admin)):
     """One source, same shape as the list row — ``owned_model_count``,
     ``scan_scope`` and all."""
@@ -1167,7 +1229,7 @@ async def get_semantic_source(source_id: str, user: dict = Depends(require_admin
     return _annotated([row])[0]
 
 
-@router.put("/api/admin/semantic-sources/{source_id}")
+@router.put("/api/admin/semantic-sources/{source_id}", response_model=SemanticSourceSummary)
 async def update_semantic_source(source_id: str, body: SemanticSourceUpdate, user: dict = Depends(require_admin)):
     repo = semantic_source_repo()
     existing = repo.get(source_id)
@@ -1190,7 +1252,7 @@ async def delete_semantic_source(source_id: str, user: dict = Depends(require_ad
         raise HTTPException(status_code=404, detail=f"Semantic source '{source_id}' not found")
 
 
-@router.post("/api/admin/semantic-sources/{source_id}/sync")
+@router.post("/api/admin/semantic-sources/{source_id}/sync", response_model=SemanticSourceSyncReport)
 async def sync_semantic_source(source_id: str, user: dict = Depends(require_admin)):
     row = semantic_source_repo().get(source_id)
     if row is None:
@@ -1294,6 +1356,21 @@ async def export_semantic_model(
     if updated_at:
         headers["X-Semantic-Model-Updated-At"] = updated_at.isoformat()
     return Response(content=row["document"], media_type="text/yaml", headers=headers)
+
+
+@router.get("/api/semantic-models/{slug}/objects/{object_id:path}", response_model=SemanticObjectDetail)
+async def get_semantic_object(
+    slug: str,
+    object_id: str,
+    model_id: str = Query(""),
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """One semantic-layer object, the same computation the Jinja route renders, as JSON."""
+    try:
+        return build_semantic_object_detail(slug, object_id, model_id=model_id, user=user, conn=conn)
+    except SemanticObjectNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
 
 
 # ---------------------------------------------------------------------------

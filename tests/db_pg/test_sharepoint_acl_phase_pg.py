@@ -258,6 +258,10 @@ def test_stable_id_match_purges_file_outside_excluded_folder(pg_env, monkeypatch
     async def fake_probe(token, drive_id, item_ids):
         return {i: True for i in item_ids}
 
+    async def fake_rel_path(token, drive_id, item_id):
+        return ""
+
+    monkeypatch.setattr(graph_client, "get_item_rel_path", fake_rel_path)
     monkeypatch.setattr(graph_client, "list_item_children", fake_children)
     monkeypatch.setattr(graph_client, "probe_unique_permissions", fake_probe)
 
@@ -310,6 +314,10 @@ def test_stable_id_match_is_unaffected_by_an_anonymize_marked_scope(pg_env, monk
     async def fake_probe(token, drive_id, item_ids):
         return {i: True for i in item_ids}
 
+    async def fake_rel_path(token, drive_id, item_id):
+        return ""
+
+    monkeypatch.setattr(graph_client, "get_item_rel_path", fake_rel_path)
     monkeypatch.setattr(graph_client, "list_item_children", fake_children)
     monkeypatch.setattr(graph_client, "probe_unique_permissions", fake_probe)
 

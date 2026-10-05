@@ -309,6 +309,17 @@ def test_reach_is_decided_by_the_scope_modes_not_by_attachments():
     }
 
 
+def test_reach_counts_connections_as_tools():
+    from app.services.admin_agents_inventory import reach_of
+
+    open_modes = dict(plugins_mode="selected", connections_mode="selected", tables_mode="selected", memory_mode="selected")
+    assert reach_of({**open_modes, "knowledge": [], "plugins": [], "connections": ["asana", "jira"]}) == {
+        "kind": "narrowed",
+        "knowledge": 0,
+        "plugins": 2,
+    }
+
+
 def test_the_default_agent_cannot_be_deleted_even_by_an_admin(world):
     resp = world["client"].delete(f"/api/admin/agents/{world['default_id']}", headers=_auth(world["admin_token"]))
     assert resp.status_code == 400

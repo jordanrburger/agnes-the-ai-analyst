@@ -60,3 +60,34 @@ export function countText(visible: number, total: number, noun: string): string 
   const plural = noun + (total === 1 ? '' : 's')
   return visible === total ? `${total} ${plural}` : `${visible} of ${total} ${plural}`
 }
+
+/** One option of an `ExclusiveFacet`. */
+export type ExclusiveFacetOptionTone = 'success' | 'warn' | 'danger' | 'muted'
+
+export interface ExclusiveFacetOption {
+  value: string
+  label: string
+  count?: number
+  disabled?: boolean
+  tone?: ExclusiveFacetOptionTone
+}
+
+/**
+ * A single-choice facet — `Facet<T>`'s "exclusive (radio)" mode, named in
+ * this file's own header comment as not yet modelled. Unlike `Facet<T>`,
+ * whose options are read off already-loaded `rows`, an exclusive facet's
+ * options are fixed and independent of what is currently loaded: the pilot
+ * consumer (`/admin/studio/suggestions`) re-fetches its rows FROM the
+ * server keyed on the selected option (`?status=`), so at any moment the
+ * loaded rows carry only the SELECTED option's value — deriving options
+ * from rows would leave the other two options with nothing to show.
+ * `defaultValue` must name one of `options`; the component that renders
+ * this facet never lets the selection resolve to anything else, including
+ * "none" — see `ExclusiveFacetFilter` in `FacetFilter.tsx`.
+ */
+export interface ExclusiveFacet {
+  key: string
+  label: string
+  options: readonly ExclusiveFacetOption[]
+  defaultValue: string
+}

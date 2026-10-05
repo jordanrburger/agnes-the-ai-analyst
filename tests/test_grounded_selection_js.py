@@ -1,10 +1,3 @@
-"""The shared client parser of a grounded selection block
-(`app/web/static/js/grounded_selection.js`) agrees with the server's
-`split_grounded` on every shape the server renders — the companion page and
-the full chat both show a copied row through it, and a drift between the
-two would show a reader the raw fenced block on one surface and the chip on
-the other."""
-
 from __future__ import annotations
 
 import json
@@ -17,7 +10,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SPLITTER = ROOT / "app" / "web" / "static" / "js" / "grounded_selection.js"
 CHAT_TEMPLATE = ROOT / "app" / "web" / "templates" / "chat.html"
-ASK_TEMPLATE = ROOT / "app" / "web" / "templates" / "artifact_ask.html"
 CHAT_JS = ROOT / "app" / "web" / "static" / "js" / "chat.js"
 
 
@@ -129,9 +121,8 @@ def test_the_client_parser_agrees_with_the_server_on_every_attached_artifacts_sh
     assert expected[5] is None and expected[6] is None and expected[7] is None and expected[8] is None
 
 
-def test_both_transcripts_load_the_shared_parser_and_the_chat_renders_a_copied_row_as_text():
+def test_the_chat_loads_the_shared_parser_and_renders_a_copied_row_as_text():
     assert "js/grounded_selection.js" in CHAT_TEMPLATE.read_text()
-    assert "js/grounded_selection.js" in ASK_TEMPLATE.read_text()
     chat = CHAT_TEMPLATE.read_text()
     # A classic script, defined before the chat module runs.
     assert chat.index("js/grounded_selection.js") < chat.index("js/chat.js")

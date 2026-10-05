@@ -1025,6 +1025,149 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         assert 0 < idx_await < idx_lookup
 
 
+class TestTheSessionListSaysWhoAnswered:
+    """The agent's NAME on the wire, not just its id.
+
+    `agent_id` alone forced every renderer to fetch `/api/v1/agents` and join
+    it itself. `rail_history.js` — which draws this same list on every page
+    except /chat — never did, so the rail could not name an agent at all; and
+    the join is wrong even where it happens, because that endpoint filters
+    soft-deleted agents out.
+
+    See `app.chat.agent_display` for the resolution these three fields are a
+    projection of.
+    """
+
+    def test_a_named_agent_is_named(self, seeded_app):
+        agent = _make_agent(seeded_app, seeded_app["analyst_token"], "Delivery Health")
+        created = _chat_or_skip(seeded_app, surface="web", agent_slug=agent["slug"])
+        assert created.status_code == 201, created.text
+
+        row = _listed_row(seeded_app, created.json()["id"])
+        assert row["agent_name"] == "Delivery Health"
+        assert row["agent_is_default"] is False
+        assert row["agent_deleted"] is False
+
+    def test_the_default_agent_says_so(self, seeded_app):
+        """The seeded default row is literally named "Default", so the flag —
+        not the name — is what a client keys the instance's own brand on."""
+        created = _chat_or_skip(seeded_app, surface="web")
+        assert created.status_code == 201, created.text
+
+        row = _listed_row(seeded_app, created.json()["id"])
+        assert row["agent_is_default"] is True
+
+    def test_a_deleted_agent_keeps_its_name(self, seeded_app):
+        """The bug this fixes: agents are SOFT-deleted, so the name survives —
+        but resolving through the live-agents list dropped it, and `/chats`
+        then relabelled the conversation as the DEFAULT agent's. That is a
+        false claim about who answered, built out of information we still hold.
+        """
+        agent = _make_agent(seeded_app, seeded_app["analyst_token"], "Revenue QA")
+        created = _chat_or_skip(seeded_app, surface="web", agent_slug=agent["slug"])
+        assert created.status_code == 201, created.text
+
+        gone = seeded_app["client"].delete(f"/api/v1/agents/{agent['id']}", headers=_auth(seeded_app["analyst_token"]))
+        assert gone.status_code == 204, gone.text
+
+        row = _listed_row(seeded_app, created.json()["id"])
+        assert row["agent_name"] == "Revenue QA", (
+            "a deleted agent's conversations lost the name the database still holds"
+        )
+        assert row["agent_deleted"] is True
+        assert row["agent_is_default"] is False, "a deleted agent must not fall back to reading as the default agent"
+        # The desktop client's label on the SAME row must agree: two fields on
+        # one row disagreeing about who answered is the bug in another coat.
+        assert row["agent_label"] == "Revenue QA", "agent_label relabelled a deleted agent's conversation"
+
+    def test_a_session_with_no_agent_claims_nothing(self, seeded_app):
+        """Sessions predating the column, and a /skills Preview's scratch
+        identity, both resolve to no name — the honest answer, and the one
+        every renderer already has to handle."""
+        from app.chat.agent_display import resolve_agent_display
+
+        assert resolve_agent_display("analyst1", [None]) == {}
+        assert resolve_agent_display("analyst1", ["no-such-agent"]) == {}
+
+
+def _listed_row(seeded_app, session_id: str) -> dict:
+    listed = seeded_app["client"].get("/api/chat/sessions", headers=_auth(seeded_app["analyst_token"]))
+    assert listed.status_code == 200, listed.text
+    row = next((s for s in listed.json() if s["id"] == session_id), None)
+    assert row is not None, "the just-created session is missing from the list"
+    return row
+
+
+class TestTheListRendersWhoAnswered:
+    """The two JavaScript renderers of the conversation list.
+
+    Structural, in the same style as `TestTheComposerPicker` above: the rule
+    these pin is that the rail's renderer and /chat's renderer draw the SAME
+    row. They diverged before — the rail could not name an agent at all — and
+    the only thing stopping them diverging again is that both call one shared
+    component.
+    """
+
+    @staticmethod
+    def _read(name: str) -> str:
+        from pathlib import Path
+
+        return Path(f"app/web/static/js/{name}").read_text(encoding="utf-8")
+
+    def test_both_renderers_draw_the_shared_mark(self):
+        for name in ("chat.js", "rail_history.js"):
+            js = self._read(name)
+            assert "window.agentMark" in js and ".el(s)" in js, (
+                f"{name} no longer draws the shared agent mark, so its rows disagree "
+                "with the other renderer's about who answered"
+            )
+
+    def test_neither_renderer_derives_the_monogram_itself(self):
+        """`agent_initials` is derived once, on the server
+        (`app.chat.agent_display.initials`), because a Jinja surface draws this
+        mark too. A JavaScript copy of the rule would diverge on exactly the
+        inputs nobody tests — emoji, one-word names, non-Latin scripts."""
+        for name in ("chat.js", "rail_history.js", "components/agent_mark.js"):
+            js = self._read(name)
+            assert "toUpperCase()" not in js.split("agent_initials")[-1][:400], (
+                f"{name} looks like it derives initials in the browser"
+            )
+
+    def test_automated_runs_stay_out_of_the_recent_feed(self):
+        """A scheduled run creates a real session owned by the caller, so one
+        agent on a daily cadence puts thirty conversations a month into a
+        five-row feed whose job is resuming the caller's OWN work."""
+        assert "_isBackgroundRun(s)" in self._read("chat.js")
+        assert "!s.unattended" in self._read("rail_history.js")
+
+    def test_neither_renderer_decides_that_from_the_surface(self):
+        """`agnes chat <slug>` opens a `Surface.API` session exactly as a
+        schedule does, so keying on the transport dropped a conversation
+        someone was actively typing out of their own sidebar. The server
+        answers it from the run's own trigger instead."""
+        # `s.surface` with the property access, so the prose explaining WHY
+        # this is wrong (which quotes the old expression) does not match.
+        for name in ("chat.js", "rail_history.js"):
+            js = self._read(name)
+            assert 's.surface === "api"' not in js, f"{name} decides 'unattended' from the transport again"
+            assert 's.surface !== "api"' not in js, f"{name} decides 'unattended' from the transport again"
+
+    def test_the_open_conversation_is_exempt_from_that_filter(self):
+        """Being inside a conversation that is missing from the list beside it
+        reads as a bug, so /chat's copy of the rule keeps the open row."""
+        js = self._read("chat.js")
+        body = js[js.index("function _isBackgroundRun") :]
+        body = body[: body.index("\n}")]
+        assert "currentChatId" in body
+
+    def test_the_mark_is_never_the_only_signal(self):
+        """The tile is `aria-hidden`, so the agent has to reach a screen reader
+        (and a hover) some other way — `describe` is that way, and a renderer
+        that stops calling it leaves a monogram standing alone."""
+        for name in ("chat.js", "rail_history.js"):
+            assert "describe(" in self._read(name)
+
+
 class TestAnUncommittedPickDoesNotOutliveItsLanding:
     """Picking an agent on the empty state holds a slug and spends nothing —
     that is the point of `choose()` above. What was missing is the other end:

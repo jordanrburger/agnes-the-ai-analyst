@@ -826,6 +826,11 @@ def collections_consolidate(
 
 
 def _print_shard_plan(body: Dict[str, Any]) -> None:
+    scope_errors = body.get("scope_errors") or []
+    if scope_errors:
+        _console.print(f"[red]{len(scope_errors)} scope(s) could not be planned and would be skipped by a crawl:[/red]")
+        for entry in scope_errors:
+            typer.echo(f"  {entry.get('scope')}: {entry.get('error')}")
     mode = body.get("mode")
     if mode == "inline":
         _console.print(

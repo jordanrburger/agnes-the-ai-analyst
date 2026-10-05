@@ -1,5 +1,5 @@
 import { Table } from '@keboola/design'
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { StateView, type ViewState } from './StateView'
 
 /* app/web/static/js/table_scroll_cue.js binds every `.data-table-wrap` it can
@@ -34,6 +34,8 @@ export interface Column<T> {
 /** The trailing Actions column's own hooks, for the same reasons. */
 export type ActionsColumn = Pick<Column<unknown>, 'className' | 'headClassName' | 'col'>
 
+export type IndexView = 'table' | 'cards'
+
 export interface IndexBodyProps<T> {
   columns: Column<T>[]
   rows: T[] | undefined
@@ -48,6 +50,9 @@ export interface IndexBodyProps<T> {
     notFound?: ReactNode
   }
   rowActions?: (row: T) => ReactNode
+  /** Classes for one record's `<tr>` or card `<article>`, e.g. a revoked
+      token's tint. Added to the pattern's own class, never replacing it. */
+  rowClassName?: (row: T) => string | undefined
   pinnedActions?: boolean
   tableClassName?: 'data-table' | 'ds-table'
   /** Page classes added to the table's, e.g. `adp-table`. */
@@ -55,6 +60,80 @@ export interface IndexBodyProps<T> {
   actionsColumn?: ActionsColumn
   /** Rendered inside `.data-table-wrap`, after the table. */
   footer?: ReactNode
+  /** `'cards'` renders each row as `card(row)` in a fluid grid, with
+      `rowActions(row)` in the card's footer, instead of the table. */
+  view?: IndexView
+  card?: (row: T) => ReactNode
+  onRowActivate?: (row: T) => void
+}
+
+const ROW_ACTIVATE_EXEMPT_SELECTOR = [
+  'a',
+  'button',
+  'input',
+  'select',
+  'textarea',
+  'summary',
+  'label',
+  '[contenteditable]:not([contenteditable="false"])',
+  '[role="button"]',
+  '[role="link"]',
+  '[role="checkbox"]',
+  '[role="switch"]',
+  '[role="radio"]',
+  '[role="tab"]',
+  '[role="option"]',
+  '[role="menuitem"]',
+  '[data-row-actions]',
+  '[data-row-activate-ignore]',
+].join(', ')
+
+const SELECTION_DRAG_THRESHOLD_PX = 4
+
+type PointerOrigin = { x: number; y: number } | null
+
+function isRowActivateExempt(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  return target.closest(ROW_ACTIVATE_EXEMPT_SELECTOR) !== null
+}
+
+function isModifiedClick(event: ReactMouseEvent<HTMLElement>): boolean {
+  return event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
+}
+
+function endedTextSelection(origin: PointerOrigin, event: ReactMouseEvent<HTMLElement>): boolean {
+  if (!origin) return false
+  const moved = Math.hypot(event.clientX - origin.x, event.clientY - origin.y)
+  if (moved <= SELECTION_DRAG_THRESHOLD_PX) return false
+  const selection = typeof window !== 'undefined' ? window.getSelection?.() : null
+  return !!selection && selection.toString().length > 0
+}
+
+function focusPrimaryTarget(rowElement: HTMLElement) {
+  const candidates = rowElement.querySelectorAll<HTMLElement>('a[href], button')
+  const primary = Array.from(candidates).find((el) => !el.closest('[data-row-actions]'))
+  primary?.focus({ preventScroll: true })
+}
+
+function useRowActivation<T>(onRowActivate: ((row: T) => void) | undefined) {
+  const pointerOrigin = useRef<PointerOrigin>(null)
+  return (row: T) => {
+    if (!onRowActivate) return {}
+    return {
+      onMouseDown: (event: ReactMouseEvent<HTMLElement>) => {
+        pointerOrigin.current = { x: event.clientX, y: event.clientY }
+      },
+      onClick: (event: ReactMouseEvent<HTMLElement>) => {
+        const origin = pointerOrigin.current
+        pointerOrigin.current = null
+        if (isModifiedClick(event)) return
+        if (isRowActivateExempt(event.target)) return
+        if (endedTextSelection(origin, event)) return
+        focusPrimaryTarget(event.currentTarget)
+        onRowActivate(row)
+      },
+    }
+  }
 }
 
 const MESSAGE_BY_STATE: Record<ViewState, keyof IndexBodyProps<unknown>['messages']> = {
@@ -73,18 +152,58 @@ export function IndexBody<T>({
   state,
   messages,
   rowActions,
+  rowClassName,
   pinnedActions,
   tableClassName = 'data-table',
   tableExtraClassName,
   actionsColumn,
   footer,
+  view = 'table',
+  card,
+  onRowActivate,
 }: IndexBodyProps<T>) {
+  const rowActivation = useRowActivation(onRowActivate)
   useEffect(() => {
     window.AgnesTableScrollCue?.scan()
-  }, [])
+  }, [view])
   const colSpan = columns.length + (rowActions ? 1 : 0)
   const messageKey = state === 'ready' ? undefined : MESSAGE_BY_STATE[state]
   const message = messageKey ? messages[messageKey] : undefined
+  if (view === 'cards' && card) {
+    // `footer` follows the grid exactly as it follows the table: after the
+    // state message or the rows, in every state.
+    return (
+      <>
+        {state !== 'ready' ? (
+          message !== undefined && <StateView state={state} message={message} />
+        ) : (
+          <div className="index-cards">
+            {(rows ?? []).map((row) => (
+              <article
+                className={[
+                  'index-card',
+                  onRowActivate && 'index-card--activatable',
+                  rowClassName?.(row),
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                key={rowKey(row)}
+                {...rowActivation(row)}
+              >
+                <div className="index-card__body">{card(row)}</div>
+                {rowActions && (
+                  <div className="index-card__actions" data-row-actions>
+                    {rowActions(row)}
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+        {footer}
+      </>
+    )
+  }
   const cols = [...columns.map((c) => c.col), ...(rowActions ? [actionsColumn?.col] : [])]
   const classes = [
     tableClassName,
@@ -130,14 +249,22 @@ export function IndexBody<T>({
           )}
           {state === 'ready' &&
             (rows ?? []).map((row) => (
-              <Table.Row key={rowKey(row)}>
+              <Table.Row
+                key={rowKey(row)}
+                className={
+                  [onRowActivate && 'index-row--activatable', rowClassName?.(row)]
+                    .filter(Boolean)
+                    .join(' ') || undefined
+                }
+                {...rowActivation(row)}
+              >
                 {columns.map((col) => (
                   <Table.Cell key={col.id} className={col.className}>
                     {col.cell(row)}
                   </Table.Cell>
                 ))}
                 {rowActions && (
-                  <Table.Cell className={actionsColumn?.className ?? 'num'}>
+                  <Table.Cell className={actionsColumn?.className ?? 'num'} data-row-actions>
                     {rowActions(row)}
                   </Table.Cell>
                 )}

@@ -106,6 +106,43 @@ class AgentSchedulesRepository:
         ).fetchall()
         return self._rows_to_dicts(rows)
 
+    def list_for_owner(self, owner_user_id: str) -> List[Dict[str, Any]]:
+        """Every schedule belonging to this owner's LIVE agents, newest first.
+
+        The read behind the activity view, which asks "what do I have
+        scheduled" across a stack rather than one agent at a time. Joined
+        rather than composed from ``list_for_agent`` per agent so the question
+        costs one query instead of one per agent — and so the agent's name
+        arrives with the row, since every caller needs it to say WHOSE
+        schedule this is.
+
+        `is_default` rides along with the name because a caller drawing the
+        agent's MARK needs to know which register it wears — the default agent
+        has no monogram anywhere else in the product, and deriving one would
+        put a confident "DE" (for the word "Default") on screen.
+
+        `agent_status` rides along for the same kind of reason: the sweep
+        refuses to dispatch a schedule whose agent is still a draft
+        (``_dispatch_if_due``), so a listing without it would show a confident
+        "Next run in 2h" for a row that is not going to run.
+
+        Soft-deleted agents are excluded. Their schedules are deleted with the
+        agent (``delete_for_agent`` in the agent-delete cascade), so a row
+        surviving here would be one the sweep already refuses to dispatch
+        (``_dispatch_if_due`` returns early on ``deleted_at``) — listing it
+        would promise a run that cannot happen.
+        """
+        rows = self.conn.execute(
+            "SELECT s.*, a.name AS agent_name, a.slug AS agent_slug, "
+            "a.is_default AS agent_is_default, a.status AS agent_status "
+            "FROM agent_schedules s "
+            "JOIN agents a ON a.id = s.agent_id "
+            "WHERE a.owner_user_id = ? AND a.deleted_at IS NULL "
+            "ORDER BY s.created_at DESC",
+            [owner_user_id],
+        ).fetchall()
+        return self._rows_to_dicts(rows)
+
     def count_for_agent(self, agent_id: str) -> int:
         row = self.conn.execute(
             "SELECT COUNT(*) FROM agent_schedules WHERE agent_id = ?",
@@ -122,7 +159,7 @@ class AgentSchedulesRepository:
         ).fetchall()
         return self._rows_to_dicts(rows)
 
-    def update(self, id: str, **fields: Any) -> None:
+    def update(self, id: str, *, reanchor_at: Optional[datetime] = None, **fields: Any) -> None:
         # `response_format` is a real, whitelisted field on the PG sibling
         # but has no column here (see the module docstring's A3 note). A
         # non-null value is refused up front — before any other field is
@@ -138,6 +175,13 @@ class AgentSchedulesRepository:
             return
         set_clauses = [f"{col} = ?" for col in fields]
         params: List[Any] = list(fields.values())
+        # `reanchor_at`: move the cadence anchor in the SAME statement as a
+        # cadence edit (see `reanchor`). Two statements left a window where a
+        # sweep read the new cadence against the old anchor and fired a
+        # catch-up run.
+        if reanchor_at is not None:
+            set_clauses.append("last_run_at = ?")
+            params.append(reanchor_at)
         set_clauses.append("updated_at = ?")
         params.append(datetime.now(timezone.utc))
         params.append(id)
@@ -152,6 +196,23 @@ class AgentSchedulesRepository:
     def delete_for_agent(self, agent_id: str) -> None:
         """Cascade leg of agent delete — schedules die with the agent."""
         self.conn.execute("DELETE FROM agent_schedules WHERE agent_id = ?", [agent_id])
+
+    def reanchor(self, id: str, now: datetime) -> None:
+        """Move the cadence anchor to ``now`` without recording a run.
+
+        Called when a schedule's CADENCE changes. ``is_table_due`` measures
+        from ``last_run_at``, so without this an edit can make the very next
+        sweep tick fire a run nobody asked for: "every 1h" edited to
+        "daily 07:00" at 08:00, with the last run at 06:00, reads as a missed
+        07:00 slot and catches up at once. Re-anchoring applies the rule a
+        NEW schedule already follows (its first run is the next cadence tick,
+        never an immediate one). ``last_status`` / ``last_job_id`` are left
+        alone: they describe the last real dispatch, which still happened.
+        """
+        self.conn.execute(
+            "UPDATE agent_schedules SET last_run_at = ?, updated_at = ? WHERE id = ?",
+            [now, now, id],
+        )
 
     def claim_for_run(self, id: str, expected_last_run_at: Optional[datetime], now: datetime) -> bool:
         """Atomically set ``last_run_at = now`` iff it still equals

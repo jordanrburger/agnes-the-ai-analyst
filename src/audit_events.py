@@ -473,6 +473,155 @@ CATALOG: dict[str, AuditEvent] = {
     "slack.secret.read": AuditEvent(
         "slack.secret.read", "read", "The server-wide Slack bot secrets' presence/source status was read."
     ),
+    "wallet.key.set": AuditEvent("wallet.key.set", "mutation", "The Agent Wallet operating key was set or rotated."),
+    "wallet.key.delete": AuditEvent(
+        "wallet.key.delete", "mutation", "The Agent Wallet operating key was deleted and its wallet retired."
+    ),
+    "wallet.rpc.set": AuditEvent("wallet.rpc.set", "mutation", "The Agent Wallet chain RPC URL was set."),
+    "wallet.secrets.read": AuditEvent(
+        "wallet.secrets.read", "read", "The Agent Wallet key and RPC URL presence status was read."
+    ),
+    "wallet.allowance.set": AuditEvent(
+        "wallet.allowance.set", "mutation", "A user's Agent Wallet Spending Allowance was set or changed."
+    ),
+    "wallet.allowance.freeze": AuditEvent(
+        "wallet.allowance.freeze",
+        "mutation",
+        "A person's Agent Wallet Spending Allowance was frozen or unfrozen, its limits unchanged.",
+    ),
+    "wallet.allowance.read": AuditEvent(
+        "wallet.allowance.read", "read", "The Agent Wallet Spending Allowances were listed."
+    ),
+    "wallet.mandate.create": AuditEvent(
+        "wallet.mandate.create", "mutation", "A Spending Mandate was created for an agent."
+    ),
+    "wallet.mandate.read": AuditEvent(
+        "wallet.mandate.read", "read", "Spending Mandates were listed, or one was read with its usage."
+    ),
+    "wallet.mandate.revoke": AuditEvent("wallet.mandate.revoke", "mutation", "A Spending Mandate was revoked."),
+    "wallet.overview.read": AuditEvent(
+        "wallet.overview.read", "read", "The Agent Wallet overview (balance, outstanding and settled spend) was read."
+    ),
+    "wallet.purchases.read": AuditEvent(
+        "wallet.purchases.read", "read", "The Wallet Purchases list or CSV export was read."
+    ),
+    "wallet.purchase.read": AuditEvent("wallet.purchase.read", "read", "One Wallet Purchase record was read."),
+    "wallet.reconciliation.read": AuditEvent(
+        "wallet.reconciliation.read", "read", "The Agent Wallet reconciliation for a period was read."
+    ),
+    "wallet.ledger.read": AuditEvent(
+        "wallet.ledger.read", "read", "The Agent Wallet ledger entries or their CSV export were read."
+    ),
+    "wallet.exposure.read": AuditEvent(
+        "wallet.exposure.read", "read", "The Remaining Exposure of a wallet, person, mandate or Merchant was read."
+    ),
+    "wallet.mandates.finance.read": AuditEvent(
+        "wallet.mandates.finance.read", "read", "Spending Mandates were listed with their usage and effective limits."
+    ),
+    "wallet.people.read": AuditEvent(
+        "wallet.people.read", "read", "The people directory was searched to assign a Spending Allowance."
+    ),
+    "wallet.person.read": AuditEvent(
+        "wallet.person.read", "read", "One person was looked up by id for an Agent Wallet person page."
+    ),
+    "wallet.funding_users.read": AuditEvent(
+        "wallet.funding_users.read", "read", "Funding Users were searched to filter Agent Wallet records."
+    ),
+    "wallet.merchant.read": AuditEvent("wallet.merchant.read", "read", "The Agent Wallet Merchants were listed."),
+    "wallet.notices.read": AuditEvent("wallet.notices.read", "read", "The Agent Wallet notices were listed."),
+    "wallet.notice.read": AuditEvent(
+        "wallet.notice.read", "read", "One Agent Wallet notice was read with its workflow state."
+    ),
+    "wallet.notice.acknowledge": AuditEvent(
+        "wallet.notice.acknowledge", "mutation", "An Agent Wallet notice was acknowledged."
+    ),
+    "wallet.notice.resolve": AuditEvent(
+        "wallet.notice.resolve", "mutation", "An Agent Wallet notice was resolved with a note."
+    ),
+    "wallet.notice_settings.read": AuditEvent(
+        "wallet.notice_settings.read", "read", "A person read their own Agent Wallet email preference."
+    ),
+    "wallet.notice_settings.update": AuditEvent(
+        "wallet.notice_settings.update", "mutation", "A person changed their own Agent Wallet email preference."
+    ),
+    "wallet.trend.read": AuditEvent(
+        "wallet.trend.read", "read", "The Agent Wallet daily spend trend for a period was read."
+    ),
+    "wallet.top.read": AuditEvent(
+        "wallet.top.read", "read", "The Merchants, Funding Users or agents with the most spend were read."
+    ),
+    "wallet.agents.read": AuditEvent(
+        "wallet.agents.read", "read", "The agents that spent or hold a Spending Mandate were searched."
+    ),
+    "wallet.merchant.update": AuditEvent(
+        "wallet.merchant.update", "mutation", "A Merchant was blocked, promoted or reset."
+    ),
+    "wallet.freeze": AuditEvent("wallet.freeze", "mutation", "The Agent Wallet was frozen."),
+    "wallet.access.generic_mutation_refused": AuditEvent(
+        "wallet.access.generic_mutation_refused",
+        "system",
+        "A generic MCP source, tool, grant or credential change on a Purchased Access source was refused.",
+    ),
+    "wallet.unfreeze": AuditEvent("wallet.unfreeze", "mutation", "The Agent Wallet was unfrozen."),
+    "wallet.scan.resume": AuditEvent(
+        "wallet.scan.resume", "mutation", "Halted Agent Wallet reconciliation was resumed after a chain check."
+    ),
+    "wallet.access.buy": AuditEvent(
+        "wallet.access.buy", "mutation", "An agent bought, renewed or was refused a Purchased Access."
+    ),
+    "wallet.access.read": AuditEvent("wallet.access.read", "read", "Purchased Accesses were listed or one was read."),
+    "wallet.access.share": AuditEvent(
+        "wallet.access.share", "mutation", "A manager changed, or was refused changing, who may use a Purchased Access."
+    ),
+    "wallet.access.usage.read": AuditEvent(
+        "wallet.access.usage.read", "read", "The Access Usage of a Purchased Access was read."
+    ),
+    "wallet.access.call": AuditEvent(
+        "wallet.access.call", "mutation", "A tool of a Purchased Access was called, or the call was refused."
+    ),
+    "wallet.access.finance.read": AuditEvent(
+        "wallet.access.finance.read", "read", "Finance listed every Purchased Access or read their Access Usage."
+    ),
+    "wallet.access.revoke": AuditEvent(
+        "wallet.access.revoke", "mutation", "Finance revoked a Purchased Access for good."
+    ),
+    "wallet.access.narrow": AuditEvent(
+        "wallet.access.narrow", "mutation", "Finance narrowed and locked, or was refused narrowing, a Purchased Access."
+    ),
+    "wallet.access.unlock": AuditEvent(
+        "wallet.access.unlock", "mutation", "Finance lifted the sharing lock of a Purchased Access."
+    ),
+    "wallet.access.reprovision": AuditEvent(
+        "wallet.access.reprovision",
+        "mutation",
+        "Finance re-ran, or was refused re-running, provisioning of a Purchased Access.",
+    ),
+    "wallet.access.test": AuditEvent(
+        "wallet.access.test", "mutation", "Finance made a test call to a tool of a Purchased Access."
+    ),
+    "wallet.purchase": AuditEvent(
+        "wallet.purchase", "mutation", "An agent made or was refused a Wallet Purchase under a Spending Mandate."
+    ),
+    "wallet.quote": AuditEvent(
+        "wallet.quote", "read", "An agent asked a Merchant for its x402 price without paying (a quote)."
+    ),
+    "wallet.status.read": AuditEvent(
+        "wallet.status.read", "read", "An agent read its Spending Mandate balance and recent Wallet Purchases."
+    ),
+    "wallet.discover.read": AuditEvent(
+        "wallet.discover.read",
+        "read",
+        "Someone searched the x402 discovery catalog for services the Agent Wallet can pay.",
+    ),
+    "jira.secret.set": AuditEvent(
+        "jira.secret.set", "mutation", "A Jira connector secret was set/rotated in the vault."
+    ),
+    "jira.secret.clear": AuditEvent(
+        "jira.secret.clear", "mutation", "A Jira connector secret was cleared from the vault."
+    ),
+    "jira.secret.read": AuditEvent(
+        "jira.secret.read", "read", "The Jira connector's secret and setting sources were read."
+    ),
     "support.secret.set": AuditEvent(
         "support.secret.set", "mutation", "A support-mirror shared secret was set/rotated in the vault."
     ),
@@ -917,6 +1066,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin set a SharePoint connection's site-group -> Agnes-group ACL mirroring map.",
     ),
+    "sharepoint_connection.acl_site_group_map_scrubbed": AuditEvent(
+        "sharepoint_connection.acl_site_group_map_scrubbed",
+        "mutation",
+        "A deleted Agnes group's id was removed from a SharePoint connection's site-group ACL mirroring map.",
+    ),
     "sharepoint_connection.clone": AuditEvent(
         "sharepoint_connection.clone",
         "mutation",
@@ -971,6 +1125,16 @@ CATALOG: dict[str, AuditEvent] = {
         "agent_run.acknowledge",
         "mutation",
         "A human marked an agent run's question or failure as seen.",
+    ),
+    "agent_schedule.run_now": AuditEvent(
+        "agent_schedule.run_now",
+        "mutation",
+        "A person ran an agent schedule once, outside its cadence (Run now).",
+    ),
+    "agent_run.acknowledge_bulk": AuditEvent(
+        "agent_run.acknowledge_bulk",
+        "mutation",
+        "A human dismissed every agent run asking for them, or every run of one schedule, in one action.",
     ),
     "agent.run_outcome.record": AuditEvent(
         "agent.run_outcome.record",
@@ -1368,7 +1532,9 @@ CATALOG: dict[str, AuditEvent] = {
         "disk and returns snippets of it, rather than only the summary counters.",
     ),
     "admin.agents_browse": AuditEvent(
-        "admin.agents_browse", "read", "An admin opened the cross-owner agent inventory (/admin/agents)."
+        "admin.agents_browse",
+        "read",
+        "An admin opened the cross-owner agent inventory (/admin/agents or GET /api/admin/agents).",
     ),
     "admin.user_sessions_read": AuditEvent(
         "admin.user_sessions_read", "read", "An admin read a specific user's session list."
@@ -1631,8 +1797,7 @@ CATALOG: dict[str, AuditEvent] = {
     "process.restart.ack": AuditEvent(
         "process.restart.ack",
         "mutation",
-        "The scheduler answered a restart request — restarting, or declining because nothing would start "
-        "it again.",
+        "The scheduler answered a restart request — restarting, or declining because nothing would start it again.",
     ),
     # -- Per-connection retry-policy override (cost-levers task, lever A) ----
     "extraction.facts_retry_mode_set": AuditEvent(
@@ -2046,6 +2211,17 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.read": AuditEvent(
         "artifact.read", "read", "An artifact's metadata or content was read through the main API."
     ),
+    "ui_preview.feedback_submitted": AuditEvent(
+        "ui_preview.feedback_submitted",
+        "mutation",
+        "A user voted on an opt-in UI preview (thumbs up or down, optional comment); the row records the "
+        "preview key and the vote, never the comment.",
+    ),
+    "ui_preview.feedback_read": AuditEvent(
+        "ui_preview.feedback_read",
+        "read",
+        "An admin read the visits, votes and comments collected for an opt-in UI preview.",
+    ),
     "artifact.usage": AuditEvent("artifact.usage", "read", "An admin read artifacts storage/usage statistics."),
     # Wave 2 Task 5 (spec §3): readership and change webhooks.
     "artifact.reads.read": AuditEvent(
@@ -2061,6 +2237,12 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.webhook.test",
         "mutation",
         "A manager sent one test delivery to an artifact's change webhook (an outbound request).",
+    ),
+    "artifact.related.add": AuditEvent(
+        "artifact.related.add", "mutation", "An Editor linked an artifact to another as related."
+    ),
+    "artifact.related.remove": AuditEvent(
+        "artifact.related.remove", "mutation", "An Editor removed a related link between two artifacts."
     ),
     "artifact.tags.update": AuditEvent(
         "artifact.tags.update", "mutation", "A user changed their own private tags on an artifact."
@@ -2112,6 +2294,21 @@ CATALOG: dict[str, AuditEvent] = {
         "A version's author or an artifact manager asked the server-side model for a summary "
         "suggestion (returned to them, not saved; the model call itself is in the llm_calls ledger).",
     ),
+    "artifact.decision.create": AuditEvent(
+        "artifact.decision.create", "mutation", "An Editor recorded a decision on an artifact."
+    ),
+    "artifact.decision.update": AuditEvent(
+        "artifact.decision.update", "mutation", "An Editor edited or superseded a decision recorded on an artifact."
+    ),
+    "artifact.decision.delete": AuditEvent(
+        "artifact.decision.delete", "mutation", "An Editor deleted a decision recorded on an artifact."
+    ),
+    "artifact.decision.suggest": AuditEvent(
+        "artifact.decision.suggest",
+        "mutation",
+        "An Editor asked the server-side model to draft decisions for a version (returned to them, not saved; "
+        "the model call itself is in the llm_calls ledger).",
+    ),
     "artifact.gc": AuditEvent(
         "artifact.gc",
         "system",
@@ -2131,6 +2328,11 @@ CATALOG: dict[str, AuditEvent] = {
         "design_system.read",
         "read",
         "A design system's bundle, tokens or starter were read.",
+    ),
+    "content_system.read": AuditEvent(
+        "content_system.read",
+        "read",
+        "A content system's brief and payload were read.",
     ),
     "design_system.version": AuditEvent(
         "design_system.version", "mutation", "A new version of a design system's token bundle was added."
@@ -2169,6 +2371,26 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "The workspace usage-telemetry OTLP auth headers' presence was read (never a value).",
     ),
+    "artifact.store_credentials.set": AuditEvent(
+        "artifact.store_credentials.set",
+        "mutation",
+        "The artifact object store's access key and secret key were set/rotated in the vault.",
+    ),
+    "artifact.store_credentials.clear": AuditEvent(
+        "artifact.store_credentials.clear",
+        "mutation",
+        "The artifact object store's access key and secret key were cleared from the vault.",
+    ),
+    "artifact.store_credentials.read": AuditEvent(
+        "artifact.store_credentials.read",
+        "read",
+        "The artifact object store's credential presence and source were read (never a value).",
+    ),
+    "artifact.store.probe": AuditEvent(
+        "artifact.store.probe",
+        "mutation",
+        "An admin tested the artifact object store, writing, reading back and deleting one probe object.",
+    ),
     "artifact.usage_telemetry.test": AuditEvent(
         "artifact.usage_telemetry.test",
         "mutation",
@@ -2178,6 +2400,18 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.usage_telemetry.status.read",
         "read",
         "An admin read the workspace usage-telemetry delivery status (backlog, last success/error, paused).",
+    ),
+    # Desktop/MCP access to an agent run's generated output files (TEAG-234).
+    # The LIST route (GET /api/v1/jobs/{job_id}/files) stays `exempt:self`,
+    # same as its sibling GET /api/v1/sessions/{session_id}/artifacts — it
+    # hands back filenames and sizes only, never content. The DOWNLOAD route
+    # hands back the actual bytes, so it is a real, cataloged read action —
+    # same tier as `agent.job_read` and `agent.session.artifact_download`.
+    "agent.job_file_download": AuditEvent(
+        "agent.job_file_download",
+        "read",
+        "A file produced by a background agent-response job's run was downloaded by its owner "
+        "(GET /api/v1/jobs/{job_id}/files/download).",
     ),
     "observability.otlp_headers.set": AuditEvent(
         "observability.otlp_headers.set",
@@ -2193,6 +2427,37 @@ CATALOG: dict[str, AuditEvent] = {
         "observability.otlp_headers.read",
         "read",
         "The OTLP trace collector's auth headers' presence was read (never a value).",
+    ),
+    "observability.otlp_test": AuditEvent(
+        "observability.otlp_test",
+        "mutation",
+        "An admin sent one synthetic span to the configured OTLP trace collector (an outbound request).",
+    ),
+    "observability.otlp_status.read": AuditEvent(
+        "observability.otlp_status.read",
+        "read",
+        "An admin read the OTLP trace export status (collector host, header presence, content-export policy).",
+    ),
+    "group_source.read": AuditEvent("group_source.read", "read", "An admin read a group source's settings and health."),
+    "group_source.config_update": AuditEvent(
+        "group_source.config_update", "mutation", "A group source's settings were changed."
+    ),
+    "group_source.key_rotate": AuditEvent(
+        "group_source.key_rotate", "mutation", "A group source's signing key was generated or rotated."
+    ),
+    "group_source.test": AuditEvent("group_source.test", "read", "An admin tested a group source's connection."),
+    "group_source.state_change": AuditEvent(
+        "group_source.state_change", "mutation", "A group source was turned on or off."
+    ),
+    "group_source.enable": AuditEvent("group_source.enable", "mutation", "A group source was turned on."),
+    "group_source.disable": AuditEvent(
+        "group_source.disable", "mutation", "A group source was turned off and its memberships removed."
+    ),
+    "group_source.bindings_read": AuditEvent(
+        "group_source.bindings_read", "read", "An admin listed accounts bound to a group source."
+    ),
+    "group_source.binding_unlink": AuditEvent(
+        "group_source.binding_unlink", "mutation", "An account's binding to a group source was removed."
     ),
 }
 

@@ -1,13 +1,3 @@
-"""Suggested-question chips (issue #2983) — the shared client component
-``app/web/static/js/suggested_questions.js`` and the two places it is used:
-the Ask Agnes page (js/artifact_ask.js) and the web chat's Discuss
-conversation (js/chat.js).
-
-The component is executed under node against a minimal DOM stub (no
-headless browser in CI); the hook points are static-source guards in the
-style of tests/test_chat_artifact_subject_line.py.
-"""
-
 from __future__ import annotations
 
 import json
@@ -20,8 +10,6 @@ import pytest
 
 COMPONENT = Path("app/web/static/js/suggested_questions.js")
 CSS = Path("app/web/static/css/suggested_questions.css")
-ASK_JS = Path("app/web/static/js/artifact_ask.js")
-ASK_HTML = Path("app/web/templates/artifact_ask.html")
 CHAT_JS = Path("app/web/static/js/chat.js")
 CHAT_HTML = Path("app/web/templates/chat.html")
 
@@ -139,74 +127,6 @@ def test_the_component_never_touches_inner_html():
 
 
 # ---------------------------------------------------------------------------
-# the Ask Agnes page
-# ---------------------------------------------------------------------------
-
-
-def test_the_ask_page_reads_the_json_and_shows_chips_only_while_empty():
-    src = ASK_JS.read_text(encoding="utf-8")
-    assert "page.dataset.suggestedQuestions" in src
-    assert "JSON.parse(" in _slice(src, "var suggested = [];", "function pickSuggested(")
-    render = _slice(src, "  function render() {", "\n  }\n")
-    # One condition decides both the empty-state note and the chips.
-    assert "var conversationEmpty = !restored.length && !st.msgs.length && !st.stream && !st.busy;" in render
-    assert "syncSuggested(conversationEmpty);" in render
-    sync = _slice(src, "function syncSuggested(", "\n  }\n")
-    assert "window.suggestedQuestionChips.render(suggestedBox, suggested, pickSuggested)" in sync
-    assert "window.suggestedQuestionChips.clear(suggestedBox)" in sync
-
-
-def _run_ask_pick(*, busy: bool = False) -> dict:
-    """`pickSuggested` from js/artifact_ask.js, executed against stubs."""
-    src = ASK_JS.read_text(encoding="utf-8")
-    pick = _slice(src, "  function pickSuggested(", "\n  }\n") + "\n  }\n"
-    return _run(
-        f"""
-        const composer = new El("textarea"); composer.value = "";
-        composer.focus = function () {{ this.focused = true; }};
-        composer.setSelectionRange = function (a, b) {{ this.sel = [a, b]; }};
-        let submits = 0;
-        const form = {{ requestSubmit() {{ submits += 1; }} }};
-        const preview = {{ state: {{ busy: {json.dumps(busy)} }} }};
-        const sends = [];
-        {pick}
-        pickSuggested("Why did it drop?");
-        process.stdout.write(JSON.stringify({{ value: composer.value, focused: !!composer.focused, sel: composer.sel || null, submits }}));
-        """
-    )
-
-
-def test_an_ask_page_chip_prefills_the_composer_and_never_sends():
-    """Review round: a chip PUTS the question in the box — the reader sees
-    and edits it before it costs a turn, and presses Send themselves."""
-    got = _run_ask_pick()
-    assert got["value"] == "Why did it drop?"
-    assert got["focused"] is True
-    assert got["sel"] == [len("Why did it drop?")] * 2  # caret at the end, nothing selected
-    assert got["submits"] == 0
-
-
-def test_an_ask_page_chip_is_inert_while_a_turn_is_in_flight():
-    got = _run_ask_pick(busy=True)
-    assert got["value"] == "" and got["submits"] == 0
-
-
-def test_the_ask_template_carries_the_container_component_and_styles():
-    html = ASK_HTML.read_text(encoding="utf-8")
-    # SINGLE-quoted: `tojson` escapes ' but not " (tests/test_artifacts_ask_page.py).
-    assert "data-suggested-questions='{{ (pub.chat_suggested_questions or []) | tojson }}'" in html
-    assert 'data-suggested-questions="' not in html
-    container = _slice(html, 'id="ask-suggested"', ">")
-    assert "sq-chips" in container and "hidden" in container
-    # Above the composer: the container precedes the form in the markup.
-    assert html.index('id="ask-suggested"') < html.index('id="ask-form"')
-    assert "js/suggested_questions.js" in html and "css/suggested_questions.css" in html
-    # The component loads before the page script that calls it.
-    scripts = _slice(html, "{% block scripts %}", "{% endblock %}")
-    assert scripts.index("js/suggested_questions.js") < scripts.index("js/artifact_ask.js")
-
-
-# ---------------------------------------------------------------------------
 # the web chat's Discuss conversation
 # ---------------------------------------------------------------------------
 
@@ -248,6 +168,9 @@ let _sessionsCache = [];
 let _turnInFlight = false;
 function loadFoldCommentPrefill() { return Promise.resolve(null); }
 function _syncFoldCommentNote() {}
+function _syncArtifactDock() {}
+function _syncAgentSelect() {}
+function _syncAgentIdentity() {}
 let _composerSeed = { text: "stale dashboard chip", turnId: "t1" };
 const fills = [];
 const sends = [];
@@ -343,6 +266,7 @@ def test_a_failed_first_send_hands_the_chips_back():
         currentChatId = "c1";
         _sessionsCache = [{json.dumps(_META)}];
         function _syncAgentIdentity() {{}}
+        function _syncComposerForRun() {{}}
         function setThreadTitle() {{}}
         function _syncSessionUrl() {{}}
         let _sessionEmptyConfirmed = false;
@@ -370,6 +294,7 @@ def test_no_chips_before_the_sessions_history_has_loaded():
         _sessionsCache = [{json.dumps(_META)}];
         let _currentAgentId = null;
         function _syncAgentIdentity() {{}}
+        function _syncComposerForRun() {{}}
         function setThreadTitle() {{}}
         function _syncSessionUrl() {{}}
         let _sessionEmptyConfirmed = false;
@@ -575,6 +500,7 @@ def test_reopening_an_empty_discuss_session_redraws_the_chips_from_the_sidebar_c
         _sessionsCache = [{json.dumps(_META)}];
         let _currentAgentId = null;
         function _syncAgentIdentity() {{}}
+        function _syncComposerForRun() {{}}
         function setThreadTitle() {{}}
         {_fn("_resyncOpenSessionMeta")}
         }}
@@ -612,7 +538,8 @@ def test_the_user_guide_describes_suggested_questions_as_implemented():
     assert "at most **200 characters**" in section
     assert "one question per line" in section
     # The two reader surfaces, and the one rule about a click.
-    assert "**Ask {{ brand }}** page" in section and "**Discuss in {{ brand }}** conversation" in section
+    assert "the artifact's conversation in the chat" in section
+    assert "**Ask {{ brand }}**" in section and "**Discuss in {{ brand }}**" in section
     assert "nothing is sent until the reader presses Send" in section
     assert "disappear once the conversation has its first message" in section
     # The Editor's surfaces: the detail page's field and the CLI.

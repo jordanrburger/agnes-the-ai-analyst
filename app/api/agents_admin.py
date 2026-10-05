@@ -38,8 +38,10 @@ from app.auth.access import is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.jwt import create_access_token
 from app.auth_context import AuthContext, build_auth_context
+from app.chat.agent_display import initials as agent_initials
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
+from src.knowledge_directive_scan import scan_for_agent_directives
 from src.object_store import object_store
 from src.repositories import (
     RequiresPostgresBackend,
@@ -143,6 +145,7 @@ class CreateAgentRequest(BaseModel):
     greeting: str | None = None
     knowledge: list[str] | None = None
     plugins: list[str] | None = None
+    connections: list[str] | None = None
     surfaces: dict[str, bool] | None = None
     #: 'draft' | 'ready'. Omitted keeps the pre-existing v1 default
     #: ('ready') — a v1 client that never mentions status is unaffected.
@@ -174,6 +177,7 @@ class UpdateAgentRequest(BaseModel):
     greeting: str | None = None
     knowledge: list[str] | None = None
     plugins: list[str] | None = None
+    connections: list[str] | None = None
     surfaces: dict[str, bool] | None = None
     status: str | None = None
 
@@ -212,6 +216,34 @@ class CreateAgentTokenRequest(BaseModel):
 
 def _err(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message})
+
+
+def _schedule_counts(owner_user_id: str) -> dict[str, int]:
+    """Schedules per agent for the caller's OWN agents, in one read — a
+    listing that counted per row would be the same N+1 the scope and binding
+    reads above avoid. A shared agent's schedules are its owner's business and
+    are not counted here. Fails soft: a card without the figure beats no card."""
+    from src.repositories import agent_schedules_repo
+
+    counts: dict[str, int] = {}
+    try:
+        for row in agent_schedules_repo().list_for_owner(owner_user_id):
+            counts[str(row.get("agent_id") or "")] = counts.get(str(row.get("agent_id") or ""), 0) + 1
+    except Exception:
+        logger.warning("agents: counting schedules for %s failed", owner_user_id, exc_info=True)
+    return counts
+
+
+def _schedule_count(agent_id: str) -> int:
+    """One agent's schedule count, for the single-row routes."""
+    from src.repositories import agent_schedules_repo
+
+    if not agent_id:
+        return 0
+    try:
+        return int(agent_schedules_repo().count_for_agent(agent_id))
+    except Exception:  # noqa: BLE001 - a card without the figure beats no card
+        return 0
 
 
 def _all_prompt_bindings() -> dict[str, str]:
@@ -289,6 +321,18 @@ def _policied_tables_disclosure(knowledge: list[str], owner_user_id: str | None)
     return policy_disclosure_for_knowledge(knowledge, {"id": owner["id"], "email": owner.get("email")})
 
 
+def _serialized_connections(agent_id: str, scope_rows: list[dict[str, Any]] | None) -> list[str]:
+    from app.api.agents_builder_shared import _connection_ids
+
+    if scope_rows is None:
+        try:
+            scope_rows = agents_repo().get_scope(agent_id)
+        except Exception as e:
+            logger.warning("agents: could not read connections for %s: %s", agent_id, e)
+            return []
+    return _connection_ids(scope_rows)
+
+
 def _serialize(
     row: dict[str, Any],
     *,
@@ -297,6 +341,7 @@ def _serialize(
     uid: str | None = None,
     owner_names: dict[str, dict[str, Any]] | None = None,
     auth: AuthContext | None = None,
+    schedule_counts: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Wire shape for one agent row.
 
@@ -332,18 +377,33 @@ def _serialize(
         if out.get(key) is not None:
             out[key] = str(out[key])
     out["instructions"] = out.get("system_prompt") or ""
+    # The card's "· N schedules". The list endpoint hands in one batched
+    # count for the whole page (`schedule_counts`); a single-row read counts
+    # its one agent, so a card re-rendered from `GET /agents/{id}` after a
+    # save does not lose the figure the listing gave it.
+    agent_key = str(out.get("id") or "")
+    if schedule_counts is not None:
+        out["schedule_count"] = schedule_counts.get(agent_key, 0)
+    else:
+        out["schedule_count"] = _schedule_count(agent_key)
     # Binding state so the builder can render the prompt read-only with a
     # pointer to the repo file, instead of offering an editable textarea
     # whose save would 409 (2026-09-21 git-bound-agent-prompts design).
     # `prompt_bindings`, like `scope_rows`, lets the list endpoint supply one
     # batched read — this serializer runs per row there, and a per-row binding
     # lookup would be exactly the N+1 the note above warns about.
-    agent_key = str(out.get("id") or "")
     if prompt_bindings is not None:
         bound_git_path = prompt_bindings.get(agent_key)
     else:
         bound_git_path = _prompt_binding_git_path(agent_key)
     out["prompt_binding"] = {"source_mode": "git", "git_path": bound_git_path} if bound_git_path else None
+
+    # The monogram this agent wears wherever it appears — the chat list, the
+    # rail, the activity table and (since the QA pass) its own card. Derived
+    # here rather than in the browser so the rule has ONE implementation: an
+    # agent reading as "DH" in one place and something else in another is two
+    # agents as far as anyone looking at it is concerned.
+    out["initials"] = agent_initials(row.get("name") or "")
     knowledge, plugins = _hydrate_builder_axes(
         row["id"],
         _decode(row.get("knowledge"), []),
@@ -352,6 +412,7 @@ def _serialize(
     )
     out["knowledge"] = knowledge
     out["plugins"] = plugins
+    out["connections"] = _serialized_connections(row["id"], scope_rows)
     out["surfaces"] = _decode(row.get("surfaces"), {})
     # Design doc §12 disclosure — computed from the HYDRATED `knowledge`
     # above (not the raw JSON column), so a governance-scoped agent whose
@@ -579,6 +640,10 @@ async def create_agent(
     system_prompt_given = payload.system_prompt if payload.system_prompt is not None else payload.instructions
     system_prompt = _field("instructions", system_prompt_given, "") or None
 
+    from app.api.agents_builder_shared import _validated_connections
+
+    _validated_connections(payload.connections, user["id"])
+
     agent_id = str(uuid.uuid4())
     try:
         # API-created agents default all four scope modes to 'selected'
@@ -623,7 +688,9 @@ async def create_agent(
     # no existing `agent_scope` rows to replace.
     from app.api.agents_builder_shared import _sync_builder_scope
 
-    _sync_builder_scope(agent_id, payload.knowledge or [], payload.plugins or [], user["id"])
+    _sync_builder_scope(
+        agent_id, payload.knowledge or [], payload.plugins or [], user["id"], connections=payload.connections
+    )
 
     row = repo.get_by_id(agent_id)
     _audit(user["id"], "agent.create", agent_id, {"slug": slug})
@@ -683,6 +750,8 @@ async def list_agents(
     # Same reason, one line down: ONE binding read for the whole listing
     # rather than one per row (2026-09-21 git-bound-agent-prompts design).
     bindings_by_agent = _all_prompt_bindings() if rows else {}
+    # ONE schedule count for the whole page, same reason.
+    schedules_by_agent = _schedule_counts(uid) if rows else {}
     # ONE owner-name read for every shared row (`_serialize` would otherwise
     # resolve each foreign owner one query at a time — same N+1 shape as the
     # scope read above).
@@ -704,6 +773,7 @@ async def list_agents(
                 uid=uid,
                 owner_names=owner_names,
                 auth=auth,
+                schedule_counts=schedules_by_agent,
             )
             for r in rows
         ],
@@ -748,7 +818,7 @@ async def update_agent(
     # same payload wins); `knowledge`/`plugins`/`surfaces` are opaque JSON
     # text on the row, encoded here exactly like the retired `/agents`
     # builder router encoded them.
-    updates: dict[str, Any] = {k: v for k, v in supplied.items() if k != "instructions"}
+    updates: dict[str, Any] = {k: v for k, v in supplied.items() if k not in ("instructions", "connections")}
     if "instructions" in supplied and "system_prompt" not in updates:
         updates["system_prompt"] = supplied["instructions"]
 
@@ -791,7 +861,7 @@ async def update_agent(
     # DID set explicitly in this same request (`setdefault` no-ops) is left
     # alone — explicit is intentional, `_validate_mode_values` below still
     # gates it and the widen-to-'all' guard below still applies to it.
-    rescope = "knowledge" in supplied or "plugins" in supplied
+    rescope = "knowledge" in supplied or "plugins" in supplied or "connections" in supplied
     if rescope:
         for field in _SELECTED_MODE_FIELDS:
             updates.setdefault(field, "selected")
@@ -854,6 +924,11 @@ async def update_agent(
     if new_slug:
         updates["slug"] = new_slug
 
+    if "connections" in supplied:
+        from app.api.agents_builder_shared import _validated_connections
+
+        _validated_connections(supplied["connections"], user["id"])
+
     if updates:
         agents_repo().update(agent_id, **updates)
         _audit(user["id"], "agent.update", agent_id, {"fields": sorted(updates)})
@@ -899,6 +974,7 @@ async def update_agent(
             supplied.get("knowledge", held_knowledge),
             supplied.get("plugins", held_plugins),
             user["id"],
+            connections=supplied.get("connections"),
         )
 
     return _serialize(agents_repo().get_by_id(agent_id), uid=user["id"], auth=build_auth_context(user, conn=conn))  # type: ignore[arg-type]
@@ -1344,6 +1420,10 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
         "created_at": str(row["created_at"]) if row.get("created_at") is not None else None,
         "activated_at": str(row["activated_at"]) if row.get("activated_at") is not None else None,
         "archived_at": str(row["archived_at"]) if row.get("archived_at") is not None else None,
+        "origin": row.get("origin"),
+        "reason": row.get("reason"),
+        "replaces_id": row.get("replaces_id"),
+        "flags": [finding.to_dict() for finding in scan_for_agent_directives(row["content"])],
     }
     # Only meaningful for active rows — pending/archived memories never
     # materialize into a spawn regardless of budget, so the key is omitted
@@ -1393,7 +1473,7 @@ async def update_agent_memory(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     _load_agent(agent_id, user, conn, require_owner=True)
-    _load_agent_memory(agent_id, memory_id)
+    target = _load_agent_memory(agent_id, memory_id)
 
     if payload.action not in _MEMORY_ACTIONS:
         raise _err(
@@ -1403,11 +1483,14 @@ async def update_agent_memory(
         )
 
     repo = agent_memories_repo()
+    audit_params: dict[str, Any] = {"agent_id": agent_id}
     if payload.action == "approve":
         repo.approve(memory_id)
+        if target.get("replaces_id"):
+            audit_params["replaces_id"] = target["replaces_id"]
     else:
         repo.archive(memory_id)
-    _audit(user["id"], f"agent.memory.{payload.action}", memory_id, {"agent_id": agent_id})
+    _audit(user["id"], f"agent.memory.{payload.action}", memory_id, audit_params)
 
     updated = repo.get(memory_id)
     assert updated is not None  # just mutated above, same transaction/connection

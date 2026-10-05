@@ -395,7 +395,7 @@
                          `file_format` is "" for a file with no readable extension,
                          which falls through to the description rather than leaving
                          the line blank. #}
-                      <span class="lib-name-desc">{% if c.is_folder %}{{ c.meta_text }}{% elif c.file_format %}{{ c.file_format }}{% else %}{{ c.description }}{% endif %}</span>{% if c.ingest_label %}<span class="lib-ingest">{{ c.ingest_label }}</span>{% endif %}
+                      <span class="lib-name-desc">{% if c.is_folder %}{{ c.meta_text }}{% elif c.file_format %}{{ c.file_format }}{% else %}{{ c.description }}{% endif %}</span>{% if c.ingest_label %}<span class="lib-ingest">{{ c.ingest_label }}</span>{% endif %}{% if c.status_label %}<span class="lib-ingest">{{ c.status_label }}</span>{% endif %}
                     </span>
                   </a>
                   {% if c.is_folder %}

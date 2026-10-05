@@ -44,7 +44,7 @@ class TestOnboardingResubmitDoesNotEchoTwice:
         # send marks that one rather than drawing the text again (Devin Review
         # on #2701, rounds 12-13).
         assert (
-            "resubmit: (text, el, artifacts) => submitUserMessage(text, { echo: false, el: el || null, submitId: _submitIdCarrying(artifacts) }),"
+            "resubmit: (text, el, artifacts, selection) => submitUserMessage(text, { echo: false, el: el || null, submitId: _submitIdCarrying(artifacts, selection) }),"
             in _js()
         )
 

@@ -183,7 +183,7 @@ def _sweep_chat_session_exports(effective_dir: Path, *, limit: int = 200) -> int
     if not feature_enabled("sessions", "include_chat", env_var="AGNES_SESSIONS_INCLUDE_CHAT", default=True):
         return 0
 
-    from app.chat.session_export import export_chat_session_jsonl, is_chat_export_stale
+    from app.chat.session_export import chat_transcript_path, export_chat_session_jsonl, is_chat_export_stale
     from src.repositories import chat_session_repo, users_repo
 
     try:
@@ -207,7 +207,10 @@ def _sweep_chat_session_exports(effective_dir: Path, *, limit: int = 200) -> int
             # Not an analyst session -- see the docstring. Nothing to check,
             # nothing to write.
             continue
-        target = effective_dir / owner["id"] / f"chat-{s.id}.jsonl"
+        try:
+            target = chat_transcript_path(effective_dir / owner["id"], s.id)
+        except ValueError:
+            continue
         # Same staleness rule the on-demand admin transcript viewer uses
         # (app/api/admin_sessions.py::transcript, via
         # ensure_chat_transcript_current) — one shared definition of "is

@@ -58,6 +58,15 @@ user sees there, and when to send them.
   schedules, boundaries. The model and other boundaries are admin-set
   (shown read-only); issuing a PAT for calling the agent as an API happens
   via the `agnes agent` CLI or the API, not on this page.
+- `/agents/schedules` — the second tab on `/agents`: every schedule the user
+  owns, across all of their agents, with when each next runs and how its
+  last run went. Opening a row shows that schedule's recent runs — what
+  each one concluded, what it cost, how long it took, and a link into the
+  conversation it produced. A failed run shows why it failed and has no
+  conversation to open (it never got that far). Schedules can be paused and
+  resumed here; editing and deleting them stays in the builder. Run
+  outcomes need the Postgres app-state backend — on an instance without it
+  the page says so rather than showing an empty column.
 - `/home` — the landing hub. For a user whose workspace is not set up yet
   it walks through the install; once onboarded it is a shortcut hub.
 - `/artifacts` — every Artifact (self-contained HTML/Markdown
@@ -124,8 +133,8 @@ user sees there, and when to send them.
 
 ## Account & help (user menu)
 
-- `/me/profile` — profile, API tokens, group memberships, and (for admins)
-  the admin-mode toggle.
+- `/me/profile` — profile (including the editable display name), API tokens,
+  group memberships, and (for admins) the admin-mode toggle.
 - `/auth/password/change` — self-serve password change (user menu →
   *Change password*); only present when password sign-in is enabled.
 - `/me/connections` — the user's own data-source and MCP connections.

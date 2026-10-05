@@ -10,6 +10,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -23,6 +24,64 @@ from src.db_state_machine import (
 )
 
 router = APIRouter(prefix="/api/admin/db", tags=["admin-db"])
+
+
+class DbStateResponse(BaseModel):
+    """``GET /state`` — current backend, allowed transitions, any active
+    migration job, and host applier liveness."""
+
+    backend: str
+    url_redacted: str | None = None
+    allowed_transitions: list[str]
+    current_job_id: str | None = None
+    applier_last_tick_age_s: int | None = None
+
+
+class MigrateResponse(BaseModel):
+    """``POST /migrate`` — the queued job's id, immediately after write."""
+
+    job_id: str
+    status: str
+
+
+class TableProgress(BaseModel):
+    current_table: str
+    tables_done: int
+    tables_total: int
+
+
+class DbJobStatus(BaseModel):
+    """``GET /job/{job_id}`` — the migration job file on disk, URL fields
+    redacted. Optional fields reflect the job's lifecycle stage: a pending
+    job carries ``queued_at`` + the ``*_pinned_ip`` fields, a running/
+    terminal job (written by the migrator, schema_version 1) carries
+    ``started_at``/``summary``/``error``/``table_progress`` instead.
+    ``summary`` and ``error`` are genuinely open-ended (the migrator's own
+    per-run diagnostics), so they stay ``dict[str, Any]``."""
+
+    job_id: str
+    status: str
+    schema_version: int | None = None
+    source_backend: str | None = None
+    target_backend: str | None = None
+    target_url: str | None = None
+    target_url_pinned_ip: str | None = None
+    source_url: str | None = None
+    source_url_pinned_ip: str | None = None
+    queued_at: str | None = None
+    started_at: str | None = None
+    completed_at: str | None = None
+    current_step: str | None = None
+    progress_pct: int | None = None
+    table_progress: TableProgress | None = None
+    summary: dict[str, Any] | None = None
+    error: dict[str, Any] | None = None
+
+
+class CancelResponse(BaseModel):
+    """``POST /cancel/{job_id}``."""
+
+    cancelled: bool
 
 
 def _jobs_dir() -> Path:
@@ -395,7 +454,12 @@ def _current_job_id() -> str | None:
     return pending
 
 
-@router.get("/state", dependencies=[Depends(require_admin)])
+@router.get(
+    "/state",
+    response_model=DbStateResponse,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(require_admin)],
+)
 def get_db_state() -> dict:
     """Current backend + allowed transitions + in-progress job (if any)
     + host applier liveness (Phase 4)."""
@@ -415,7 +479,12 @@ class MigrateRequest(BaseModel):
     cloud_url: str | None = None  # required when target=cloud
 
 
-@router.post("/migrate", status_code=202, dependencies=[Depends(require_admin)])
+@router.post(
+    "/migrate",
+    status_code=202,
+    response_model=MigrateResponse,
+    dependencies=[Depends(require_admin)],
+)
 def start_migration(payload: MigrateRequest) -> dict:
     """Queue a backend migration job for the host applier daemon.
 
@@ -672,7 +741,12 @@ def start_migration(payload: MigrateRequest) -> dict:
     return {"job_id": job_id, "status": "pending"}
 
 
-@router.get("/job/{job_id}", dependencies=[Depends(require_admin)])
+@router.get(
+    "/job/{job_id}",
+    response_model=DbJobStatus,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(require_admin)],
+)
 def get_job(job_id: str) -> dict:
     """Return migration job status (poll target for POST /migrate clients).
 
@@ -689,6 +763,10 @@ def get_job(job_id: str) -> dict:
         data["target_url"] = _redact_url(data["target_url"])
     if "source_url" in data:
         data["source_url"] = _redact_url(data["source_url"])
+    if "target_url_pinned_ip" in data:
+        data["target_url_pinned_ip"] = _redact_url(data["target_url_pinned_ip"])
+    if "source_url_pinned_ip" in data:
+        data["source_url_pinned_ip"] = _redact_url(data["source_url_pinned_ip"])
     # H3-NEW: scrub URL-shaped substrings from the entire error payload
     # before serialisation. The alembic-timeout RuntimeError embeds the
     # raw target URL via !r into error.message; _redact_url only masks
@@ -699,7 +777,11 @@ def get_job(job_id: str) -> dict:
     return data
 
 
-@router.post("/cancel/{job_id}", dependencies=[Depends(require_admin)])
+@router.post(
+    "/cancel/{job_id}",
+    response_model=CancelResponse,
+    dependencies=[Depends(require_admin)],
+)
 def cancel_job(job_id: str) -> dict:
     """Cancel a running migration before point-of-no-return."""
     path = _jobs_dir() / f"{job_id}.json"

@@ -10,9 +10,8 @@ reaches a running process without a restart:
   span only.
 - :class:`ConfiguredSpanExporter` resolves the export target on every batch
   and rebuilds its inner OTLP exporter when the target changed.
-- :class:`GuardedOtlpSpanExporter` is that inner exporter for a collector set
-  in the instance: the vault headers go only where the SSRF-safe client
-  allows.
+- :class:`GuardedOtlpSpanExporter` is that inner exporter: the vault
+  headers go only where the SSRF-safe client allows.
 """
 
 from __future__ import annotations
@@ -27,6 +26,8 @@ from typing import Any
 from opentelemetry.sdk.trace import sampling
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 from opentelemetry.sdk.trace.sampling import Decision, Sampler, SamplingResult
+
+from src.net.ssrf_safe_client import PrivateNetworks
 
 logger = logging.getLogger(__name__)
 
@@ -115,22 +116,23 @@ _MAX_ATTEMPTS = 6
 
 
 class GuardedOtlpSpanExporter(SpanExporter):
-    """OTLP/HTTP protobuf to a collector an admin set, through the SSRF-safe
-    client: https only, public addresses only, the connection pinned to the
-    address it validated, no redirects. A transient failure (a transport
-    error, 408, 429 or 5xx) is retried with exponential backoff until the
-    export timeout runs out, like the SDK's own exporter; a refusal by the
-    egress guard never is. A failure is logged by exception class or status
-    code, never by message, so a header value the client refuses is never
-    quoted."""
-
-    def __init__(self, url: str, headers: dict[str, str], timeout_seconds: float) -> None:
+    def __init__(
+        self,
+        url: str,
+        headers: dict[str, str],
+        timeout_seconds: float,
+        *,
+        https_only: bool = True,
+        private_networks: PrivateNetworks = "refuse",
+    ) -> None:
         from src.net.ssrf_safe_client import build_client
 
         self._url = url
         self._headers = {**headers, "Content-Type": "application/x-protobuf"}
         self._timeout_seconds = timeout_seconds
-        self._client = build_client(timeout=timeout_seconds, https_only=True, follow_redirects=False)
+        self._client = build_client(
+            timeout=timeout_seconds, https_only=https_only, private_networks=private_networks, follow_redirects=False
+        )
         self._shutdown = threading.Event()
 
     def export(self, spans: Sequence[Any]) -> SpanExportResult:
@@ -177,6 +179,89 @@ class GuardedOtlpSpanExporter(SpanExporter):
     def shutdown(self) -> None:
         self._shutdown.set()
         self._client.close()
+
+
+#: The name of the span "Send test" exports, so a collector-side query can
+#: tell it apart from real traffic (and drop it).
+TEST_SPAN_NAME = "agnes.otlp.connection_test"
+
+
+def _test_span(resource: Any) -> Any:
+    from opentelemetry.sdk.trace import ReadableSpan
+    from opentelemetry.sdk.util.instrumentation import InstrumentationScope
+    from opentelemetry.trace import SpanContext, TraceFlags
+
+    now = time.time_ns()
+    context = SpanContext(
+        trace_id=random.getrandbits(128) or 1,
+        span_id=random.getrandbits(64) or 1,
+        is_remote=False,
+        trace_flags=TraceFlags(TraceFlags.SAMPLED),
+    )
+    return ReadableSpan(
+        name=TEST_SPAN_NAME,
+        context=context,
+        resource=resource,
+        attributes={"agnes.test": True},
+        start_time=now,
+        end_time=now,
+        instrumentation_scope=InstrumentationScope("agnes"),
+    )
+
+
+def send_test_span(
+    url: str,
+    headers: dict[str, str],
+    resource: Any,
+    timeout_seconds: float,
+    *,
+    https_only: bool = True,
+    private_networks: PrivateNetworks = "refuse",
+) -> tuple[int | None, str | None]:
+    """POST one synthetic span to ``url`` through the same SSRF-safe client
+    and encoding as :class:`GuardedOtlpSpanExporter`, once, without retries,
+    and say how the collector took it: ``(status_code, error)``, ``error``
+    ``None`` on a 2xx that did not reject the span. A 2xx whose OTLP
+    ``partial_success`` rejects it is a failure: it is the only span sent.
+    The error is a status, an egress-guard reason or an exception class —
+    never an exception message or the collector's own text, either of which
+    could quote a header value."""
+    import httpx
+    from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
+
+    from src.net.ssrf_safe_client import SSRFRejected, build_client
+
+    body = encode_spans([_test_span(resource)]).SerializePartialToString()
+    with build_client(
+        timeout=timeout_seconds, https_only=https_only, private_networks=private_networks, follow_redirects=False
+    ) as client:
+        try:
+            response = client.post(url, content=body, headers={**headers, "Content-Type": "application/x-protobuf"})
+        except SSRFRejected as exc:
+            return None, f"refused by the egress guard: {exc.reason}"
+        except httpx.TimeoutException:
+            return None, "timed out"
+        except Exception as exc:  # noqa: BLE001 - see the docstring
+            return None, f"could not connect ({type(exc).__name__})"
+    status = response.status_code
+    if not 200 <= status < 300:
+        return status, f"the collector answered HTTP {status}"
+    if _rejected_spans(response.content):
+        return status, f"the collector answered HTTP {status} but rejected the test span"
+    return status, None
+
+
+def _rejected_spans(body: bytes) -> int:
+    """``partial_success.rejected_spans`` of an ``ExportTraceServiceResponse``;
+    ``0`` for an empty or unparsable body, which a collector may send."""
+    from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceResponse
+
+    if not body:
+        return 0
+    try:
+        return int(ExportTraceServiceResponse.FromString(body).partial_success.rejected_spans)
+    except Exception:  # noqa: BLE001 - an unreadable body is no rejection
+        return 0
 
 
 def _shutdown_quietly(exporter: Any) -> None:

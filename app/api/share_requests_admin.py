@@ -35,6 +35,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from src.grant_scopes import EVERYONE, carrier_group_id
 from src.repositories import (
     agents_repo,
     audit_repo,
@@ -61,6 +62,34 @@ _DECISION_TO_STATUS = {"approve": "approved", "reject": "rejected"}
 
 class ShareRequestDecisionRequest(BaseModel):
     decision: str
+
+
+class ShareRequestItem(BaseModel):
+    """One queued (or decided) agent-share request, resolved display fields
+    alongside the raw ids — the exact shape ``_serialize`` has always
+    returned."""
+
+    id: str
+    resource_type: str
+    resource_id: str
+    resource_name: str
+    requested_group_id: str
+    requested_group_name: str
+    requested_by: str
+    requested_by_email: str
+    status: str
+    decided_by: Optional[str] = None
+    decided_by_email: Optional[str] = None
+    decided_at: Optional[str] = None
+    note: Optional[str] = None
+    created_at: Optional[str] = None
+
+
+class ShareRequestsListResponse(BaseModel):
+    data: List[ShareRequestItem]
+    total: int
+    limit: int
+    skip: int
 
 
 def _audit(actor_id: str, action: str, resource: str, params: Optional[dict] = None) -> None:
@@ -106,7 +135,7 @@ def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-@router.get("")
+@router.get("", response_model=ShareRequestsListResponse)
 async def list_share_requests(
     status: Optional[str] = None,
     limit: int = 100,
@@ -149,6 +178,7 @@ def _decide(request_id: str, *, decision: str, user: dict) -> Dict[str, Any]:
             row["resource_id"],
             assigned_by=user["id"],
             source=GRANT_SOURCE,
+            scope=EVERYONE if row["requested_group_id"] == carrier_group_id() else None,
         )
 
     _audit(
@@ -165,7 +195,7 @@ def _decide(request_id: str, *, decision: str, user: dict) -> Dict[str, Any]:
     return _serialize(row)
 
 
-@router.patch("/{request_id}")
+@router.patch("/{request_id}", response_model=ShareRequestItem)
 async def decide_share_request(
     request_id: str,
     payload: ShareRequestDecisionRequest,

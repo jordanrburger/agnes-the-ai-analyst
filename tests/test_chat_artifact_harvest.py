@@ -132,6 +132,7 @@ class _FakeArtifactsRepo:
         size_bytes,
         content_type,
         md5,
+        turn_id=None,
     ) -> None:
         self.rows[id] = {
             "id": id,
@@ -143,6 +144,7 @@ class _FakeArtifactsRepo:
             "size_bytes": size_bytes,
             "content_type": content_type,
             "md5": md5,
+            "turn_id": turn_id,
             "created_at": datetime.now(UTC),
         }
 
@@ -330,6 +332,81 @@ def test_turn_end_harvests_the_outputs_dir(
         assert [r["filename"] for r in rows] == ["report.docx"]
         key = f"agent-artifacts/{session.id}/{hashlib.md5(b'deliverable bytes').hexdigest()}/report.docx"
         assert fake_store.objects[key][0] == b"deliverable bytes"
+
+    asyncio.run(_run())
+
+
+def test_turn_end_harvest_stamps_the_live_turn_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.docx": b"deliverable bytes"})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+        live.turn_id = "turn-1"
+
+        await mgr._harvest_turn_artifacts(live)
+
+        rows = fake_repo.list_for_session(session.id)
+        assert [r["turn_id"] for r in rows] == ["turn-1"]
+
+    asyncio.run(_run())
+
+
+def test_a_finished_turn_is_attributed_to_itself_not_to_a_queued_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.docx": b"deliverable bytes"})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+        live.turn_id = "turn-queued"
+
+        await mgr._harvest_turn_artifacts(live, "turn-finished")
+
+        rows = fake_repo.list_for_session(session.id)
+        assert [r.get("turn_id") for r in rows] == ["turn-finished"]
+
+    asyncio.run(_run())
+
+
+def test_scripts_never_spend_the_file_budget_before_a_deliverable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    from app.chat.artifact_harvest import harvest_session_artifacts
+
+    async def _run() -> None:
+        files = _FakeFiles({"a.py": b"1", "b.py": b"2", "report.docx": b"deliverable", "c.sh": b"3"})
+        await harvest_session_artifacts(
+            "s1", None, OWNER["id"], SimpleNamespace(files=files), max_files=2, max_bytes=10_000
+        )
+        names = sorted(r["filename"] for r in fake_repo.list_for_session("s1"))
+        assert "report.docx" in names and len(names) == 2
+
+    asyncio.run(_run())
+
+
+def test_delete_path_harvest_carries_no_turn_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.docx": b"deliverable bytes"})
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        await mgr.harvest_session_now(session.id)
+
+        rows = fake_repo.list_for_session(session.id)
+        assert [r["turn_id"] for r in rows] == [None]
 
     asyncio.run(_run())
 
@@ -1666,9 +1743,9 @@ def test_turn_end_harvest_still_goes_through_the_shared_helper(
         seen: list[str] = []
         real = mgr.harvest_session_now
 
-        async def _spy(session_id: str):
+        async def _spy(session_id: str, *, turn_id: str | None = None):
             seen.append(session_id)
-            return await real(session_id)
+            return await real(session_id, turn_id=turn_id)
 
         monkeypatch.setattr(mgr, "harvest_session_now", _spy)
 

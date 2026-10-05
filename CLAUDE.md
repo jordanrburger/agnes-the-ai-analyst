@@ -4,6 +4,34 @@ Source-available, self-hosted AI harness for organizations — governed data acc
 
 Full documentation index: [`docs/README.md`](docs/README.md).
 
+## Rules every code change follows
+
+Three rules apply to every change in every subsystem. Each links to its full
+section — read it before writing code the rule touches. Reviewers (the
+`/agnes-review` team and Devin, via [`REVIEW.md`](REVIEW.md)) treat a
+violation as blocking.
+
+- **On-prem parity.** The same code runs on the managed cloud fleet and on
+  a customer's own infrastructure. A new dependency on a cloud provider's own
+  service (Secret Manager, a native storage SDK, a managed queue, the metadata
+  server, …) needs explicit approval first, and the PR says how on-prem gets
+  the feature. → [Cloud-agnostic by default — on-prem parity](#cloud-agnostic-by-default--on-prem-parity)
+- **No comments in code.** Added or changed lines carry no comments; the why
+  goes in the PR description. → [No comments in code](#no-comments-in-code)
+- **Configuration and secrets are runtime-resolved.** A setting is an
+  `instance.yaml` key an admin edits in `/admin/server-config`; a secret is a
+  vault row set through a write-only admin endpoint; both are read on every
+  call. No new environment variable, Terraform variable, Secret Manager entry
+  or `.env` line. → [New configuration values and secrets](#new-configuration-values-and-secrets--runtime-resolved-no-restart)
+
+Two habits keep those rules holding. **Existing code is not precedent:** a
+neighbour that breaks a rule is the thing to migrate, not the pattern to copy,
+and every need has one paved path ([`REVIEW.md` → Paved paths](REVIEW.md#4-paved-paths)).
+→ [Existing code is not precedent](#existing-code-is-not-precedent). **A
+repeated mistake is fixed in structure, not in prose:** make it impossible,
+then make CI fail on it, and only then write a rule.
+→ [A repeated mistake is fixed in structure](#a-repeated-mistake-is-fixed-in-structure-not-in-prose)
+
 ## First-Time Setup
 
 When a user opens this project for the first time, guide them through interactive setup. Ask for:
@@ -613,7 +641,7 @@ Per-instance offering is narrowed by `auth.providers` (see `config/instance.yaml
 ### Web pages
 HTML dashboard pages use the design-system **page shell** (#367/#482): `{% extends "base_page.html" %}` (gradient hero + `{% block toolbar %}` + `{% block page %}`) or `{% extends "base_ds.html" %}` (everything else; body in `{% block content %}`). **Never `base.html`** — it is legacy. The base auto-imports the `ds.*` macros (no `{% import "_components.html" %}`), sets theme/favicon/nav/global-JS, and provides the canonical `.container`; page CSS goes in `{% block head_extra %}`, never inline in the body. Contract guards in `tests/test_design_system_contract.py` reject `.container:has()` opt-outs, bare `:root{}`, raw `#hex`, and `var(--primary)` (use `var(--ds-primary)`). Full step-by-step recipe: [`docs/architecture.md`](docs/architecture.md) → *Extending the Platform → New Web Page*.
 
-**SPA pages (React, `web/`).** A page whose `web/spa-routes.json` entry says `spa: true` is served by the shell in `app/web/spa.py` and rendered by a file route under `web/src/routes/`; the Jinja recipe above still governs every other page, and a flipped page's Jinja twin keeps serving at `/_legacy<path>` so the two renders stay comparable. Recipe: [`docs/frontend-spa.md`](docs/frontend-spa.md).
+**SPA pages (React, `web/`).** A page whose `web/spa-routes.json` entry says `spa: true` is served by the shell in `app/web/spa.py` and rendered by a file route under `web/src/routes/`; the Jinja recipe above still governs every other page, and a flipped page's Jinja twin keeps serving at `/_legacy<path>` so the two renders stay comparable. Recipe: [`docs/frontend-spa.md`](docs/frontend-spa.md). A flipped page keeps two heads until its template is deleted: `web/mirrors.json` lists them with the files they share, and editing one hands the agent the twin. New pages are React with `"legacy": false` and no twin; a feature on a page that has not been migrated stays in Jinja and does not pull its migration forward ([`docs/frontend-spa.md`](docs/frontend-spa.md) → *Building a new feature while the migration is running*).
 
 **Visual standard (binding for ALL UI work):** `.claude/skills/agnes-conventions/references/design-system.md` — `--ds-*` tokens only, theme switch via `data-theme` (`paper` default since Wave 0, 2026-08 — the issue-#896 prototype look; `blue`/`navy`/`dark`/`auto` remain fully supported and an explicit theme choice always wins), chrome via `data-ui-layout` (hard-wired to `"rail"` — the topnav chrome was retired in the same wave; a configured `instance.ui_layout`/`AGNES_UI_LAYOUT` is tolerated but inert, ignored with a one-time startup warning). A NEW theme value still ships as its own opt-in scoped block, never by mutating an existing theme's block (guarded by `tests/test_ui_layout_theme.py`).
 
@@ -726,6 +754,8 @@ the right tool:
 | Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (TDD-first, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, no customer-specific content in shipped files, scope discipline). Routes to the `agnes-conventions` playbooks. |
 | Cut a release / tag | `agnes-releaser` | per the release process. |
 | Find out why nothing is merging / chase idle PRs | `stale-pr-sweep` | classify every PR idle >24 h by where it fell out of the ready → Devin → auto-approve → queue chain, ping the author with the one unblocking action, escalate what only a human can approve. |
+| Name, rename or redefine a user-visible concept | `agnes-domain-language` | challenge the term against `GLOSSARY.md`, test it with edge-case scenarios, update the glossary in the same PR; ADR in `docs/adr/` only for hard-to-reverse, surprising trade-offs. |
+| Regression-test a release candidate deployed on a test instance | `agnes-rc-regression` | scope from the diff since the last tag → seed via `tests/remote` → charter agents C1–C8 + ISTQB wave → 2-repro findings → regression triage against a baseline instance on the previous release (code comparison as the fallback) → bilingual report → an informational comment on the cut PR (never blocks the release). Every confirmed finding becomes a `tests/remote` test. Explicit invocation only. |
 | Deep knowledge while editing a subsystem | `agnes-*` knowledge skills | auto-loaded by description. |
 
 **Agents** (`.claude/agents/`): `agnes-reviewer-rules`, `agnes-reviewer-adversarial`,
@@ -743,7 +773,8 @@ verification — `verify-agnes-change` (the pre-merge loop); planning —
 `agnes-wayfinder` (the pre-plan map, for efforts too foggy to plan yet);
 triage — `agnes-feedback-triage` (turning a channel of user reports into
 tracked work; verify against `main` before filing anything) and
-`stale-pr-sweep` (why each idle PR is stuck, and who has to act).
+`stale-pr-sweep` (why each idle PR is stuck, and who has to act);
+language — `agnes-domain-language` (keeping `GLOSSARY.md` and `docs/adr/` current).
 Read the relevant one before editing that part of the codebase.
 
 **Invariants & guards:** the change-safety **sync-map** lives in `CONTRIBUTING.md`
@@ -754,6 +785,28 @@ fix/format + mypy on every edited Python file.
 
 Design rationale: `docs/superpowers/specs/2026-05-15-agnes-agents-design.md`,
 `docs/superpowers/specs/2026-06-05-agnes-dev-agent-kit-design.md`.
+
+## Codex and other agents
+
+Codex reads this file through `AGENTS.md`, a symlink to it; other tools that
+read `AGENTS.md` get the same text. The Claude Code kit above is the source of
+truth, and `scripts/dev/sync_codex_kit.py` derives the Codex layer from it:
+`.agents/skills/` (every skill, plus `agnes-review` and `agnes-build` as
+explicit-only skills) and `.codex/agents/` (every agent, by the same name).
+`tests/test_codex_kit.py` fails when that layer is stale. `.codex/config.toml`
+and `.codex/hooks.json` are hand-maintained; the hooks dispatch to
+`scripts/codex_hook.py`, which runs `post-edit-quality.sh` after an edit and
+adds `.claude/rules/` text before one. Setup, trust and known gaps:
+[`docs/codex-development.md`](docs/codex-development.md).
+
+Where the kit names a Claude Code tool, use the Codex equivalent:
+
+| Claude Code | Codex |
+|---|---|
+| the `Skill` tool, `/agnes-review`, `/agnes-build` | a `$skill` mention: `$agnes-review`, `$agnes-build` |
+| `Task`, `TeamCreate`, a named agent | spawn the Codex subagent of the same name |
+| `ccd_pr` (the desktop app's CI monitor) | `gh pr checks <N>` and `gh api 'repos/{owner}/{repo}/pulls/<N>/reviews'` |
+| `CLAUDE.local.md` | nothing; it is a personal Claude Code file |
 
 ## Project conventions
 
@@ -788,6 +841,105 @@ closed vocabulary, never left undeclared — enforced by
 ### Customer-specific content stays out of what ships
 The GitHub repository is private, so docs, PRs, commits and planning material may name Keboola's own private repositories (`keboola/agnes-fleet`, the infra repos) and Linear issues. What still matters is what ships: the Docker image is built from this repo and runs on every customer's instance, and the code is licensed source-available (PolyForm Small Business). Everything `.dockerignore` does not exclude reaches every customer — code, comments, config defaults, templates, and root-level files such as `README.md`, `CLAUDE.md` and `CHANGELOG.md` (and therefore every `changelog.d/` fragment). **Nothing that identifies one customer belongs there**: no customer or deployment names or brands, cloud project IDs, internal hostnames, service-account emails, instance slugs, or secrets. Frame motivations abstractly ("behind a TLS-terminating reverse proxy") and use placeholders (`example.com`, `<your-host>`, `<instance>`). `docs/`, `dev_docs/`, `.claude/`, `infra/`, `tests/` and `.github/` are excluded from the image: they may name internal systems and private repositories, but a specific customer instance is still written `<instance>` and no secret ever appears. Customer-specific automation lives in the private infra repos that *consume* this repo. Before opening a PR, scan the diff of shipped files for customer-specific tokens.
 
+### Cloud-agnostic by default — on-prem parity
+
+Agnes runs on the Keboola-operated GCP fleet **and** on infrastructure a
+customer owns, with no dependency on any Agnes-operator cloud account
+([`docs/on-prem-deployment.md`](docs/on-prem-deployment.md)). Both are the same
+image built from the same code, and a feature must work the same way in both.
+
+**A new dependency on a cloud provider's own service needs explicit approval
+before it is written** — Secret Manager, GCS/S3/Blob through a native SDK,
+Pub/Sub or another managed queue, Cloud Logging/Monitoring, KMS, Vertex AI or
+Bedrock as the only model path, the GCE/EC2 metadata server, a managed
+identity, or any `google.cloud.*`/`boto3`/`azure.*` import outside a data
+connector. Stop and ask; do not design around the question. The approved PR
+says, in its description, which of these holds:
+
+1. **Same code path everywhere (the default and the preferred answer).** The
+   feature uses a portable seam that on-prem already has: app-state in
+   Postgres, settings in the `instance.yaml` overlay, secrets in the vault
+   (see *New configuration values and secrets* below), object storage through
+   `src/object_store.py` (S3-compatible, which covers GCS interop, SeaweedFS
+   and MinIO — never a native GCS or AWS client), coordination through
+   `app/coordination/`, LLM calls through the provider-agnostic
+   `connectors/llm/` client. Cloud and on-prem differ only in configuration.
+2. **An on-prem alternative behind the same interface.** When no seam fits,
+   add one: an interface with a portable implementation that on-prem runs and
+   the cloud one as a second implementation chosen by configuration. The
+   feature's own code never branches on "are we in the cloud".
+3. **Not available on-prem, deliberately.** The feature is off when its
+   dependency is absent, says so in the UI/API (never an unhandled 500), and
+   `docs/on-prem-deployment.md` names it in *Appendix B — Deliberate
+   omissions*.
+
+Any new outbound network destination also gets a row in that document's
+*Appendix A — What leaves your network*. Not a platform dependency: a data
+source the customer chooses to connect (BigQuery, Snowflake, Databricks,
+Keboola) — its SDK lives in `connectors/<name>/` — and the Terraform module
+under `infra/`, which is the managed-cloud path by definition.
+
+### No comments in code
+
+Code explains itself: clear names, small well-named functions, explicit
+structure. **Added or changed lines carry no comments** — no explanatory
+`#`/`//` lines, no section banners, no `TODO`/`FIXME`, no commented-out code,
+no docstring that restates the signature. What would have gone in a comment —
+the why, the measurement, the rejected alternative, the follow-up — goes in the
+PR description (and the linked issue), where the reviewer reads it.
+
+This applies to every language in the repo — Python, TypeScript, shell, SQL,
+Dockerfiles, workflow YAML, Terraform — and to tests. It overrides "match the
+surrounding style": much existing code is heavily commented, and a new change
+does not continue that. Existing comments are not removed wholesale; a comment
+your change makes wrong is deleted, not rewritten.
+
+Not comments in this sense, and still allowed:
+
+- text the program consumes at runtime — a FastAPI route or model docstring
+  (it becomes the OpenAPI description), an MCP tool docstring (the agent-facing
+  tool description, see `command-ux.md`), a Typer/Click command docstring (the
+  `--help` text);
+- tool directives — `# noqa: <code>`, `# type: ignore[<code>]`,
+  `# pragma: no cover`, `# nosec`, `// eslint-disable-next-line <rule>`,
+  `@ts-expect-error`, a shebang, an SPDX licence header.
+
+### Existing code is not precedent
+
+Agents extend what they see, so one workaround in the codebase becomes the
+pattern the next ten changes copy. Much of the existing code predates the
+rules in this file: heavily commented modules, the
+`os.environ.get(X) or get_value(...)` override pair, `app/support_config.py`
+reading its settings from the environment, the frozen DuckDB app-state
+repositories, `base.html`. A neighbour that breaks a rule is the thing to
+migrate, not the pattern to copy — "the file next to it does the same" is
+never the justification for a new instance. Before extending a pattern, check
+it against the rules here and the paved paths in
+[`REVIEW.md`](REVIEW.md#4-paved-paths); when they disagree, the rule wins.
+Migrating the old code is not part of your change unless it is small and in
+the file you already touch; otherwise record it in the PR description.
+
+### A repeated mistake is fixed in structure, not in prose
+
+When the same kind of mistake is corrected a second time — by a reviewer,
+Devin, CI or a person — the fix is not another paragraph in this file. In
+order of preference:
+
+1. **Make it impossible.** A type, a single entry point, a module boundary:
+   the `*_repo()` factory, the typed `RequiresPostgresBackend`, the one
+   markdown sanitizer. Code that cannot express the mistake needs no rule.
+2. **Make CI fail on it.** A contract test, a static guard, or a check in
+   `scripts/verify_syncmap.py` over the diff's added lines. When existing code
+   already violates it, a ratchet freezes the existing cases and refuses new
+   ones (`tests/test_repository_registry_pg_first_ratchet.py`,
+   `scripts/list_untyped_api_routes.py`).
+3. **Only then write a rule** — here, in [`REVIEW.md`](REVIEW.md) and in the
+   `CONTRIBUTING.md` sync-map, with `none — review only` in its *CI guard?*
+   column so the missing guard stays visible.
+
+A rule without a guard is debt: it holds only while every agent reads it and
+every reviewer remembers it.
+
 ### Command & search UX standard
 Every user-facing read/find surface (CLI command, MCP tool, web search box)
 follows one model: **default scope = auto/everywhere, result origin always
@@ -800,8 +952,21 @@ existing default). Flag vocabulary for new commands: positional search term,
 Full playbook + review checklist: `.claude/skills/agnes-conventions/references/command-ux.md`
 (sync-map rows in `CONTRIBUTING.md` make this a blocking review finding).
 
+### Domain language — `GLOSSARY.md`
+`GLOSSARY.md` is the one list of what Agnes's domain words mean, grouped by
+area. Read it before naming anything a user, admin or API caller will see — a
+payload field, CLI verb, MCP tool, UI label, config key, doc heading — and use
+its terms, never a word from an _Avoid_ list. **A change that introduces,
+renames or redefines such a term updates `GLOSSARY.md` in the same PR**, via the
+`agnes-domain-language` skill. Two rules shape every entry: prefer the wider
+industry's word over a coinage, and never let one area claim a generic word
+(**Claim Extraction**, not "extraction"). When code contradicts a definition,
+the definition stays and the code is fixed or an issue filed — the glossary
+holds no implementation detail. Decision records for hard-to-reverse naming or
+design choices live in `docs/adr/`.
+
 ### Issue economy — fix or close, don't spawn
-The default reaction to "I noticed something while doing X" is **fix it now**, **close it as moot after audit**, or **leave a `TODO` in the touching diff** — not "file an issue". Before filing any follow-up issue: verify the claim is still true on current `main` (issues routinely cite moved line numbers and deleted call sites — if the premise is gone, close the parent), and check whether it's a ≤30-min, ≤1-file fix you could just do in the current PR. Filing is acceptable only for multi-file refactors with open design questions, production changes needing operator coordination, unclear cross-team ownership, or bugs whose fix would balloon the current PR ≥3×. When investigating an existing issue, reproduce the symptom on current `main` first; if it doesn't fire, close with a comment documenting the audit. When in doubt: fix it, or close it.
+The default reaction to "I noticed something while doing X" is **fix it now**, **close it as moot after audit**, or **record the follow-up in the PR description** — not "file an issue". Before filing any follow-up issue: verify the claim is still true on current `main` (issues routinely cite moved line numbers and deleted call sites — if the premise is gone, close the parent), and check whether it's a ≤30-min, ≤1-file fix you could just do in the current PR. Filing is acceptable only for multi-file refactors with open design questions, production changes needing operator coordination, unclear cross-team ownership, or bugs whose fix would balloon the current PR ≥3×. When investigating an existing issue, reproduce the symptom on current `main` first; if it doesn't fire, close with a comment documenting the audit. When in doubt: fix it, or close it.
 
 ### Dual-backend discipline — PG-first ratchet (A3)
 
@@ -876,7 +1041,7 @@ state machine in `src/db_state_machine.py` already reserves the enum value.
 ### New configuration values and secrets — runtime-resolved, no restart
 
 Configuration today is spread over seven layers with five precedence levels
-and three exceptions — see
+and four exceptions — see
 [`docs/planning/configuration-surface-map.md`](docs/planning/configuration-surface-map.md)
 for the map and its findings. The target is one registry-driven store
 ([proposal](docs/superpowers/specs/2026-09-21-single-source-config-design.md)),

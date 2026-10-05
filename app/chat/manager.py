@@ -1441,6 +1441,7 @@ class ChatManager:
         # the entry is dropped by the task's own done-callback, so this never
         # grows past the number of sessions harvesting right now.
         self._harvest_tasks: dict[str, asyncio.Task] = {}
+        self._harvest_rerun_turn_ids: dict[str, str | None] = {}
         # Sessions whose turn ended while their previous harvest was still
         # running: one more harvest is due once that one finishes (a set, so
         # any number of deferrals collapse into a single re-run).
@@ -2058,6 +2059,7 @@ class ChatManager:
         profile_context: str | None = None,
         delegation_depth: int = 0,
         profile_context_json: dict | None = None,
+        memory_off: bool = False,
         keep_session_ids: set[str] | None = None,
     ) -> ChatSession:
         """``keep_session_ids``: sessions the empty-session sweep below must
@@ -2184,6 +2186,7 @@ class ChatManager:
             # rebuilt LiveSession reads it back (`_delegation_depth_of`).
             delegation_depth=delegation_depth,
             profile_context=profile_context_json,
+            memory_off=memory_off,
         )
         # Record it in-process only where the backend cannot and the
         # fail-closed fallback would get it wrong — in practice an agent-API
@@ -2525,6 +2528,7 @@ class ChatManager:
         drains nothing at all.
         """
         self._harvest_rerun.clear()
+        self._harvest_rerun_turn_ids.clear()
         self._harvest_closed.update(self._live.keys())
         self._harvest_closed.update(self._harvest_tasks.keys())
 
@@ -2532,6 +2536,7 @@ class ChatManager:
         announced = False
         while True:
             self._harvest_rerun.clear()
+            self._harvest_rerun_turn_ids.clear()
             tasks = [t for t in self._harvest_tasks.values() if not t.done()]
             if not tasks:
                 return
@@ -3103,9 +3108,7 @@ class ChatManager:
             reason = "companion_persona_changed"
             self._audit_companion_denied(self._repo.get_session(chat_id), reason, stage=stage)
             if on_limit is not None:
-                await on_limit(
-                    {"type": "error", "kind": "companion_access", "message": companion_refusal_message(reason)}
-                )
+                await on_limit(companion_refusal_frame(reason))
             raise CompanionTurnRefused(reason)
         return resolution
 
@@ -5345,6 +5348,7 @@ class ChatManager:
             elif ftype == "done":
                 # The executing turn is over; the next queued one (if any)
                 # starts now, with its own delegation budget.
+                finished_turn_id = _executing_turn_id(live)
                 if live.turns_undone:
                     live.turns_undone.popleft()
                     live.delegated_this_turn = False
@@ -5361,7 +5365,7 @@ class ChatManager:
                 # #2268: copy this turn's deliverables OUT of the sandbox
                 # while it is still there. Best-effort and off this task —
                 # see _schedule_artifact_harvest.
-                self._schedule_artifact_harvest(live)
+                self._schedule_artifact_harvest(live, finished_turn_id)
             if ftype == "tool_call":
                 self._audit_tool_call_started(live, frame, arrived)
                 self._open_tool_span(live, frame)
@@ -5465,7 +5469,7 @@ class ChatManager:
     # Turn-end artifact harvest (#2268)
     # ------------------------------------------------------------------
 
-    def _schedule_artifact_harvest(self, live: LiveSession) -> None:
+    def _schedule_artifact_harvest(self, live: LiveSession, turn_id: str | None = None) -> None:
         """Fire this turn's artifact harvest as a background task.
 
         OFF the pump task on purpose: the pump is what drains the runner's
@@ -5498,8 +5502,9 @@ class ChatManager:
         existing = self._harvest_tasks.get(live.chat_id)
         if existing is not None and not existing.done():
             self._harvest_rerun.add(live.chat_id)
+            self._harvest_rerun_turn_ids[live.chat_id] = turn_id
             return
-        task = asyncio.create_task(self._harvest_turn_artifacts(live))
+        task = asyncio.create_task(self._harvest_turn_artifacts(live, turn_id))
         self._harvest_tasks[live.chat_id] = task
 
         def _forget(done_task: asyncio.Task, chat_id: str = live.chat_id) -> None:
@@ -5509,7 +5514,7 @@ class ChatManager:
                 self._harvest_tasks.pop(chat_id, None)
             if chat_id in self._harvest_rerun:
                 self._harvest_rerun.discard(chat_id)
-                self._schedule_artifact_harvest(live)
+                self._schedule_artifact_harvest(live, self._harvest_rerun_turn_ids.pop(chat_id, None))
 
         task.add_done_callback(_forget)
 
@@ -5530,13 +5535,14 @@ class ChatManager:
         """
         self._harvest_closed.add(session_id)
         self._harvest_rerun.discard(session_id)
+        self._harvest_rerun_turn_ids.pop(session_id, None)
         task = self._harvest_tasks.get(session_id)
         if task is not None and not task.done():
             logger.info("quiesce_harvests: waiting for the in-flight harvest of %s", session_id)
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
 
-    async def harvest_session_now(self, session_id: str) -> HarvestSummary:
+    async def harvest_session_now(self, session_id: str, *, turn_id: str | None = None) -> HarvestSummary:
         """Serialized entry point for :meth:`_harvest_session_locked` — see
         that method for what a harvest actually does.
 
@@ -5545,9 +5551,13 @@ class ChatManager:
         session never list ``outputs/`` concurrently and the second one
         skips what the first already stored instead of duplicating it. The
         registry entry is refcounted and dropped by its last caller.
+
+        ``turn_id`` names the turn this harvest is for — the turn-end call
+        site passes its own, the delete path passes none (a session teardown
+        harvests whatever is left, owned by no single turn).
         """
         async with self.harvest_gate(session_id):
-            return await self._harvest_session_locked(session_id)
+            return await self._harvest_session_locked(session_id, turn_id=turn_id)
 
     @contextlib.asynccontextmanager
     async def harvest_gate(self, session_id: str) -> AsyncIterator[None]:
@@ -5581,7 +5591,7 @@ class ChatManager:
             if gate.waiters <= 0 and self._harvest_gates.get(session_id) is gate:
                 del self._harvest_gates[session_id]
 
-    async def _harvest_session_locked(self, session_id: str) -> HarvestSummary:
+    async def _harvest_session_locked(self, session_id: str, *, turn_id: str | None = None) -> HarvestSummary:
         """Copy whatever this session wrote to ``outputs/`` out of the
         sandbox and into the object store + ``agent_artifacts`` — the ONE
         harvest both call sites run (#2268, spec 2026-09-15).
@@ -5695,6 +5705,7 @@ class ChatManager:
                 handle,
                 max_bytes=max_bytes,
                 max_files=max_files,
+                turn_id=turn_id,
             )
             return HarvestSummary(
                 session_id=session_id,
@@ -5706,7 +5717,7 @@ class ChatManager:
             logger.exception("artifact harvest failed for %s — the caller is unaffected", session_id)
             return _skip("error")
 
-    async def _harvest_turn_artifacts(self, live: LiveSession) -> None:
+    async def _harvest_turn_artifacts(self, live: LiveSession, turn_id: str | None = None) -> None:
         """Turn-end hook: harvest this session's ``outputs/`` (#2268).
 
         A chat deliverable used to live only inside the sandbox, so once the
@@ -5723,8 +5734,10 @@ class ChatManager:
 
         A thin wrapper on purpose: ``harvest_session_now`` is the shared
         implementation the delete path runs too, so a fix here reaches both.
+        ``live.turn_id`` is threaded through so every file this batch writes
+        is attributed to the turn that made it (see ``harvest_session_now``).
         """
-        await self.harvest_session_now(live.chat_id)
+        await self.harvest_session_now(live.chat_id, turn_id=turn_id or live.turn_id)
 
     async def _artifact_files_handle(self, live: LiveSession):
         """The sandbox file API the harvest reads ``outputs/`` through, or
@@ -5962,10 +5975,7 @@ class ChatManager:
                 # told — recovery never retries it as an ordinary chat (B6).
                 refreshed_dir = await self._prepare_companion_respawn(session, live, stage="respawn")
             except CompanionRefused as refused:
-                await self._broadcast(
-                    live,
-                    {"type": "error", "kind": "companion_access", "message": companion_refusal_message(refused.reason)},
-                )
+                await self._broadcast(live, companion_refusal_frame(refused.reason))
                 live.state = SessionState.DEAD
                 self._close_turn(live, {"type": "done"}, reason="runner_gone")
                 self._publish_status(live, outcome="error", state="idle")
@@ -8384,14 +8394,11 @@ class ChatManager:
             action="chat.session_killed",
             details={"session_id": chat_id, "reason": reason},
         )
-        # F4 (audit-full-coverage plan, Task 8): this is the one finalize
-        # hook every teardown path (archive, delete, idle reaper,
-        # cross-gateway forward's local half) funnels through, so it is the
-        # general place to materialize the session jsonl the analyst-
-        # sessions pipeline already scans — best-effort, never blocks kill.
-        try:
-            from app.chat.session_export import export_chat_session_jsonl
+        from app.chat.session_export import PERMANENT_DELETE_KILL_REASON, export_chat_session_jsonl
 
+        if reason == PERMANENT_DELETE_KILL_REASON:
+            return
+        try:
             export_chat_session_jsonl(chat_id)
         except Exception:
             logger.warning("chat session export failed for %s on kill (non-fatal)", chat_id, exc_info=True)
@@ -9297,6 +9304,15 @@ def companion_refusal_message(reason: str) -> str:
     return _COMPANION_REFUSAL_COPY.get(reason, "This conversation is closed. Open Ask Agnes again to continue.")
 
 
+def companion_refusal_frame(reason: str) -> dict[str, str]:
+    return {
+        "type": "error",
+        "kind": "companion_access",
+        "reason": reason,
+        "message": companion_refusal_message(reason),
+    }
+
+
 def _artifact_bound(live: Any) -> bool:
     """``live.artifact_bound``, strictly: only a real ``True`` binds, so a
     duck-typed live (a test double, a partially built stub) is never
@@ -9361,7 +9377,7 @@ async def enforce_profile_access(
         params={"reason": reason, "stage": stage},
     )
     if on_limit is not None:
-        await on_limit({"type": "error", "kind": "companion_access", "message": companion_refusal_message(reason)})
+        await on_limit(companion_refusal_frame(reason))
     raise CompanionTurnRefused(reason)
 
 
@@ -9377,6 +9393,36 @@ def session_token_budget_message(used: int, cap: int) -> str:
         f"This conversation has reached its token budget ({used:,} of {cap:,} tokens billed "
         "across all its turns). Start a new conversation to continue, or ask an admin to "
         "raise chat.max_session_tokens."
+    )
+
+
+def daily_spend_usd(repo: ChatRepository, sender: str) -> float:
+    """What ``sender`` has spent today (UTC) in the terms the daily cap
+    compares against ``chat.daily_anthropic_spend_usd`` — see
+    ``daily_token_totals`` for the counter. One function so the send gate and
+    the ``/agents`` Boundaries readout can never disagree on the number: a
+    page that promised headroom the gate then refused would be worse than
+    no readout.
+    """
+    tokens_in, tokens_out = daily_token_totals(repo, sender)
+    # `model=None` resolves to llm_pricing.DEFAULT_PRICE — the most
+    # expensive general-purpose tier. Deliberate: the day's spend arrives here
+    # as a two-bucket token counter with no model attached (a session's model
+    # is whatever the sandbox's CLI resolved, recorded per message, and one
+    # day can mix several), so a cap that must guess guesses in the direction
+    # that stops sooner. It previously guessed Sonnet 4.6's $3/$15 and let an
+    # Opus-running instance spend ~3x its configured cap. Exact, per-model
+    # cost is the measured readout's job (`cost_breakdown` + this module),
+    # not this guardrail's.
+    #
+    # `tokens_in` already carries the day's cache-write tokens (see
+    # ChatManager._record_daily_tokens), priced here at the plain input rate
+    # rather than 1.25x: the counter keeps one in-bucket, so the small
+    # under-price is stated rather than hidden.
+    return cost_usd(
+        model=None,
+        input_tokens=tokens_in,
+        output_tokens=tokens_out,
     )
 
 
@@ -9402,26 +9448,7 @@ async def enforce_sender_limits(
     # disables it, and then the day's counters are not even read (no
     # coordination round trip, no DB re-seed).
     if config.daily_anthropic_spend_usd > 0:
-        tokens_in, tokens_out = daily_token_totals(repo, sender)
-        # `model=None` resolves to llm_pricing.DEFAULT_PRICE — the most
-        # expensive general-purpose tier. Deliberate: the day's spend arrives here
-        # as a two-bucket token counter with no model attached (a session's model
-        # is whatever the sandbox's CLI resolved, recorded per message, and one
-        # day can mix several), so a cap that must guess guesses in the direction
-        # that stops sooner. It previously guessed Sonnet 4.6's $3/$15 and let an
-        # Opus-running instance spend ~3x its configured cap. Exact, per-model
-        # cost is the measured readout's job (`cost_breakdown` + this module),
-        # not this guardrail's.
-        #
-        # `tokens_in` already carries the day's cache-write tokens (see
-        # ChatManager._record_daily_tokens), priced here at the plain input rate
-        # rather than 1.25x: the counter keeps one in-bucket, so the small
-        # under-price is stated rather than hidden.
-        spent_usd = cost_usd(
-            model=None,
-            input_tokens=tokens_in,
-            output_tokens=tokens_out,
-        )
+        spent_usd = daily_spend_usd(repo, sender)
         if spent_usd >= config.daily_anthropic_spend_usd:
             if on_limit is not None:
                 await on_limit(

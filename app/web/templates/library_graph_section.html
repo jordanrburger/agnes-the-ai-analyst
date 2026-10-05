@@ -21,7 +21,7 @@
   {% if facts_summary.type_counts %}
   <p class="facts-type-counts">
     {% for t, n in facts_summary.type_counts.items() %}
-    <span class="facts-type-chip">{{ n }} {{ t }}{{ 's' if n != 1 else '' }}</span>
+    <span class="facts-type-chip">{{ n }} {{ t|graph_type_label(n) }}</span>
     {% endfor %}
   </p>
   {% endif %}
@@ -29,8 +29,8 @@
     {% for f in facts_summary.facts %}
     <div class="fact-row">
       <div class="fact-row__head">
-        <span class="fact-row__type">{{ f.type }}</span>
-        <span class="fact-row__name">{{ f.display_name }}</span>
+        <span class="fact-row__type">{{ f.type|graph_type_label(1) }}</span>
+        <span class="fact-row__name">{{ f.display_name|graph_name(f.type) }}</span>
         <span class="fact-row__meta">
           {{ f.claim_count }} claim{{ 's' if f.claim_count != 1 else '' }} ·
           {{ f.quote_count }} quote{{ 's' if f.quote_count != 1 else '' }}
@@ -40,7 +40,7 @@
       {# Conflicts render WHERE THE FACT LIVES — never a detached queue. #}
       {% for c in f.conflicts %}
       <div class="fact-conflict">
-        <span class="fact-conflict__key">{{ ico.icon('warning', 14) }} "{{ c.key }}" disagrees across documents</span>
+        <span class="fact-conflict__key">{{ ico.icon('warning', 14) }} "{{ c.key|graph_key_label }}" disagrees across documents</span>
         <ul class="fact-conflict__values">
           {% for e in c.entries %}
           <li><strong>{{ e.value }}</strong> — {{ e.document_name }}{% if e.document_date %} ({{ e.document_date }}){% endif %}</li>
@@ -67,9 +67,9 @@
     <h3 class="facts-review__title">Review items</h3>
     {% for item in facts_summary.review_items %}
     {% if item.kind == 'single_valued_conflict' %}
-    <div class="fact-review-row">{{ ico.icon('warning', 14) }} {{ item.src.display_name }} has {{ item.dsts|length }} conflicting "{{ item.type }}" values: {{ item.dsts | map(attribute='display_name') | join(', ') }}</div>
+    <div class="fact-review-row">{{ ico.icon('warning', 14) }} {{ item.src.display_name|graph_name }} has {{ item.dsts|length }} conflicting "{{ item.type|graph_key_label|lower }}" values: {{ item.dsts | map(attribute='display_name') | map('graph_name') | join(', ') }}</div>
     {% else %}
-    <div class="fact-review-row">{{ item.a.display_name }} &harr; {{ item.b.display_name }}</div>
+    <div class="fact-review-row">{{ item.a.display_name|graph_name }} &harr; {{ item.b.display_name|graph_name }}</div>
     {% endif %}
     {% endfor %}
   </div>

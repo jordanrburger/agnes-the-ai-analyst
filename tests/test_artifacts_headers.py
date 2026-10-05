@@ -131,8 +131,36 @@ def test_static_assets_are_cached_briefly_and_not_sandboxed(reader_client):
     Not ``immutable``: a release upgrades a library behind the same name."""
     response = reader_client.get("/_static/menu.css")
     assert response.status_code == 200
-    assert response.headers["cache-control"] == "public, max-age=86400"
+    assert response.headers["cache-control"] == "no-cache"
     assert response.headers["x-robots-tag"].startswith("noindex")
+
+
+def test_agnes_owned_static_assets_revalidate_on_every_load(reader_client):
+    first = reader_client.get("/_static/review.js")
+    assert first.status_code == 200
+    assert first.headers["cache-control"] == "no-cache"
+    etag = first.headers["etag"]
+    again = reader_client.get("/_static/review.js", headers={"If-None-Match": etag})
+    assert again.status_code == 304
+    assert again.content == b""
+    assert again.headers["etag"] == etag
+    assert again.headers["cache-control"] == "no-cache"
+    stale = reader_client.get("/_static/review.js", headers={"If-None-Match": '"stale"'})
+    assert stale.status_code == 200
+    assert stale.content == first.content
+
+
+def test_the_shared_markdown_sanitizer_revalidates_on_every_load(reader_client):
+    response = reader_client.get("/_static/markdown-safe.js")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-cache"
+
+
+def test_vendored_static_assets_keep_the_day_long_cache(reader_client):
+    for name in ("chart.umd.min.js", "marked.min.js"):
+        response = reader_client.get(f"/_static/{name}")
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "public, max-age=86400"
 
 
 def test_static_allowlist_refuses_traversal_and_unknown_names(reader_client):
@@ -142,7 +170,7 @@ def test_static_allowlist_refuses_traversal_and_unknown_names(reader_client):
         "../../../../etc/passwd",
         "..%2f..%2fmain.py",
         "app.js",
-        "marked.min.js",
+        "codemirror.min.js",
         "",
         "sw.js",
     ):
@@ -186,7 +214,7 @@ def test_static_fonts_refuses_traversal_and_unknown_names(reader_client):
 def _without_ai_snippet(body: bytes) -> bytes:
     from app.artifacts import pages
 
-    snippet = pages.ai_head_snippet(SHARE, 1).encode()
+    snippet = (pages.ai_head_snippet(SHARE, 1) + pages.favicon_link()).encode()
     assert body.count(snippet) == 1
     return body.replace(snippet, b"")
 
@@ -476,6 +504,37 @@ def test_embed_vs_ignores_a_version_the_reader_may_not_see(reader_client, two_ve
     response = reader_client.get(f"/p/{SHARE}/v/1/embed?vs=2")
     assert response.status_code == 200
     assert "agnes-embed-diff" not in response.text
+
+
+def test_review_frame_vs_adds_the_highlighter_and_scroll_reporter(reader_client, two_versions):
+    response = reader_client.get(f"/p/{SHARE}/review/frame?v=2&vs=1")
+    assert response.status_code == 200
+    body = response.text
+    assert _island(body) == {"side": "new", "keys": ["New finding."]}
+    assert '<script src="/_static/embed-diff.js"></script>' in body
+    assert body.index("</html>") < body.index('id="agnes-embed-diff"')
+
+
+@pytest.mark.parametrize("query", ["v=1", "v=1&vs=", "v=1&vs=abc", "v=1&vs=1", "v=1&vs=99"])
+def test_review_frame_without_a_usable_vs_has_no_highlighter(reader_client, two_versions, query):
+    response = reader_client.get(f"/p/{SHARE}/review/frame?{query}")
+    assert response.status_code == 200
+    assert "embed-diff.js" not in response.text
+
+
+def test_review_frame_vs_too_large_to_compare_still_scrolls_together(reader_client, two_versions, monkeypatch):
+    import app.api.artifacts_reader as reader
+
+    monkeypatch.setattr(reader, "_EMBED_DIFF_MAX_BYTES", 10)
+    body = reader_client.get(f"/p/{SHARE}/review/frame?v=2&vs=1").text
+    assert "agnes-embed-diff" not in body.replace("embed-diff.js", "")
+    assert '<script src="/_static/embed-diff.js"></script>' in body
+
+
+def test_visual_diff_script_is_allowlisted(reader_client):
+    response = reader_client.get("/_static/visual-diff.js")
+    assert response.status_code == 200
+    assert "agnes-embed-scroll-to" in response.text
 
 
 def test_embed_diff_script_is_allowlisted(reader_client):

@@ -275,7 +275,7 @@ def test_facts_section_present_with_content_on_pg(seeded_app_both, state_backend
     r = s["client"].get("/library/has-facts/facts", headers=_admin_headers(s))
     assert r.status_code == 200
     assert ">Facts<" in r.text
-    assert "engagement:acme" in r.text
+    assert "Acme" in r.text  # shown as a name, not the slug id (TEAG-237)
     assert "1 claim" in r.text
 
 
@@ -405,9 +405,9 @@ def test_single_valued_conflict_rendered_on_collection_detail(seeded_app_both, s
     assert r.status_code == 200
     # The review-item marker (not merely the raw names, which would also
     # appear in the ordinary fact list) proves the NEW code path rendered.
-    assert 'conflicting "owned_by" values' in r.text
-    assert "person:alice" in r.text
-    assert "person:bob" in r.text
+    assert 'conflicting "owned by" values' in r.text
+    assert "Alice" in r.text
+    assert "Bob" in r.text
 
 
 def test_single_valued_conflict_hidden_when_second_edge_claim_unreadable(seeded_app_both, state_backend, monkeypatch):
@@ -435,7 +435,7 @@ def test_single_valued_conflict_hidden_when_second_edge_claim_unreadable(seeded_
     repo.add_alias(fact_id=dst1, type="person", natural_key="person:alice-sv")
     repo.add_claim(fact_id=dst1, corpus_file_id=file_a, corpus_id=corpus_a, file_sha256="sha_a.md", quote="Alice.")
     dst2 = repo.create_node(type="person")
-    repo.add_alias(fact_id=dst2, type="person", natural_key="person:bob-sv")
+    repo.add_alias(fact_id=dst2, type="person", natural_key="Bob Sv")
     # Bob's own subject claim ALSO lives only in corpus_b — Ivan (corpus_a
     # only) must not be able to reconstruct the conflict from Bob's fact
     # existing, only from the edge that names him.
@@ -461,10 +461,10 @@ def test_single_valued_conflict_hidden_when_second_edge_claim_unreadable(seeded_
     # Admin sees the full conflict (both dsts) -- Ivan only reaches corpus_a,
     # so edge2's (corpus_b) claim is invisible to him and the conflict drops
     # to a single visible dst, i.e. no conflict at all.
-    assert 'conflicting "owned_by" values' in r_admin.text
-    assert "person:bob-sv" in r_admin.text
-    assert 'conflicting "owned_by" values' not in r_ivan.text
-    assert "person:bob-sv" not in r_ivan.text
+    assert 'conflicting "owned by" values' in r_admin.text
+    assert "Bob Sv" in r_admin.text
+    assert 'conflicting "owned by" values' not in r_ivan.text
+    assert "Bob Sv" not in r_ivan.text
 
 
 def test_single_valued_conflict_clears_when_second_dst_claims_deleted(seeded_app_both, state_backend, monkeypatch):
@@ -498,11 +498,11 @@ def test_single_valued_conflict_clears_when_second_dst_claims_deleted(seeded_app
     repo.add_claim(edge_id=edge2, corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="sha_a.md", quote="Two.")
 
     r_before = s["client"].get("/library/clearing-sv/facts", headers=_admin_headers(s))
-    # The marker phrase (not the raw "person:two" string, which stays on the
+    # The marker phrase (not the name '>Two<', which stays on the
     # page regardless -- dst2's OWN fact claim keeps it in the ordinary fact
     # list even once its edge claim is gone) proves the conflict was live.
-    assert 'conflicting "owned_by" values' in r_before.text
-    assert "person:two" in r_before.text
+    assert 'conflicting "owned by" values' in r_before.text
+    assert '>Two<' in r_before.text
 
     import sqlalchemy as sa
     from src.db_pg import get_engine
@@ -519,10 +519,10 @@ def test_single_valued_conflict_clears_when_second_dst_claims_deleted(seeded_app
     repo.invalidate_corpus_graph_cache(corpus_id)
 
     r_after = s["client"].get("/library/clearing-sv/facts", headers=_admin_headers(s))
-    assert 'conflicting "owned_by" values' not in r_after.text
+    assert 'conflicting "owned by" values' not in r_after.text
     # dst2 itself is untouched (still evidenced by its own claim) -- only
     # the review item clears, never the fact.
-    assert "person:two" in r_after.text
+    assert '>Two<' in r_after.text
 
 
 # ---------------------------------------------------------------------------

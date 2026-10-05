@@ -41,11 +41,16 @@ labels each member with its source:
 - **Added by an admin**: on Access, on a person's own page reached from
   [People](/admin/users), or with the CLI. Only these memberships can be
   removed in {{ brand }}.
-- **Synced from Google or Microsoft**: if your instance syncs directory
-  groups at sign-in, a person's groups are refreshed every time they sign
-  in. Synced groups are read-only in {{ brand }}. To remove someone from
-  one, change the group in your directory; the change applies at their next
-  sign-in. Microsoft group sync is off unless your instance turns it on.
+- **Synced from Google, Microsoft or Okta**: if your instance syncs
+  directory groups at sign-in, a person's groups are refreshed every time
+  they sign in. Okta groups are read from Okta in the background instead,
+  about every 15 minutes while the person is active; an admin connects Okta
+  on [Server configuration](/admin/server-config). Synced groups are
+  read-only in {{ brand }}. To remove someone from one, change the group in
+  your directory; the change applies at their next sign-in or refresh. A
+  group that comes from Okta is shown by its key with the Okta name as its
+  description, and search finds it by either. Microsoft group sync is off
+  unless your instance turns it on.
 - **System-managed**: the automatic Everyone membership, and the first
   admin set up when the instance was deployed.
 
@@ -133,7 +138,8 @@ where they are.
 
 A person's page, reached from [People](/admin/users), lists their groups,
 their effective access and their access tokens, so you can offboard someone
-from one place. Accounts are deactivated from [People](/admin/users). To review personal
+from one place. The same page lets you correct the person's display name.
+Accounts are deactivated from [People](/admin/users). To review personal
 access tokens across the whole instance, open [Tokens](/admin/tokens).
 Memberships synced from your directory are removed at the source, as
 described above.
@@ -150,6 +156,8 @@ agnes admin data-package list                     # find the package id
 agnes admin grant create finance data_package <package-id> --requirement required
 agnes admin grant list --group finance
 agnes admin grant delete <grant-id>
+
+agnes admin set-name alice@example.com "Alice Novak"   # correct a display name
 
 agnes admin table-policy show <table>
 agnes admin table-policy preview <table> --as alice@example.com

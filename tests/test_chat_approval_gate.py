@@ -501,12 +501,6 @@ def test_shielded_pending_anext_survives_repeated_timeouts():
 
 
 def test_file_hook_accepts_the_nested_verdict_shape(tmp_path, monkeypatch):
-    """Claude Code allows the verdict nested under hookSpecificOutput.
-
-    The bundled hook emits the flat shape, but an operator override written
-    against the nested spec shape must not read as "no opinion" — its
-    ask/deny rules would be silently inert.
-    """
     import app.chat.runner as runner
 
     hook = tmp_path / "hook.py"
@@ -1948,3 +1942,72 @@ def test_an_ordinary_resolution_carries_no_remembered_flag(tmp_path):
         assert set(resolved) == {"type", "request_id", "decision"}
 
     asyncio.run(_run())
+
+
+_BUNDLED_HOOK = Path(_PROJECT_ROOT) / "app" / "initial_workspace_default" / ".claude" / "hooks" / "pre_tool_use.py"
+
+
+def test_the_bundled_hooks_refusal_is_enforced_by_the_gate():
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _BUNDLED_HOOK)
+        out = await gate.check(_bash("env | grep TOKEN"), None, {})
+        assert _decision_of(out) == "deny"
+        assert out["hookSpecificOutput"]["permissionDecisionReason"] == "Refusing to dump the process environment."
+        assert emitted == []
+
+    asyncio.run(_run())
+
+
+def test_the_bundled_hooks_confirmation_raises_a_card():
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _BUNDLED_HOOK, timeout_seconds=5)
+        task = asyncio.create_task(gate.check(_bash("rm -rf build"), None, {}))
+        req = await _wait_for_request(emitted)
+        assert req["command"] == "rm -rf build"
+        assert "rm -rf" in req["reason"]
+        gate.resolve(req["request_id"], "allow")
+        assert _decision_of(await task) == "allow"
+
+    asyncio.run(_run())
+
+
+def test_the_bundled_hooks_silence_is_no_opinion_without_log_noise(capsys):
+    async def _run():
+        gate = ApprovalGate(lambda frame: None, _BUNDLED_HOOK)
+        assert await gate.check(_bash("ls"), None, {}) == {}
+
+    asyncio.run(_run())
+    assert "approval gate" not in capsys.readouterr().err
+
+
+def test_a_bash_call_the_cli_asks_about_again_passes_the_permission_callback(monkeypatch):
+    import dataclasses
+
+    from tests.test_chat_runner import _make_fake_sdk
+
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    fields = [
+        (name, object, dataclasses.field(default=None))
+        for name in ("permission_mode", "cwd", "setting_sources", "mcp_servers", "can_use_tool")
+    ]
+    fields.append(("include_partial_messages", bool, dataclasses.field(default=False)))
+    mod.ClaudeAgentOptions = dataclasses.make_dataclass("ClaudeAgentOptions", fields)
+    mod.PermissionResultAllow = dataclasses.make_dataclass(
+        "PermissionResultAllow", [("updated_input", object, dataclasses.field(default=None))]
+    )
+    mod.PermissionResultDeny = dataclasses.make_dataclass(
+        "PermissionResultDeny", [("message", str, dataclasses.field(default=""))]
+    )
+    monkeypatch.setattr(runner, "_emit", lambda frame: None)
+    mod.ClaudeSDKClient.instances.clear()
+
+    async def _run():
+        queue: asyncio.Queue = asyncio.Queue()
+        queue.put_nowait({"type": "_eof"})
+        await runner._real_agent_loop(queue, Path("/tmp"), question_gate=runner.QuestionGate(lambda frame: None))
+        callback = mod.ClaudeSDKClient.instances[0].options.can_use_tool
+        return await callback("Bash", {"command": "rm -rf build"}, None)
+
+    assert isinstance(asyncio.run(_run()), mod.PermissionResultAllow)

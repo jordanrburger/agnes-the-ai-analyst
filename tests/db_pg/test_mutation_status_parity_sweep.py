@@ -152,6 +152,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "ontology_drafts_repo() is PG-only (A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/ontology_drafts_pg.py"
     ),
+    "POST /api/admin/group-sources/okta/key": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
+    ),
+    "POST /api/admin/group-sources/okta/test": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
+    ),
     # External SSO login config (design 2026-08-28). The two DELETEs and the
     # test-config POST are parameter-free and reach sso_config_repo() (the
     # last-login-door guard's availability probe swallows
@@ -176,41 +182,29 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     # (and raises RequiresPostgresBackend on DuckDB) BEFORE FastAPI validates
     # the body, so an empty `{}` 501s on DuckDB rather than 422ing.
     "POST /api/issues": "filing an issue report writes `issue_reports`, a PG-only table (issue reporting step 1)",
-    # Artifacts (spec 2026-09-15, plan Task 6). Every field on
-    # `ArtifactCreate` is optional, so `{}` passes Pydantic validation and
-    # the `_service` dependency (which resolves `artifacts_repo()` FIRST)
-    # is what raises -- DuckDB -> typed 501, Postgres -> either a real 201
-    # (an untitled markdown-less create would actually 400 invalid_content
-    # inside the handler once reached) or the clean 503 storage_unavailable
-    # this sweep's environment has no artifacts bucket configured for.
-    # Either way the two backends diverge by construction, same shape as
-    # `POST /api/facts/search` above.
-    "POST /api/artifacts": "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py",
-    # Design systems (spec §12). `slug`/`name` are required on
-    # `DesignSystemCreate`, but `_repo` (design_systems_repo(), PG-only) is
-    # a route dependency resolved before Pydantic validation runs -- same
-    # empty-body-501s-on-DuckDB-first shape as the ontology drafts row above.
-    "POST /api/design-systems": (
-        "design_systems_repo() is PG-only (A3 ratchet); see src/repositories/design_systems_pg.py"
-    ),
-    # Same `_repo` dependency as the row above, so DuckDB answers the typed
-    # 501 before the handler runs; on Postgres the handler is reached and
-    # answers 503 because this sweep configures no artifacts bucket.
-    "POST /api/admin/design-systems/import-examples": (
-        "design_systems_repo() is PG-only (A3 ratchet); see src/repositories/design_systems_pg.py"
-    ),
-    # Readers' watch channels ride the same `_service` dependency as
-    # `POST /api/artifacts`: DuckDB answers the typed 501, Postgres reaches
-    # the service and answers 503 because this sweep configures no bucket.
-    "POST /api/me/artifact-watch-channels": (
-        "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py"
-    ),
     # Send test records its outcome (and its hourly rate-limit counter) in
     # PG-only tables (0169_usage_telemetry_state); DuckDB answers the typed
     # 501 before anything is sent. `PUT/DELETE .../headers` write the
     # `system_secrets` vault row (a frozen pre-A3 pair) -- no entry.
     "POST /api/admin/artifacts/usage-telemetry/test": (
         "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
+    ),
+    # Dismiss-all on the Schedules tab stamps `agent_runs` rows, and run
+    # history is Postgres-only; DuckDB answers the typed 501.
+    "POST /api/v1/agent-runs/attention/acknowledge": (
+        "agent_runs_repo() is PG-only (A3 ratchet); see src/repositories/agent_runs_pg.py"
+    ),
+    "DELETE /api/admin/wallet/key": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "POST /api/v1/wallet/freeze": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "POST /api/v1/wallet/unfreeze": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "POST /api/v1/wallet/resume-scan": (
+        "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
 }
 

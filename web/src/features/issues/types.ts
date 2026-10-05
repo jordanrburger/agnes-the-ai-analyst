@@ -1,0 +1,20 @@
+import type { components } from '../../api/schema'
+
+export interface IssueQueueRow {
+  id: string
+  number: number
+  title: string
+  status: string
+  created_by: string
+  created_by_email?: string | null
+  external_key?: string | null
+  external_category?: string | null
+  external_error?: string | null
+  last_activity_at: string
+  created_at: string
+}
+
+export type IssueQueueStatus = 'active' | 'resolved' | 'all'
+
+export type IssueDetail = components['schemas']['IssueDetail']
+export type IssueComment = components['schemas']['IssueComment']
