@@ -69,6 +69,8 @@ export function issueColumns(
       cell: (r) => (
         <Link
           href={issueDetailHref(r, basePath)}
+          title={r.title || undefined}
+          className="tw:block tw:max-w-105 tw:truncate"
           onClick={(event) => {
             if (!onOpen || !isPlainClick(event)) return
             event.preventDefault()
