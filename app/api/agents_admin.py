@@ -41,6 +41,7 @@ from app.auth_context import AuthContext, build_auth_context
 from app.chat.agent_display import initials as agent_initials
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
+from src.knowledge_directive_scan import scan_for_agent_directives
 from src.object_store import object_store
 from src.repositories import (
     RequiresPostgresBackend,
@@ -1419,6 +1420,10 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
         "created_at": str(row["created_at"]) if row.get("created_at") is not None else None,
         "activated_at": str(row["activated_at"]) if row.get("activated_at") is not None else None,
         "archived_at": str(row["archived_at"]) if row.get("archived_at") is not None else None,
+        "origin": row.get("origin"),
+        "reason": row.get("reason"),
+        "replaces_id": row.get("replaces_id"),
+        "flags": [finding.to_dict() for finding in scan_for_agent_directives(row["content"])],
     }
     # Only meaningful for active rows — pending/archived memories never
     # materialize into a spawn regardless of budget, so the key is omitted
@@ -1468,7 +1473,7 @@ async def update_agent_memory(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     _load_agent(agent_id, user, conn, require_owner=True)
-    _load_agent_memory(agent_id, memory_id)
+    target = _load_agent_memory(agent_id, memory_id)
 
     if payload.action not in _MEMORY_ACTIONS:
         raise _err(
@@ -1478,11 +1483,14 @@ async def update_agent_memory(
         )
 
     repo = agent_memories_repo()
+    audit_params: dict[str, Any] = {"agent_id": agent_id}
     if payload.action == "approve":
         repo.approve(memory_id)
+        if target.get("replaces_id"):
+            audit_params["replaces_id"] = target["replaces_id"]
     else:
         repo.archive(memory_id)
-    _audit(user["id"], f"agent.memory.{payload.action}", memory_id, {"agent_id": agent_id})
+    _audit(user["id"], f"agent.memory.{payload.action}", memory_id, audit_params)
 
     updated = repo.get(memory_id)
     assert updated is not None  # just mutated above, same transaction/connection

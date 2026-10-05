@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from services.session_pipeline.codex_rollout import convert, is_codex_rollout
-from src.session_telemetry.events import SessionEvent, as_id, as_text, make_event, parse_time, usage_key
+from src.session_telemetry.events import SessionEvent, as_count, as_id, as_text, make_event, parse_time, usage_key
 
 _COMMAND = re.compile(r"<command-name>/([A-Za-z][\w:-]*)</command-name>")
 _MAX_RESULT = 1024 * 1024
@@ -30,10 +30,6 @@ def _text(content: Any) -> str | None:
 def _result_text(content: Any) -> str:
     text = content if isinstance(content, str) else (_text(content) or json.dumps(content))
     return text.encode()[:_MAX_RESULT].decode(errors="ignore")
-
-
-def _int(value: Any) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 def _digest(seq: int, at: datetime, sid: str) -> str:
@@ -116,10 +112,10 @@ def events_from_transcript(lines: list[Any]) -> tuple[str, str, list[SessionEven
         message_id = _message_id(message)
         if isinstance(usage, dict) and usage and not (message_id and message_id in usage_messages):
             counts = (
-                _int(usage.get("input_tokens")),
-                _int(usage.get("output_tokens")),
-                _int(usage.get("cache_read_input_tokens")),
-                _int(usage.get("cache_creation_input_tokens")),
+                as_count(usage.get("input_tokens")),
+                as_count(usage.get("output_tokens")),
+                as_count(usage.get("cache_read_input_tokens")),
+                as_count(usage.get("cache_creation_input_tokens")),
             )
             request = request_id or message_id or (uuid if client == "codex" else None)
             if message_id:

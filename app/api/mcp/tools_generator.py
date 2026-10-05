@@ -475,11 +475,23 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
     return set(ADMIN_TOOL_NAMES)
 
 
+def _chat_session_hidden_tool_names(caller_may_remember_fn: Optional[Callable[[], bool]]) -> set[str]:
+    from app.api.mcp.foundation_tools import CHAT_SESSION_TOOL_NAMES
+
+    try:
+        if caller_may_remember_fn is not None and caller_may_remember_fn():
+            return set()
+    except Exception:
+        logger.exception("chat-session tools/list filtering failed; hiding the chat-session tools")
+    return set(CHAT_SESSION_TOOL_NAMES)
+
+
 def install_grant_filtered_list_tools(
     mcp_instance: FastMCP,
     caller_id_fn: Optional[Callable[[], Optional[str]]] = None,
     passthrough_names: Optional[Iterable[str]] = None,
     caller_agent_fn: Optional[Callable[[], Optional[str]]] = None,
+    caller_may_remember_fn: Optional[Callable[[], bool]] = None,
 ) -> Callable[[], Any]:
     """Replace the FastMCP ``tools/list`` handler with one that hides
     passthrough tools the current caller has no grant on.
@@ -553,6 +565,7 @@ def install_grant_filtered_list_tools(
             logger.exception("feature-gated tools/list filtering failed; listing every foundation tool")
             hidden = set()
         hidden |= _admin_hidden_tool_names(caller_user_id)
+        hidden |= _chat_session_hidden_tool_names(caller_may_remember_fn)
         if hidden:
             all_tools = [t for t in all_tools if t.name not in hidden]
         if not universe:

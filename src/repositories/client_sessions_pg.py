@@ -103,9 +103,11 @@ def _with_attrs(statement: sa.TextClause) -> sa.TextClause:
     return statement.bindparams(sa.bindparam("attrs", type_=JSONB))
 
 
-def _validate(events: Sequence[SessionEvent], source: str) -> None:
+def _validate(events: Sequence[SessionEvent], source: str, replace_source: str | None) -> None:
     if source not in ("telemetry", "file"):
         raise ValueError(f"unknown source {source!r}")
+    if source == "telemetry" and replace_source == "file":
+        raise ValueError("telemetry never replaces file events")
     for event in events:
         if not event.client_session_id:
             raise ValueError(f"event {event.event_key!r} has no client session id")
@@ -152,7 +154,7 @@ class ClientSessionsPgRepository:
         replace_source: str | None = None,
     ) -> list[AppendResult]:
         now = _utc(received_at)
-        _validate(events, source)
+        _validate(events, source, replace_source)
         if not events:
             return []
         self.ensure_month(now)
@@ -171,7 +173,7 @@ class ClientSessionsPgRepository:
         received_at: datetime,
         replace_source: str | None = None,
     ) -> list[AppendResult]:
-        _validate(events, source)
+        _validate(events, source, replace_source)
         now = _utc(received_at)
         groups: dict[tuple[str, str], list[SessionEvent]] = {}
         for event in events:
@@ -248,7 +250,7 @@ class ClientSessionsPgRepository:
         refs = sorted({e.ref for e in events if e.ref})
         if refs:
             self._anchor(conn, part, sid, refs)
-        changed = bool(inserted + replaced + filled + removed)
+        changed = bool(inserted + replaced + filled + removed) or resolved != current
         revision = conn.execute(
             sa.text(
                 "update client_sessions set last_received_at = greatest(last_received_at, :now), "
