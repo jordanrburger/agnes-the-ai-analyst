@@ -817,15 +817,6 @@ def _step_push(*, report: list[dict]) -> None:
     still_uploaded = (summary.get("retract_failed") or 0) + (summary.get("retract_unsupported") or 0)
     if errors:
         report.append({"stage": "push", "status": "error", "detail": f"{detail}; errors={errors}"})
-    elif still_uploaded:
-        report.append(
-            {
-                "stage": "push",
-                "status": "error",
-                "detail": f"{detail}; {still_uploaded} private session(s) still on the server, "
-                "removal is retried on the next push",
-            }
-        )
     elif not summary.get("sessions") and not summary.get("local_md"):
         # Zero uploads and no CLAUDE.local.md means push deliberately made
         # no HTTP request at all (the capability probe is gated on having
@@ -837,6 +828,14 @@ def _step_push(*, report: list[dict]) -> None:
         report.append({"stage": "push", "status": "skipped", "detail": "nothing to upload; no server request made"})
     else:
         report.append({"stage": "push", "status": "ok", "detail": detail})
+    if still_uploaded:
+        report.append(
+            {
+                "stage": "private-removal",
+                "status": "error",
+                "detail": f"{still_uploaded} private session(s) still on the server; removal is retried on the next push",
+            }
+        )
 
 
 # --------------------------------------------------------------------------- #

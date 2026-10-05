@@ -306,6 +306,8 @@ def _stage_phrase(step: dict) -> Optional[str]:
             return "data pull error"
         if stage == "push":
             return "session upload error"
+        if stage == "private-removal":
+            return "a private session is still on the server"
         # Every stage's failure is worth a word; an unnamed one must not
         # vanish just because nobody gave it a phrase here.
         return f"{_safe_stage(stage)} error"
