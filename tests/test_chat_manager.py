@@ -4543,6 +4543,45 @@ def test_reap_once_paused_sweep_runs_even_if_kill_raises(tmp_path):
     asyncio.run(_run())
 
 
+def test_a_tool_being_composed_is_replayed_after_the_buffered_text(manager: ChatManager):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws1 = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws1)
+        await manager.send_user_message(s.id, "hello")
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "token", "text": "I'll check"})
+        live.handle.emit({"type": "activity", "kind": "tool_input", "tool": "Bash", "tool_use_id": "toolu_1"})
+        await _wait_until(lambda: live.live_activity is not None)
+
+        ws2 = FakeWS()
+        await manager.add_sink(s.id, ws2, "u@x")
+        replayed = [f["type"] for f in ws2.sent if f.get("type") in ("token", "activity")]
+        assert replayed == ["token", "activity"]
+        activity = next(f for f in ws2.sent if f.get("type") == "activity")
+        assert activity["tool"] == "Bash" and activity["tool_use_id"] == "toolu_1"
+
+        live.handle.emit({"type": "tool_call", "tool_use_id": "toolu_1", "tool": "Bash", "args": {}})
+        await _wait_until(lambda: live.live_activity is None)
+        ws3 = FakeWS()
+        await manager.add_sink(s.id, ws3, "u@x")
+        assert not [f for f in ws3.sent if f.get("type") == "activity"]
+
+        live.handle.emit({"type": "activity", "kind": "tool_input", "tool": "Read", "tool_use_id": "toolu_2"})
+        await _wait_until(lambda: live.live_activity is not None)
+        live.handle.emit({"type": "assistant_message", "content": "done", "tokens_in": 1, "tokens_out": 1})
+        await _wait_until(lambda: not live.turn_in_flight)
+        assert live.live_activity is None
+
+        pump_task.cancel()
+        try:
+            await pump_task
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(_run())
+
+
 def test_turn_buffer_holds_tool_results_for_midturn_replay(manager: ChatManager):
     """tool_result frames must ride the turn_buffer alongside token and
     tool_call: a mid-turn reconnect replays the buffer, and replaying the

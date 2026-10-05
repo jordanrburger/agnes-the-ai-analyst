@@ -75,12 +75,19 @@ export const OVERVIEW_V2 = {
   timezone: 'UTC',
   last_deposit: { amount_usd: '100.00', at: '2026-10-01T12:00:00Z', tx_hash: TX },
   low_balance_threshold_usd: '10',
-  attention: [],
-  attention_truncated: false,
+  action_items: [],
+  action_truncated: false,
+  activity_items: [],
+  activity_truncated: false,
   can_control: true,
+  can_manage_notices: true,
 } satisfies S['WalletOverview']
 
-export const OVERVIEW_READER = { ...OVERVIEW_V2, can_control: false } satisfies S['WalletOverview']
+export const OVERVIEW_READER = {
+  ...OVERVIEW_V2,
+  can_control: false,
+  can_manage_notices: false,
+} satisfies S['WalletOverview']
 
 export const OVERVIEW_FROZEN = {
   ...OVERVIEW_V2,
@@ -98,7 +105,7 @@ export const OVERVIEW_HALTED = {
     cursor_block: 123400,
     halted_reason: 'rpc_mismatch',
   },
-  attention: [
+  action_items: [
     {
       source: 'live',
       key: 'reconciliation_halted:wallet:w1',
@@ -351,6 +358,8 @@ export const NOTICES = {
       resolved_by: null,
       resolved_at: null,
       resolution_note: null,
+      workflow: 'condition',
+      resolved_automatically: false,
     },
     {
       id: 'n2',
@@ -368,8 +377,11 @@ export const NOTICES = {
       resolved_by: null,
       resolved_at: null,
       resolution_note: null,
+      workflow: 'condition',
+      resolved_automatically: false,
     },
   ],
+  can_manage_notices: true,
 } satisfies S['WalletNotices']
 
 export const RECONCILIATION = {

@@ -18,9 +18,11 @@ export function agentLabel(agent: AgentRef): string {
 
 export interface PersonNameProps {
   person: PersonRef | null | undefined
+  automatic?: boolean
 }
 
-export function PersonName({ person }: PersonNameProps) {
+export function PersonName({ person, automatic = false }: PersonNameProps) {
+  if (automatic && !person) return <span>Agnes (automatic)</span>
   if (!person) return <span className={MUTED}>Nobody</span>
   return (
     <span className={ROW} data-person-id={person.id}>

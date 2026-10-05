@@ -53,6 +53,7 @@ from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
 from src.models.chat_broker_tickets import ChatBrokerTicket
 from src.models.chat_uploads import ChatUpload
+from src.models.client_sessions import ClientIdentity, ClientSession, ClientSessionEvent, TelemetryBatch
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
@@ -107,6 +108,7 @@ from src.models.mcp import (
     ToolRegistry,
 )
 from src.models.memory_detection_runs import MemoryDetectionRun
+from src.models.memory_signals import MemorySignal, MemorySignalCapture
 from src.models.misc import (
     NewsTemplate,
     PendingCode,
@@ -237,6 +239,9 @@ __all__ = [
     "ChatSession",
     "ChatUpload",
     "Claim",
+    "ClientIdentity",
+    "ClientSession",
+    "ClientSessionEvent",
     "ColumnMetadata",
     "ConnectionSecret",
     "CorpusChunk",
@@ -296,6 +301,8 @@ __all__ = [
     "MemoryDetectionRun",
     "MemoryDomain",
     "MemoryDomainSuggestion",
+    "MemorySignal",
+    "MemorySignalCapture",
     "MetricDefinition",
     "NewsTemplate",
     "OAuthAccessToken",
@@ -342,6 +349,7 @@ __all__ = [
     "TableProfile",
     "TableRegistry",
     "TelegramLink",
+    "TelemetryBatch",
     "ToolGrant",
     "ToolRegistry",
     "UsageEvent",

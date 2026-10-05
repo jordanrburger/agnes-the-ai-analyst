@@ -129,6 +129,13 @@ def test_list_sessions(api_client: TestClient, logged_in_user):
     assert arr[0]["surface"] == "web"
 
 
+def test_created_session_and_its_list_row_say_whether_memory_is_off(api_client: TestClient, logged_in_user):
+    created = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    assert created["memory_off"] is False
+    rows = api_client.get("/api/chat/sessions").json()
+    assert [row["memory_off"] for row in rows] == [False]
+
+
 def test_create_session_reports_the_agent_it_runs_as(api_client: TestClient, logged_in_user):
     """``agent_id`` on the wire.
 
@@ -2755,3 +2762,133 @@ def test_a_declared_artifact_the_reader_cannot_open_never_reaches_the_transcript
     assert "art_secret" not in json.dumps(row["sources"]), "an artifact the reader cannot open is never named"
     assert [(cl["ref"], cl.get("title")) for cl in row["sources"]["claims"]] == [("art1", "Infra cost")]
     assert row["artifacts"] == [], "the strip is stamped even when nothing was touched"
+
+
+def _spy_on_create_session(api_client, monkeypatch) -> dict:
+    seen: dict = {}
+    mgr = api_client.app.state.chat_manager
+    real = mgr.create_session
+
+    async def spy(**kwargs):
+        seen.update(kwargs)
+        kwargs.pop("memory_off", None)
+        return await real(**kwargs)
+
+    monkeypatch.setattr(mgr, "create_session", spy)
+    return seen
+
+
+def test_create_session_passes_memory_off_only_when_the_feature_is_available(
+    api_client: TestClient, logged_in_user, monkeypatch
+):
+    import app.api.chat as chat_mod
+
+    seen = _spy_on_create_session(api_client, monkeypatch)
+
+    monkeypatch.setattr(chat_mod, "chat_user_memory_available", lambda: True)
+    assert api_client.post("/api/chat/sessions", json={"surface": "web", "memory_off": True}).status_code == 201
+    assert seen["memory_off"] is True
+
+    monkeypatch.setattr(chat_mod, "chat_user_memory_available", lambda: False)
+    assert api_client.post("/api/chat/sessions", json={"surface": "web", "memory_off": True}).status_code == 201
+    assert seen["memory_off"] is False
+
+    assert api_client.post("/api/chat/sessions", json={"surface": "web"}).status_code == 201
+    assert seen["memory_off"] is False
+
+
+def test_the_frozen_backend_refuses_to_store_memory_off():
+    import duckdb
+
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+    from src.db import _ensure_schema
+    from src.repository_errors import RequiresPostgresBackend
+
+    conn = duckdb.connect(":memory:")
+    _ensure_schema(conn)
+    repo = ChatRepository(conn)
+
+    assert repo.create_session(user_email="a@example.com", surface=Surface.WEB).memory_off in (None, False)
+    with pytest.raises(RequiresPostgresBackend):
+        repo.create_session(user_email="a@example.com", surface=Surface.WEB, memory_off=True)
+
+
+@pytest.fixture
+def carried_uploads(tmp_path, monkeypatch):
+    import src.repositories as repos_module
+    from tests.test_chat_uploads_attach_endpoint import _FakeChatUploadsRepo, _write_upload
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    repo = _FakeChatUploadsRepo()
+    monkeypatch.setattr(repos_module, "chat_uploads_repo", lambda: repo)
+
+    def stored(owner_email: str, filename: str, chat_id: str = "older_chat"):
+        _write_upload(data_dir, owner_email, filename, b"x" * 2048)
+        return repo.record_upload(owner_email=owner_email, chat_id=chat_id, filename=filename)
+
+    return repo, stored
+
+
+def _session_count(api_client) -> int:
+    return len(api_client.get("/api/chat/sessions").json())
+
+
+def test_create_session_attaches_the_callers_uploads_before_it_answers(api_client, carried_uploads):
+    repo, stored = carried_uploads
+    big = stored(TEST_USER["email"], "big.csv")
+
+    r = api_client.post("/api/chat/sessions", json={"surface": "web", "attach_upload_ids": [big.id]})
+
+    assert r.status_code == 201, r.text
+    created = r.json()
+    assert created["attached_upload_ids"] == [big.id]
+    assert created["id"] in repo.get(big.id).visible_chat_ids
+
+
+def test_create_session_without_uploads_attaches_nothing(api_client, carried_uploads):
+    repo, stored = carried_uploads
+    other = stored(TEST_USER["email"], "other.csv")
+
+    r = api_client.post("/api/chat/sessions", json={"surface": "web"})
+
+    assert r.status_code == 201
+    assert r.json()["attached_upload_ids"] == []
+    assert repo.get(other.id).visible_chat_ids == ["older_chat"]
+
+
+def test_create_session_refuses_another_users_upload_and_creates_nothing(api_client, carried_uploads):
+    repo, stored = carried_uploads
+    foreign = stored("bob@test.com", "secret.csv")
+    before = _session_count(api_client)
+
+    r = api_client.post("/api/chat/sessions", json={"surface": "web", "attach_upload_ids": [foreign.id]})
+
+    assert r.status_code == 404
+    assert _session_count(api_client) == before
+    assert repo.get(foreign.id).visible_chat_ids == ["older_chat"]
+
+
+def test_create_session_refuses_an_upload_whose_file_is_gone(api_client, carried_uploads):
+    repo, _ = carried_uploads
+    ghost = repo.record_upload(owner_email=TEST_USER["email"], chat_id="older_chat", filename="gone.csv")
+    before = _session_count(api_client)
+
+    r = api_client.post("/api/chat/sessions", json={"surface": "web", "attach_upload_ids": [ghost.id]})
+
+    assert r.status_code == 404
+    assert _session_count(api_client) == before
+
+
+def test_create_session_refuses_two_uploads_with_the_same_name(api_client, carried_uploads):
+    _, stored = carried_uploads
+    first = stored(TEST_USER["email"], "data.csv", chat_id="chat_a")
+    second = stored(TEST_USER["email"], "data.csv", chat_id="chat_b")
+    before = _session_count(api_client)
+
+    r = api_client.post("/api/chat/sessions", json={"surface": "web", "attach_upload_ids": [first.id, second.id]})
+
+    assert r.status_code == 409
+    assert _session_count(api_client) == before

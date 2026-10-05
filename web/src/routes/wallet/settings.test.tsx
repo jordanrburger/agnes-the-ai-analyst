@@ -65,6 +65,16 @@ describe('WalletPage settings', () => {
     expect(security.getByText('Unknown merchant charged twice')).toBeInTheDocument()
   })
 
+  it('says so when no freeze was ever recorded', async () => {
+    renderAt(PAGE, { 'GET /api/v1/wallet/overview': () => json(OVERVIEW_V2) })
+    await screen.findByRole('heading', { name: 'Freeze the wallet' })
+    const security = section('security')
+    expect(security.getByText('No freeze history recorded')).toBeInTheDocument()
+    expect(security.queryByText('Changed by')).toBeNull()
+    expect(security.queryByText('Nobody')).toBeNull()
+    expect(security.queryByText('None given')).toBeNull()
+  })
+
   it('points to narrower controls for one person or agent', async () => {
     renderAt(PAGE)
     await screen.findByRole('heading', { name: 'Freeze the wallet' })
@@ -176,7 +186,7 @@ describe('WalletPage settings', () => {
 
   it('funding section is the low-balance banner target', async () => {
     renderAt(PAGE, {
-      'GET /api/v1/wallet/overview': () => json({ ...OVERVIEW_V2, attention: [LOW_BALANCE] }),
+      'GET /api/v1/wallet/overview': () => json({ ...OVERVIEW_V2, action_items: [LOW_BALANCE] }),
     })
     const link = await screen.findByRole('link', { name: 'Fund the wallet' })
     const target = link.getAttribute('href')?.split('#')[1] ?? ''

@@ -211,6 +211,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "memory_detection_runs_repo() is PG-only (A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/memory_detection_runs_pg.py"
     ),
+    "GET /api/memory/signals": "memory_signals is a Postgres-only table; DuckDB answers the typed 501",
     # Issue reporting (step 1) — both parameter-free and reach
     # issue_reports_repo() before any other validation: DuckDB -> typed 501,
     # Postgres -> 200 (empty envelope, nothing filed).

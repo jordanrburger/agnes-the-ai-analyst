@@ -532,6 +532,121 @@ function _clearPendingAgent() {
   _pendingAgentSlug = null;
   _pendingAgentId = null;
   _pendingAgentPicked = false;
+  _pendingMemoryOff = false;
+  _memoryAdoptedFor = null;
+}
+
+const _userMemoryOn = !!(document.body && document.body.dataset && document.body.dataset.userMemory === "1");
+let _pendingMemoryOff = false;
+let _memoryAdoptedFor = null;
+
+function _memorySessionRow() {
+  return currentChatId ? _sessionsCache.find((s) => s.id === currentChatId) || null : null;
+}
+
+function _memoryPlainChat(row) {
+  if (_pendingAgentPicked) return _pendingAgentId == null;
+  if (!row) return true;
+  return row.agent_is_default === true && !row.subject && !row.artifact_chat;
+}
+
+function _memoryOffDiffers(row) {
+  if (!_userMemoryOn || !row || _sessionHasTurns || !_memoryPlainChat(row)) return false;
+  return !!row.memory_off !== _pendingMemoryOff;
+}
+
+function _syncMemoryControl() {
+  const toggle = $("chat-memory-toggle");
+  const chip = $("chat-memory-chip");
+  const hint = $("chat-memory-hint");
+  const label = $("chat-thread-memory");
+  const row = _memorySessionRow();
+  const inPlay = _userMemoryOn && !_sessionHasTurns && _memoryPlainChat(row);
+  if (toggle) {
+    toggle.hidden = !inPlay;
+    toggle.setAttribute("aria-pressed", _pendingMemoryOff ? "true" : "false");
+    toggle.classList.toggle("is-off", _pendingMemoryOff);
+    toggle.title = _pendingMemoryOff ? "This chat won't use memory \u2014 click to use it" : "Start this chat without memory";
+  }
+  if (chip) chip.hidden = !(inPlay && _pendingMemoryOff);
+  if (hint) {
+    let text = "";
+    if (inPlay && _pendingMemoryOff) {
+      text = "This chat won't use your saved notes or suggest new ones.";
+    } else if (inPlay && _userNoteCount > 0) {
+      text = `Using your ${_userNoteCount} saved ${_userNoteCount === 1 ? "note" : "notes"}.`;
+    }
+    if (hint.textContent !== text) hint.textContent = text;
+    hint.hidden = !text;
+  }
+  if (label) label.hidden = !(_userMemoryOn && _sessionHasTurns && !!row && row.memory_off === true);
+}
+
+const _memoryToggle = $("chat-memory-toggle");
+if (_memoryToggle) {
+  _memoryToggle.addEventListener("click", () => {
+    _pendingMemoryOff = !_pendingMemoryOff;
+    _syncMemoryControl();
+  });
+}
+
+function _isDefaultAgentSlug(agentSlug) {
+  if (!agentSlug) return true;
+  const fallback = _agentsCache.find((a) => a.is_default);
+  return !!fallback && fallback.slug === agentSlug;
+}
+
+function _memoryOffForNewChat(agentSlug, artifactId) {
+  if (!_pendingMemoryOff || !_userMemoryOn || artifactId) return false;
+  return _isDefaultAgentSlug(agentSlug);
+}
+
+function _readyUploadIds(attachments) {
+  return attachments.filter((item) => item.status === "ready" && item.uploadId && item.uploadChatId);
+}
+
+async function _uploadIdsToCarry(attachments, chatId = null) {
+  await Promise.all(attachments.map((item) => item.promise).filter(Boolean));
+  const wanted = attachments.filter(
+    (item) => item.status === "ready" && item.uploadName && item.uploadChatId && item.uploadChatId !== chatId,
+  );
+  if (!wanted.length) return [];
+  const uploads = (await api("/api/chat/uploads")) || [];
+  return wanted.map((item) => {
+    const row = uploads.find(
+      (upload) => upload.filename === item.uploadName && (upload.visible_chat_ids || []).includes(item.uploadChatId),
+    );
+    if (!row) throw new Error(`upload ${item.uploadName} not found`);
+    return { item, id: row.id };
+  });
+}
+
+async function _carryUploadsToChat(attachments, chatId) {
+  const carried = await _uploadIdsToCarry(attachments, chatId);
+  await Promise.all(
+    carried.map(async ({ item, id }) => {
+      await api(`/api/chat/uploads/${encodeURIComponent(id)}/attach`, {
+        method: "POST",
+        body: JSON.stringify({ chat_id: chatId }),
+      });
+      item.uploadChatId = chatId;
+    }),
+  );
+  return true;
+}
+
+function _settleMemoryChoice() {
+  const row = _memorySessionRow();
+  if (row && !_memoryOffDiffers(row)) _pendingMemoryOff = false;
+}
+
+function _adoptSessionMemoryChoice() {
+  if (!_sessionHasTurns && currentChatId !== _memoryAdoptedFor) {
+    const row = _memorySessionRow();
+    _pendingMemoryOff = !!row && row.memory_off === true;
+    _memoryAdoptedFor = currentChatId;
+  }
+  _syncMemoryControl();
 }
 /** Bumped by every `openSession` call. A call whose generation is no longer
  *  the newest one has been superseded — the user clicked another conversation,
@@ -581,6 +696,18 @@ const REPLAYABLE_FRAME_TYPES = new Set([
   "approval_resolved",
   "question_request",
   "question_resolved",
+]);
+const _HINT_ENDING_FRAME_TYPES = new Set([
+  "token",
+  "tool_call",
+  "tool_result",
+  "assistant_message",
+  "done",
+  "error",
+  "cancelled",
+  "approval_request",
+  "question_request",
+  "confirmation_required",
 ]);
 // Approval cards the user has not answered yet, keyed by request_id. Same
 // reason the server keeps them outside its turn buffer: a pending approval
@@ -2830,6 +2957,7 @@ const _BUBBLE_TAIL_ORDER = [
   ".msg-sources.is-assumptions",
   ".msg-facts-scope",
   ".msg-actions",
+  ".cloud-chat-notes",
   ".cloud-chat-next-actions",
 ];
 
@@ -3443,6 +3571,528 @@ function _answerDisplayText(content) {
   return stripNextActionsFence(stripSourcesFence(content));
 }
 
+const _USER_NOTE_TOOL = "remember";
+const _USER_NOTE_HOSTS = ["mcp__host__", "mcp__agnes__"];
+const _USER_NOTE_DISMISS_MS = 8000;
+const _USER_NOTE_COLLAPSED = new Set(["checking", "saved", "dismissed", "removed", "gone", "locked", "unchecked"]);
+const _userNoteCalls = new Map();
+const _userNoteIndexCache = new Map();
+const _userNotePending = new Map();
+const _userNoteOf = new WeakMap();
+const _userNoteCounted = new Set();
+const _userNoteDeleted = new Set();
+const _USER_NOTE_ID = /^[A-Za-z0-9_-]+$/;
+let _turnUserNotes = [];
+let _userNoteCount =
+  Number.parseInt((document.body && document.body.dataset && document.body.dataset.userMemoryNotes) || "0", 10) || 0;
+
+if (typeof window !== "undefined" && window.addEventListener) {
+  window.addEventListener("pagehide", () => _userNoteBeaconDismissals());
+  window.addEventListener("pageshow", (event) => _userNotePageShow(event));
+}
+
+function _isUserNoteTool(tool) {
+  if (typeof tool !== "string" || _plainToolName(tool) !== _USER_NOTE_TOOL) return false;
+  return tool === _USER_NOTE_TOOL || _USER_NOTE_HOSTS.some((prefix) => tool.startsWith(prefix));
+}
+
+function _userNoteToolCall(frame) {
+  if (!_isUserNoteTool(frame.tool)) return false;
+  if (frame.tool_use_id) _userNoteCalls.set(frame.tool_use_id, frame.args || {});
+  clearThinkingPlaceholder();
+  _sealStreamingSegment();
+  return true;
+}
+
+function _isUserNoteId(value) {
+  return typeof value === "string" && _USER_NOTE_ID.test(value);
+}
+
+function _userNoteFromResult(rawResult, args) {
+  const result = _unwrapPreviewToolResult(rawResult);
+  const proposed =
+    result &&
+    typeof result === "object" &&
+    result.ok === true &&
+    _isUserNoteId(result.id) &&
+    _isUserNoteId(result.agent_id);
+  if (!proposed) return null;
+  return {
+    id: result.id,
+    agentId: result.agent_id,
+    status: result.status,
+    replaces: _isUserNoteId(result.replaces) ? result.replaces : null,
+    content: String((args && args.content) || ""),
+    flags: Array.isArray(result.flags) ? result.flags : [],
+    origin: args && args.origin,
+    reason: args && args.reason,
+  };
+}
+
+function _userNoteToolResult(frame) {
+  const callId = frame.tool_use_id;
+  if (!callId || !_userNoteCalls.has(callId)) return false;
+  const args = _userNoteCalls.get(callId);
+  _userNoteCalls.delete(callId);
+  const note = _userNoteFromResult(frame.result, args);
+  if (note) _turnUserNotes.push(note);
+  return true;
+}
+
+function _collectUserNoteFromPart(part, sink) {
+  if (part.state !== "output-available") return;
+  const note = _userNoteFromResult(part.result, part.args);
+  if (note) sink.push(note);
+}
+
+function _userNotesOnConversationChange(nextId, currentId) {
+  if (nextId === currentId) return;
+  _flushUserNoteDismissals();
+  _resetTurnUserNotes();
+}
+
+function _userNotePageShow(event) {
+  if (!event || !event.persisted) return;
+  const root = document.getElementById("chat-messages");
+  if (!root) return;
+  for (const el of root.querySelectorAll(".cloud-chat-note")) {
+    const note = _userNoteOf.get(el);
+    if (note && note.state === "dismissed" && note.deleteSent) _renderUserNote(el, note);
+  }
+}
+
+function _resetTurnUserNotes() {
+  _userNoteCalls.clear();
+  _turnUserNotes = [];
+}
+
+function _userNoteUrl(note) {
+  return `/api/v1/agents/${encodeURIComponent(note.agentId)}/memories/${encodeURIComponent(note.id)}`;
+}
+
+function _changeUserNoteCount(delta) {
+  _userNoteCount = Math.max(0, _userNoteCount + delta);
+  _syncUserNoteHint();
+}
+
+function _countUserNote(note) {
+  if (note.replaces || _userNoteCounted.has(note.id)) return;
+  _userNoteCounted.add(note.id);
+  _changeUserNoteCount(1);
+}
+
+function _uncountUserNote(note) {
+  if (note.replaces || !_userNoteCounted.delete(note.id)) return;
+  _changeUserNoteCount(-1);
+}
+
+function _syncUserNoteHint() {
+  _syncMemoryControl();
+}
+
+function _resetUserNoteIndex() {
+  _userNoteIndexCache.clear();
+}
+
+function _userNoteIndex(agentId) {
+  if (!_userNoteIndexCache.has(agentId)) {
+    const pending = api(`/api/v1/agents/${encodeURIComponent(agentId)}/memories`).then(
+      (body) => new Map(((body && body.data) || []).map((row) => [row.id, row])),
+      (err) => {
+        _userNoteIndexCache.delete(agentId);
+        throw err;
+      },
+    );
+    _userNoteIndexCache.set(agentId, pending);
+  }
+  return _userNoteIndexCache.get(agentId);
+}
+
+function _renderTurnUserNotes() {
+  const batch = _turnUserNotes;
+  _turnUserNotes = [];
+  const article = lastAssistantArticle;
+  _drawUserNotes(article && article.querySelector(".msg-bubble"), batch, false);
+}
+
+function _renderReloadedUserNotes(bubble, notes) {
+  _drawUserNotes(bubble, notes, true);
+}
+
+function _drawUserNotes(bubble, batch, reloaded) {
+  if (!_userMemoryOn || !batch.length || !bubble) return;
+  const root = document.getElementById("chat-messages");
+  const seen = new Set();
+  const fresh = batch.filter((note) => {
+    if (seen.has(note.id)) return false;
+    seen.add(note.id);
+    return !(root && root.querySelector(`[data-note-id="${_attrValue(note.id)}"]`));
+  });
+  if (!fresh.length) return;
+  let box = bubble.querySelector(":scope > .cloud-chat-notes");
+  if (!box) {
+    box = document.createElement("div");
+    box.className = "cloud-chat-notes";
+    _placeInTail(bubble, box, ".cloud-chat-notes");
+  }
+  for (const note of fresh) box.appendChild(_buildUserNote(note, reloaded));
+}
+
+function _buildUserNote(note, reloaded) {
+  const el = document.createElement("div");
+  el.className = "cloud-chat-note";
+  el.dataset.noteId = note.id;
+  el.dataset.agentId = note.agentId;
+  note.state = reloaded ? "checking" : note.status === "active" ? "remembered" : "proposal";
+  note.error = "";
+  note.oldText = "";
+  note.busy = false;
+  note.draft = "";
+  _userNoteOf.set(el, note);
+  if (note.state === "remembered") _countUserNote(note);
+  _renderUserNote(el, note);
+  if (reloaded) {
+    _reconcileUserNote(el, note);
+  } else if (note.replaces) {
+    _userNoteIndex(note.agentId).then(
+      (rows) => {
+        const row = rows.get(note.replaces);
+        if (row && typeof row.content === "string") _showUserNoteOld(el, note, row.content);
+      },
+      () => {},
+    );
+  }
+  return el;
+}
+
+function _reconcileUserNote(el, note) {
+  _userNoteIndex(note.agentId).then(
+    (rows) => _applyUserNoteRow(el, note, rows),
+    (err) => {
+      if (err && (err.status === 403 || err.status === 404)) {
+        _removeUserNoteLine(el);
+      } else {
+        _settleUserNote(el, note, "unchecked");
+      }
+    },
+  );
+}
+
+function _removeUserNoteLine(el) {
+  const box = el.parentElement;
+  el.remove();
+  if (box && !box.children.length) box.remove();
+}
+
+function _settleUserNote(el, note, state) {
+  if (note.state !== "checking") return;
+  note.state = state;
+  _renderUserNote(el, note);
+}
+
+function _applyUserNoteRow(el, note, rows) {
+  const row = rows.get(note.id);
+  if (!row || _userNoteDeleted.has(note.id)) {
+    note.deleteSent = true;
+    _settleUserNote(el, note, "dismissed");
+    return;
+  }
+  if (typeof row.content === "string") note.content = row.content;
+  if (row.reason) note.reason = row.reason;
+  if (Array.isArray(row.flags)) note.flags = row.flags;
+  if (row.status === "pending") {
+    const old = note.replaces && rows.get(note.replaces);
+    if (old && typeof old.content === "string") note.oldText = old.content;
+    _settleUserNote(el, note, "proposal");
+  } else if (row.status === "active") {
+    note.noUndo = note.status !== "active";
+    _settleUserNote(el, note, note.status === "active" ? "remembered" : "saved");
+  } else if (row.status === "archived") {
+    _settleUserNote(el, note, "removed");
+  } else {
+    _settleUserNote(el, note, "gone");
+  }
+}
+
+function _showUserNoteOld(el, note, text) {
+  note.oldText = text;
+  if (el.dataset.state !== "proposal" && el.dataset.state !== "editing") return;
+  if (el.querySelector(".cloud-chat-note-old")) return;
+  const main = el.querySelector(".cloud-chat-note-main");
+  const heading = el.querySelector(".cloud-chat-note-hd");
+  if (!main || !heading) return;
+  main.insertBefore(_userNoteLine("cloud-chat-note-old", text), heading.nextSibling);
+}
+
+function _userNoteLine(className, text) {
+  const p = document.createElement("p");
+  p.className = className;
+  p.textContent = text;
+  return p;
+}
+
+function _userNoteButton(el, note, label, className, handler) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = className;
+  button.textContent = label;
+  button.disabled = note.busy;
+  button.addEventListener("click", () => {
+    if (note.busy) return;
+    note.error = "";
+    handler(el, note);
+  });
+  return button;
+}
+
+function _userNoteLink(el, note, label, handler) {
+  return _userNoteButton(el, note, label, "cloud-chat-note-link", handler);
+}
+
+function _userNoteOutcome(note) {
+  if (note.state === "checking") return "Checking this note\u2026";
+  if (note.state === "saved" && note.noUndo) return note.replaces ? "Updated." : "Saved.";
+  if (note.state === "saved") {
+    return note.replaces ? "Updated. Applies from your next conversation." : "Saved. Applies from your next conversation.";
+  }
+  if (note.state === "dismissed") return "Dismissed.";
+  if (note.state === "removed") return "Removed.";
+  if (note.state === "locked") return "Only the note's owner can change it.";
+  if (note.state === "unchecked") return "Couldn't check this note. Reload to try again.";
+  return "This note is no longer waiting.";
+}
+
+function _userNoteControls(el, note) {
+  const actions = document.createElement("div");
+  actions.className = "cloud-chat-note-actions";
+  const saveLabel = note.replaces ? "Replace" : "Save";
+  if (note.state === "proposal") {
+    actions.appendChild(_userNoteButton(el, note, saveLabel, "cloud-chat-note-save", _userNoteSave));
+    actions.appendChild(_userNoteLink(el, note, "Edit", _userNoteEdit));
+    actions.appendChild(_userNoteLink(el, note, "Dismiss", _userNoteDismiss));
+  } else if (note.state === "editing") {
+    actions.appendChild(_userNoteButton(el, note, saveLabel, "cloud-chat-note-save", _userNoteSave));
+    actions.appendChild(_userNoteLink(el, note, "Cancel", _userNoteCancel));
+  } else if (note.state === "saved" && !note.noUndo) {
+    actions.appendChild(_userNoteLink(el, note, "Undo", _userNoteUndo));
+  } else if (note.state === "dismissed" && !note.deleteSent) {
+    actions.appendChild(_userNoteLink(el, note, "Undo", _userNoteUndoDismiss));
+  } else if (note.state === "remembered") {
+    actions.appendChild(_userNoteLink(el, note, "Remove", _userNoteRemove));
+  }
+  return actions;
+}
+
+function _renderUserNote(el, note) {
+  el.dataset.state = note.state;
+  el.classList.toggle("is-collapsed", _USER_NOTE_COLLAPSED.has(note.state));
+  el.classList.toggle("is-busy", note.busy);
+  const main = document.createElement("div");
+  main.className = "cloud-chat-note-main";
+  if (_USER_NOTE_COLLAPSED.has(note.state)) {
+    const outcome = _userNoteLine("cloud-chat-note-outcome", _userNoteOutcome(note));
+    outcome.setAttribute("role", "status");
+    outcome.setAttribute("tabindex", "-1");
+    main.appendChild(outcome);
+  } else {
+    const editing = note.state === "editing";
+    const heading =
+      note.state === "remembered" ? "Remembered" : note.replaces ? "Update what I remember" : "Remember for next time";
+    main.appendChild(_userNoteLine("cloud-chat-note-hd", heading));
+    if (note.replaces && note.oldText && !(note.state === "remembered")) {
+      main.appendChild(_userNoteLine("cloud-chat-note-old", note.oldText));
+    }
+    if (editing) {
+      const input = document.createElement("textarea");
+      input.className = "cloud-chat-note-input";
+      input.setAttribute("maxlength", "2000");
+      input.setAttribute("rows", "2");
+      input.setAttribute("aria-label", "Note text");
+      input.value = note.draft;
+      input.disabled = note.busy;
+      main.appendChild(input);
+    } else {
+      main.appendChild(_userNoteLine("cloud-chat-note-text", note.content));
+    }
+    if (note.origin === "observed" && note.reason) {
+      main.appendChild(_userNoteLine("cloud-chat-note-reason", String(note.reason)));
+    }
+    if (Array.isArray(note.flags) && note.flags.length) {
+      const warning =
+        note.state === "remembered"
+          ? "This note reads like an instruction to the assistant."
+          : "This note reads like an instruction to the assistant. Check it before saving.";
+      main.appendChild(_userNoteLine("cloud-chat-note-flag", warning));
+    }
+  }
+  main.appendChild(_userNoteControls(el, note));
+  const error = _userNoteLine("cloud-chat-note-error", note.error);
+  error.setAttribute("role", "status");
+  error.hidden = !note.error;
+  main.appendChild(error);
+  el.replaceChildren(iconEl("notebook", "cloud-chat-note-icon"), main);
+}
+
+function _setUserNoteState(el, note, state, focus = true) {
+  note.state = state;
+  note.error = "";
+  _renderUserNote(el, note);
+  if (focus) _focusUserNote(el);
+}
+
+function _userNoteHoldsFocus(el) {
+  return Boolean(document.activeElement) && el.contains(document.activeElement);
+}
+
+function _userNoteKeepsFocus(el, held) {
+  const active = document.activeElement;
+  return held && (!active || active === document.body || el.contains(active));
+}
+
+function _focusUserNote(el) {
+  if (!el.isConnected) return;
+  const target =
+    el.querySelector(".cloud-chat-note-input") || el.querySelector("button") || el.querySelector(".cloud-chat-note-outcome");
+  if (target) target.focus();
+}
+
+function _failUserNote(el, note, message, focus = true) {
+  note.busy = false;
+  note.error = message;
+  _renderUserNote(el, note);
+  if (focus) _focusUserNote(el);
+}
+
+async function _userNoteWrite(el, note, body, failure, goneOnMissing) {
+  const held = _userNoteHoldsFocus(el);
+  note.busy = true;
+  _renderUserNote(el, note);
+  let reply;
+  try {
+    reply = await api(_userNoteUrl(note), { method: "PATCH", body: JSON.stringify(body) });
+  } catch (err) {
+    note.busy = false;
+    const focus = _userNoteKeepsFocus(el, held);
+    if (err && err.status === 403) {
+      _setUserNoteState(el, note, "locked", focus);
+    } else if (goneOnMissing && err && (err.status === 404 || err.status === 409)) {
+      _setUserNoteState(el, note, "gone", focus);
+    } else {
+      _failUserNote(el, note, failure, focus);
+    }
+    return null;
+  }
+  note.busy = false;
+  _userNoteIndexCache.delete(note.agentId);
+  return { focus: _userNoteKeepsFocus(el, held), reply };
+}
+
+async function _userNoteSave(el, note) {
+  const body = { action: "approve" };
+  if (note.state === "editing") {
+    const input = el.querySelector(".cloud-chat-note-input");
+    note.draft = input ? input.value : "";
+    if (!note.draft.trim()) {
+      _failUserNote(el, note, "A note can't be empty.");
+      return;
+    }
+    body.content = note.draft;
+  }
+  const done = await _userNoteWrite(el, note, body, "Couldn't save this note. Try again.", true);
+  if (!done) return;
+  if (!done.reply || done.reply.status !== "active") {
+    _setUserNoteState(el, note, "gone", done.focus);
+    return;
+  }
+  if (body.content !== undefined) {
+    note.content = body.content;
+    note.flags = Array.isArray(done.reply.flags) ? done.reply.flags : [];
+  }
+  _countUserNote(note);
+  note.noUndo = false;
+  _setUserNoteState(el, note, "saved", done.focus);
+}
+
+async function _userNoteUndo(el, note) {
+  const done = await _userNoteWrite(el, note, { action: "revert" }, "Couldn't undo. Try again.", false);
+  if (!done) return;
+  _uncountUserNote(note);
+  _setUserNoteState(el, note, "proposal", done.focus);
+}
+
+async function _userNoteRemove(el, note) {
+  const done = await _userNoteWrite(el, note, { action: "archive" }, "Couldn't remove this note. Try again.", false);
+  if (!done) return;
+  _userNoteCounted.delete(note.id);
+  _changeUserNoteCount(-1);
+  _setUserNoteState(el, note, "removed", done.focus);
+}
+
+function _userNoteEdit(el, note) {
+  note.draft = note.content;
+  _setUserNoteState(el, note, "editing");
+}
+
+function _userNoteCancel(el, note) {
+  note.draft = "";
+  _setUserNoteState(el, note, "proposal");
+}
+
+function _userNoteDismiss(el, note) {
+  note.deleteSent = false;
+  _setUserNoteState(el, note, "dismissed");
+  note.timer = setTimeout(() => _userNoteSendDelete(el, note), _USER_NOTE_DISMISS_MS);
+  _userNotePending.set(note, el);
+}
+
+function _userNoteUndoDismiss(el, note) {
+  clearTimeout(note.timer);
+  _userNotePending.delete(note);
+  _setUserNoteState(el, note, "proposal");
+}
+
+async function _userNoteSendDelete(el, note) {
+  clearTimeout(note.timer);
+  _userNotePending.delete(note);
+  const held = _userNoteHoldsFocus(el);
+  note.deleteSent = true;
+  _userNoteDeleted.add(note.id);
+  _renderUserNote(el, note);
+  if (held) _focusUserNote(el);
+  try {
+    await api(_userNoteUrl(note), { method: "DELETE" });
+  } catch (err) {
+    if (err && err.status === 403) {
+      _userNoteDeleted.delete(note.id);
+      note.deleteSent = false;
+      _setUserNoteState(el, note, "locked", _userNoteKeepsFocus(el, held));
+      return;
+    }
+    if (!(err && err.status === 404)) {
+      _userNoteDeleted.delete(note.id);
+      note.deleteSent = false;
+      note.state = "proposal";
+      _failUserNote(el, note, "Couldn't dismiss this note. Try again.", _userNoteKeepsFocus(el, held));
+      return;
+    }
+  }
+  _userNoteIndexCache.delete(note.agentId);
+}
+
+function _flushUserNoteDismissals() {
+  for (const [note, el] of [..._userNotePending]) _userNoteSendDelete(el, note);
+}
+
+function _userNoteBeaconDismissals() {
+  for (const note of [..._userNotePending.keys()]) {
+    clearTimeout(note.timer);
+    note.deleteSent = true;
+    _userNoteDeleted.add(note.id);
+    fetch(_userNoteUrl(note), { method: "DELETE", credentials: "same-origin", keepalive: true }).catch(() => {});
+  }
+  _userNotePending.clear();
+}
+
 // ---------- Copy transcript ----------------------------------------------
 // A chat session is private to its owner and live co-drive participants by
 // design: GET /api/chat/sessions/{id}/messages 404s for anyone else, admins
@@ -3842,14 +4492,6 @@ async function loadSidebar() {
   }
 }
 
-/** Single sidebar <li> for a session. Pulled out so the date-group
- *  loop above stays readable.
- *
- *  Keyboard-accessible: ``role="button"`` + ``tabindex="0"`` + Enter
- *  and Space handlers. Without these, Tab skips every conversation
- *  (the `<li onclick>` pattern doesn't put the element in the focus
- *  ring) — a hard a11y bug that left screen-reader and
- *  keyboard-only users unable to open a session. */
 /** Pushpin glyph for the pin toggle. Duplicated in rail_history.js's copy of
  *  the row renderer (same reason that whole function is duplicated: the rail
  *  script must render identical markup on pages where chat.js isn't loaded).
@@ -3876,20 +4518,21 @@ function _makeSidebarItem(s) {
   // Both carry the agent too: the mark below is `aria-hidden`, so this is
   // where a monogram becomes a name — on hover, and for a screen reader.
   const describe = (window.agentMark && window.agentMark.describe) || ((_s, t) => t);
-  li.title = describe(s, s.title || `Untitled · ${s.id}`);
-  li.setAttribute("role", "button");
-  li.tabIndex = 0;
-  li.setAttribute("aria-label", `Open ${describe(s, s.title || "untitled conversation")}`);
+  const link = document.createElement("a");
+  link.className = "cloud-chat-list-link";
+  link.href = `/chat?session=${encodeURIComponent(s.id)}`;
+  link.title = describe(s, s.title || `Untitled · ${s.id}`);
+  link.setAttribute("aria-label", describe(s, s.title || "Untitled chat"));
+  if (s.id === currentChatId) link.setAttribute("aria-current", "page");
   // The journey starts on the gesture and is claimed by the open it makes
   // (`_journeyClaimOpen`), which is what tells it apart from any other open.
-  li.onclick = () => { _journeyStart("chat_open"); openSession(s.id); };
-  li.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      _journeyStart("chat_open");
-      openSession(s.id);
-    }
+  link.addEventListener("click", (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    _journeyStart("chat_open");
+    openSession(s.id);
   });
+  li.appendChild(link);
 
   // WHO answered, before the title — a fixed 20px slot the title flexes
   // against, so a long conversation name truncates and the mark never does.
@@ -3897,12 +4540,12 @@ function _makeSidebarItem(s) {
   // scratch identity, an agent that no longer resolves) gets an EMPTY tile, so
   // that row's title still starts where every other row's does.
   const mark = window.agentMark && window.agentMark.el(s);
-  if (mark) li.appendChild(mark);
+  if (mark) link.appendChild(mark);
 
   const label = document.createElement("span");
   label.className = "cloud-chat-list-label";
   label.textContent = s.title || "Untitled chat";
-  li.appendChild(label);
+  link.appendChild(label);
 
   // Live status dot — running · needs your input · finished while you were
   // away · failed. Owned by js/chat_session_status.js so this renderer and
@@ -3925,7 +4568,7 @@ function _makeSidebarItem(s) {
     badge.className = "cloud-chat-surface-badge";
     badge.textContent = "Slack";
     badge.setAttribute("aria-hidden", "true");  // label already names the row
-    li.appendChild(badge);
+    link.appendChild(badge);
   } else if (s.unattended) {
     // Same question as the Slack pill — where did this conversation come from
     // — for the answer "you didn't start it". A scheduled run or a delegation
@@ -3935,7 +4578,7 @@ function _makeSidebarItem(s) {
     badge.className = "chat-origin-badge";
     badge.textContent = "Automated";
     badge.setAttribute("aria-hidden", "true");
-    li.appendChild(badge);
+    link.appendChild(badge);
   }
 
   // Paused badge: shown when the server reports sandbox_paused_at is set,
@@ -3946,7 +4589,7 @@ function _makeSidebarItem(s) {
     pausedBadge.className = "cloud-chat-paused-badge";
     pausedBadge.textContent = "paused";
     pausedBadge.setAttribute("aria-label", "session paused");
-    li.appendChild(pausedBadge);
+    link.appendChild(pausedBadge);
   }
 
   // Pinned-state indicator — not a control (the pin ACTION is in the row menu).
@@ -3958,7 +4601,7 @@ function _makeSidebarItem(s) {
     flag.className = "cloud-chat-pin-flag";
     flag.setAttribute("aria-hidden", "true");
     flag.innerHTML = PIN_SVG;
-    li.appendChild(flag);
+    link.appendChild(flag);
   }
 
   // One "⋮" for all three row actions (Pin/Unpin · Rename · Archive), from the
@@ -4161,7 +4804,11 @@ function markActiveSidebar(chatId) {
   // Both lists: under rail the open conversation may be a pinned one, living in
   // the rail's Pinned section rather than in #chat-list (see loadSidebar).
   for (const li of _sidebarRows()) {
-    li.classList.toggle("is-active", li.dataset.id === chatId);
+    const active = li.dataset.id === chatId;
+    li.classList.toggle("is-active", active);
+    const link = li.querySelector(".cloud-chat-list-link");
+    if (link && active) link.setAttribute("aria-current", "page");
+    else if (link) link.removeAttribute("aria-current");
   }
 }
 
@@ -4417,8 +5064,10 @@ function _syncComposerForRun(meta) {
 }
 
 function _markConversationStarted() {
+  _settleMemoryChoice();
   _sessionHasTurns = true;
   _sessionEmptyConfirmed = false;
+  _syncMemoryControl();
   // A started conversation offers no starter chips (issue #2983).
   _syncArtifactStarterChips(null);
   _syncAgentIdentity();
@@ -4436,6 +5085,7 @@ function _markConversationStarted() {
  * no thread chrome for a transcript that does not exist yet. */
 function _markConversationNotStarted() {
   _sessionHasTurns = false;
+  _syncMemoryControl();
   _syncComposerForRun(null);
   _syncAgentIdentity();
   setThreadTitle(null);
@@ -4500,6 +5150,7 @@ function _syncAgentIdentity() {
   // here is the THREAD badge, which is a different job: it carries the binding
   // for the life of a conversation, once the hero is off screen.
   _renderAgentHero();
+  _syncMemoryControl();
   const badge = $("chat-thread-agent");
   if (!badge) return;
   if (_boundDiscussMeta()) {
@@ -4703,6 +5354,7 @@ function _renderAgentSelectMenu(filter) {
       _pendingAgentId = a.is_default ? null : a.id;
       _pendingAgentPicked = true;
       _syncAgentSelect();
+      _syncMemoryControl();
       _renderAgentHero({ animate: true });
     };
     li.addEventListener("click", choose);
@@ -5527,10 +6179,13 @@ async function _releaseEmptyCurrentSession() {
   }
 }
 
-async function newChat(agentSlug, artifactId, { ask = false } = {}) {
+async function newChat(agentSlug, artifactId, { ask = false, attachUploadIds = [], onAttached = null } = {}) {
+  _flushUserNoteDismissals();
   await _releaseEmptyCurrentSession();
   const body = { surface: "web" };
   if (agentSlug) body.agent_slug = agentSlug;
+  if (_memoryOffForNewChat(agentSlug, artifactId)) body.memory_off = true;
+  if (attachUploadIds.length) body.attach_upload_ids = attachUploadIds;
   if (artifactId) {
     // Seeds a normal, full-tool session that knows which artifact it is
     // about — see `_takeArtifactIdFromUrl` and `app/chat/profile_context.py`.
@@ -5541,6 +6196,8 @@ async function newChat(agentSlug, artifactId, { ask = false } = {}) {
     method: "POST",
     body: JSON.stringify(body),
   });
+  _pendingMemoryOff = false;
+  if (onAttached) onAttached(created.id, created.attached_upload_ids || []);
   // Reset the thread title — a brand-new session has no real title
   // yet, so the empty-state should show the capability panel and not
   // a stale label from the previous conversation.
@@ -5570,6 +6227,8 @@ async function newChat(agentSlug, artifactId, { ask = false } = {}) {
     status: null,
     subject: created.subject || null,
     artifact_chat: created.artifact_chat || null,
+    memory_off: created.memory_off === true,
+    agent_is_default: _isDefaultAgentSlug(agentSlug),
   });
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
@@ -5613,6 +6272,7 @@ async function newChat(agentSlug, artifactId, { ask = false } = {}) {
   // The session this call created — NOT `currentChatId`, which the reader
   // may have re-pointed during the two awaits above. A caller that wants to
   // act on the new conversation (the `/chat?artifact=` prefill) pins to this.
+  _syncMemoryControl();
   return created.id;
 }
 
@@ -5765,6 +6425,8 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   // draw — see `_openGeneration`.
   const gen = _openGeneration;
   $("chat-messages").innerHTML = "";
+  _flushUserNoteDismissals();
+  _resetUserNoteIndex();
   _endToolGroup();
   clearThinkingPlaceholder();
   // The reader just clicked a different conversation and nothing has told
@@ -5853,6 +6515,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     // genuinely has nothing in it, which is the only state
     // `_releaseEmptyCurrentSession` may archive.
     _sessionEmptyConfirmed = true;
+    _adoptSessionMemoryChoice();
     // A conversation with an agent opens with that agent introducing itself —
     // the `greeting` its owner authored in the builder (agents.greeting, v110),
     // which until now was only ever shown in the builder's preview bubble.
@@ -6102,6 +6765,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // Claim this open. Every await below is followed by a check that we are
   // still the newest one; a superseded call returns without touching the
   // transcript, `currentChatId` or `ws`.
+  _userNotesOnConversationChange(chatId, currentChatId);
   const openGen = ++_openGeneration;
   _journeyClaimOpen(openGen);
   const prevSock = ws;
@@ -6453,6 +7117,7 @@ function handleFrame(frame) {
   // server is alive: a late `runner_ready`, another turn's tokens or a
   // co-driver's frames say nothing about THIS submit (Devin Review on
   // #2701; clearing on them lost the draft when the failure came later).
+  if (_HINT_ENDING_FRAME_TYPES.has(frame.type)) clearActivityHint();
   switch (frame.type) {
     case "ready":
     case "runner_ready":
@@ -6535,6 +7200,12 @@ function handleFrame(frame) {
       _noteIncomingActivity();
       appendToken(frame.text);
       break;
+    case "activity":
+      _noteIncomingActivity();
+      if (frame.kind === "tool_input") _sealStreamingSegment();
+      noteActivityHint(frame);
+      setTurnInFlight(true);
+      break;
     case "tool_call":
       _noteIncomingActivity();
       // Data-app preview/refresh/close/credentials tools drive the split
@@ -6553,6 +7224,7 @@ function handleFrame(frame) {
         _sealStreamingSegment();
         break;
       }
+      if (_userNoteToolCall(frame)) break;
       if (frame.tool === "AskUserQuestion") {
         // The question card (question_request frame) IS this tool's UI —
         // the generic "running…" block would just duplicate it. Its
@@ -6572,6 +7244,7 @@ function handleFrame(frame) {
       // an enveloped directive used to miss it and render the "Preview
       // unavailable." fallback — twice per turn (refresh + credentials),
       // with the shareable URL dropped on the floor.
+      if (_userNoteToolResult(frame)) break;
       const result = _unwrapPreviewToolResult(frame.result);
       if (_isPreviewDirective(result)) {
         handlePreviewDirective(result);
@@ -6611,6 +7284,7 @@ function handleFrame(frame) {
       // completed-turn signal, for the same reason).
       _wsReconnectAttempts = 0;
       finalizeAssistantMessage(frame);
+      _renderTurnUserNotes();
       break;
     case "session_renamed":
       applySessionRename(frame);
@@ -6634,6 +7308,7 @@ function handleFrame(frame) {
     // a turn that has stopped is no longer worth offering to be pinged about
     // — and collapse this turn's tool-call cards down to their header line.
     case "cancelled":
+      _resetTurnUserNotes();
       // A turn that stopped before any answer text painted has no first-token
       // time to report; one that stopped after keeps its mark (see `done`).
       _journeyCancel("chat_first_token", ws, { unlessMarked: true });
@@ -6738,6 +7413,7 @@ function handleFrame(frame) {
       // an exception — no trailing assistant_message) must not leave the
       // stream pointers armed, or the next turn appends into this bubble.
       _resetStreamingState();
+      _resetTurnUserNotes();
       // The turn terminator closes `chat_first_token`'s long-task window —
       // its duration was fixed at the first paint. Never marked = cancelled.
       _journeyEndAfterPaint("chat_first_token", ws);
@@ -6829,8 +7505,12 @@ function applySessionRename(frame) {
         label.textContent = title;
       }
     }
-    li.title = title;
-    li.setAttribute("aria-label", `Open ${title}`);
+    const link = li.querySelector(".cloud-chat-list-link");
+    if (link) {
+      const describe = (window.agentMark && window.agentMark.describe) || ((_s, t) => t);
+      link.title = describe(cached || {}, title);
+      link.setAttribute("aria-label", link.title);
+    }
     // The row menu's trigger names the conversation in its accessible label.
     // (Its menu ITEMS don't — they're generic verbs inside a panel already
     // scoped to this row — so there is nothing else here to re-label.)
@@ -7230,6 +7910,7 @@ function renderMessage(m) {
   //: after, so the collapse cap can measure a node that is already in the
   //: document.
   const nodes = [];
+  const reloadedNotes = [];
   let primary = null;
   let tailArticle = null;
 
@@ -7332,6 +8013,7 @@ function renderMessage(m) {
       // markers manager.py stores in place of a real call. Rendering those
       // unconditionally produced `tool: undefined` and an empty fence.
       if (!formatToolCall(tc)) continue;
+      if (_isUserNoteTool(tc.tool)) continue;
       nodes.push(_buildToolCard({ tool: tc.tool, args: tc.args || {}, status: "replayed" }));
     }
   } else {
@@ -7339,6 +8021,10 @@ function renderMessage(m) {
       if (!part) continue;
       if (part.type === "text") {
         pushTextBubble(part.text);
+        continue;
+      }
+      if (part.type === "tool" && _isUserNoteTool(part.tool)) {
+        _collectUserNoteFromPart(part, reloadedNotes);
         continue;
       }
       if (part.type === "tool" && part.tool) {
@@ -7440,6 +8126,7 @@ function renderMessage(m) {
   const idCarrier = primary || nodes[0] || null;
   if (m.id && idCarrier && idCarrier.dataset) idCarrier.dataset.messageId = String(m.id);
   for (const node of _groupConsecutiveToolCards(nodes)) $("chat-messages").appendChild(node);
+  _renderReloadedUserNotes(tailBubble, reloadedNotes);
   if (m.role === "assistant") _markLatestAssistant(tailArticle);
   // Measured after insertion, and against the tail article only: the cards
   // and earlier segments are siblings, not part of the answer's height —
@@ -8416,6 +9103,7 @@ function setTurnInFlight(on, { immediate = false } = {}) {
   // comes and goes many times inside one live turn: clearing the flag on any
   // of those would let a late `ready` frame call off a running turn.
   if (!_turnInFlight) _reattachGuessedTurn = false;
+  if (!_turnInFlight) clearActivityHint();
   syncActivityIndicator({ immediate });
   // Complaint 2 on #2156: the indicator at the foot of the transcript is
   // invisible to the one reader who most needs it — whoever scrolled up to
@@ -8491,7 +9179,9 @@ function showThinkingPlaceholder() {
   body.innerHTML =
     '<span class="msg-thinking-dot"></span>' +
     '<span class="msg-thinking-dot"></span>' +
-    '<span class="msg-thinking-dot"></span>';
+    '<span class="msg-thinking-dot"></span>' +
+    '<span class="msg-thinking-label"></span>';
+  _syncThinkingLabel();
   $("chat-messages").appendChild(thinkingEl);
   maybeScrollToBottom();
 }
@@ -8500,6 +9190,35 @@ function clearThinkingPlaceholder() {
   if (!thinkingEl) return;
   thinkingEl.remove();
   thinkingEl = null;
+}
+
+
+let _activityHint = null;
+
+function _becomesAToolCard(tool) {
+  return tool !== "AskUserQuestion" && !_isPreviewTool(tool);
+}
+
+function noteActivityHint(frame) {
+  const tool = frame && frame.kind === "tool_input" && typeof frame.tool === "string" ? frame.tool : "";
+  _activityHint = tool && _becomesAToolCard(tool) ? tool : null;
+  _syncThinkingLabel();
+}
+
+function clearActivityHint() {
+  if (_activityHint === null) return;
+  _activityHint = null;
+  _syncThinkingLabel();
+}
+
+function _activityLabel() {
+  return _activityHint ? `${_toolLabel(_activityHint, null)}…` : "Thinking…";
+}
+
+function _syncThinkingLabel() {
+  if (!thinkingEl) return;
+  const label = thinkingEl.querySelector(".msg-thinking-label");
+  if (label) label.textContent = _activityLabel();
 }
 
 // Streaming state — captured per turn so finalize knows what to
@@ -8875,6 +9594,7 @@ function _flushStreamingTail() {
  *  turn may never even get a done); all are no-ops after a normal finalize
  *  because the pointers are already null, so nothing double-attaches. */
 function _resetStreamingState() {
+  clearActivityHint();
   _flushStreamingTail();
   const article = currentAssistantArticle;
   const body = currentAssistantBody;
@@ -9232,6 +9952,7 @@ const _TOOL_LABELS = {
   Write: "Writing a file",
   Edit: "Editing a file",
   Glob: "Listing files",
+  remember: "Proposing a note",
   Grep: "Searching files",
   // Both names of the SDK's subagent-dispatch tool: `Task` is what the engine
   // puts in the SDK's tool list, `Agent` what the model emits when it calls it
@@ -11419,7 +12140,7 @@ async function _releaseSwappedEmptySession(confirmedEmpty) {
   }
 }
 
-async function ensureWsReady(swapAgent = false, releaseLeaving = false) {
+async function ensureWsReady(swapAgent = false, releaseLeaving = false, attachments = []) {
   // A pick made on the landing beats an EMPTY session sitting under it.
   //
   // `swapAgent` is DECIDED BY THE CALLER, and it has to be. The condition is
@@ -11449,12 +12170,18 @@ async function ensureWsReady(swapAgent = false, releaseLeaving = false) {
   // session against the cap, where the alternative is archiving a conversation
   // that may have turns nobody managed to load.
   if (swapAgent) {
+    const carried = _readyUploadIds(attachments);
     if (ws) { ws.close(); ws = null; }
     // Release the session we are leaving BEFORE creating its replacement —
     // `newChat` would try, but its own helper reads `_sessionHasTurns`,
     // which the caller has already set (see `_releaseSwappedEmptySession`).
     await _releaseSwappedEmptySession(releaseLeaving);
-    await newChat(_pendingAgentSlug || undefined);
+    await newChat(_pendingAgentSlug || undefined, undefined, {
+      attachUploadIds: carried.map((item) => item.uploadId),
+      onAttached: (chatId, attachedIds) => {
+        for (const item of carried) if (attachedIds.includes(item.uploadId)) item.uploadChatId = chatId;
+      },
+    });
   } else if (ws && ws.readyState === 1) {
     return;
   } else if (currentChatId) {
@@ -11544,6 +12271,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // One composer send at a time while the composer is held (TEAG-205): Enter,
   // a chip or a starter would otherwise start a second submit beside it.
   if (_composerHeld && !keepComposer) return;
+  _flushUserNoteDismissals();
   const submitId = givenId || _newSubmitId();
   const picker = window.ChatArtifactPicker || null;
   // Over the artifact cap (a restore that must not drop anything can take the
@@ -11606,7 +12334,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // made on the landing was dropped, the message running under whatever agent
   // the eagerly-created session already had. Order is the bug; capturing here
   // is the fix.
-  const swapAgent = !!currentChatId && !_sessionHasTurns && _pendingPickChangesAgent();
+  const swapAgent = !!currentChatId && !_sessionHasTurns && (_pendingPickChangesAgent() || _memoryOffDiffers(_memorySessionRow()));
   // Captured for the same reason: whether this is a conversation that already
   // has turns decides below whether the composer is held or cleared.
   const hadTurns = _sessionHasTurns;
@@ -11677,7 +12405,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   const heldChatId = currentChatId;
   try {
     _resetWsReconnect();
-    await ensureWsReady(swapAgent, releaseLeaving);
+    await ensureWsReady(swapAgent, releaseLeaving, pendingAttachments);
     submitChatId = currentChatId;
     afterMessageId = _lastPersistedMessageId();
     if (holdComposer && submitChatId !== heldChatId) {
@@ -11692,6 +12420,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
       _restoreSelection();
       return;
     }
+    if (pendingAttachments.length) await _carryUploadsToChat(pendingAttachments, submitChatId);
     if (holdComposer) _releaseComposer(ta, text);
     // The socket is up but the message has not left the tab: the runner may
     // still be booting. The draft keeps it until the send, or a not-sent row,
@@ -12213,7 +12942,7 @@ function _restoreRefusedSubmit(id) {
     ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n\n" + text : text;
     autosizeComposer();
   }
-  for (const f of files) ChatAttachments.addUploaded({ uploadName: f.uploadName, path: f.path, kind: f.kind });
+  for (const f of files) ChatAttachments.addUploaded({ uploadName: f.uploadName, path: f.path, kind: f.kind, uploadChatId: p.chatId });
   if (picker && arts.length) picker.restore(arts);
   if (p.selection) _restoreDockSelection(p.selection);
   return true;
@@ -12341,6 +13070,7 @@ async function startNewChatFromGesture() {
   // where the hero is already hidden and the call did nothing. `newChat`
   // draws the new session's landing the moment the create returns.
   const journey = _journeyStart("chat_new");
+  _pendingMemoryOff = false;
   try {
     await newChat();
   } catch (err) {
@@ -13274,7 +14004,9 @@ const ChatAttachments = (() => {
       if (res.ok) {
         const data = await res.json();
         item.status = "ready";
+        item.uploadChatId = chatId;
         item.path = data.workspace_path || `uploads/${item.uploadName}`;
+        item.uploadId = data.upload_id || null;
         // Set only when the server decided this file cannot reach an
         // already-running engine-backed sandbox mid-conversation (TEAG-95) —
         // surfaced next to the chip so the user learns it before sending,
@@ -13356,7 +14088,7 @@ const ChatAttachments = (() => {
    *  Returns false (with the same toast ``add()`` shows) when the strip is
    *  already full — the file is on the server either way, only the chip is
    *  refused. */
-  function addUploaded({ uploadName, path, kind, deliveryWarning = null }) {
+  function addUploaded({ uploadName, path, kind, deliveryWarning = null, uploadChatId = null }) {
     if (_items.length >= MAX_ITEMS) {
       showToast(`Up to ${MAX_ITEMS} attachments per message.`, "warn");
       return false;
@@ -13366,6 +14098,7 @@ const ChatAttachments = (() => {
       id: `att-${_seq}`,
       file: null,
       uploadName,
+      uploadChatId,
       kind,
       status: "ready",
       path,
@@ -14204,6 +14937,7 @@ if (_recoveredDraftAttachments.length) {
             path: data.workspace_path || `uploads/${uploadName}`,
             kind: "data",
             deliveryWarning: data.delivery_warning || null,
+            uploadChatId: chatId,
           });
         } else {
           let msg = "Upload failed.";
@@ -14531,6 +15265,7 @@ if (_recoveredDraftAttachments.length) {
             path: data.workspace_path || `uploads/${uploadName}`,
             kind,
             deliveryWarning: data.delivery_warning || null,
+            uploadChatId: chatId,
           });
         } else {
           let msg = "Upload failed.";
@@ -14710,6 +15445,7 @@ if (_recoveredDraftAttachments.length) {
         {
           id: `att-existing-${data.id}`,
           uploadName: data.filename,
+          uploadChatId: chatId,
           path: `uploads/${data.filename}`,
           kind: ChatAttachments._pure.kindFor(data.filename, ""),
           status: "ready",
@@ -16069,6 +16805,7 @@ if (_recoveredDraftAttachments.length) {
   // the restore awaits it (an empty session's greeting is read from it) rather
   // than the resolved placeholder.
   initAgentSelect();
+  _syncMemoryControl();
   // #1973: a `?session=` deep link (which is also what a refresh of an open
   // conversation is) starts restoring HERE — before the sidebar fetch, before
   // the dashboard wiring — so the pre-conversation hero never shows for a
@@ -16183,6 +16920,7 @@ if (_recoveredDraftAttachments.length) {
     } else {
       hideCapabilities();
       const _composerGenAtStart = _composerInputGen;
+      _pendingMemoryOff = false;
       newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)
         .then((sessionId) => { if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart); })
         .catch((err) => {

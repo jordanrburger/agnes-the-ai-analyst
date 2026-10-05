@@ -106,6 +106,12 @@ def _gate_wallet() -> bool:
     return bool(switch_value("wallet"))
 
 
+def _gate_chat_user_memory() -> bool:
+    from app.chat.user_memory import chat_user_memory_available
+
+    return chat_user_memory_available()
+
+
 def _gate_artifacts_list_preview() -> bool:
     from app.api.ui_previews import preview_enabled
 
@@ -130,6 +136,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "mcp_connector_ui": _gate_mcp_connector_ui,
     "news": _gate_news,
     "wallet": _gate_wallet,
+    "chat_user_memory": _gate_chat_user_memory,
 }
 
 

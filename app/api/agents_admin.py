@@ -41,6 +41,7 @@ from app.auth_context import AuthContext, build_auth_context
 from app.chat.agent_display import initials as agent_initials
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
+from src.knowledge_directive_scan import scan_for_agent_directives
 from src.object_store import object_store
 from src.repositories import (
     RequiresPostgresBackend,
@@ -1388,11 +1389,12 @@ async def create_agent_token(
 # Memory management — inspect/approve/archive/delete (agent-api V1c Task 5)
 # ---------------------------------------------------------------------------
 
-_MEMORY_ACTIONS = frozenset({"approve", "archive"})
+_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert"})
 
 
 class MemoryActionRequest(BaseModel):
     action: str
+    content: str | None = None
 
 
 def _in_budget_ids(agent_id: str) -> set:
@@ -1419,6 +1421,10 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
         "created_at": str(row["created_at"]) if row.get("created_at") is not None else None,
         "activated_at": str(row["activated_at"]) if row.get("activated_at") is not None else None,
         "archived_at": str(row["archived_at"]) if row.get("archived_at") is not None else None,
+        "origin": row.get("origin"),
+        "reason": row.get("reason"),
+        "replaces_id": row.get("replaces_id"),
+        "flags": [finding.to_dict() for finding in scan_for_agent_directives(row["content"])],
     }
     # Only meaningful for active rows — pending/archived memories never
     # materialize into a spawn regardless of budget, so the key is omitted
@@ -1468,7 +1474,7 @@ async def update_agent_memory(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     _load_agent(agent_id, user, conn, require_owner=True)
-    _load_agent_memory(agent_id, memory_id)
+    target = _load_agent_memory(agent_id, memory_id)
 
     if payload.action not in _MEMORY_ACTIONS:
         raise _err(
@@ -1477,12 +1483,38 @@ async def update_agent_memory(
             f"action must be one of {sorted(_MEMORY_ACTIONS)}, got '{payload.action}'",
         )
 
+    if payload.content is not None and payload.action != "approve":
+        raise _err(400, "content_not_allowed", "content can only be sent with the approve action")
+    if payload.content is not None and target["status"] != "pending":
+        raise _err(409, "memory_not_pending", "Only a pending note can be approved with edited text")
+    if payload.content is not None:
+        from app.api.agent_memory import current_memory_config, validate_note_content
+
+        refusal = validate_note_content(payload.content, current_memory_config())
+        if refusal == "empty_content":
+            raise _err(400, refusal, "The note text cannot be empty")
+        if refusal == "memory_too_large":
+            raise _err(413, refusal, "The note text is too long")
+
+    if payload.action == "revert" and target["status"] != "active":
+        raise _err(409, "memory_not_active", "Only an active note can be returned to a proposal")
+
     repo = agent_memories_repo()
-    if payload.action == "approve":
-        repo.approve(memory_id)
+    audit_params: dict[str, Any] = {"agent_id": agent_id}
+    if payload.action == "revert":
+        repo.revert(memory_id)
+        if target.get("replaces_id"):
+            audit_params["replaces_id"] = target["replaces_id"]
+    elif payload.action == "approve":
+        repo.approve(memory_id, content=payload.content)
+        if payload.content is not None:
+            audit_params["edited"] = True
+            audit_params["content_length"] = len(payload.content)
+        if target.get("replaces_id"):
+            audit_params["replaces_id"] = target["replaces_id"]
     else:
         repo.archive(memory_id)
-    _audit(user["id"], f"agent.memory.{payload.action}", memory_id, {"agent_id": agent_id})
+    _audit(user["id"], f"agent.memory.{payload.action}", memory_id, audit_params)
 
     updated = repo.get(memory_id)
     assert updated is not None  # just mutated above, same transaction/connection
