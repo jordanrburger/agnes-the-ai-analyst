@@ -113,3 +113,27 @@ run "a_disabled_engine_vm_key_is_not_granted" {
     error_message = "a per-VM E2B key on a VM without the engine must not be granted"
   }
 }
+
+run "a_key_shared_with_the_dispatcher_is_granted_once" {
+  command = plan
+
+  variables {
+    dispatcher_image            = "example.registry/dispatcher:1"
+    dispatcher_policies         = "example"
+    dispatcher_key_secret       = "example-dev-kai-e2b"
+    dispatcher_vertex_sa_secret = "example-dispatcher-sa"
+    dev_instances = [
+      {
+        name                     = "agnes-dev"
+        kai_agent_enabled        = true
+        dispatcher_enabled       = true
+        kai_agent_e2b_key_secret = "example-dev-kai-e2b"
+      },
+    ]
+  }
+
+  assert {
+    condition     = contains(local.dispatcher_secrets, "example-dev-kai-e2b") && !contains(local.kai_agent_secrets, "example-dev-kai-e2b")
+    error_message = "a secret the dispatcher already grants must not get a second identical binding from the engine"
+  }
+}

@@ -217,7 +217,7 @@ locals {
   kai_agent_secrets = local.kai_agent_any_enabled ? setsubtract(toset(compact(concat([
     var.kai_agent_jwt_secret,
     var.kai_agent_e2b_key_secret,
-  ], [for inst in local.all_instances : inst.kai_agent_e2b_key_secret if inst.kai_agent_enabled]))), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets))) : toset([])
+  ], [for inst in local.all_instances : inst.kai_agent_e2b_key_secret if inst.kai_agent_enabled]))), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), local.dispatcher_secrets, local.per_instance_oauth_secrets)) : toset([])
 
   # What each VM's startup script receives as `runtime_secret_env`: the
   # module-wide map plus the instance's own, the latter winning.
