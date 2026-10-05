@@ -19,16 +19,37 @@
   compares the extract's attach target with the resolved data project and
   detaches the service BigQuery source while they differ, so a query on a
   BigQuery service view fails until the rebuild lands.
+- **An extract built before this release keeps serving BigQuery service views
+  after the upgrade and is rewritten at startup.** Its attach target names
+  only the data project; it matches while that project is unchanged, even
+  when a separate billing project resolves, and every process queues an
+  `analytics-rebuild` job at startup that rewrites it with the billing
+  project.
 - **Keboola auto-discovery no longer overwrites a table registered under the
   same id after its plan was built.** The row is skipped and counted in
   `skipped`. Registering a table re-checks its id under the table lock and
   answers 409 when another registration landed first.
-- **BREAKING** **`POST /api/query/hybrid` now refuses calls to `bigquery_query`,
-  `bigquery_scan`, `query` and `query_table`** (`Blocked SQL pattern`): a SQL
-  string built at run time cannot be checked.
-- **A credential minted for one chat session can no longer drive a different
-  session.** Its messages, approvals, questions, chat tickets and join
-  tickets for another session answer `403 session_credential_mismatch`.
+- **BREAKING** **`POST /api/query/hybrid` now also refuses calls to
+  `bigquery_query`, `bigquery_scan`, `bigquery_execute`, `bigquery_jobs` and
+  `query`** (`Blocked SQL pattern`, `blocked_keyword` names the function): a
+  SQL string built at run time cannot be checked. `query_table` was already
+  refused.
+- **BREAKING** **A credential minted for one chat session can no longer drive
+  a different session, on every instance.** Its messages, approvals,
+  questions, chat tickets and join tickets for another session answer
+  `403 session_credential_mismatch`, whether or not the instance reads any
+  source with delegated credentials.
+- **BREAKING** **Direct-path refusals no longer name registered tables the
+  caller cannot read.** `registered_as` is gone from `bq_path_access_denied`,
+  `sf_path_access_denied`, `kbc_path_access_denied` and
+  `databricks_access_denied` (whose `message` now names the path as written).
+  A path whose policied registered row the caller is not granted answers
+  `bq_path_access_denied`, `sf_path_access_denied`, `kbc_path_access_denied`
+  or `databricks_access_denied` instead of `bq_path_policied`,
+  `sf_path_policied`, `kbc_path_policied` or `dbx_path_policied`; the
+  `*_path_policied` answers, still carrying `registered_as`, remain for a
+  policied row the caller is granted. `500 policy_error` carries `table` only
+  when the caller is granted that table.
 - **The artifact reader-host handoff and embed codes refuse chat-session and
   MCP-connector tokens** (`403 handoff_needs_session`,
   `403 embed_codes_interactive_only`). Open the artifact in your own
@@ -40,18 +61,12 @@
 - **A non-admin query is refused when Agnes cannot list the attached source
   catalogs** (`503 catalog_gate_unavailable`). It used to skip the check that
   stops a query naming an un-granted source catalog directly and run anyway.
-- **A BigQuery `bq_path_access_denied` refusal no longer names the registered
-  table behind a path the caller has no grant on** (it used to carry
-  `registered_as`).
-- **Direct-path refusals name only tables the caller is granted.** A
-  BigQuery `bq_path_policied` refusal matches the path's full physical target
-  (project included) against the caller's granted rows, so an ungranted
-  policied row in another project no longer blocks the caller's own table or
-  appears in the answer. A policy that fails on a table the caller is not
-  granted answers like any table they cannot read, not `500 policy_error`
-  with its id. Snowflake, Keboola and Databricks path refusals
-  (`sf_path_access_denied`, `kbc_path_access_denied`,
-  `databricks_access_denied`) no longer carry `registered_as`.
+- **A BigQuery `bq_path_policied` refusal matches the path's full physical
+  target (project included) against the caller's granted rows**, so an
+  ungranted policied row in another project no longer blocks the caller's own
+  table or appears in the answer. A policy that fails on a table the caller
+  is not granted answers like any table they cannot read
+  (`403 bq_path_access_denied` for a BigQuery path).
 
 ### Internal
 - No Alembic revision. The chat-session binding helpers live in

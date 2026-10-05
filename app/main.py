@@ -1538,6 +1538,13 @@ async def lifespan(app):
     except Exception:
         logger.exception("BQ startup config validation crashed (non-fatal)")
 
+    try:
+        from src.orchestrator import queue_bigquery_attach_rewrite_if_drifted
+
+        queue_bigquery_attach_rewrite_if_drifted()
+    except Exception:
+        logger.exception("BigQuery extract drift check at startup failed (non-fatal)")
+
     # Microsoft Entra ID: a tenant that fails the single-tenant check leaves
     # the provider unavailable (the login button silently disappears), and an
     # available provider without auth.allowed_domain has no identity boundary

@@ -185,6 +185,52 @@ def test_the_legacy_reader_withholds_an_extract_billing_another_project(service_
         conn.close()
 
 
+def test_an_attach_url_written_before_billing_projects_were_recorded_still_matches():
+    from connectors.bigquery.access import BqProjects, attach_url_matches
+
+    split = BqProjects(billing="bill-proj", data="data-proj")
+    same = BqProjects(billing="data-proj", data="data-proj")
+
+    assert attach_url_matches("project=data-proj", split)
+    assert attach_url_matches("project=data-proj billing_project=bill-proj", split)
+    assert attach_url_matches("project=data-proj", same)
+    assert not attach_url_matches("project=data-proj billing_project=old-bill", split)
+    assert not attach_url_matches("project=data-proj billing_project=old-bill", same)
+    assert not attach_url_matches("project=other-proj", split)
+    assert not attach_url_matches("project=other-proj billing_project=bill-proj", split)
+    assert not attach_url_matches("", split)
+    assert not attach_url_matches(None, split)
+    assert not attach_url_matches("project=data-proj", None)
+
+
+def test_the_legacy_reader_keeps_a_pre_upgrade_extract_once_a_billing_project_resolves(service_mode, monkeypatch):
+    from src.db import get_analytics_db_readonly
+
+    _write_bq_extract(service_mode, "project=data-proj")
+    _resolve_projects(monkeypatch, data="data-proj", billing="bill-proj")
+
+    conn = get_analytics_db_readonly()
+    try:
+        assert _bq_target(conn) == "data-proj"
+        assert _bq_secrets(conn) == ["bq_secret_bq"]
+    finally:
+        conn.close()
+
+
+def test_the_legacy_reader_still_withholds_a_pre_upgrade_extract_on_another_data_project(service_mode, monkeypatch):
+    from src.db import get_analytics_db_readonly
+
+    _write_bq_extract(service_mode, "project=old-proj")
+    _resolve_projects(monkeypatch, data="data-proj", billing="bill-proj")
+
+    conn = get_analytics_db_readonly()
+    try:
+        assert _bq_target(conn) is None
+        assert _bq_secrets(conn) == []
+    finally:
+        conn.close()
+
+
 @pytest.fixture
 def ducklake_reader(service_mode, monkeypatch):
     if not _ducklake_available():
@@ -319,6 +365,25 @@ def test_the_ducklake_reader_withholds_a_moved_billing_project(ducklake_reader, 
         assert _bq_target(reader) is None
     finally:
         reader.close()
+
+
+def test_the_ducklake_reader_keeps_a_pre_upgrade_extract_once_a_billing_project_resolves(
+    ducklake_reader, service_mode, monkeypatch
+):
+    _write_bq_extract(service_mode, "project=data-proj")
+    _resolve_projects(monkeypatch, data="data-proj", billing="bill-proj")
+
+    assert _read_target(ducklake_reader) == "data-proj"
+    assert _bq_secrets(ducklake_reader._read_conn) == ["bq_secret_bq"]
+
+
+def test_the_ducklake_writer_keeps_a_pre_upgrade_extract_once_a_billing_project_resolves(
+    ducklake_reader, service_mode, monkeypatch
+):
+    extracts = _write_bq_extract(service_mode, "project=data-proj")
+    _resolve_projects(monkeypatch, data="data-proj", billing="bill-proj")
+
+    assert _sync_writer(ducklake_reader, extracts) == "data-proj"
 
 
 def _sync_writer(ds, extracts: Path) -> str | None:
