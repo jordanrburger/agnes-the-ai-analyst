@@ -338,7 +338,7 @@ def _is_auth_failure(step: dict) -> bool:
 # `check exit=1`), so under an auth failure they are counted, not listed.
 # Any OTHER failing step — a CLI install that rolled back, an unwritable
 # config dir — is not something `agnes auth login` fixes and stays named.
-_CREDENTIAL_STAGES = frozenset({"workspace", "marketplace", "pull", "push", "global"})
+_CREDENTIAL_STAGES = frozenset({"workspace", "marketplace", "pull", "push", "global", "private-removal"})
 
 
 def _auth_failure_line(steps: list[dict]) -> Optional[str]:
