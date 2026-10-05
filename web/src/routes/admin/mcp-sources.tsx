@@ -102,7 +102,7 @@ function MCPSourcesRoute() {
         onChange: setFilter,
         matches: matchesFilter,
       }}
-      primaryAction={{ label: '+ Add MCP source', href: '/admin/mcp-sources/new' }}
+      primaryAction={{ label: '+ Add MCP source', href: '/admin/mcp-sources/new?from=admin' }}
       body={{
         columns: MCP_SOURCE_COLUMNS,
         rowKey: (s) => s.id,
@@ -115,7 +115,8 @@ function MCPSourcesRoute() {
             <>
               <div className="big">No MCP sources registered</div>
               <div>
-                <a href="/admin/mcp-sources/new">Add an MCP source</a> to connect your first server.
+                <a href="/admin/mcp-sources/new?from=admin">Add an MCP source</a> to connect your
+                first server.
               </div>
             </>
           ),

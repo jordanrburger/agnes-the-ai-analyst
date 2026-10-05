@@ -2920,7 +2920,7 @@
   {# `hidden` on a section whose tab is not the active one — see the note on
      the count below. Written AFTER `data-lib-sec` so the attribute order the
      section-order guard matches on is untouched. #}
-  <section class="fbar-group lib-group" data-lib-sec="{{ sec.key }}"{% if sec.tab != library_active_tab %} hidden{% endif %}{% if sec.key == 'recipe' %} id="recipes"{% endif %}
+  <section class="fbar-group lib-group" data-lib-sec="{{ sec.key }}"{% if sec.tab != library_active_tab %} hidden{% endif %}{% if sec.key == 'recipe' %} id="recipes"{% else %} id="lib-sec-{{ sec.key }}"{% endif %}
            style="--lib-kind: var(--ds-kind-{{ sec.kind }}); --lib-kind-soft: var(--ds-kind-{{ sec.kind }}-soft);">
     {# The band is the block host of the shared component (`.fbar-groupband`),
        sticky at the top of its own section so the group you are reading stays

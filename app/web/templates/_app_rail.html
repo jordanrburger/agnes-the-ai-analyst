@@ -1314,7 +1314,7 @@
 {% if named_browse_destinations %}
 {{ _sp('Marketplace', '/marketplace', 'Page', 'plugins skills install') }}{{ _sp('Data packages', '/data-packages', 'Page', 'tables datasets') }}{{ _sp('Memory', '/memory', 'Page', 'knowledge facts') }}
 {% else %}
-{{ _sp('Library › Data packages', '/library?section=data_package', 'Page', 'tables datasets') }}{{ _sp('Library › Memory', '/library?section=memory_domain', 'Page', 'knowledge facts') }}{{ _sp('Library › Skills', '/library?section=skill', 'Page') }}{{ _sp('Library › Plugins', '/library?section=plugin', 'Page') }}{{ _sp('Library › Recipes', '/library?section=recipe', 'Page', 'queries analyses') }}{{ _sp('Library › Connections', '/library?section=mcp_source', 'Page', 'mcp tools servers') }}{{ _sp('Marketplace', '/library?scope=available', 'Page', 'plugins skills install browse') }}
+{{ _sp('Library › Data packages', '/library?section=data_package#lib-sec-data_package', 'Page', 'tables datasets') }}{{ _sp('Library › Memory', '/library?section=memory_domain#lib-sec-memory_domain', 'Page', 'knowledge facts') }}{{ _sp('Library › Skills', '/library?section=skill#lib-sec-skill', 'Page') }}{{ _sp('Library › Plugins', '/library?section=plugin#lib-sec-plugin', 'Page') }}{{ _sp('Library › Recipes', '/library?section=recipe#recipes', 'Page', 'queries analyses') }}{{ _sp('Library › Connections', '/library?section=mcp_source#lib-sec-mcp_source', 'Page', 'mcp tools servers') }}{{ _sp('Marketplace', '/library?scope=available', 'Page', 'plugins skills install browse') }}
 {% endif %}
 {% if can_wallet %}{{ _sp('Wallet', '/wallet', 'Page', 'balance purchases spending') }}{% endif %}
 {{ _sp('Activity center', '/me/activity', 'Account', 'usage history my activity') }}

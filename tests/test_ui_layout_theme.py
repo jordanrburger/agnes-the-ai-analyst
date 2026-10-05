@@ -1712,7 +1712,7 @@ class TestRailHelpMenuAndAccountMenu:
         with it, one row away from a `+` that did not."""
         js = Path("app/web/static/js/rail_menu.js").read_text()
         assert "[data-chats-flyout-new]" in js
-        block = js.split("[data-chats-flyout-new]", 1)[1].split("}\n", 1)[0]
+        block = js.split('var flyoutNew = chatsPanel.querySelector("[data-chats-flyout-new]")', 1)[1].split("}\n", 1)[0]
         assert 'window.location.pathname === "/chat"' in block
         assert "inPlaceNew.click()" in block
 

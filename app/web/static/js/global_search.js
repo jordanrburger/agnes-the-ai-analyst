@@ -430,6 +430,7 @@
     if (searching) setStatus("Searching…");
     else if (terms.length && server.failed && server.query === query) setStatus("Some results could not be loaded. Try again.");
     else if (!rows.length) setStatus(terms.length ? "No matches." : "Nothing to show yet.");
+    else if (terms.length && rows.every((r) => r.ask)) setStatus("No matches.");
     else setStatus("");
     const keep = previous ? rows.findIndex((r) => r.key === previous) : -1;
     setActive(keep >= 0 ? keep : 0, false);

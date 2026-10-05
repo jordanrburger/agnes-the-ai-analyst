@@ -15952,6 +15952,11 @@ if (_recoveredDraftAttachments.length) {
     // Dashboard empty state — the Agnes input is the page's main affordance.
     _composer.focus();
   }
+  if (_seededQ && window.history && window.history.replaceState) {
+    const _withoutQ = new URL(window.location.href);
+    _withoutQ.searchParams.delete("q");
+    window.history.replaceState(window.history.state, "", _withoutQ.pathname + _withoutQ.search + _withoutQ.hash);
+  }
   // The composer is usable from here: its handlers were wired as the module
   // evaluated, and this is the last synchronous step of the bootstrap before
   // it waits on the sidebar, which the composer does not need.

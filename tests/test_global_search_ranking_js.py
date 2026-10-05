@@ -160,3 +160,21 @@ def test_the_group_holding_the_title_match_leads():
     groups = _groups("Partner Meeting Pack", agents=agents, server=server)
     assert _first_row(groups)["title"] == "Partner Meeting Pack: October"
     assert [g["label"] for g in groups][:2] == ["Artifacts", "Agents"]
+
+
+def test_the_flyout_moves_focus_inside_when_it_opens():
+    js = (ROOT / "app" / "web" / "static" / "js" / "rail_menu.js").read_text(encoding="utf-8")
+    flyout = js.split("var flyout = wire({", 1)[1].split("});", 1)[0]
+    assert "onOpen" in flyout and "first.focus()" in flyout
+
+
+def test_a_query_with_only_the_ask_row_still_says_no_matches():
+    js = SEARCH_JS.read_text(encoding="utf-8")
+    assert 'rows.every((r) => r.ask)) setStatus("No matches.")' in js
+
+
+def test_the_prefilled_question_leaves_the_address_bar():
+    js = (ROOT / "app" / "web" / "static" / "js" / "chat.js").read_text(encoding="utf-8")
+    seeded = js.split('const _seededQ = new URLSearchParams(window.location.search).get("q");', 1)[1].split("_journeyEndAfterPaint", 1)[0]
+    assert '_withoutQ.searchParams.delete("q")' in seeded
+    assert "history.replaceState" in seeded

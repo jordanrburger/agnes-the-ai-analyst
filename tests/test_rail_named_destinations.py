@@ -595,7 +595,7 @@ class TestFlatRailWithoutChat:
     def test_recipes_anchor_exists_for_the_section_redirect(self):
         # `/library?section=recipe` → `/data-packages#recipes`; the fragment needs a target.
         lib = Path("app/web/templates/library.html").read_text(encoding="utf-8")
-        assert "{% if sec.key == 'recipe' %} id=\"recipes\"{% endif %}" in lib
+        assert "{% if sec.key == 'recipe' %} id=\"recipes\"{% else %}" in lib
 
     def test_data_packages_empty_state_speaks_to_the_admin(self):
         from app.web.browse_destinations import DATA_PACKAGES

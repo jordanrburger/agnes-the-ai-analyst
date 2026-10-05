@@ -449,6 +449,10 @@
         // flyout is a CLASS on the region instead (`.is-open`, rail.css), which
         // the core already toggles for every surface.
         usesHidden: false,
+        onOpen: function () {
+          var first = chatsPanel.querySelector("[data-chats-flyout-new]");
+          if (first) first.focus();
+        },
         onToggle: function (open) {
           if (!open) {
             chatsPanel.style.top = "";
