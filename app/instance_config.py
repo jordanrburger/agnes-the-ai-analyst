@@ -4,7 +4,10 @@ import logging
 import math
 import os
 import re
-from typing import Any
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Any, Final
 
 from src.scheduler import parse_duration_minutes
 
@@ -736,8 +739,10 @@ def get_public_url() -> str:
     """Absolute base URL of this instance (scheme + host, no trailing slash).
 
     Resolution order: ``PUBLIC_URL`` env var (Terraform-friendly, overrides
-    everything) > ``server.public_url`` in instance.yaml > ``""`` (unset).
-    The env-overrides-yaml shape mirrors :func:`get_home_route`.
+    everything) > ``server.public_url`` in instance.yaml > the pinned origin
+    of :func:`app.auth.public_url.pinned_public_base_url` (``AGNES_BASE_URL``,
+    then ``SERVER_URL``, which the instance module writes at boot) > ``""``
+    (unset). The env-overrides-yaml shape mirrors :func:`get_home_route`.
 
     Needed by surfaces that have no inbound HTTP request to derive the host
     from — notably the Slack bot, which runs over Socket Mode and must mint
@@ -745,8 +750,33 @@ def get_public_url() -> str:
     fall back to a root-relative path when this is empty, so an unset value
     degrades gracefully rather than crashing.
     """
-    raw = os.environ.get("PUBLIC_URL") or get_value("server", "public_url", default="")
-    return (raw or "").strip().rstrip("/")
+    raw = (os.environ.get("PUBLIC_URL") or get_value("server", "public_url", default="") or "").strip()
+    if raw:
+        return raw.rstrip("/")
+    return _pinned_public_origin()
+
+
+def _pinned_public_origin() -> str:
+    """``AGNES_BASE_URL`` / ``SERVER_URL`` when it is an absolute http(s) URL, else ``""``.
+
+    Compose files carry ``SERVER_URL`` as a bare ``host:port`` too. That value
+    is not used: callers append a path to it and some trust it as an origin
+    (artifact ``frame-ancestors``, the OAuth ``redirect_uri``), so guessing its
+    scheme could hand them a transport the host does not serve. Unset is what
+    they already handle, loudly where it matters (``HandoffUnavailable``).
+    """
+    from urllib.parse import urlsplit
+
+    from app.auth.public_url import pinned_public_base_url
+
+    pinned = (pinned_public_base_url() or "").strip().rstrip("/")
+    try:
+        parts = urlsplit(pinned)
+    except ValueError:
+        return ""
+    if parts.scheme in ("http", "https") and parts.netloc:
+        return pinned
+    return ""
 
 
 def get_gws_oauth_credentials() -> dict:
@@ -2368,6 +2398,7 @@ def get_theme_css_overrides() -> dict[str, str]:
     theme = get_theme()
     if not isinstance(theme, dict):
         return overrides
+    operator_fills: dict[str, str] = {}
     for key, value in theme.items():
         if not value or key == "font_url":
             continue
@@ -2387,7 +2418,66 @@ def get_theme_css_overrides() -> dict[str, str]:
             continue
         for css_var in css_vars:
             overrides[css_var] = cleaned
+        operator_fills[key] = cleaned
+    if "primary" in operator_fills:
+        # The label on the fill follows the operator's fill in every theme:
+        # otherwise a dark theme's own label (dark, for its lightened green)
+        # would land on a dark operator primary.
+        primary, hover = operator_fills["primary"], operator_fills.get("primary_dark")
+        ink = _primary_ink_for(primary)
+        overrides["--ds-primary-ink"] = ink
+        button_hover = _primary_button_hover_for(primary, ink, hover)
+        if button_hover is not None:
+            overrides["--ds-primary-hover"] = button_hover
     return overrides
+
+
+# The two labels a primary fill can take: the light themes' white, and the
+# dark themes' canvas colour (`--ds-primary-ink` in design-tokens.css's
+# `:root[data-theme="dark"]` block).
+_PRIMARY_INKS: Final = ("#ffffff", "#0c1224")
+
+
+def _primary_ink_for(fill: str) -> str:
+    """The label for an operator ``theme.primary``: white, the label every
+    operator primary had before the dark themes set their own, unless white
+    misses AA (4.5:1) on the fill and the dark label reads better. A fill that
+    is not a plain hex colour (``rgb(...)``, a named colour) cannot be
+    measured, so it keeps white."""
+    from app.branding import contrast_ratio, hex_to_rgb_triplet
+
+    white = _PRIMARY_INKS[0]
+    try:
+        rgb = hex_to_rgb_triplet(fill)
+    except ValueError:
+        return white
+    if contrast_ratio(hex_to_rgb_triplet(white), rgb) >= 4.5:
+        return white
+    return max(_PRIMARY_INKS, key=lambda ink: contrast_ratio(hex_to_rgb_triplet(ink), rgb))
+
+
+def _primary_button_hover_for(primary: str, ink: str, hover: str | None) -> str | None:
+    """The primary button's hover fill (``--ds-primary-hover``), or ``None``
+    to keep ``theme.primary_dark`` as the hover. The button keeps ``ink`` on
+    hover, so an operator hover is kept only when ``ink`` reads on it (or it
+    cannot be measured); without one, the theme's stock hover (its own green
+    or blue) would sit under an operator's label, so the hover is always
+    derived.
+
+    The derived fill is the primary nudged away from the label (toward black
+    under white, toward white under the dark label), which only raises the
+    label's contrast. It is a button-only variable: ``--ds-primary-dark`` also
+    colours links and text on light surfaces, so it stays as configured."""
+    from app.branding import contrast_ratio, hex_to_rgb_triplet
+
+    if hover is not None:
+        try:
+            if contrast_ratio(hex_to_rgb_triplet(ink), hex_to_rgb_triplet(hover)) >= 4.5:
+                return None
+        except ValueError:
+            return None  # an unmeasurable hover is left as written
+    away = "#000000" if ink == _PRIMARY_INKS[0] else "#ffffff"
+    return f"color-mix(in srgb, {primary} 90%, {away})"
 
 
 def get_auth_config() -> dict:
@@ -2425,6 +2515,9 @@ _DATA_APPS_ENV_DEFAULTS = {
     # Mirrors `app/api/data_apps.py::_CONFIG_DEFAULTS` — deploy-time exposure
     # scan mode (#1946): `warn` (default) / `block` / `off`.
     "deploy_checks": "warn",
+    # Mirrors `app/api/data_apps.py::_CONFIG_DEFAULTS` — seconds `POST .../deploy`
+    # waits for the container's healthcheck (#2816); 0 = do not wait.
+    "deploy_wait_seconds": 30,
     # App-owned tables (data-apps write-back path, task C) — flat caps, plain
     # ints, mirrored in `app/api/data_apps.py::_CONFIG_DEFAULTS` and
     # `src.data_apps.tables_service.TableLimits`.
@@ -2607,29 +2700,11 @@ def get_mcp_connector_ui_enabled() -> bool:
 
 
 def get_mcp_source_url_runtime_enforce() -> bool:
-    """Whether the DNS-free url-policy check also runs at the two credentialed
-    forward seams, not only when a source is configured (#1216).
-
-    Reads ``mcp.source_url_runtime_enforce`` (env
-    ``AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE``). **Defaults to False**: a source
-    that is enabled and was registered before ``check_source_url`` existed, or
-    before ``mcp.source_url_strict`` was turned on, keeps forwarding exactly as
-    it does today until an admin opts in — flipping this on for the first time
-    is what turns a working (if policy-violating) integration into a refused
-    one, with no prior warning to whoever calls that tool next.
-
-    Before turning this on, review the ``url_policy_verdict`` column on the
-    admin MCP source list (``GET /api/admin/mcp-sources`` /
-    ``agnes admin mcp source list``) for any ``would_refuse`` row and fix its
-    url first — this switch converts each one from a silent warning into a
-    refused call. See ``app.api.mcp_policy.enforce_source_url_runtime_policy``,
-    the one helper both forward seams share.
-    """
     return feature_enabled(
         "mcp",
         "source_url_runtime_enforce",
         env_var="AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE",
-        default=False,
+        default=True,
     )
 
 
@@ -2697,9 +2772,9 @@ def get_audit_retention_days() -> int:
     ``blocked_bundle_ttl_days``'s "0 = retain indefinitely" convention).
     ``sync_history``, ``llm_usage`` and ``agent_scope_snapshots`` now have
     their own opt-in ``retention.*_days`` knobs (Track E3 Slice 1, default
-    0 = off — see the ``get_*_retention_days`` functions below); chat
-    transcripts and CLI session JSONLs still have no retention policy — see
-    docs/observability.md.
+    0 = off — see the ``get_*_retention_days`` functions below), and so do
+    the transcript files of the session store
+    (``retention.session_transcripts_days``) — see docs/observability.md.
     """
     val = get_value("audit", "retention_days", default=365)
     try:
@@ -2752,6 +2827,14 @@ def get_chat_feedback_retention_days() -> int:
         return 0
 
 
+def get_session_transcripts_retention_days() -> int:
+    val = get_value("retention", "session_transcripts_days", default=0)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 0
+
+
 def get_llm_calls_retention_days() -> int:
     """How many days to keep ``llm_calls`` rows (the LLM observability
     ledger, design 2026-09-08) before the daily ``retention-prune``
@@ -2767,6 +2850,26 @@ def get_llm_calls_retention_days() -> int:
         return max(0, int(val))
     except (TypeError, ValueError):
         return 0
+
+
+def get_web_journey_retention_days() -> int:
+    """How many days to keep ``web_journey_samples`` rows (client-measured
+    web-chat journey timings, #2951 phase 1) before the daily
+    ``retention-prune`` scheduler job deletes them.
+
+    Reads ``retention.web_journeys_days``. Default **90** — unlike the
+    opt-in-only knobs above, these rows carry no content and no user id (a
+    duration, a journey label, a long-task/layout-shift figure), so keeping
+    a bounded default window rather than forever is the safer default
+    without needing an admin to opt in first. Postgres-only table — on a
+    DuckDB-backed instance the pruner resolves no repo and reports nothing
+    pruned rather than raising.
+    """
+    val = get_value("retention", "web_journeys_days", default=90)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 90
 
 
 def get_collections_search_max_chunks() -> int:
@@ -3102,6 +3205,7 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_html_bytes": 31457280,
     "max_versions_per_day": 200,
     "max_comments_per_hour": 100,
+    "form_response_max_bytes": 32768,
     "max_live_versions": 50,
     "max_concurrent_streams": 32,
     "max_exports_per_hour": 20,
@@ -3301,31 +3405,169 @@ def artifact_chat_enabled() -> bool:
     return coerce_flag_value(get_value("artifacts", "chat", "enabled", default=False), default=False)
 
 
-def artifacts_object_store_config() -> dict | None:
-    """Resolved bucket config for artifact blobs, or ``None`` when no
-    bucket is configured. Same shape and ``*_env`` indirection as
-    ``distribution_object_store_config``; a separate namespace so the
-    artifact bucket can differ from the parquet-distribution one."""
+ARTIFACT_CHAT_SELECTION_IMAGES_MAX = 3
+ARTIFACT_CHAT_SELECTION_IMAGES_DEFAULT = 3
 
+
+def artifact_chat_selection_images() -> int:
+    raw = get_value("artifacts", "chat", "selection_images", default=ARTIFACT_CHAT_SELECTION_IMAGES_DEFAULT)
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return ARTIFACT_CHAT_SELECTION_IMAGES_DEFAULT
+    return max(1, min(ARTIFACT_CHAT_SELECTION_IMAGES_MAX, raw))
+
+
+ARTIFACT_DOWNLOAD_MODES = ("redirect", "stream")
+
+
+def effective_download_mode(store: Any = None) -> str:
+    if not getattr(store, "can_presign", True):
+        return "stream"
+    raw = get_value("artifacts", "download_mode", default="redirect")
+    return raw if raw in ARTIFACT_DOWNLOAD_MODES else "redirect"
+
+
+def artifacts_object_store_config() -> dict | None:
     def _v(name: str, default=None):
         return _artifacts_env(f"OBJECT_STORE_{name.upper()}") or _artifacts_section(
             "object_store", name, default=default
         )
 
+    backend = artifacts_object_store_backend()
+    prefix = (_v("prefix", _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX) or "").strip() or _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX
+    if backend == "local":
+        return {"backend": backend, "root": artifacts_local_store_root(), "prefix": prefix}
     bucket = (_v("bucket") or "").strip()
     if not bucket:
         return None
-    access_key_env = _v("access_key_env")
-    secret_key_env = _v("secret_key_env")
     return {
+        "backend": backend,
         "bucket": bucket,
         "endpoint_url": (_v("endpoint_url") or "").strip() or None,
-        "prefix": (_v("prefix", _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX) or "").strip()
-        or _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX,
+        "prefix": prefix,
         "region": (_v("region") or "").strip() or None,
-        "access_key": os.environ.get(access_key_env) if access_key_env else None,
-        "secret_key": os.environ.get(secret_key_env) if secret_key_env else None,
     }
+
+
+def artifacts_object_store_backend() -> str:
+    return str(_artifacts_section("object_store", "backend", default="s3") or "").strip().lower() or "s3"
+
+
+def artifacts_local_store_root() -> str:
+    from app.utils import get_data_dir
+
+    configured = str(_artifacts_section("object_store", "root", default="") or "").strip()
+    return configured or str(get_data_dir() / "artifacts-store")
+
+
+ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME: Final = "artifacts/object_store_access_key"
+ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME: Final = "artifacts/object_store_secret_key"
+
+
+@dataclass(frozen=True)
+class ArtifactsStoreCredentials:
+    source: str
+    access_key: str | None = field(default=None, repr=False)
+    secret_key: str | None = field(default=None, repr=False)
+
+
+ARTIFACTS_STORE_CREDENTIALS_CACHE_TTL_S: Final = 5.0
+
+
+class ArtifactsStoreVaultUnreadable(RuntimeError):
+    pass
+
+
+_artifacts_store_vault_cache_lock = threading.Lock()
+_artifacts_store_vault_cache: tuple[str, float, tuple[str | None, str | None] | None] | None = None
+
+
+def _artifacts_store_vault_read() -> tuple[str | None, str | None] | None:
+    from src.repositories import system_secrets_repo
+
+    names = (ARTIFACTS_STORE_ACCESS_KEY_VAULT_NAME, ARTIFACTS_STORE_SECRET_KEY_VAULT_NAME)
+    rows = system_secrets_repo().get_many(names)
+    unreadable = [name for name in names if name in rows and rows[name] is None]
+    for name in unreadable:
+        logger.warning("artifacts object-store credentials: vault row %s exists but cannot be decrypted", name)
+    if unreadable:
+        return None
+    return (rows.get(names[0]) or None, rows.get(names[1]) or None)
+
+
+def _artifacts_store_vault_pair() -> tuple[str | None, str | None]:
+    global _artifacts_store_vault_cache
+    from app.utils import get_data_dir
+
+    scope = str(get_data_dir())
+    cached = _artifacts_store_vault_cache
+    if (
+        cached is not None
+        and cached[0] == scope
+        and time.monotonic() - cached[1] < ARTIFACTS_STORE_CREDENTIALS_CACHE_TTL_S
+    ):
+        value = cached[2]
+    else:
+        value = _artifacts_store_vault_read()
+        with _artifacts_store_vault_cache_lock:
+            _artifacts_store_vault_cache = (scope, time.monotonic(), value)
+    if value is None:
+        raise ArtifactsStoreVaultUnreadable("an artifacts object-store vault row cannot be decrypted")
+    return value
+
+
+def reset_artifacts_object_store_credentials_cache() -> None:
+    global _artifacts_store_vault_cache
+    with _artifacts_store_vault_cache_lock:
+        _artifacts_store_vault_cache = None
+
+
+def _artifacts_store_legacy_env_pair() -> tuple[str | None, str | None]:
+    access_key_env = _artifacts_env("OBJECT_STORE_ACCESS_KEY_ENV") or _artifacts_section(
+        "object_store", "access_key_env"
+    )
+    secret_key_env = _artifacts_env("OBJECT_STORE_SECRET_KEY_ENV") or _artifacts_section(
+        "object_store", "secret_key_env"
+    )
+    return (
+        (os.environ.get(access_key_env) if access_key_env else None) or None,
+        (os.environ.get(secret_key_env) if secret_key_env else None) or None,
+    )
+
+
+def artifacts_object_store_credentials() -> ArtifactsStoreCredentials:
+    try:
+        vault_access, vault_secret = _artifacts_store_vault_pair()
+    except ArtifactsStoreVaultUnreadable:
+        return ArtifactsStoreCredentials("invalid")
+    except Exception:
+        logger.warning("artifacts object-store credentials: the vault is unreadable", exc_info=True)
+        return ArtifactsStoreCredentials("invalid")
+    if vault_access and vault_secret:
+        return ArtifactsStoreCredentials("vault", vault_access, vault_secret)
+    if vault_access or vault_secret:
+        return ArtifactsStoreCredentials("invalid")
+    env_access, env_secret = _artifacts_store_legacy_env_pair()
+    if env_access and env_secret:
+        return ArtifactsStoreCredentials("legacy_env", env_access, env_secret)
+    return ArtifactsStoreCredentials("default_chain")
+
+
+_ARTIFACTS_STORE_KEYLESS_SOURCES: Final = {"gcs": "adc", "local": "none"}
+
+
+def artifacts_object_store_credential_source() -> str:
+    from src.artifacts.store import ArtifactsStoreUnavailable, resolve_store
+
+    reset_artifacts_object_store_credentials_cache()
+    try:
+        snapshot, _ = resolve_store()
+    except ArtifactsStoreUnavailable:
+        backend = artifacts_object_store_backend()
+    else:
+        return snapshot.credentials.source
+    if backend == "s3":
+        return artifacts_object_store_credentials().source
+    return _ARTIFACTS_STORE_KEYLESS_SOURCES.get(backend, "not_configured")
 
 
 def artifacts_limits() -> dict:

@@ -37,7 +37,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
-from app.auth.dependencies import _get_db, get_optional_user, require_session_token
+from app.auth.dependencies import _get_db, get_optional_user, require_person_credential, require_session_token
 from app.auth.jwt import create_access_token
 from app.coordination.factory import coordination, resolve_backend_name
 from src.repositories import access_token_repo, audit_repo
@@ -308,7 +308,11 @@ class RescopeSurfaceResponse(BaseModel):
     expires_at: str | None
 
 
-@router.post("/rescope-surface", response_model=RescopeSurfaceResponse)
+@router.post(
+    "/rescope-surface",
+    response_model=RescopeSurfaceResponse,
+    dependencies=[Depends(require_person_credential)],
+)
 async def rescope_surface(
     user=Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),

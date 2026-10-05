@@ -1,0 +1,23 @@
+name: discount_rate
+display_name: Discount Rate
+category: revenue
+type: ratio
+unit: ratio
+grain: total
+table: orders
+expression: "SUM(discount_amount) / SUM(items_total)"
+time_column: created_at
+description: "Share of merchandise value given away as discounts on non-cancelled orders."
+dimensions:
+  - channel
+filters:
+  - "status <> 'cancelled'"
+synonyms:
+  - promo_rate
+  - markdown_rate
+notes:
+  - "A ratio between 0 and 1; multiply by 100 for percent."
+sql: |
+  SELECT ROUND(SUM(discount_amount) / SUM(items_total), 4) AS discount_rate
+  FROM orders
+  WHERE status <> 'cancelled'

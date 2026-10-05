@@ -50,7 +50,7 @@ _REFERENCED_COLUMN_RE = re.compile(r'Referenced column "([^"]+)" not found in FR
 # an optional alias. Best-effort only -- see module docstring.
 _SEGMENT = r'(?:"[^"]+"|[A-Za-z_][\w$-]*)'
 _FROM_JOIN_RE = re.compile(
-    r'\b(?:FROM|JOIN)\s+(?P<table>' + _SEGMENT + r'(?:\s*\.\s*' + _SEGMENT + r')*)'
+    r"\b(?:FROM|JOIN)\s+(?P<table>" + _SEGMENT + r"(?:\s*\.\s*" + _SEGMENT + r")*)"
     r'(?:\s+(?:AS\s+)?(?P<alias>"[^"]+"|[A-Za-z_]\w*))?',
     re.IGNORECASE,
 )
@@ -189,12 +189,48 @@ def column_not_found_hint(error_text: str, sql: str) -> str | None:
 # table not found at all
 # ---------------------------------------------------------------------------
 
-_TABLE_NOT_EXIST_RE = re.compile(r"Table with name (.+?) does not exist")
+# `unregistered_table_hint` runs on `str(e)` of ANY failing query
+# (`app/api/query.py`'s `except Exception` handler), and DuckDB echoes the
+# caller's own quoted identifier back into the message verbatim -- an
+# attacker controls this text, and `QueryRequest.sql` has no length cap.
+#
+# ReDoS note (security playbook section 5): the pattern used to be
+# `Table with name (.+?) does not exist` -- no DOTALL, so `.` already excludes
+# "\n", but every occurrence of the fixed prefix that is not followed by the
+# fixed suffix makes `.search()` rescan all the way to the next newline (or
+# end of string) before giving up on that occurrence, so a long run of the
+# prefix with no closer is quadratic. `_find_table_not_exist` below finds the
+# same leftmost match without backtracking: split on "\n" only (not
+# `str.splitlines()`, which treats more characters as line breaks than a
+# non-DOTALL `.` does), then per line the first occurrence of the prefix and
+# the first occurrence of the suffix at least one character after it -- if
+# that fails, no LATER prefix occurrence on the same line can succeed either
+# (its search window for the suffix is a subset of the first one's), so the
+# whole line is skipped in one step.
+_TABLE_NOT_EXIST_PREFIX = "Table with name "
+_TABLE_NOT_EXIST_SUFFIX = " does not exist"
 
 # Keboola storage paths look like `in.c-<bucket>.<table>` / `out.c-<bucket>.
 # <table>` -- the shape an agent copies straight from the semantic layer's
 # source-system binding instead of the table's registered id.
 _KEBOOLA_BUCKET_PATH_RE = re.compile(r"^(?:in|out)\.c[-_]", re.IGNORECASE)
+
+
+def _table_not_exist_name(error_text: str) -> str | None:
+    """The name captured by ``Table with name <name> does not exist``, or
+    ``None`` -- equivalent to the old ``_TABLE_NOT_EXIST_RE.search(error_text)``
+    with ``.group(1)``, but linear."""
+    for line in error_text.split("\n"):
+        start = line.find(_TABLE_NOT_EXIST_PREFIX)
+        if start == -1:
+            continue
+        body_start = start + len(_TABLE_NOT_EXIST_PREFIX)
+        # `(.+?)` needs at least one character, so the suffix must start no
+        # earlier than one character after the prefix ends.
+        end = line.find(_TABLE_NOT_EXIST_SUFFIX, body_start + 1)
+        if end != -1:
+            return line[body_start:end]
+    return None
 
 
 def _looks_like_source_system_path(name: str) -> bool:
@@ -215,10 +251,10 @@ def unregistered_table_hint(error_text: str) -> str | None:
     explicitly -- DuckDB's own "Did you mean" suggestion in this case is
     an unrelated table name and doesn't help.
     """
-    m = _TABLE_NOT_EXIST_RE.search(error_text)
-    if not m:
+    name = _table_not_exist_name(error_text)
+    if name is None:
         return None
-    name = m.group(1).strip()
+    name = name.strip()
     if _looks_like_source_system_path(name):
         return (
             f"Hint: `{name}` looks like a source-system path (e.g. a Keboola "

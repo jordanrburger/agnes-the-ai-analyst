@@ -19,7 +19,7 @@ from typing import Optional
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from app.chat.types import ChatSession, SessionParticipant, Surface
+from app.chat.types import ChatSession, SessionParticipant, Surface, validate_chat_session_id
 
 
 def _gen_id(prefix: str) -> str:
@@ -59,6 +59,8 @@ def _row_to_session(row) -> ChatSession:
         relay_protocol_version=(
             int(row["relay_protocol_version"]) if row["relay_protocol_version"] is not None else None
         ),
+        # Delegation-depth migration — same `.get` as chat_sessions_pg._row_to_session.
+        delegation_depth=row.get("delegation_depth"),
     )
 
 
@@ -166,7 +168,7 @@ class ChatSessionParticipantPgRepository:
         maintained in the same transaction so the co-session row stays
         consistent with how chat_messages_pg.append_message rolls up every
         other message insert."""
-        chat_id = session_id or _gen_id("chat")
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
             conn.execute(
@@ -233,7 +235,7 @@ class ChatSessionParticipantPgRepository:
         msg_repo = ChatMessagePgRepository(self._engine)
         source_msgs = msg_repo.list_messages(source_session_id)
 
-        chat_id = session_id or _gen_id("chat")
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
             conn.execute(

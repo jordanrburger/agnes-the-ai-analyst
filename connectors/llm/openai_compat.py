@@ -6,7 +6,6 @@ for structured output: json_schema -> json_object -> prompt-based JSON.
 
 import json
 import logging
-import re
 import time
 from typing import Any
 from urllib.parse import urlparse
@@ -14,6 +13,7 @@ from urllib.parse import urlparse
 import httpx
 
 from connectors.llm.deadline import call_with_deadline
+
 from .exceptions import (
     LLMAuthError,
     LLMFormatError,
@@ -46,8 +46,31 @@ MAX_RETRIES = 3
 INITIAL_BACKOFF_SECONDS = 2
 BACKOFF_MULTIPLIER = 2
 
-# Regex to strip markdown code fences and extract JSON
-_JSON_FENCE_PATTERN = re.compile(r"```(?:json)?\s*\n?(.*?)\n?\s*```", re.DOTALL)
+#: A markdown code fence, opening or closing (```json ... ``` or plain ``` ... ```).
+_FENCE = "```"
+
+
+def _fenced_body(text: str) -> str | None:
+    """The stripped contents of the first fenced code block in ``text``, or ``None``.
+
+    An optional lowercase ``json`` language tag right after the opening fence is not part
+    of the contents, and an opening fence that is never closed is not a block.
+
+    Found with two ``str.find`` calls, not a ``(.*?)`` regex: that pattern is cubic on
+    exactly the input this has to survive (an unclosed fence followed by 3,200 spaces took
+    seven seconds), the text is the model's and whoever writes the prompt steers it, and
+    ``re`` holds the GIL for the whole match, so a thread does not save the caller.
+    """
+    opening = text.find(_FENCE)
+    if opening == -1:
+        return None
+    body_start = opening + len(_FENCE)
+    closing = text.find(_FENCE, body_start)
+    if closing == -1:
+        return None
+    if text.startswith("json", body_start):
+        body_start += len("json")
+    return text[body_start:closing].strip()
 
 
 def _sanitize_url(url: str) -> str:
@@ -66,6 +89,17 @@ def _extract_json_from_text(text: str) -> dict:
     Tries direct parsing first, then strips markdown code fences,
     then falls back to finding content between first { and last }.
 
+    ``text`` is the model's own output, and whoever writes the prompt
+    steers it — so each attempt below catches not only a syntax error
+    (``json.JSONDecodeError``, itself a ``ValueError``) but also the two
+    other bare exceptions CPython's C JSON scanner can raise on
+    pathological-but-plausible input: ``RecursionError`` on deep nesting
+    (a ``RuntimeError``, not a ``ValueError``, so it needs its own name
+    here) and a bare ``ValueError`` when a numeric literal exceeds
+    ``sys.get_int_max_str_digits()`` (3.11+, default 4300 digits).
+    Neither is a parsing outcome this function's caller should see as
+    anything other than "could not extract JSON".
+
     Raises:
         LLMFormatError: If no valid JSON can be extracted.
     """
@@ -73,15 +107,15 @@ def _extract_json_from_text(text: str) -> dict:
     stripped = text.strip()
     try:
         return json.loads(stripped)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError, ValueError):
         pass
 
     # Try stripping markdown code fences
-    fence_match = _JSON_FENCE_PATTERN.search(stripped)
-    if fence_match:
+    fenced = _fenced_body(stripped)
+    if fenced is not None:
         try:
-            return json.loads(fence_match.group(1).strip())
-        except json.JSONDecodeError:
+            return json.loads(fenced)
+        except (json.JSONDecodeError, RecursionError, ValueError):
             pass
 
     # Fallback: find JSON between first { and last }
@@ -90,7 +124,7 @@ def _extract_json_from_text(text: str) -> dict:
     if first_brace != -1 and last_brace > first_brace:
         try:
             return json.loads(stripped[first_brace : last_brace + 1])
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError, ValueError):
             pass
 
     raise LLMFormatError("Could not extract valid JSON from model response")
@@ -420,7 +454,12 @@ class OpenAICompatExtractor:
 
         try:
             return json.loads(content)
-        except json.JSONDecodeError as e:
+        # Same three-way catch as `_extract_json_from_text` above, and for
+        # the same reason: `content` is the model's own text, steerable by
+        # whoever writes the prompt, and CPython's C JSON scanner raises a
+        # bare RecursionError or ValueError on pathological-but-plausible
+        # input that `except json.JSONDecodeError` alone does not catch.
+        except (json.JSONDecodeError, RecursionError, ValueError) as e:
             raise LLMFormatError(
                 f"Failed to parse response as JSON for schema {schema_name} at {self._safe_url} ({type(e).__name__})"
             ) from e

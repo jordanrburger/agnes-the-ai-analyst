@@ -453,6 +453,17 @@ body.chat-page-body main { margin: 0; padding: 0; }
 }
 a.cloud-chat-subject-link[href] { color: var(--ds-primary); }
 .cloud-chat-subject-version { flex: 0 0 auto; color: var(--ds-text-muted); }
+/* "· incorporating comment “…”" — the fold request's reader-facing note;
+   commenter text, so it truncates like the title does. */
+.cloud-chat-subject-comment {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ds-text-muted);
+}
+.cloud-chat-subject-comment:empty { display: none; }
 html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > .cloud-chat-subject {
   align-self: center;
   width: var(--rdb-col);
@@ -461,6 +472,101 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   justify-content: center;
 }
 /* end cloud-chat-subject */
+/* The Editor's suggested questions (issue #2983) under the subject line of an
+   empty Discuss conversation — js/suggested_questions.js chips (.sq-chips,
+   css/suggested_questions.css) on the subject line's horizontal inset. Its own
+   class on purpose: `.cloud-chat-suggested` is the dashboard's starter block
+   and its rail rules (column flex, `order`) would re-lay these. */
+.cloud-chat-main > .cloud-chat-artifact-questions {
+  flex: 0 0 auto;
+  padding: var(--space-2) var(--space-6);
+}
+/* In the empty state the chips sit on the same centred column as the subject
+   line and the composer (rule for .cloud-chat-subject above). */
+html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > .cloud-chat-artifact-questions {
+  align-self: center;
+  width: var(--rdb-col);
+  padding-left: 0;
+  padding-right: 0;
+}
+/* end cloud-chat-artifact-questions */
+
+/* "Artifacts in this conversation" (#2983) — a header line under the subject
+   line, same rhythm: label, then one compact row per artifact (title link,
+   version, role badges), folding behind "N artifacts" past two. */
+.cloud-chat-artifacts {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: var(--space-1) var(--space-6) var(--space-2);
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-artifacts[hidden] { display: none; }
+.cloud-chat-artifacts-label { flex: 0 0 auto; }
+.cloud-chat-artifacts-list { display: contents; }
+.cloud-chat-artifact {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+}
+.cloud-chat-artifact-title {
+  min-width: 0;
+  max-width: 28ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--font-semibold);
+  color: var(--ds-text-primary);
+}
+a.cloud-chat-artifact-title[href] { color: var(--ds-primary); }
+.cloud-chat-artifact-version { color: var(--ds-text-muted); }
+.cloud-chat-artifact-role {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border);
+  font-size: var(--text-xs);
+  color: var(--ds-text-secondary);
+  background: var(--ds-surface-dim);
+  text-decoration: none;
+}
+/* A write is what the reader most needs to notice. */
+.cloud-chat-artifact-role.is-role-commented,
+.cloud-chat-artifact-role.is-role-new-version {
+  background: var(--ds-assistant-soft);
+  color: var(--ds-assistant-ink);
+  border-color: var(--ds-assistant-line, var(--ds-border));
+}
+a.cloud-chat-artifact-role[href]:hover { text-decoration: underline; }
+.cloud-chat-artifacts-more {
+  font: inherit;
+  font-size: var(--text-xs);
+  color: var(--ds-primary);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.cloud-chat-artifacts-more[hidden] { display: none; }
+.cloud-chat-artifacts-more:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > .cloud-chat-artifacts {
+  align-self: center;
+  width: var(--rdb-col);
+  padding-left: 0;
+  padding-right: 0;
+  justify-content: center;
+}
+/* end cloud-chat-artifacts */
 
 /* Status banner. Tone reflects the kind set by setStatus() in
    chat.js: ok = success palette, warn = amber, error = danger, info
@@ -648,79 +754,21 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   font-size: 0.85em;
 }
 .msg-unsent__label { font-weight: 600; }
+/* A Restore that could not go through says why, on the row. */
+.msg-unsent__note { color: var(--ds-accent-warn-ink); }
+/* The artifact strip over its cap (a restore that dropped nothing): the sentence that says what to remove. */
+.cloud-chat-artifact-overcap { color: var(--ds-accent-warn-ink); font-size: 0.85em; align-self: center; }
 
-.msg-body :first-child { margin-top: 0; }
-.msg-body :last-child  { margin-bottom: 0; }
-/* 6px against a 23px line box read as one continuous slab — paragraph breaks
-   were nearly invisible, so a multi-paragraph answer had no place for the eye
-   to rest. */
-.msg-body p { margin: 8px 0; }
-
-/* Markdown lists. The global reset zeroes list padding; with the default
-   list-style-position: outside that renders the markers in the negative
-   margin, where the bubble's padding clips them — multi-digit ordered
-   markers ("10.", "11.") visibly overflow the left edge. Restore an indent
-   wide enough for two-digit markers so they sit inside the bubble. */
-.msg-body ol,
-.msg-body ul { margin: 8px 0; padding-left: 1.8em; }
-.msg-body li { margin: 3px 0; }
-.msg-body li > ul,
-.msg-body li > ol { margin: 3px 0; }
-
-/* ---- Markdown typography inside an answer ------------------------------
-   An answer that arrives as a DOCUMENT — headings, steps, code, a table —
-   had no rules of its own here, so it fell through to the browser's
-   defaults: `h1` at 2em (30px against a 15px body) and `h2` at 1.5em, both
-   with the app reset's margin zeroed. Big enough to shout, with no space to
-   group anything, which is the specific way it was hard to scan — size
-   signal and no structure signal.
-
-   Two corrections. The SCALE comes down to reading sizes: this is a reply in
-   a conversation, not a page, and it is never competing with a page title
-   for the top of the screen. And every heading now carries far more space
-   ABOVE it than below — that asymmetry is what makes a heading read as
-   belonging to the block it introduces rather than floating between two. */
-.msg-body h1,
-.msg-body h2,
-.msg-body h3,
-.msg-body h4,
-.msg-body h5,
-.msg-body h6 {
-  font-weight: var(--font-semibold);
-  line-height: 1.35;
-  color: var(--ds-text-primary);
-}
-.msg-body h1 { margin: 20px 0 8px; font-size: var(--text-lg); }
-.msg-body h2 { margin: 20px 0 6px; font-size: var(--text-md); }
-.msg-body h3,
-.msg-body h4,
-.msg-body h5,
-.msg-body h6 { margin: 16px 0 4px; font-size: inherit; }
-/* Back-to-back headings are one unit — a section title over its subtitle —
-   so the lower one drops the gap it would otherwise open. */
-.msg-body h1 + h2,
-.msg-body h2 + h3,
-.msg-body h3 + h4 { margin-top: 8px; }
+/* The generic markdown typography of an answer (.msg-body paragraphs, lists,
+   headings, table, hr, blockquote, inline code) lives in markdown.css, shared
+   with the builder previews. What follows here is chat-only. */
 
 /* Blocks that are not prose get more room than a paragraph: they are objects
    in the flow, and reading resumes after them. The code block's own margin
    lives with the shared `pre.code-block-wrap` rule further down (same
    specificity as anything written here, and later in the file, so it wins —
    changed there rather than out-specified here). */
-.msg-body .cloud-chat-table-wrap,
-.msg-body table { margin: var(--space-3) 0; }
-
-.msg-body hr {
-  margin: 20px 0;
-  border: 0;
-  border-top: 1px solid var(--ds-border);
-}
-.msg-body blockquote {
-  margin: 10px 0;
-  padding: 2px 0 2px var(--space-3);
-  border-left: 2px solid var(--ds-border);
-  color: var(--ds-text-secondary);
-}
+.msg-body .cloud-chat-table-wrap { margin: var(--space-3) 0; }
 
 /* Streaming caret — anchored at the cursor position of the body so it
    actually sits where new tokens land. */
@@ -779,6 +827,20 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
 .msg-selection-quote { display: block; margin: 0 0 6px; padding: 4px 8px; border-left: 3px solid var(--ds-border);
   color: var(--ds-text-muted); font-size: var(--ds-text-xs, 0.78rem); white-space: pre-wrap; }
 .msg-selection-question { white-space: pre-wrap; }
+/* A user row that carries attached artifacts ("+ → Artifact", #2983 PR D):
+   one text-only chip per document (title · vN) above the sender's words. */
+.msg-artifact-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0 0 6px; }
+.msg-artifact-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 260px; padding: 2px 8px;
+  border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill); background: var(--ds-surface);
+  color: var(--ds-text-secondary); font-size: var(--ds-text-xs, 0.78rem); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
+.msg-artifact-chip > span { overflow: hidden; text-overflow: ellipsis; }
+.msg-artifact-chip-icon { flex: 0 0 auto; width: 12px; height: 12px; }
+.msg-upload-chip { max-width: 100%; }
+/* The raw persisted text behind a split row, closed by default. */
+.msg-artifact-original { margin-top: 6px; font-size: var(--ds-text-xs, 0.78rem); color: var(--ds-text-muted); }
+.msg-artifact-original summary { cursor: pointer; }
+.msg-artifact-original__text { white-space: pre-wrap; margin: 4px 0 0; font: inherit; color: var(--ds-text-secondary); }
 /* User turns: the row hangs BELOW the bubble (absolute, pinned to its right
    edge) instead of renting a second row inside it — in flow, the opacity-0
    row still kept a one-line bubble two rows tall, and revealed it sat inside
@@ -927,6 +989,16 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
    UA's button defaults are the whole difference between the two elements, so
    they are reset here rather than in a parallel rule that could drift from
    the one above. */
+/* An artifact chip's metadata (version, query, "data as of") sits after the
+   title in the muted tone — the title is the thing, the rest qualifies it. */
+.msg-source-meta {
+  color: var(--ds-text-muted);
+  font-family: var(--ds-font-sans, inherit);
+}
+.msg-source-meta::before { content: " · "; }
+/* The safety net for a bare artifact id in the answer text: the code span
+   becomes a link carrying the title (see _linkArtifactIds). */
+.msg-artifact-ref { color: var(--ds-primary); font-weight: var(--font-semibold); }
 button.msg-source-chip {
   font: inherit;
   font-size: var(--text-xs);
@@ -1647,8 +1719,9 @@ pre.code-block-wrap code .hljs-deletion {
 }
 .msg-regenerate svg { width: 12px; height: 12px; }
 
-/* Inline code (single backticks) stays mint-chip per system.md. */
-.msg-body :not(pre) > code,
+/* Inline code (single backticks) stays mint-chip per system.md. The
+   `.msg-body` half of this rule lives in markdown.css; a tool card's
+   <details> is chat-only chrome, so its copy stays here. */
 .cloud-chat-messages details :not(pre) > code {
   background: var(--ds-primary-light);
   color: var(--ds-primary-dark);
@@ -2336,6 +2409,9 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   outline: none;
 }
 .cloud-chat-input::placeholder { color: var(--ds-text-muted); }
+/* A send waiting for its conversation's socket to come back keeps the text on
+   screen, locked (TEAG-205): dimmed so it reads as "on its way", not editable. */
+.cloud-chat-input[aria-busy="true"] { color: var(--ds-text-muted); cursor: progress; }
 .cloud-chat-form-actions {
   display: flex;
   align-items: center;
@@ -3088,6 +3164,10 @@ html[data-ui-layout="rail"] .cloud-chat-main > #chat-agent-select { order: 3; }
    visual order, and the suggestions were moved in the markup rather than just
    re-ordered here for exactly that reason (see chat.html). */
 html[data-ui-layout="rail"] .cloud-chat-main > #chat-suggested { order: 4; }
+/* An artifact discussion's suggested questions (issue #2983) take the same
+   slot — suggestions FOR the input sit next to it, not above the intro; in
+   the DOM they precede #chat-suggested, so they come first within the slot. */
+html[data-ui-layout="rail"] .cloud-chat-main > .cloud-chat-artifact-questions { order: 4; }
 html[data-ui-layout="rail"] .cloud-chat-main > #chat-empty-extras { order: 5; }
 html[data-ui-layout="rail"] .cloud-chat-main > .cloud-chat-empty-foot { order: 6; }
 /* The dashboard is ONE centered content column (~1280px): greeting, composer,
@@ -3434,6 +3514,24 @@ html[data-ui-layout="rail"] .cloud-chat-shell {
   height: 100%;
   box-sizing: border-box;
 }
+@media (max-width: 1024px) {
+  html[data-ui-layout="rail"] body.chat-page-body {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+  html[data-ui-layout="rail"] body.chat-page-body .container {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto;
+  }
+  html[data-ui-layout="rail"] body.chat-page-body .cloud-chat-shell.has-thread:not(.has-preview-pane) {
+    height: 100%;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+
 
 /* ============================================================ "+" upload menu
    A small circular button that sits to the left of the textarea and opens a
@@ -3993,6 +4091,58 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   gap: var(--space-2);
   margin-top: var(--space-3);
 }
+.cloud-chat-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.cloud-chat-gallery-tile,
+.cloud-chat-gallery-more {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1 / 1;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-sunken);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  overflow: hidden;
+}
+.cloud-chat-gallery-tile:hover,
+.cloud-chat-gallery-more:hover {
+  border-color: var(--ds-primary);
+}
+.cloud-chat-gallery-tile:focus-visible,
+.cloud-chat-gallery-more:focus-visible {
+  outline: 2px solid var(--ds-primary);
+  outline-offset: 2px;
+}
+.cloud-chat-gallery-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.cloud-chat-gallery-tile.is-loading .cloud-chat-gallery-img,
+.cloud-chat-gallery-tile.is-failed .cloud-chat-gallery-img,
+.cloud-chat-gallery-tile.is-animated .cloud-chat-gallery-img {
+  visibility: hidden;
+}
+.cloud-chat-gallery-note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-2);
+  text-align: center;
+  color: var(--ds-text-muted);
+}
 .cloud-chat-file-chip {
   display: inline-flex;
   align-items: center;
@@ -4071,6 +4221,29 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   white-space: nowrap;
 }
 .cloud-chat-file-chip-action:hover { text-decoration: underline; }
+/* A deck's name opens its slides (chat.js buildFileChip): a button that
+   still reads as the chip's label, with the link cue on hover. */
+button.cloud-chat-file-chip-open {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-weight: var(--font-semibold);
+  text-align: start;
+  cursor: pointer;
+}
+button.cloud-chat-file-chip-open:hover { color: var(--ds-primary); text-decoration: underline; }
+button.cloud-chat-file-chip-open:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+/* The deck the pane is showing: the chip says so, so the reader can tell
+   which of several decks is open and where it came from. */
+.cloud-chat-file-chip.is-previewing {
+  border-color: var(--ds-primary);
+  background: var(--ds-surface-dim);
+  box-shadow: inset 0 0 0 1px var(--ds-primary);
+}
 .cloud-chat-file-chip-action:focus-visible {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
@@ -4327,6 +4500,21 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   outline-offset: var(--ds-focus-outline-offset);
 }
 
+/* A staged artifact ("+ → Artifact", #2983 PR D) reuses the attachment chip;
+   the thumb holds the document icon rather than a preview. */
+.cloud-chat-artifact-chip .cloud-chat-attachment-thumb svg { width: 14px; height: 14px; }
+.cloud-chat-artifact-chip .cloud-chat-attachment-name { max-width: 180px; }
+
+/* The picker's rows and search box (Dialog 5) share the previous-uploads
+   list layout; the search input follows the design-system field look. */
+.cloud-chat-artifact-search-label { display: block; margin: var(--space-2) 0 var(--space-1); font-size: var(--text-sm);
+  color: var(--ds-text-secondary); }
+.cloud-chat-artifact-search { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-btn); background: var(--ds-surface); color: var(--ds-text-primary);
+  font: inherit; margin-bottom: var(--space-2); }
+.cloud-chat-artifact-search:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+.cloud-chat-artifact-row .cloud-chat-existing-upload-meta { color: var(--ds-text-muted); }
+
 /* A file too large to reach an already-running engine-backed sandbox
    (TEAG-95). `flex: 1 0 100%` puts it on its own line under the strip's
    flex-wrap row, directly below the chip it names, so it reads as attached
@@ -4530,7 +4718,7 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-messages {
      now shrinks the scroll region instead. The fallback reproduces the old
      value for the frame before the first measurement: 56px of resting
      composer + 64px of clearance. */
-  padding: 88px var(--space-6) calc(var(--chat-composer-h, 56px) + var(--space-12));
+  padding: calc(88px + var(--chat-thread-top-h, 0px)) var(--space-6) calc(var(--chat-composer-h, 56px) + var(--space-12));
 }
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > #chat-form {
   position: absolute; left: 0; right: 0; bottom: 0; z-index: 3;
@@ -4543,7 +4731,8 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > #cha
    drawer overlays and there is nothing to make room in). */
 @media (min-width: 1100px) {
   html[data-ui-layout="rail"] body.chat-files-open .cloud-chat-shell.has-thread .cloud-chat-main > #chat-form,
-  html[data-ui-layout="rail"] body.chat-citation-open .cloud-chat-shell.has-thread .cloud-chat-main > #chat-form {
+  html[data-ui-layout="rail"] body.chat-citation-open .cloud-chat-shell.has-thread .cloud-chat-main > #chat-form,
+  html[data-ui-layout="rail"] body.chat-artifact-dock-open .cloud-chat-shell.has-thread .cloud-chat-main > #chat-form {
     right: var(--chat-side-panel-w, 0px);
     /* `left: 0` + the reading-width `max-width` + `right` is over-constrained,
        and CSS resolves that by DROPPING `right` — the composer kept its full
@@ -4563,7 +4752,7 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::befor
   /* Compact, but capped to a slice of the viewport so it never dominates a
      short desktop. The smoothness comes from the % mask ramp below (which
      scales with whatever height wins), not the absolute height. */
-  top: 0; height: min(104px, 15vh);
+  top: 0; height: calc(min(104px, 15vh) + var(--chat-thread-top-h, 0px));
   /* Solid surface directly behind the title, then a fade to clear — so the
      band never shows a color seam. */
   background: linear-gradient(
@@ -4578,6 +4767,13 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::befor
   -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
   -webkit-mask-image: linear-gradient(to bottom, black 0%, black 34%, rgba(0,0,0,0.5) 64%, transparent 100%);
           mask-image: linear-gradient(to bottom, black 0%, black 34%, rgba(0,0,0,0.5) 64%, transparent 100%);
+}
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main { padding-top: 68px; }
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .cloud-chat-subject,
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .cloud-chat-artifacts,
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .cloud-chat-artifact-questions {
+  position: relative; z-index: 3;
+  background: var(--ds-surface);
 }
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after {
   bottom: 0; height: min(120px, 17vh);
@@ -4611,6 +4807,7 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
 @media (min-width: 1100px) {
   body.chat-files-open { --chat-side-panel-w: 380px; }
   body.chat-citation-open { --chat-side-panel-w: 440px; }
+  body.chat-artifact-dock-open { --chat-side-panel-w: min(46vw, 760px); }
 }
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-thread-header,
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-messages,
@@ -4955,6 +5152,15 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
 /* Deck preview island (ADR-FE-7): occupies the same track as the app preview pane. */
 .cloud-chat-shell > [data-agnes-island="deck-preview"] { min-width: 0; min-height: 0; overflow: hidden; }
 
+/* A side pane takes ~42% of the chat area, and the header's two labelled
+   actions no longer fit beside a long title: the legacy bare-`header` rule
+   wrapped Copy transcript onto a line of its own, where a scroll slid it over
+   the messages. With a pane open the actions keep their icons (and their
+   aria-labels and titles) and the title keeps the row. */
+.cloud-chat-shell.has-preview-pane .cloud-chat-thread-header { flex-wrap: nowrap; }
+.cloud-chat-shell.has-preview-pane .cloud-chat-thread-action > span:not(.cloud-chat-files-badge) { display: none; }
+html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-thread-title { max-width: calc(100% - 96px); }
+
 .cloud-chat-preview-head {
   flex: 0 0 auto;
   display: flex;
@@ -5096,6 +5302,116 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
   font-size: inherit;
   white-space: pre;
 }
+
+/* An artifact write (comment, reply, new version) leads with a readable
+   preview — one sentence naming the write and the document, then the text
+   as its readers would see it — and keeps the raw arguments behind a
+   "Technical details" disclosure (components/approval_preview.js, #2983).
+   Light card on the warn-tinted approval surface, the same scroll box rule
+   as the plan card below. */
+.cloud-chat-approval-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+}
+.cloud-chat-approval-preview-lead {
+  margin: 0;
+  color: var(--ds-text-primary);
+  line-height: 1.5;
+}
+.cloud-chat-approval-preview-lead a {
+  color: var(--ds-primary);
+  font-weight: var(--font-semibold);
+}
+.cloud-chat-approval-preview-meta {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-approval-preview-meta-label { font-weight: var(--font-semibold); }
+.cloud-chat-approval-preview-card {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+  max-height: 22rem;
+  overflow: auto;
+}
+.cloud-chat-approval-preview-title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
+}
+.cloud-chat-approval-preview-quote {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-left: 3px solid var(--ds-border);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+}
+.cloud-chat-approval-preview-body > :first-child { margin-top: 0; }
+.cloud-chat-approval-preview-body > :last-child { margin-bottom: 0; }
+.cloud-chat-approval-preview-plain {
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: var(--text-sm);
+}
+.cloud-chat-approval-preview-truncated {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-xs);
+  color: var(--ds-text-muted);
+}
+.cloud-chat-approval-preview-queries {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 22rem;
+  overflow: auto;
+}
+.cloud-chat-approval-preview-query {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+}
+.cloud-chat-approval-preview-source {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+  max-height: 22rem;
+  overflow: auto;
+}
+.cloud-chat-approval-preview-query-name {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+}
+.cloud-chat-approval-preview-refused {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border-left: 3px solid var(--ds-accent-danger, var(--ds-border));
+  color: var(--ds-accent-danger-ink, var(--ds-text-primary));
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+}
+.cloud-chat-approval-preview-link {
+  align-self: flex-start;
+  font-size: var(--text-sm);
+  color: var(--ds-primary);
+}
+.cloud-chat-approval-details {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-sm);
+  color: var(--ds-text-muted);
+}
+.cloud-chat-approval-details summary { cursor: pointer; }
+.cloud-chat-approval-details .cloud-chat-approval-cmd { margin-top: var(--space-1); }
 
 /* A plan card shows rendered Markdown, not a shell one-liner, so it gets
    prose styling and a scroll box rather than the dark <pre> above: a plan
@@ -5475,12 +5791,16 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
    thread chrome rather than following the composer down the page (which is
    where its predecessor lived, and why nobody ever read it). */
 .cloud-chat-thread-agent {
+  /* Carries the agent MARK beside the name (agent_mark.css), hence the flex. */
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex: 0 0 auto;
   max-width: 14rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 2px 10px;
+  padding: 2px 10px 2px 4px;
   border-radius: var(--ds-radius-pill);
   border: 1px solid var(--ds-border-light);
   background: var(--ds-surface-dim);
@@ -5494,6 +5814,32 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
   font-weight: 600;
 }
 .cloud-chat-thread-agent[hidden] { display: none; }
+
+/* The chip's two REGISTERS. `.is-plain` is the default agent: the common case,
+   and therefore the quiet one, in the page's own neutral rather than the agent
+   accent. `.is-gone` is an agent that has been removed; its name survives
+   (agents are soft-deleted) and the chip says so instead of quietly
+   reattributing the conversation.
+
+   The chip's own box lives in the block above — a second
+   `.cloud-chat-thread-agent {}` here was overriding it at a distance for no
+   reason anyone reading either one could see. */
+.cloud-chat-thread-agent .agent-mark {
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
+  font-size: 8.5px;
+}
+.cloud-chat-thread-agent .agent-mark-ico { width: 11px; height: 11px; }
+.cloud-chat-thread-agent.is-plain {
+  color: var(--ds-text-secondary);
+  background: var(--ds-surface-dim);
+}
+.cloud-chat-thread-agent.is-gone {
+  color: var(--ds-text-muted);
+  background: transparent;
+  border-style: dashed;
+}
 
 /* ── The agent switcher — the page's IDENTITY ──────────────────────────────
    The agent's name is the heading and the control that changes it. One
@@ -5868,6 +6214,11 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
 .ds-tip[hidden] {
   display: none;
 }
+
+/* The enlarged deck pane covers the page at z-index 1100 (deck-preview.css);
+   the shared tooltip (components.css, z-index 500) has to clear it, or the
+   pane's icon buttons lose their only labels there. */
+body:has([data-agnes-island="deck-preview"] .deck-pane--expanded) .ds-tip { z-index: 1101; }
 
 @keyframes ds-tip-in {
   from { opacity: 0; transform: translateY(2px); }
@@ -6396,3 +6747,126 @@ span.cloud-chat-cite-ref.is-dead {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
 }
+
+.cloud-chat-artifact-dock {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(760px, 92vw);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--ds-surface);
+  border-left: 1px solid var(--ds-border);
+  box-shadow: var(--ds-shadow-lg);
+}
+.cloud-chat-artifact-dock[hidden] { display: none; }
+@media (min-width: 1100px) {
+  .cloud-chat-artifact-dock { width: min(46vw, 760px); }
+  body.chat-artifact-dock-open .cloud-chat-main { padding-right: min(46vw, 760px); }
+}
+.cloud-chat-artifact-dock-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  margin: 0;
+  border-bottom: none;
+}
+.cloud-chat-artifact-dock-title {
+  flex: 1 1 auto;
+  margin: 0;
+  min-width: 0;
+  font-size: var(--text-md);
+  font-weight: var(--font-semibold);
+  color: var(--ds-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cloud-chat-artifact-dock-mode {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--text-sm);
+}
+.cloud-chat-artifact-dock-mode legend {
+  float: left;
+  padding: 0;
+  margin-right: var(--space-1);
+  color: var(--ds-text-muted);
+}
+.cloud-chat-artifact-dock-mode label { display: inline-flex; align-items: center; gap: var(--space-1); cursor: pointer; }
+.cloud-chat-artifact-dock-status {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-artifact-dock-status[hidden] { display: none; }
+.cloud-chat-artifact-dock-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface);
+}
+.cloud-chat-artifact-dock-frame[hidden] { display: none; }
+.cloud-chat-artifact-dock-btn {
+  border: none;
+  background: transparent;
+  padding: 0 var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--ds-primary);
+  cursor: pointer;
+  text-decoration: underline;
+}
+.cloud-chat-artifact-dock-btn:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+.cloud-chat-artifact-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface-dim);
+}
+.cloud-chat-artifact-selection[hidden] { display: none; }
+.cloud-chat-artifact-selection-label { flex-shrink: 0; font-weight: var(--font-semibold); color: var(--ds-text-muted); }
+.cloud-chat-artifact-selection-text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ds-text-primary);
+}
+.cloud-chat-artifact-selection-full {
+  flex-basis: 100%;
+  margin: 0;
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cloud-chat-artifact-selection-full[hidden] { display: none; }
+.cloud-chat-artifact-selection-images { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.cloud-chat-artifact-selection-images[hidden] { display: none; }
+.cloud-chat-artifact-selection-thumb {
+  max-height: 120px;
+  max-width: 240px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface);
+}
+.msg-image-link { overflow-wrap: anywhere; }

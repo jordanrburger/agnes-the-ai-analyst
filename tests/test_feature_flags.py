@@ -90,8 +90,10 @@ class TestFeatureFlagsRegistry:
             "knowledge_digests",
             "contribute_skill",
             "store_moderation",
+            "issue_reports",
             "onboarding",
             "chat_stream_block_sealing",
+            "web_journey_metrics",
             "guardrails",
             "chat",
             "chat_provider",
@@ -103,9 +105,12 @@ class TestFeatureFlagsRegistry:
             "session_analysis_clustering",
             "data_apps_allow_same_origin",
             "artifacts",
+            "artifacts_list_preview",
             "library_show_unverified_trust",
             "library_auto_share_admin_uploads",
             "stack_auto_membership",
+            "claude_http_mcp",
+            "mcp_fast_start_windows",
             "mcp_query_param_token",
             "mcp_session_pool",
             "mcp_source_url_strict",
@@ -121,6 +126,8 @@ class TestFeatureFlagsRegistry:
             "kai_broker_mcp_enabled",
             "graph",
             "graph_visibility_mode",
+            "wallet",
+            "wallet_intent_check",
             "sharepoint",
             "extraction_facts",
             "acl_guarantee_mode",
@@ -319,8 +326,10 @@ class TestServerConfigFeatureFlagsInventory:
             "knowledge_digests",
             "contribute_skill",
             "store_moderation",
+            "issue_reports",
             "onboarding",
             "chat_stream_block_sealing",
+            "web_journey_metrics",
             "guardrails",
             "chat",
             "chat_provider",
@@ -332,9 +341,12 @@ class TestServerConfigFeatureFlagsInventory:
             "session_analysis_clustering",
             "data_apps_allow_same_origin",
             "artifacts",
+            "artifacts_list_preview",
             "library_show_unverified_trust",
             "library_auto_share_admin_uploads",
             "stack_auto_membership",
+            "claude_http_mcp",
+            "mcp_fast_start_windows",
             "mcp_query_param_token",
             "mcp_session_pool",
             "mcp_source_url_strict",
@@ -350,6 +362,8 @@ class TestServerConfigFeatureFlagsInventory:
             "kai_broker_mcp_enabled",
             "graph",
             "graph_visibility_mode",
+            "wallet",
+            "wallet_intent_check",
             "sharepoint",
             "extraction_facts",
             "acl_guarantee_mode",
@@ -666,7 +680,7 @@ class TestFeatureFlagDocsMatchTheRegistry:
 
         doc = (Path(__file__).resolve().parents[1] / "docs/feature-flags.md").read_text()
         # `| \`name\` | \`config.key\` | ...` — the switch table's shape.
-        return {m.group(1) for m in re.finditer(r"^\|\s*`([a-z0-9_]+)`\s*\|\s*`[a-z0-9_.]+`\s*\|", doc, re.M)}
+        return {m.group(1) for m in re.finditer(r"^\|\s*`([a-z0-9_]+)`\s*\|\s*`[a-z0-9_.]+`\s*\|", doc, re.MULTILINE)}
 
     def test_every_documented_switch_is_registered(self):
         from app.switches import SWITCHES

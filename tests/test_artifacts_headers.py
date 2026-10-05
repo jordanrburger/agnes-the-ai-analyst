@@ -52,7 +52,7 @@ def test_content_routes_carry_sandbox_csp(reader_client, path):
     response = reader_client.get(path.format(s=SHARE))
     assert response.status_code == 200, response.text
     csp = response.headers["content-security-policy"]
-    assert csp.startswith("sandbox allow-scripts allow-popups allow-downloads;")
+    assert csp.startswith("sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads;")
     # The absence of allow-same-origin is the whole mechanism: without it
     # every document gets an opaque origin and cannot read its neighbours'
     # DOM, cookies or storage despite sharing a hostname.
@@ -131,8 +131,36 @@ def test_static_assets_are_cached_briefly_and_not_sandboxed(reader_client):
     Not ``immutable``: a release upgrades a library behind the same name."""
     response = reader_client.get("/_static/menu.css")
     assert response.status_code == 200
-    assert response.headers["cache-control"] == "public, max-age=86400"
+    assert response.headers["cache-control"] == "no-cache"
     assert response.headers["x-robots-tag"].startswith("noindex")
+
+
+def test_agnes_owned_static_assets_revalidate_on_every_load(reader_client):
+    first = reader_client.get("/_static/review.js")
+    assert first.status_code == 200
+    assert first.headers["cache-control"] == "no-cache"
+    etag = first.headers["etag"]
+    again = reader_client.get("/_static/review.js", headers={"If-None-Match": etag})
+    assert again.status_code == 304
+    assert again.content == b""
+    assert again.headers["etag"] == etag
+    assert again.headers["cache-control"] == "no-cache"
+    stale = reader_client.get("/_static/review.js", headers={"If-None-Match": '"stale"'})
+    assert stale.status_code == 200
+    assert stale.content == first.content
+
+
+def test_the_shared_markdown_sanitizer_revalidates_on_every_load(reader_client):
+    response = reader_client.get("/_static/markdown-safe.js")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-cache"
+
+
+def test_vendored_static_assets_keep_the_day_long_cache(reader_client):
+    for name in ("chart.umd.min.js", "marked.min.js"):
+        response = reader_client.get(f"/_static/{name}")
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "public, max-age=86400"
 
 
 def test_static_allowlist_refuses_traversal_and_unknown_names(reader_client):
@@ -142,7 +170,7 @@ def test_static_allowlist_refuses_traversal_and_unknown_names(reader_client):
         "../../../../etc/passwd",
         "..%2f..%2fmain.py",
         "app.js",
-        "marked.min.js",
+        "codemirror.min.js",
         "",
         "sw.js",
     ):
@@ -186,7 +214,7 @@ def test_static_fonts_refuses_traversal_and_unknown_names(reader_client):
 def _without_ai_snippet(body: bytes) -> bytes:
     from app.artifacts import pages
 
-    snippet = pages.ai_head_snippet(SHARE, 1).encode()
+    snippet = (pages.ai_head_snippet(SHARE, 1) + pages.favicon_link()).encode()
     assert body.count(snippet) == 1
     return body.replace(snippet, b"")
 
@@ -320,7 +348,7 @@ def test_embed_is_a_read_only_preview(reader_client, reader_state, monkeypatch):
     from src.artifacts.secrets import mint_viewer_cookie
 
     monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": "owner-1"})
-    reader_client.cookies.set(reader_auth.VIEWER_COOKIE, mint_viewer_cookie("owner-1", _fx.HOST), domain=_fx.HOST)
+    reader_client.cookies.set("__Host-" + reader_auth.VIEWER_COOKIE, mint_viewer_cookie("owner-1", _fx.HOST), domain=_fx.HOST)
     reader_state["artifact"].update(data_mode="viewer", share_generation=0)
     # The same signed-in reader DOES get a data token on the version view...
     assert b"data-token" in reader_client.get(f"/p/{SHARE}/v/1").content
@@ -374,7 +402,7 @@ def test_embed_signed_out_gets_a_framable_gate_that_tells_the_parent(reader_clie
     assert 'data-reason="sign_in"' in body
     # No handoff is started from inside a frame: the main origin's handoff
     # page cannot be framed, so a nonce cookie here would be a dead end.
-    assert "pub_hs" not in (response.headers.get("set-cookie") or "")
+    assert "pub_hs=" not in (response.headers.get("set-cookie") or "")
     assert reader_state["service"].closed == []
 
 
@@ -476,6 +504,37 @@ def test_embed_vs_ignores_a_version_the_reader_may_not_see(reader_client, two_ve
     response = reader_client.get(f"/p/{SHARE}/v/1/embed?vs=2")
     assert response.status_code == 200
     assert "agnes-embed-diff" not in response.text
+
+
+def test_review_frame_vs_adds_the_highlighter_and_scroll_reporter(reader_client, two_versions):
+    response = reader_client.get(f"/p/{SHARE}/review/frame?v=2&vs=1")
+    assert response.status_code == 200
+    body = response.text
+    assert _island(body) == {"side": "new", "keys": ["New finding."]}
+    assert '<script src="/_static/embed-diff.js"></script>' in body
+    assert body.index("</html>") < body.index('id="agnes-embed-diff"')
+
+
+@pytest.mark.parametrize("query", ["v=1", "v=1&vs=", "v=1&vs=abc", "v=1&vs=1", "v=1&vs=99"])
+def test_review_frame_without_a_usable_vs_has_no_highlighter(reader_client, two_versions, query):
+    response = reader_client.get(f"/p/{SHARE}/review/frame?{query}")
+    assert response.status_code == 200
+    assert "embed-diff.js" not in response.text
+
+
+def test_review_frame_vs_too_large_to_compare_still_scrolls_together(reader_client, two_versions, monkeypatch):
+    import app.api.artifacts_reader as reader
+
+    monkeypatch.setattr(reader, "_EMBED_DIFF_MAX_BYTES", 10)
+    body = reader_client.get(f"/p/{SHARE}/review/frame?v=2&vs=1").text
+    assert "agnes-embed-diff" not in body.replace("embed-diff.js", "")
+    assert '<script src="/_static/embed-diff.js"></script>' in body
+
+
+def test_visual_diff_script_is_allowlisted(reader_client):
+    response = reader_client.get("/_static/visual-diff.js")
+    assert response.status_code == 200
+    assert "agnes-embed-scroll-to" in response.text
 
 
 def test_embed_diff_script_is_allowlisted(reader_client):

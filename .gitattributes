@@ -1,0 +1,8 @@
+tests/remote/corpus/documents/** linguist-generated=true
+tests/remote/corpus/tabular/** linguist-generated=true
+tests/remote/corpus/manifest.yaml linguist-generated=true
+tests/remote/corpus/agnes_manifest.yaml linguist-generated=true
+tests/remote/corpus/agnes/sessions/*.jsonl linguist-generated=true
+tests/remote/corpus/agnes/store/assets/cover.png linguist-generated=true
+tests/remote/corpus/agnes/store/assets/guide.pdf linguist-generated=true
+tests/remote/corpus/agnes/issues/screenshot.png linguist-generated=true

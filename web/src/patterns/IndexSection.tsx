@@ -1,3 +1,4 @@
+import { SearchInput } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { FacetChips, FacetFilter, useFacetMenu } from './FacetFilter'
 import { applyFacets, appliedCount, countText, type Facet, type FacetSelection } from './facets'
@@ -89,25 +90,16 @@ export function IndexSection<T>({
               <div className="fbar" role="group" aria-label={toolbarLabel}>
                 {search && (
                   <div className="fbar__search" role="search">
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <circle cx="11" cy="11" r="7" />
-                      <path d="M21 21l-4.3-4.3" />
-                    </svg>
-                    <input
+                    <SearchInput
                       type="search"
+                      className="fbar__search-input"
                       placeholder={search.placeholder}
                       aria-label={search.label}
                       autoComplete="off"
                       value={search.value}
-                      onChange={(e) => search.onChange(e.target.value)}
+                      disableDebounce
+                      allowClear
+                      onValueChange={search.onChange}
                     />
                   </div>
                 )}
@@ -123,7 +115,7 @@ export function IndexSection<T>({
                 )}
                 {count && (
                   <span className="fbar__end">
-                    <span className="fbar__count">
+                    <span className="fbar__count" role="status" aria-live="polite">
                       {countText(rows.length, all.length, count.noun)}
                     </span>
                   </span>

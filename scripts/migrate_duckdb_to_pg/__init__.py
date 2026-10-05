@@ -74,6 +74,9 @@ MigrationTask = GenericCopyTask
 _PK_COLUMNS: dict[str, list[str]] = {
     "chat_broker_tickets": ["token"],
     "artifact_user_grants": ["artifact_id", "user_id"],
+    "purchased_access_groups": ["access_id", "group_id"],
+    "wallet_notice_settings": ["user_id"],
+    "ui_preview_feedback": ["preview_key", "user_id"],
     # 2026-09-23 autonomous coding agents (PG-only; keep the map honest)
     "agent_execution_profiles": ["agent_id"],
     "agent_tool_approvals": ["agent_id", "grant_key"],
@@ -169,6 +172,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # conversation-corpus push sink resume point (0118) — PG-only with no
     # DuckDB source; keyed by the sink's name, not "id".
     "export_watermarks": ["name"],
+    # Per-user Google group sync clock (PG-only, migration 0175)
+    "google_group_sync_state": ["user_id"],
+    "group_sync_state": ["user_id", "source"],
     # artifacts (0122) — PG-only with no DuckDB source; a version is keyed
     # by (artifact, number), a grant by (artifact, group), and a quota
     # counter by (scope, key, bucket) because the time bucket IS part of its
@@ -177,6 +183,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_versions": ["artifact_id", "number"],
     "artifact_grants": ["artifact_id", "group_id"],
     "artifact_counters": ["scope", "key", "bucket"],
+    "artifact_search_index": ["artifact_id"],
     "design_system_versions": ["design_system_id", "number"],
     # artifacts wave 2 (0123) — PG-only with no DuckDB source. A stored
     # snapshot is keyed by (artifact, query name) because the object it

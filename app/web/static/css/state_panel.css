@@ -30,7 +30,25 @@
 .state-panel__text {
   margin: 4px 0 0; font-size: 13px; color: var(--ds-text-secondary);
 }
-.state-panel__cta { margin-top: 12px; }
+/* The action is a button on every page. It carries the `cc-btn` look
+   (catalog_card.css) but that sheet is loaded by only a few pages, so the
+   component styles its own action here — the same declarations, so a page
+   that loads both draws exactly one button, never a bare underlined link. */
+.state-panel__cta {
+  /* The third flex column: beside the text, vertically centred on it,
+     never wrapping — a button that breaks into two lines reads as a label. */
+  align-self: center; flex-shrink: 0; margin-left: 8px; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1;
+  height: 36px; padding: 0 14px;
+  border-radius: var(--ds-radius-btn);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+  text-decoration: none; cursor: pointer;
+}
+.state-panel__cta:hover { background: var(--ds-surface-dim); text-decoration: none; }
+.state-panel__extra { margin-top: 12px; }
 
 /* Neutral (nothing_found / empty / undisclosed blocked) — no color beyond
    the muted icon. A run that found nothing is still a full, calm card,
@@ -75,7 +93,7 @@
   color: var(--ds-text-muted);
 }
 .state-panel--compact .state-panel__cta {
-  margin: 0 0 0 auto; padding: 0; border: none; background: none;
+  margin: 0 0 0 auto; padding: 0; border: none; background: none; height: auto;
   font-size: 12.5px; font-weight: 600; color: inherit;
   text-decoration: underline; cursor: pointer;
 }

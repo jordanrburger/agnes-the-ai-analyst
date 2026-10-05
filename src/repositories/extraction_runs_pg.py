@@ -253,18 +253,25 @@ class ExtractionRunsPgRepository:
         files_seen: Optional[int] = None,
         files_done: Optional[int] = None,
         error: Optional[str] = None,
-    ) -> None:
+        expected_status: Optional[str] = None,
+    ) -> bool:
         """Close the row with its outcome and its final report.
 
         ``status`` must be one of ``done``/``interrupted``/``failed`` — a
         finalize into ``running`` is refused rather than stored, because a
         row that says "running" with a ``finished_at`` is exactly the kind
         of value that looks checked and is not.
+
+        ``expected_status`` (optional) makes the write conditional on the
+        row's CURRENT status, in the same statement: a crawl whose row an
+        admin cancel already closed passes ``"running"`` so its own late
+        finalize cannot overwrite the cancellation (#2954). Returns whether
+        a row was updated.
         """
         if status not in (DONE, INTERRUPTED, FAILED):
             raise ValueError(f"extraction run cannot finalize into status {status!r}")
         with self._engine.begin() as conn:
-            conn.execute(
+            result = conn.execute(
                 sa.text(
                     "UPDATE extraction_runs SET "
                     "  status = :status, "
@@ -277,10 +284,11 @@ class ExtractionRunsPgRepository:
                     "  files_seen = COALESCE(:files_seen, files_seen), "
                     "  files_done = COALESCE(:files_done, files_done), "
                     "  error = :error "
-                    "WHERE id = :id"
+                    "WHERE id = :id" + (" AND status = :expected_status" if expected_status is not None else "")
                 ),
                 {
                     "id": run_id,
+                    "expected_status": expected_status,
                     "status": status,
                     "finished_at": _now(),
                     "report": json.dumps(report or {}),
@@ -291,6 +299,7 @@ class ExtractionRunsPgRepository:
                     "error": error,
                 },
             )
+        return bool(result.rowcount)
 
     # -- shard-crawl (2026-09-03 auto-parallel-crawl design §4.3) ---------
 

@@ -1,0 +1,78 @@
+{
+  "$comment": "Shared fixture for the app/branding.py <-> @keboola/design contract: web/src/theme/spa-brand-css-vars.contract.test.tsx mounts the real ThemeProvider on `theme` and reads its computed CSS custom properties; tests/test_branding.py calls spa_theme_css_vars(theme, scheme) on the same object. Both sides assert against expectedLightVars/expectedDarkVars below, so a future @keboola/design upgrade that renames or drops a token fails on the JS side without needing the Python side to change, and vice versa.",
+  "theme": {
+    "colors": {
+      "foreground": "15 23 42",
+      "background": "255 255 255",
+      "muted": "245 247 251",
+      "mutedForeground": "71 85 105",
+      "border": "226 232 240",
+      "primary": "17 24 39",
+      "primaryForeground": "255 255 255",
+      "destructive": "185 28 28",
+      "destructiveForeground": "255 255 255"
+    },
+    "colorsDark": {
+      "foreground": "243 246 255",
+      "background": "12 18 36",
+      "muted": "28 36 64",
+      "mutedForeground": "185 193 216",
+      "border": "40 50 85",
+      "primary": "78 192 150",
+      "primaryForeground": "255 255 255",
+      "destructive": "220 38 38",
+      "destructiveForeground": "255 255 255"
+    },
+    "typography": {
+      "fontFamily": "Inter, sans-serif",
+      "fontMono": "monospace"
+    },
+    "radii": { "sm": "4px", "md": "6px", "lg": "8px" },
+    "shadows": {
+      "sm": "0 1px 2px black",
+      "md": "0 4px 8px black",
+      "lg": "0 8px 16px black",
+      "lift": "0 2px 4px black"
+    }
+  },
+  "expectedLightVars": {
+    "--foreground": "15 23 42",
+    "--background": "255 255 255",
+    "--muted": "245 247 251",
+    "--muted-foreground": "71 85 105",
+    "--border": "226 232 240",
+    "--primary": "17 24 39",
+    "--primary-foreground": "255 255 255",
+    "--destructive": "185 28 28",
+    "--destructive-foreground": "255 255 255",
+    "--font-sans": "Inter, sans-serif",
+    "--font-mono": "monospace",
+    "--radius-sm": "4px",
+    "--radius-md": "6px",
+    "--radius-lg": "8px",
+    "--shadow-sm": "0 1px 2px black",
+    "--shadow-md": "0 4px 8px black",
+    "--shadow-lg": "0 8px 16px black",
+    "--shadow-lift": "0 2px 4px black"
+  },
+  "expectedDarkVars": {
+    "--foreground": "243 246 255",
+    "--background": "12 18 36",
+    "--muted": "28 36 64",
+    "--muted-foreground": "185 193 216",
+    "--border": "40 50 85",
+    "--primary": "78 192 150",
+    "--primary-foreground": "255 255 255",
+    "--destructive": "220 38 38",
+    "--destructive-foreground": "255 255 255",
+    "--font-sans": "Inter, sans-serif",
+    "--font-mono": "monospace",
+    "--radius-sm": "4px",
+    "--radius-md": "6px",
+    "--radius-lg": "8px",
+    "--shadow-sm": "0 1px 2px black",
+    "--shadow-md": "0 4px 8px black",
+    "--shadow-lg": "0 8px 16px black",
+    "--shadow-lift": "0 2px 4px black"
+  }
+}

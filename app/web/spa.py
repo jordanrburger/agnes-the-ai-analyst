@@ -18,8 +18,6 @@ Design constraints:
   The bundle's file routes must match it (guarded by web/src/spa-routes.test.ts).
 - The bootstrap JSON is the only server→client channel; ``<`` is escaped so a
   value can never close the ``<script>`` element.
-- Every flipped page keeps its Jinja twin at ``/_legacy<path>`` (registered in
-  app/web/router.py, not here) so the parity gates have a reference rendering.
 - A missing, unreadable or malformed bundle manifest renders a visible
   ``role="alert"`` message, never a 500.
 """
@@ -37,15 +35,33 @@ from pathlib import Path
 from typing import Any, Final
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
 from starlette.routing import compile_path
 
-from app.auth.access import require_admin
+from app.api.ui_previews import preview_enabled
+from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
 from app.auth.dependencies import get_current_user, is_local_dev_mode
-from app.branding import brand_spa_tokens_css, get_brand, is_operator_brand
-from app.instance_config import get_instance_name, get_knowledge_digests_ui_enabled
-from app.web.router import _build_context, _get_or_mint_web_csrf, _set_web_csrf_cookie, templates
+from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
+from app.instance_config import (
+    get_instance_brand,
+    get_instance_brand_short,
+    get_instance_name,
+    get_instance_theme,
+    get_knowledge_digests_ui_enabled,
+    get_store_moderation_enabled,
+    get_studio_enabled,
+)
+from app.web.admin_nav import resolve_section_tabs
+from app.web.router import (
+    _build_context,
+    _detail_back,
+    _get_or_mint_web_csrf,
+    _issue_reporting_available,
+    _set_web_csrf_cookie,
+    templates,
+)
 
 log = logging.getLogger(__name__)
 
@@ -65,8 +81,19 @@ SPA_PUBLIC_BASE: Final = "/static/spa/"
 # needs no restart either.
 DEV_SERVER_ENV: Final = "AGNES_SPA_DEV_SERVER"
 
+
 # name in spa-routes.json -> feature gate; a gated-off route redirects to "/"
-GUARDS: dict[str, Callable[[], bool]] = {"knowledge_digests": get_knowledge_digests_ui_enabled}
+GUARDS: dict[str, Callable[[], bool]] = {
+    "knowledge_digests": get_knowledge_digests_ui_enabled,
+    "studio": get_studio_enabled,
+    "issue_reports": _issue_reporting_available,
+    "store_moderation": get_store_moderation_enabled,
+    "artifacts_list_preview": lambda: preview_enabled("artifacts-list"),
+}
+ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
+    "wallet": wallet_page_visible,
+    "wallet_settings": wallet_settings_visible,
+}
 CHROMES: Final = frozenset({"admin", "app"})
 
 # A dev-server value that is a plain http(s) origin (+ optional path), host
@@ -93,20 +120,31 @@ class SpaRoute:
     title: str = ""
     chrome: str = "admin"
     guard: str | None = None
+    access: str | None = None
     admin: bool = True
     stylesheets: tuple[str, ...] = ()
     entity: str | None = None
+    section_tabs: bool = False
+    detail_back: str | None = None
+    legacy: bool = True
 
 
-# Every field an entry may carry. A key outside this set is refused rather than
-# ignored: the fields below are the WHOLE contract this file offers, and a key
-# that looks like one it does not have -- ``stylesheet`` for ``stylesheets``, or
-# a field from the plan that was never built, such as a per-route opt-out of the
-# Jinja twin at ``/_legacy<path>`` -- is silently dropped otherwise. The author
-# gets the default behaviour while reading a file that says they asked for
-# something else, and the first symptom is somewhere downstream: the gates
-# visiting a twin the route no longer keeps, a stylesheet the page never loads.
-_ROUTE_KEYS: Final = frozenset({"path", "spa", "title", "chrome", "guard", "admin", "stylesheets", "entity"})
+_ROUTE_KEYS: Final = frozenset(
+    {
+        "path",
+        "spa",
+        "title",
+        "chrome",
+        "guard",
+        "access",
+        "admin",
+        "stylesheets",
+        "entity",
+        "section_tabs",
+        "detail_back",
+        "legacy",
+    }
+)
 
 # A `{name}` path parameter: FastAPI's own spelling, so the template a route
 # declares here is the exact string web/src/routePattern.ts translates to
@@ -120,19 +158,94 @@ class EntityLookup:
     must answer the same 404 the Jinja twin gives, not a 200 shell that renders
     an error client-side."""
 
-    exists: Callable[[str], bool]
+    exists: Callable[[str, dict[str, Any]], bool]
     not_found: str
 
 
-def _data_package_exists(package_id: str) -> bool:
+def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_packages_repo
 
     return data_packages_repo().get(package_id) is not None  # mirror the Jinja handler's lookup
 
 
+def _mcp_source_exists(source_id: str, user: dict[str, Any]) -> bool:
+    from app.api.mcp_passthrough import source_detail_payload
+
+    return source_detail_payload(source_id, user) is not None
+
+
+def _mcp_tool_exists(tool_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import tool_registry_repo
+
+    return tool_registry_repo().get(tool_id) is not None
+
+
+def _table_exists(table_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import table_registry_repo
+
+    return table_registry_repo().get(table_id) is not None
+
+
+def _data_package_slug_exists(slug: str, user: dict[str, Any]) -> bool:
+    from src.repositories import data_packages_repo
+
+    return data_packages_repo().get_by_slug(slug) is not None
+
+
+def _store_submission_exists(submission_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import store_submissions_repo
+
+    return store_submissions_repo().get(submission_id) is not None
+
+
+def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+
+    try:
+        return wallet_repo().get_purchase(purchase_id) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
+def _wallet_person_exists(user_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+
+    try:
+        return wallet_repo().wallet_person(user_id) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
+def _wallet_merchant_exists(merchant_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+
+    try:
+        return any(row["id"] == merchant_id for row in wallet_repo().list_merchants())
+    except RequiresPostgresBackend:
+        return False
+
+
+def _wallet_mandate_exists(mandate_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+
+    try:
+        return wallet_repo().get_mandate(mandate_id) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
 # name in spa-routes.json "entity" -> lookup; a parameterized route must name one
 ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
+    "mcp_source": EntityLookup(exists=_mcp_source_exists, not_found="connection_not_found"),
+    "mcp_tool": EntityLookup(exists=_mcp_tool_exists, not_found="mcp_tool_not_found"),
+    "table": EntityLookup(exists=_table_exists, not_found="table_not_found"),
+    "data_package_by_slug": EntityLookup(exists=_data_package_slug_exists, not_found="data_package_not_found"),
+    "store_submission": EntityLookup(exists=_store_submission_exists, not_found="submission_not_found"),
+    "wallet_purchase": EntityLookup(exists=_wallet_purchase_exists, not_found="purchase_not_found"),
+    "wallet_person": EntityLookup(exists=_wallet_person_exists, not_found="user_not_found"),
+    "wallet_merchant": EntityLookup(exists=_wallet_merchant_exists, not_found="merchant_not_found"),
+    "wallet_mandate": EntityLookup(exists=_wallet_mandate_exists, not_found="mandate_not_found"),
 }
 
 
@@ -178,9 +291,15 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
         guard = raw.get("guard")
         if guard is not None and type(guard) is not str:
             raise ValueError(f"spa-routes.json: {where}: guard must be str or null")
+        access = raw.get("access")
+        if access is not None and type(access) is not str:
+            raise ValueError(f"spa-routes.json: {where}: access must be str or null")
         entity = raw.get("entity")
         if entity is not None and type(entity) is not str:
             raise ValueError(f"spa-routes.json: {where}: entity must be str or null")
+        detail_back = raw.get("detail_back")
+        if detail_back is not None and type(detail_back) is not str:
+            raise ValueError(f"spa-routes.json: {where}: detail_back must be str or null")
         stylesheets = _typed(raw, "stylesheets", list, [], where)
         if any(type(sheet) is not str for sheet in stylesheets):
             raise ValueError(f"spa-routes.json: {where}: stylesheets must be a list of str")
@@ -190,9 +309,13 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             title=_typed(raw, "title", str, "", where),
             chrome=_typed(raw, "chrome", str, "admin", where),
             guard=guard,
+            access=access,
             admin=_typed(raw, "admin", bool, True, where),
             stylesheets=tuple(stylesheets),
             entity=entity,
+            section_tabs=_typed(raw, "section_tabs", bool, False, where),
+            detail_back=detail_back,
+            legacy=_typed(raw, "legacy", bool, True, where),
         )
         if not route.path.startswith("/"):
             raise ValueError(f"spa-routes.json: path must start with '/': {route.path!r}")
@@ -200,6 +323,8 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             raise ValueError(f"spa-routes.json: unknown chrome {route.chrome!r} for {route.path}")
         if route.guard is not None and route.guard not in GUARDS:
             raise ValueError(f"spa-routes.json: unknown guard {route.guard!r} for {route.path}")
+        if route.access is not None and route.access not in ACCESS:
+            raise ValueError(f"spa-routes.json: unknown access {route.access!r} for {route.path}")
         params = _PARAM_RE.findall(route.path)
         if len(params) > 1:
             raise ValueError(
@@ -270,21 +395,75 @@ def _dev_server_base(dev_server: str) -> str | None:
     return str(escape(url)) + SPA_PUBLIC_BASE
 
 
-def _entry_tags(entry: Any) -> Markup | None:
+def _collect_css(manifest: Mapping[str, Any], key: str) -> list[str] | None:
+    """CSS hrefs for one manifest entry AND everything it (transitively) imports.
+
+    Vite only lists a stylesheet under the ``css`` key of the chunk it was
+    extracted from — a stylesheet several entries share (the design system's
+    compiled Tailwind bundle, imported by both ``main.tsx`` and the
+    ``deck-preview`` island) is hoisted onto its own shared chunk instead and
+    is reachable only by walking that chunk's own ``imports``. Reading only
+    the requested entry's own ``css`` silently drops every such shared
+    stylesheet: ``main.tsx`` has no ``css`` of its own (its static
+    ``import './styles.css'`` lands on the shared ``styles`` chunk instead,
+    since ``deck-preview`` imports the same file), so no SPA page or island
+    ever linked it — every ``@keboola/design`` component rendered with its
+    own layout classes (flex, items-center, sizing, spacing, its own
+    border/background) entirely missing from the page.
+
+    The walk is iterative with a visited set: a hand-edited or corrupted
+    manifest may hold a cyclic ``imports`` graph, or an acyclic chain deep
+    enough to exhaust the recursion limit, and either must take the fail-soft
+    path rather than raise on every request. Order is depth-first, imports
+    before the importing chunk's own sheets.
+    """
+    collected: list[str] = []
+    seen = {key}
+    # (chunk key, index of the next import to visit)
+    stack: list[tuple[str, int]] = [(key, 0)]
+    while stack:
+        current, index = stack[-1]
+        entry = manifest.get(current)
+        if not isinstance(entry, dict):
+            return None
+        css = entry.get("css", [])
+        if not isinstance(css, list) or any(type(sheet) is not str for sheet in css):
+            return None
+        imports = entry.get("imports", [])
+        if not isinstance(imports, list) or any(type(imported) is not str for imported in imports):
+            return None
+        if index < len(imports):
+            stack[-1] = (current, index + 1)
+            imported = imports[index]
+            if imported not in seen:
+                seen.add(imported)
+                stack.append((imported, 0))
+            continue
+        stack.pop()
+        for sheet in css:
+            if sheet not in collected:
+                collected.append(sheet)
+    return collected
+
+
+def _entry_tags(manifest: Mapping[str, Any], key: str) -> Markup | None:
     """Tags for one manifest entry, or ``None`` when its shape is not usable.
 
     Valid JSON is not a valid manifest: an interrupted or hand-edited file can
-    hold an entry with no ``file``, or a ``css`` that is not a list of paths.
-    Every SPA page builds its tags from this, so a bad shape takes the same
-    fail-soft path as no build at all instead of raising on every request.
+    hold an entry with no ``file``, or a ``css`` that is not a list of paths —
+    anywhere in the ``imports`` chain ``_collect_css`` walks, not just the
+    requested entry itself. Every SPA page builds its tags from this, so a
+    bad shape takes the same fail-soft path as no build at all instead of
+    raising on every request.
     """
+    entry = manifest.get(key)
     if not isinstance(entry, dict):
         return None
     file = entry.get("file")
-    css = entry.get("css", [])
     if type(file) is not str or not file:
         return None
-    if not isinstance(css, list) or any(type(sheet) is not str for sheet in css):
+    css = _collect_css(manifest, key)
+    if css is None:
         return None
     tags = [f'<link rel="stylesheet" href="{SPA_PUBLIC_BASE}{escape(sheet)}">' for sheet in css]
     tags.append(f'<script type="module" src="{SPA_PUBLIC_BASE}{escape(file)}"></script>')
@@ -325,7 +504,7 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
                 f'<script type="module" src="{base}@vite/client"></script>'
                 f'<script type="module" src="{base}{SPA_ENTRY}"></script>'
             )
-    tags = _entry_tags((manifest or {}).get(SPA_ENTRY))
+    tags = _entry_tags(manifest or {}, SPA_ENTRY)
     if tags is None:
         log.warning("SPA bundle missing: no usable %s in %s", SPA_ENTRY, MANIFEST_PATH)
         return Markup(_MISSING_BUILD)
@@ -366,7 +545,7 @@ def island_tags(entry: str) -> Markup:
                 f'<script type="module" src="{base}@vite/client"></script>'
                 f'<script type="module" src="{base}{escape(entry)}"></script>'
             )
-    tags = _entry_tags((read_manifest() or {}).get(entry))
+    tags = _entry_tags(read_manifest() or {}, entry)
     if tags is None:
         log.warning("SPA island bundle missing: no usable %s in %s", entry, MANIFEST_PATH)
         return Markup("")
@@ -407,6 +586,13 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str
     entry: dict[str, Any] = {"path": route.path, "spa": route.spa}
     if "{" in route.path:
         entry["literal_siblings"] = list(siblings.get(route.path, []))
+    if route.section_tabs:
+        # The strip `_admin_tabs.html` renders on the Jinja twin, resolved for
+        # this entry's own path. Opt-in, because a page below its section's
+        # lenses (a package's detail) leaves the strip out on purpose.
+        entry["section_tabs"] = resolve_section_tabs(route.path)
+    if route.detail_back:
+        entry["detail_back"] = _detail_back(route.detail_back, "/library", "Library")
     return entry
 
 
@@ -416,6 +602,7 @@ def build_bootstrap(
     route: SpaRoute,
     routes: list[SpaRoute],
     siblings: Mapping[str, list[str]] | None = None,
+    can_chat: bool = False,
 ) -> dict[str, Any]:
     uid = user.get("id")
     return {
@@ -424,9 +611,14 @@ def build_bootstrap(
             "email": user.get("email"),
             "name": user.get("name") or user.get("email"),
             "is_admin": bool(user.get("is_admin", False)),
+            "can_chat": can_chat,
         },
         "csrf_token": csrf_token,
-        "instance": {"name": get_instance_name()},
+        "instance": {
+            "name": get_instance_name(),
+            "brand": get_instance_brand(),
+            "brand_short": get_instance_brand_short(),
+        },
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}) for r in routes],
     }
@@ -438,25 +630,34 @@ def bootstrap_json(data: dict[str, Any]) -> Markup:
 
 
 def brand_tokens_css() -> str:
-    """The operator brand's SPA tokens, or "" when no operator brand is active.
+    """The effective brand's whole SPA theme — colours, dark-mode colours,
+    typography, radii and shadows — as scoped CSS custom properties.
 
-    The bundled default brand must stay a no-op here, exactly as it is for the
-    Jinja chrome (`app/branding.py::brand_css_overrides`). These are concrete
-    paper values emitted at `#agnes-spa` specificity, which outranks the design
-    system's own `:root` and `[data-theme=dark]` palettes — ungated they would
-    paint the React body paper on an instance whose chrome renders blue, navy
-    or dark. Gated, the design system tracks `<html data-theme>` as it does on
-    every other page.
+    Always on, bundled default included: unlike the Jinja chrome's `--ds-*`
+    overrides (`app/branding.py::brand_css_overrides`, which stay a no-op
+    without an operator brand because `_theme.html`'s selector matches every
+    `data-theme` value), the SPA has no palette of its own to protect — its
+    only source of colour is whatever @keboola/design ships, and that default
+    is the wrong one for Agnes. So the bundled default brand (paper) drives
+    the SPA exactly as an operator's would, landing on `#agnes-spa`, the
+    portals and every design-system component root under them
+    (`branding.SPA_TOKEN_SELECTOR`), at a specificity that outranks the design
+    system's own scoped `:root` / `[data-theme=dark]` palette. `paper` is
+    also the default Jinja `instance.theme` (Wave 0), so the un-configured
+    instance's SPA now matches its own Jinja chrome instead of the design
+    system's stock Keboola-blue look.
 
-    ONE resolution answers both the gate and the values. An operator can
-    rewrite the brand file while the server runs, so a second `get_brand()`
-    can hand back the fallback after the gate saw an operator brand — which is
-    the ungated case above, wearing the gate's approval.
+    Without an operator brand the bundled brand follows `instance.theme`:
+    `blue` and `navy` each have their own file, generated from the same
+    stylesheet blocks that paint that theme's Jinja chrome
+    (`scripts/brand_from_tokens.py`), so an instance on a legacy theme gets an
+    SPA in that theme too (`branding.bundled_spa_theme`). An operator brand
+    wins over the theme, as it does on the chrome.
     """
     brand = get_brand()
-    if not is_operator_brand(brand):
-        return ""
-    return brand_spa_tokens_css(brand)
+    if is_operator_brand(brand):
+        return brand_spa_tokens_css(brand)
+    return spa_theme_tokens_css(bundled_spa_theme(get_instance_theme()))
 
 
 def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[SpaRoute]) -> Response:
@@ -473,7 +674,9 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
     ctx.update(
         spa_title=route.title or route.path,
         spa_stylesheets=list(route.stylesheets),
-        spa_bootstrap_json=bootstrap_json(build_bootstrap(user, token, route, routes, siblings)),
+        spa_bootstrap_json=bootstrap_json(
+            build_bootstrap(user, token, route, routes, siblings, can_chat=bool(ctx.get("can_chat")))
+        ),
         spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
         spa_tokens_css=Markup(brand_tokens_css()),
     )
@@ -491,13 +694,15 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
     async def handler(request: Request, user: dict = Depends(dependency)) -> Response:
         if route.guard and not GUARDS[route.guard]():
             return RedirectResponse("/", status_code=302)
+        if route.access and not await run_in_threadpool(ACCESS[route.access], user):
+            raise HTTPException(status_code=403, detail="Access denied")
         if param is not None:
             # Looked up live, not captured at build time: a test monkeypatches
             # ENTITIES after the router is already built, and a real entity's
             # existence can only be answered per-request anyway.
             value = request.path_params[param]
             lookup = ENTITIES[route.entity]
-            if not lookup.exists(value):
+            if not lookup.exists(value, user):
                 raise HTTPException(status_code=404, detail=lookup.not_found)
         return render_shell(request, user, route, routes)
 
@@ -535,6 +740,23 @@ def anchor_param_routes(app: FastAPI) -> None:
             None,
         )
         routes.insert(twin if twin is not None else len(routes), route)
+
+
+def _is_spa_route(route: Any) -> bool:
+    return (getattr(route, "name", "") or "").startswith("spa:")
+
+
+def anchor_literal_routes(app: FastAPI) -> None:
+    routes = app.router.routes
+    for route in [r for r in routes if _is_spa_route(r) and "{" not in (getattr(r, "path", "") or "")]:
+        at = routes.index(route)
+        twin = next(
+            (i for i, r in enumerate(routes[:at]) if getattr(r, "path", None) == route.path and not _is_spa_route(r)),
+            None,
+        )
+        if twin is not None:
+            routes.remove(route)
+            routes.insert(twin, route)
 
 
 def build_spa_router(routes: list[SpaRoute]) -> APIRouter:

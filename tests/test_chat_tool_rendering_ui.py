@@ -206,6 +206,28 @@ def test_the_slack_sink_strips_the_next_actions_trailer_on_both_post_paths():
 # ── tool labels: a reader-facing verb, never a raw tool id ───────────────────
 
 
+def test_wallet_tool_labels_say_what_the_agent_does():
+    js = _read(CHAT_JS)
+    fn = js[js.index("const _TOOL_LABELS") : js.index("function renderApprovalRequest")]
+    tools = [
+        "mcp__agnes__wallet_discover",
+        "mcp__agnes__wallet_paid_fetch",
+        "mcp__agnes__wallet_status",
+        "mcp__agnes-wallet__wallet_discover",
+        "mcp__agnes-wallet__paid_fetch",
+        "mcp__agnes-wallet__wallet_status",
+    ]
+    script = fn + f"\nprocess.stdout.write(JSON.stringify({json.dumps(tools)}.map((t) => _toolLabel(t, {{}}))));\n"
+    assert json.loads(_node_run(script)) == [
+        "Search paid services (x402 catalog)",
+        "Buy with company wallet",
+        "Check my spending budget",
+        "Search paid services (x402 catalog)",
+        "Buy with company wallet",
+        "Check my spending budget",
+    ]
+
+
 def test_tool_label_executable():
     js = _read(CHAT_JS)
     fn = js[js.index("const _TOOL_LABELS") : js.index("function renderApprovalRequest")]
@@ -2097,8 +2119,11 @@ def test_an_answer_that_is_a_document_reads_like_one():
     Two properties are pinned. The scale stays at reading sizes — a reply is
     not a page and never competes with a page title. And every heading carries
     more space ABOVE than below, which is the asymmetry that makes it read as
-    belonging to the block it introduces rather than floating between two."""
-    css = _read(CHAT_CSS)
+    belonging to the block it introduces rather than floating between two.
+
+    The rules live in markdown.css since the builder previews started sharing
+    them (ADR-PV-1)."""
+    css = Path("app/web/static/css/markdown.css").read_text(encoding="utf-8")
 
     def rule(sel):
         block = css[css.index(sel + " {") :]

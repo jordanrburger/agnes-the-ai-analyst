@@ -435,25 +435,26 @@ def test_checklist_steps_point_at_the_library_not_the_retired_stack_page():
 
 def test_the_checklist_runs_in_the_order_the_tour_walks():
     """The card and the tour are two views of one onboarding, so they must tell
-    the same story: ask → see your Library → put something in your stack → add
-    or share your own → use Agnes elsewhere → build an agent out of it. The old
-    order ran the stack step second, ahead of the Library step the tour
-    completes for you, so finishing the tour ticked row 3 and left row 2
-    pending.
+    the same story: ask → give it something to read → take it where you work.
 
-    The agent step is LAST on purpose: it is the only one that presumes the
-    others. An agent is scoped to part of your stack, so offering it before
-    there is a stack asks someone to choose from nothing.
+    Three steps, down from six. The old list ran ask → see your Library → put
+    something in your stack → add or share → use elsewhere → build an agent, and
+    two things were wrong with it. The agent step was last because it presumes
+    the others — which is exactly why it should never have been a STEP: almost
+    no analyst takes it, so the card read "5 of 6" for good. And three of the six
+    pointed at /library, where merely arriving ticked "Explore your Library", so
+    following one row silently completed another.
+
+    What survives are the three moments that make Agnes worth using, each with
+    its own destination. The tour still walks the Library — it just no longer
+    scores a point for doing so.
     """
     js = _onboarding()
     keys = re.findall(r'"(\w+)",', js.split("const STEP_KEYS = [", 1)[1].split("]", 1)[0])
     assert keys == [
         "first_asked",
-        "explored_stack",
         "stack_setup_done",
-        "catalog_discovered",
         "use_anywhere",
-        "agent_created",
     ]
 
 
@@ -554,9 +555,19 @@ def test_the_checklist_carries_the_agent_step_as_a_row_not_a_loose_link():
     meta = js.split("const STEP_META = {", 1)[1].split("\n};", 1)[0]
     keys = js.split("const STEP_KEYS = [", 1)[1].split("];", 1)[0]
 
-    assert '"agent_created"' in keys, "the agent milestone must be a tracked step"
-    assert "agent_created: {" in meta
-    assert '"/agents"' in meta, "the step needs its destination"
+    # RETIRED as a step, and the history is the argument. It was rejected as a
+    # row, then admitted once v118's backfill answered the "un-retires finished
+    # checklists" objection — and then it turned out the real cost was different
+    # and larger: authoring an agent is something most analysts never do, so a
+    # checklist ending on it can never be finished by the people it is for.
+    #
+    # The milestone itself is untouched. It is still written by POST
+    # /api/v1/agents, still stored, still readable, and STEP_META still carries
+    # its entry — restoring it is adding the key back to STEP_KEYS and nothing
+    # else. What changed is only that it is no longer COUNTED.
+    assert '"agent_created"' not in keys, "the agent milestone must not be a counted step"
+    assert "agent_created: {" in meta, "its metadata stays, so restoring it is one line"
+    assert '"/agents"' in meta
 
     # The retired shape must not come back as rendered markup — the phrase
     # survives only in the comment that records why it went.
@@ -606,13 +617,19 @@ def test_clicking_a_step_goes_there_and_never_ticks_it():
     run_step = js.split("function runStep(key) {", 1)[1].split("\n}", 1)[0]
     assert "patchJourney" not in run_step
     assert "launchTour" in run_step and "window.location.href = step.href" in run_step
-    # Every step has a real destination, or a click has nowhere to go. Matched at
-    # the STEP's own indent (4 spaces) so a `sub`'s href — one indent deeper, and
-    # not what a row click follows — is not counted as a step of its own.
+    # Every COUNTED step has a real destination, or a click has nowhere to go.
+    # Asserted per key rather than by comparing counts: STEP_META deliberately
+    # keeps entries for the retired steps (so restoring one is a single line),
+    # so it holds more hrefs than STEP_KEYS holds keys, and a count comparison
+    # would now fail for a reason that has nothing to do with the property.
     meta = js.split("const STEP_META = {", 1)[1].split("\n};", 1)[0]
     keys = re.findall(r'"(\w+)",', js.split("const STEP_KEYS = [", 1)[1].split("]", 1)[0])
-    assert len(re.findall(r'^    href: (?:NAMED \? "/[^"]*" : )?"(/[^"]*)"', meta, re.MULTILINE)) == len(keys)
-    # ...and each of the five is marked from the action that earns it. Four are
+    for key in keys:
+        block = meta.split(f"{key}: {{", 1)[1].split("},", 1)[0]
+        # `NAMED ? "/a" : "/b"` is a destination too — the named-browse layout
+        # sends a step somewhere else, and both branches must be real paths.
+        assert re.search(r'href: (?:NAMED \? "/[^"]*" : )?"(/[^"]*)"', block), f"{key} has no destination"
+    # ...and each of the three is marked from the action that earns it. Four are
     # covered by their own suites (test_journey_activity_marks.py for the stack /
     # sharing endpoints, tests/test_chat_api.py for first_asked); the two page
     # visits are asserted here because this file owns the checklist contract.

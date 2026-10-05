@@ -62,7 +62,7 @@ def _mk(repo, **over):
     return repo.create(**kwargs)
 
 
-def _reserve(repo, pub_id, *, source_type="html", source_key=None, state=None):
+def _reserve(repo, pub_id, *, source_type="html", source_key=None, state=None, design_system_ref=None):
     with repo.engine.begin() as conn:
         n = repo.allocate_version_number(conn, pub_id)
         repo.reserve_version(
@@ -77,7 +77,7 @@ def _reserve(repo, pub_id, *, source_type="html", source_key=None, state=None):
             source_type=source_type,
             html_key=f"artifacts/{pub_id}/v{n}/index.html",
             source_key=source_key,
-            design_system_ref=None,
+            design_system_ref=design_system_ref,
         )
         if state is not None:
             repo.finalize_version(conn, pub_id, n, state=state, html_bytes=10, source_bytes=0, html_sha256="x")
@@ -122,6 +122,29 @@ def test_update_settings_whitelists_fields(repo):
     assert updated["reader_menu"] is False
     with pytest.raises(ValueError):
         repo.update_settings(row["id"], next_version=99)
+
+
+def test_reader_menu_hidden_defaults_to_empty_list(repo):
+    row = _mk(repo)
+    assert row["reader_menu_hidden"] == []
+
+
+def test_create_accepts_an_explicit_reader_menu_hidden(repo):
+    # The repository stores the list verbatim (canonicalization is the
+    # service's job via ``normalize_reader_menu_hidden``, not the repo's).
+    row = _mk(repo, reader_menu_hidden=["markdown", "versions"])
+    assert row["reader_menu_hidden"] == ["markdown", "versions"]
+    assert repo.get(row["id"])["reader_menu_hidden"] == ["markdown", "versions"]
+
+
+def test_update_settings_round_trips_reader_menu_hidden(repo):
+    row = _mk(repo)
+    updated = repo.update_settings(row["id"], reader_menu_hidden=["chat", "about"])
+    assert updated["reader_menu_hidden"] == ["chat", "about"]
+    assert repo.get(row["id"])["reader_menu_hidden"] == ["chat", "about"]
+    # Clearing back to the empty list (show everything) round-trips too.
+    cleared = repo.update_settings(row["id"], reader_menu_hidden=[])
+    assert cleared["reader_menu_hidden"] == []
 
 
 def test_setting_a_password_bumps_the_epoch(repo):
@@ -212,6 +235,26 @@ def test_recompute_head_is_none_without_a_live_version(repo):
     with repo.engine.begin() as conn:
         assert repo.recompute_head(conn, row["id"]) is None
     assert repo.get(row["id"])["head_version"] is None
+
+
+def test_recompute_head_mirrors_the_head_versions_design_system(repo):
+    row = _mk(repo, design_system_ref="stale@1")
+    v1 = _reserve(repo, row["id"], state="live", design_system_ref="ds_a@1")
+    v2 = _reserve(repo, row["id"], state="live")
+    assert repo.get_version(row["id"], v1)["design_system_ref_state"] == "resolved"
+    assert repo.get_version(row["id"], v2)["design_system_ref_state"] is None
+    with repo.engine.begin() as conn:
+        repo.recompute_head(conn, row["id"])
+    assert repo.get(row["id"])["design_system_ref"] is None
+    repo.update_settings(row["id"], head_mode="pinned", head_version=v1)
+    with repo.engine.begin() as conn:
+        repo.recompute_head(conn, row["id"])
+    assert repo.get(row["id"])["design_system_ref"] == "ds_a@1"
+    with repo.engine.begin() as conn:
+        repo.delete_version(conn, row["id"], v1)
+        repo.delete_version(conn, row["id"], v2)
+        repo.recompute_head(conn, row["id"])
+    assert repo.get(row["id"])["design_system_ref"] is None
 
 
 def test_list_versions_filters_by_state(repo):

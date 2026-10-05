@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 
+from cli import maintenance
 from cli.config import _config_dir, get_server_url, get_token
 from cli.server_moved import is_redirect, moved_server_message
 from cli.update_check import _installed_version, _version_lt
@@ -127,7 +128,9 @@ _CHUNK_THRESHOLD_BYTES = int(
 # error.log` for debug, and let the top-level CLI handler render the
 # clean message + exit non-zero.
 
-_LOG_FILE = _config_dir() / "last-error.log"
+
+def _log_file() -> Path:
+    return _config_dir() / "last-error.log"
 
 
 class AgnesTransportError(Exception):
@@ -151,6 +154,12 @@ class AgnesTransportError(Exception):
         self.user_message = user_message
         self.hint = hint
         self.logfile_path = logfile_path
+
+
+class AgnesMaintenanceError(AgnesTransportError):
+    def __init__(self, method: str | None, resp: Any):
+        super().__init__(maintenance.friendly_message(method, resp))
+        self.method = method
 
 
 class RedirectHardStop(BaseException):
@@ -207,14 +216,20 @@ def _log_traceback(exc: BaseException, *, context: str) -> Path:
     """Append a timestamped traceback to ``~/.config/agnes/last-error.log``
     and return the path. Best-effort — never raises (a logging failure
     must not mask the original error)."""
+    from cli.profile import WorkspaceProfileMismatch, config_base
+
     try:
-        with open(_LOG_FILE, "a", encoding="utf-8") as f:
+        log_file = _log_file()
+    except (OSError, ValueError, WorkspaceProfileMismatch):
+        log_file = config_base() / "last-error.log"
+    try:
+        with open(log_file, "a", encoding="utf-8") as f:
             ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             f.write(f"\n=== {ts} {context} ===\n")
             traceback.print_exception(type(exc), exc, exc.__traceback__, file=f)
     except Exception:
         pass
-    return _LOG_FILE
+    return log_file
 
 
 def _translate_transport_error(
@@ -461,6 +476,29 @@ def _close_shared_client() -> None:
 atexit.register(_close_shared_client)
 
 
+def _request(
+    method: str,
+    path: str,
+    *,
+    timeout: float,
+    on_client: Callable[[httpx.Client], None] | None = None,
+    **kwargs,
+) -> httpx.Response:
+    def send(cap: float | None) -> httpx.Response:
+        with get_client(timeout=timeout if cap is None else min(timeout, cap)) as client:
+            if on_client is not None:
+                on_client(client)
+            return getattr(client, method.lower())(path, **kwargs)
+
+    try:
+        resp = maintenance.send_with_maintenance_wait(method, send, wait=on_client is None)
+    except httpx.HTTPError as exc:
+        raise _translate_transport_error(exc, context=f"{method} {path}", timeout_s=timeout) from exc
+    if maintenance.is_maintenance_response(resp):
+        raise AgnesMaintenanceError(method, resp)
+    return resp
+
+
 def api_get(
     path: str, *, timeout: float = 30.0, on_client: Callable[[httpx.Client], None] | None = None, **kwargs
 ) -> httpx.Response:
@@ -469,13 +507,7 @@ def api_get(
     make a blocked request unwind instead of leaking the thread
     (`get_client` builds a fresh client per call, so closing it affects
     nothing else)."""
-    try:
-        with get_client(timeout=timeout) as client:
-            if on_client is not None:
-                on_client(client)
-            return client.get(path, **kwargs)
-    except httpx.HTTPError as exc:
-        raise _translate_transport_error(exc, context=f"GET {path}", timeout_s=timeout) from exc
+    return _request("GET", path, timeout=timeout, on_client=on_client, **kwargs)
 
 
 def api_post(
@@ -486,13 +518,7 @@ def api_post(
     make a blocked request unwind instead of leaking the thread
     (`get_client` builds a fresh client per call, so closing it affects
     nothing else)."""
-    try:
-        with get_client(timeout=timeout) as client:
-            if on_client is not None:
-                on_client(client)
-            return client.post(path, **kwargs)
-    except httpx.HTTPError as exc:
-        raise _translate_transport_error(exc, context=f"POST {path}", timeout_s=timeout) from exc
+    return _request("POST", path, timeout=timeout, on_client=on_client, **kwargs)
 
 
 def api_delete(
@@ -503,29 +529,15 @@ def api_delete(
     make a blocked request unwind instead of leaking the thread
     (`get_client` builds a fresh client per call, so closing it affects
     nothing else)."""
-    try:
-        with get_client(timeout=timeout) as client:
-            if on_client is not None:
-                on_client(client)
-            return client.delete(path, **kwargs)
-    except httpx.HTTPError as exc:
-        raise _translate_transport_error(exc, context=f"DELETE {path}", timeout_s=timeout) from exc
+    return _request("DELETE", path, timeout=timeout, on_client=on_client, **kwargs)
 
 
 def api_patch(path: str, *, timeout: float = 30.0, **kwargs) -> httpx.Response:
-    try:
-        with get_client(timeout=timeout) as client:
-            return client.patch(path, **kwargs)
-    except httpx.HTTPError as exc:
-        raise _translate_transport_error(exc, context=f"PATCH {path}", timeout_s=timeout) from exc
+    return _request("PATCH", path, timeout=timeout, **kwargs)
 
 
 def api_put(path: str, *, timeout: float = 30.0, **kwargs) -> httpx.Response:
-    try:
-        with get_client(timeout=timeout) as client:
-            return client.put(path, **kwargs)
-    except httpx.HTTPError as exc:
-        raise _translate_transport_error(exc, context=f"PUT {path}", timeout_s=timeout) from exc
+    return _request("PUT", path, timeout=timeout, **kwargs)
 
 
 # Cap for the raw-body fallback in `error_detail` — an HTML error page
@@ -543,6 +555,8 @@ def error_detail(resp: httpx.Response) -> str:
     in an error path turns those into a JSONDecodeError traceback, which
     is how `agnes admin config-surface` used to die on a proxy error page.
     """
+    if maintenance.is_maintenance_response(resp):
+        return maintenance.friendly_message(None, resp)
     try:
         body = resp.json()
     except Exception:
@@ -678,6 +692,8 @@ def api_post_sse(
         ):
             if response.status_code >= 400:
                 response.read()
+                if maintenance.is_maintenance_response(response):
+                    raise AgnesMaintenanceError("POST", response)
                 try:
                     body = response.json()
                 except Exception:

@@ -716,8 +716,18 @@ up the recreate.
 The bundled `Caddyfile` has a third, optional site block for the Artifacts
 reader host ([`docs/artifacts.md`](artifacts.md)). Set
 `AGNES_ARTIFACTS_HOST=hub.<DOMAIN>` in `.env` and point that name's DNS
-record at this host: Caddy obtains its own Let's Encrypt certificate for it
-(HTTP-01 on `:80`, like the alias) and proxies it to the same app. Unset or
+record at this host. With public ACME, Caddy obtains its own Let's Encrypt
+certificate for it (HTTP-01 on `:80`, like the alias) and proxies it to the same
+app. With your own CA (the corporate-PKI path, `CADDY_TLS` unset), the reader
+host must be a subject alternative name of the loaded certificate:
+`agnes-tls-rotate.sh` adds `AGNES_ARTIFACTS_HOST` to the CSR when it is already
+in `.env` and logs an `ERROR` for a fetched fullchain that lacks a required
+name; it keeps the installed certificate instead only when that one is
+CA-issued, matches the key, still covers the name and stays valid for two
+more days. Until a covering certificate is loaded Caddy may attempt public
+ACME for the name; set the host in `.env` before the first CSR. Details,
+including the full rule:
+[`on-prem-deployment.md`](on-prem-deployment.md#artifacts). Unset or
 empty, the block sits on an inert loopback address, like `DOMAIN_ALIAS`. The
 block adds no framing or content headers — the app sets the reader host's
 own. The `customer-instance` Terraform module writes the variable for you
@@ -904,7 +914,7 @@ Two health endpoints serve different audiences:
 | `GET /api/health` | None | `{"status": "ok"}` | Load balancers, Docker `healthcheck`, uptime pings |
 | `GET /api/health/detailed` | Bearer token | `{"status", "version", "services": {...}}` | Dashboards, alerting rules, `agnes diagnose`/`agnes status` CLI |
 
-The Docker Compose `healthcheck` uses the minimal endpoint (`curl -sf http://localhost:8000/api/health`). For external monitoring tools (Datadog, Prometheus, UptimeRobot, etc.) that need service-level detail (DuckDB status, sync freshness, user count), point them at `/api/health/detailed` with an `Authorization: Bearer <token>` header. Any authenticated user can call it; a personal access token (`agnes admin create-pat`) works well for service accounts.
+The Docker Compose `healthcheck` uses the minimal endpoint (`curl -sf http://localhost:8000/api/health`). For external monitoring tools (Datadog, Prometheus, UptimeRobot, etc.) that need service-level detail (DuckDB status, sync freshness, user count), point them at `/api/health/detailed` with an `Authorization: Bearer <token>` header. With Artifacts enabled the response also carries an `artifacts_store` check (object-store reachability, a warning rather than an error when it fails; see `docs/artifacts.md` → *Store probe*). Any authenticated user can call it; a personal access token (`agnes admin create-pat`) works well for service accounts.
 
 ### Scheduler tuning
 
@@ -1901,13 +1911,21 @@ token path instead of a static key.
 
 Publishing self-contained HTML/Markdown documents to a stable link (`agnes
 artifact`, the `/artifacts` web section, an agent's `artifact_*` MCP
-tools) is an optional, PG-only feature — off by default. It needs its own
-GCS bucket and its own dedicated hostname; the Terraform module provisions
-the bucket, an HMAC key pair, and the two Secret Manager secrets that reach
-the VM through the existing `runtime_secret_env` mechanism
-(`artifacts_enabled = true`, `artifacts_host = "hub.<your-domain>"` on
-`module.customer`). Full enable checklist — DNS, TLS, the bucket's `endpoint_
-url`, the startup guard's failure modes — is [`artifacts.md`](artifacts.md).
+tools) is an optional, PG-only feature — off by default. It needs a blob store
+and its own dedicated hostname. The store is one of three backends
+(`artifacts.object_store.backend`): `local` disk, `s3` (SeaweedFS, AWS S3, Ceph
+or any S3-compatible endpoint) or `gcs`; only `gcs` requires Google Cloud.
+On GCP the Terraform module provisions a bucket, an HMAC key pair, and the
+two Secret Manager secrets that reach the VM through the existing
+`runtime_secret_env` mechanism (`artifacts_enabled = true`,
+`artifacts_host = "hub.<your-domain>"` on `module.customer`); with
+`artifacts_store_backend = "gcs"` it creates no key and no secret and the
+VM's service account reaches the bucket directly. Off Google
+Cloud, follow the on-prem runbook:
+[`on-prem-deployment.md`](on-prem-deployment.md#artifacts) (store choice,
+SeaweedFS overlay, vault credentials, reader-host TLS from a corporate CA,
+backups). Full enable checklist and the startup guard's failure modes are in
+[`artifacts.md`](artifacts.md).
 
 ## Related documentation
 

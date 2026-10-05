@@ -62,6 +62,7 @@ from app.api.broker_agent_policy import (
     check_model,
     check_model_value,
     check_run_budget,
+    mark_run_budget_refused,
     parse_usage,
     parse_usage_from_edges,
     run_budget_state,
@@ -81,11 +82,12 @@ from app.auth.dependencies import require_session_token
 from app.auth.jwt import create_access_token
 from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
 from app.chat.turn_usage import add_turn_timing, add_turn_usage
+from src.net import ssrf_safe_client
 from src.observability import content_policy as _content_policy
 from src.observability import otel as _otel
 from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import LlmCallRecord, build_record
-from src.observability.otlp_scrub import OtlpBatchUndecodable, empty_logs_response, scrub_logs, scrub_traces
+from src.observability.otlp_scrub import OtlpBatchUndecodable, empty_export_response, scrub_logs, scrub_traces
 from src.agent_scope_intersection import agent_is_passthrough
 from src.audit_helpers import log_safe
 from src.repositories import (
@@ -1398,17 +1400,6 @@ async def _start_otel_completion_span(
     )
 
 
-# --- OTLP telemetry egress for the embedded engine's sandbox ----------------
-#
-# The engine's sandbox exports its own spans (turn → step → tool) through the
-# in-sandbox relay's ``otlp`` scope, which forwards ``/otlp/<rest>`` to this
-# instance's ``HOST_BROKER_OTLP_URL`` with a ``kai_otlp`` ticket and no other
-# credential (docs/observability.md → "OpenTelemetry export"). This route is
-# the broker half: it swaps the ticket for the collector credential the
-# instance's own export already holds (``OTEL_EXPORTER_OTLP_HEADERS``) and
-# forwards the batch to the same collector, so the sandbox's traces land in
-# the same place as the broker's completion spans.
-
 #: The three OTLP/HTTP signal paths an SDK exports to. Exact allowlist — the
 #: relay forwards whatever path the sandbox names, so anything else is refused
 #: here and never resolved against the collector.
@@ -1425,12 +1416,12 @@ _OTLP_TIMEOUT = httpx.Timeout(connect=10.0, read=30.0, write=30.0, pool=10.0)
 _OTLP_FORWARDED_REQUEST_HEADERS = frozenset({"content-type", "content-encoding"})
 
 
-# The collector (base endpoint + operator headers) comes from ONE place —
-# ``src.observability.otel.collector`` — which is also what
-# ``/api/kai/tickets`` mints the ``kai_otlp`` ticket from, so the ticket and
-# the route can never disagree about whether there is somewhere to forward to.
 _otlp_collector = _otel.collector
 _parse_otlp_headers = _otel.parse_otlp_headers
+
+
+def _empty_otlp_success(signal: str) -> Response:
+    return Response(content=empty_export_response(signal), status_code=200, media_type="application/x-protobuf")
 
 
 @router.post("/otlp/v1/{signal}", name="otlp_proxy")
@@ -1439,13 +1430,18 @@ async def otlp_proxy(signal: str, request: Request, row: Dict[str, Any] = Depend
     instance's collector, credential injected server-side.
 
     Accepts ONLY the ``kai_otlp`` scope — the ticket ``/api/kai/tickets`` mints
-    for the relay's ``otlp`` scope, and only while this instance exports OTLP
-    itself (``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is
-    refused with the usual scope-mismatch audit. Without a configured
-    collector the route answers ``503 otlp_export_not_configured`` so a
-    misordered rollout (engine env set before the export) fails loudly per
-    batch instead of silently swallowing telemetry — the turn itself is
-    unaffected, the SDK's exporter just logs the refusal.
+    for the relay's ``otlp`` scope on every turn; an ``llm``/``main`` ticket
+    is refused with the usual scope-mismatch audit. The collector is the
+    instance's own (``observability.otlp.endpoint`` with the ``otlp/headers``
+    vault row), reached only through the SSRF-safe client with no redirects:
+    https to a public address, unless the deployment pins the endpoint with
+    ``AGNES_CONFIG_ENDPOINT_LOCKS``, which also admits a private network
+    address (plain http only to one). Without one — the endpoint unset, unreadable or
+    refused, or the vault row unreadable or not a safe header set — the
+    batch is accepted and dropped: ``200`` with the signal's empty OTLP
+    success response, nothing sent upstream, and the route logs nothing for
+    it. Export off is a runtime setting, and the engine's turn must never
+    fail on it.
 
     The body is the SDK's protobuf batch. It is forwarded under the
     instance's content-export policy (``observability.content_export`` —
@@ -1477,8 +1473,8 @@ async def otlp_proxy(signal: str, request: Request, row: Dict[str, Any] = Depend
         raise HTTPException(status_code=404, detail={"code": "otlp_signal_not_supported"})
     collector = _otlp_collector()
     if collector is None:
-        raise HTTPException(status_code=503, detail={"code": "otlp_export_not_configured"})
-    base, operator_headers = collector
+        return _empty_otlp_success(signal)
+    base, operator_headers = collector.endpoint, dict(collector.headers)
     # Refuse a declared-oversized batch before buffering it; the post-read
     # check below still catches an undeclared or lying length.
     declared = request.headers.get("content-length", "")
@@ -1500,7 +1496,7 @@ async def otlp_proxy(signal: str, request: Request, row: Dict[str, Any] = Depend
             encoding = None
         elif signal == "logs" and mode != "full":
             if mode == "off":
-                return Response(content=empty_logs_response(), status_code=200, media_type="application/x-protobuf")
+                return _empty_otlp_success(signal)
             body = scrub_logs(body, mode=mode, content_encoding=encoding) or b""
             encoding = None
     except OtlpBatchUndecodable as exc:
@@ -1514,9 +1510,15 @@ async def otlp_proxy(signal: str, request: Request, row: Dict[str, Any] = Depend
         # compressed, what leaves here is plain protobuf.
         headers = {k: v for k, v in headers.items() if k.lower() != "content-encoding"}
     headers.update(operator_headers)
+    client_cm = ssrf_safe_client.build_async_client(
+        timeout=_OTLP_TIMEOUT, follow_redirects=False, **collector.guard_options()
+    )
     try:
-        async with httpx.AsyncClient(timeout=_OTLP_TIMEOUT) as client:
+        async with client_cm as client:
             upstream = await client.post(f"{base}/v1/{signal}", content=body, headers=headers)
+    except ssrf_safe_client.SSRFRejected as exc:
+        logger.warning("broker: the egress guard refused the OTLP collector for a %s batch: %s", signal, exc.reason)
+        raise HTTPException(status_code=502, detail={"code": "otlp_collector_refused"}) from exc
     except httpx.HTTPError as exc:
         # The collector's hostname/credential is operator config; the sandbox
         # gets a typed 502 and the operator gets the class of failure.
@@ -1728,11 +1730,13 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         run_err = check_run_budget(run_state)
         if run_err:
             budget_limit, spent = run_state  # type: ignore[misc]
+            await asyncio.to_thread(mark_run_budget_refused, row.get("session_id"))
             raise HTTPException(
                 status_code=429,
                 detail={"code": run_err},
                 headers={
                     **budget_headers,
+                    "x-should-retry": "false",
                     "x-agnes-run-budget-usd": f"{budget_limit:.4f}",
                     "x-agnes-run-spent-usd": f"{spent:.4f}",
                 },

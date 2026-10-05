@@ -201,6 +201,46 @@ at random from one render to the next. The flag makes the capture
 deterministic instead of tolerant — the alternative would have been a diff
 allowance in the selftest, which is the one thing it must not have.
 
+**Tall pages are photographed inside the viewport.** For a page taller than
+the configured one, `fullPage` makes Chromium capture "beyond the viewport":
+the layout stays 800 px tall and the rest of the document is rastered when
+the screenshot asks for it, and that copy is not deterministic even with
+`--disable-partial-raster` — the artifact `/setup-advanced`'s old
+`skipParity` named (a `<pre>` block's bottom edge a row taller or shorter,
+the same 914 pixels every time). `capture()` (`web/gates/lib/render.ts`)
+grows the viewport to the document's height first, waits for the resize to
+settle, and takes an ordinary screenshot; a page no taller than the
+viewport is not resized and captures exactly as before, and one taller
+than 16,384 px (`/documentation/api`) keeps the old path. What is
+photographed changes with it, uniformly — a `position: fixed` rail is as
+tall as the viewport, so it spans the capture instead of its first 800 px
+— which a page-versus-itself comparison does not see.
+
+Settling after the resize is not `settle()`'s own `networkidle` wait
+(above): that answers for activity since the last *navigation*, and a
+resize is not one. A `loading="lazy"` image the resize just brought into
+view fires its request 0–50 ms later, on no schedule
+`requestAnimationFrame` shares, and calling `networkidle` beforehand sees
+nothing in flight yet and an already-idle page — it returns before the
+request even starts. `capture()` attaches its own request-tracking
+listeners *before* the resize instead, so a request starting on its own
+schedule cannot be missed the way a one-shot check can.
+
+**A fresh browser context's first fetch of a resource can differ from
+every later one.** Measured directly on `/home`'s lazy-loaded screenshot:
+render 1 (a network-fresh fetch) differed from render 2 (served out of
+the browser's own cache) at a rounded corner, in the same 84 pixels every
+time, while render 2 agreed with a render 3 exactly. Nothing about the
+page differs between the compared pair — only which fetch is the first
+one. `warmUp()` spends one throwaway render on a path before either of
+the renders a comparison will actually look at, the same idea as
+`installReturningReader` (above) one layer down: that fakes a JS flag
+before the first navigation because there is no way to fake a browser's
+HTTP cache in advance, so this spends a real render on it instead. Wired
+into both places `parity.spec.ts` renders one page twice for comparison —
+the selftest, and the legacy comparison (once per side, since the React
+and Jinja paths are different URLs).
+
 **One theme, deliberately.** The app ships `paper` (the default),
 `blue`, `navy`, `dark` and `auto`; the gates measure `paper` under
 `prefers-color-scheme: light` and nothing else. That is a scope decision,
@@ -339,8 +379,8 @@ python3 -c "import json;p=json.load(open('web/gates/pages.json'))['pages'];print
 
 ## The accessibility allowlist only shrinks
 
-`web/gates/a11y-allowlist.json` is the recorded baseline — 607 findings
-across 68 pages, as of the last re-record. Those two numbers move with every
+`web/gates/a11y-allowlist.json` is the recorded baseline — 406 findings
+across 69 pages, as of the last re-record. Those two numbers move with every
 recording pass, so read them from the file rather than from here when it
 matters:
 
@@ -398,6 +438,9 @@ finding, which is how the missing `title` on the news preview was found.
 
 What the baseline is made of:
 
+The table is the historical baseline of 614 findings, recorded before the
+primary moved to `#0369a1`; the current allowlist is smaller (see below).
+
 | Cause | Entries |
 |---|---|
 | The paper theme's muted text token (the `#64748b`–`#888888` slate greys at 4.0–4.4:1 on near-white) | 308 |
@@ -410,7 +453,9 @@ What the baseline is made of:
 Nearly all of it is three design-token decisions and one third-party
 widget, not 582 page bugs: change the contrast of the primary, muted and
 status tokens once and the allowlist loses 549-odd entries in a single
-commit.
+commit. The primary went first: moving it to sky-700 `#0369a1` (5.9:1) took the
+allowlist from 614 findings to 406 in one re-record, and the table above
+is the baseline as it stood before that.
 
 ## Adding a page
 

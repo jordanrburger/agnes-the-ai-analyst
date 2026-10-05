@@ -1,9 +1,10 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { ConfirmAction } from './ConfirmAction'
 import { IndexPage } from './IndexPage'
 import { PageHeader } from './PageHeader'
+import { SectionTabs } from './SectionTabs'
 import type { QueryLike } from './IndexPage'
 
 interface Row {
@@ -138,6 +139,332 @@ describe('IndexPage — primary action', () => {
   })
 })
 
+describe('IndexPage — filter slot', () => {
+  it('renders the filter in the toolbar ahead of the trailing group', () => {
+    render(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        filter={<span>status facet</span>}
+        primaryAction={{ label: 'New row', onClick: () => {} }}
+      />,
+    )
+    const filter = screen.getByText('status facet')
+    const end = screen.getByRole('button', { name: 'New row' }).closest('.index-toolbar__end')
+    expect(filter.closest('.index-toolbar')).not.toBeNull()
+    expect(end).not.toBeNull()
+    expect(end).not.toContainElement(filter)
+  })
+})
+
+describe('IndexPage — view switch', () => {
+  const cardProps = () => ({
+    ...baseProps({ isPending: false, isError: false, data: ROWS }),
+    cards: { card: (r: Row) => <strong>{r.name} card</strong>, storageKey: 'rows-test' },
+  })
+
+  it('offers no switch when the page declares no card', () => {
+    render(<IndexPage {...baseProps({ isPending: false, isError: false, data: ROWS })} />)
+    expect(screen.queryByRole('group', { name: 'View' })).toBeNull()
+  })
+
+  it('starts on the table and switches to one card per row', async () => {
+    window.localStorage.clear()
+    const user = userEvent.setup()
+    render(<IndexPage {...cardProps()} />)
+    expect(screen.getByRole('radio', { name: 'Table view' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: 'Cards view' }))
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.getByText('alpha card').closest('article')).toHaveClass('index-card')
+    expect(screen.getByText('beta card')).toBeInTheDocument()
+    expect(window.localStorage.getItem('agnes.indexView:rows-test')).toBe('cards')
+  })
+
+  it('renders row actions inside each card', async () => {
+    window.localStorage.clear()
+    const user = userEvent.setup()
+    render(
+      <IndexPage
+        {...cardProps()}
+        body={{ ...cardProps().body, rowActions: (r: Row) => <button>Open {r.name}</button> }}
+      />,
+    )
+    await user.click(screen.getByRole('radio', { name: 'Cards view' }))
+    const card = screen.getByText('alpha card').closest('article') as HTMLElement
+    expect(within(card).getByRole('button', { name: 'Open alpha' })).toBeInTheDocument()
+  })
+
+  it('keeps the body footer below the cards', async () => {
+    window.localStorage.clear()
+    const user = userEvent.setup()
+    render(
+      <IndexPage
+        {...cardProps()}
+        body={{ ...cardProps().body, footer: <button>Next page</button> }}
+      />,
+    )
+    await user.click(screen.getByRole('radio', { name: 'Cards view' }))
+    expect(screen.getByText('alpha card')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeInTheDocument()
+  })
+
+  it('restores the remembered view on the next mount', () => {
+    window.localStorage.setItem('agnes.indexView:rows-test', 'cards')
+    render(<IndexPage {...cardProps()} />)
+    expect(screen.getByRole('radio', { name: 'Cards view' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    expect(screen.queryByRole('table')).toBeNull()
+    window.localStorage.clear()
+  })
+
+  it('opens on the declared default view until the viewer picks one', () => {
+    window.localStorage.clear()
+    const props = cardProps()
+    render(<IndexPage {...props} cards={{ ...props.cards, defaultView: 'cards' as const }} />)
+    expect(screen.getByRole('radio', { name: 'Cards view' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    expect(screen.queryByRole('table')).toBeNull()
+  })
+
+  it('lets a remembered choice outrank the default view', () => {
+    window.localStorage.setItem('agnes.indexView:rows-test', 'table')
+    const props = cardProps()
+    render(<IndexPage {...props} cards={{ ...props.cards, defaultView: 'cards' as const }} />)
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    window.localStorage.clear()
+  })
+
+  it('falls back to the default view when the remembered value is unknown', () => {
+    window.localStorage.setItem('agnes.indexView:rows-test', 'grid')
+    const props = cardProps()
+    render(<IndexPage {...props} cards={{ ...props.cards, defaultView: 'cards' as const }} />)
+    expect(screen.queryByRole('table')).toBeNull()
+    window.localStorage.clear()
+  })
+
+  it('adds the row class to each table row and each card', async () => {
+    window.localStorage.clear()
+    const user = userEvent.setup()
+    const props = cardProps()
+    const rowClassName = (r: Row) => (r.name === 'beta' ? 'is-revoked' : undefined)
+    render(<IndexPage {...props} body={{ ...props.body, rowClassName }} />)
+    expect(screen.getByText('beta').closest('tr')).toHaveClass('is-revoked')
+    expect(screen.getByText('alpha').closest('tr')).not.toHaveAttribute('class', 'is-revoked')
+    await user.click(screen.getByRole('radio', { name: 'Cards view' }))
+    expect(screen.getByText('beta card').closest('article')).toHaveClass('index-card', 'is-revoked')
+    expect(screen.getByText('alpha card').closest('article')).toHaveAttribute('class', 'index-card')
+  })
+
+  it('shows the state message instead of cards while loading', () => {
+    window.localStorage.setItem('agnes.indexView:rows-test', 'cards')
+    render(<IndexPage {...cardProps()} query={{ isPending: true, isError: false }} />)
+    expect(screen.getByText('Loading rows…')).toBeInTheDocument()
+    expect(screen.queryByText('alpha card')).toBeNull()
+    window.localStorage.clear()
+  })
+})
+
+describe('IndexPage — row activation', () => {
+  const columnsWithLink = [
+    {
+      id: 'name',
+      header: 'Name',
+      cell: (r: Row) => <a href={`/rows/${r.id}`}>{r.name}</a>,
+    },
+  ]
+
+  function activationProps(onRowActivate: (row: Row) => void) {
+    return {
+      header: { title: 'Rows' },
+      query: { isPending: false, isError: false, data: ROWS } as QueryLike<Row[]>,
+      body: {
+        columns: columnsWithLink,
+        rowKey: (r: Row) => r.id,
+        messages: MESSAGES,
+        onRowActivate,
+        rowActions: (r: Row) => <button>Open {r.name}</button>,
+      },
+    }
+  }
+
+  it('activates the row on a click that lands on the row itself, not just its link', async () => {
+    const user = userEvent.setup()
+    const onRowActivate = vi.fn()
+    render(<IndexPage {...activationProps(onRowActivate)} />)
+    const row = screen.getByText('alpha').closest('tr') as HTMLElement
+    await user.click(row)
+    expect(onRowActivate).toHaveBeenCalledTimes(1)
+    expect(onRowActivate).toHaveBeenCalledWith(ROWS[0])
+  })
+
+  it('does not double-fire when the click lands on the primary link', async () => {
+    const user = userEvent.setup()
+    const onRowActivate = vi.fn()
+    render(<IndexPage {...activationProps(onRowActivate)} />)
+    await user.click(screen.getByRole('link', { name: 'alpha' }))
+    expect(onRowActivate).not.toHaveBeenCalled()
+  })
+
+  it('does not fire when the click lands on a row action button', async () => {
+    const user = userEvent.setup()
+    const onRowActivate = vi.fn()
+    render(<IndexPage {...activationProps(onRowActivate)} />)
+    await user.click(screen.getByRole('button', { name: 'Open alpha' }))
+    expect(onRowActivate).not.toHaveBeenCalled()
+  })
+
+  it('activates the row via a keyboard Enter on the primary link, not via the row handler', async () => {
+    const user = userEvent.setup()
+    const onRowActivate = vi.fn()
+    const onLinkClick = vi.fn()
+    render(
+      <IndexPage
+        {...activationProps(onRowActivate)}
+        body={{
+          ...activationProps(onRowActivate).body,
+          columns: [
+            {
+              id: 'name',
+              header: 'Name',
+              cell: (r: Row) => (
+                <a href={`/rows/${r.id}`} onClick={onLinkClick}>
+                  {r.name}
+                </a>
+              ),
+            },
+          ],
+        }}
+      />,
+    )
+    await user.tab()
+    expect(screen.getByRole('link', { name: 'alpha' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(onLinkClick).toHaveBeenCalledTimes(1)
+    expect(onRowActivate).not.toHaveBeenCalled()
+  })
+
+  it('does not activate when the click ends a text-selection drag', () => {
+    const onRowActivate = vi.fn()
+    const selection = { toString: () => 'alpha' } as unknown as Selection
+    const spy = vi.spyOn(window, 'getSelection').mockReturnValue(selection)
+    render(<IndexPage {...activationProps(onRowActivate)} />)
+    const row = screen.getByText('alpha').closest('tr') as HTMLElement
+    fireEvent.mouseDown(row, { clientX: 0, clientY: 0 })
+    fireEvent.click(row, { clientX: 40, clientY: 0 })
+    expect(onRowActivate).not.toHaveBeenCalled()
+    spy.mockRestore()
+  })
+
+  it('still activates on a plain click while an unrelated selection lingers', () => {
+    const onRowActivate = vi.fn()
+    const selection = { toString: () => 'elsewhere' } as unknown as Selection
+    const spy = vi.spyOn(window, 'getSelection').mockReturnValue(selection)
+    render(<IndexPage {...activationProps(onRowActivate)} />)
+    const row = screen.getByText('alpha').closest('tr') as HTMLElement
+    fireEvent.mouseDown(row, { clientX: 10, clientY: 10 })
+    fireEvent.click(row, { clientX: 11, clientY: 10 })
+    expect(onRowActivate).toHaveBeenCalledTimes(1)
+    spy.mockRestore()
+  })
+
+  it.each([
+    ['ctrl', { ctrlKey: true }],
+    ['meta', { metaKey: true }],
+    ['shift', { shiftKey: true }],
+    ['alt', { altKey: true }],
+    ['middle button', { button: 1 }],
+  ])('ignores a %s click on the row', (_label, init) => {
+    const onRowActivate = vi.fn()
+    render(<IndexPage {...activationProps(onRowActivate)} />)
+    const row = screen.getByText('alpha').closest('tr') as HTMLElement
+    fireEvent.click(row, init)
+    expect(onRowActivate).not.toHaveBeenCalled()
+  })
+
+  it('ignores a click inside a caller-marked or ARIA-interactive element', async () => {
+    const user = userEvent.setup()
+    const onRowActivate = vi.fn()
+    render(
+      <IndexPage
+        {...activationProps(onRowActivate)}
+        body={{
+          ...activationProps(onRowActivate).body,
+          columns: [
+            {
+              id: 'name',
+              header: 'Name',
+              cell: (r: Row) => (
+                <>
+                  <span role="checkbox" aria-checked="false" aria-label={`Select ${r.name}`} />
+                  <span data-row-activate-ignore>{r.name} note</span>
+                </>
+              ),
+            },
+          ],
+        }}
+      />,
+    )
+    await user.click(screen.getByRole('checkbox', { name: 'Select alpha' }))
+    await user.click(screen.getByText('alpha note'))
+    expect(onRowActivate).not.toHaveBeenCalled()
+  })
+
+  it('moves focus to the row link before activating, so a panel can hand focus back to it', async () => {
+    const user = userEvent.setup()
+    const onRowActivate = vi.fn()
+    render(<IndexPage {...activationProps(onRowActivate)} />)
+    const row = screen.getByText('alpha').closest('tr') as HTMLElement
+    await user.click(row)
+    expect(screen.getByRole('link', { name: 'alpha' })).toHaveFocus()
+    expect(onRowActivate).toHaveBeenCalledTimes(1)
+  })
+
+  it('adds no activation class without the prop — the plain row is untouched', () => {
+    render(<IndexPage {...baseProps({ isPending: false, isError: false, data: ROWS })} />)
+    const row = screen.getByText('alpha').closest('tr') as HTMLElement
+    expect(row.className).not.toContain('index-row--activatable')
+    expect(row.className).not.toMatch(/\s$/)
+  })
+
+  it('activates a card in cards view the same way', async () => {
+    const user = userEvent.setup()
+    const onRowActivate = vi.fn()
+    render(
+      <IndexPage
+        {...activationProps(onRowActivate)}
+        cards={{ card: (r: Row) => <strong>{r.name} card</strong>, storageKey: 'row-activation' }}
+      />,
+    )
+    await user.click(screen.getByRole('radio', { name: 'Cards view' }))
+    await user.click(screen.getByText('alpha card'))
+    expect(onRowActivate).toHaveBeenCalledTimes(1)
+    expect(onRowActivate).toHaveBeenCalledWith(ROWS[0])
+    window.localStorage.clear()
+  })
+
+  it('does not fire when a card click lands on its row action button', async () => {
+    const user = userEvent.setup()
+    const onRowActivate = vi.fn()
+    render(
+      <IndexPage
+        {...activationProps(onRowActivate)}
+        cards={{ card: (r: Row) => <strong>{r.name} card</strong>, storageKey: 'row-activation-2' }}
+      />,
+    )
+    await user.click(screen.getByRole('radio', { name: 'Cards view' }))
+    await user.click(screen.getByRole('button', { name: 'Open alpha' }))
+    expect(onRowActivate).not.toHaveBeenCalled()
+    window.localStorage.clear()
+  })
+})
+
 describe('PageHeader', () => {
   it('renders back as a link above the title', () => {
     render(<PageHeader title="Rows" back={{ href: '/admin', label: 'Back to admin' }} />)
@@ -145,7 +472,6 @@ describe('PageHeader', () => {
     const title = screen.getByRole('heading', { name: 'Rows' })
     expect(back).toBeInTheDocument()
     expect(title).toBeInTheDocument()
-    // "above" — the back link precedes the title in document order.
     expect(back.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
@@ -259,5 +585,24 @@ describe('IndexPage with sections', () => {
     )
     expect(screen.getByRole('heading', { level: 1 })).toBeTruthy()
     expect(container.querySelector('.data-table-wrap')).toBeNull()
+  })
+})
+
+describe('IndexPage — tabs', () => {
+  it('renders the section tab strip as the header’s next sibling', () => {
+    const TABS = [
+      { label: 'Sources', href: '/admin/data-sources', active: false, chain: true },
+      { label: 'Data packages', href: '/admin/data-packages', active: true, chain: true },
+    ]
+    const { container } = render(
+      <IndexPage
+        header={{ title: 'Data Packages & Memory Domains' }}
+        tabs={<SectionTabs items={TABS} />}
+        sections={<section className="index-section" />}
+      />,
+    )
+    const header = container.querySelector('section.page-header')!
+    const tabs = container.querySelector('.admin-tabs')!
+    expect(header.nextElementSibling).toBe(tabs)
   })
 })

@@ -15,7 +15,7 @@ the Hub's Keboola-Storage-backed ``DesignSystemStore``/``DesignSystemMeta``/
 ``DesignSystemVersion`` are out of scope for Task 4 (Artifacts' PG-only
 persistence for design systems is a later task). ``Settings`` is replaced by
 :class:`DesignLimits`, a pure dataclass with the fourteen
-``artifacts.limits.design_systems.*`` keys (see
+``artifacts.design_systems.*`` keys (see
 ``app.instance_config.artifacts_limits()``), and one new rule is added
 that the Hub never needed: component ``html``/``css`` must not carry
 executable content (``<script>``, an ``on*=`` handler, a ``javascript:``
@@ -84,8 +84,51 @@ ROLE_TYPES: dict[str, str] = {
 #: several places the css is emitted.
 STYLE_CLOSE_RE = re.compile(r"</\s*style", re.IGNORECASE)
 #: Executable-content patterns refused in a component's html/css (new rule,
-#: not in the Hub -- see module docstring).
-EXECUTABLE_RE = re.compile(r"(?i)<script|on\w+\s*=|javascript:|<iframe|<object|<embed|expression\(")
+#: not in the Hub -- see module docstring). Every branch here is a plain
+#: literal with no quantifier, so none can backtrack.
+_EXECUTABLE_LITERAL_RE = re.compile(r"(?i)<script|javascript:|<iframe|<object|<embed|expression\(")
+#: Maximal runs of word characters, used by :func:`_has_event_handler_attr`
+#: in place of the old alternation branch's `on\w+\s*=`: that branch went
+#: quadratic on many "on" occurrences with no trailing `=`, because `\w+`
+#: (unlike a fixed literal or `[^>]`) can span right over later "on"
+#: occurrences too, so every one of them retried its own scan to the end of
+#: the text before the whole match attempt failed. `\w+` alone has no
+#: adjacent quantifier to backtrack against, so `finditer` over it is linear;
+#: the `\s*=` tail and the "on" check are then done with plain string
+#: operations once per run, and runs partition the text, so the total stays
+#: linear. The size cap (`max_component_bytes`) is checked AFTER this runs,
+#: not before.
+_WORD_RUN_RE = re.compile(r"\w+")
+
+
+def _event_handler_follows(text: str, end: int) -> bool:
+    """Whether ``text[end:]`` is ``\\s*=`` -- optional whitespace then '='."""
+    i = end
+    n = len(text)
+    while i < n and text[i].isspace():
+        i += 1
+    return i < n and text[i] == "="
+
+
+def _has_event_handler_attr(text: str) -> bool:
+    """Whether ``text`` contains an ``on<word-chars><ws>=`` shape
+    (``onclick=``, ``onerror=``, ...), same semantics as the old
+    ``on\\w+\\s*=`` branch: "on" needs at least one more word character
+    after it (so "on=" alone does not count), and the word run it starts
+    needs at least one more character than "on" itself (the ``end - start >=
+    3`` check), matching ``\\w+``'s one-or-more.
+    """
+    for run in _WORD_RUN_RE.finditer(text):
+        start, end = run.span()
+        if end - start >= 3 and "on" in text[start : end - 1].lower() and _event_handler_follows(text, end):
+            return True
+    return False
+
+
+def _is_executable(text: str) -> bool:
+    return bool(_EXECUTABLE_LITERAL_RE.search(text)) or _has_event_handler_attr(text)
+
+
 CHART_LIBRARIES = ("chart.js", "inline-svg", "none")
 DIAGRAM_LIBRARIES = ("mermaid", "none")
 
@@ -316,7 +359,7 @@ def validate_bundle(raw: Any, *, limits: DesignLimits) -> tuple[dict, list[dict[
         if not isinstance(html_, str) or not html_.strip():
             findings.append(_f(f"{p}/html", "required, non-empty"))
             html_ = ""
-        elif EXECUTABLE_RE.search(html_):
+        elif _is_executable(html_):
             findings.append(_executable_finding(f"{p}/html", "html"))
         css = comp.get("css") or ""
         if not isinstance(css, str):
@@ -324,7 +367,7 @@ def validate_bundle(raw: Any, *, limits: DesignLimits) -> tuple[dict, list[dict[
             css = ""
         elif STYLE_CLOSE_RE.search(css):
             findings.append(_f(f"{p}/css", "css may not contain '</style'"))
-        elif EXECUTABLE_RE.search(css):
+        elif _is_executable(css):
             findings.append(_executable_finding(f"{p}/css", "css"))
         if len(html_.encode("utf-8")) + len(css.encode("utf-8")) > limits.max_component_bytes:
             findings.append(_f(p, f"html + css exceed {limits.max_component_bytes} bytes"))

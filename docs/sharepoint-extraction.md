@@ -939,6 +939,28 @@ need Postgres). See `connectors/sharepoint/completeness.py`'s module
 docstring for the exact attribution rules behind each reason count on a
 multi-scope connection.
 
+**Search region.** An app-only Graph Search call must name the tenant's
+own data location (`region`: `NAM`, `EUR`, `APC`, `GBR`, …) — any other
+value is a 400. Nothing on the connection records it: the first count for
+a tenant tries `NAM`, and a 400 that names the valid region
+(`Only valid regions are EUR.`) is retried once with it; the learned
+region is then cached per tenant for the life of the process, and a
+tenant's concurrent first counts wait on one of them learning it rather
+than each spending a rejected request. When a multi-geo tenant's
+rejection lists several regions, every one is searched and the counts
+summed: a site lives in exactly one region and the query is scoped to
+its path, so the other regions answer 0. Known limit: a multi-geo tenant
+whose regions include `NAM` has `NAM` accepted outright, so its other
+regions are never named and a site outside `NAM` still counts 0. The same
+count feeds the site-split planner's folder balancing, so both
+`expected` here and a split plan's per-folder sizes are right for a
+tenant outside North America. Before this, the region was pinned to
+`NAM`, and since a failed count reads as `0` rather than raising, every
+other tenant silently got `expected: 0` and a split plan balanced on
+nothing. A tenant still logging `sharepoint search document-count
+failed: HTTP 400` after that retry has a rejection that names no region,
+which the log line quotes in full.
+
 **Known gap:** `expected`'s `min_modified` narrowing uses the connection's
 own resolved cutoff (or the `--min-modified`/`?min_modified=` override)
 uniformly across every scope's row — it does not yet read a scope's OWN
@@ -988,7 +1010,9 @@ reads `stalled`) offer a **Cancel run** button behind a confirm dialog —
 terminal. Unlike Stop, cancel does not wait on the crawl: it force-finalizes
 the owning job (`status: failed`, `error: cancelled_by_admin`, its lease
 released — this is also what stops the worker's own lease-renewal loop) and
-closes the run row `interrupted` immediately, while still setting the same
+closes the run row `interrupted` immediately — for a sharded run, together
+with every queued or running shard job and child run of that run, so a shard
+stuck in one file cannot keep blocking the next crawl — while still setting the same
 cooperative flag Stop does in case the loop is merely slow and can still
 exit cleanly on its own. Whatever the run had ingested up to its last
 checkpoint is kept and counted resumable, exactly like a normal stop.

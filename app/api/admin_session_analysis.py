@@ -349,11 +349,6 @@ def status(_user: dict = Depends(require_admin)) -> dict:
         "model": _resolved_model(cfg),
         "analyzed_count": repo.count_rows(None),
         "last_analyst_run": last_run.isoformat() if last_run else None,
-        # The scheduler reads its job list once at start-up, so a save that
-        # turns the feature on does not create a scheduled run until the
-        # scheduler restarts. Surfaced rather than buried in a doc: it is the
-        # single most confusing thing about managing this feature.
-        "scheduler_requires_restart": True,
     }
 
 

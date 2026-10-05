@@ -318,6 +318,9 @@
     if (o && typeof o.isCollapsed === 'function') hostCollapsed = o.isCollapsed;
     S = appliesTo(a) ? freshState(a) : null;
     if (!S) return Promise.resolve();
+    // `&tool=` (the Schedules tab's "Allow the tool it needed"): the tool a run
+    // had refused, which the approvals list opens on once it has loaded.
+    if (o && o.focusTool) S.appr.focusTool = String(o.focusTool);
     var g = gen;
     return Promise.all([
       loadSources(g), loadTriggers(g), loadApprovals(g), loadCredentials(g), loadExecution(g), loadRuns(g)
@@ -390,7 +393,9 @@
         JSON.stringify(S.appr.working.slice().sort()) !== JSON.stringify((prev.approvals || []).slice().sort());
       S.appr.data = d || { approvals: [], available: [] };
       if (!dirty) S.appr.working = (S.appr.data.approvals || []).slice();
+      var focused = applyFocusTool();
       refresh('approvals');
+      if (focused) revealFocusedTool();
     }).catch(function (e) {
       if (!live(g) || S.apprSeq !== seq) return;
       S.appr.err = loadErr(e); refresh('approvals');
@@ -479,17 +484,24 @@
       sub: 'Every run of this agent, whatever started it — newest first.' }
   };
 
-  function sectionsHtml(a, firstNo) {
+  function sectionsHtml(a, firstNo, extra) {
     if (!S || !appliesTo(a) || S.agent.id !== a.id) return '';
     S.agent = a;   // the host may have refreshed the row (slug after a rename)
-    return KEYS.map(function (key, i) {
+    var no = firstNo;
+    return KEYS.map(function (key) {
       var d = DEFS[key];
-      return window.BuilderShell.section({
-        key: key, no: firstNo + i, title: d.title, note: d.note, sub: d.sub,
+      var html = window.BuilderShell.section({
+        key: key, no: no, title: d.title, note: d.note, sub: d.sub,
         summary: summaryOf(key),
         body: '<div data-aa-body="' + key + '">' + bodyOf(key) + '</div>',
         collapsed: !!hostCollapsed(key)
       });
+      no += 1;
+      if (extra && extra.after === key) {
+        var more = extra.render(no);
+        if (more) { html += more; no += 1; }
+      }
+      return html;
     }).join('');
   }
 
@@ -527,7 +539,9 @@
     }
     if (S.runs.rows === null) return '…';
     if (!S.runs.rows.length) return 'None yet';
-    var att = S.runs.rows.filter(function (r) { return r.needs_attention; }).length;
+    // The same rule as the rows' "needs you" mark and Dismiss (`asks_owner`),
+    // so the collapsed count can never promise rows the list does not mark.
+    var att = S.runs.rows.filter(function (r) { return r.asks_owner; }).length;
     return att ? att + ' need' + (att === 1 ? 's' : '') + ' you' : S.runs.rows.length + (S.runs.hasMore ? '+' : '') + ' recent';
   }
 
@@ -743,9 +757,39 @@
     return groups;
   }
 
+  /* Resolve `S.appr.focusTool` against the list, once: the engine can name a
+     tool with its server prefix (`mcp__agnes__artifact_comment`) where the list
+     says `artifact_comment`, so the last `__` segment is compared too. A match
+     narrows the Agnes-tools search to it and marks its row; no match is said
+     in words rather than left as an empty search. Returns whether a row is
+     marked. */
+  function applyFocusTool() {
+    var want = S.appr.focusTool;
+    if (!want) return false;
+    S.appr.focusTool = null;
+    var name = want.toLowerCase();
+    var tail = name.split('__').pop();
+    var hit = (S.appr.data.available || []).filter(function (i) {
+      var label = String(i.label || '').toLowerCase();
+      var key = String(i.key || '').toLowerCase();
+      return label === name || label === tail || key === name || key.slice(key.lastIndexOf(':') + 1) === tail;
+    })[0];
+    if (!hit) { S.appr.focusMissing = want; return false; }
+    S.appr.focusKey = hit.key;
+    if (hit.kind === 'agnes') S.appr.query = hit.label;
+    return true;
+  }
+  function revealFocusedTool() {
+    setTimeout(function () {
+      var row = document.querySelector('.aa-appr--focus');
+      if (row) row.scrollIntoView({ block: 'center', behavior: 'auto' });
+    }, 60);
+  }
+
   function apprItemRow(item, has, covered) {
     var on = has(item.key);
-    return '<div class="ag-row">' +
+    var focus = S.appr.focusKey === item.key;
+    return '<div class="ag-row' + (focus ? ' aa-appr--focus' : '') + '">' +
       '<div class="ag-row-body"><div class="ag-row-name">' + esc(item.label) +
         (item.mutating ? ' <span class="ag-sch-status aa-tone--warn" title="Can change state">mutating</span>' : '') +
       '</div></div>' +
@@ -868,13 +912,29 @@
     var stale = working.filter(function (k) { return !known[k]; });
     var dirty = JSON.stringify(working.slice().sort()) !== JSON.stringify((p.data.approvals || []).slice().sort());
 
+    // Which tool the run that sent the reader here had refused.
+    var focusNote = '';
+    if (p.focusKey) {
+      var fi = (p.data.available || []).filter(function (i) { return i.key === p.focusKey; })[0];
+      var saved = (p.data.approvals || []).indexOf(fi && fi.key) >= 0;
+      if (fi && saved) {
+        // Done: say so, and what happens to the run that asked.
+        focusNote = '<p class="ag-hint aa-appr-focusnote aa-appr-focusnote--done"><strong>' + esc(fi.label) +
+          '</strong> can now run without asking in unattended runs. The flagged run stays on the ' +
+          '<a href="/agents/schedules?show=attention">Schedules tab</a> until you dismiss it or a later run succeeds.</p>';
+      } else if (fi) focusNote = '<p class="ag-hint aa-appr-focusnote">A scheduled run was refused <strong>' + esc(fi.label) +
+        '</strong> because nobody was there to approve it. Switch it to <em>Without asking</em> below, then save.</p>';
+    } else if (p.focusMissing) {
+      focusNote = '<p class="ag-hint aa-appr-focusnote">A scheduled run was refused <strong>' + esc(p.focusMissing) +
+        '</strong>, which isn’t in this list: this agent may no longer reach it, or it may need an admin’s grant first.</p>';
+    }
     var body = (!mcpGroups.length && (!agnesGroup || !agnesGroup.items.length))
       ? '<p class="ag-emptyrows">Nothing this agent can reach asks for approval.</p>'
       : mcpGroups.map(function (g) { return mcpGroupHtml(g, has); }).join('') +
         apprApprovedBlock(groups, has) +
         apprAgnesToolsHtml(agnesGroup, has);
 
-    return body +
+    return focusNote + body +
       (stale.length
         ? '<p class="ag-hint aa-stale">' + stale.length + ' earlier approval' + (stale.length === 1 ? ' is' : 's are') +
           ' for tools this agent can no longer reach. They stay inert and are kept unless you clear them. ' +
@@ -1193,29 +1253,61 @@
         (r.loadingMore ? ' disabled' : '') + '>' + (r.loadingMore ? 'Loading…' : 'Show older runs') + '</button></div>' : '');
   }
 
+  function runLabel(status) {
+    return (typeof window !== 'undefined' && window.runStatus) ? window.runStatus.label(status) : String(status || '');
+  }
+
   function runRow(r) {
     var open = S.runs.detail[r.id];
     var meta = [r.trigger_kind ? '<span class="ag-kind ag-kind--agent">' + esc(r.trigger_kind) + '</span>' : '',
       esc(fmtTs(r.started_at)),
       r.duration_ms != null ? esc(fmtDuration(r.duration_ms)) : '',
       r.cost_usd != null ? esc(fmtCost(r.cost_usd)) : ''].filter(Boolean).join(' · ');
-    var attn = r.needs_attention
+    /* "needs you" only for a run in the set the badge counts (`asks_owner`),
+       never merely an unresolved one: a chat turn that failed in front of
+       its typist, or a Run now someone watched, is not news — and a mark the
+       badge does not count sends the reader hunting for a number that is not
+       there. The same rule gives the Dismiss below. */
+    var attn = r.asks_owner
       ? ' ' + statusChip('needs you', 'warn', r.attention_reason || 'Needs your attention') : '';
+    var cleared = !r.asks_owner && r.cleared_by === 'later_success'
+      ? '<span class="aa-muted" title="A later run of this schedule succeeded, so this one stopped asking for attention.">Cleared by a later run</span>' : '';
     return '<div class="ag-row aa-row-col">' +
       '<div class="aa-row-top">' +
         '<div class="ag-row-body">' +
-          '<div class="ag-row-name">' + statusChip(r.status, RUN_TONE[r.status] || 'muted') + attn + '</div>' +
+          // The status in the words every run surface uses ("Needs input",
+          // not "needs_input") — components/run_status.js, when loaded.
+          '<div class="ag-row-name">' + statusChip(runLabel(r.status), RUN_TONE[r.status] || 'muted') + attn + '</div>' +
           (r.summary ? '<div class="ag-row-desc" title="' + esc(r.summary) + '">' + esc(r.summary) + '</div>' : '') +
           (r.error_message ? '<div class="ag-row-desc aa-err-text">' + esc(r.error_code ? r.error_code + ': ' : '') + esc(r.error_message) + '</div>' : '') +
+          (!r.summary && !r.error_message && r.attention_reason ? '<div class="ag-row-desc">' + esc(r.attention_reason) + '</div>' : '') +
           '<div class="ag-sch-last">' + meta + '</div>' +
         '</div>' +
         '<span class="ag-sch-acts">' +
+          cleared +
+          (r.asks_owner ? '<button type="button" class="cc-btn aa-sm" data-aa-run-dismiss="' + esc(r.id) + '" title="Stop this run asking for attention. It keeps its status.">Dismiss</button>' : '') +
           (r.session_id ? '<a class="cc-btn aa-sm" href="/chat?session=' + encodeURIComponent(r.session_id) + '">Transcript</a>' : '') +
           '<button type="button" class="cc-btn aa-sm" data-aa-run-detail="' + esc(r.id) + '" aria-expanded="' + !!open + '">' + (open ? 'Hide' : 'Details') + '</button>' +
         '</span>' +
       '</div>' +
       (open ? runDetailHtml(open) : '') +
     '</div>';
+  }
+
+  /* Dismiss one run from the builder's history — the same acknowledgement the
+     Schedules tab makes, and the same badge afterwards: the shared
+     `runStatus.refreshAttentionCount` re-reads the number the rail shows, so
+     the rail, the Schedules tab and the agent card cannot disagree. */
+  function dismissRun(id, btn) {
+    btn.disabled = true;
+    api(slugUrl(S.agent, '/runs/' + encodeURIComponent(id) + '/acknowledge'), { method: 'POST' }).then(function (updated) {
+      S.runs.rows = (S.runs.rows || []).map(function (r) { return r.id === id ? (updated || r) : r; });
+      refresh('runs');
+      if (window.runStatus) window.runStatus.refreshAttentionCount();
+    }).catch(function () {
+      btn.disabled = false;
+      btn.textContent = 'Couldn’t dismiss — try again';
+    });
   }
 
   function runDetailHtml(d) {
@@ -1580,7 +1672,7 @@
     '[data-aa-appr-area],[data-aa-appr-more],' +
     '[data-aa-cred-kind],[data-aa-cred-save],[data-aa-cred-replace],[data-aa-cred-del],[data-aa-rep-save],' +
     '[data-aa-conn-toggle],' +
-    '[data-aa-exec-save],[data-aa-exec-clear],[data-aa-runs-refresh],[data-aa-runs-more],[data-aa-run-detail]';
+    '[data-aa-exec-save],[data-aa-exec-clear],[data-aa-runs-refresh],[data-aa-runs-more],[data-aa-run-detail],[data-aa-run-dismiss]';
 
   document.addEventListener('click', function (ev) {
     if (!S || !ev.target.closest) return;
@@ -1623,6 +1715,7 @@
     else if (t.hasAttribute('data-aa-runs-refresh')) { S.runs.rows = null; S.runs.cursor = null; S.runs.moreErr = null; S.runs.detail = {}; refresh('runs'); loadRuns(gen); }
     else if (t.hasAttribute('data-aa-runs-more')) { if (!S.runs.loadingMore) loadRuns(gen, true); }
     else if (t.hasAttribute('data-aa-run-detail')) toggleRunDetail(at('data-aa-run-detail'));
+    else if (t.hasAttribute('data-aa-run-dismiss')) dismissRun(at('data-aa-run-dismiss'), t);
   });
 
   /* Typing only updates state — no re-render, so the caret never moves. */

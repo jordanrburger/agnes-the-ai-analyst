@@ -1,12 +1,3 @@
-"""``POST /api/chat/sessions`` with ``profile=artifact-companion`` — what the
-route refuses before a session exists (B4: web surface only; B8: no client
-``agent_id``, no ``agent_slug``), how it maps the validator's refusals, and
-the typed 501 the frozen DuckDB app-state backend answers (A3).
-
-The 201 path needs the Postgres backend (the binding column is PG-only) and
-lives in ``tests/db_pg/test_chat_companion_api_pg.py``.
-"""
-
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock
@@ -90,84 +81,30 @@ def _sessions_of(api, email: str) -> list:
     return api["repo"].list_sessions(email, include_profiled=True)
 
 
-def test_agent_slug_with_the_companion_is_400(api):
-    resp = _post(api, _companion_body(agent_slug="my-agent"))
-    assert resp.status_code == 400, resp.text
-    assert resp.json()["detail"]["kind"] == "companion_agent_slug_unsupported"
-    assert _sessions_of(api, ANALYST["email"]) == []
-
-
-@pytest.mark.parametrize("surface", ["slack_dm", "slack_thread", "api", "telegram"])
-def test_a_non_web_surface_is_400(api, surface):
-    resp = _post(api, _companion_body(surface=surface))
-    assert resp.status_code == 400, resp.text
-    assert resp.json()["detail"]["kind"] == "companion_surface_unsupported"
-    assert _sessions_of(api, ANALYST["email"]) == []
-
-
-def test_a_companion_without_a_context_is_400(api):
-    resp = _post(api, {"surface": "web", "profile": "artifact-companion"})
-    assert resp.status_code == 400, resp.text
-    assert resp.json()["detail"]["kind"] == "profile_context_required"
-
-
 @pytest.mark.parametrize(
-    "context",
+    "extra",
     [
-        {"artifact_id": "shr_cur", "version": "latest", "agent_id": PIN_ID},
-        {"artifact_id": "shr_cur", "version": "latest", "agent_id": None},
-        {"artifact_id": "shr_cur"},
-        {"artifact_id": "shr_cur", "version": 0},
-        {"artifact_id": "shr_cur", "version": "3"},
+        {},
+        {"agent_slug": "my-agent"},
+        {"surface": "api"},
+        {"profile_context": None},
+        {"profile_context": {"artifact_id": "shr_cur", "version": 2}},
     ],
+    ids=["plain", "agent-slug", "non-web", "no-context", "explicit-version"],
 )
-def test_a_client_sent_agent_id_or_malformed_context_is_400(api, context):
-    resp = _post(api, _companion_body(profile_context=context))
-    assert resp.status_code == 400, resp.text
-    assert resp.json()["detail"]["kind"] == "profile_context_invalid"
-    assert _sessions_of(api, ANALYST["email"]) == []
-
-
-def test_an_unreadable_artifact_is_404(api):
-    api["state"]["level"] = None
-    resp = _post(api, _companion_body())
-    assert resp.status_code == 404, resp.text
-    assert resp.json()["detail"] == {"error": "artifact_not_found"}
-
-
-def test_the_switch_off_is_409_for_a_reader(api):
-    api["state"]["switch"] = False
-    resp = _post(api, _companion_body())
-    assert resp.status_code == 409, resp.text
-    assert resp.json()["detail"] == {"error": "artifact_chat_disabled"}
-
-
-def test_chat_enabled_false_is_409_for_a_reader(api):
-    api["state"]["artifacts"] = _ArtifactsRepo(_pub(chat_enabled=False))
-    resp = _post(api, _companion_body())
-    assert resp.status_code == 409, resp.text
-    assert resp.json()["detail"] == {"error": "artifact_chat_disabled"}
-
-
-def test_an_unreadable_artifact_with_chat_off_is_still_404(api):
-    """404 before 409 — the reader learns nothing about the settings of an
-    artifact they cannot see."""
-    api["state"]["level"] = None
-    api["state"]["switch"] = False
-    assert _post(api, _companion_body()).status_code == 404
-
-
-def test_the_duckdb_backend_answers_a_typed_501_and_stores_nothing(api):
-    """A3: everything validated, then the persistence facade refuses the
-    binding with ``RequiresPostgresBackend`` → the app-wide 501, never a
-    500 and never a plain-chat row wearing the companion's name."""
-    resp = _post(api, _companion_body())
-    assert resp.status_code == 501, resp.text
-    body = resp.json()
-    assert body["error"] == "requires_postgres_backend"
-    assert "companion" in body["feature"]
+def test_a_new_companion_session_is_refused_as_retired(api, extra):
+    resp = _post(api, _companion_body(**extra))
+    assert resp.status_code == 410, resp.text
+    detail = resp.json()["detail"]
+    assert detail["kind"] == "profile_retired"
+    assert "artifact-discuss" in detail["hint"] and "ask" in detail["hint"]
     assert _sessions_of(api, ANALYST["email"]) == []
     assert not [a for a in api["state"]["audits"] if a["action"] == "chat.session.create"]
+
+
+def test_a_new_companion_session_is_refused_even_for_an_unreadable_artifact(api):
+    api["state"]["level"] = None
+    assert _post(api, _companion_body()).status_code == 410
 
 
 def test_a_reopened_companion_subject_shows_its_pinned_version_not_head(monkeypatch):
@@ -223,3 +160,105 @@ def test_open_in_full_chat_on_the_duckdb_backend_is_a_typed_501(api):
         api["client"].post("/api/chat/sessions/chat_nope/open-in-full-chat", headers=_auth(api["token"])).status_code
         == 404
     )
+
+
+def test_kill_can_skip_the_preview_token_revocation_and_reports_local_liveness(api, monkeypatch):
+    """`kill(..., revoke_preview_tokens=False)` is the narrow release
+    open-in-full-chat uses: leaving a companion is not a session end for
+    the reader's data-app previews. `is_live_here` says whether this
+    gateway holds the runner at all."""
+    import asyncio
+
+    mgr = api["client"].app.state.chat_manager
+    created = api["client"].post("/api/chat/sessions", json={"surface": "web"}, headers=_auth(api["token"])).json()
+    looked_up: list[str] = []
+
+    class _Users:
+        def get_by_email(self, email):
+            looked_up.append(email)
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
+    assert mgr.is_live_here(created["id"]) is False
+    asyncio.run(mgr.kill(created["id"], reason="test", revoke_preview_tokens=False))
+    assert looked_up == []
+    asyncio.run(mgr.kill(created["id"], reason="test"))
+    assert looked_up == [ANALYST["email"]]
+
+
+# ---------------------------------------------------------------------------
+# artifact-discuss with {artifact_id, ask: true} — the artifact-bound opt-in
+# (#2983): the companion's creation rules, then the same typed 501 here
+# ---------------------------------------------------------------------------
+
+
+def _bound_body(**extra):
+    body = {"surface": "web", "profile": "artifact-discuss", "profile_context": {"artifact_id": "shr_cur", "ask": True}}
+    body.update(extra)
+    return body
+
+
+def test_bound_discuss_agent_slug_is_400(api):
+    resp = _post(api, _bound_body(agent_slug="my-agent"))
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["detail"]["kind"] == "companion_agent_slug_unsupported"
+    assert _sessions_of(api, ANALYST["email"]) == []
+
+
+@pytest.mark.parametrize("surface", ["slack_dm", "api", "telegram"])
+def test_bound_discuss_is_web_only(api, surface):
+    resp = _post(api, _bound_body(surface=surface))
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["detail"]["kind"] == "companion_surface_unsupported"
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        {"artifact_id": "shr_cur", "ask": True, "agent_id": PIN_ID},
+        {"artifact_id": "shr_cur", "ask": True, "version": 3},
+        {"artifact_id": "shr_cur", "ask": False},
+        {"artifact_id": "shr_cur", "ask": "yes"},
+    ],
+)
+def test_bound_discuss_refuses_a_client_pin_or_a_malformed_opt_in(api, context):
+    resp = _post(api, _bound_body(profile_context=context))
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["detail"]["kind"] == "profile_context_invalid"
+    assert _sessions_of(api, ANALYST["email"]) == []
+
+
+@pytest.mark.parametrize(
+    ("flip", "status", "error"),
+    [
+        ("level", 404, "artifact_not_found"),
+        ("switch", 409, "artifact_chat_disabled"),
+        ("chat_enabled", 409, "artifact_chat_disabled"),
+    ],
+)
+def test_bound_discuss_maps_the_validator(api, flip, status, error):
+    if flip == "level":
+        api["state"]["level"] = None
+    elif flip == "switch":
+        api["state"]["switch"] = False
+    else:
+        api["state"]["artifacts"] = _ArtifactsRepo(_pub(chat_enabled=False))
+    resp = _post(api, _bound_body())
+    assert resp.status_code == status, resp.text
+    assert resp.json()["detail"] == {"error": error}
+
+
+def test_bound_discuss_on_the_duckdb_backend_is_a_typed_501(api):
+    resp = _post(api, _bound_body())
+    assert resp.status_code == 501, resp.text
+    assert resp.json()["error"] == "requires_postgres_backend"
+    assert _sessions_of(api, ANALYST["email"]) == []
+
+
+def test_an_unbound_discuss_is_unchanged_and_says_so(api):
+    """No `ask`: today's Discuss conversation, created on either backend,
+    and the create response says it is not bound."""
+    resp = _post(api, {"surface": "web", "profile": "artifact-discuss", "profile_context": {"artifact_id": "shr_cur"}})
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["artifact_chat"] == {"bound": False}
+    plain = _post(api, {"surface": "web"})
+    assert "artifact_chat" not in plain.json()

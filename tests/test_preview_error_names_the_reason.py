@@ -58,7 +58,7 @@ def _copy(message: str, kind: str = "") -> str:
         + json.dumps(kind)
         + ")));\n"
     )
-    out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 
@@ -95,8 +95,65 @@ class TestTheRecognisedCasesStillReadAsProse:
     def test_a_spent_budget_names_the_remedy(self):
         assert "An admin can raise it." in _copy("budget_exhausted", "")
 
-    def test_a_busy_instance_says_to_wait(self):
-        assert "in a moment" in _copy("concurrency_cap", "")
+
+class TestEachLimitGetsItsOwnSentence:
+    """`/budget|429/` used to map EVERY budget-ish refusal to "this agent has
+    used its budget for the month" — on a live instance the real cause was
+    the sender's DAILY spend cap (`chat.daily_anthropic_spend_usd`, frame
+    kind `daily_budget`), and the reader was told to wait for next month.
+    The kind is matched first, the text second."""
+
+    def test_the_daily_spend_cap_says_it_resets_tomorrow(self):
+        copy = _copy("Daily spend cap of $10.00 reached. Try again tomorrow.", "daily_budget")
+        assert "Today's chat spending limit" in copy and "midnight UTC" in copy and "an admin can raise it" in copy
+        assert "month" not in copy.lower()
+        # The reason string a sender-limit nack may carry instead of the kind.
+        assert _copy("", "daily_budget_exhausted") == copy
+
+    def test_the_hourly_message_rate_says_this_hour(self):
+        copy = _copy("Rate limit hit: 30 messages/hour. Slow down or wait an hour.", "rate_limit")
+        assert copy == "You have sent too many messages this hour. Try again later."
+        assert _copy("", "rate_limit_exceeded") == copy
+
+    def test_the_conversation_token_budget_says_start_a_new_conversation(self):
+        copy = _copy("This conversation has used 120000 of its 100000-token budget.", "max_session_tokens")
+        assert "token budget" in copy and "new conversation" in copy
+        assert "month" not in copy.lower()
+        assert _copy("", "max_session_tokens_exhausted") == copy
+
+    def test_the_agent_monthly_budget_keeps_its_sentence(self):
+        for kind, msg in (("budget_exhausted", ""), ("", "budget_exhausted"), ("error", "429 budget_exhausted")):
+            assert _copy(msg, kind) == "This agent has used its budget for the month. An admin can raise it."
+
+    def test_an_upstream_429_is_the_providers_rate_limit_not_a_budget(self):
+        for kind, msg in (
+            (
+                "engine_error",
+                "anthropic 429 rate_limit_error: This request would exceed your organization's rate limit",
+            ),
+            ("engine_error", "Vertex RESOURCE_EXHAUSTED: quota exceeded"),
+            ("", "HTTP 429"),
+        ):
+            assert _copy(msg, kind) == "The model provider is rate-limiting requests. Try again in a minute.", (
+                kind,
+                msg,
+            )
+
+    def test_a_bare_sender_limit_nack_still_reads_as_a_limit(self):
+        copy = _copy("", "sender_limit")
+        assert "limit" in copy.lower() and "could not answer" not in copy
+
+    def test_the_conversation_cap_says_to_close_one(self):
+        # The preview-pane sentence (TEAG-208) — it can name the open/cap
+        # counts when the structured refusal carries them (pinned in
+        # test_builder_preview_frames.py); without them it still says to
+        # close one, and never echoes the log-line hint.
+        copy = _copy("user x has 3 active sessions; cap = 3", "concurrency_cap")
+        assert copy == (
+            "Too many conversations are open right now. Close one in chat, or try the preview again in a moment."
+        )
+        assert "user x" not in copy
+        assert _copy("concurrency_cap", "") == copy
 
     def test_a_broker_connectivity_failure_reads_as_a_restart(self):
         """Same family as chat.js's chatErrorCopy: the sandbox's own client

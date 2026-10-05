@@ -65,6 +65,8 @@
 
 {% block head_extra %}
 <link rel="stylesheet" href="{{ static_url('css/builder.css') }}">
+{# `.msg-body` markdown typography, shared with /chat. #}
+<link rel="stylesheet" href="{{ static_url('css/markdown.css') }}">
 <style>
   /* Page-local only. The shell — panes, sections, header strip, alert region —
      comes from builder.css unchanged, which is the point. Every colour rides a
@@ -156,6 +158,10 @@
 {% if can_author_model %}
 {# NOT deferred: the workspace renders on boot, so BuilderShell has to exist
    already — same reason /agents loads it this way. #}
+<script src="{{ static_url('vendor/marked.min.js') }}"></script>
+{# The one markdown sanitizer (AgnesMarkdown) — classic, after marked and
+   before the shell, which renders assistant rows through it. #}
+<script src="{{ static_url('js/components/markdown_safe.js') }}"></script>
 <script src="{{ static_url('js/components/builder_shell.js') }}"></script>
 <script>
 (function () {
@@ -287,11 +293,12 @@
   function convHtml() {
     if (llmUnavailable()) {
       return BuilderShell.noModelNotice('configuration on the right') +
-        BuilderShell.conversation({ id: 'smb-conv', rows: conv, busy: false, err: null });
+        BuilderShell.conversation({ id: 'smb-conv', rows: BuilderShell.replies(conv), busy: false, err: null });
     }
     return BuilderShell.conversation({
       id: 'smb-conv',
-      rows: [{ role: 'assistant', text: openingMessage() }].concat(conv),
+      // Replies as markdown, the author's own rows as typed.
+      rows: BuilderShell.replies([{ role: 'assistant', text: openingMessage() }].concat(conv)),
       busy: convBusy,
       about: aboutHtml(),
       err: convErr,
@@ -330,16 +337,17 @@
       BuilderShell.composer({
         kind: 'chat',
         value: convDraft,
-        busy: convBusy,
-        readOnly: llmUnavailable(),
+        /* `busy` while a turn runs — Send becomes Stop (every builder routes
+           through BuilderShell.turn, so every one of them can be got out
+           of). `readonly`, not `locked`, with no model: a disabled textarea
+           is unselectable in Chrome, so a restored message would be visible
+           and uncopyable. */
+        state: convBusy ? 'busy' : (llmUnavailable() ? 'readonly' : 'idle'),
         placeholder: llmUnavailable()
           ? 'No AI is configured here — fill the configuration on the right by hand.'
           : 'Tell me what this model should describe…',
         chips: (!convBusy && !llmUnavailable() && startersApply()) ? DEFAULT_CHIPS : [],
         prefillChips: true,
-        /* While a turn runs, Send becomes Stop. Every builder routes through
-           BuilderShell.turn, so every one of them can be got out of. */
-        stoppable: true,
       });
   }
 

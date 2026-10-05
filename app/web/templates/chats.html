@@ -434,11 +434,31 @@
       <span class="ch-pill ch-pill--shared">Shared</span>
       {% endif %}
       {% if c.surface != 'web' %}<span class="ch-pill ch-pill--surface">{{ c.surface_label }}</span>{% endif %}
+      {# Separate from the surface pill above, because they answer different
+         questions: that one says how the conversation reached Agnes, this one
+         says that nobody was at the keyboard for it. A CLI session is the
+         first without being the second. #}
+      {% if c.unattended %}<span class="ch-pill ch-pill--surface">Automated</span>{% endif %}
 
       {# The two glanceable facts, trailing the title on the right. `margin-left:
          auto` on the first pushes the whole trailing group over, so a short and
          a long title line their metadata up at the same x anyway. #}
-      <span class="ch-agent">{{ c.agent_label }}</span>
+      {# WHO answered — the mark plus the name, the same pair
+         js/components/agent_mark.js draws on the rail's copy of this list. The
+         monogram arrives already derived (app/chat/agent_display.py) so the
+         rule that survives emoji and non-Latin names is not written twice in
+         two languages. `kind='none'` renders no mark: a conversation with no
+         agent recorded claims nothing rather than being attributed to the
+         default one, which is the bug this row used to have. #}
+      <span class="ch-agent">
+        {%- if c.agent_kind != 'none' -%}
+        <span class="agent-mark agent-mark--{{ c.agent_kind }}" aria-hidden="true">
+          {%- if c.agent_initials -%}{{ c.agent_initials }}
+          {%- else -%}<svg class="agent-mark-ico" aria-hidden="true"><use href="#sparkles"/></svg>
+          {%- endif -%}
+        </span>
+        {%- endif -%}
+        <span class="ch-agent-name">{{ c.agent_label }}</span></span>
       {# `data-hydrated="1"` keeps the GLOBAL <time> hydrator (datetime.js, which
          would write "2026-08-05 21:58") off this element: chats_page.js owns it
          and writes the relative label ("2d ago") this list reads better in, with

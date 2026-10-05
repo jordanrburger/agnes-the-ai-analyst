@@ -12,7 +12,7 @@ enqueue, does a worker pick it up, does it finish.
 
 SKIPs cleanly (never fails) when:
 
-  - ``extraction.enabled`` is off on the instance — nothing to trigger.
+  - ``sharepoint.enabled`` is off on the instance — nothing to trigger.
   - ``AGNES_E2E_SP_CONNECTION_ID`` is not set — nothing to trigger it FOR.
     Find one with ``GET /api/admin/source-connections`` (``source_type=
     "sharepoint"``) on the target instance.
@@ -54,9 +54,9 @@ def _extraction_enabled(client: httpx.Client) -> tuple[bool, str]:
     if resp.status_code != 200:
         return False, f"could not read GET /api/admin/server-config -> {resp.status_code}"
     flags = {f.get("name"): f for f in resp.json().get("feature_flags", [])}
-    flag = flags.get("extraction")
+    flag = flags.get("sharepoint")
     if flag is None:
-        return False, "'extraction' flag missing from the feature_flags inventory (schema drift?)"
+        return False, "'sharepoint' flag missing from the feature_flags inventory (schema drift?)"
     return bool(flag.get("effective")), f"effective={flag.get('effective')!r} source={flag.get('source')!r}"
 
 
@@ -92,14 +92,14 @@ def main() -> int:
     with client_for(cfg, token=cfg.admin_token) as client:
         enabled, detail = _extraction_enabled(client)
         if not enabled:
-            report.skip("trigger + poll corpus-extraction", f"extraction.enabled is off ({detail})")
+            report.skip("trigger + poll corpus-extraction", f"sharepoint.enabled is off ({detail})")
             report.print_table()
             return report.exit_code
 
         if not cfg.sp_connection_id:
             report.skip(
                 "trigger + poll corpus-extraction",
-                "extraction.enabled is ON, but AGNES_E2E_SP_CONNECTION_ID is not set. "
+                "sharepoint.enabled is ON, but AGNES_E2E_SP_CONNECTION_ID is not set. "
                 "Find a connection id with GET /api/admin/source-connections (source_type=sharepoint).",
             )
             report.print_table()

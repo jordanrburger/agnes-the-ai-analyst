@@ -292,7 +292,7 @@ def test_run_init_overwrites_claude_md_with_rendered_prompt(tmp_path: Path):
         return f"# Rendered for {email}"
 
     ws = _mgr_with_render(tmp_path, render).ensure_user_workdir("u@x")
-    assert (ws / "CLAUDE.md").read_text() == "# Rendered for u@x"
+    assert (ws / "CLAUDE.md").read_text().startswith("# Rendered for u@x")
     assert seen == ["u@x"]  # called with the user's email for RBAC context
 
 
@@ -310,12 +310,8 @@ def test_run_init_keeps_static_claude_md_when_render_raises(tmp_path: Path):
     assert (ws / "CLAUDE.md").read_text() == "default"
 
 
-def test_run_init_git_template_keeps_repo_claude_md_not_rendered(tmp_path: Path):
-    """Override mode: when an admin git initial-workspace template is active,
-    the repo's CLAUDE.md is authoritative (verbatim) — the Workspace Prompt
-    render must NOT overwrite it. Mirrors `agnes init`, which skips
-    /api/welcome in override mode. (The two are mutually exclusive by design.)
-    """
+def _override_mgr(tmp_path: Path, repo_claude_md: str) -> WorkdirManager:
+    """A manager in OVERRIDE MODE whose git template carries ``repo_claude_md``."""
     import io
     import zipfile
 
@@ -323,7 +319,7 @@ def test_run_init_git_template_keeps_repo_claude_md_not_rendered(tmp_path: Path)
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("CLAUDE.md", "# FROM GIT REPO")
+        zf.writestr("CLAUDE.md", repo_claude_md)
         zf.writestr(".claude/settings.json", "{}")
     zip_bytes = buf.getvalue()
 
@@ -335,7 +331,7 @@ def test_run_init_git_template_keeps_repo_claude_md_not_rendered(tmp_path: Path)
     (bundled / ".claude").mkdir()
     (bundled / ".claude" / "settings.json").write_text("{}")
 
-    mgr = WorkdirManager(
+    return WorkdirManager(
         data_dir=tmp_path / "data",
         repo=repo,
         bundled_template_dir=bundled,
@@ -351,8 +347,52 @@ def test_run_init_git_template_keeps_repo_claude_md_not_rendered(tmp_path: Path)
         fetch_template_zip=lambda: zip_bytes,
         render_workspace_prompt=lambda email: "RENDERED WORKSPACE PROMPT",  # must NOT win
     )
+
+
+def test_run_init_git_template_keeps_repo_claude_md_not_rendered(tmp_path: Path):
+    """Override mode: when an admin git initial-workspace template is active,
+    the repo's CLAUDE.md is authoritative (verbatim) — the Workspace Prompt
+    render must NOT overwrite it. Mirrors `agnes init`, which skips
+    /api/welcome in override mode. (The two are mutually exclusive by design.)
+    """
+    ws = _override_mgr(tmp_path, "# FROM GIT REPO").ensure_user_workdir("u@x")
+    text = (ws / "CLAUDE.md").read_text()
+    assert text.startswith("# FROM GIT REPO")
+    assert "RENDERED WORKSPACE PROMPT" not in text
+
+
+def test_run_init_git_template_gains_the_sources_contract_it_lacks(tmp_path: Path):
+    """An operator's CLAUDE.md that never mentions the ```sources block got
+    "Sources — none declared" under every answer with a table in it: the
+    renderer is platform chrome, the instruction lived only in text the
+    platform authors. The contract is appended after the operator's text."""
+    from app.chat.agent_profile import PROVENANCE_RAILS
+
+    ws = _override_mgr(tmp_path, "# FROM GIT REPO\n").ensure_user_workdir("u@x")
+    text = (ws / "CLAUDE.md").read_text()
+    assert text.startswith("# FROM GIT REPO")
+    assert text.endswith(PROVENANCE_RAILS)
+    assert text.count("```sources") == PROVENANCE_RAILS.count("```sources")
+
+
+def test_run_init_git_template_that_already_asks_for_sources_is_verbatim(tmp_path: Path):
+    """An operator who copied the section keeps exactly their own text — no
+    second copy of the contract."""
+    own = "# FROM GIT REPO\n\nEnd with:\n\n    ```sources\n    table: t\n    ```\n"
+    ws = _override_mgr(tmp_path, own).ensure_user_workdir("u@x")
+    assert (ws / "CLAUDE.md").read_text() == own
+
+
+def test_run_init_editor_prompt_without_sources_gains_the_contract(tmp_path: Path):
+    """Default mode with an admin's editor-mode prompt: the render replaces
+    the shipped template, and with it the ```sources section."""
+    from app.chat.agent_profile import PROVENANCE_RAILS
+
+    mgr = _mgr_with_render(tmp_path, lambda email: "# ADMIN PROMPT")
     ws = mgr.ensure_user_workdir("u@x")
-    assert (ws / "CLAUDE.md").read_text() == "# FROM GIT REPO"
+    text = (ws / "CLAUDE.md").read_text()
+    assert text.startswith("# ADMIN PROMPT")
+    assert text.endswith(PROVENANCE_RAILS)
 
 
 def test_regular_session_symlinks_scaffolds(workdir_mgr: WorkdirManager):
@@ -396,8 +436,8 @@ class TestUploadsReachTheSession:
         (ws / "uploads" / "shot.png").write_bytes(b"\x89PNG")
         (ws / "uploads" / "other_chats_file.png").write_bytes(b"not for chat_uploads")
         monkeypatch.setattr(
-            "app.chat.sandbox_uploads.visible_upload_names",
-            lambda user_email, chat_id: frozenset({"shot.png"}),
+            "app.chat.sandbox_uploads.visible_upload_paths",
+            lambda user_email, chat_id: {"shot.png": ws / "uploads" / "shot.png"},
         )
 
         sdir = workdir_mgr.prepare_session_dir("u@x", "chat_uploads")
@@ -417,7 +457,7 @@ class TestUploadsReachTheSession:
         workdir_mgr.ensure_user_workdir("u@x")
         ws = workdir_mgr.user_workspace("u@x")
         assert not (ws / "uploads").exists(), "premise: nothing uploaded yet"
-        monkeypatch.setattr("app.chat.sandbox_uploads.visible_upload_names", lambda user_email, chat_id: frozenset())
+        monkeypatch.setattr("app.chat.sandbox_uploads.visible_upload_paths", lambda user_email, chat_id: {})
 
         sdir = workdir_mgr.prepare_session_dir("u@x", "chat_empty_uploads")
 
@@ -434,8 +474,8 @@ class TestUploadsReachTheSession:
         ws = workdir_mgr.user_workspace("u@x")
         visible: set[str] = set()
         monkeypatch.setattr(
-            "app.chat.sandbox_uploads.visible_upload_names",
-            lambda user_email, chat_id: frozenset(visible),
+            "app.chat.sandbox_uploads.visible_upload_paths",
+            lambda user_email, chat_id: {n: ws / "uploads" / n for n in visible},
         )
 
         sdir = workdir_mgr.prepare_session_dir("u@x", "chat_live")
@@ -465,8 +505,8 @@ class TestUploadsReachTheSession:
         sdir.mkdir(parents=True)
         (sdir / "uploads").symlink_to(ws / "uploads")
         monkeypatch.setattr(
-            "app.chat.sandbox_uploads.visible_upload_names",
-            lambda user_email, chat_id: frozenset({"mine.png"}),
+            "app.chat.sandbox_uploads.visible_upload_paths",
+            lambda user_email, chat_id: {"mine.png": ws / "uploads" / "mine.png"},
         )
 
         workdir_mgr.prepare_session_dir("u@x", "chat_legacy")
@@ -488,8 +528,8 @@ class TestUploadsReachTheSession:
         (ws / "uploads").mkdir(exist_ok=True)
         (ws / "uploads" / "report.csv").write_bytes(b"real,data\n1,2\n")
         monkeypatch.setattr(
-            "app.chat.sandbox_uploads.visible_upload_names",
-            lambda user_email, chat_id: frozenset({"report.csv"}),
+            "app.chat.sandbox_uploads.visible_upload_paths",
+            lambda user_email, chat_id: {"report.csv": ws / "uploads" / "report.csv"},
         )
 
         sdir = workdir_mgr.prepare_session_dir("u@x", "chat_forge")
@@ -517,8 +557,8 @@ class TestUploadsReachTheSession:
         (ws / "uploads").mkdir(exist_ok=True)
         (ws / "uploads" / "escape.csv").symlink_to(secret)
         monkeypatch.setattr(
-            "app.chat.sandbox_uploads.visible_upload_names",
-            lambda user_email, chat_id: frozenset({"escape.csv"}),
+            "app.chat.sandbox_uploads.visible_upload_paths",
+            lambda user_email, chat_id: {"escape.csv": ws / "uploads" / "escape.csv"},
         )
 
         sdir = workdir_mgr.prepare_session_dir("u@x", "chat_escape")
@@ -828,3 +868,41 @@ def test_unprofiled_session_still_sees_workspace_skills(workdir_mgr: WorkdirMana
     sdir = workdir_mgr.prepare_session_dir("u@x", "chat_plain")
 
     assert (sdir / ".claude" / "skills" / "agnes-web-guide" / "SKILL.md").exists()
+
+
+def test_a_passing_mention_of_the_fence_is_not_the_contract():
+    """Only a line that OPENS a ```sources fence counts as teaching the block;
+    a prohibition or an inline quote must not suppress the rails."""
+    from app.chat.agent_profile import PROVENANCE_RAILS, ensure_provenance_rails
+
+    mention = "# Ops\n\nNever paste a ```sources block into Slack.\n"
+    assert ensure_provenance_rails(mention).endswith(PROVENANCE_RAILS)
+    taught = "# Ops\n\nEnd with:\n\n```sources\ntable: t\n```\n"
+    assert ensure_provenance_rails(taught) == taught
+    assert ensure_provenance_rails("").endswith(PROVENANCE_RAILS)
+
+
+@pytest.mark.parametrize("bad", ["..", "a/b", "../escape", ".hidden", "chat\x00x"])
+def test_prepare_ephemeral_session_dir_refuses_an_unsafe_id_before_touching_disk(
+    workdir_mgr: WorkdirManager, tmp_path: Path, bad
+):
+    data_dir = tmp_path / "data"
+    (data_dir / "ephemeral_sessions").mkdir(parents=True)
+    sentinel = data_dir / "sentinel.txt"
+    sentinel.write_text("keep")
+    with pytest.raises(ValueError):
+        workdir_mgr.prepare_ephemeral_session_dir(bad, ["a@x", "b@x"], {})
+    assert sentinel.read_text() == "keep"
+    assert not (data_dir / "CLAUDE.md").exists()
+
+
+@pytest.mark.parametrize("bad", ["..", "a/b", "../escape", ".hidden", "chat\x00x"])
+def test_prepare_session_dir_refuses_an_unsafe_id_before_touching_disk(
+    workdir_mgr: WorkdirManager, tmp_path: Path, bad
+):
+    user_root = workdir_mgr.user_sessions_root("u@x").parent
+    user_root.mkdir(parents=True)
+    before = sorted(p.name for p in user_root.iterdir())
+    with pytest.raises(ValueError):
+        workdir_mgr.prepare_session_dir("u@x", bad)
+    assert sorted(p.name for p in user_root.iterdir()) == before

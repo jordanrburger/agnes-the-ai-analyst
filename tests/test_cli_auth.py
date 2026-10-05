@@ -352,8 +352,31 @@ class TestAuthImportToken:
         assert token_file.exists()
         data = json.loads(token_file.read_text())
         # v19: token.json no longer carries a role label (auth derives admin
-        # from group memberships server-side).
-        assert data == {"access_token": token, "email": "bob@example.com"}
+        # from group memberships server-side). It does record the server the
+        # token was issued for, so `get_token()` never sends it elsewhere.
+        assert data == {"access_token": token, "email": "bob@example.com", "server": "http://example.test"}
+
+    def test_import_token_asks_for_the_token_without_echo_when_omitted(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("AGNES_SERVER", "http://example.test")
+        token = self._make_jwt(email="bob@example.com")
+
+        with self._mock_verify(200):
+            result = runner.invoke(app, ["auth", "import-token"], input=token + "\n")
+
+        assert result.exit_code == 0, result.output
+        assert "Token:" in result.output
+        assert token not in result.output
+        data = json.loads((tmp_path / "config" / "token.json").read_text())
+        assert data["access_token"] == token
+
+    def test_import_token_with_an_empty_prompt_answer_exits_1(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("AGNES_SERVER", "http://example.test")
+
+        with self._mock_verify(200):
+            result = runner.invoke(app, ["auth", "import-token"], input="\n")
+
+        assert result.exit_code == 1
+        assert not (tmp_path / "config" / "token.json").exists()
 
     def test_import_token_401_does_not_overwrite_existing(self, tmp_path, monkeypatch):
         """A 401 response aborts import and leaves the prior token file untouched."""
@@ -429,7 +452,7 @@ class TestAuthImportToken:
         assert ok_result.exit_code == 0, ok_result.output
         token_file = tmp_path / "config" / "token.json"
         data = json.loads(token_file.read_text())
-        assert data == {"access_token": token, "email": "carol@example.com"}
+        assert data == {"access_token": token, "email": "carol@example.com", "server": "http://example.test"}
 
     def _mock_verify_raises(self, exc):
         """Patch cli.commands.auth.httpx.Client so the verify GET raises `exc`."""
@@ -454,6 +477,7 @@ class TestAuthImportToken:
         assert json.loads(token_file.read_text()) == {
             "access_token": token,
             "email": "erin@example.com",
+            "server": "http://example.test",
         }
 
     def test_import_token_read_timeout_proceeds_with_warning(self, tmp_path, monkeypatch):
@@ -472,6 +496,7 @@ class TestAuthImportToken:
         assert json.loads(token_file.read_text()) == {
             "access_token": token,
             "email": "frank@example.com",
+            "server": "http://example.test",
         }
 
     def test_import_token_connect_error_still_aborts(self, tmp_path, monkeypatch):
@@ -714,3 +739,21 @@ def test_resolve_verify_timeout(raw, expected):
     from cli.commands.auth import _resolve_verify_timeout
 
     assert _resolve_verify_timeout(raw) == expected
+
+
+def test_refresh_groups_shows_server_message_for_a_refusal(monkeypatch):
+    import httpx
+
+    message = "This account does not sign in with Google, so it has no Workspace groups to refresh."
+    body = {"detail": {"error": "not_google_account", "message": message}}
+    monkeypatch.setattr("cli.commands.auth.get_token", lambda: "test-token")
+    monkeypatch.setattr("cli.commands.auth.get_server_url", lambda: "http://example.test")
+    monkeypatch.setattr(
+        httpx.Client,
+        "post",
+        lambda self, url, **kw: httpx.Response(409, json=body, request=httpx.Request("POST", url)),
+    )
+    result = runner.invoke(app, ["auth", "refresh-groups"])
+    assert result.exit_code == 1
+    assert message in result.output
+    assert "{'error'" not in result.output

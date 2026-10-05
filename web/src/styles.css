@@ -1,9 +1,14 @@
 /* web/src/styles.css
    The compiled design-system stylesheet. Its preflight (CSS reset) is confined
-   to `.tailwindcss-preflight`, which the shell puts ONLY on the Radix portal
-   div — the legacy chrome around #agnes-spa must keep its own base styles.
+   to `.tailwindcss-preflight`, which the shell puts on the Radix portal div and
+   every `@keboola/design` component puts on its own root — the legacy chrome
+   around #agnes-spa keeps its own base styles.
    Brand tokens for the SPA come from <style id="agnes-spa-tokens"> emitted by
-   the shell (app/branding.py::brand_spa_tokens_css), scoped to #agnes-spa.
+   the shell (app/branding.py::brand_spa_tokens_css), scoped to #agnes-spa, and
+   only for an operator brand: without one, DS components paint the design
+   system's own default palette under every Agnes theme. Nothing maps the
+   Jinja `--ds-*` theme onto them — the brand, not the legacy theme, is meant
+   to drive the design system's tokens.
    Its own tokens are moved off :root by src/build-plugins/scope-design-tokens.ts —
    thirteen of those names collide with legacy ones of a different format. */
 @import '@keboola/design/styles/compiled';

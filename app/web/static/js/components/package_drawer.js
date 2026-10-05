@@ -1529,14 +1529,20 @@
       BuilderShell.conversation({
         id: 'pdw-conv-scroll',
         // With no model the opening line promises drafting that cannot happen.
-        rows: llmUnavailable ? conv : [{ role: 'assistant', text: opening() }].concat(conv),
+        // Replies as markdown, the author's own rows as typed.
+        rows: BuilderShell.replies(llmUnavailable ? conv : [{ role: 'assistant', text: opening() }].concat(conv)),
         busy: convBusy,
         about: aboutHtml(),
         err: llmUnavailable ? null : convErr,
       }) +
       BuilderShell.composer({
-        kind: 'create', value: convDraft, busy: convBusy,
-        readOnly: llmUnavailable,
+        kind: 'create', value: convDraft,
+        /* `busy` while a turn runs — Send becomes Stop (every builder routes
+           through BuilderShell.turn, so every one of them can be got out
+           of). `readonly`, not `locked`, with no model: a disabled textarea
+           is unselectable in Chrome, so a restored message would be visible
+           and uncopyable. */
+        state: convBusy ? 'busy' : (llmUnavailable ? 'readonly' : 'idle'),
         placeholder: llmUnavailable
           ? 'No AI is configured here — fill the form on the right by hand.'
           : ((st && st.mode === 'edit') ? 'Tell me what should change…' : 'Describe the package you need…'),
@@ -1553,9 +1559,6 @@
         chips: (convBusy || llmUnavailable || authorHasSpoken() || (st && st.mode === 'edit'))
           ? [] : STARTERS,
         prefillChips: true,
-        /* While a turn runs, Send becomes Stop. Every builder routes through
-           BuilderShell.turn, so every one of them can be got out of. */
-        stoppable: true,
       });
     var el = els.convHost.querySelector('#pdw-conv-scroll');
     if (el) el.scrollTop = el.scrollHeight;
@@ -2010,6 +2013,7 @@
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
     });
+    syncAccessSummary();
   }
 
   /* Chosen tiers, as [{group_id, requirement}]. A ticked group with no tier

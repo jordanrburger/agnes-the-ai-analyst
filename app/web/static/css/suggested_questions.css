@@ -1,0 +1,30 @@
+.sq-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+}
+.sq-chips[hidden] { display: none; }
+.sq-chip {
+  appearance: none;
+  font: inherit;
+  font-size: var(--text-sm);
+  line-height: 1.35;
+  text-align: left;
+  max-width: 100%;
+  padding: 6px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.sq-chip:hover,
+.sq-chip:focus-visible {
+  border-color: var(--ds-primary);
+  background: var(--ds-primary-light);
+  color: var(--ds-primary);
+  outline: none;
+}
+/* end sq-chips */

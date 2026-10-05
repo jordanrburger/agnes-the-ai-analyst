@@ -1200,7 +1200,11 @@ class TestReattachShowsThatSomethingIsRunning:
 class TestSubmitCarriesAnIdempotencyKey:
     def test_one_id_per_submit_rides_the_user_msg_frame(self):
         js = _chat_js()
-        assert 'ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId }));' in js
+        assert (
+            'ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, '
+            "..._artifactsField(picker, pendingArtifacts), ...(pendingSelection ? { selection: pendingSelection.wire } : {}) }));"
+            in js
+        )
         submit = _slice(js, "async function submitUserMessage(", "/** Resize the composer textarea")
         assert "const submitId = givenId || _newSubmitId();" in submit
 

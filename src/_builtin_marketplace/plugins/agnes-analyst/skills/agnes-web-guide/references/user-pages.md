@@ -19,15 +19,15 @@ user sees there, and when to send them.
   uploaded files & artifacts, data packages, corporate-memory domains,
   marketplace plugins, recipes, skills, agent templates and items shared with
   them; the navigation's **Marketplace**, **Data Packages** and **Memory**
-  entries (when shown) open this page — Marketplace with the *Not in stack
+  entries (when shown) open this page — Marketplace with the *Not added
   yet* filter applied (and the heading says so), the other two scrolled to
   their band. **Switch on:** the Library holds only the user's files,
   generated outputs, collections and hosted data apps; the other kinds live
   on the three named pages below, and an old `/library?section=…` link
-  forwards to the right one. Either way: an *In stack only* toggle narrows
-  the list to what they subscribed to, the *Not in stack yet* filter (in the
-  Filter menu) shows what they could add, and each row's *Add* pill
-  subscribes it. The *+ Add*
+  forwards to the right one. Either way: an *Agents use it* toggle narrows
+  the list to what they subscribed to, the *Not added yet* filter (in the
+  Filter menu) shows what they could add, and each row's *Add to my agents*
+  button subscribes it. The *+ Add*
   menu is for creating things — build a skill/plugin/agent template, new
   data package (admin), upload a file. Rows open detail pages:
   a collection at `/library/{slug}`, a single file at
@@ -58,6 +58,15 @@ user sees there, and when to send them.
   schedules, boundaries. The model and other boundaries are admin-set
   (shown read-only); issuing a PAT for calling the agent as an API happens
   via the `agnes agent` CLI or the API, not on this page.
+- `/agents/schedules` — the second tab on `/agents`: every schedule the user
+  owns, across all of their agents, with when each next runs and how its
+  last run went. Opening a row shows that schedule's recent runs — what
+  each one concluded, what it cost, how long it took, and a link into the
+  conversation it produced. A failed run shows why it failed and has no
+  conversation to open (it never got that far). Schedules can be paused and
+  resumed here; editing and deleting them stays in the builder. Run
+  outcomes need the Postgres app-state backend — on an instance without it
+  the page says so rather than showing an empty column.
 - `/home` — the landing hub. For a user whose workspace is not set up yet
   it walks through the install; once onboarded it is a shortcut hub.
 - `/artifacts` — every Artifact (self-contained HTML/Markdown
@@ -124,8 +133,8 @@ user sees there, and when to send them.
 
 ## Account & help (user menu)
 
-- `/me/profile` — profile, API tokens, group memberships, and (for admins)
-  the admin-mode toggle.
+- `/me/profile` — profile (including the editable display name), API tokens,
+  group memberships, and (for admins) the admin-mode toggle.
 - `/auth/password/change` — self-serve password change (user menu →
   *Change password*); only present when password sign-in is enabled.
 - `/me/connections` — the user's own data-source and MCP connections.
@@ -162,5 +171,12 @@ user sees there, and when to send them.
 - `/news` — in-app news and announcements. **Hidden by default**
   (`features.news_enabled`) — it redirects home, and the account menu shows no
   News item, unless the instance turned it back on.
+- `/documentation` — the product's user documentation (account menu →
+  *Documentation*): getting started, asking good questions, finding data,
+  metrics, connecting tools, the CLI, agents, skills, privacy,
+  troubleshooting and an admin guide, with a search box. Each page lives at
+  `/documentation/<slug>`; pages for a feature this instance has switched off
+  are not listed. Read a page yourself with `documentation_get` (or `agnes
+  docs show <slug>`) before answering from it, and link the page.
 - `/documentation/api` — the REST API guide; interactive Swagger lives at
   `/docs` and the reference at `/redoc`.

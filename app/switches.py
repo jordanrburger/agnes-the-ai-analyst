@@ -202,6 +202,32 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_reports",
+        config_keys=("features", "issue_reports_enabled"),
+        # No environment override: a NEW knob is changed by an admin on the
+        # running instance (CLAUDE.md → "New configuration values"), so the
+        # overlay and instance.yaml are its only sources — an env var here
+        # would let a fleet-wide export outrank the admin-editable switch
+        # this exists to be.
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            'The "Report a problem" rail/user-menu entry, its dialog, /me/issues '
+            "and /admin/issues. Off by default (TCRD-396): the feature shipped ahead "
+            "of an agreed support channel and reached every instance, including ones "
+            "that already had one, with no way to withhold it. Hides UI only: "
+            "/api/issues/* keeps serving, so a report already filed stays visible to "
+            "its author and to admins via the API, and turning this on restores the "
+            "surface with nothing lost. Still requires a Postgres-backed instance "
+            "underneath (issue_reports/issue_comments are a PG-only table pair, A3 "
+            "ratchet) — opting in on DuckDB keeps the button hidden."
+        ),
+    ),
+    Switch(
         name="onboarding",
         config_keys=("features", "onboarding_enabled"),
         env_var="AGNES_ONBOARDING_ENABLED",
@@ -257,6 +283,35 @@ SWITCHES: tuple[Switch, ...] = (
             "every chat opened after the save without a restart; a tab that is "
             "already open keeps the painter it loaded with until it reloads. "
             "The gate is web/gates/chat-stream.spec.ts."
+        ),
+    ),
+    Switch(
+        name="web_journey_metrics",
+        config_keys=("features", "web_journey_metrics"),
+        # No environment override — same rule as its neighbour above: a new
+        # knob is changed by an admin on the running instance, so the overlay
+        # and instance.yaml are its only sources.
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Whether the web chat measures four client-side journeys — "
+            "chat_load, chat_new, chat_open, chat_first_token — and posts "
+            "their timings (duration, long-task count/time, layout shift; no "
+            "content, no user id) to POST /api/telemetry/web-journeys. ON by "
+            "default. The /chat route stamps the effective value on the page "
+            "as data-web-journey-metrics, gated by BOTH this switch and the "
+            "app-state backend being Postgres (the ingest route and its "
+            "storage are PG-only, A3), so the JS sends nothing on a DuckDB "
+            "instance even with the switch on. Off hides the client-side "
+            "measurement only; an admin already reads the aggregated p50/p75/"
+            "p95 at GET /api/admin/telemetry/web-journeys "
+            "(`agnes admin telemetry web-journeys`). A flip reaches every "
+            "chat opened after the save without a restart; a tab already open "
+            "keeps the value it loaded with until it reloads."
         ),
     ),
     Switch(
@@ -367,7 +422,7 @@ SWITCHES: tuple[Switch, ...] = (
         env_var="AGNES_SESSION_ANALYSIS_ENABLED",
         kind="bool",
         default=False,
-        effect="restart",
+        effect="live",
         category="product",
         editable=True,
         description=(
@@ -381,7 +436,7 @@ SWITCHES: tuple[Switch, ...] = (
         env_var="AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED",
         kind="bool",
         default=False,
-        effect="restart",
+        effect="live",
         category="product",
         editable=True,
         description=(
@@ -446,14 +501,31 @@ SWITCHES: tuple[Switch, ...] = (
         editable=False,
         lock_reason=(
             "Artifacts need a dedicated reader host (`artifacts.host`, a DNS name "
-            "under the instance's wildcard) and an object-store bucket "
-            "(`artifacts.object_store.bucket`); flipping the flag without them fails "
-            "startup. Configure both in instance.yaml and restart."
+            "under the instance's wildcard) and an object store: an S3-compatible or GCS "
+            "bucket (`artifacts.object_store.bucket`) or a local directory "
+            "(`artifacts.object_store.backend: local`); flipping the flag without them "
+            "fails startup. Configure both in instance.yaml and restart."
         ),
         description=(
             "Artifacts: self-contained HTML/Markdown documents published at a stable "
             "link on a dedicated host, with versions, comments, Reader/Commenter/Editor roles "
             "and design systems. Off by default."
+        ),
+    ),
+    Switch(
+        name="artifacts_list_preview",
+        config_keys=("features", "artifacts_list_preview"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Offers every user the new artifacts list at /artifacts-preview: a banner on "
+            "/artifacts invites them and the preview collects visits and a thumbs vote with "
+            "an optional, admin-visible comment. Off hides the banner, the page and the "
+            "feedback API. Requires artifacts and the Postgres app-state backend."
         ),
     ),
     Switch(
@@ -735,21 +807,24 @@ SWITCHES: tuple[Switch, ...] = (
         config_keys=("mcp", "source_url_runtime_enforce"),
         env_var="AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="operations",
         editable=True,
         description=(
             "Enforce the DNS-free half of the MCP source url policy (scheme + "
-            "literal-IP checks) at the two runtime forward seams too, not only when a "
-            "source is configured (#1216). Off by default: a source that is enabled "
-            "and was registered before this policy existed, or before "
-            "`mcp.source_url_strict` was turned on, keeps forwarding exactly as it "
-            "does today. BEFORE turning this on, review the `url_policy_verdict` "
-            "column on the admin MCP source list (GET /api/admin/mcp-sources or "
-            "`agnes admin mcp source list`) for any `would_refuse` row and fix its "
-            "url first — this switch converts each one from a silent warning into a "
-            "refused call the next time that tool is invoked, with no other notice."
+            "literal-IP checks) every time Agnes dials an http/sse MCP source with a "
+            "credential — tool calls, scheduled materialize, admin introspection and "
+            "an analyst's own connection test — not only when a source is configured "
+            "(#1216). On by default. A source whose url the policy refuses (a "
+            "link-local, reserved or unspecified literal IP, cleartext http to a "
+            "public literal IP, a non-http(s) scheme) fails at call time before any "
+            "credential is resolved; private, loopback and hostname urls are not "
+            "affected. Every such row is listed as `would_refuse` in the "
+            "`url_policy_verdict` column of the admin MCP source list (GET "
+            "/api/admin/mcp-sources or `agnes admin mcp source list`) and logged as a "
+            "WARNING at startup. Fix its url; turning this off restores the "
+            "unenforced behaviour."
         ),
     ),
     Switch(
@@ -853,6 +928,39 @@ SWITCHES: tuple[Switch, ...] = (
             "points at `agnes snapshot create <table> --select ... --where ...` "
             "instead. Set 0 to disable auto-snapshot entirely (falls back to the "
             "plain skip)."
+        ),
+    ),
+    Switch(
+        name="wallet",
+        config_keys=("wallet", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent Wallet: agents pay x402 services from the instance's operating wallet "
+            "within a Spending Mandate a user gives them. Gates only NEW spending "
+            "authority (creating mandates and purchases): reconciliation, finance views, "
+            "freezes and key provisioning keep working when it is off, and the Wallet page "
+            "stays visible to grant holders once a wallet has ever been provisioned. "
+            "Postgres-only (A3 ratchet). Experimental - off by default."
+        ),
+    ),
+    Switch(
+        name="wallet_intent_check",
+        config_keys=("wallet", "intent_check_enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Before an Agent Wallet purchase is signed, a model compares the purchase "
+            "with the Spending Mandate's task and refuses a mismatch. On by default; "
+            "turn off only where the extra model call is unwanted."
         ),
     ),
     Switch(
@@ -975,13 +1083,13 @@ SWITCHES: tuple[Switch, ...] = (
         env_var="AGNES_ACL_SYNC_INTERVAL_HOURS",
         kind="int",
         default=4,
-        effect="restart",
+        effect="live",
         category="product",
         editable=True,
         description=(
             "Hours between SharePoint ACL sync runs (scope + zone root permission "
             "re-reads). The source-side revocation window is at most this long. "
-            "Read by the scheduler sidecar at startup."
+            "The scheduler re-reads it every minute, so a change applies within about a minute."
         ),
     ),
     Switch(
@@ -1021,6 +1129,36 @@ SWITCHES: tuple[Switch, ...] = (
             "cadence. Daily by default so a newly broken-inheritance subtree is "
             "detected within ~a day (MUST NOT posture); raise it if the Graph probe "
             "budget on a very large tenant becomes a problem."
+        ),
+    ),
+    Switch(
+        name="claude_http_mcp",
+        config_keys=("features", "claude_http_mcp"),
+        env_var="AGNES_CLAUDE_HTTP_MCP",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Register the hosted HTTP MCP server (`agnes_server`) in Claude Code next to the "
+            "local stdio server when the CLI converges the user-scope layer. Off: Claude Code "
+            "keeps the local stdio server only, as before. Codex is unaffected by this switch."
+        ),
+    ),
+    Switch(
+        name="mcp_fast_start_windows",
+        config_keys=("features", "mcp_fast_start_windows"),
+        env_var="AGNES_MCP_FAST_START_WINDOWS",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Let `agnes mcp` on Windows start the stdio MCP server before the rest of the CLI "
+            "loads (the fast path macOS and Linux always use). Off until verified on Windows: "
+            "the fast path skips the console UTF-8 setup the full CLI performs."
         ),
     ),
 )

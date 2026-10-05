@@ -342,16 +342,16 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-install {
     background: var(--ds-primary);
     border: 1px solid var(--ds-primary);
-    color: var(--ds-text-inverse);
+    color: var(--ds-primary-ink);
     box-shadow: none;
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-primary:hover,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn.primary:hover,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-install:hover {
-    background: var(--ds-primary-dark);
-    border-color: var(--ds-primary-dark);
-    color: var(--ds-text-inverse);
+    background: var(--ds-primary-hover, var(--ds-primary-dark));
+    border-color: var(--ds-primary-hover, var(--ds-primary-dark));
+    color: var(--ds-primary-ink);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-secondary,
@@ -384,13 +384,13 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .detail-ask {
     background: var(--ds-assistant-soft);
     border: 1px solid color-mix(in srgb, var(--ds-assistant) 34%, transparent);
-    color: var(--ds-assistant-dark);
+    color: var(--ds-assistant-ink);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .detail-ask:hover {
     background: color-mix(in srgb, var(--ds-assistant) 18%, var(--ds-surface));
     border-color: color-mix(in srgb, var(--ds-assistant) 55%, transparent);
-    color: var(--ds-assistant-dark);
+    color: var(--ds-assistant-ink);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .detail-ask:only-child {
@@ -662,14 +662,14 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .btn-install {
     background: var(--ds-primary);
     border-color: var(--ds-primary);
-    color: var(--ds-text-inverse);
+    color: var(--ds-primary-ink);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__actions .btn.primary:hover,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .btn-install:hover {
-    background: var(--ds-primary-dark);
-    border-color: var(--ds-primary-dark);
-    color: var(--ds-text-inverse);
+    background: var(--ds-primary-hover, var(--ds-primary-dark));
+    border-color: var(--ds-primary-hover, var(--ds-primary-dark));
+    color: var(--ds-primary-ink);
 }
 
 /* The plugin page's own two spellings of the same pair — a Cowork export

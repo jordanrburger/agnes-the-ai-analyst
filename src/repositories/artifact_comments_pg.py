@@ -47,6 +47,7 @@ def _filters(
     status: str | None = None,
     kind: str | None = None,
     author_user_id: str | None = None,
+    origin: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     where = ["artifact_id = :pid"]
     params: dict[str, Any] = {"pid": artifact_id}
@@ -60,6 +61,9 @@ def _filters(
         where.append("selector IS NOT NULL")
     elif kind == "document":
         where.append("selector IS NULL")
+    if origin is not None:
+        where.append("origin = :origin")
+        params["origin"] = origin
     # "Own threads only".
     if author_user_id is not None:
         where.append("author_user_id = :uid")
@@ -85,6 +89,8 @@ class ArtifactCommentsPgRepository:
         body: str,
         title: str | None = None,
         author_user_id: str | None = None,
+        mention_user_ids: list[str] | tuple[str, ...] = (),
+        origin: str = "comment",
     ) -> dict[str, Any]:
         """``selector=None`` makes a document comment."""
         thread_id = f"pct_{uuid4().hex[:16]}"
@@ -94,8 +100,8 @@ class ArtifactCommentsPgRepository:
                     sa.text(
                         """
                         INSERT INTO artifact_comment_threads
-                          (id, artifact_id, version_number, selector, title, body, author_user_id)
-                        VALUES (:id, :pid, :n, CAST(:sel AS jsonb), :title, :body, :uid)
+                          (id, artifact_id, version_number, selector, title, body, author_user_id, origin)
+                        VALUES (:id, :pid, :n, CAST(:sel AS jsonb), :title, :body, :uid, :origin)
                         RETURNING *
                         """
                     ),
@@ -107,12 +113,16 @@ class ArtifactCommentsPgRepository:
                         "title": title,
                         "body": body,
                         "uid": author_user_id,
+                        "origin": origin,
                     },
                 )
                 .mappings()
                 .one()
             )
-        return _thread(row)
+            mentions = self._insert_mentions(conn, thread_id, thread_id, mention_user_ids, author_user_id)
+        thread = _thread(row)
+        thread["mentions"] = mentions
+        return thread
 
     def get_thread(self, thread_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -125,6 +135,7 @@ class ArtifactCommentsPgRepository:
                 return None
             thread = _thread(row)
             thread["replies"] = self._replies(conn, [thread_id]).get(thread_id, [])
+            self._attach_mentions(conn, [thread])
         return thread
 
     def list_threads(
@@ -135,6 +146,7 @@ class ArtifactCommentsPgRepository:
         status: str | None = None,
         kind: str | None = None,
         author_user_id: str | None = None,
+        origin: str | None = None,
     ) -> list[dict[str, Any]]:
         """Threads with their replies embedded, oldest first.
 
@@ -150,6 +162,7 @@ class ArtifactCommentsPgRepository:
             status=status,
             kind=kind,
             author_user_id=author_user_id,
+            origin=origin,
         )
         with self._engine.connect() as conn:
             rows = (
@@ -162,8 +175,9 @@ class ArtifactCommentsPgRepository:
             )
             threads = [_thread(r) for r in rows]
             replies = self._replies(conn, [t["id"] for t in threads])
-        for thread in threads:
-            thread["replies"] = replies.get(thread["id"], [])
+            for thread in threads:
+                thread["replies"] = replies.get(thread["id"], [])
+            self._attach_mentions(conn, threads)
         return threads
 
     def counts(self, artifact_id: str, *, author_user_id: str | None = None) -> dict[str, int]:
@@ -263,6 +277,7 @@ class ArtifactCommentsPgRepository:
         *,
         body: str,
         author_user_id: str | None = None,
+        mention_user_ids: list[str] | tuple[str, ...] = (),
     ) -> dict[str, Any]:
         reply_id = f"pcr_{uuid4().hex[:16]}"
         with self._engine.begin() as conn:
@@ -291,7 +306,10 @@ class ArtifactCommentsPgRepository:
                 .mappings()
                 .one()
             )
-        return dict(row)
+            mentions = self._insert_mentions(conn, thread_id, reply_id, mention_user_ids, author_user_id)
+        reply = dict(row)
+        reply["mentions"] = mentions
+        return reply
 
     def thread_bytes(self, thread_id: str) -> int:
         """Bytes of a passage thread's body plus every reply — the per-thread
@@ -312,7 +330,100 @@ class ArtifactCommentsPgRepository:
             ).scalar()
         return int(total or 0)
 
+    def get_reply(self, reply_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(sa.text("SELECT * FROM artifact_comment_replies WHERE id = :id"), {"id": reply_id})
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def get_mention(self, mention_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(sa.text("SELECT * FROM artifact_comment_mentions WHERE id = :id"), {"id": mention_id})
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def mark_mention_delivered(self, mention_id: str, *, error: str | None = None) -> bool:
+        with self._engine.begin() as conn:
+            done = conn.execute(
+                sa.text(
+                    "UPDATE artifact_comment_mentions SET delivered_at = now(), last_error = :err "
+                    "WHERE id = :id AND delivered_at IS NULL RETURNING 1"
+                ),
+                {"id": mention_id, "err": error},
+            ).first()
+        return done is not None
+
+    def mark_mention_email_sent(self, mention_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE artifact_comment_mentions SET email_sent_at = now() WHERE id = :id"),
+                {"id": mention_id},
+            )
+
+    def stale_pending_mention_ids(self, *, older_than_seconds: int, within_days: int = 7, limit: int = 50) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text(
+                        "SELECT id FROM artifact_comment_mentions WHERE delivered_at IS NULL "
+                        "AND created_at < now() - make_interval(secs => :older) "
+                        "AND created_at > now() - make_interval(days => :days) "
+                        "ORDER BY created_at LIMIT :n"
+                    ),
+                    {"older": older_than_seconds, "days": within_days, "n": limit},
+                ).scalars()
+            )
+
     # -- helpers --------------------------------------------------------
+    @staticmethod
+    def _insert_mentions(
+        conn: Any, thread_id: str, target_id: str, user_ids: Any, mentioned_by: str | None
+    ) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for user_id in dict.fromkeys(user_ids):
+            mention_id = f"pcm_{uuid4().hex[:16]}"
+            conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO artifact_comment_mentions
+                      (id, thread_id, target_id, mentioned_user_id, mentioned_by_user_id)
+                    VALUES (:id, :tid, :target, :uid, :by)
+                    """
+                ),
+                {"id": mention_id, "tid": thread_id, "target": target_id, "uid": user_id, "by": mentioned_by},
+            )
+            out.append({"id": mention_id, "user_id": user_id})
+        return out
+
+    @staticmethod
+    def _attach_mentions(conn: Any, threads: list[dict[str, Any]]) -> None:
+        if not threads:
+            return
+        rows = (
+            conn.execute(
+                sa.text(
+                    "SELECT id, target_id, mentioned_user_id FROM artifact_comment_mentions "
+                    "WHERE thread_id = ANY(:ids) ORDER BY created_at, id"
+                ),
+                {"ids": [t["id"] for t in threads]},
+            )
+            .mappings()
+            .all()
+        )
+        by_target: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            by_target.setdefault(row["target_id"], []).append({"id": row["id"], "user_id": row["mentioned_user_id"]})
+        for thread in threads:
+            thread["mentions"] = by_target.get(thread["id"], [])
+            for reply in thread.get("replies") or []:
+                reply["mentions"] = by_target.get(reply["id"], [])
+
     def _replies(self, conn: Any, thread_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
         if not thread_ids:
             return {}

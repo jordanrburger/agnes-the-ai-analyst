@@ -1,12 +1,16 @@
-import { useEffect, useId, type ReactNode } from 'react'
+import { Button } from '@keboola/design'
+import type { ReactNode } from 'react'
+import { DialogShell } from './DialogShell'
 
 export interface ConfirmActionProps {
   open: boolean
   title: string
   body?: ReactNode
+  children?: ReactNode
   confirmLabel: string
   busyLabel?: string
   busy: boolean
+  confirmDisabled?: boolean
   tone?: 'danger' | 'primary'
   onCancel: () => void
   onConfirm: () => void
@@ -21,45 +25,38 @@ export function ConfirmAction({
   open,
   title,
   body,
+  children,
   confirmLabel,
   busyLabel,
   busy,
+  confirmDisabled = false,
   tone = 'danger',
   onCancel,
   onConfirm,
 }: ConfirmActionProps) {
-  const titleId = useId()
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCancel()
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [open, onCancel])
   return (
-    <div
-      className={'modal-backdrop' + (open ? ' is-open' : '')}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      onClick={(e) => e.target === e.currentTarget && onCancel()}
-    >
-      <div className="modal-card">
-        <h3 id={titleId}>{title}</h3>
-        {body && <p className="sub">{body}</p>}
-        <div className="modal-actions">
-          <button type="button" className="btn btn-secondary" onClick={onCancel}>
+    <DialogShell
+      open={open}
+      title={title}
+      body={body}
+      onDismiss={onCancel}
+      actions={
+        <>
+          <Button type="button" variant="outline" onClick={onCancel}>
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className={'btn ' + (tone === 'danger' ? 'btn-danger' : 'btn-primary')}
-            disabled={busy}
+            variant={tone === 'danger' ? 'danger' : 'primary'}
+            disabled={busy || confirmDisabled}
             onClick={onConfirm}
           >
             {busy && busyLabel ? busyLabel : confirmLabel}
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </>
+      }
+    >
+      {children}
+    </DialogShell>
   )
 }

@@ -5,13 +5,21 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 
+import pytest
 import typer
 
 import cli.commands.update as upd
+import cli.lib.override  # noqa: F401
 from cli.commands.update import update_app
 from tests._cli import CliRunner
+from tests._marketplace_clone import use_clone
 
 runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def _no_server_features_probe(monkeypatch):
+    monkeypatch.setattr("cli.lib.server_features.fetch_server_features", lambda: None)
 
 
 # --- _resolve_workspace ---------------------------------------------------------
@@ -97,7 +105,7 @@ def test_update_exits_zero_when_lock_already_held(monkeypatch, tmp_path):
 def test_marketplace_bootstraps_when_clone_missing(monkeypatch, tmp_path):
     import cli.commands.refresh_marketplace as rm
 
-    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", tmp_path / "nope")
+    use_clone(monkeypatch, tmp_path / "nope" / "marketplace")
 
     calls = []
     monkeypatch.setattr(rm, "refresh_marketplace", lambda *, check, bootstrap: calls.append((check, bootstrap)))
@@ -113,7 +121,7 @@ def test_step_marketplace_quiet_swallows_refresh_stdout(monkeypatch, tmp_path, c
     single-object contract."""
     import cli.commands.refresh_marketplace as rm
 
-    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", tmp_path / "no-clone")
+    use_clone(monkeypatch, tmp_path / "no-clone" / "marketplace")
 
     def noisy(*, check, bootstrap):
         print("MARKETPLACE PROGRESS NOISE")
@@ -130,7 +138,7 @@ def test_step_marketplace_prints_refresh_stdout_when_not_quiet(monkeypatch, tmp_
     """Interactive (non-quiet) runs still show refresh progress."""
     import cli.commands.refresh_marketplace as rm
 
-    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", tmp_path / "no-clone")
+    use_clone(monkeypatch, tmp_path / "no-clone" / "marketplace")
 
     def noisy(*, check, bootstrap):
         print("MARKETPLACE PROGRESS NOISE")
@@ -144,9 +152,9 @@ def test_step_marketplace_prints_refresh_stdout_when_not_quiet(monkeypatch, tmp_
 def test_marketplace_reconciles_only_on_drift(monkeypatch, tmp_path):
     import cli.commands.refresh_marketplace as rm
 
-    clone = tmp_path / "clone" / ".git"
+    clone = tmp_path / "clone" / "marketplace" / ".git"
     clone.mkdir(parents=True)
-    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", tmp_path / "clone")
+    use_clone(monkeypatch, tmp_path / "clone" / "marketplace")
 
     seq = []
 
@@ -166,9 +174,9 @@ def test_marketplace_reconciles_only_on_drift(monkeypatch, tmp_path):
 def test_marketplace_skips_full_when_no_drift(monkeypatch, tmp_path):
     import cli.commands.refresh_marketplace as rm
 
-    clone = tmp_path / "clone" / ".git"
+    clone = tmp_path / "clone" / "marketplace" / ".git"
     clone.mkdir(parents=True)
-    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", tmp_path / "clone")
+    use_clone(monkeypatch, tmp_path / "clone" / "marketplace")
 
     seq = []
 
@@ -194,9 +202,9 @@ def test_marketplace_reenables_plugins_when_settings_reset_no_drift(monkeypatch,
 
     import cli.commands.refresh_marketplace as rm
 
-    clone = tmp_path / "clone"
+    clone = tmp_path / "clone" / "marketplace"
     (clone / ".git").mkdir(parents=True)
-    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", clone)
+    use_clone(monkeypatch, clone)
 
     def fake_refresh(*, check, bootstrap):
         raise typer.Exit(0)  # no drift
@@ -275,7 +283,7 @@ def test_default_mode_converges_and_writes_report(monkeypatch, tmp_path):
     # Step 4: marketplace clone missing → bootstrap stub.
     import cli.commands.refresh_marketplace as rm
 
-    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", tmp_path / "no-clone")
+    use_clone(monkeypatch, tmp_path / "no-clone" / "marketplace")
     monkeypatch.setattr(rm, "refresh_marketplace", lambda *, check, bootstrap: None)
 
     # Step 4b: session catch-up push stub (real `_step_push` still runs, so the
@@ -447,7 +455,7 @@ def test_json_output_is_single_object_despite_step_noise(monkeypatch, tmp_path):
 
     import cli.commands.refresh_marketplace as rm
 
-    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", tmp_path / "no-clone")
+    use_clone(monkeypatch, tmp_path / "no-clone" / "marketplace")
     monkeypatch.setattr(
         rm, "refresh_marketplace", lambda *, check, bootstrap: _typer.echo("NOISE that would break json.loads")
     )
@@ -468,6 +476,53 @@ def test_json_output_is_single_object_despite_step_noise(monkeypatch, tmp_path):
     entry = json.loads(result.stdout.strip())
     assert "NOISE" not in result.stdout
     assert {"marketplace", "push"} <= {s["stage"] for s in entry["steps"]}
+
+
+def test_a_failing_server_features_refresh_is_one_failed_step(monkeypatch, tmp_path):
+    workspace = tmp_path / "ws"
+    (workspace / ".claude").mkdir(parents=True)
+    (workspace / "CLAUDE.md").write_text("OLD\n", encoding="utf-8")
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(workspace))
+    monkeypatch.setattr(upd, "_config_dir", lambda: tmp_path / "cfg")
+    monkeypatch.setattr(upd, "get_server_url", lambda: "http://server")
+    monkeypatch.setattr(upd, "get_token", lambda: "tok")
+
+    def boom():
+        raise OSError("config.yaml is not writable")
+
+    monkeypatch.setattr("cli.lib.server_features.refresh_server_features", boom)
+
+    import cli.commands.self_upgrade as su
+
+    monkeypatch.setattr(su, "_resolve_info", lambda force=False: None)
+    import cli.lib.initial_workspace as iw
+
+    monkeypatch.setattr(iw, "probe_status", lambda *a, **k: None)
+    monkeypatch.setattr("cli.client.api_get", lambda *a, **k: _FakeResp("NEW\n"))
+    import cli.lib.commands as cmds
+    import cli.lib.hooks as hooks
+
+    monkeypatch.setattr(hooks, "install_claude_hooks", lambda ws: None)
+    monkeypatch.setattr(cmds, "install_claude_commands", lambda ws: None)
+    import cli.commands.refresh_marketplace as rm
+
+    use_clone(monkeypatch, tmp_path / "no-clone" / "marketplace")
+    monkeypatch.setattr(rm, "refresh_marketplace", lambda *, check, bootstrap: None)
+    import cli.commands.push as push_cmd
+
+    monkeypatch.setattr(
+        push_cmd, "push", lambda **k: typer.echo(json.dumps({"sessions": 0, "local_md": False, "errors": []}))
+    )
+    import cli.lib.pull as pull
+
+    monkeypatch.setattr(pull, "run_pull", lambda *a, **k: _FakePull())
+
+    result = runner.invoke(update_app, ["--json"])
+    assert result.exit_code == 0, result.output
+    steps = json.loads(result.stdout.strip())["steps"]
+    failed = [s for s in steps if s["stage"] == "server-features"]
+    assert failed and failed[0]["status"] == "error" and "not writable" in failed[0]["detail"]
+    assert {"marketplace", "push"} <= {s["stage"] for s in steps}
 
 
 def test_update_exits_zero_when_config_dir_unwritable(monkeypatch):
@@ -1140,9 +1195,9 @@ def test_marketplace_no_drift_prune_is_silent_under_quiet(monkeypatch, tmp_path,
 
     import cli.commands.refresh_marketplace as rm
 
-    clone = tmp_path / "clone"
+    clone = tmp_path / "clone" / "marketplace"
     (clone / ".git").mkdir(parents=True)
-    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", clone)
+    use_clone(monkeypatch, clone)
 
     def fake_refresh(*, check, bootstrap):
         raise typer.Exit(0)  # no drift
@@ -1388,3 +1443,26 @@ def test_update_json_mode_never_prints_changelog_hint(monkeypatch, tmp_path):
     # --json must not consume the hint either — it stays pending for the
     # next human-facing surface.
     assert us.pending_changelog_hint() == ("1.2.0", "1.3.0")
+
+
+def test_step_cli_named_profile_never_installs(monkeypatch, tmp_path):
+    import cli.commands.self_upgrade as su
+    from cli import profile
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_SESSION_ID", raising=False)
+    monkeypatch.setattr(su, "_resolve_info", lambda force=False: _update_info())
+    installer = []
+    monkeypatch.setattr(su, "_do_install_with_smoke_and_rollback", lambda info, quiet=False: installer.append(info))
+    report: list[dict] = []
+    with profile.activated("acme"):
+        upd._step_cli(quiet=True, report=report)
+    assert installer == []
+    assert report == [
+        {
+            "stage": "cli",
+            "status": "skipped",
+            "detail": "2.0.0 -> 2.1.0 available; the CLI upgrades automatically only from the default profile "
+            "— run agnes self-upgrade to upgrade now",
+        }
+    ]
