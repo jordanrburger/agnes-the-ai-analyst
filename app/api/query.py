@@ -1092,7 +1092,7 @@ def _mask_sql_for_guard(sql: str, *, mask_comments: bool) -> str:
       ``test_blocked_keyword_in_leading_comment_still_blocked``).
       ``mask_comments=False``.
 
-    Quoted identifiers (``"..."``, `` `...` ``) are NEVER masked, in either
+    Quoted identifiers (``"..."``) are NEVER masked, in either
     mode. For the catalog gate this
     is the whole point: ``"keboola"."x"`` is a genuine catalog-qualified
     reference (pinned by ``test_quoted_catalog_qualified_ref_is_403``), not
