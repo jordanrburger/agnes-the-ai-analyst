@@ -99,13 +99,35 @@ def _refused(user_id: str, connection: str, reason: str) -> RedirectResponse:
     return _err_redirect(reason)
 
 
+def _ascii_domain(domain: str) -> str | None:
+    if domain.isascii():
+        return domain.lower()
+    try:
+        encoded = domain.encode("idna")
+    except UnicodeError:
+        return None
+    if encoded.decode("idna") != domain:
+        return None
+    return encoded.decode("ascii").lower()
+
+
+def _comparable_address(email: object) -> tuple[str, str] | None:
+    if not isinstance(email, str):
+        return None
+    local, at, domain = email.strip().rpartition("@")
+    if not at or not local or not domain:
+        return None
+    ascii_domain = _ascii_domain(domain)
+    if ascii_domain is None:
+        return None
+    return (local.lower() if local.isascii() else local), ascii_domain
+
+
 def identity_matches(claims: dict, email: str) -> bool:
-    google_email = claims.get("email")
-    return (
-        claims.get("email_verified") is True
-        and isinstance(google_email, str)
-        and google_email.strip().casefold() == email.strip().casefold()
-    )
+    if claims.get("email_verified") is not True:
+        return False
+    google = _comparable_address(claims.get("email"))
+    return google is not None and google == _comparable_address(email)
 
 
 def store_source_credential(

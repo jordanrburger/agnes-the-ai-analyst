@@ -502,7 +502,10 @@ anyone reconnecting, use the explicit connect flow:
 Google asks for consent to `openid`, `email` and
 `https://www.googleapis.com/auth/cloud-platform.read-only` with offline access.
 The callback requires the Google account's verified email to equal the
-person's Agnes email (case-insensitive); otherwise nothing is stored and the
+person's Agnes email: the domain exactly (letter case aside; a non-ASCII
+domain compared in its IDNA form, and only when it is already in canonical
+form), and the part before `@` ignoring letter case only when it is plain
+ASCII, so a lookalike such as the Kelvin sign `K` never matches `k`; otherwise nothing is stored and the
 page shows `identity_mismatch`. The tokens are stored encrypted with the
 instance vault key, are never returned by any API, and are never logged.
 Disconnecting deletes them and revokes the grant at Google (best effort).

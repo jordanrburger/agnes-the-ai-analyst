@@ -58,6 +58,10 @@
   refused `principal_unresolvable` with a hint naming the cause.
 
 ### Changed
+- **The Google account must match the Agnes email without Unicode case
+  folding.** Domains compare exactly (non-ASCII ones in IDNA form) and the
+  part before `@` ignores letter case only when it is ASCII, so lookalike
+  characters such as the Kelvin sign or a dotless `ı` no longer match.
 - **Sessions from before this release now count as unknown in passthrough.**
   Agent-API sessions and Slack threads created before this release are
   treated as unknown and refused passthrough reads. Other older sessions read
