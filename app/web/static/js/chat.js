@@ -18,6 +18,7 @@ import {
   requestErrorTone,
   SAY,
 } from "./chat_errors.js";
+import { bareToolName, nextTurnPhase, turnPhaseLabel } from "./turn_phase.js";
 import {
   CITATION_PANEL_KINDS,
   closeCitationPanel,
@@ -6323,6 +6324,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // conversation being switched away from, which the old `if (turnInFlight)`
   // guard could not do (#2156).
   _reattachGuessedTurn = !!turnInFlight;
+  _turnPhase = null;
   setTurnInFlight(!!turnInFlight, { immediate: true });
   // Arms the reconciliation check in handleFrame's `ready`/`runner_ready`
   // case — see `_historyRecheckPending`'s own comment.
@@ -6517,6 +6519,8 @@ function handleFrame(frame) {
     case "token":
       _noteIncomingActivity();
       appendToken(frame.text);
+      break;
+    case "status":
       break;
     case "tool_call":
       _noteIncomingActivity();
@@ -6771,6 +6775,7 @@ function handleFrame(frame) {
   // what the old code effectively did, and it is how the eight clears and one
   // show drifted apart. Placed after the switch so no half-applied state (a
   // segment sealed, its tool card not yet appended) is ever painted.
+  _turnPhase = nextTurnPhase(_turnPhase, frame);
   syncActivityIndicator();
 }
 
@@ -7882,6 +7887,7 @@ let thinkingEl = null;
  *  server has even received the message. */
 let _reattachGuessedTurn = false;
 let _turnInFlight = false;
+let _turnPhase = null;
 /** Armed on every `openSession` open, consumed by the very first `ready`/
  *  `runner_ready` frame that follows. `openSession` always reloads history
  *  from REST BEFORE the replacement socket attaches, and a turn that
@@ -8434,29 +8440,32 @@ function syncActivityIndicator({ immediate = false } = {}) {
     clearThinkingPlaceholder();
     return;
   }
-  if (immediate) {
-    showThinkingPlaceholder();
+  if (immediate || thinkingEl) {
+    showThinkingPlaceholder(turnPhaseLabel(_turnPhase));
     return;
   }
   _activitySettleTimer = setTimeout(() => {
     _activitySettleTimer = null;
     // Re-ask rather than trust the reading that armed the timer: 400 ms is
     // long enough for the very frame that makes this wrong to have landed.
-    if (_turnInFlight && !_turnShowsItsOwnActivity()) showThinkingPlaceholder();
+    if (_turnInFlight && !_turnShowsItsOwnActivity()) showThinkingPlaceholder(turnPhaseLabel(_turnPhase));
   }, _ACTIVITY_SETTLE_MS);
 }
 
-function showThinkingPlaceholder() {
-  if (thinkingEl) return;
-  thinkingEl = createMessageShell({ role: "assistant" });
-  thinkingEl.classList.add("is-thinking");
-  const body = thinkingEl.querySelector(".msg-body");
-  body.innerHTML =
-    '<span class="msg-thinking-dot"></span>' +
-    '<span class="msg-thinking-dot"></span>' +
-    '<span class="msg-thinking-dot"></span>';
-  $("chat-messages").appendChild(thinkingEl);
-  maybeScrollToBottom();
+function showThinkingPlaceholder(label) {
+  if (!thinkingEl) {
+    thinkingEl = createMessageShell({ role: "assistant" });
+    thinkingEl.classList.add("is-thinking");
+    const body = thinkingEl.querySelector(".msg-body");
+    body.innerHTML =
+      '<span class="msg-thinking-dot"></span>' +
+      '<span class="msg-thinking-dot"></span>' +
+      '<span class="msg-thinking-dot"></span>' +
+      '<span class="msg-thinking-label"></span>';
+    $("chat-messages").appendChild(thinkingEl);
+    maybeScrollToBottom();
+  }
+  thinkingEl.querySelector(".msg-thinking-label").textContent = label;
 }
 
 function clearThinkingPlaceholder() {
@@ -10961,8 +10970,7 @@ function _isClaimsTool(toolName) {
 }
 
 function _bareToolName(toolName) {
-  if (!toolName) return "";
-  return toolName.includes("__") ? toolName.slice(toolName.lastIndexOf("__") + 2) : toolName;
+  return bareToolName(toolName);
 }
 
 function _isPreviewTool(toolName) {
