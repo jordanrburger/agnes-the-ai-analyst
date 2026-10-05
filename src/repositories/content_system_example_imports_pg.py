@@ -37,9 +37,9 @@ class ContentSystemExampleImportsPgRepository:
         with self._engine.connect() as conn:
             found = conn.execute(
                 sa.text(
-                    "SELECT DISTINCT a.id FROM artifacts a JOIN artifact_versions v ON v.artifact_id = a.id "
+                    "SELECT a.id FROM artifacts a JOIN artifact_versions v ON v.artifact_id = a.id "
                     "WHERE v.state = 'live' AND a.status <> 'trashed' "
-                    "AND v.html_sha256 = :sha AND v.keywords @> CAST(:kw AS jsonb) ORDER BY a.id"
+                    "AND v.html_sha256 = :sha AND v.keywords @> CAST(:kw AS jsonb) GROUP BY a.id, a.created_at ORDER BY a.created_at, a.id"
                 ),
                 {"kw": json.dumps([keyword]), "sha": html_sha256},
             ).scalars()
