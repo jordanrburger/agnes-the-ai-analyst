@@ -1,2 +1,5 @@
 minimumReleaseAgeExclude:
   - prettier@3.9.9
+overrides:
+  dompurify: '>=3.4.16'
+  source-map-js: '>=1.2.2'
