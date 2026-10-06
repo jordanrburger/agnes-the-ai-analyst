@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 
+import conftest as root_conftest
 from conftest import (
     DEFAULT_LANE_BUDGET_MS,
     load_recorded_durations,
@@ -184,3 +185,40 @@ class TestImpactedSelectionIsNotVacuous:
         # CHANGELOG.md is named by many tests and identifies none of them; the
         # selection must stay small or say it cannot target.
         assert paths == [] or len(paths) <= MAX_FILES_PER_TOKEN, reason
+
+
+class _LaneConfig:
+    def __init__(self, lane: str, root: Path):
+        self.options = {"--lane": lane, "--shard-files": None, "--lane-base": "origin/main"}
+        self.stash = pytest.Stash()
+        self.rootpath = root
+
+    def getoption(self, name: str):
+        return self.options[name]
+
+
+class TestImpactedLaneSkipsUnselectedFilesAtCollection:
+    @pytest.fixture
+    def tree(self, tmp_path):
+        for name in ("test_selected.py", "test_other.py", "helper.py"):
+            (tmp_path / "tests").mkdir(exist_ok=True)
+            (tmp_path / "tests" / name).write_text("")
+        return tmp_path
+
+    def test_an_unselected_test_file_is_never_imported(self, tree, monkeypatch):
+        monkeypatch.setattr(root_conftest, "_impacted_files", lambda config: (["tests/test_selected.py"], "1 file"))
+        config = _LaneConfig("impacted", tree)
+        assert root_conftest.pytest_ignore_collect(tree / "tests" / "test_other.py", config) is True
+        assert root_conftest.pytest_ignore_collect(tree / "tests" / "test_selected.py", config) is None
+        assert root_conftest.pytest_ignore_collect(tree / "tests" / "helper.py", config) is None
+
+    def test_a_selection_too_broad_to_target_collects_everything(self, tree, monkeypatch):
+        monkeypatch.setattr(root_conftest, "_impacted_files", lambda config: (None, "too broad"))
+        config = _LaneConfig("impacted", tree)
+        assert root_conftest.pytest_ignore_collect(tree / "tests" / "test_other.py", config) is None
+
+    @pytest.mark.parametrize("lane", ["fast", "full"])
+    def test_other_lanes_collect_everything(self, tree, monkeypatch, lane):
+        monkeypatch.setattr(root_conftest, "_impacted_files", lambda config: pytest.fail("selector consulted"))
+        config = _LaneConfig(lane, tree)
+        assert root_conftest.pytest_ignore_collect(tree / "tests" / "test_other.py", config) is None
