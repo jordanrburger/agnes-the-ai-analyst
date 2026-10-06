@@ -6842,7 +6842,8 @@ export interface paths {
          *     ``web_journeys``, ``session_transcripts`` (the transcript files of
          *     the session store, each removed together with the rows derived from it),
          *     ``client_sessions`` (sessions received over OTLP or uploaded, with their
-         *     events) and ``telemetry_batches`` (raw OTLP request bodies).
+         *     events), ``telemetry_batches`` (raw OTLP request bodies) and
+         *     ``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).
          *
          *     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
          *     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as

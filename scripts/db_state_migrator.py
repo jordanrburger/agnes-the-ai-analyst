@@ -686,6 +686,7 @@ def copy_pg_to_pg(
     all_tables = list(Base.metadata.sorted_tables)
     total_tables = len(all_tables)
     try:
+        source_tables = set(sa.inspect(source).get_table_names())
         for i, table in enumerate(all_tables):
             tname = table.name
             if writer is not None:
@@ -693,6 +694,8 @@ def copy_pg_to_pg(
                     writer.update_table_progress(tname, i, total_tables)
                 except Exception:
                     pass
+            if tname not in source_tables:
+                continue
             cols = [c.name for c in table.columns]
             pk_cols = _PK_COLUMNS.get(tname, ["id"])
             array_cols = _array_columns_for(tname)

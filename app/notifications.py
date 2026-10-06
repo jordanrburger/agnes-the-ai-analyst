@@ -180,10 +180,3 @@ def publish_notification(user: str, payload: dict, *, inbox: bool = True) -> Non
             "notification dropped for %s: coordination backend unavailable",
             user,
         )
-
-
-async def publish_notification_async(user: str, payload: dict, *, inbox: bool = True) -> None:
-    """``publish_notification`` for a caller on the event loop: runs it in the threadpool."""
-    from starlette.concurrency import run_in_threadpool
-
-    await run_in_threadpool(publish_notification, user, payload, inbox=inbox)
