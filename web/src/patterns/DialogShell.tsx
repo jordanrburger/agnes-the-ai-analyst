@@ -1,4 +1,15 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useRef, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+
+const DialogHostContext = createContext<HTMLElement | null>(null)
+
+/** Opt-in: inside another dialog (a design-system Modal), confirmations
+ *  render into its top-level node rather than in place. In place they would
+ *  sit inside the modal's scrolling body, which clips their backdrop to that
+ *  body instead of covering the screen. Without a host, nothing changes. */
+export function DialogHost({ host, children }: { host: HTMLElement | null; children: ReactNode }) {
+  return <DialogHostContext.Provider value={host}>{children}</DialogHostContext.Provider>
+}
 
 export interface DialogShellProps {
   open: boolean
@@ -26,7 +37,8 @@ export function DialogShell({ open, title, body, children, actions, onDismiss }:
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [open, onDismiss])
-  return (
+  const host = useContext(DialogHostContext)
+  const node = (
     <div
       className={'modal-backdrop' + (open ? ' is-open' : '')}
       role="dialog"
@@ -42,4 +54,5 @@ export function DialogShell({ open, title, body, children, actions, onDismiss }:
       </div>
     </div>
   )
+  return host ? createPortal(node, host) : node
 }
