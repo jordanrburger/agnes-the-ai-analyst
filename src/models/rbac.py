@@ -196,8 +196,7 @@ class ResourceGrant(Base):
     assigned_by: Mapped[str | None] = mapped_column(String, nullable=True)
     # DuckDB v50+ adds the `requirement` column to flag grants as
     # ``available`` (default) vs ``required`` (must-install for the group).
-    # Nullable so legacy rows that predate the column migrate cleanly.
-    requirement: Mapped[str | None] = mapped_column(String, nullable=True)
+    requirement: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'available'"))
     # WHICH SURFACE wrote this grant — `assigned_by` answers who, which is a
     # different question: a Required-plugin fanout stamps every row with the
     # admin who clicked on another page. One of `src.grant_sources`, or NULL.

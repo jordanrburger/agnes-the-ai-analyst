@@ -26,6 +26,7 @@ import { Route as AgentsSchedulesRouteImport } from './routes/agents/schedules'
 import { Route as ArtifactsDesignSystemsRouteImport } from './routes/artifacts/design-systems'
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
 import { Route as MeIssuesRouteImport } from './routes/me/issues'
+import { Route as MeMemoriesRouteImport } from './routes/me/memories'
 import { Route as MeMemoryMiningRouteImport } from './routes/me/memory-mining'
 import { Route as WalletIndexRouteImport } from './routes/wallet/index'
 import { Route as WalletAccessRouteImport } from './routes/wallet/access'
@@ -136,6 +137,11 @@ const ConnectionsSource_idRoute = ConnectionsSource_idRouteImport.update({
 const MeIssuesRoute = MeIssuesRouteImport.update({
   id: '/me/issues',
   path: '/me/issues',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MeMemoriesRoute = MeMemoriesRouteImport.update({
+  id: '/me/memories',
+  path: '/me/memories',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MeMemoryMiningRoute = MeMemoryMiningRouteImport.update({
@@ -294,6 +300,7 @@ export interface FileRoutesByFullPath {
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/issues': typeof MeIssuesRoute
+  '/me/memories': typeof MeMemoriesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -339,6 +346,7 @@ export interface FileRoutesByTo {
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/issues': typeof MeIssuesRoute
+  '/me/memories': typeof MeMemoriesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -385,6 +393,7 @@ export interface FileRoutesById {
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/issues': typeof MeIssuesRoute
+  '/me/memories': typeof MeMemoriesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -432,6 +441,7 @@ export interface FileRouteTypes {
     | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/me/issues'
+    | '/me/memories'
     | '/me/memory-mining'
     | '/wallet/access'
     | '/wallet/notices'
@@ -477,6 +487,7 @@ export interface FileRouteTypes {
     | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/me/issues'
+    | '/me/memories'
     | '/me/memory-mining'
     | '/wallet/access'
     | '/wallet/notices'
@@ -522,6 +533,7 @@ export interface FileRouteTypes {
     | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/me/issues'
+    | '/me/memories'
     | '/me/memory-mining'
     | '/wallet/access'
     | '/wallet/notices'
@@ -568,6 +580,7 @@ export interface RootRouteChildren {
   ArtifactsDesignSystemsRoute: typeof ArtifactsDesignSystemsRoute
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
   MeIssuesRoute: typeof MeIssuesRoute
+  MeMemoriesRoute: typeof MeMemoriesRoute
   MeMemoryMiningRoute: typeof MeMemoryMiningRoute
   WalletAccessRoute: typeof WalletAccessRoute
   WalletNoticesRoute: typeof WalletNoticesRoute
@@ -715,6 +728,13 @@ declare module '@tanstack/react-router' {
       path: '/me/issues'
       fullPath: '/me/issues'
       preLoaderRoute: typeof MeIssuesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/me/memories': {
+      id: '/me/memories'
+      path: '/me/memories'
+      fullPath: '/me/memories'
+      preLoaderRoute: typeof MeMemoriesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/me/memory-mining': {
@@ -920,6 +940,7 @@ const rootRouteChildren: RootRouteChildren = {
   ArtifactsDesignSystemsRoute: ArtifactsDesignSystemsRoute,
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
   MeIssuesRoute: MeIssuesRoute,
+  MeMemoriesRoute: MeMemoriesRoute,
   MeMemoryMiningRoute: MeMemoryMiningRoute,
   WalletAccessRoute: WalletAccessRoute,
   WalletNoticesRoute: WalletNoticesRoute,
