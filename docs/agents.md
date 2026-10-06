@@ -134,7 +134,7 @@ the object form.
 | `in` | the value at `path` (or any element, for a list) is one of the listed values |
 | `contains` | the list at `path` has `value` as a member, or the string at `path` contains `value` |
 | `not_contains` | the opposite of `contains`, but false when `path` is missing, so an absent field is never a silent match |
-| `exists` / `missing` | `path` resolves to a usable value: not null, not an empty list, and for a list at least one element that is neither / it does not |
+| `exists` / `missing` | `path` resolves to a usable value / it does not. Null and an empty list are not usable; a list is usable when at least one of its elements is neither null nor an empty list |
 
 `path` is dot-separated keys (`data.assignee.email`). A key ending in `[]`
 looks through every element of a list and collects the results
