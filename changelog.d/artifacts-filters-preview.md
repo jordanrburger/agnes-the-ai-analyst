@@ -75,6 +75,13 @@
   Agnes and comment visibility live on the full settings page, which the panel
   links to.
 
+- **A grid layout with previews on `/artifacts-filters`.** Display gains
+  Layout: List or Grid. In the grid each artifact is a card that opens with a
+  read-only preview of its current version, loaded only as cards come near
+  the screen. It uses the same one-time embed as the version compare view, so
+  live data and the reader menu stay off. The layout is kept per tab and in
+  saved views.
+
 ### Changed
 - The banner on `/artifacts` now offers both new pages as "Design A"
   (`/artifacts-preview`) and "Design B" (`/artifacts-filters`), each carrying

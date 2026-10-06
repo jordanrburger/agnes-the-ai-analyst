@@ -97,7 +97,14 @@ all**.
 Filters look at up to 200 artifacts in the view you are in, in the current
 order. When a place holds more, the page says so; search to reach the rest.
 
-**Display** sets the order under **Ordering**: last edited, created or title,
+**Display** first chooses the **Layout**: **List** (a table) or **Grid**,
+where each artifact is a card that opens with a small preview of how it
+looks now. A preview loads once its card comes near the screen. It is read
+only: live data and the reader menu load only when you open the artifact
+itself. Select a card to see its details, as with a row. A card shows a plain
+placeholder when there is nothing to preview, for example in the trash.
+
+Display then sets the order under **Ordering**: last edited, created or title,
 and best match while you search. When the order is not the default, Display
 carries a dot and the bar above the list says so (for example "Sorted by
 title"). Display also groups the list by status,
