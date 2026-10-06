@@ -157,3 +157,194 @@ def test_the_catalog_gate_enumerates_catalogs_through_the_guard(protection, tmp_
     assert _local_extract_catalogs(guarded) == {"jira"}
     with guarded.cursor() as cur:
         assert _local_extract_catalogs(cur) == {"jira"}
+
+
+COMMENT_SPLIT_PATHS = [
+    "bq.fin/**/.ue_src",
+    "bq.fin -- c\n.ue_src",
+    '"bq" -- c\n."fin" -- c\n."ue_src"',
+    '"bq".fin/**/.ue_src',
+    "bq.fin/* /* nested */ */.ue_src",
+    "bq/**/.fin -- c\n.ue_src",
+]
+UNSERIALIZABLE_SHAPES = [
+    "WITH p AS (PIVOT {path} ON x USING first(secret)) SELECT * FROM p",
+    "SELECT * FROM (PIVOT {path} ON x USING count(*))",
+]
+
+
+@pytest.mark.parametrize("shape", UNSERIALIZABLE_SHAPES)
+@pytest.mark.parametrize("path", COMMENT_SPLIT_PATHS)
+def test_a_comment_split_path_in_an_unserializable_statement_is_refused(protection, shape, path):
+    from src.source_access.read_guard import _serialize
+
+    sql = shape.format(path=path)
+    assert _serialize(sql) is None
+    assert protection.touches(sql), sql
+
+
+@pytest.mark.parametrize("shape", UNSERIALIZABLE_SHAPES)
+def test_a_comment_split_service_path_in_an_unserializable_statement_is_allowed(protection, shape):
+    assert not protection.touches(shape.format(path="bq.ops/**/.svc_src"))
+
+
+def test_a_comment_split_path_inside_a_bigquery_sql_string_is_refused(protection):
+    assert protection.touches("SELECT * FROM bigquery_query('p', 'SELECT * FROM fin/**/.ue_src')")
+    assert protection.touches("SELECT * FROM bigquery_query('p', 'SELECT * FROM fin # c\n.ue_src')")
+    assert not protection.touches("SELECT * FROM bigquery_query('p', 'SELECT * FROM ops/**/.svc_src')")
+
+
+def _bigquery_catalog(tmp_path):
+    path = tmp_path / "bq.duckdb"
+    source = duckdb.connect(str(path))
+    try:
+        source.execute("CREATE SCHEMA fin")
+        source.execute("CREATE SCHEMA ops")
+        source.execute("CREATE TABLE fin.ue_src AS SELECT 'SERVICE-SECRET' AS secret, 1 AS x")
+        source.execute("CREATE TABLE ops.svc_src AS SELECT 'svc-row' AS secret, 1 AS x")
+    finally:
+        source.close()
+    conn = duckdb.connect(":memory:")
+    conn.execute(f"ATTACH '{path}' AS bq (READ_ONLY)")
+    return conn
+
+
+@pytest.mark.parametrize("shape", UNSERIALIZABLE_SHAPES)
+@pytest.mark.parametrize("path", COMMENT_SPLIT_PATHS)
+def test_the_guard_never_returns_a_passthrough_row_through_a_comment_split_path(protection, tmp_path, shape, path):
+    with (
+        PassthroughReadGuard(_bigquery_catalog(tmp_path), protection) as guarded,
+        pytest.raises(SourceAccessRefusal) as exc,
+    ):
+        guarded.execute(shape.format(path=path)).fetchall()
+    assert exc.value.reason == "passthrough_path_unsupported"
+
+
+def test_the_guard_serves_a_comment_split_service_path(protection, tmp_path):
+    with PassthroughReadGuard(_bigquery_catalog(tmp_path), protection) as guarded:
+        rows = guarded.execute("SELECT * FROM (PIVOT bq.ops/**/.svc_src ON x USING first(secret))").fetchall()
+    assert rows == [("svc-row",)]
+
+
+MASKER_DESYNC_STATEMENTS = [
+    "SELECT 'a\\' AS z, 1 AS x$$, * FROM (PIVOT bq.fin/**/.ue_src ON x USING first(secret)) -- $$ ''",
+    "WITH p AS (PIVOT bq.fin/**/.ue_src ON x USING first(secret)) SELECT 'a\\' AS z, 1 AS x$$, * FROM p -- $$ ''",
+    "SELECT 'a\\' AS z, 1 AS x$t$, * FROM (PIVOT bq.fin/**/.ue_src ON x USING first(secret)) -- $t$ ''",
+    "SELECT 'a\\' AS z, 1 AS x$$, * FROM (PIVOT bq.fin -- c\n.ue_src ON x USING first(secret)) -- $$ ''",
+    'SELECT \'a\\\' AS z, 1 AS x$$, * FROM (PIVOT "bq"/**/."fin"/**/."ue_src" ON x USING first(secret)) -- $$ \'\'',
+]
+
+
+@pytest.mark.parametrize("sql", MASKER_DESYNC_STATEMENTS)
+def test_a_statement_that_desyncs_the_text_maskers_is_refused(protection, tmp_path, sql):
+    from src.source_access.read_guard import _serialize
+
+    assert _serialize(sql) is None
+    assert protection.touches(sql)
+    with (
+        PassthroughReadGuard(_bigquery_catalog(tmp_path), protection) as guarded,
+        pytest.raises(SourceAccessRefusal) as exc,
+    ):
+        guarded.execute(sql).fetchall()
+    assert exc.value.reason == "passthrough_path_unsupported"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT 'a\\' AS z, 1 AS x$$, * FROM (PIVOT bq.ops/**/.svc_src ON x USING first(secret)) -- $$ ''",
+        "SELECT * FROM (PIVOT bq.ops/**/.svc_src ON x USING first(secret)) WHERE 'a--b' <> 'c/*d*/'",
+        "SELECT * FROM svc WHERE x = $1",
+        "PIVOT svc ON x USING sum(y)",
+        "DESCRIBE svc",
+    ],
+)
+def test_legitimate_statements_with_the_same_lexical_shapes_are_not_refused(protection, sql):
+    assert not protection.touches(sql), sql
+
+
+def test_the_guard_serves_a_service_path_beside_a_desyncing_literal(protection, tmp_path):
+    sql = "SELECT 'a\\' AS z, 1 AS x$$, * FROM (PIVOT bq.ops/**/.svc_src ON x USING first(secret)) -- $$ ''"
+    with PassthroughReadGuard(_bigquery_catalog(tmp_path), protection) as guarded:
+        rows = guarded.execute(sql).fetchall()
+    assert rows == [("a\\", 1, "svc-row")]
+
+
+def test_bigquery_sql_that_cannot_be_read_is_refused_when_it_names_a_protected_part(protection):
+    assert protection.touches_bigquery_sql("SELECT 'a\\' FROM fin.ue_src")
+    assert protection.touches_bigquery_sql("SELECT 'a\\' -- x\n FROM fin.other")
+    assert not protection.touches_bigquery_sql("SELECT 'a\\' FROM ops.svc_src")
+    assert not protection.touches_bigquery_sql("SELECT * FROM ops.svc_src WHERE note = 'it\\'s'")
+
+
+def test_an_escaped_bigquery_quoted_name_is_read_decoded(protection):
+    assert protection.touches_bigquery_sql("SELECT * FROM `fin.ue\\x5fsrc`")
+    assert protection.touches_bigquery_sql("SELECT * FROM `fin`.`ue\\u005fsrc`")
+    assert not protection.touches_bigquery_sql("SELECT * FROM `ops.svc\\x5fsrc`")
+
+
+def test_unregistered_bigquery_paths_are_listed():
+    from src.source_access.read_guard import unregistered_bigquery_paths
+
+    svc = {"id": "bq.ops.svc", "name": "svc", "source_type": "bigquery", "bucket": "ops", "source_table": "svc_src"}
+    rows = [PT_ROW, svc]
+
+    def found(sql):
+        return unregistered_bigquery_paths(sql, rows, default_project="prj")
+
+    assert found("SELECT * FROM bq.ops.unreg_view") == ["bq.ops.unreg_view"]
+    assert found('SELECT * FROM "bq"/**/.ops -- c\n.unreg_view') == ["bq.ops.unreg_view"]
+    assert found("SELECT * FROM bq.unreg_view") == ["bq.unreg_view"]
+    assert found("SELECT bq.ops.svc_src.secret FROM bq.ops.svc_src") == []
+    assert found("SELECT * FROM svc JOIN local_orders USING (id)") == []
+
+
+def test_only_a_readable_extract_view_is_not_an_unregistered_path():
+    from src.source_access.read_guard import unregistered_bigquery_paths
+
+    mat = {"id": "bq.ops.mat_svc", "name": "mat_svc", "source_type": "bigquery", "query_mode": "materialized"}
+    rows = [PT_ROW, mat]
+
+    def found(sql):
+        return unregistered_bigquery_paths(sql, rows, default_project="prj", extract_views=["MAT_SVC"])
+
+    assert found("SELECT * FROM bigquery.mat_svc") == []
+    assert found('SELECT * FROM "bigquery"."main"."mat_svc"') == []
+    assert found('SELECT * FROM bigquery."bq.ops.mat_svc"') == ["bigquery.bq.ops.mat_svc"]
+    assert found("SELECT * FROM bigquery.ue") == ["bigquery.ue"]
+    assert found("SELECT * FROM bigquery.unreg_view") == ["bigquery.unreg_view"]
+    assert found("SELECT * FROM bigquery.main.unreg_view") == ["bigquery.main.unreg_view"]
+    assert found("SELECT * FROM bq.mat_svc") == ["bq.mat_svc"]
+    assert found("SELECT * FROM bigquery.ops.unreg_view") == ["bigquery.ops.unreg_view"]
+    assert unregistered_bigquery_paths("SELECT * FROM bigquery.mat_svc", rows, default_project="prj") == [
+        "bigquery.mat_svc"
+    ]
+
+
+@pytest.mark.parametrize("protected", ["passthrough", "withheld"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM bigquery.mat_pt_id",
+        "SELECT * FROM bigquery.main.mat_pt_id",
+        'SELECT * FROM "bigquery"."main"."MAT_PT_ID"',
+        "WITH t AS (SELECT * FROM bigquery.mat_pt_id) SELECT * FROM t",
+        "SELECT * FROM query_table('bigquery.mat_pt_id')",
+    ],
+)
+def test_the_guard_refuses_a_protected_table_named_by_its_id(protected, sql):
+    row = {"id": "mat_pt_id", "name": "mat_pt", "source_type": "bigquery", "query_mode": "materialized"}
+    protection = (
+        PassthroughProtection.for_rows([row])
+        if protected == "passthrough"
+        else PassthroughProtection.for_rows([PT_ROW], withheld=[row])
+    )
+    conn = duckdb.connect(":memory:")
+    conn.execute("ATTACH ':memory:' AS bigquery")
+    conn.execute("CREATE TABLE bigquery.mat_pt_id AS SELECT 'MAT-BY-ID' AS secret")
+    reader = guard_reader(conn, protection)
+
+    with pytest.raises(SourceAccessRefusal) as exc:
+        reader.execute(sql)
+
+    assert exc.value.reason == "passthrough_path_unsupported"

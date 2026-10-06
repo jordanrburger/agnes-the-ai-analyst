@@ -55,6 +55,7 @@ class _Frame:
     has_select: bool = False
     in_from: bool = False
     expect_table: bool = False
+    leading: bool = False
 
     def reads_tables_after_from(self) -> bool:
         return not self.call or self.has_select or self.first in _QUERY_OPENERS
@@ -102,7 +103,7 @@ def _item(tokens: list[tuple[str, str]], start: int, *, table: bool) -> tuple[li
                 current = piece
             expecting_part = False
             i += 1
-        elif kind == "other" and text == "*" and table and not expecting_part:
+        elif kind == "other" and text == "*" and table and not expecting_part and current.upper() not in _KEYWORDS:
             current += text
             i += 1
         elif kind == "other" and text in joiners:
@@ -163,16 +164,21 @@ def _scan(masked: str, visit: Callable[[list[str]], str | None]) -> str | None:
             frame.expect_table = False
         elif text == "(":
             inherited = frame.expect_table
+            leading = not frame.tokens
             frame.expect_table = False
             frame.tokens += 1
-            state.frames.append(_Frame(call=state.after_name, expect_table=inherited))
+            state.frames.append(
+                _Frame(call=state.after_name and not inherited, expect_table=inherited, leading=leading)
+            )
             state.step("(", name=False)
             i += 1
             continue
         elif text == ")":
             if len(state.frames) == 1:
                 return "an unbalanced parenthesis"
-            state.frames.pop()
+            closed = state.frames.pop()
+            if closed.leading and not closed.call and (closed.has_select or closed.first in _QUERY_OPENERS):
+                state.frames[-1].has_select = True
         elif text == ",":
             frame.expect_table = frame.in_from
         elif text == ";":

@@ -664,3 +664,66 @@ class TestEnforcementModeOverride:
                 id="bq_t", name="bq_t", source_type="bigquery", query_mode="remote", enforcement_mode="mirror"
             )
         assert repos["registry"].get("bq_t") is None
+
+
+@pytest.mark.parametrize("other", ["keboola", "data_app", None])
+def test_a_non_bigquery_upsert_cannot_take_over_a_bigquery_row(repos, other):
+    from src.repository_errors import BigQueryRegistryIdTaken
+
+    repo = repos["registry"]
+    repo.register(
+        id="bq.fin.ue", name="ue", source_type="bigquery", bucket="fin", source_table="ue", query_mode="remote"
+    )
+
+    with pytest.raises(BigQueryRegistryIdTaken) as exc:
+        repo.register(id="bq.fin.ue", name="ue", source_type=other, query_mode="local")
+
+    assert exc.value.table_id == "bq.fin.ue"
+    row = repo.get("bq.fin.ue")
+    assert row["source_type"] == "bigquery"
+    assert row["query_mode"] == "remote"
+
+
+def test_a_bigquery_row_may_still_be_rewritten_as_bigquery_and_others_as_anything(repos):
+    repo = repos["registry"]
+    repo.register(
+        id="bq.fin.ue", name="ue", source_type="bigquery", bucket="fin", source_table="ue", query_mode="remote"
+    )
+    repo.register(
+        id="bq.fin.ue", name="ue2", source_type="bigquery", bucket="fin", source_table="ue", query_mode="remote"
+    )
+    repo.register(id="kb_t", name="kb_t", source_type="keboola", query_mode="local")
+    repo.register(id="kb_t", name="kb_t", source_type="bigquery", bucket="fin", source_table="t", query_mode="remote")
+
+    assert repo.get("bq.fin.ue")["name"] == "ue2"
+    assert repo.get("kb_t")["source_type"] == "bigquery"
+
+
+def test_a_bigquery_row_written_after_the_prior_read_is_not_overwritten(repos, monkeypatch):
+    if repos["backend"] != "pg":
+        pytest.skip("the race needs a second writer; DuckDB app-state is single-writer")
+    import sqlalchemy as sa
+
+    import src.repositories.table_registry_pg as registry_pg
+    from src.repository_errors import BigQueryRegistryIdTaken
+
+    real_guard = registry_pg._policy_guarded_server_only
+    second_writer = sa.create_engine(repos["engine"].url, poolclass=sa.pool.NullPool)
+
+    def a_bigquery_row_lands_meanwhile(**kwargs):
+        with second_writer.begin() as other:
+            other.execute(
+                sa.text(
+                    "INSERT INTO table_registry (id, name, source_type, bucket, source_table, query_mode) "
+                    "VALUES ('bq.fin.ue', 'ue', 'bigquery', 'fin', 'ue', 'remote')"
+                )
+            )
+        return real_guard(**kwargs)
+
+    monkeypatch.setattr(registry_pg, "_policy_guarded_server_only", a_bigquery_row_lands_meanwhile)
+
+    with pytest.raises(BigQueryRegistryIdTaken):
+        repos["registry"].register(id="bq.fin.ue", name="ue", source_type="data_app", query_mode="local")
+
+    second_writer.dispose()
+    assert repos["registry"].get("bq.fin.ue")["source_type"] == "bigquery"

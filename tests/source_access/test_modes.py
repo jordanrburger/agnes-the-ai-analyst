@@ -364,6 +364,7 @@ def test_read_posture_mixed_keeps_service_attach_and_names_passthrough_rows(worl
     assert posture.any_passthrough is True
     assert "pt_name" in posture.protection.names
     assert "pt" not in posture.protection.names
+    assert posture.protection.ids == {"pt"}
     assert ("fin", "pt_src") in posture.protection.paths
 
 

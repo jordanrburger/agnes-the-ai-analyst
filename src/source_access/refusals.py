@@ -140,6 +140,9 @@ def refuse_unsupported_bigquery_path(user: object, *, hint: str, row: dict | Non
     if not modes.is_bigquery_row(row):
         return
     if not (resolver or modes.ModeResolver()).is_passthrough(row):
+        from src.source_access.bq_references import assert_service_rows_admissible
+
+        assert_service_rows_admissible(user, [row])
         return
     from app.auth.session_binding import acting_user_id
 
@@ -158,6 +161,58 @@ def refuse_passthrough_bigquery_sql(user: object, *, hint: str, statements: Iter
     from app.auth.session_binding import acting_user_id
 
     raise SourceAccessRefusal("passthrough_path_unsupported", hint=hint, user_id=acting_user_id(user))
+
+
+def refuse_passthrough_statement(user: object, sql: str) -> None:
+    from src.source_access import modes
+
+    protection = modes.bigquery_read_posture().protection
+    if protection.touches(sql):
+        from app.auth.session_binding import acting_user_id
+
+        refusal = protection.refusal(sql)
+        refusal.user_id = acting_user_id(user)
+        raise refusal
+    if not protection:
+        return
+    from src.source_access.bq_references import assert_service_rows_admissible
+    from src.source_access.read_guard import rows_named_by
+
+    snapshot = modes.current_snapshot()
+    service = [r for r in snapshot.rows if (r.get("query_mode") or "") == "remote" and not snapshot.is_protected(r)]
+    assert_service_rows_admissible(user, rows_named_by(sql, service))
+
+
+UNREGISTERED_PATH_HINT = (
+    "While some BigQuery tables read as each person, a hybrid statement reaches BigQuery under the service "
+    "account only through registered tables. Register the table, or name it the way `agnes catalog` lists it."
+)
+
+
+def refuse_unregistered_bigquery_paths(user: object, sql: str) -> None:
+    from src.source_access import modes
+
+    if not modes.bigquery_read_posture().protection:
+        return
+    from src.source_access.read_guard import unregistered_bigquery_paths
+
+    snapshot = modes.current_snapshot()
+    found = unregistered_bigquery_paths(
+        sql,
+        snapshot.rows,
+        default_project=snapshot.default_project,
+        extract_views=modes.readable_extract_views(snapshot),
+    )
+    if not found:
+        return
+    from app.auth.session_binding import acting_user_id
+
+    raise SourceAccessRefusal(
+        "passthrough_path_unsupported",
+        hint=UNREGISTERED_PATH_HINT,
+        user_id=acting_user_id(user),
+        found=", ".join(found[:5]),
+    )
 
 
 def tables_visible_to(user: object, names: Iterable[str]) -> bool:

@@ -89,6 +89,16 @@ _WRITES = {
         json={"sections": {"data_source": {"bigquery": None}}, "confirm_connection_change": True},
         headers=h,
     ),
+    "server_config_location": lambda c, h: c.post(
+        "/api/admin/server-config",
+        json={"sections": {"data_source": {"bigquery": {"location": "EU"}}}, "confirm_connection_change": True},
+        headers=h,
+    ),
+    "configure_same_project": lambda c, h: c.post(
+        "/api/admin/configure",
+        json={"data_source": "bigquery", "bigquery_project": "my-test-project", "confirm_connection_change": True},
+        headers=h,
+    ),
     "configure_project": lambda c, h: c.post(
         "/api/admin/configure",
         json={"data_source": "bigquery", "bigquery_project": "p2", "confirm_connection_change": True},

@@ -107,6 +107,13 @@ class KeepStoredEnforcementMode:
 KEEP_STORED_ENFORCEMENT_MODE = KeepStoredEnforcementMode()
 
 
+def _refuse_bigquery_takeover(table_id: str, existing_source_type: Any, source_type: str | None) -> None:
+    if existing_source_type == "bigquery" and source_type != "bigquery":
+        from src.repository_errors import BigQueryRegistryIdTaken
+
+        raise BigQueryRegistryIdTaken(table_id)
+
+
 def _policy_guarded_server_only(
     table_id: str,
     query_mode: str,
@@ -241,9 +248,10 @@ class TableRegistryRepository:
         # "keep server_only when the stored row is policied" in one ON
         # CONFLICT clause without also silently swallowing the refusal case.
         prior = self.conn.execute(
-            "SELECT access_policy_sql, server_only FROM table_registry WHERE id = ?",
+            "SELECT access_policy_sql, server_only, source_type FROM table_registry WHERE id = ?",
             [id],
         ).fetchone()
+        _refuse_bigquery_takeover(id, prior[2] if prior else None, source_type)
         effective_server_only = _policy_guarded_server_only(
             table_id=id,
             query_mode=query_mode,

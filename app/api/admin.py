@@ -13,11 +13,11 @@ import math
 import os
 import re
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, Self
 
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
@@ -84,13 +84,49 @@ from src.wallet.networks import NETWORK_KEYS as WALLET_NETWORK_KEYS
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
-# Serializes the read-modify-write of state/instance.yaml across the two
-# endpoints that mutate the overlay (POST /server-config and POST /configure).
-# Without it, two admins saving concurrently would each read the same overlay
-# snapshot, merge their disjoint patches, and the second os.replace would silently
-# drop the first patch. Single-process FastAPI workers; multi-worker deployments
-# would need an OS-level file lock — documented limitation.
-_overlay_write_lock = threading.Lock()
+
+class _OverlayWriteLock:
+    def __init__(self) -> None:
+        self._thread_lock = threading.Lock()
+        self._fd: int | None = None
+
+    def locked(self) -> bool:
+        return self._thread_lock.locked()
+
+    def __enter__(self) -> Self:
+        import fcntl
+
+        from app.secrets import _state_dir
+
+        self._thread_lock.acquire()
+        try:
+            lock_path = _state_dir() / "instance.yaml.lock"
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            except BaseException:
+                os.close(fd)
+                raise
+            self._fd = fd
+        except BaseException:
+            self._thread_lock.release()
+            raise
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        import fcntl
+
+        fd, self._fd = self._fd, None
+        try:
+            if fd is not None:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+        finally:
+            self._thread_lock.release()
+
+
+_overlay_write_lock = _OverlayWriteLock()
 
 # Per-processor advisory locks for /api/admin/run-session-processor.
 # Two trigger paths exist for the same processor (scheduler tick + manual
@@ -6625,11 +6661,18 @@ def _bigquery_project_lease(leased: bool) -> contextlib.AbstractContextManager[N
     return enforcement_write_lease()
 
 
-def _bigquery_project_lease_needed(after_for: Callable[[], dict]) -> bool:
+def _bigquery_project_lease_needed(after_for: Callable[[], dict], *, touches_bigquery: bool = False) -> bool:
+    if touches_bigquery:
+        return True
     from app.instance_config import reset_cache
 
     reset_cache()
     return _bigquery_data_project_moves(_load_current_instance_yaml(), after_for())
+
+
+def _sections_touch_bigquery(sections: Mapping[str, Any]) -> bool:
+    data_source = sections.get("data_source")
+    return isinstance(data_source, Mapping) and "bigquery" in data_source
 
 
 def _gate_bigquery_data_project(before: dict, prospective: dict, *, leased: bool, confirm_widen: bool) -> int:
@@ -6783,7 +6826,10 @@ def update_server_config(
     config_path = _state_dir() / "instance.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
 
-    leased = _bigquery_project_lease_needed(lambda: _effective_config_after(config_path, scrubbed_sections))
+    leased = _bigquery_project_lease_needed(
+        lambda: _effective_config_after(config_path, scrubbed_sections),
+        touches_bigquery=_sections_touch_bigquery(scrubbed_sections),
+    )
     with _bigquery_project_lease(leased), _overlay_write_lock:
         # Drop the in-process cache so we read the latest on-disk state,
         # including any update that landed from a concurrent caller before
@@ -14195,7 +14241,8 @@ def configure_instance(
     changed_keys: set = set()
 
     leased = _bigquery_project_lease_needed(
-        lambda: _effective_config_for_overlay(_overlay_after_configure(_read_overlay_leniently(config_path), request))
+        lambda: _effective_config_for_overlay(_overlay_after_configure(_read_overlay_leniently(config_path), request)),
+        touches_bigquery=request.data_source == "bigquery",
     )
     with _bigquery_project_lease(leased), _overlay_write_lock:
         projects_before = resolved_bigquery_projects()
