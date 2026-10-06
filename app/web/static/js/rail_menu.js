@@ -264,14 +264,6 @@
       }
     });
 
-    /* No hover opening, for any surface. Help had it for one build, on the
-     * argument that a hover demonstrates nested items better than a glyph.
-     * Tested with real use it did three things wrong: it moved keyboard focus
-     * into the menu whenever the pointer crossed the row (yanking it out of
-     * the composer), it closed the moment the pointer crossed into the Admin
-     * row above on its way to the items, and it made Help behave unlike the two
-     * disclosures beside it, which open on click. The chevron carries the
-     * "there is more here" promise on its own. */
     openSurfaces.push(surface);
     return surface;
   }

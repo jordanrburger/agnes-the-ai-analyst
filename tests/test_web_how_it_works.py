@@ -435,7 +435,7 @@ def test_rail_carries_the_orientation_entry(seeded_app, monkeypatch):
     rail = body.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
 
     assert 'href="/how-it-works"' in rail
-    assert ">How Agnes works</a>" in rail
+    assert "<span>How Agnes works</span>" in rail
     # The stale wording from when this pointed at /home must not come back.
     assert "Learn how it works" not in rail
 

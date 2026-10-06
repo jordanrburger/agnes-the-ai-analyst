@@ -450,7 +450,7 @@ class TestRailOptIn:
         # the `.rail-admin` wrapper that carries the divider above it. The
         # flyout machinery it used to open is retired chrome like the rest,
         # and its rules must be gone (see TestRailAdminIsOnePlainLink).
-        assert "rail-admin {" in css
+        assert ".rail-admin {" not in css, "Admin lives in the account menu"
         assert "rail-admin-summary" not in css
         assert "rail-admin-groups" not in css
         assert "rail-admin-flyout" not in css
@@ -919,7 +919,7 @@ class TestRailChatHistory:
         assert "rail-restart-onboarding" not in user_panel
         # A <button>, not a link — it has no page to navigate to; the handler
         # lives in chat_onboarding.js.
-        assert '<button type="button" class="rail-help-item" role="menuitem"' in rail
+        assert '<button type="button" class="rail-help-item has-ico" role="menuitem"' in rail
 
     def test_restart_onboarding_entry_is_chat_gated(self, web_client, admin_cookie, monkeypatch):
         """No chat grant → no onboarding row and nothing to restart."""
@@ -1083,7 +1083,6 @@ class TestRailTwoZones:
             'class="rail-history"',
             'id="pinned-chat-list"',
             'id="chat-list"',
-            'class="rail-admin"',
             'class="rail-foot"',
             'class="rail-getstarted',
             'class="rail-account"',
@@ -1102,7 +1101,6 @@ class TestRailTwoZones:
             return css.split(selector, 1)[1].split("}", 1)[0]
 
         assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-account {')
-        assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-admin {'), "Admin sits in the list without a rule above it"
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-user-menu {')
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-history {')
         assert 'html[data-ui-layout="rail"] .rail-nav-browse {' not in css
@@ -1622,7 +1620,7 @@ class TestRailHelpMenuAndAccountMenu:
         rail = self._rail(web_client, admin_cookie)
         panel = rail.split('id="railHelpPanel"', 1)[1].split('id="userMenu"', 1)[0]
         link = panel.split('href="/how-it-works#connect"', 1)[0].rsplit("<a ", 1)[1]
-        assert 'class="rail-help-item"' in link
+        assert 'class="rail-help-item has-ico"' in link
         assert 'id="nav-connect"' in link
         nav = rail.split('class="rail-foot"', 1)[0]
         assert 'href="/how-it-works#connect"' not in nav, "it is no longer a sidebar row"
@@ -2161,9 +2159,8 @@ class TestRailChatsDestination:
         assert "data-rail-popover-collapse" in panel
         assert "rail_setupchain.js" in page, "the popover is not wired"
 
-        # The count never rides on the Admin row.
-        admin_row = rail.split('<div class="rail-admin">', 1)[1].split("</div>", 1)[0]
-        assert "rail-i-count" not in admin_row, "the count must not ride on Admin"
+        admin_item = rail.split('id="rail-admin-link"', 1)[1].split("</a>", 1)[0]
+        assert "rail-i-count" not in admin_item, "the count must not ride on Admin"
         # One way back, not two: "Show setup steps" is the restore entry.
         for gone in ("rail-restart-setupchain", "Show setup checklist", "data-chain-alternate"):
             assert gone not in rail, gone
@@ -2363,25 +2360,22 @@ class TestRailAdminIsOnePlainLink:
         ):
             assert gone not in rail, gone
 
-    def test_admin_row_links_to_the_hub_and_is_active_across_the_subtree(self, web_client, admin_cookie, monkeypatch):
+    def test_admin_lives_in_the_account_menu_and_is_active_across_the_subtree(self, web_client, admin_cookie, monkeypatch):
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
         resp = web_client.get("/library", cookies=admin_cookie)
         rail = resp.text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
-        admin_row = rail.split('href="/admin"', 1)[0].rsplit("<a ", 1)[1]
-        assert "rail-i" in admin_row
-        assert " on" not in admin_row
+        assert 'class="rail-admin"' not in rail, "Admin is not a row in the list"
+        panel = rail.split('id="userMenuPanel"', 1)[1].split('id="railHelpMenu"', 1)[0]
+        item = panel.split('id="rail-admin-link"', 1)[0].rsplit("<a ", 1)[1]
+        assert 'href="/admin"' in item and "is-active" not in item
+        assert panel.index('id="rail-admin-link"') < panel.index('href="/me/profile"'), "Admin leads the account menu"
         for path in ("/admin", "/admin/users"):
             resp = web_client.get(path, cookies=admin_cookie)
             assert resp.status_code == 200, path
             rail = resp.text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
-            assert 'class="rail-admin"' not in rail, path
             assert 'id="rail-back"' in rail, path
-        monkeypatch.setenv("AGNES_NAV_STYLE", "topbar")
-        for path in ("/admin", "/admin/users"):
-            resp = web_client.get(path, cookies=admin_cookie)
-            rail = resp.text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
-            admin_row = rail.split('href="/admin"', 1)[0].rsplit("<a ", 1)[1]
-            assert "on" in admin_row, path
+            item = rail.split('id="rail-admin-link"', 1)[0].rsplit("<a ", 1)[1]
+            assert "is-active" in item, path
 
     def test_documentation_is_still_reachable_from_the_hub(self, web_client, admin_cookie, monkeypatch):
         """The flyout was the only rail path to the API Guide. Retiring it is
@@ -3598,7 +3592,7 @@ class TestSidebarShortcutsMenusAndCounts:
         trigger = rail.split('id="userMenuTrigger"', 1)[1].split("</button>", 1)[0]
         assert "rail-user-sub" not in trigger, "the email lives in the menu header, not the row"
         assert 'class="rail-user-chev"' in trigger
-        header = rail.split('class="app-user-menu-header"', 1)[1].split("</div>", 1)[0]
+        header = rail.split('class="app-user-menu-header"', 1)[1].split('id="rail-admin-link"', 1)[0]
         assert "admin@test.com" in header, "the menu header still names the account"
         css = web_client.get("/static/css/rail.css").text
         name = css.split('html[data-ui-layout="rail"] .rail-user-txt b {', 1)[1].split("}", 1)[0]

@@ -872,7 +872,8 @@ class TestRailCollapsePreference:
         nav = text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
         assert "rail-admin-summary" not in nav
         assert "rail-admin-flyout" not in nav
-        assert re.search(r'<a class="rail-i ?" href="/admin"', nav)
+        assert 'href="/admin" id="rail-admin-link"' in nav
+        assert not re.search(r'<a class="rail-i ?" href="/admin"', nav), "Admin is in the account menu, not a rail row"
 
     def test_rail_keeps_destinations_and_profile_when_collapsed(self, seeded_app, monkeypatch) -> None:
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
@@ -967,7 +968,7 @@ class TestRailCollapsePreference:
         # tag rather than its whole text: the row now carries a conditional
         # `aria-label` for the remaining setup steps, and what this line is
         # about is that it is a LINK and not a disclosure.
-        assert '<a class="rail-i " href="/admin"' in nav or '<a class="rail-i" href="/admin"' in nav
+        assert 'href="/admin" id="rail-admin-link"' in nav
 
     # `test_topnav_default_is_unaffected_on_admin_and_non_admin_pages` was
     # here. It asserted the rail renders on NO page under the default layout —
@@ -1075,9 +1076,9 @@ class TestRailCollapseCss:
         handler = RAIL_TOGGLE_JS.split('document.addEventListener("keydown"', 1)[1]
         assert "TEXTAREA" not in handler and "isContentEditable" not in handler
 
-    def test_the_closed_phone_bar_holds_new_chat_search_and_admin_only(self) -> None:
+    def test_the_closed_phone_bar_holds_new_chat_and_search_only(self) -> None:
         narrow = re.sub(r"/\*.*?\*/", "", RAIL_CSS[RAIL_CSS.index("@media (max-width: 1024px)") :], flags=re.S)
-        hidden = narrow.split(".rail:not(.is-nav-open) .rail-collapsible > :not(.rail-nav-top, .rail-admin),", 1)[1].split("{", 1)[0]
+        hidden = narrow.split(".rail:not(.is-nav-open) .rail-collapsible > :not(.rail-nav-top),", 1)[1].split("{", 1)[0]
         assert ".rail:not(.is-nav-open) .rail-foot" in hidden, "Help, setup and the account belong in the open menu"
         assert ".rail-nav-top > :not(#new-chat, #rail-search-trigger, #rail-back)" in hidden
         assert ".rail:not(.is-nav-open) .rail-collapsible {\n        display: contents;" in narrow
@@ -1086,7 +1087,8 @@ class TestRailCollapseCss:
         shortcut = RAIL_MENU_JS.split('if (e.key !== "?"', 1)[1]
         assert 'getElementById("rail-collapse-toggle")' in shortcut, "? must open the menu before opening Help in it"
         tablet = RAIL_CSS.split("@media (min-width: 601px) and (max-width: 1024px) {", 1)[1].split("\n}\n", 1)[0]
-        assert ".rail-admin .rail-i-label" in tablet and "clip-path: none;" in tablet, "a bare gear does not read as Admin"
+        assert ".rail-nav-top .rail-i-label" in tablet and "clip-path: none;" in tablet
+        assert not re.search(r"\.rail-admin[^-]", narrow), "Admin lives in the account menu, not in the phone bar"
 
     def test_an_opened_section_scrolls_its_pages_into_view(self) -> None:
         handler = ADMIN_NAV_JS.split("const willOpen = !!(body && body.hidden);", 1)[1].split("writeSectionState(", 1)[0]

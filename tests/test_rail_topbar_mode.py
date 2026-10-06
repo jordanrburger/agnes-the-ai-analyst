@@ -258,7 +258,6 @@ class TestTopbarZoneCoverage:
             frozenset({"rail-nav", "rail-nav-top"}),
             frozenset({"rail-history"}),
             frozenset({"rail-nav", "rail-nav-browse"}),
-            frozenset({"rail-admin"}),
             frozenset({"rail-foot"}),
             frozenset({"rail-account"}),
         ):

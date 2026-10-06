@@ -298,7 +298,7 @@
     chat: '<path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l.9-4.4A8 8 0 1 1 20 12Z"/>',
     agent: '<rect x="4" y="8" width="16" height="12" rx="3.5"/><path d="M12 4.2v3.8M9.3 13.5h.01M14.7 13.5h.01"/>',
     artifact: '<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M8 9h8M8 13h8M8 17h4"/>',
-    library: '<path d="M6 3h8l4 4v14H6z"/><path d="M13 3v5h5"/>',
+    library: '<path d="M5 4v16M9.5 6v14M14 6v14M17.2 6.4l3.6 13.2"/>',
     data: '<ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6"/>',
   };
 

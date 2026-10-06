@@ -106,7 +106,7 @@ def test_news_link_in_user_dropdown_for_non_admin(seeded_app, monkeypatch):
     # beside Profile and Change password is part of what made that menu a shelf
     # for four unrelated jobs. The property this test defends is unchanged:
     # wherever the page exists, a NON-ADMIN can reach it.
-    assert 'href="/news">News</a>' in body
+    assert 'href="/news">' in body and "<span>News</span>" in body
     rail = body.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
     help_panel = rail[rail.index('id="railHelpPanel"') :]
     assert 'href="/news"' in help_panel

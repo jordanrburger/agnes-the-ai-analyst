@@ -103,7 +103,7 @@ html[data-ui-layout="rail"] .rail {
        and the profile row all opt into it (min-height, so a two-line
        profile row can still grow). Scoped to the rail rather than
        :root: it is a chrome metric, not a design token. */
-    --rail-row-h: 34px;
+    --rail-row-h: 30px;
 
     /* ── The rail's stacking order, in one place ─────────────────────────
        It was five ad-hoc numbers (40 / 56 / 57 / 60, plus 50 inherited by the
@@ -222,7 +222,7 @@ html[data-ui-layout="rail"] .rail-logo-row {
        glitch rather than a state change (#1956 item 4). Both rules take the
        band from these two, so neither can drift from the other again. */
     --rail-logo-row-pt: 6px;
-    --rail-logo-row-pb: 14px;
+    --rail-logo-row-pb: 10px;
     padding: var(--rail-logo-row-pt) 8px var(--rail-logo-row-pb);
     flex-shrink: 0;
 }
@@ -448,7 +448,7 @@ html[data-ui-layout="rail"] .rail-nav {
        cancel this exact value — `gap` is spent on a zero-height flex item just
        the same, so without that the collapsed-only row leaves 3px of nothing
        between New chat and the conversation list. */
-    --rail-nav-gap: 3px;
+    --rail-nav-gap: 1px;
     gap: var(--rail-nav-gap);
     flex-shrink: 0;
 }
@@ -469,13 +469,10 @@ html[data-ui-layout="rail"] .rail-i {
        rather than clipping it. Vertical padding stays below the row height so
        short rows are height-driven and every rail row lines up. */
     min-height: var(--rail-row-h);
-    padding: 6px var(--rail-row-pad-x);
-    border-radius: 9px;
+    padding: 4px var(--rail-row-pad-x);
+    border-radius: 8px;
     cursor: pointer;
     color: var(--ds-text-secondary);
-    /* .rail-i is applied to both <a> and <button> (the Admin summary).
-       Buttons don't inherit the page font by default, so pin it here or that
-       row renders in the UA font, out of step with the plain nav links. */
     font-family: inherit;
     font-weight: 500;
     font-size: 13px;
@@ -522,28 +519,6 @@ html[data-ui-layout="rail"] .rail-i:focus-visible {
     outline-offset: var(--ds-focus-outline-offset);
 }
 
-/* ── The Admin row's remaining-steps count ────────────────────────────────
-   How much of the instance setup is left, on the destination that owns it.
-
-   A COUNT, not a dot. A dot says "something" — it cannot show movement and
-   cannot be finished, and this chain's steps are readings of live instance
-   state, so it can regress: an indicator with no number and no end state
-   becomes permanent furniture within a week of anyone noticing it. A number
-   that falls as the work lands is the difference between a signal and an
-   ornament.
-
-   Neutral, not the accent. The rail spends `--rail-active-bg` on exactly one
-   thing — where you are — and a second tinted element in the same column would
-   spend the accent budget the COLOUR RULE at the top of this file exists to
-   protect. This is information, not a destination.
-
-   It stays visible in the collapsed strip, as a small numeral at the row's
-   top-right corner (the icon-mode rule below). It hid with the labels for one
-   build, on the worry that a badge on a 56px icon reads as unread mail — but
-   the strip is how every admin page opens, so the one thing this row exists
-   to say was invisible exactly where an admin spends their time. Neutral
-   grey, never the accent, is what keeps it from reading as a notification.
-   The row's `aria-label` carries the same number in a sentence. */
 html[data-ui-layout="rail"] .rail-i-count {
     flex: 0 0 auto;
     min-width: 18px;
@@ -558,15 +533,6 @@ html[data-ui-layout="rail"] .rail-i-count {
     text-align: center;
 }
 
-/* ── "Finish setup" ───────────────────────────────────────────────────────
-   The admin's unfinished-instance prompt: a task row that names its job and
-   disappears at zero, where a bare count on the Admin row could not say what
-   it counted.
-
-   Styled as an ordinary `.rail-i` on purpose — no tint, no rule, no card. It
-   is a real row leading to a real destination, and dressing it up would put a
-   second accent in a column whose one tint means "where you are". What marks
-   it as temporary is that it is not always there. */
 html[data-ui-layout="rail"] .rail-setup .rail-i-count,
 html[data-ui-layout="rail"] .rail-getstarted-btn .rail-i-count {
     /* Slightly stronger ink than the neutral default: here the number is the
@@ -580,18 +546,6 @@ html[data-ui-layout="rail"] .rail-i.on .rail-i-count {
     color: var(--ds-primary-dark);
 }
 
-/* A row that reports a STATE rather than offering a destination of the same
-   rank — today only "Admin paused" (elevation is off for this browser, so the
-   Admin row is correctly gone and this says why). Quieter than a live
-   destination and never carries the active tint: it must not compete with the
-   rows that actually take you somewhere in the app. It is still a link — to
-   the switch on /me/profile — so hover behaves normally. */
-html[data-ui-layout="rail"] .rail-i--muted {
-    color: var(--ds-text-muted);
-}
-html[data-ui-layout="rail"] .rail-i--muted .rail-i-label {
-    font-style: italic;
-}
 
 /* The label takes the free space so any trailing element in a nav item hugs
    the right edge, and truncates rather than wrapping — same treatment the
@@ -1144,7 +1098,7 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] {
     min-height: var(--rail-row-h);
     padding: 0;
     border-radius: 8px;
-    font-size: 13.5px;
+    font-size: 13px;
     line-height: 1.3;
     color: var(--ds-text-secondary);
     border: 1px solid transparent;
@@ -1167,7 +1121,7 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list-link {
 }
 
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] + li[data-id] {
-    margin-top: 2px;
+    margin-top: 1px;
 }
 
 html[data-ui-layout="rail"] .rail-history #pinned-chat-list:has(li[data-id]) + #chat-list:has(li[data-id])::before {
@@ -1465,11 +1419,6 @@ html[data-ui-layout="rail"] .rail-history-all:focus-visible {
     outline-offset: var(--ds-focus-outline-offset);
 }
 
-html[data-ui-layout="rail"] .rail-admin {
-    margin-top: 8px;
-    flex-shrink: 0;
-}
-
 html[data-ui-layout="rail"] .rail:not(.rail-flat) .rail-nav-browse:not(:has(~ .rail-history)) {
     margin-bottom: auto;
 }
@@ -1642,11 +1591,6 @@ html[data-ui-layout="rail"] .rail.rail-flat .rail-nav-browse {
     border-top: 1px solid var(--ds-border);
     padding-top: 8px;
 }
-html[data-ui-layout="rail"] .rail.rail-flat .rail-admin {
-    margin-top: var(--rail-nav-gap, 3px);
-    border-top: 0;
-    padding-top: 0;
-}
 /* The in-zone divider `.rail-flat` draws ahead of Activity center — a 1px
    rule inset to the row's text edge, sized by the same gap the rows use. */
 html[data-ui-layout="rail"] .rail.rail-flat .rail-divider {
@@ -1777,6 +1721,103 @@ html[data-ui-layout="rail"] .rail-help-item {
     text-align: left;
     text-decoration: none;
     cursor: pointer;
+}
+
+html[data-ui-layout="rail"] .rail-menu-ico {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: var(--ds-text-secondary);
+}
+
+html[data-ui-layout="rail"] :is(.rail-help-item, .rail-user-menu .app-user-menu-item).has-ico {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+html[data-ui-layout="rail"] :is(.rail-help-item, .rail-user-menu .app-user-menu-item).is-active .rail-menu-ico {
+    color: inherit;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item {
+    padding: 8px 10px;
+    border-radius: 7px;
+    color: var(--ds-text-primary);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.3;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item:hover {
+    background: var(--rail-hover-bg);
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item.is-active {
+    background: var(--rail-active-bg);
+    color: var(--ds-primary-dark);
+    font-weight: 600;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: -2px;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-header {
+    padding: 8px 10px 10px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--ds-border);
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-name {
+    overflow: hidden;
+    color: var(--ds-text-primary);
+    font-size: 13px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-email {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 1px;
+    color: var(--ds-text-muted);
+    font-size: 12px;
+    font-weight: 400;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-role {
+    flex: none;
+    margin: 0;
+    padding: 0 6px;
+    border-radius: var(--ds-radius-pill, 999px);
+    background: var(--ds-surface-sunken);
+    color: var(--ds-text-secondary);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.6;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-theme-toggle {
+    padding: 4px 10px 4px 36px;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item.is-state {
+    color: var(--ds-text-secondary);
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-hint {
+    margin-left: 4px;
+    color: var(--ds-text-muted);
+    font-weight: 400;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-sep {
+    margin: 4px 2px;
+    background: var(--ds-border);
 }
 
 html[data-ui-layout="rail"] .rail-help-item:hover {
@@ -3166,13 +3207,6 @@ html[data-ui-layout="rail"] .rail-overflow {
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-divider {
         display: none;
     }
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-admin {
-        order: 3;
-        margin-top: 0;
-        margin: 0;
-        padding: 0;
-        border: 0;
-    }
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-nav {
         display: flex;
         flex-direction: row;
@@ -3555,7 +3589,7 @@ html[data-ui-layout="rail"] .rail-overflow {
     html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-collapsible {
         display: contents;
     }
-    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-collapsible > :not(.rail-nav-top, .rail-admin),
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-collapsible > :not(.rail-nav-top),
     html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-foot,
     html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top > :not(#new-chat, #rail-search-trigger, #rail-back) {
         display: none;
@@ -3568,14 +3602,6 @@ html[data-ui-layout="rail"] .rail-overflow {
         margin-left: auto;
         overflow: visible;
     }
-    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-admin {
-        order: 1;
-        flex: 0 0 auto;
-        margin: 0 0 0 4px;
-        padding: 0;
-        border: 0;
-    }
-    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-admin > .rail-i,
     html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top > .rail-i {
         justify-content: center;
         width: 40px;
@@ -3583,7 +3609,6 @@ html[data-ui-layout="rail"] .rail-overflow {
         margin: 0;
         padding: 0;
     }
-    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-admin .rail-i-label,
     html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top .rail-i-label {
         position: absolute;
         width: 1px;
@@ -3704,13 +3729,11 @@ html[data-ui-layout="rail"] .rail-overflow {
 }
 
 @media (min-width: 601px) and (max-width: 1024px) {
-    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-admin > .rail-i,
     html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top > .rail-i {
         width: auto;
         gap: 8px;
         padding: 0 12px 0 10px;
     }
-    html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-admin .rail-i-label,
     html[data-ui-layout="rail"] .rail:not(.is-nav-open) .rail-nav-top .rail-i-label {
         position: static;
         width: auto;
@@ -3791,6 +3814,7 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
         box-shadow: var(--ds-shadow-lg);
         overflow: hidden;
         z-index: var(--rail-z-popover);
+        --rail-row-h: 34px;
         animation: rail-drawer-in var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease);
     }
     html[data-ui-layout="rail"] .rail.is-nav-open .rail-logo-row {
@@ -3840,6 +3864,9 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
     }
     html[data-ui-layout="rail"] .rail.is-nav-open .rail-account > .rail-help {
         order: 2;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open :is(.rail-help-item, .rail-user-menu .app-user-menu-item) {
+        min-height: 40px;
     }
     html[data-ui-layout="rail"] .rail.is-nav-open .rail-account > .rail-bell {
         order: 1;
@@ -4071,9 +4098,3 @@ html[data-ui-layout="rail"] .rail-setupchain-note {
 }
 
 
-/* No slot-switching rule any more. `[data-chain-alternate]` marked the analyst
-   row as the STANDBY occupant of a slot two cards shared, and hid it while the
-   admin setup chain held that slot. The chain is a count on the Admin row now,
-   so there is no second card, nothing to stand by for, and this rule would only
-   ever hide the one card that is left — which is exactly what it did for one
-   build before the browser caught it. */

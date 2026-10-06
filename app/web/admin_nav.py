@@ -176,7 +176,7 @@ ADMIN_NAV_SECTIONS: list[dict] = [
         # to understand any one of them.
         "key": "data",
         "label": "Data",
-        "icon": "data",
+        "icon": "database",
         "href": "/admin/data-sources",
         # A section-level `match` on top of the tabs' own: `/admin/sync` has no
         # tab (see ADMIN_NAV_OFFNAV) but it is unambiguously part of Data, and
@@ -505,7 +505,7 @@ ADMIN_NAV_SECTIONS: list[dict] = [
     {
         "key": "activity",
         "label": "Activity",
-        "icon": "rows",
+        "icon": "activity",
         "items": [
             {
                 "label": "Audit log",
