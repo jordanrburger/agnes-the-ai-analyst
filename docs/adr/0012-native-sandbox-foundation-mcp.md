@@ -81,5 +81,10 @@ token's subject only, the same way a read-only view-as narrows them.
   `403 Admin access required`, `whoami` reports no admin, and resources reach
   it only through the admin's other groups' grants. An admin acts through the
   web UI or the CLI outside the sandbox.
+- An admin can turn the surface off on a running instance with
+  `chat.foundation_mcp_enabled` (default on, no restart). Off, the broker route
+  answers 404 `foundation_mcp_disabled`, and sessions spawned afterwards get no
+  `foundation_mcp` ticket and no `agnes-foundation` server; a session already
+  running keeps the server listed but every call to it is refused.
 - The wallet's reported transport (`X-Agnes-Transport`) labels this client
   `native`, as it does the runner's own wallet tools.
