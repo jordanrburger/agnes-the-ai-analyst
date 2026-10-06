@@ -935,6 +935,38 @@ def test_search_content_returns_the_first_matching_event_per_session(repo):
     assert repo.search_content(["telemetry/q1.jsonl"], "_") == {}
 
 
+def test_search_content_finds_a_command_kept_only_in_attrs(repo):
+    repo.append(
+        [
+            make_event(
+                "claude_code", "q2", "t:b", "tool_call", T0, tool_name="Bash", ref="b", attrs={"command": "make verify"}
+            )
+        ],
+        source="telemetry",
+        received_at=T0,
+    )
+    repo.reserve_legacy_key(repo.find("claude_code", "q2")["id"], "telemetry/q2.jsonl", "telemetry/y.jsonl")
+    assert repo.search_content(["telemetry/q2.jsonl"], "make VERIFY") == {
+        "telemetry/q2.jsonl": ("tool_call", "make verify")
+    }
+
+
+def test_two_clients_sharing_a_session_id_are_not_duplicates(repo):
+    for client, fallback in (("claude_code", "telemetry/c1.jsonl"), ("codex", "telemetry/c2.jsonl")):
+        repo.append(_turn("shared", client), source="telemetry", received_at=T0)
+        session = repo.find(client, "shared")
+        key = repo.reserve_legacy_key(session["id"], "telemetry/shared.jsonl", fallback)
+        with repo.engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "insert into usage_session_summary (session_file, session_id, processor_version, origin) "
+                    "values (:k, 'shared', 13, 'telemetry')"
+                ),
+                {"k": key},
+            )
+    assert repo.ingest_status()["duplicate_summaries"] == 0
+
+
 def test_two_summaries_matching_one_store_session_count_once(repo, pg_engine_with_schema):
     repo.append(_turn("twice"), source="telemetry", received_at=T0)
     with pg_engine_with_schema.begin() as conn:

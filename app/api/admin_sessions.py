@@ -489,8 +489,7 @@ def _row_provenance(rows: list[dict]) -> tuple[dict[str, dict], dict[str, dict]]
         for d in rows
         if d.get("session_file")
         and not (
-            d.get("session_id") is not None
-            and d["session_file"].rsplit("/", 1)[-1] == f"chat-{d['session_id']}.jsonl"
+            d.get("session_id") is not None and d["session_file"].rsplit("/", 1)[-1] == f"chat-{d['session_id']}.jsonl"
         )
     ]
     stored = [d["session_file"] for d in rows if d.get("origin") and d.get("session_file")]
@@ -721,13 +720,16 @@ def _stored_session_turns(session_dir: str, session_file: str) -> list[dict] | N
     )
 
 
-def _search_stored(keys: list[str], q: str) -> dict[str, tuple[str, str | None]]:
+def _search_stored(keys: list[str], q: str) -> dict[str, tuple[str, str | None]] | None:
     if not keys:
         return {}
     try:
         found = client_sessions_repo().search_content(keys, q)
     except RequiresPostgresBackend:
-        return {}
+        return None
+    except Exception:
+        logger.warning("session search: the session store could not be searched", exc_info=True)
+        return None
     return {key: (snippet_for(text, q), _STORED_ROLE.get(kind)) for key, (kind, text) in found.items()}
 
 
@@ -905,7 +907,9 @@ def search_sessions(
         d["snippet"] = hit.snippet
         d["match_role"] = hit.role
         matched.append(d)
-    for key, (snippet, role) in _search_stored(list(stored), q).items():
+    stored_hits = _search_stored(list(stored), q)
+    stored_searched = 0 if stored_hits is None else len(stored)
+    for key, (snippet, role) in (stored_hits or {}).items():
         d = stored[key]
         d["match"] = "transcript"
         d["snippet"] = snippet
@@ -925,7 +929,7 @@ def search_sessions(
         params={
             "chars": len(q),
             "candidates": int(candidates or 0),
-            "scanned": report.scanned_files + len(stored),
+            "scanned": report.scanned_files + stored_searched,
             "matched": len(matched),
         },
     )
@@ -938,8 +942,10 @@ def search_sessions(
     # search that read 5 of 42 transcripts and reported "searched them all"
     # would turn 37 unanswered questions into a confident "not there".
     over_cap = (candidates or 0) > considered
-    unsearched = max(0, (candidates or 0) - considered) + max(
-        0, len(to_scan) - report.scanned_files - report.unreadable
+    unsearched = (
+        max(0, (candidates or 0) - considered)
+        + max(0, len(to_scan) - report.scanned_files - report.unreadable)
+        + (len(stored) - stored_searched)
     )
     return {
         "rows": matched[:limit],
@@ -951,7 +957,7 @@ def search_sessions(
             # looked at at all, and how many transcripts it actually read.
             "candidates": int(candidates or 0),
             "considered": considered,
-            "scanned": report.scanned_files + len(stored),
+            "scanned": report.scanned_files + stored_searched,
             "scanned_bytes": report.scanned_bytes,
             # Files that would not open PLUS rows whose stored path could not
             # be resolved at all: one number, because they answer the reader's
