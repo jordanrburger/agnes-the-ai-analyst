@@ -288,11 +288,15 @@ def test_unregistered_bigquery_paths_are_listed():
 
     svc = {"id": "bq.ops.svc", "name": "svc", "source_type": "bigquery", "bucket": "ops", "source_table": "svc_src"}
     rows = [PT_ROW, svc]
-    assert unregistered_bigquery_paths("SELECT * FROM bq.ops.unreg_view", rows) == ["bq.ops.unreg_view"]
-    assert unregistered_bigquery_paths('SELECT * FROM "bq"/**/.ops -- c\n.unreg_view', rows) == ["bq.ops.unreg_view"]
-    assert unregistered_bigquery_paths("SELECT * FROM bq.unreg_view", rows) == ["bq.unreg_view"]
-    assert unregistered_bigquery_paths("SELECT bq.ops.svc_src.secret FROM bq.ops.svc_src", rows) == []
-    assert unregistered_bigquery_paths("SELECT * FROM svc JOIN local_orders USING (id)", rows) == []
+
+    def found(sql):
+        return unregistered_bigquery_paths(sql, rows, default_project="prj")
+
+    assert found("SELECT * FROM bq.ops.unreg_view") == ["bq.ops.unreg_view"]
+    assert found('SELECT * FROM "bq"/**/.ops -- c\n.unreg_view') == ["bq.ops.unreg_view"]
+    assert found("SELECT * FROM bq.unreg_view") == ["bq.unreg_view"]
+    assert found("SELECT bq.ops.svc_src.secret FROM bq.ops.svc_src") == []
+    assert found("SELECT * FROM svc JOIN local_orders USING (id)") == []
 
 
 def test_only_a_readable_extract_view_is_not_an_unregistered_path():
@@ -302,7 +306,7 @@ def test_only_a_readable_extract_view_is_not_an_unregistered_path():
     rows = [PT_ROW, mat]
 
     def found(sql):
-        return unregistered_bigquery_paths(sql, rows, extract_views=["MAT_SVC"])
+        return unregistered_bigquery_paths(sql, rows, default_project="prj", extract_views=["MAT_SVC"])
 
     assert found("SELECT * FROM bigquery.mat_svc") == []
     assert found('SELECT * FROM "bigquery"."main"."mat_svc"') == []
@@ -312,7 +316,9 @@ def test_only_a_readable_extract_view_is_not_an_unregistered_path():
     assert found("SELECT * FROM bigquery.main.unreg_view") == ["bigquery.main.unreg_view"]
     assert found("SELECT * FROM bq.mat_svc") == ["bq.mat_svc"]
     assert found("SELECT * FROM bigquery.ops.unreg_view") == ["bigquery.ops.unreg_view"]
-    assert unregistered_bigquery_paths("SELECT * FROM bigquery.mat_svc", rows) == ["bigquery.mat_svc"]
+    assert unregistered_bigquery_paths("SELECT * FROM bigquery.mat_svc", rows, default_project="prj") == [
+        "bigquery.mat_svc"
+    ]
 
 
 @pytest.mark.parametrize("protected", ["passthrough", "withheld"])

@@ -33,6 +33,7 @@ def _bigquery_file(tmp_path) -> str:
         source.execute("CREATE SCHEMA ops")
         source.execute("CREATE TABLE fin.ue_src AS SELECT 'SERVICE-SECRET' AS secret, 1 AS x")
         source.execute("CREATE TABLE ops.svc_src AS SELECT 'svc-row' AS secret, 1 AS x")
+        source.execute("CREATE TABLE ops.other_src AS SELECT 'UNREGISTERED-SECRET' AS secret, 1 AS x")
     finally:
         source.close()
     return str(path)
@@ -199,3 +200,70 @@ def test_hybrid_main_sql_reads_a_service_table_through_the_bigquery_extract(mixe
 
     assert r.status_code == 200, r.text
     assert r.json()["rows"] == [["svc-via-extract", 1]]
+
+
+OTHER_SRC_ROWS = {
+    "label-only": {"bucket": "ops", "source_table": "other_src", "bq_fqn": "test-data-prj.ops.svc_src"},
+    "other-project": {"bucket": "ops", "source_table": "other_src", "bq_fqn": "other-prj.ops.other_src"},
+    "materialized": {
+        "bucket": "ops",
+        "source_table": "other_src",
+        "query_mode": "materialized",
+        "source_query": "SELECT 1",
+    },
+}
+
+
+def _register_other_src(**fields) -> None:
+    from src.repositories import table_registry_repo
+
+    table_registry_repo().register(
+        **{
+            "id": "bq.ops.other",
+            "name": "other",
+            "source_type": "bigquery",
+            "query_mode": "remote",
+            "connection_id": "bq-mode",
+            **fields,
+        }
+    )
+
+
+@pytest.fixture
+def mixed_hybrid_service(mixed_hybrid, monkeypatch):
+    from connectors.bigquery.access import BqAccess, BqProjects
+    from tests.helpers.bq_references import fake_service_dry_run
+
+    service = BqAccess(BqProjects(billing="test-data-prj", data="test-data-prj"), client_factory=lambda p: object())
+    monkeypatch.setattr("connectors.bigquery.access.get_bq_access", lambda: service)
+    monkeypatch.setattr("src.source_access.modes._default_project", lambda *_a: "test-data-prj")
+    fake_service_dry_run(monkeypatch)
+    return mixed_hybrid
+
+
+@pytest.mark.parametrize("row", OTHER_SRC_ROWS.values(), ids=OTHER_SRC_ROWS.keys())
+def test_hybrid_main_sql_refuses_a_bigquery_path_no_row_reads_in_the_attached_project(mixed_hybrid_service, row):
+    _register_other_src(**row)
+    seeded_app, _opened = mixed_hybrid_service
+    r = _hybrid(seeded_app, "SELECT * FROM bq.ops.other_src")
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["reason"] == "passthrough_path_unsupported"
+    assert "UNREGISTERED-SECRET" not in r.text
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"bucket": "ops", "source_table": "other_src"},
+        {"bucket": "label", "source_table": "label", "bq_fqn": "test-data-prj.ops.other_src"},
+    ],
+    ids=["default-project", "pinned-to-the-attached-project"],
+)
+def test_hybrid_main_sql_reads_a_bigquery_path_a_row_reads_in_the_attached_project(mixed_hybrid_service, row):
+    _register_other_src(**row)
+    seeded_app, _opened = mixed_hybrid_service
+    r = _hybrid(seeded_app, "SELECT * FROM bq.ops.other_src")
+
+    assert r.status_code == 200, r.text
+    assert r.json()["rows"] == [["UNREGISTERED-SECRET", 1]]
