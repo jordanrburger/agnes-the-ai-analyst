@@ -618,7 +618,7 @@ class MCPSourceSummary(BaseModel):
 
 
 def _has_credential(row: dict[str, Any], *, has_vault_secret: bool) -> bool:
-    if has_vault_secret or (row.get("scope") or "shared") == "per_user":
+    if has_vault_secret:
         return True
     env_name = row.get("auth_secret_env")
     return bool(env_name) and bool(os.environ.get(env_name))

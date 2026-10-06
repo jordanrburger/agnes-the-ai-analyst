@@ -34,7 +34,7 @@ describe('sourceStatus', () => {
     expect(sourceStatus(s).kind).toBe('connected')
   })
 
-  it('counts a token read from the environment or a per-person token as a credential', () => {
+  it('counts a token read from the environment as a credential', () => {
     const s = source({
       auth_method: 'bearer',
       enabled_tool_count: 1,
@@ -42,6 +42,11 @@ describe('sourceStatus', () => {
       has_credential: true,
     })
     expect(sourceStatus(s).kind).toBe('connected')
+  })
+
+  it('says a per-user source with tools is ready per user, whatever the shared credential', () => {
+    const s = source({ auth_method: 'bearer', scope: 'per_user', enabled_tool_count: 2 })
+    expect(sourceStatus(s)).toMatchObject({ kind: 'per-user', label: 'Per user' })
   })
 
   it('does not call a source connected when every tool is disabled', () => {

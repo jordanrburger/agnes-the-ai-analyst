@@ -322,10 +322,11 @@ def test_has_credential_counts_the_vault_secret(seeded_app, monkeypatch):
     assert _source_row(seeded_app)["has_credential"] is True
 
 
-def test_per_user_source_has_a_credential_without_a_shared_secret(seeded_app, monkeypatch):
+def test_per_user_source_has_no_shared_credential(seeded_app, monkeypatch):
+    from src.repositories import mcp_sources_repo
+
     monkeypatch.delenv("PER_USER_TOKEN_ENV", raising=False)
-    conn = get_system_db()
-    MCPSourceRepository(conn).upsert(
+    mcp_sources_repo().upsert(
         id="src_pu",
         name="per-user",
         transport="http",
@@ -334,16 +335,14 @@ def test_per_user_source_has_a_credential_without_a_shared_secret(seeded_app, mo
         auth_secret_env="PER_USER_TOKEN_ENV",
         scope="per_user",
     )
-    conn.close()
-    assert _source_row(seeded_app, "src_pu")["has_credential"] is True
+    assert _source_row(seeded_app, "src_pu")["has_credential"] is False
 
 
 def test_enabled_tool_count_leaves_out_disabled_tools(seeded_app):
-    from src.repositories.tool_registry import ToolRegistryRepository
+    from src.repositories import tool_registry_repo
 
     _seed_source()
-    conn = get_system_db()
-    tools = ToolRegistryRepository(conn)
+    tools = tool_registry_repo()
     for name, enabled in (("a", True), ("b", False), ("c", False)):
         tools.upsert(
             tool_id=f"src_v__{name}",
@@ -353,7 +352,6 @@ def test_enabled_tool_count_leaves_out_disabled_tools(seeded_app):
             mode="passthrough",
             enabled=enabled,
         )
-    conn.close()
     row = _source_row(seeded_app)
     assert row["tool_count"] == 3
     assert row["enabled_tool_count"] == 1

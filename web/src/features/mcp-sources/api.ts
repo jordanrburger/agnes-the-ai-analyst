@@ -145,6 +145,9 @@ export function mcpSourcesApi(api: ApiClient) {
       if (existing.source_id !== source_id) {
         throw new Error(`${tool.name} is already registered on another source`)
       }
+      if (existing.original_name !== tool.name) {
+        throw new Error(`${tool_id} is already registered for a different upstream tool`)
+      }
       if (existing.enabled) return
       await unwrap(
         api.PUT('/api/admin/mcp-tools/{tool_id}', {

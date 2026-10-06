@@ -197,6 +197,7 @@ function renderSources() {
 function sourceStatus(s) {
   if (s.enabled === false) return { kind: "disabled", label: "Disabled" };
   if (s.url_policy_verdict && s.url_policy_verdict.verdict === "would_refuse") return { kind: "error", label: "Error" };
+  if (s.scope === "per_user" && (s.enabled_tool_count || 0) > 0) return { kind: "per-user", label: "Per user" };
   const auth = (s.auth_method || "").toLowerCase();
   if (auth === "bearer" && !s.has_credential) return { kind: "needs-auth", label: "Needs auth" };
   if ((s.enabled_tool_count || 0) > 0) return { kind: "connected", label: "Connected" };
