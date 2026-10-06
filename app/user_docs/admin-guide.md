@@ -247,6 +247,19 @@ transcription, scan OCR, auto-titles and the store's security review fail.
 A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
 
+Each chat's agent works in its own chat sandbox. A sandbox the chat is not
+using is paused and kept, so the next message resumes it where it left off,
+but a paused sandbox still holds its memory. **chat →
+kai_max_total_sandboxes** limits how many sandboxes one host keeps, running
+and paused together (20 by default, `0` for no limit). When a new chat needs
+one past the limit, the sandbox paused longest is removed first, together
+with the files its agent wrote; the conversation itself stays and continues
+in a fresh sandbox. A running sandbox is never removed, so when every one is
+in use the new chat is refused until one frees up. Lowering the limit takes
+effect within seconds. `agnes doctor` shows how many sandboxes the host is
+keeping against the limit. The limit applies to the `kai-agent` chat
+provider when its sandboxes run on the server itself.
+
 Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether

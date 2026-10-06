@@ -179,7 +179,16 @@ class ArtifactCreate(BaseModel):
         default=None,
         description=(
             "The content system this document follows, as 'agnes/<slug>@<n>' (built in) or "
-            "'<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest."
+            "'<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. "
+            "Must be a document type; a writing style goes in writing_style."
+        ),
+    )
+    writing_style: str | None = Field(
+        default=None,
+        description=(
+            "The writing style this document follows, as 'agnes/<slug>@<n>' (built in) or "
+            "'<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. "
+            "Must be a writing style; a document type goes in content_system."
         ),
     )
     queries: list[dict] | None = None
@@ -212,7 +221,15 @@ class VersionSubmit(BaseModel):
         description=(
             "The content system this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. "
             "Omitted keeps the base version's content system (re-verified against its pinned digest); "
-            "null removes it; a value replaces it."
+            "null removes it; a value replaces it. Must be a document type."
+        ),
+    )
+    writing_style: str | None = Field(
+        default=None,
+        description=(
+            "The writing style this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. "
+            "Omitted keeps the base version's writing style (re-verified against its pinned digest); "
+            "null removes it; a value replaces it. Must be a writing style."
         ),
     )
     queries: list[dict] | None = Field(
@@ -700,6 +717,7 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
             password=body.password,
             design_system_ref=body.design_system,
             content_system_ref=body.content_system,
+            writing_style_ref=body.writing_style,
             queries=body.queries,
             summary=body.summary,
             keywords=body.keywords,
@@ -843,6 +861,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
             title=body.title,
             design_system_ref=RefChange.from_request(body.model_fields_set, "design_system", body.design_system),
             content_system_ref=RefChange.from_request(body.model_fields_set, "content_system", body.content_system),
+            writing_style_ref=RefChange.from_request(body.model_fields_set, "writing_style", body.writing_style),
             queries=body.queries,
             summary=body.summary,
             keywords=body.keywords,

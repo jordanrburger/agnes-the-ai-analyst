@@ -4,8 +4,9 @@ import pytest
 
 from src.content_systems import starters
 from src.content_systems.check import check
+from src.content_systems.schema import content_kind
 
-SLUGS = [entry["slug"] for entry in starters.manifest()["starters"]]
+SLUGS = [s.slug for s in starters.latest_versions() if content_kind(s.payload) == "structure"]
 
 
 def test_every_starter_has_an_example():

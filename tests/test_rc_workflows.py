@@ -185,3 +185,62 @@ def test_telemetry_gets_per_test_rows_only_after_its_own_scan_passed():
     assert inputs["report-path"] == "tests-artifact/junit.xml"
     assert inputs["artifacts-safe"] == "${{ steps.report_scan.outputs.status == 'clean' }}"
     assert "hashFiles" not in json.dumps(steps[telemetry])
+
+
+def _rc_run_scripts():
+    for path in sorted(WORKFLOWS.glob("rc-*.yml")):
+        for key, job in _workflow(path.name)["jobs"].items():
+            for step in job.get("steps", []):
+                if "run" in step:
+                    yield f"{path.name}:{key}:{step.get('name')}", step["run"].replace("\\\n", " ")
+
+
+def test_the_rc_workflows_are_scanned():
+    assert {name.split(":")[0] for name, _ in _rc_run_scripts()} >= {"rc-freeze.yml", *NAMES}
+
+
+def test_no_cross_repo_gh_workflow_run_without_a_ref():
+    for name, script in _rc_run_scripts():
+        for call in re.findall(r"gh workflow run[^\n;|&]*", script):
+            if "--repo" in call or "-R " in call:
+                assert "--ref" in call, f"{name}: {call}"
+
+
+def test_the_watchdog_may_read_annotations_and_quotes_a_bounded_error():
+    workflow = _workflow("rc-watchdog.yml")
+    watch = workflow["jobs"]["watch"]
+    assert watch["permissions"]["checks"] == "read"
+    step = next(step for step in watch["steps"] if step.get("id") == "watch")
+    assert '--error-chars "${RC_ERROR_CHARS}"' in step["run"]
+    assert int(workflow["env"]["RC_ERROR_CHARS"]) > 0
+
+
+def _run_of(name: str, script: str) -> str:
+    for job in _workflow(name)["jobs"].values():
+        for step in job["steps"]:
+            if script in step.get("run", ""):
+                return step["run"]
+    raise AssertionError(f"{name} never runs {script}")
+
+
+def test_the_slack_bars_are_configured_per_workflow():
+    nightly = _workflow("rc-nightly.yml")["env"]
+    assert (nightly["RC_SLACK_GREEN"], nightly["RC_SLACK_AMBER"], nightly["RC_SLACK_RED"]) == (
+        "#2EB67D",
+        "#ECB22E",
+        "#E01E5A",
+    )
+    semaphore = _run_of("rc-nightly.yml", "scripts/rc/semaphore.py")
+    for flag, env in (
+        ("--slack-green", "RC_SLACK_GREEN"),
+        ("--slack-amber", "RC_SLACK_AMBER"),
+        ("--slack-red", "RC_SLACK_RED"),
+    ):
+        assert f'{flag} "${{{env}}}"' in semaphore
+    assert '--commit-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${CANDIDATE_COMMIT}"' in semaphore
+    for name, script in (
+        ("rc-watchdog.yml", "scripts/rc/watchdog.py"),
+        ("rc-freeze.yml", "scripts/rc/freeze_alert.py"),
+    ):
+        assert _workflow(name)["env"]["RC_SLACK_ALERT"] == "#E01E5A"
+        assert '--alert-colour "${RC_SLACK_ALERT}"' in _run_of(name, script)

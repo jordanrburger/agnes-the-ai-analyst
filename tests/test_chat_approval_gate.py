@@ -909,7 +909,7 @@ def test_read_only_allowlist_matches_the_stdio_mcp_server():
     from cli.mcp import server as stdio_server
 
     tools = asyncio.run(stdio_server.mcp.list_tools())
-    read_only = {t.name for t in tools if getattr(t.annotations, "readOnlyHint", None) is True}
+    read_only = {t.name for t in tools if getattr(t.annotations, "read_only_hint", None) is True}
     assert read_only == set(runner._READ_ONLY_AGNES_MCP_TOOLS), (
         "app/chat/runner.py::_READ_ONLY_AGNES_MCP_TOOLS drifted from cli/mcp/server.py's "
         "readOnlyHint annotations — the sandbox's approval gate reads the copy"
@@ -931,7 +931,7 @@ def test_the_allowlist_is_keyed_on_the_server_name_the_runner_registers():
             os.environ.pop("AGNES_SERVER", None)
         else:
             os.environ["AGNES_SERVER"] = monkey
-    assert list(servers) == [runner._AGNES_MCP_SERVER_NAME]
+    assert list(servers) == [runner._AGNES_MCP_SERVER_NAME, runner._FOUNDATION_MCP_SERVER_NAME]
 
 
 def test_pretool_matcher_is_a_catch_all():

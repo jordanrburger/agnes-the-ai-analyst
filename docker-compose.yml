@@ -346,6 +346,8 @@ services:
       # not anyone chats, so it is sized per deployment.
       - KAI_SANDBOX_WARM_POOL=${KAI_SANDBOX_WARM_POOL:-}
       - KAI_SANDBOX_SPARE_MAX_AGE_S=${KAI_SANDBOX_SPARE_MAX_AGE_S:-}
+      - DATA_DIR=/data
+      - STATE_DIR=${STATE_DIR:-}
       # This sidecar configures logging itself (services/apps_runner/__main__.py)
       # and reads the same two vars the app does. Without them here every line
       # it writes would land at the default level in the default format, on the

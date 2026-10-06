@@ -342,6 +342,29 @@ class TestLegacyAndCancelledTranscripts:
         assert record["last_run_status"] == "cancelled"
         assert record["error_types"] == []
 
+    def test_a_cancel_forgives_a_client_disconnect_cut_too(self):
+        messages = [
+            _msg(role="user", content="question", turn_id="t1", created_at=_dt("2026-01-01T10:00:00")),
+            _msg(
+                role="assistant",
+                content="",
+                parts=None,
+                tool_calls=[{"cancelled": True}],
+                turn_id="t1",
+                created_at=_dt("2026-01-01T10:00:05"),
+            ),
+        ]
+        statuses = {
+            "last_run_status": "incomplete",
+            "has_error": True,
+            "error_types": ["stream_client_disconnect"],
+            "error_count": 0,
+            "incomplete_count": 1,
+        }
+        record = build_conversation_record(_session(), messages, statuses, [], [], content_mode="full")
+        assert record["has_error"] is False
+        assert record["error_types"] == []
+
     def test_a_real_error_earlier_in_the_session_survives_the_cancel(self):
         messages = [
             _msg(role="user", content="question", turn_id="t1", created_at=_dt("2026-01-01T10:00:00")),

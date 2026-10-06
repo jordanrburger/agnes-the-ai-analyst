@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -16,6 +17,10 @@ EXIT_OK = 0
 EXIT_FAILED = 1
 SECTION_LIMIT = 3000
 BLOCK_LIMIT = 50
+FIELD_LIMIT = 2000
+FIELD_COUNT_LIMIT = 10
+ALERT_EMOJI = "⚠️"
+HEX_COLOUR = re.compile(r"#[0-9A-Fa-f]{6}")
 
 
 class SlackError(Exception):
@@ -32,13 +37,32 @@ def link(url: str, label: str) -> str:
     return f"<{url.replace('>', '%3E').replace('|', '%7C')}|{escape(label).replace('|', '/')}>"
 
 
-def _fit(text: str) -> str:
-    return text if len(text) <= SECTION_LIMIT else text[: SECTION_LIMIT - 1] + "…"
+def hex_colour(value: str) -> str:
+    if not HEX_COLOUR.fullmatch(value):
+        raise ValueError(f"{value!r} is not a #RRGGBB colour")
+    return value
 
 
-def message(fallback: str, sections: Sequence[str]) -> dict[str, Any]:
-    blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": _fit(text)}} for text in sections if text]
-    return {"text": fallback, "blocks": blocks[:BLOCK_LIMIT]}
+def field(label: str, value: str) -> str:
+    return f"*{escape(label)}*\n{value}"
+
+
+def _fit(text: str, limit: int = SECTION_LIMIT) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def message(
+    fallback: str, sections: Sequence[str], *, colour: str | None, fields: Sequence[str] = ()
+) -> dict[str, Any]:
+    blocks: list[dict[str, Any]] = []
+    shown = [{"type": "mrkdwn", "text": _fit(text, FIELD_LIMIT)} for text in fields if text][:FIELD_COUNT_LIMIT]
+    if shown:
+        blocks.append({"type": "section", "fields": shown})
+    blocks += [{"type": "section", "text": {"type": "mrkdwn", "text": _fit(text)}} for text in sections if text]
+    attachment: dict[str, Any] = {"fallback": fallback, "blocks": blocks[:BLOCK_LIMIT]}
+    if colour is not None:
+        attachment["color"] = hex_colour(colour)
+    return {"text": fallback, "attachments": [attachment]}
 
 
 Opener = Callable[[urllib.request.Request, float], Any]

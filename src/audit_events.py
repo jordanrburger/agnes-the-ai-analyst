@@ -2360,6 +2360,32 @@ CATALOG: dict[str, AuditEvent] = {
         "An Editor asked the server-side model to draft decisions for a version (returned to them, not saved; "
         "the model call itself is in the llm_calls ledger).",
     ),
+    "artifact.access_request.create": AuditEvent(
+        "artifact.access_request.create",
+        "mutation",
+        "A signed-in person asked an artifact's owner for Reader access from a link they could not open "
+        "(the message is never recorded).",
+    ),
+    "artifact.access_request.approve": AuditEvent(
+        "artifact.access_request.approve",
+        "mutation",
+        "An artifact's owner or an Admin approved an access request, granting the requester Reader access.",
+    ),
+    "artifact.access_request.decline": AuditEvent(
+        "artifact.access_request.decline",
+        "mutation",
+        "An artifact's owner or an Admin declined an access request.",
+    ),
+    "artifact.access_request.decide": AuditEvent(
+        "artifact.access_request.decide",
+        "mutation",
+        "A refused or failed attempt to answer an access request, written by the audit fallback: resource names the request path, params carry the response status.",
+    ),
+    "artifact.access_request.list": AuditEvent(
+        "artifact.access_request.list",
+        "read",
+        "An artifact's owner or an Admin listed access requests, which carry requesters' names, emails and messages.",
+    ),
     "artifact.gc": AuditEvent(
         "artifact.gc",
         "system",
@@ -2384,6 +2410,11 @@ CATALOG: dict[str, AuditEvent] = {
         "content_system.read",
         "read",
         "A content system's brief and payload were read.",
+    ),
+    "content_system.import_examples": AuditEvent(
+        "content_system.import_examples",
+        "mutation",
+        "The worked examples for document types and writing styles were imported as artifacts.",
     ),
     "design_system.version": AuditEvent(
         "design_system.version", "mutation", "A new version of a design system's token bundle was added."

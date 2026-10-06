@@ -54,7 +54,11 @@ _SCOPE_FOR_PREFIX = {
     # for sessions whose agent holds a git credential. Transparent and
     # streamed both ways (`_forward_git`) — a clone or push is a pack stream.
     "/git": "git",
+    "/agnes-foundation": "foundation_mcp",
 }
+
+_FOUNDATION_PREFIX = "/agnes-foundation"
+_STREAMING_TRANSPARENT_PREFIXES = frozenset({"/anthropic", _FOUNDATION_PREFIX})
 
 # Prefixes whose broker route replays a ``{method, path, body}`` envelope
 # in-process under the ticket's resolved identity (live RBAC). The in-sandbox
@@ -197,11 +201,12 @@ class Relay:
         self._mcp_ticket: Optional[str] = None
         self._data_apps_ticket: Optional[str] = None
         self._git_ticket: Optional[str] = None
+        self._foundation_ticket: Optional[str] = None
         self._armed = False
         self._server: Optional[asyncio.base_events.Server] = None
         self._client: Optional[httpx.AsyncClient] = None
 
-    def set_tickets(self, main: str, mcp: str, data_apps: str = "", git: str = "") -> None:
+    def set_tickets(self, main: str, mcp: str, data_apps: str = "", git: str = "", foundation_mcp: str = "") -> None:
         """Store fresh tickets in memory only.
 
         Never writes to ``os.environ`` or disk — the only copies of the
@@ -214,6 +219,7 @@ class Relay:
         self._mcp_ticket = mcp
         self._data_apps_ticket = data_apps
         self._git_ticket = git
+        self._foundation_ticket = foundation_mcp
         self._armed = True
 
     def disarm(self) -> None:
@@ -236,6 +242,8 @@ class Relay:
             return self._data_apps_ticket
         if scope == "git":
             return self._git_ticket
+        if scope == "foundation_mcp":
+            return self._foundation_ticket
         return None
 
     # Headers never forwarded upstream: hop-by-hop framing (recomputed by
@@ -375,10 +383,15 @@ class Relay:
             await self._forward_git(reader, writer, method, path, headers)
             return
 
+        if prefix == _FOUNDATION_PREFIX and path != _FOUNDATION_PREFIX:
+            writer.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+            await writer.drain()
+            return
+
         body = await _read_request_body(reader, headers)
 
         try:
-            if prefix == "/anthropic" and self._client is not None:
+            if prefix in _STREAMING_TRANSPARENT_PREFIXES and self._client is not None:
                 # Streaming-capable transparent leg: the model's completion
                 # arrives as SSE, and buffering it here (the old
                 # ``client.post`` + Content-Length write) collapsed every
@@ -387,7 +400,8 @@ class Relay:
                 # the upstream response WITHOUT reading the body; if it is
                 # an event stream, forward chunks as they arrive.
                 url, out_headers = self._transparent_request(path, headers)
-                req = self._client.build_request("POST", url, content=body, headers=out_headers)
+                verb = "POST" if prefix == "/anthropic" else method.upper()
+                req = self._client.build_request(verb, url, content=body, headers=out_headers)
                 resp = await self._client.send(req, stream=True)
                 ctype = resp.headers.get("content-type", "")
                 if 200 <= resp.status_code < 300 and ctype.startswith("text/event-stream"):
