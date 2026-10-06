@@ -73,9 +73,6 @@ _INSERT_DEFAULTS: dict[str, Any] = {
     "agent": None,
 }
 
-#: Rows per INSERT statement. Postgres caps a statement at 65535 bound
-#: parameters; at 14 columns a 500-row chunk uses 7000, comfortably clear of
-#: it while still collapsing a long backfill into a handful of round trips.
 _CHUNK_ROWS = 500
 
 _TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")

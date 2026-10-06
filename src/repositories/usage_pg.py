@@ -194,7 +194,6 @@ _SUMMARY_UPSERT_SQL = """
       cache_creation_tokens= EXCLUDED.cache_creation_tokens,
       processor_version    = EXCLUDED.processor_version,
       user_id              = EXCLUDED.user_id,
-      -- first arrival wins (anchor semantics, spec Phase C)
       uploaded_at = COALESCE(usage_session_summary.uploaded_at, EXCLUDED.uploaded_at),
       origin = COALESCE(EXCLUDED.origin, usage_session_summary.origin)
 """
