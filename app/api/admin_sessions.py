@@ -14,6 +14,7 @@ Both backend paths reuse ``_session_data_dir`` + the filename regex from
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
@@ -54,6 +55,8 @@ from src.session_listing import (
     SESSION_SOURCES,
 )
 from src.session_search import scan as scan_transcripts
+from src.session_search import snippet_for
+from src.session_telemetry.legacy_turns import legacy_turns
 
 if TYPE_CHECKING:
     from app.chat.session_export import ChatTranscriptFreshness
@@ -696,6 +699,38 @@ def list_sessions(
 _SEARCH_CANDIDATE_CAP = 500
 
 
+_STORED_ROLE = {
+    "prompt": "user",
+    "tool_result": "user",
+    "response": "assistant",
+    "thinking": "assistant",
+    "tool_call": "assistant",
+}
+
+
+def _stored_session_turns(session_dir: str, session_file: str) -> list[dict] | None:
+    try:
+        store = client_sessions_repo()
+    except RequiresPostgresBackend:
+        return None
+    session = store.find_by_legacy_key(f"{session_dir}/{session_file}")
+    if session is None:
+        return None
+    return legacy_turns(
+        store.events(session["id"]), client_session_id=session["client_session_id"], client=session["client"]
+    )
+
+
+def _search_stored(keys: list[str], q: str) -> dict[str, tuple[str, str | None]]:
+    if not keys:
+        return {}
+    try:
+        found = client_sessions_repo().search_content(keys, q)
+    except RequiresPostgresBackend:
+        return {}
+    return {key: (snippet_for(text, q), _STORED_ROLE.get(kind)) for key, (kind, text) in found.items()}
+
+
 def _search_path(session_file: str) -> Path | None:
     """`<dir>/<name>.jsonl` from a listing row → a contained path, or None.
 
@@ -832,6 +867,7 @@ def search_sessions(
     matched: list[dict] = []
     to_scan: list[tuple[str, Path]] = []
     by_key: dict[str, dict] = {}
+    stored: dict[str, dict] = {}
     unresolved = 0
     for d in rows:
         name_hay = f"{d.get('session_id') or ''} {d.get('session_file') or ''}".casefold()
@@ -845,6 +881,9 @@ def search_sessions(
             d["match"] = "summary"
             d["snippet"] = summary_hit
             matched.append(d)
+            continue
+        if d.get("origin") and d.get("session_file"):
+            stored[str(d["session_file"])] = d
             continue
         path = _search_path(d.get("session_file") or "")
         if path is None:
@@ -866,6 +905,12 @@ def search_sessions(
         d["snippet"] = hit.snippet
         d["match_role"] = hit.role
         matched.append(d)
+    for key, (snippet, role) in _search_stored(list(stored), q).items():
+        d = stored[key]
+        d["match"] = "transcript"
+        d["snippet"] = snippet
+        d["match_role"] = role
+        matched.append(d)
 
     # Back into the listing's own order: the scan hands its hits back in the
     # order it read them, and a result set that reorders itself by HOW a row
@@ -880,7 +925,7 @@ def search_sessions(
         params={
             "chars": len(q),
             "candidates": int(candidates or 0),
-            "scanned": report.scanned_files,
+            "scanned": report.scanned_files + len(stored),
             "matched": len(matched),
         },
     )
@@ -906,7 +951,7 @@ def search_sessions(
             # looked at at all, and how many transcripts it actually read.
             "candidates": int(candidates or 0),
             "considered": considered,
-            "scanned": report.scanned_files,
+            "scanned": report.scanned_files + len(stored),
             "scanned_bytes": report.scanned_bytes,
             # Files that would not open PLUS rows whose stored path could not
             # be resolved at all: one number, because they answer the reader's
@@ -2026,7 +2071,26 @@ def download(
     same way as ``/transcript``. Audit-logged."""
     from fastapi.responses import StreamingResponse
 
-    session_dir, path = _resolve_session_target(username, session_file)
+    try:
+        session_dir, path = _resolve_session_target(username, session_file)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+        stored_turns = _stored_session_turns(username, session_file)
+        if stored_turns is None:
+            raise
+        payload = "".join(json.dumps(t, ensure_ascii=False) + "\n" for t in stored_turns).encode("utf-8")
+        log_safe(
+            user_id=user.get("id"),
+            action="session_download",
+            resource=f"{username}/{session_file}",
+            params={"bytes": len(payload)},
+        )
+        return Response(
+            content=payload,
+            media_type="application/x-ndjson",
+            headers={"Content-Disposition": f'attachment; filename="{session_file}"'},
+        )
 
     def _iter():
         with path.open("rb") as fh:
@@ -2331,36 +2395,32 @@ def transcript(
         except Exception:
             logger.warning("on-demand chat transcript refresh failed for %s", chat_id, exc_info=True)
 
+    stored_turns: list[dict] | None = None
     try:
         session_dir, path = _resolve_session_target(username, session_file)
     except HTTPException as exc:
-        if exc.status_code == 404 and chat_freshness is not None:
-            # 404 says "this does not exist". When the session store never
-            # answered we cannot say that, so a lookup failure goes out as a
-            # retryable 503 instead — the caller should come back, not go
-            # hunting for a typo in a correct id.
-            status = 503 if chat_freshness.lookup_failed else 404
-            raise HTTPException(
-                status_code=status,
-                detail=_chat_transcript_not_found_detail(chat_freshness),
-            ) from exc
-        raise
-    # Read the transcript ONCE and reason about those exact bytes. The
-    # freshness verdict above was made about one GENERATION of this file, and
-    # a file can be replaced between that check and this read -- an ordinary
-    # re-export by the sweep, or the narrow generation race
-    # `session_export._already_covered` leaves open. Opening the file a
-    # second time here would repeat a verdict about content nothing ever
-    # checked, which is exactly the "partial record reading as the whole
-    # one" this endpoint exists to end.
-    raw = path.read_text(encoding="utf-8")
-    turns = parse_jsonl_text(raw, source=path)
-
-    # A file resolved and we hold its content. Whether it is the CURRENT one
-    # is a separate question, and one we can only have answered for a
-    # chat-shaped filename: a legacy CLI-collector file is not ours to
-    # refresh, so we make no claim about it.
-    freshness_note = _chat_transcript_freshness_note(chat_freshness, served=raw) if chat_id is not None else None
+        if exc.status_code == 404 and chat_id is None:
+            stored_turns = _stored_session_turns(username, session_file)
+        if stored_turns is None:
+            if exc.status_code == 404 and chat_freshness is not None:
+                # 404 says "this does not exist". When the session store never
+                # answered we cannot say that, so a lookup failure goes out as a
+                # retryable 503 instead — the caller should come back, not go
+                # hunting for a typo in a correct id.
+                status = 503 if chat_freshness.lookup_failed else 404
+                raise HTTPException(
+                    status_code=status,
+                    detail=_chat_transcript_not_found_detail(chat_freshness),
+                ) from exc
+            raise
+        session_dir = username
+    if stored_turns is None:
+        raw = path.read_text(encoding="utf-8")
+        turns = parse_jsonl_text(raw, source=path)
+        freshness_note = _chat_transcript_freshness_note(chat_freshness, served=raw) if chat_id is not None else None
+    else:
+        turns = stored_turns
+        freshness_note = None
 
     events = _render_transcript(turns)
     counts = _count_tools_from_events(events)

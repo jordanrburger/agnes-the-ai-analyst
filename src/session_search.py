@@ -125,6 +125,14 @@ def _locate(text: str, folded_needle: str) -> tuple[int, int] | None:
     return start, end
 
 
+def snippet_for(text: str, term: str) -> str:
+    folded = term.casefold()
+    found = _locate(text, folded) if folded else None
+    if found is None:
+        return _snippet(text, 0, 0)
+    return _snippet(text, found[0], found[1] - found[0])
+
+
 def _texts(obj: Any) -> Iterable[tuple[str | None, str]]:
     """`(role, text)` pairs a human would call the conversation.
 
