@@ -26,7 +26,10 @@ can open; those are in **All I can see**.
 At the end of the tabs, **Design systems** lists the design systems your
 artifacts can use, with a link to each one's style guide; **New design system**
 creates one there, and admins can add the starter set that ships with
-{{ brand }}. **Trash** holds what you moved to the trash.
+{{ brand }}. **Content systems** lists the document types (the outline a
+document follows) and writing styles (how its sentences read) you can use,
+built in and from the Store, each with a link to its guide.
+**Trash** holds what you moved to the trash.
 
 ### Saving a view
 
@@ -43,8 +46,8 @@ While you create or edit a view, the search box and toolbar step aside. A view
 keeps the tab it starts from, its filters, its sort and its display choices.
 It does not keep a search; if one is active, the note says so. Each view needs its own name. The view becomes a tab of its
 own, named on the page with its description; when there are more views than
-fit, the rest wait under **more** after the tabs. Design systems and Trash
-cannot be saved as views.
+fit, the rest wait under **more** after the tabs. Design systems, Content
+systems and Trash cannot be saved as views.
 
 Change a saved view's filters, sort or display and **Reset**, **Save as new
 view** and **Save view** appear in the filter bar: put it back as it was, keep

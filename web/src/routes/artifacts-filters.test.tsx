@@ -1052,6 +1052,51 @@ describe('ArtifactsFiltersPage', () => {
     expect(history.location.search).not.toContain('sel=')
   })
 
+  it('lists content systems in their own tab, document types before writing styles', async () => {
+    const user = userEvent.setup()
+    const { history } = mount({
+      'GET /api/content-systems': () =>
+        json({
+          content_systems: [
+            {
+              ref: 'agnes/plain-language@1',
+              kind: 'starter',
+              content_kind: 'style',
+              title: 'Plain language',
+              purpose: 'Short sentences.',
+              publisher: 'Agnes (built in)',
+              provenance: 'built in',
+              digest: 'd1',
+              sections: [],
+            },
+            {
+              ref: 'agnes/data-report@2',
+              kind: 'starter',
+              content_kind: 'structure',
+              title: 'Data report',
+              purpose: 'Explain what the data supports.',
+              publisher: 'Agnes (built in)',
+              provenance: 'built in',
+              digest: 'd2',
+              sections: [{ id: 'lead', title: 'Lead', presence: 'required' }],
+            },
+          ],
+        }),
+    })
+    await screen.findByText('Rough notes')
+    await user.click(screen.getByRole('link', { name: /Content systems/ }))
+    await waitFor(() => expect(history.location.search).toContain('view=content-systems'))
+    const types = await screen.findByRole('region', { name: 'Document types' })
+    expect(within(types).getByText('Data report')).toBeInTheDocument()
+    expect(within(types).getByRole('link', { name: 'Open guide and example' })).toHaveAttribute(
+      'href',
+      '/artifacts/content-systems/data-report',
+    )
+    const styles = screen.getByRole('region', { name: 'Writing styles' })
+    expect(within(styles).getByText('Plain language')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Filter' })).not.toBeInTheDocument()
+  })
+
   it('Display groups the list and hides what you do not want on each row, and remembers it', async () => {
     const user = userEvent.setup()
     mount()

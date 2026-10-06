@@ -1,5 +1,14 @@
 import { Button, DropdownMenu, FormGroup, TextInput, Tooltip } from '@keboola/design'
-import { Check, ChevronDown, Layers, Palette, Pencil, Plus, Trash2 } from '@keboola/design/icons'
+import {
+  BookText,
+  Check,
+  ChevronDown,
+  Layers,
+  Palette,
+  Pencil,
+  Plus,
+  Trash2,
+} from '@keboola/design/icons'
 import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { ConfirmAction } from '../../patterns'
 import { T } from '../artifacts-preview/styles'
@@ -8,6 +17,7 @@ import {
   FACET_KEYS,
   PLACE_TITLES,
   defaultSort,
+  isLibraryView,
   nextSearch,
   selectionOf,
   type FiltersSearch,
@@ -39,7 +49,7 @@ function readViews(me: string | null): SavedView[] {
       const view = item as Partial<SavedView>
       if (typeof view.id !== 'string' || typeof view.name !== 'string') return []
       const search = viewSearch(nextSearch((view.search ?? {}) as FiltersSearch))
-      if (search.view === 'design-systems') return []
+      if (isLibraryView(search.view)) return []
       return [
         {
           id: view.id,
@@ -217,6 +227,7 @@ export interface ViewTabsProps {
 
 const UTILITY_ICONS: Partial<Record<Place, ReactNode>> = {
   'design-systems': <Palette aria-hidden size={14} />,
+  'content-systems': <BookText aria-hidden size={14} />,
   trash: <Trash2 aria-hidden size={14} />,
 }
 

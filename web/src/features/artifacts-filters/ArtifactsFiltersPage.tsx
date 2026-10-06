@@ -43,6 +43,7 @@ import {
   type DisplayPrefs,
 } from './Display'
 import { ArtifactPreview } from './ArtifactPreview'
+import { ContentSystemsList, matchesContentSystem, type ContentSystemRow } from './ContentSystems'
 import { NewArtifactButton } from './Menus'
 import type { TagCount } from './TagsField'
 import {
@@ -68,6 +69,7 @@ import {
   isFiltered,
   isSentToMe,
   listQuery,
+  isLibraryView,
   placeOf,
   placeSearch,
   searchHref,
@@ -172,9 +174,7 @@ export function ArtifactsFiltersPage({
   const width = useWidth(rootRef)
   const compactTable = width !== null && width < COMPACT_TABLE_MAX
   const docked =
-    (width === null || width >= DOCK_MIN) &&
-    Boolean(search.sel) &&
-    placeOf(search) !== 'design-systems'
+    (width === null || width >= DOCK_MIN) && Boolean(search.sel) && !isLibraryView(search.view)
   const searchRef = useRef<HTMLInputElement | null>(null)
   const place = placeOf(search)
   const selectedTags = tagsOf(search)
@@ -301,17 +301,30 @@ export function ArtifactsFiltersPage({
 
   const query = listQuery(search)
   const isDesignSystems = place === 'design-systems'
+  const isContentSystems = place === 'content-systems'
+  /** A tab of what artifacts are built with, not of artifacts. */
+  const isLibrary = isDesignSystems || isContentSystems
   const list = useQuery({
     queryKey: KEYS.list(query),
     queryFn: () => api.list(query),
     placeholderData: keepPreviousData,
-    enabled: !isDesignSystems,
+    enabled: !isLibrary,
   })
   const designSystems = useQuery({
     queryKey: KEYS.designSystems,
     queryFn: api.designSystems,
     staleTime: 30_000,
   })
+  const contentSystems = useQuery({
+    queryKey: KEYS.contentSystems,
+    queryFn: api.contentSystems,
+    enabled: isContentSystems,
+    staleTime: 5 * 60_000,
+  })
+  const allContentSystems: ContentSystemRow[] =
+    (contentSystems.data as { content_systems?: ContentSystemRow[] } | undefined)
+      ?.content_systems ?? []
+  const contentSystemRows = allContentSystems.filter((row) => matchesContentSystem(row, search.q))
   const allDesignSystems: DesignSystemRow[] = designSystems.data?.data ?? []
   const designSystemRows = allDesignSystems.filter((row) => matchesDesignSystem(row, search.q))
   const examples = useQuery({
@@ -961,7 +974,7 @@ export function ArtifactsFiltersPage({
   const viewTabs = (
     <ViewTabs
       places={placeTabs}
-      utilities={['design-systems', 'trash']}
+      utilities={['design-systems', 'content-systems', 'trash']}
       activePlace={place}
       activeViewId={activeView?.id ?? null}
       views={savedViews.views}
@@ -974,7 +987,7 @@ export function ArtifactsFiltersPage({
       }}
       onView={openView}
       onNew={
-        isDesignSystems || place === 'trash' || nothingAtAll
+        isLibrary || place === 'trash' || nothingAtAll
           ? undefined
           : () => setEditor({ mode: 'create' })
       }
@@ -1006,7 +1019,7 @@ export function ArtifactsFiltersPage({
     />
   )
   const viewActions =
-    !isDesignSystems && place !== 'trash' && viewChanged && !editor ? (
+    !isLibrary && place !== 'trash' && viewChanged && !editor ? (
       <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1">
         {activeView ? (
           <>
@@ -1038,7 +1051,7 @@ export function ArtifactsFiltersPage({
       </span>
     ) : null
 
-  const drawerOpen = Boolean(search.sel) && !isDesignSystems
+  const drawerOpen = Boolean(search.sel) && !isLibrary
   const renderDrawer = (inSheet: boolean) =>
     drawerOpen && selectedRow ? (
       <ArtifactDrawer
@@ -1091,7 +1104,7 @@ export function ArtifactsFiltersPage({
     ) : null
 
   const bulkBar =
-    checkedRows.length > 0 && !isDesignSystems ? (
+    checkedRows.length > 0 && !isLibrary ? (
       <div
         role="region"
         aria-label="Selected artifacts"
@@ -1218,7 +1231,11 @@ export function ArtifactsFiltersPage({
               <div className="tw:min-w-0">
                 <h1 className="page-title tw:flex tw:items-baseline tw:gap-2">
                   {placeTitle}
-                  {(isDesignSystems ? designSystems.isSuccess : settled && !failed) && (
+                  {(isDesignSystems
+                    ? designSystems.isSuccess
+                    : isContentSystems
+                      ? contentSystems.isSuccess
+                      : settled && !failed) && (
                     <span
                       className="tw:whitespace-nowrap tw:text-base tw:font-medium tw:tabular-nums"
                       style={{ color: T.textMuted }}
@@ -1227,7 +1244,11 @@ export function ArtifactsFiltersPage({
                         ? search.q
                           ? `${designSystemRows.length} of ${allDesignSystems.length}`
                           : allDesignSystems.length
-                        : headingCount}
+                        : isContentSystems
+                          ? search.q
+                            ? `${contentSystemRows.length} of ${allContentSystems.length}`
+                            : allContentSystems.length
+                          : headingCount}
                     </span>
                   )}
                 </h1>
@@ -1251,7 +1272,7 @@ export function ArtifactsFiltersPage({
                     </Button>
                   )
                 : // With nothing yet, the empty state's own New artifact is the one action.
-                  narrow && !nothingAtAll && <NewArtifactButton />}
+                  !isContentSystems && narrow && !nothingAtAll && <NewArtifactButton />}
             </div>
             {viewTabs}
             {isDesignSystems && (
@@ -1308,7 +1329,41 @@ export function ArtifactsFiltersPage({
                 />
               </>
             )}
-            {!isDesignSystems && !nothingAtAll && (
+            {isContentSystems && (
+              <>
+                <div className="fbar fbar--ranked" role="group" aria-label="Find content systems">
+                  <div className="fbar__search" role="search">
+                    <SearchInput
+                      ref={searchRef}
+                      className="fbar__search-input"
+                      role="searchbox"
+                      aria-label="Search content systems"
+                      placeholder="Search content systems"
+                      aria-keyshortcuts="/"
+                      autoComplete="off"
+                      value={draft}
+                      disableDebounce
+                      allowClear
+                      onValueChange={setDraft}
+                    />
+                  </div>
+                </div>
+                <ContentSystemsList
+                  rows={contentSystemRows}
+                  state={
+                    contentSystems.isError
+                      ? 'failed'
+                      : contentSystems.isPending
+                        ? 'loading'
+                        : 'ready'
+                  }
+                  narrow={narrow}
+                  searching={Boolean(search.q)}
+                  onClearSearch={() => onSearch(placeSearch('content-systems'))}
+                />
+              </>
+            )}
+            {!isLibrary && !nothingAtAll && (
               <>
                 {!editor && (
                   <div
@@ -1417,7 +1472,7 @@ export function ArtifactsFiltersPage({
               </p>
             )}
             {bulkBar}
-            {!isDesignSystems && <div>{body()}</div>}
+            {!isLibrary && <div>{body()}</div>}
             <NewDesignSystemPanel
               key={newDesignSystemOpen ? 'open' : 'closed'}
               open={newDesignSystemOpen}

@@ -235,3 +235,12 @@ describe('display layout', () => {
     expect(isDefaultDisplay({ group: 'none', hidden: ['created'], layout: 'grid' })).toBe(false)
   })
 })
+
+describe('content systems tab', () => {
+  it('keeps only a search on the content systems tab, like design systems', async () => {
+    const { validateSearch, placeOf } = await import('./state')
+    const search = validateSearch({ view: 'content-systems', q: 'report', state: 'Final' })
+    expect(search).toEqual({ view: 'content-systems', q: 'report' })
+    expect(placeOf(search)).toBe('content-systems')
+  })
+})

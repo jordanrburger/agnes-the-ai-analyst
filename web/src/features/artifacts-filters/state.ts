@@ -3,9 +3,26 @@ import type { ArtifactRowData, ListQuery } from '../artifacts-preview/types'
 
 export type Scope = 'all' | 'mine' | 'shared' | 'instance'
 export type Sort = 'updated' | 'created' | 'title' | 'opens' | 'relevance'
-export type Place = 'all' | 'mine' | 'shared' | 'watching' | 'trash' | 'instance' | 'design-systems'
+export type Place =
+  | 'all'
+  | 'mine'
+  | 'shared'
+  | 'watching'
+  | 'trash'
+  | 'instance'
+  | 'design-systems'
+  | 'content-systems'
 
 export const DESIGN_SYSTEMS_VIEW = 'design-systems'
+export const CONTENT_SYSTEMS_VIEW = 'content-systems'
+/** Tabs that list what artifacts are built with, not artifacts: no filters,
+ *  details panel, bulk actions or saved views. */
+const LIBRARY_VIEWS = [DESIGN_SYSTEMS_VIEW, CONTENT_SYSTEMS_VIEW] as const
+type LibraryView = (typeof LIBRARY_VIEWS)[number]
+
+export function isLibraryView(view: unknown): view is LibraryView {
+  return LIBRARY_VIEWS.some((v) => v === view)
+}
 
 export const FACET_KEYS = [
   'tags',
@@ -21,7 +38,7 @@ export const FACET_KEYS = [
 export type FacetKey = (typeof FACET_KEYS)[number]
 
 export type FiltersSearch = {
-  view?: Exclude<Scope, 'all'> | typeof DESIGN_SYSTEMS_VIEW
+  view?: Exclude<Scope, 'all'> | LibraryView
   status?: 'trashed'
   q?: string
   watching?: boolean
@@ -40,6 +57,7 @@ export const PLACE_TITLES: Record<Place, string> = {
   trash: 'Trash',
   instance: 'All on instance',
   'design-systems': 'Design systems',
+  'content-systems': 'Content systems',
 }
 
 export const PLACE_DESCRIPTIONS: Record<Place, string> = {
@@ -51,6 +69,8 @@ export const PLACE_DESCRIPTIONS: Record<Place, string> = {
   instance: 'Every artifact on this instance, private ones included. Only admins see this.',
   'design-systems':
     'A design system gives artifacts a consistent look: colours, type and components, with a style guide.',
+  'content-systems':
+    'How a document is composed and written: document types give the outline, writing styles shape the sentences.',
 }
 
 export const SORT_LABELS: Record<Sort, string> = {
@@ -114,9 +134,9 @@ function joinValues(values: readonly string[]): string | undefined {
 }
 
 export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
-  if (raw.view === DESIGN_SYSTEMS_VIEW) {
+  if (isLibraryView(raw.view)) {
     const q = text(raw.q)
-    return q ? { view: DESIGN_SYSTEMS_VIEW, q } : { view: DESIGN_SYSTEMS_VIEW }
+    return q ? { view: raw.view, q } : { view: raw.view }
   }
   const out: FiltersSearch = {}
   const view = SCOPES.find((s) => s === raw.view)
@@ -179,11 +199,11 @@ export function nextSearch(next: FiltersSearch): FiltersSearch {
 }
 
 export function scopeOf(search: FiltersSearch): Scope {
-  return search.view === DESIGN_SYSTEMS_VIEW ? 'all' : (search.view ?? 'all')
+  return isLibraryView(search.view) ? 'all' : (search.view ?? 'all')
 }
 
 export function placeOf(search: FiltersSearch): Place {
-  if (search.view === DESIGN_SYSTEMS_VIEW) return 'design-systems'
+  if (isLibraryView(search.view)) return search.view
   const scope = scopeOf(search)
   if (search.status === 'trashed') return 'trash'
   if (scope !== 'all') return scope
@@ -197,6 +217,7 @@ export function placeSearch(place: Place): FiltersSearch {
     case 'shared':
     case 'instance':
     case 'design-systems':
+    case 'content-systems':
       return { view: place }
     case 'watching':
       return { watching: true }

@@ -83,6 +83,11 @@
   preview ticks cards for the same bulk actions as the list. The layout is
   kept per tab and in saved views.
 
+- **Content systems on `/artifacts-filters`.** A Content systems tab next to
+  Design systems lists the document types and writing styles you can use,
+  built in and from the Store, with a search and a link to each guide on the
+  existing content systems pages.
+
 ### Changed
 - The banner on `/artifacts` now offers both new pages as "Design A"
   (`/artifacts-preview`) and "Design B" (`/artifacts-filters`), each carrying
