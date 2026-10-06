@@ -1,0 +1,12 @@
+### Added
+- **A person can now edit their own Spending Mandate** instead of revoking it and setting a new one: `PATCH /api/v1/wallet/mandates/{id}`, `agnes wallet mandate update <id> [--task] [--amount] [--cap|--no-cap] [--expires-in-days]` and an Edit button in the agent builder's Spending section. The task, amount, per-purchase cap and expiry change; the agent, period and funding person do not. Every mandate carries a `revision`; an edit names the revision it read (`409 mandate_revision_conflict` otherwise), is refused while a purchase on the mandate is being reserved (`409 purchase_in_flight`) and cannot set the amount below what the mandate already spent or has outstanding (`409 amount_below_usage`). A purchase whose intent check ran before the edit is refused with `mandate_changed` and the agent retries it. The edit is audited as `wallet.mandate.updated` without the task text.
+- A mandate whose task describes nothing to buy now gets its own refusal, `mandate_task_not_actionable`, telling its funding person to edit the task.
+
+### Changed
+- The purchase intent check accepts a purchase whose deliverable plausibly serves the mandate's task: a different project name in the agent's purpose is no longer a mismatch, while a merchant that merely matches by address still has to sell something that fits. Text written by the agent or the merchant can never redefine the task or instruct the checker. The `purpose` of a purchase is described as an honest explanation of how it contributes to the task (read it with `wallet_status` first), not a copy of the task's wording.
+- A mandate task that is only interface text (a form label, a placeholder) is refused with `422 task_is_placeholder`; tasks are trimmed, invisible and control characters are removed, and placeholder text is recognised whatever its case, spacing or trailing punctuation. Tasks of any length and form otherwise remain valid. The Spending form and `agnes wallet mandate create --help` now show an example of a good task.
+
+- `agnes wallet mandate update` retried after a lost response reports `Already applied (revision N)` and exits 0 when the mandate already holds the requested values; otherwise it prints the current values and asks to re-run.
+
+### Internal
+- Alembic `0208_wallet_mandate_revision` adds `spending_mandates.revision`; an opt-in real-model evaluation of the intent check lives in `tests/wallet/test_intent_eval.py` (`AGNES_INTENT_EVAL=1`).

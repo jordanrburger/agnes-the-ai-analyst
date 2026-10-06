@@ -118,8 +118,10 @@ def test_cutover_from_a_pre_0206_source_carries_a_null_tier_as_available(pg_engi
     source_url = pg_engine.url.set(database=source_db)
     source = sa.create_engine(source_url)
     try:
-        command.upgrade(_alembic_config(source_url.render_as_string(hide_password=False)), BEFORE_REVISION)
+        command.upgrade(_alembic_config(source_url.render_as_string(hide_password=False)), "head")
         with source.begin() as conn:
+            conn.execute(sa.text("ALTER TABLE resource_grants ALTER COLUMN requirement DROP DEFAULT"))
+            conn.execute(sa.text("ALTER TABLE resource_grants ALTER COLUMN requirement DROP NOT NULL"))
             conn.execute(
                 sa.text(
                     "INSERT INTO user_groups (id, name, is_system, created_by) VALUES ('g1', 'Team', FALSE, 'a')"

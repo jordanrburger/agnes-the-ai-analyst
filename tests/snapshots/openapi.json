@@ -13233,6 +13233,20 @@
             ],
             "title": "Role"
           },
+          "sign_in_modes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sign In Modes"
+          },
           "slug": {
             "anyOf": [
               {
@@ -25693,6 +25707,79 @@
         "title": "MandateState",
         "type": "object"
       },
+      "MandateUpdateBody": {
+        "properties": {
+          "amount_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Usd"
+          },
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "maximum": 3650.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Days"
+          },
+          "per_purchase_cap_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Purchase Cap Usd"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "MandateUpdateBody",
+        "type": "object"
+      },
       "MandateView": {
         "properties": {
           "agent_id": {
@@ -25735,6 +25822,10 @@
           "period": {
             "title": "Period",
             "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
           },
           "revoked_by": {
             "anyOf": [
@@ -25779,7 +25870,8 @@
           "expires_at",
           "status",
           "revoked_by",
-          "created_at"
+          "created_at",
+          "revision"
         ],
         "title": "MandateView",
         "type": "object"
@@ -29846,6 +29938,16 @@
             "default": false,
             "title": "Mutating",
             "type": "boolean"
+          },
+          "sign_in": {
+            "default": "shared",
+            "enum": [
+              "shared",
+              "personal",
+              "personal_oauth"
+            ],
+            "title": "Sign In",
+            "type": "string"
           },
           "source_id": {
             "title": "Source Id",
@@ -41107,6 +41209,20 @@
               }
             ],
             "title": "Role"
+          },
+          "sign_in_modes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sign In Modes"
           },
           "slug": {
             "anyOf": [
@@ -116093,6 +116209,79 @@
           }
         },
         "summary": "Revoke Mandate",
+        "tags": [
+          "wallet-mandates"
+        ]
+      },
+      "patch": {
+        "description": "Edit your own active Spending Mandate: its task, amount, per-purchase cap or expiry.\n\n`expected_revision` is the `revision` you read; a mandate changed since answers `409\nmandate_revision_conflict`. Send only the fields to change: `per_purchase_cap_usd: null` removes the\ncap, an omitted field is kept, `expires_in_days` is an alternative to `expires_at`. The funding\nperson, agent, session and period never change. Refused while a purchase on the mandate is being\nreserved (`409 purchase_in_flight`), when the mandate is not active (`409 mandate_not_active`), when\n`amount_usd` is below what the mandate already used or has outstanding (`409 amount_below_usage`),\nfor a task that is interface text (`422 task_is_placeholder`) and for a request that changes nothing\n(`422 no_changes`). A task change, cap removal or increase, amount increase or later expiry re-checks\nyour allowance like creation does. A purchase authorized before the edit is refused with\n`mandate_changed` and the agent retries it.",
+        "operationId": "update_mandate_api_v1_wallet_mandates__mandate_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mandate_id",
+            "required": true,
+            "schema": {
+              "title": "Mandate Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MandateUpdateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MandateView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Mandate",
         "tags": [
           "wallet-mandates"
         ]

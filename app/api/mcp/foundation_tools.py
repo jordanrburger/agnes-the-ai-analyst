@@ -2493,8 +2493,9 @@ def register_foundation_tools(
         {PAID_FETCH_GUIDANCE}
 
         Set max_amount_usd to the most you will pay for this one request, and
-        state purpose and expected_deliverable truthfully: they are checked
-        against the mandate's task. Refusal reasons include no mandate,
+        state purpose and expected_deliverable truthfully, never by echoing the
+        task's wording: they are checked against the mandate's task, so call
+        wallet_status first to read it. Refusal reasons include no mandate,
         mandate or allowance exhausted, merchant blocked and over your max
         amount.
 
@@ -2508,7 +2509,7 @@ def register_foundation_tools(
         Args:
             url: HTTPS URL to fetch.
             max_amount_usd: Most you will pay for this request, e.g. "0.25".
-            purpose: Why this purchase serves the mandate's task.
+            purpose: An honest explanation of how this purchase contributes to the mandate's task; call wallet_status first to read the task.
             expected_deliverable: What the response should contain.
             method: HTTP method, default GET.
             body: Request body as UTF-8 text.
@@ -2626,7 +2627,7 @@ def register_foundation_tools(
         Args:
             adapter: The Access Adapter, e.g. "apify".
             amount_usd: Whole USD of prepaid credit to buy, e.g. "1".
-            purpose: Why this purchase serves the mandate's task.
+            purpose: An honest explanation of how this purchase contributes to the mandate's task; call wallet_status first to read the task.
             sharing: Who else may use it: "self", "everyone" or "group:<id>".
             renew_access_id: Buy the next generation of this access instead of a new one.
             idempotency_key: Key of an earlier call to retry; minted when empty.

@@ -1,0 +1,8 @@
+{
+  "headers": [
+    {
+      "source": "/(index.json|iframe.html)",
+      "headers": [{ "key": "Access-Control-Allow-Origin", "value": "*" }]
+    }
+  ]
+}

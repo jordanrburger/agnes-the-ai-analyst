@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import unicodedata
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -11,6 +12,20 @@ from src.wallet.units import atomic_to_usd, usd_to_atomic
 PERIODS = frozenset({"none", "monthly"})
 MAX_USD = Decimal(1_000_000)
 MAX_TASK_LENGTH = 2000
+TASK_EXAMPLE = "Buy hourly weather data for Prague from weather.example to feed the flood-risk dashboard"
+_PLACEHOLDER_TASKS = frozenset(
+    {
+        "what it is for",
+        "what the money is for",
+        "describe what the budget is for",
+        "what the budget is for",
+        "what should the agent buy",
+        "what should the agent be allowed to buy",
+        "task",
+        "buy market-data lookups for the weekly report",
+        TASK_EXAMPLE.casefold(),
+    }
+)
 
 
 class MandateRefused(Exception):
@@ -24,6 +39,35 @@ class MandateSpec(BaseModel):
     amount_usd: str
     task: str = Field(max_length=MAX_TASK_LENGTH)
     per_purchase_cap_usd: str | None = None
+
+
+_EDGE_PUNCTUATION = " .:?!,;\u2026\"'`-"
+
+
+def _placeholder_key(task: str) -> str:
+    key = " ".join(task.casefold().split()).strip(_EDGE_PUNCTUATION)
+    key = key.removeprefix("e.g.").strip(_EDGE_PUNCTUATION)
+    return " ".join(key.split())
+
+
+def _without_invisible(task: str) -> str:
+    return "".join(ch for ch in task if ch in "\n\t" or unicodedata.category(ch) not in ("Cc", "Cf"))
+
+
+def validate_task(task: str) -> str:
+    trimmed = _without_invisible(task).strip()
+    if not trimmed:
+        raise MandateRefused("task_required", 422)
+    if len(trimmed) > MAX_TASK_LENGTH:
+        raise MandateRefused("task_too_long", 422, f"the task is longer than {MAX_TASK_LENGTH} characters")
+    if _placeholder_key(trimmed) in _PLACEHOLDER_TASKS:
+        raise MandateRefused(
+            "task_is_placeholder",
+            422,
+            "the task is interface text, not a task; say what is bought and from whom or why, "
+            f"for example: {TASK_EXAMPLE}",
+        )
+    return trimmed
 
 
 def parse_usd(value: Any, field: str, *, allow_zero: bool = False) -> int:
@@ -73,8 +117,7 @@ def _validated_amounts(spec: MandateSpec, period: str) -> tuple[int, int | None]
         raise MandateRefused("invalid_amount", 422, "per_purchase_cap_usd exceeds amount_usd")
     if period not in PERIODS:
         raise MandateRefused("invalid_period", 422)
-    if not spec.task.strip():
-        raise MandateRefused("task_required", 422)
+    validate_task(spec.task)
     return amount, cap
 
 
@@ -140,7 +183,7 @@ def create_mandate_for(
             funding_user_id=funding_user["id"],
             agent_id=agent_id,
             session_id=session_id,
-            task=spec.task,
+            task=validate_task(spec.task),
             amount_atomic=amount,
             period=period,
             per_purchase_cap_atomic=cap,
@@ -154,6 +197,108 @@ def create_mandate_for(
         raise MandateRefused("wallet_frozen", 403) from None
     except StandingMandateExists:
         raise MandateRefused("standing_mandate_exists", 409) from None
+
+
+def _is_widening(current: dict, values: dict) -> bool:
+    if "task" in values or "expires_at" in values and values["expires_at"] > current["expires_at"]:
+        return True
+    if "amount_atomic" in values and values["amount_atomic"] > current["amount_atomic"]:
+        return True
+    if "per_purchase_cap_atomic" in values:
+        old, new = current["per_purchase_cap_atomic"], values["per_purchase_cap_atomic"]
+        return old is not None and (new is None or new > old)
+    return False
+
+
+def _edited_values(current: dict, changes: dict[str, Any], now: datetime) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    if "task" in changes:
+        values["task"] = validate_task(changes["task"])
+    if "amount_usd" in changes:
+        values["amount_atomic"] = parse_usd(changes["amount_usd"], "amount_usd")
+    if "per_purchase_cap_usd" in changes:
+        raw = changes["per_purchase_cap_usd"]
+        values["per_purchase_cap_atomic"] = None if raw is None else parse_usd(raw, "per_purchase_cap_usd")
+    if "expires_at" in changes:
+        expires = _aware(changes["expires_at"])
+        if expires <= now:
+            raise MandateRefused("expires_in_the_past", 422)
+        values["expires_at"] = expires
+    amount = values.get("amount_atomic", current["amount_atomic"])
+    cap = values["per_purchase_cap_atomic"] if "per_purchase_cap_atomic" in values else current["per_purchase_cap_atomic"]
+    if cap is not None and cap > amount:
+        raise MandateRefused("invalid_amount", 422, "per_purchase_cap_usd exceeds amount_usd")
+    return {k: v for k, v in values.items() if v != current[k]}
+
+
+def update_mandate_for(funding_user: dict, mandate_id: str, expected_revision: int, changes: dict[str, Any]) -> dict:
+    from src.repositories import wallet_repo
+    from src.repositories.wallet_pg import (
+        AllowanceFrozen,
+        AllowanceMissing,
+        AmountBelowUsage,
+        MandateNotEditable,
+        MandatePurchaseInFlight,
+        MandateRevisionConflict,
+        WalletNotActive,
+    )
+    from src.wallet.control_audit import ControlAudit
+
+    repo = wallet_repo()
+    current = repo.get_mandate(mandate_id)
+    if current is None:
+        raise MandateRefused("mandate_not_found", 404)
+    if current["funding_user_id"] != funding_user["id"]:
+        raise MandateRefused("not_mandate_owner", 403)
+    if current["revision"] != expected_revision:
+        raise MandateRefused(
+            "mandate_revision_conflict", 409, f"the mandate is now at revision {current['revision']}; reload it"
+        )
+    status = effective_status(current)
+    if status != "active":
+        raise MandateRefused("mandate_not_active", 409, f"the mandate is {status}")
+    now = datetime.now(UTC)
+    values = _edited_values(current, changes, now)
+    if not values:
+        raise MandateRefused("no_changes", 422, "nothing in the request differs from the mandate")
+    widening = _is_widening(current, values)
+    if widening:
+        _check_authority(funding_user, current["agent_id"])
+    try:
+        updated = repo.update_mandate(
+            mandate_id,
+            funding_user_id=funding_user["id"],
+            expected_revision=expected_revision,
+            values=values,
+            now=now,
+            widening=widening,
+            audit=ControlAudit(funding_user["id"], "wallet.mandate.updated", "mandate_terms", None, f"mandate:{mandate_id}"),
+        )
+    except MandateRevisionConflict as exc:
+        raise MandateRefused(
+            "mandate_revision_conflict", 409, f"the mandate is now at revision {exc.current_revision}; reload it"
+        ) from None
+    except MandateNotEditable as exc:
+        raise MandateRefused("mandate_not_active", 409, f"the mandate is {exc.status}") from None
+    except MandatePurchaseInFlight:
+        raise MandateRefused(
+            "purchase_in_flight", 409, "a purchase on this mandate is being reserved; retry in a moment"
+        ) from None
+    except AmountBelowUsage as exc:
+        raise MandateRefused(
+            "amount_below_usage",
+            409,
+            f"amount_usd cannot be below the {atomic_to_usd(exc.floor_atomic)} USD already used or outstanding",
+        ) from None
+    except AllowanceMissing:
+        raise MandateRefused("allowance_missing", 403) from None
+    except AllowanceFrozen:
+        raise MandateRefused("allowance_frozen", 403) from None
+    except WalletNotActive:
+        raise MandateRefused("wallet_frozen", 403) from None
+    if updated is None:
+        raise MandateRefused("mandate_not_found", 404)
+    return updated[1]
 
 
 def bind_mandate_to_session(
@@ -223,4 +368,5 @@ def mandate_view(row: dict) -> dict:
         "status": row["status"],
         "revoked_by": row["revoked_by"],
         "created_at": row["created_at"],
+        "revision": row["revision"],
     }

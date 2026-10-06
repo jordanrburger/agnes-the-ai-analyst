@@ -697,6 +697,49 @@ def test_a_frame_that_names_no_tool_changes_nothing():
     assert res == {"unknownKind": "Thinking…", "badTool": "Thinking…"}
 
 
+def test_the_agent_starting_up_says_so_until_the_engine_hands_the_turn_on():
+    res = _node(
+        """
+        setTurnInFlight(true, { immediate: true });
+        const el = thinkingEl;
+        noteActivityHint({ type: "activity", kind: "starting" });
+        const starting = labelText();
+        noteActivityHint({ type: "activity", kind: "thinking" });
+        out({ starting, thinking: labelText(), sameElement: thinkingEl === el, onScreen: messages.kids.length });
+        """
+    )
+    assert res == {
+        "starting": "Getting the agent ready…",
+        "thinking": "Thinking…",
+        "sameElement": True,
+        "onScreen": 1,
+    }
+
+
+def test_a_starting_phase_before_the_dots_is_what_they_say():
+    res = _node(
+        """
+        setTurnInFlight(true);
+        noteActivityHint({ type: "activity", kind: "starting" });
+        elapse();
+        out({ label: labelText() });
+        """
+    )
+    assert res["label"] == "Getting the agent ready…"
+
+
+def test_a_tool_input_frame_without_a_tool_drops_an_earlier_phase():
+    res = _node(
+        """
+        setTurnInFlight(true, { immediate: true });
+        noteActivityHint({ type: "activity", kind: "starting" });
+        noteActivityHint({ type: "activity", kind: "tool_input" });
+        out({ label: labelText() });
+        """
+    )
+    assert res["label"] == "Thinking…"
+
+
 def test_the_tool_name_reaches_the_page_as_text_never_as_markup():
     res = _node(
         """
