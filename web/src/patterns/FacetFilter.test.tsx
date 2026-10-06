@@ -224,6 +224,114 @@ describe('FacetFilter', () => {
   })
 })
 
+describe('FacetFilter — add trigger', () => {
+  function AddHarness({ initial = {} }: { initial?: FacetSelection }) {
+    const [sel, setSel] = useState<FacetSelection>(initial)
+    const menu = useFacetMenu()
+    return (
+      <>
+        <FacetChips
+          facets={facets}
+          selection={sel}
+          onChange={setSel}
+          onEdit={menu.openAt}
+          clearAll={false}
+        />
+        <FacetFilter
+          label="Filter data packages"
+          facets={facets}
+          rows={rows}
+          selection={sel}
+          onChange={setSel}
+          menu={menu}
+          trigger="add"
+        />
+      </>
+    )
+  }
+
+  it('reads "Add filter" with nothing applied and opens the same menu', () => {
+    render(<AddHarness />)
+    const add = screen.getByRole('button', { name: 'Add filter' })
+    expect(add.textContent).toContain('Add filter')
+    fireEvent.click(add)
+    expect(screen.getByRole('menu', { name: 'Filter data packages' })).toBeTruthy()
+  })
+
+  it('shrinks to an icon with no count once a filter is applied', () => {
+    render(<AddHarness initial={{ shared: ['Shared'] }} />)
+    const add = screen.getByRole('button', { name: 'Add filter' })
+    expect(add.textContent).toBe('')
+    expect(add.className).toContain('fbar-filter__add--icon')
+    expect(screen.queryByRole('button', { name: 'Filter' })).toBeNull()
+  })
+
+  it('leaves Clear all out when the chips ask for it', () => {
+    render(<AddHarness initial={{ shared: ['Shared'] }} />)
+    expect(screen.queryByRole('button', { name: 'Clear all' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Clear Sharing filter/ }))
+    expect(screen.queryByRole('button', { name: /Edit filter/ })).toBeNull()
+  })
+})
+
+describe('FacetFilter — fixed vocabulary and single choice', () => {
+  type Doc = { state: string; age: string[] }
+  const docs: Doc[] = [
+    { state: 'Draft', age: ['Today', 'This week'] },
+    { state: 'Draft', age: ['This week'] },
+  ]
+  const fixed: Facet<Doc>[] = [
+    { key: 'state', label: 'Status', values: (d) => [d.state], options: ['Draft', 'Final'] },
+    {
+      key: 'age',
+      label: 'Edited',
+      values: (d) => d.age,
+      options: ['Today', 'This week', 'Older'],
+      single: true,
+    },
+  ]
+  function FixedHarness({ onChange }: { onChange?: (next: FacetSelection) => void }) {
+    const [sel, setSel] = useState<FacetSelection>({})
+    return (
+      <FacetFilter
+        label="Filter docs"
+        facets={fixed}
+        rows={docs}
+        selection={sel}
+        onChange={(next) => {
+          setSel(next)
+          onChange?.(next)
+        }}
+        counts
+      />
+    )
+  }
+
+  it('offers every fixed value, a zero one muted but still pickable', () => {
+    const changes: FacetSelection[] = []
+    render(<FixedHarness onChange={(next) => changes.push(next)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Status/ }))
+    const final = screen.getByRole('checkbox', { name: /Final/ })
+    expect(final.closest('label')?.className).toContain('fbar-menu__opt--empty')
+    fireEvent.click(final)
+    expect(changes.at(-1)).toEqual({ state: ['Final'] })
+  })
+
+  it('keeps one value of a single-choice facet and clears it on a second click', () => {
+    const changes: FacetSelection[] = []
+    render(<FixedHarness onChange={(next) => changes.push(next)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Edited/ }))
+    expect(screen.getAllByRole('radio')).toHaveLength(3)
+    fireEvent.click(screen.getByRole('radio', { name: /Today/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /This week/ }))
+    expect(changes.at(-1)).toEqual({ age: ['This week'] })
+    fireEvent.click(screen.getByRole('radio', { name: /This week/ }))
+    expect(changes.at(-1)).toEqual({})
+  })
+})
+
 describe('menuMaxHeight', () => {
   it('leaves the CSS cap when the room below is larger', () => {
     expect(menuMaxHeight(100, 1000, 600)).toBeNull()

@@ -16,6 +16,15 @@ export interface Facet<T> {
   /** Informational: the row carries a set. Matching is the same either way. */
   multi?: boolean
   order?: readonly string[]
+  /** The facet's whole, fixed vocabulary (a status, a date range). Every one
+   *  is offered even when no row carries it right now, so the menu reads the
+   *  same each time and a value can be picked ahead of time (a saved view for
+   *  "has open comments" while there are none). Open-ended facets (tags,
+   *  people) leave it out and offer only the values their rows carry. */
+  options?: readonly string[]
+  /** One value at a time, as radios: for ranges that nest ("Today" is inside
+   *  "Last 7 days"), where ticking two would only ever mean the wider one. */
+  single?: boolean
   match?: FacetMatch
   onMatchChange?: (match: FacetMatch) => void
   matchLabel?: string
@@ -37,7 +46,7 @@ export function facetOptions<T>(
   facet: Facet<T>,
   keep: readonly string[] = [],
 ): string[] {
-  const seen = new Set<string>(keep)
+  const seen = new Set<string>([...(facet.options ?? []), ...keep])
   for (const row of rows) for (const v of facet.values(row)) if (v !== '') seen.add(v)
   const rank = (v: string) => {
     const i = facet.order?.indexOf(v) ?? -1

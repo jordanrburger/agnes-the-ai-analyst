@@ -236,3 +236,41 @@ export const Tabs: Story = {
     await expect(remote).toHaveAttribute('aria-checked', 'true')
   },
 }
+
+function ViewConditions({ onChange }: { onChange: (next: FacetSelection) => void }) {
+  const menu = useFacetMenu()
+  const [selection, setSelection] = useState<FacetSelection>({ domain: ['Sales'] })
+  const update = (next: FacetSelection) => {
+    setSelection(next)
+    onChange(next)
+  }
+  return (
+    <div className="fbar-viewbar" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <FacetChips
+        facets={DATASET_FACETS}
+        selection={selection}
+        onChange={update}
+        onEdit={menu.openAt}
+        clearAll={false}
+      />
+      <FacetFilter<Dataset>
+        label="Filter datasets"
+        facets={DATASET_FACETS}
+        rows={DATASETS}
+        selection={selection}
+        onChange={update}
+        menu={menu}
+        trigger="add"
+      />
+    </div>
+  )
+}
+
+export const AddTrigger: Story = {
+  render: (args) => <ViewConditions onChange={args.onChange} />,
+  play: async ({ canvasElement }) => {
+    const add = within(canvasElement).getByRole('button', { name: 'Add filter' })
+    await userEvent.click(add)
+    await expect(within(document.body).getByRole('menu')).toBeVisible()
+  },
+}
