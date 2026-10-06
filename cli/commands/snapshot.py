@@ -387,6 +387,7 @@ def _create_snapshot(
     from_query: str | None = None,
     ttl: str | None = None,
     quiet: bool = False,
+    refusal_hints: dict[str, str] | None = None,
 ) -> None:
     """Create-snapshot implementation (plain function, no Typer types).
 
@@ -417,6 +418,7 @@ def _create_snapshot(
             ttl=ttl,
             quiet=quiet,
             open_db=_open_duckdb,
+            refusal_hints=refusal_hints,
         )
     except SnapshotError as e:
         typer.echo(e.message, err=True)
