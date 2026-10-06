@@ -49,6 +49,14 @@
     sel.addEventListener("change", function () { if (sel.form) sel.form.submit(); });
   });
 
+  page.querySelectorAll("form.art-bar").forEach(function (form) {
+    form.addEventListener("submit", function () {
+      const search = form.querySelector("input[name=q]");
+      const sort = form.querySelector("select[name=sort]");
+      if (search && sort && search.value.trim() !== search.defaultValue.trim()) sort.disabled = true;
+    });
+  });
+
   // ── Group bands ──────────────────────────────────────────────────────
   page.querySelectorAll("[data-art-group-toggle]").forEach(function (btn) {
     btn.addEventListener("click", function () {
@@ -258,5 +266,20 @@
       const holder = remove.closest("[data-tags-for]");
       if (holder) apply(holder.dataset.tagsFor, { remove: [remove.dataset.tagRemove] });
     }
+  });
+})();
+
+(function previewBanner() {
+  const banner = document.getElementById("preview-banner");
+  if (!banner) return;
+  const key = "agnes.preview_banner." + banner.dataset.previewKey + ".v1";
+  try {
+    if (window.localStorage.getItem(key)) { banner.hidden = true; return; }
+  } catch (e) {}
+  const btn = document.getElementById("preview-banner-dismiss");
+  if (!btn) return;
+  btn.addEventListener("click", function () {
+    try { window.localStorage.setItem(key, "1"); } catch (e) {}
+    banner.hidden = true;
   });
 })();

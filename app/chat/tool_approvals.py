@@ -83,7 +83,7 @@ def _write_tool_names(server: Any) -> frozenset[str]:
     """Tools registered on a FastMCP ``server`` that do not declare
     ``readOnlyHint=True`` — the ones a gate keyed on that hint asks about."""
     tools = server._tool_manager.list_tools()
-    return frozenset(t.name for t in tools if not (t.annotations and t.annotations.readOnlyHint))
+    return frozenset(t.name for t in tools if not (t.annotations and t.annotations.read_only_hint))
 
 
 @functools.lru_cache(maxsize=2)
@@ -128,8 +128,13 @@ def _passthrough_index() -> list[dict[str, Any]]:
     lists), and reach is enforced at the forward seam anyway."""
     from src.repositories import mcp_sources_repo, tool_registry_repo
     from src.repositories.tool_registry import PASSTHROUGH
+    from src.wallet.access_classify import SourceClassificationUnavailable, without_purchased
 
-    sources = {s["id"]: s for s in mcp_sources_repo().list_all(enabled_only=True)}
+    try:
+        sources = {s["id"]: s for s in without_purchased(mcp_sources_repo().list_all(enabled_only=True))}
+    except SourceClassificationUnavailable:
+        logger.warning("tool approval: source classification unavailable; no passthrough tool is approvable")
+        return []
     out: list[dict[str, Any]] = []
     for tool in tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=True):
         source = sources.get(tool.get("source_id"))

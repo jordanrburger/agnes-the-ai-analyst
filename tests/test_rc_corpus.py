@@ -5,6 +5,7 @@ import io
 import json
 import subprocess
 import zipfile
+from datetime import date, datetime, time
 from pathlib import Path
 
 import duckdb
@@ -170,6 +171,83 @@ def test_table_shape_and_checks_hold(entry: dict) -> None:
         assert str(value) == check["expect"], f"{entry['path']}: {check['sql']} gave {value}"
 
 
+@pytest.mark.parametrize("entry", [e for e in OWN if e["format"] == "xlsx"], ids=_id)
+def test_xlsx_date_columns_read_as_dates(entry: dict) -> None:
+    sheets = _corpus.xlsx_rows(_corpus.corpus_path(entry["path"]).read_bytes())
+    date_columns = 0
+    for name, rows in sheets.items():
+        header, body = rows[0], rows[1:]
+        for index, column in enumerate(header):
+            values = [row[index] for row in body if index < len(row) and row[index] is not None]
+            named_as_date = str(column).endswith("_date") or column == "month"
+            if not named_as_date and not any(isinstance(v, date) for v in values):
+                continue
+            date_columns += 1
+            assert values, f"{entry['path']}: {name}.{column} is empty"
+            assert all(isinstance(v, date) for v in values), f"{entry['path']}: {name}.{column} holds non-date cells"
+            assert all(date(2000, 1, 1) <= v <= date(2100, 1, 1) for v in values), f"{entry['path']}: {name}.{column}"
+    assert date_columns, f"{entry['path']}: no date column to check"
+
+
+def test_xlsx_rows_reads_a_date_styled_cell_as_a_date() -> None:
+    data = _corpus.corpus_path("documents/en/kestrel-operations-workbook.xlsx").read_bytes()
+    orders = _corpus.xlsx_rows(data)["Orders"]
+    assert orders[0][1] == "order_date"
+    assert isinstance(orders[1][1], date)
+    assert isinstance(orders[1][4], int)
+    assert isinstance(orders[1][6], float)
+
+
+def _workbook(cells: list[tuple[int, str]], *, date1904: bool = False) -> bytes:
+    ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    props = '<workbookPr date1904="1"/>' if date1904 else "<workbookPr/>"
+    row = "".join(f'<c r="{chr(65 + i)}1" s="{style}"><v>{value}</v></c>' for i, (style, value) in enumerate(cells))
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(
+            "xl/workbook.xml",
+            f'<workbook xmlns="{ns}" xmlns:r="{rel}">{props}<sheets>'
+            '<sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        )
+        archive.writestr(
+            "xl/_rels/workbook.xml.rels",
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+        )
+        archive.writestr(
+            "xl/styles.xml",
+            f'<styleSheet xmlns="{ns}"><numFmts><numFmt numFmtId="164" formatCode="yyyy-mm-dd hh:mm"/>'
+            '<numFmt numFmtId="165" formatCode="0.00"/></numFmts><cellXfs><xf numFmtId="0"/>'
+            '<xf numFmtId="14"/><xf numFmtId="22"/><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs></styleSheet>',
+        )
+        archive.writestr(
+            "xl/worksheets/sheet1.xml",
+            f'<worksheet xmlns="{ns}"><sheetData><row r="1">{row}</row></sheetData></worksheet>',
+        )
+    return buffer.getvalue()
+
+
+def test_xlsx_rows_keeps_the_time_of_a_date_time_cell() -> None:
+    rows = _corpus.xlsx_rows(_workbook([(1, "46023.5"), (2, "46023.5"), (3, "46023.25"), (4, "46023.5"), (0, "7")]))
+    assert rows["S"] == [
+        [
+            date(2026, 1, 1),
+            datetime.combine(date(2026, 1, 1), time(12)),
+            datetime.combine(date(2026, 1, 1), time(6)),
+            46023.5,
+            7,
+        ]
+    ]
+    assert type(rows["S"][0][0]) is date
+
+
+def test_xlsx_rows_honours_the_1904_date_system() -> None:
+    rows = _corpus.xlsx_rows(_workbook([(1, "44561"), (2, "44561.75")], date1904=True))
+    assert rows["S"] == [[date(2026, 1, 1), datetime.combine(date(2026, 1, 1), time(18))]]
+    assert _corpus.xlsx_rows(_workbook([(1, "46023")]))["S"] == [[date(2026, 1, 1)]]
+
+
 def test_entries_filters_by_format_and_language() -> None:
     czech = _corpus.entries("documents", lang="cs")
     assert czech and all(entry["lang"] == "cs" for entry in czech)
@@ -293,3 +371,38 @@ def test_agnes_entries_come_from_agnes_manifest_only() -> None:
     merged = yaml.safe_load(_corpus.MANIFEST_PATH.read_text(encoding="utf-8")) or {}
     assert "agnes" not in merged, "the agnes section lives in agnes_manifest.yaml, not manifest.yaml"
     assert _corpus.entries("agnes") == agnes
+
+
+def _planted_records(kind: str) -> list[tuple[dict, str]]:
+    found = []
+    for entry in DOCUMENTS:
+        if entry.get("kind") != kind:
+            continue
+        lines = _corpus.corpus_path(entry["path"]).read_text(encoding="utf-8").splitlines()
+        for fact in entry["planted"]:
+            found.extend((fact, line) for line in lines if fact["token"] in line)
+    return found
+
+
+def test_planted_audit_events_name_an_actor_that_fits_the_action() -> None:
+    records = [(fact, json.loads(line)) for fact, line in _planted_records("records") if line.startswith("{")]
+    assert records
+    for fact, record in records:
+        if record["action"] == "retention.purge":
+            assert record["actor"] == "retention-job", fact["token"]
+        if record["action"].startswith("role."):
+            assert "@" in record["actor"], f"{fact['token']}: a role change needs a person, not {record['actor']}"
+
+
+def test_planted_log_notes_state_no_clock_time_other_than_their_own() -> None:
+    notes = _planted_records("log")
+    assert notes
+    for fact, line in notes:
+        stamp = line.split(" ", 1)[0]
+        clock = stamp[11:16]
+        times = [
+            w
+            for w in fact["text"].replace(",", " ").split()
+            if len(w) == 5 and w[2] == ":" and w.replace(":", "").isdigit()
+        ]
+        assert all(t == clock for t in times), f"{fact['token']}: note says {times}, line is stamped {stamp}"

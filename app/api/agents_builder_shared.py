@@ -247,7 +247,13 @@ def _classify_knowledge(ids: list[str]) -> list[tuple]:
     return out
 
 
-def _sync_builder_scope(agent_id: str, knowledge: list[str], plugins: list[str], writer_user_id: str) -> None:
+def _sync_builder_scope(
+    agent_id: str,
+    knowledge: list[str],
+    plugins: list[str],
+    writer_user_id: str,
+    connections: list[str] | None = None,
+) -> None:
     """Rewrite the agent's builder-owned ``agent_scope`` rows from a
     declaration, preserving every governance-owned row.
 
@@ -269,13 +275,16 @@ def _sync_builder_scope(agent_id: str, knowledge: list[str], plugins: list[str],
     """
 
     repo = agents_repo()
+    owned = _BUILDER_ITEM_TYPES if connections is None else _BUILDER_ITEM_TYPES | {"connection"}
     preserved = [
         (i["item_type"], i["item_id"])
         for i in repo.get_scope(agent_id)
-        if i.get("item_type") not in _BUILDER_ITEM_TYPES
+        if i.get("item_type") not in owned
     ]
     declared = _classify_knowledge(knowledge or [])
     declared += [("plugin", p.strip()) for p in (plugins or []) if (p or "").strip()]
+    if connections is not None:
+        declared += [("connection", c) for c in (_validated_connections(connections, writer_user_id) or [])]
 
     from src.agent_scope_intersection import first_inaccessible_data_item
 
@@ -356,6 +365,38 @@ def _hydrate_builder_axes(
     if not plugins:
         plugins = [r["item_id"] for r in rows if r.get("item_type") == "plugin"]
     return knowledge, plugins
+
+
+def _validated_connections(connections: list[str] | None, writer_user_id: str) -> list[str] | None:
+    if connections is None:
+        return None
+    from src.agent_scope_intersection import first_inaccessible_data_item
+    from src.repositories import mcp_sources_repo
+
+    out: list[str] = []
+    for raw in connections:
+        source_id = (raw or "").strip()
+        if not source_id or source_id in out:
+            continue
+        if mcp_sources_repo().get(source_id) is None:
+            logger.warning("agents: connection id %s matches no MCP source — not scoped", source_id)
+            continue
+        out.append(source_id)
+    offender = first_inaccessible_data_item(writer_user_id, [("connection", c) for c in out])
+    if offender is not None:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "scope_item_not_accessible",
+                "message": f"you do not currently have access to {offender[0]} '{offender[1]}' — "
+                "grant yourself access first, or ask an admin to grant it to this agent",
+            },
+        )
+    return out
+
+
+def _connection_ids(rows: list[dict]) -> list[str]:
+    return [r["item_id"] for r in rows if r.get("item_type") == "connection"]
 
 
 def _template_prefill(entity_id: str, user: dict) -> dict[str, str]:

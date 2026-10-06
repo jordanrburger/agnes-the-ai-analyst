@@ -98,6 +98,7 @@ class ChatSession:
     #: delegate child. ``ChatManager._delegation_depth_of`` treats unknown as
     #: "may not delegate" for an agent-API session, and as 0 otherwise.
     delegation_depth: Optional[int] = None
+    memory_off: Optional[bool] = None
     #: The server-owned binding of an `artifact-companion` conversation
     #: (0171): `{"artifact_id": <ref as given>, "version": int, "agent_id":
     #: <pin or None>}` — what every turn, spawn and resume of that session is

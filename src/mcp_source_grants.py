@@ -70,6 +70,10 @@ def ensure_default_mcp_source_grant(source_id: str) -> None:
     writes the row; ``ensure_grant`` is itself idempotent (INSERT-or-ignore)
     so a duplicate call is harmless.
     """
+    from src.wallet.access_classify import is_purchased_source
+
+    if is_purchased_source(source_id):
+        return
     group_id = _everyone_group_id()
     if not group_id:
         return
@@ -98,7 +102,13 @@ def seed_default_mcp_source_grants() -> None:
         return
     from src.repositories import mcp_sources_repo, resource_grants_repo
 
-    sources = mcp_sources_repo().list_all()
+    from src.wallet.access_classify import SourceClassificationUnavailable, without_purchased
+
+    try:
+        sources = without_purchased(mcp_sources_repo().list_all())
+    except SourceClassificationUnavailable:
+        logger.warning("mcp_source RBAC seed: source classification unavailable; skipping")
+        return
     if not sources:
         return
     grants_repo = resource_grants_repo()

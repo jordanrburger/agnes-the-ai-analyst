@@ -1,7 +1,13 @@
-import type { ReactNode } from 'react'
-import { KindGlyph, type DetailSection } from '../../patterns'
+import {
+  FactList,
+  IndexBody,
+  KindGlyph,
+  type Column,
+  type DetailSection,
+  type Fact,
+} from '../../patterns'
 import { deliveryLines } from './delivery'
-import type { OverviewShare, PackageOverview } from './types'
+import type { OverviewShare, OverviewTable, PackageOverview } from './types'
 
 const editHref = (packageId: string) => `/admin/data-packages/${encodeURIComponent(packageId)}/edit`
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -14,27 +20,6 @@ function ageAgo(minutes: number): string {
   if (minutes < 60) return `${minutes} min ago`
   if (minutes < 2880) return `${Math.floor(minutes / 60)} h ago`
   return `${Math.floor(minutes / 1440)} d ago`
-}
-
-function Fact({
-  label,
-  value,
-  warn,
-  id,
-}: {
-  label: string
-  value: ReactNode
-  warn?: boolean
-  id?: string
-}) {
-  return (
-    <div className="apd-fact">
-      <span className="apd-fact__k">{label}</span>
-      <span className={'apd-fact__v' + (warn ? ' is-warn' : '')} id={id}>
-        {value}
-      </span>
-    </div>
-  )
 }
 
 function ShareRow({ share, isFrom }: { share: OverviewShare; isFrom: boolean }) {
@@ -64,6 +49,81 @@ function ShareRow({ share, isFrom }: { share: OverviewShare; isFrom: boolean }) 
   )
 }
 
+const tableColumns: Column<OverviewTable>[] = [
+  {
+    id: 'table',
+    header: 'Table',
+    cell: (t) => (
+      <>
+        <strong>{t.name}</strong>
+        {t.bucket && (
+          <div className="apd-bucket">
+            <code>{t.bucket}</code>
+          </div>
+        )}
+        {t.missing && <div className="apd-missing">no longer in the table registry</div>}
+      </>
+    ),
+  },
+  {
+    id: 'mode',
+    header: 'Mode',
+    className: 'apd-mode',
+    cell: (t) => (
+      <>
+        {t.mode.label}
+        <code>{t.mode.word}</code>
+      </>
+    ),
+  },
+  {
+    id: 'synced',
+    header: 'Synced',
+    className: 'apd-synced',
+    cell: (t) =>
+      t.age_minutes != null ? ageAgo(t.age_minutes) : <span className="apd-nil">never</span>,
+  },
+]
+
+function glanceFacts(overview: PackageOverview): Fact[] {
+  const {
+    package: pkg,
+    tables,
+    sharing,
+    source_types,
+    delivery,
+    newest_sync_age_minutes,
+  } = overview
+  return [
+    { label: 'Source', value: source_types.length ? source_types.join(', ') : '—' },
+    { label: 'Tables', value: tables.length, tone: tables.length === 0 ? 'warn' : undefined },
+    { label: 'Category', value: pkg.category || '—' },
+    { label: 'Status', value: pkg.status || 'prod' },
+    {
+      label: 'Freshness',
+      value: newest_sync_age_minutes == null ? 'never synced' : ageAgo(newest_sync_age_minutes),
+    },
+    {
+      id: 'apd-fact-groups',
+      label: 'Shared with',
+      tone: sharing.length === 0 ? 'warn' : undefined,
+      value: plural(sharing.length, 'group', 'groups'),
+    },
+    {
+      id: 'apd-fact-reach',
+      label: 'Reaches',
+      tone: delivery.withheld ? 'warn' : undefined,
+      value:
+        delivery.withheld === 'hidden'
+          ? 'Nobody — draft'
+          : delivery.withheld === 'undeliverable'
+            ? 'Nobody yet — coming soon'
+            : `${delivery.auto_people} automatically`,
+    },
+    ...(pkg.owner_name ? [{ label: 'Owner', value: pkg.owner_name }] : []),
+  ]
+}
+
 /** Tables + Sharing (with the delivery read-out inside it) — the left,
     "things you act on" column of admin_package_detail.html's `.apd-cols`. */
 export function mainSections(overview: PackageOverview): DetailSection[] {
@@ -87,45 +147,14 @@ export function mainSections(overview: PackageOverview): DetailSection[] {
       ),
       body:
         tables.length > 0 ? (
-          <div className="apd-tablewrap data-table-wrap">
-            <table className="ds-table">
-              <thead>
-                <tr>
-                  <th>Table</th>
-                  <th>Mode</th>
-                  <th>Synced</th>
-                </tr>
-              </thead>
-              <tbody>
-                {tables.map((t) => (
-                  <tr key={t.id}>
-                    <td>
-                      <strong>{t.name}</strong>
-                      {t.bucket && (
-                        <div className="apd-bucket">
-                          <code>{t.bucket}</code>
-                        </div>
-                      )}
-                      {t.missing && (
-                        <div className="apd-missing">no longer in the table registry</div>
-                      )}
-                    </td>
-                    <td className="apd-mode">
-                      {t.mode.label}
-                      <code>{t.mode.word}</code>
-                    </td>
-                    <td className="apd-synced">
-                      {t.age_minutes != null ? (
-                        ageAgo(t.age_minutes)
-                      ) : (
-                        <span className="apd-nil">never</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <IndexBody
+            columns={tableColumns}
+            rows={tables}
+            rowKey={(t) => t.id}
+            state="ready"
+            tableClassName="ds-table"
+            messages={{ loading: null, empty: null }}
+          />
         ) : (
           <div className="dsec-empty" id="apd-empty">
             {/* The space stands in for the Jinja template's line break between the two; without
@@ -179,51 +208,12 @@ export function mainSections(overview: PackageOverview): DetailSection[] {
 
 /** At a glance + Appears as — the right, "standing facts" column. */
 export function asideSections(overview: PackageOverview): DetailSection[] {
-  const {
-    package: pkg,
-    tables,
-    sharing,
-    source_types,
-    delivery,
-    newest_sync_age_minutes,
-  } = overview
+  const pkg = overview.package
   return [
     {
       id: 'apd-glance',
       title: 'At a glance',
-      body: (
-        <div className="apd-facts">
-          <Fact label="Source" value={source_types.length ? source_types.join(', ') : '—'} />
-          <Fact label="Tables" value={tables.length} warn={tables.length === 0} />
-          <Fact label="Category" value={pkg.category || '—'} />
-          <Fact label="Status" value={pkg.status || 'prod'} />
-          <Fact
-            label="Freshness"
-            value={
-              newest_sync_age_minutes == null ? 'never synced' : ageAgo(newest_sync_age_minutes)
-            }
-          />
-          <Fact
-            id="apd-fact-groups"
-            label="Shared with"
-            warn={sharing.length === 0}
-            value={plural(sharing.length, 'group', 'groups')}
-          />
-          <Fact
-            id="apd-fact-reach"
-            label="Reaches"
-            warn={Boolean(delivery.withheld)}
-            value={
-              delivery.withheld === 'hidden'
-                ? 'Nobody — draft'
-                : delivery.withheld === 'undeliverable'
-                  ? 'Nobody yet — coming soon'
-                  : `${delivery.auto_people} automatically`
-            }
-          />
-          {pkg.owner_name && <Fact label="Owner" value={pkg.owner_name} />}
-        </div>
-      ),
+      body: <FactList facts={glanceFacts(overview)} />,
     },
     {
       id: 'apd-appears-as',

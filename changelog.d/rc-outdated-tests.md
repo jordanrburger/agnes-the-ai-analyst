@@ -1,0 +1,2 @@
+### Internal
+- Bring three `tests/remote` checks up to date with the product: the switch sweep now covers `artifacts_list_preview`, `claude_http_mcp` and `mcp_fast_start_windows` and excludes `session_analysis`, `session_analysis_clustering` and `wallet` with their reasons; chat turns recognize the named `rate_limited` refusal, and C5-001 waits out the burst limit (capped by `AGNES_RC_RATE_LIMIT_RETRY_MAX_S`) and resends once before it gives up; the Files drawer check now expects a chat's own uploads under `uploads/` and asserts that an unrelated chat does not list them.

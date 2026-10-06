@@ -70,6 +70,11 @@ class NotFound(_Coded):
     STATUS = 404
 
 
+class StoreUnavailable(_Coded):
+    CODE = "storage_unavailable"
+    STATUS = 503
+
+
 class Finalized(_Coded):
     """The artifact is ``final``: versions, comments and content are frozen."""
 
@@ -154,6 +159,31 @@ class DesignSystemInvalid(_Coded):
 
     CODE = "design_system_invalid"
     STATUS = 422
+
+
+class DesignSystemUnavailable(_Coded):
+    CODE = "design_system_unavailable"
+    STATUS = 409
+
+
+class ContentSystemInvalid(_Coded):
+    CODE = "content_system_invalid"
+    STATUS = 422
+
+
+class ContentSystemUnavailable(_Coded):
+    CODE = "content_system_unavailable"
+    STATUS = 409
+
+
+class WritingStyleInvalid(_Coded):
+    CODE = "writing_style_invalid"
+    STATUS = 422
+
+
+class WritingStyleUnavailable(_Coded):
+    CODE = "writing_style_unavailable"
+    STATUS = 409
 
 
 class InvalidContent(_Coded):
@@ -245,6 +275,21 @@ class MentionNotAllowed(_Coded):
         ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
 
 
+class RequestClosed(_Coded):
+    CODE = "request_closed"
+    STATUS = 409
+
+
+class RequestDeclinedRecently(_Coded):
+    CODE = "request_declined_recently"
+    STATUS = 409
+
+
+class MessageTooLong(_Coded):
+    CODE = "message_too_long"
+    STATUS = 422
+
+
 #: ``code -> HTTP status`` for every cataloged failure, so a router can map a
 #: code it received over a boundary (CLI, MCP) back to a status without
 #: re-deriving the table. Built from the subclasses so the two cannot drift.
@@ -263,12 +308,21 @@ CODE_STATUS: dict[str, int] = {
         PasswordWrong,
         PasswordRequiresPublicLink,
         DesignSystemInvalid,
+        DesignSystemUnavailable,
+        ContentSystemInvalid,
+        ContentSystemUnavailable,
+        WritingStyleInvalid,
+        WritingStyleUnavailable,
         InvalidContent,
         BuildFailed,
         StorageFailed,
+        StoreUnavailable,
         QueriesUnavailable,
         BaseNotHead,
         InsufficientLevel,
         MentionNotAllowed,
+        RequestClosed,
+        RequestDeclinedRecently,
+        MessageTooLong,
     )
 }

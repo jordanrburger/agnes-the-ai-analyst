@@ -26,8 +26,9 @@ same rows.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from collections.abc import Iterable, Sequence
+from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import uuid4
 
 import sqlalchemy as sa
@@ -56,7 +57,7 @@ _INSERT_COLUMNS: Sequence[str] = (
 #: Defaults for the columns a caller may legitimately not know. They mirror
 #: the table's own server defaults so a row written through this repository
 #: and a row written by raw SQL are indistinguishable.
-_INSERT_DEFAULTS: Dict[str, Any] = {
+_INSERT_DEFAULTS: dict[str, Any] = {
     "session_id": None,
     "user_id": None,
     "surface": "claude_code",
@@ -78,7 +79,7 @@ _CHUNK_ROWS = 500
 _TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
 
 
-def _coerce_dt(value: Any) -> Optional[datetime]:
+def _coerce_dt(value: Any) -> datetime | None:
     """Normalize a timestamp to a ``datetime``, accepting ISO-8601 text.
 
     The Claude Code processor reads the jsonl event ``timestamp`` verbatim —
@@ -93,7 +94,7 @@ def _coerce_dt(value: Any) -> Optional[datetime]:
     raise TypeError(f"occurred_at must be a datetime or an ISO-8601 string, got {type(value).__name__}")
 
 
-def _decode_row(row: Dict[str, Any]) -> Dict[str, Any]:
+def _decode_row(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
     for key in ("occurred_at", "extracted_at"):
         if out.get(key) is not None:
@@ -107,7 +108,7 @@ class UsageTurnsPgRepository:
 
     # ------------------------------------------------------------------ write
 
-    def insert_batch(self, rows: Iterable[Dict[str, Any]]) -> int:
+    def insert_batch(self, rows: Iterable[dict[str, Any]]) -> int:
         """Store turns; returns how many were actually NEW.
 
         Keys are column names; only ``session_file`` and ``turn_uuid`` are
@@ -123,36 +124,125 @@ class UsageTurnsPgRepository:
         materialized = [dict(r) for r in rows]
         if not materialized:
             return 0
+        with self._engine.begin() as conn:
+            return self._insert(conn, materialized)
 
+    def supersede_for_session_file(
+        self,
+        session_file: str,
+        rows: Iterable[dict[str, Any]],
+        *,
+        surface: str,
+        processor_version: int,
+        user_id: str | None = None,
+    ) -> dict[str, Any]:
+        materialized = [dict(r) for r in rows]
+        for row in materialized:
+            if row.get("session_file") != session_file or not row.get("turn_uuid"):
+                raise ValueError(f"every row must carry a 'turn_uuid' and session_file={session_file!r}")
+            if row.get("surface", _INSERT_DEFAULTS["surface"]) != surface:
+                raise ValueError(f"every row must be on surface {surface!r}")
+        with self._engine.begin() as conn:
+            elsewhere: set[str] = set()
+            if user_id is not None:
+                conn.execute(
+                    sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                    {"key": f"usage_turns:{user_id}"},
+                )
+                elsewhere = self._recorded_elsewhere(
+                    conn, session_file, [row["turn_uuid"] for row in materialized], user_id=user_id, surface=surface
+                )
+            kept = [row for row in materialized if row["turn_uuid"] not in elsewhere]
+            removed = conn.execute(
+                sa.text(
+                    "DELETE FROM usage_turns WHERE session_file = :session_file AND surface = :surface "
+                    "AND ((processor_version < :processor_version AND turn_uuid <> ALL(CAST(:keep AS text[]))) "
+                    "OR turn_uuid = ANY(CAST(:elsewhere AS text[]))) RETURNING 1"
+                ),
+                {
+                    "session_file": session_file,
+                    "surface": surface,
+                    "processor_version": processor_version,
+                    "keep": [row["turn_uuid"] for row in kept],
+                    "elsewhere": sorted(elsewhere),
+                },
+            ).fetchall()
+            inserted = self._insert(conn, kept)
+        return {"inserted": inserted, "removed": len(removed), "elsewhere": sorted(elsewhere)}
+
+    def turns_recorded_elsewhere(
+        self, session_file: str, turn_uuids: Iterable[str], *, user_id: str, surface: str
+    ) -> set[str]:
+        with self._engine.connect() as conn:
+            return self._recorded_elsewhere(conn, session_file, list(turn_uuids), user_id=user_id, surface=surface)
+
+    def _recorded_elsewhere(
+        self, conn: sa.Connection, session_file: str, turn_uuids: list[str], *, user_id: str, surface: str
+    ) -> set[str]:
+        if not turn_uuids:
+            return set()
+        holders = conn.execute(
+            sa.text(
+                'SELECT turn_uuid, MIN(session_file COLLATE "C") FILTER (WHERE session_file <> :session_file) AS other, '
+                "       BOOL_OR(session_file = :session_file) AS held_here "
+                "FROM usage_turns WHERE user_id = :user_id AND surface = :surface "
+                "AND turn_uuid = ANY(CAST(:turn_uuids AS text[])) GROUP BY turn_uuid"
+            ),
+            {"session_file": session_file, "user_id": user_id, "surface": surface, "turn_uuids": turn_uuids},
+        ).all()
+        return {
+            turn_uuid
+            for turn_uuid, other, held_here in holders
+            if other is not None and (not held_here or other < session_file)
+        }
+
+    def _insert(self, conn: sa.Connection, materialized: list[dict[str, Any]]) -> int:
         inserted = 0
         columns = ", ".join(_INSERT_COLUMNS)
-        with self._engine.begin() as conn:
-            for start in range(0, len(materialized), _CHUNK_ROWS):
-                chunk = materialized[start : start + _CHUNK_ROWS]
-                params: Dict[str, Any] = {}
-                tuples: List[str] = []
-                for i, row in enumerate(chunk):
-                    if not row.get("session_file") or not row.get("turn_uuid"):
-                        raise ValueError("usage_turns rows require both 'session_file' and 'turn_uuid'")
-                    values = {**_INSERT_DEFAULTS, **row}
-                    values["id"] = row.get("id") or str(uuid4())
-                    values["occurred_at"] = _coerce_dt(values.get("occurred_at"))
-                    tuples.append("(" + ", ".join(f":{c}_{i}" for c in _INSERT_COLUMNS) + ")")
-                    for column in _INSERT_COLUMNS:
-                        params[f"{column}_{i}"] = values[column]
-                result = conn.execute(
-                    sa.text(
-                        f"INSERT INTO usage_turns ({columns}) VALUES {', '.join(tuples)} "
-                        "ON CONFLICT (session_file, turn_uuid) DO NOTHING RETURNING id"
-                    ),
-                    params,
-                )
-                inserted += len(result.fetchall())
+        for start in range(0, len(materialized), _CHUNK_ROWS):
+            chunk = materialized[start : start + _CHUNK_ROWS]
+            params: dict[str, Any] = {}
+            tuples: list[str] = []
+            for i, row in enumerate(chunk):
+                if not row.get("session_file") or not row.get("turn_uuid"):
+                    raise ValueError("usage_turns rows require both 'session_file' and 'turn_uuid'")
+                values = {**_INSERT_DEFAULTS, **row}
+                values["id"] = row.get("id") or str(uuid4())
+                values["occurred_at"] = _coerce_dt(values.get("occurred_at"))
+                tuples.append("(" + ", ".join(f":{c}_{i}" for c in _INSERT_COLUMNS) + ")")
+                for column in _INSERT_COLUMNS:
+                    params[f"{column}_{i}"] = values[column]
+            result = conn.execute(
+                sa.text(
+                    f"INSERT INTO usage_turns ({columns}) VALUES {', '.join(tuples)} "
+                    "ON CONFLICT (session_file, turn_uuid) DO NOTHING RETURNING id"
+                ),
+                params,
+            )
+            inserted += len(result.fetchall())
         return inserted
+
+    def delete_for_session_files(self, session_files: Sequence[str]) -> int:
+        wanted = [f for f in dict.fromkeys(session_files) if f]
+        if not wanted:
+            return 0
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("DELETE FROM usage_turns WHERE session_file = ANY(:files)"),
+                {"files": wanted},
+            )
+        return result.rowcount or 0
+
+    def delete_for_user(self, user_id: str) -> int:
+        if not user_id:
+            return 0
+        with self._engine.begin() as conn:
+            result = conn.execute(sa.text("DELETE FROM usage_turns WHERE user_id = :uid"), {"uid": user_id})
+        return result.rowcount or 0
 
     # ------------------------------------------------------------------- read
 
-    def list_for_session_file(self, session_file: str) -> List[Dict[str, Any]]:
+    def list_for_session_file(self, session_file: str) -> list[dict[str, Any]]:
         """Every recorded turn of one session, oldest first.
 
         Turns with no ``occurred_at`` sort last (they cannot be placed in the
@@ -173,7 +263,7 @@ class UsageTurnsPgRepository:
             )
         return [_decode_row(dict(r)) for r in rows]
 
-    def cache_totals_for_session_file(self, session_file: str) -> Dict[str, int]:
+    def cache_totals_for_session_file(self, session_file: str) -> dict[str, int]:
         """``{"cache_read_tokens": int, "cache_creation_tokens": int}`` for one
         session.
 
@@ -201,8 +291,8 @@ class UsageTurnsPgRepository:
         }
 
     def totals_for_user(
-        self, user_id: Optional[str], since_days: Optional[int] = None, *, since: Optional[datetime] = None
-    ) -> Dict[str, Any]:
+        self, user_id: str | None, since_days: int | None = None, *, since: datetime | None = None
+    ) -> dict[str, Any]:
         """Token totals plus a per-model breakdown.
 
         ``user_id=None`` means instance-wide (admin surfaces only — the
@@ -222,7 +312,7 @@ class UsageTurnsPgRepository:
         groups under ``model=None`` and still counts in the headline totals.
         """
         where = ["TRUE"]
-        params: Dict[str, Any] = {}
+        params: dict[str, Any] = {}
         if user_id is not None:
             where.append("user_id = :user_id")
             params["user_id"] = user_id
@@ -234,7 +324,7 @@ class UsageTurnsPgRepository:
             params["since"] = since
         elif since_days is not None:
             where.append("occurred_at >= :since")
-            params["since"] = datetime.now(timezone.utc) - timedelta(days=since_days)
+            params["since"] = datetime.now(UTC) - timedelta(days=since_days)
         clause = " AND ".join(where)
 
         sums = ", ".join(f"COALESCE(SUM({c}), 0) AS {c}" for c in _TOKEN_COLUMNS)
@@ -257,12 +347,12 @@ class UsageTurnsPgRepository:
         by_model = [
             {"model": r["model"], **{c: int(r[c]) for c in _TOKEN_COLUMNS}, "turns": int(r["turns"])} for r in rows
         ]
-        totals: Dict[str, Any] = {c: sum(m[c] for m in by_model) for c in _TOKEN_COLUMNS}
+        totals: dict[str, Any] = {c: sum(m[c] for m in by_model) for c in _TOKEN_COLUMNS}
         totals["turns"] = sum(m["turns"] for m in by_model)
         totals["by_model"] = by_model
         return totals
 
-    def totals_by_model_for_users(self, since: datetime, user_ids: Sequence[str]) -> List[Dict[str, Any]]:
+    def totals_by_model_for_users(self, since: datetime, user_ids: Sequence[str]) -> list[dict[str, Any]]:
         """Per-``(user, model)`` token sums for a whole page of users, in ONE
         query.
 

@@ -13,8 +13,9 @@ placeholder with an inert, non-public default, defaulted again by Compose's
 1. The default address is non-public and distinct from every other block's —
    a resolvable default would drive an ACME issuance on every deployment.
 2. No explicit `tls` directive — automatic HTTPS picks the issuer per name
-   (public ACME for a real host, internal for the inert default). Same reason
-   as the alias block (see its comments).
+   (public ACME for a real host, internal for the inert default). In PKI mode
+   the primary block's loaded certificate covers the reader host when the
+   rotator's CSR carries it as a SAN (docs/adr/0009).
 3. No framing / CSP / sniffing headers set by the proxy. The app sets the
    reader host's whole header posture itself (`app/artifacts/headers.py`), and
    Caddy's `header` SETS values — a copied `X-Frame-Options "DENY"` would break
@@ -32,6 +33,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -80,10 +82,18 @@ def test_no_explicit_tls_directive():
     directives = _directives(_artifacts_block(_CADDYFILE.read_text()))
     assert "CADDY_TLS" not in directives
     assert not re.search(r"^\s*tls\b", directives, re.MULTILINE), (
-        "no `tls` directive — a pinned issuer loops on the inert default, and the "
-        "reader host needs an ordinary per-name certificate, not on-demand"
+        "no `tls` directive — a pinned issuer loops on the inert default, and in PKI "
+        "mode Caddy serves the reader host from the primary block's loaded certificate "
+        "once its SANs cover it"
     )
     assert "on_demand" not in directives
+
+
+def test_rotator_adds_the_reader_host_to_the_csr_subject_alt_names():
+    script = (_ROOT / "scripts" / "ops" / "agnes-tls-rotate.sh").read_text()
+    assert "AGNES_ARTIFACTS_HOST" in script
+    assert "DOMAIN_ALIAS" in script
+    assert "desired_sans" in script
 
 
 def test_proxy_does_not_set_the_apps_security_headers():
@@ -228,3 +238,57 @@ def test_startup_writes_the_full_artifacts_env_when_set():
     # script (a stray backtick or `$` in its comments would).
     r = subprocess.run(["bash", "-n"], input=rendered, capture_output=True, text=True, check=False)
     assert r.returncode == 0, r.stderr
+
+
+def _gcs_rendered() -> str:
+    return _render(
+        artifacts_host="hub.agnes.example.com",
+        artifacts_bucket="agnes-acme-artifacts",
+        artifacts_prefix="agnes/artifacts/agnes-prod",
+        artifacts_store_backend="gcs",
+    )
+
+
+def test_startup_writes_no_s3_key_lines_for_the_gcs_backend():
+    rendered = _gcs_rendered()
+    assert "AGNES_ARTIFACTS_OBJECT_STORE_BUCKET=agnes-acme-artifacts" in rendered
+    assert "AGNES_ARTIFACTS_OBJECT_STORE_PREFIX=agnes/artifacts/agnes-prod" in rendered
+    for absent in ("_ENDPOINT_URL=", "_REGION=", "_ACCESS_KEY_ENV=", "_SECRET_KEY_ENV="):
+        assert f"AGNES_ARTIFACTS_OBJECT_STORE{absent}" not in rendered
+    r = subprocess.run(["bash", "-n"], input=rendered, capture_output=True, text=True, check=False)
+    assert r.returncode == 0, r.stderr
+
+
+def test_startup_leaves_the_backend_alone_on_a_vm_without_artifacts():
+    assert "artifacts.object_store.backend" not in _render()
+
+
+def _backend_writer(rendered: str, backend: str) -> str:
+    marker = f'"$INSTANCE_YAML" "{backend}" <<\'PY\'\n'
+    start = rendered.index(marker) + len(marker)
+    return rendered[start : rendered.index("\nPY\n", start)]
+
+
+@pytest.mark.parametrize("backend", ["gcs", "s3"])
+def test_the_backend_writer_sets_only_the_backend_key(tmp_path, backend):
+    yaml = pytest.importorskip("yaml")
+    rendered = _render(
+        artifacts_host="hub.agnes.example.com",
+        artifacts_bucket="agnes-acme-artifacts",
+        artifacts_prefix="agnes/artifacts/agnes-prod",
+        artifacts_store_backend=backend,
+    )
+    instance_yaml = tmp_path / "instance.yaml"
+    instance_yaml.write_text(
+        "database:\n  backend: side_car\n"
+        "artifacts:\n  download_mode: stream\n  object_store:\n    backend: local\n    region: eu\n"
+    )
+    script = tmp_path / "writer.py"
+    script.write_text(_backend_writer(rendered, backend))
+
+    subprocess.run([sys.executable, str(script), str(instance_yaml), backend], check=True)
+
+    assert yaml.safe_load(instance_yaml.read_text()) == {
+        "database": {"backend": "side_car"},
+        "artifacts": {"download_mode": "stream", "object_store": {"backend": backend, "region": "eu"}},
+    }

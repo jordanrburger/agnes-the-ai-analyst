@@ -18,9 +18,18 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, Iterable, List, Optional, Union
 
 import yaml
+
+from src.metric_yaml import (
+    DIRECTORY_IMPORT_SOURCE,
+    SINGLE_FILE_PRUNE_REFUSAL,
+    MetricDocument,
+    discover_metric_files,
+    load_documents,
+    parse_documents,
+)
 
 
 class MetricYamlMixin:
@@ -89,26 +98,38 @@ class MetricYamlMixin:
         pass for a complete one).
         """
         path = Path(path)
-        files: List[Path] = []
+        if prune and path.is_file():
+            raise ValueError(SINGLE_FILE_PRUNE_REFUSAL)
 
-        if path.is_file():
-            files = [path]
-        elif path.is_dir():
-            # Both extensions: a .yaml file was invisible to the import, which
-            # was merely incomplete before and is destructive now — prune reads
-            # "not in the directory" as "deleted upstream".
-            files = sorted(set(path.glob("*/*.yml")) | set(path.glob("*/*.yaml")))
+        files, skipped_files = discover_metric_files(path)
+        documents, unreadable_reads = load_documents(files)
+        report = self.reconcile_documents(
+            documents,
+            origin=str(path),
+            source=DIRECTORY_IMPORT_SOURCE,
+            source_ref=source_ref,
+            prune=prune,
+            dry_run=dry_run,
+            on_delete=on_delete,
+            unreadable=unreadable_reads,
+        )
+        report["skipped"] = [str(p) for p in skipped_files]
+        return report
 
-        if prune:
-            # --prune deletes everything in scope the input does not mention, so
-            # an input that mentions almost nothing reads as "the source dropped
-            # almost everything". These two shapes are nearly always a mistyped
-            # path instead, and the cost of that reading is the whole scope.
-            if path.is_file():
-                raise ValueError(
-                    "refusing to prune against a single file: a file describes some metrics, "
-                    "not the whole scope. Point --prune at the export directory."
-                )
+    def reconcile_documents(
+        self,
+        documents: Iterable[MetricDocument],
+        *,
+        origin: str,
+        source: str = DIRECTORY_IMPORT_SOURCE,
+        source_ref: str | None = None,
+        prune: bool = False,
+        dry_run: bool = False,
+        on_delete: Callable[[str], None] | None = None,
+        unreadable: Iterable[str] = (),
+    ) -> dict[str, list[str]]:
+        if prune and source != DIRECTORY_IMPORT_SOURCE:
+            raise ValueError(f"refusing to prune: only the '{DIRECTORY_IMPORT_SOURCE}' writer can be pruned")
 
         existing = {m["id"]: m for m in self.list()}
 
@@ -120,86 +141,12 @@ class MetricYamlMixin:
         in_scope = {
             mid
             for mid, m in existing.items()
-            if (m.get("source") or "") == "yaml_import" and (m.get("source_ref") or "") == (source_ref or "")
+            if (m.get("source") or "") == source and (m.get("source_ref") or "") == (source_ref or "")
         }
 
-        parsed: List[Dict[str, Any]] = []
-        unreadable: List[str] = []
-        for file_path in files:
-            # Infer category from parent directory name
-            category_from_dir = file_path.parent.name
-
-            try:
-                with open(file_path, "r") as f:
-                    raw = yaml.safe_load(f)
-            except yaml.YAMLError:
-                # Broken syntax is the same thing as a file that yields no
-                # metric — and far likelier in a half-written export. Recording
-                # it lets the prune guard name the file, instead of the import
-                # dying on a parser traceback partway through the directory.
-                unreadable.append(str(file_path))
-                continue
-
-            # Support both list-wrapped [{...}] and plain {...} formats
-            if isinstance(raw, list):
-                metrics_data = raw
-            elif isinstance(raw, dict):
-                metrics_data = [raw]
-            else:
-                unreadable.append(str(file_path))
-                continue
-
-            if not any(isinstance(d, dict) and d.get("name") for d in metrics_data):
-                unreadable.append(str(file_path))
-
-            for data in metrics_data:
-                if not isinstance(data, dict):
-                    continue
-
-                name = data.get("name")
-                if not name:
-                    continue
-
-                category = data.get("category") or category_from_dir
-
-                # Build id as "category/name"
-                metric_id = f"{category}/{name}"
-
-                # Map YAML 'table' -> DB 'table_name'
-                table_name = data.get("table") or data.get("table_name")
-
-                # Collect sql_by_* keys into sql_variants dict
-                # e.g. sql_by_channel → {"by_channel": "..."}
-                sql_variants: Dict[str, str] = {}
-                for key, value in data.items():
-                    if key.startswith("sql_by_"):
-                        variant_key = key[len("sql_") :]  # strip 'sql_' prefix → 'by_channel'
-                        sql_variants[variant_key] = value
-
-                parsed.append(dict(
-                    id=metric_id,
-                    name=name,
-                    display_name=data.get("display_name", name),
-                    category=category,
-                    sql=data.get("sql", ""),
-                    description=data.get("description"),
-                    type=data.get("type", "sum"),
-                    unit=data.get("unit"),
-                    grain=data.get("grain", "monthly"),
-                    table_name=table_name,
-                    tables=data.get("tables"),
-                    expression=data.get("expression"),
-                    time_column=data.get("time_column"),
-                    dimensions=data.get("dimensions"),
-                    filters=data.get("filters"),
-                    synonyms=data.get("synonyms"),
-                    notes=data.get("notes"),
-                    sql_variants=sql_variants if sql_variants else None,
-                    validation=data.get("validation"),
-                    source="yaml_import",
-                    source_ref=source_ref,
-                ))
-
+        result = parse_documents(documents)
+        unreadable = [*unreadable, *result.unreadable]
+        parsed = [dict(row, source=source, source_ref=source_ref) for row in result.rows]
         written = [row["id"] for row in parsed]
 
         # Every guard below reads only the SHAPE of the input, which is known
@@ -224,7 +171,7 @@ class MetricYamlMixin:
             # here as an empty parse, which is exactly how you tell prune to
             # delete the whole scope.
             raise ValueError(
-                f"refusing to prune: no metrics parsed from {path} — expected "
+                f"refusing to prune: no metrics parsed from {origin} — expected "
                 "<dir>/<category>/<name>.yml files with a `name:` each. Pruning on an empty "
                 "read would delete every metric this importer previously wrote."
             )
@@ -260,6 +207,7 @@ class MetricYamlMixin:
             # not abort a directory) but silence makes a partial import read as
             # a complete one.
             "unreadable": unreadable,
+            "skipped": [],
         }
 
     def export_to_yaml(self, output_dir: Union[str, Path]) -> int:

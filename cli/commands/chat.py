@@ -391,20 +391,24 @@ def chat_upload(
         _fail(resp)
 
     body = resp.json()
+    table_missing = as_table is not None and not body.get("table_name")
     if as_json:
         typer.echo(json.dumps(body, indent=2))
-        return
-
-    typer.echo(f"Uploaded: {body.get('filename')}  ({body.get('size_bytes', 0):,} bytes)")
-    if body.get("table_name"):
-        typer.echo(f"  Registered as table: {body['table_name']}")
-    typer.echo(f"  Workspace path: {body.get('workspace_path')}")
-    hint = body.get("hint")
-    if hint:
-        typer.echo(f"  Hint: {hint}")
-    warning = body.get("delivery_warning")
-    if warning:
-        typer.echo(f"  Warning: {warning}")
+    else:
+        typer.echo(f"Uploaded: {body.get('filename')}  ({body.get('size_bytes', 0):,} bytes)")
+        if body.get("table_name"):
+            typer.echo(f"  Registered as table: {body['table_name']}")
+        typer.echo(f"  Workspace path: {body.get('workspace_path')}")
+        hint = body.get("hint")
+        if hint:
+            typer.echo(f"  Hint: {hint}")
+        warning = body.get("delivery_warning")
+        if warning:
+            typer.echo(f"  Warning: {warning}")
+    if table_missing:
+        reason = body.get("registration_error") or "the server did not register it"
+        typer.echo(f"The file was uploaded, but table '{as_table}' was not registered: {reason}", err=True)
+        raise typer.Exit(1)
 
 
 def _guess_content_type(path: Path) -> str:
@@ -2497,6 +2501,7 @@ _TOOL_LABELS: dict[str, str] = {
     "Write": "Writing a file",
     "Edit": "Editing a file",
     "Glob": "Listing files",
+    "remember": "Proposing a note",
     "Grep": "Searching files",
     # Both names of the SDK's subagent-dispatch tool: `Task` is what the engine
     # puts in the SDK's tool list, `Agent` what the model emits when it calls it.
@@ -2521,6 +2526,10 @@ _TOOL_LABELS: dict[str, str] = {
     "fact_edges": "Listed relationships",
     "fact_claims": "Read the evidence",
     "delegate_to_agent": "Delegating to another agent",
+    "wallet_discover": "Search paid services (x402 catalog)",
+    "wallet_paid_fetch": "Buy with company wallet",
+    "paid_fetch": "Buy with company wallet",
+    "wallet_status": "Check my spending budget",
 }
 
 # Twin of chat.js's `_BASH_COMMAND_LABELS` — order matters, first prefix

@@ -538,3 +538,13 @@ def test_concurrency_cap_never_returns_a_boot_value_that_refuses_everyone(tmp_pa
     _reset_instance_config_cache()
     assert concurrency_cap(ChatConfig(concurrency_per_user=0)) == DEFAULT_CONCURRENCY_PER_USER
     assert concurrency_cap(ChatConfig(concurrency_per_user=-5)) == DEFAULT_CONCURRENCY_PER_USER
+
+
+def test_kai_max_total_sandboxes_defaults_and_overrides(tmp_path: Path):
+    yaml = tmp_path / "instance.yaml"
+    yaml.write_text("instance_name: test\n")
+    assert load_chat_config(yaml).kai_max_total_sandboxes == 20
+    yaml.write_text("chat:\n  kai_max_total_sandboxes: 7\n")
+    assert load_chat_config(yaml).kai_max_total_sandboxes == 7
+    yaml.write_text("chat:\n  kai_max_total_sandboxes: 0\n")
+    assert load_chat_config(yaml).kai_max_total_sandboxes == 0

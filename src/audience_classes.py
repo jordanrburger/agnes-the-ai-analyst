@@ -204,3 +204,14 @@ def audience_classes_for_caller(caller: Any, collection_ids: Iterable[str]) -> D
             # nothing in it, same shape as a plain user in no class).
             result[collection_id] = frozenset()
     return result
+
+
+def audience_classes_readable_by_caller(caller: Any, collection_ids: Iterable[str]) -> Dict[str, FrozenSet[str]]:
+    held_by_collection = audience_classes_for_caller(caller, collection_ids)
+    class_map = audience_class_map()
+    readable: Dict[str, FrozenSet[str]] = {}
+    for collection_id, held in held_by_collection.items():
+        ordered_names = [name for name, _ in class_map.get(collection_id, [])]
+        best_rank = min((idx for idx, name in enumerate(ordered_names) if name in held), default=None)
+        readable[collection_id] = frozenset() if best_rank is None else frozenset(ordered_names[best_rank:])
+    return readable

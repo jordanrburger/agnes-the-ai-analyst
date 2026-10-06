@@ -610,7 +610,7 @@
 {"event_id": "evt-000610", "ts": "2026-09-12T23:42:20Z", "actor": "priya.natarajan@example.com", "action": "export.create", "target": "atlas/catalog", "outcome": "allowed", "detail": null}
 {"event_id": "evt-000611", "ts": "2026-09-13T00:04:28Z", "actor": "tomas.reyes@example.com", "action": "retention.purge", "target": "ledger/customers", "outcome": "allowed", "detail": null}
 {"event_id": "evt-000612", "ts": "2026-09-13T00:33:44Z", "actor": "priya.natarajan@example.com", "action": "dataset.update", "target": "atlas/catalog", "outcome": "allowed", "detail": "part of the quarterly access review"}
-{"event_id": "evt-000613", "ts": "2026-09-13T01:13:01Z", "actor": "hopper-scheduler", "action": "retention.purge", "target": "ledger/customers", "outcome": "allowed", "detail": "Audit note KESTREL-6486: the retention job purged 3,112 expired export archives."}
+{"event_id": "evt-000613", "ts": "2026-09-13T01:13:01Z", "actor": "retention-job", "action": "retention.purge", "target": "ledger/customers", "outcome": "allowed", "detail": "Audit note KESTREL-6486: the retention job purged 3,112 expired export archives."}
 {"event_id": "evt-000614", "ts": "2026-09-13T01:32:25Z", "actor": "priya.natarajan@example.com", "action": "dataset.read", "target": "pulse/weekly-report", "outcome": "allowed", "detail": "part of the quarterly access review"}
 {"event_id": "evt-000615", "ts": "2026-09-13T02:10:15Z", "actor": "retention-job", "action": "export.create", "target": "atlas/catalog", "outcome": "allowed", "detail": null}
 {"event_id": "evt-000616", "ts": "2026-09-13T02:27:44Z", "actor": "tomas.reyes@example.com", "action": "dataset.update", "target": "atlas/catalog", "outcome": "allowed", "detail": null}
@@ -1331,7 +1331,7 @@
 {"event_id": "evt-001331", "ts": "2026-09-27T04:13:54Z", "actor": "kwame.osei@example.com", "action": "dataset.update", "target": "atlas/catalog", "outcome": "allowed", "detail": "automated by policy"}
 {"event_id": "evt-001332", "ts": "2026-09-27T04:39:57Z", "actor": "tomas.reyes@example.com", "action": "report.schedule", "target": "pulse/weekly-report", "outcome": "allowed", "detail": "scheduled change"}
 {"event_id": "evt-001333", "ts": "2026-09-27T05:05:42Z", "actor": "hopper-scheduler", "action": "report.schedule", "target": "atlas/catalog", "outcome": "denied", "detail": "reviewed by the security working group"}
-{"event_id": "evt-001334", "ts": "2026-09-27T05:42:56Z", "actor": "retention-job", "action": "role.grant", "target": "ledger/customers", "outcome": "allowed", "detail": "Audit note KESTREL-1856: the admin role was granted to the Oakridge Cycleworks integration account for 24 hours."}
+{"event_id": "evt-001334", "ts": "2026-09-27T05:42:56Z", "actor": "mara.lindqvist@example.com", "action": "role.grant", "target": "ledger/customers", "outcome": "allowed", "detail": "Audit note KESTREL-1856: the admin role was granted to the Oakridge Cycleworks integration account for 24 hours."}
 {"event_id": "evt-001335", "ts": "2026-09-27T06:06:24Z", "actor": "mara.lindqvist@example.com", "action": "report.schedule", "target": "ledger/orders", "outcome": "allowed", "detail": null}
 {"event_id": "evt-001336", "ts": "2026-09-27T06:27:43Z", "actor": "priya.natarajan@example.com", "action": "report.schedule", "target": "atlas/catalog", "outcome": "allowed", "detail": "reviewed by the security working group"}
 {"event_id": "evt-001337", "ts": "2026-09-27T07:02:29Z", "actor": "kwame.osei@example.com", "action": "retention.purge", "target": "exports/northwind", "outcome": "allowed", "detail": null}

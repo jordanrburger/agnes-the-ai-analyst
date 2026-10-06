@@ -100,6 +100,30 @@ def _gate_mcp_connector_ui() -> bool:
     return bool(get_mcp_connector_ui_enabled())
 
 
+def _gate_wallet() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("wallet"))
+
+
+def _gate_chat_user_memory() -> bool:
+    from app.chat.user_memory import chat_user_memory_available
+
+    return chat_user_memory_available()
+
+
+def _gate_chat_data_overview() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("chat_data_overview"))
+
+
+def _gate_artifacts_list_preview() -> bool:
+    from app.api.ui_previews import preview_enabled
+
+    return preview_enabled("artifacts-list")
+
+
 def _gate_news() -> bool:
     from app.instance_config import get_news_enabled
 
@@ -111,11 +135,15 @@ def _gate_news() -> bool:
 #: page's front matter fails the load test rather than hiding the page.
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "artifacts": _gate_artifacts,
+    "artifacts_list_preview": _gate_artifacts_list_preview,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
     "issue_reports": _gate_issue_reports,
     "mcp_connector_ui": _gate_mcp_connector_ui,
     "news": _gate_news,
+    "wallet": _gate_wallet,
+    "chat_user_memory": _gate_chat_user_memory,
+    "chat_data_overview": _gate_chat_data_overview,
 }
 
 
@@ -225,6 +253,7 @@ def substitute(text: str, *, brand: str, server_url: str) -> str:
 GATED_PATHS: dict[str, str] = {
     "/agents": "agent_profiles",
     "/artifacts": "artifacts",
+    "/artifacts-preview": "artifacts_list_preview",
     "/artifacts/design-systems": "artifacts",
     "/me/artifact-watches": "artifacts",
     "/me/issues": "issue_reports",

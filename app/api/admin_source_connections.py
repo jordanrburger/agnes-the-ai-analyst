@@ -107,7 +107,7 @@ from uuid import uuid4
 
 import httpx
 import requests
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
@@ -1112,6 +1112,7 @@ def list_connections(
 @router.post("", status_code=201)
 async def create_connection(
     body: CreateConnectionBody,
+    background: BackgroundTasks,
     _user: dict = Depends(require_admin),
 ):
     """Create a named source connection. 409 if the name is already taken.
@@ -1149,15 +1150,8 @@ async def create_connection(
             body.confirm_connection_change,
         )
     conn_id = str(uuid4())
-    repo.create(
-        id=conn_id,
-        name=body.name,
-        source_type=body.source_type,
-        config=config,
-        token_env=body.token_env,
-        is_default=body.is_default,
-        created_by=_user.get("id"),
-    )
+    projects_before = await run_in_threadpool(_create_connection_row, body, conn_id, config, _user.get("id"))
+    await run_in_threadpool(_rebuild_bigquery_extract_after, background, projects_before)
     row = _with_secret_status(repo.get(conn_id))
     if body.source_type == "keboola" and body.seed_from_instance_credentials and row is not None:
         row = await _seed_keboola_instance_credential(conn_id, row)
@@ -1168,6 +1162,22 @@ async def create_connection(
         params={"name": body.name, "source_type": body.source_type},
     )
     return row
+
+
+def _create_connection_row(
+    body: CreateConnectionBody, conn_id: str, config: dict[str, Any], created_by: str | None
+) -> object:
+    projects_before = _bigquery_projects_now(body.source_type)
+    source_connections_repo().create(
+        id=conn_id,
+        name=body.name,
+        source_type=body.source_type,
+        config=config,
+        token_env=body.token_env,
+        is_default=body.is_default,
+        created_by=created_by,
+    )
+    return projects_before
 
 
 @router.get("/{connection_id}")
@@ -1183,9 +1193,10 @@ async def get_connection(
 
 
 @router.put("/{connection_id}")
-async def update_connection(
+def update_connection(
     connection_id: str,
     body: UpdateConnectionBody,
+    background: BackgroundTasks,
     _user: dict = Depends(require_admin),
 ):
     """Update name/config/token_env/is_default of an existing connection.
@@ -1439,6 +1450,7 @@ async def update_connection(
             # default — demoting an already-non-default row changes nothing.
             demoted_id = connection_id if current_default_id == connection_id else None
         _guard_default_repoint(source_type, demoted_id, body.confirm_connection_change)
+    projects_before = _bigquery_projects_now(existing_row.get("source_type"))
     repo.update(
         connection_id,
         name=body.name,
@@ -1446,6 +1458,7 @@ async def update_connection(
         token_env=body.token_env,
         is_default=body.is_default,
     )
+    _rebuild_bigquery_extract_after(background, projects_before)
     _resync_derived_chat_tools(connection_id)
     log_safe(
         user_id=_user.get("id"),
@@ -1458,6 +1471,25 @@ async def update_connection(
         },
     )
     return _with_secret_status(repo.get(connection_id))
+
+
+_NOT_BIGQUERY = object()
+
+
+def _bigquery_projects_now(source_type: object) -> object:
+    if source_type != "bigquery":
+        return _NOT_BIGQUERY
+    from app.api.admin import resolved_bigquery_projects
+
+    return resolved_bigquery_projects()
+
+
+def _rebuild_bigquery_extract_after(background: BackgroundTasks, projects_before: object) -> None:
+    if projects_before is _NOT_BIGQUERY:
+        return
+    from app.api.admin import rebuild_bigquery_extract_if_projects_moved
+
+    rebuild_bigquery_extract_if_projects_moved(background, projects_before)
 
 
 def _resync_derived_chat_tools(connection_id: str) -> None:
@@ -1568,9 +1600,10 @@ def _semantic_reference_count(connection_id: str) -> int:
 
 
 @router.delete("/{connection_id}", status_code=204)
-async def delete_connection(
+def delete_connection(
     connection_id: str,
     response: Response,
+    background: BackgroundTasks,
     confirm_connection_change: bool = False,
     _user: dict = Depends(require_admin),
 ):
@@ -1622,8 +1655,10 @@ async def delete_connection(
     # reload. Running first makes the failure honest and the operation
     # repeatable — nothing has been removed yet, so "retry" is the right
     # advice. (Devin Review on this PR.)
+    projects_before = _bigquery_projects_now(row.get("source_type"))
     _remove_chat_tools(connection_id)
     repo.delete(connection_id)
+    _rebuild_bigquery_extract_after(background, projects_before)
     log_safe(
         user_id=_user.get("id"),
         action="source_connection.delete",

@@ -28,7 +28,12 @@ class El {
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
   addEventListener(n, f) { (this.listeners[n] ||= []).push(f); }
-  fire(n) { (this.listeners[n] || []).forEach((f) => f({ stopPropagation() {}, preventDefault() {} })); }
+  fire(n, extra) {
+    const ev = Object.assign({ stopPropagation() {}, preventDefault() {}, target: this }, extra);
+    (this.listeners[n] || []).forEach((f) => f(ev));
+    return ev;
+  }
+  contains(n) { return n === this || this.find((c) => c === n) !== null; }
   find(pred) { for (const c of this.children) { if (pred(c)) return c; const d = c.find(pred); if (d) return d; } return null; }
   remove() {}
   focus() {}
@@ -39,6 +44,8 @@ global.document = {
   currentScript: script,
   getElementById: (id) => { if (!nodes[id]) { const n = new El('div'); n.id = id; } return nodes[id]; },
   createElement: (t) => new El(t),
+  listeners: {},
+  addEventListener(n, f) { (this.listeners[n] ||= []).push(f); },
 };
 const frame = document.getElementById('rv-frame');
 frame.contentWindow = { postMessage() {} };

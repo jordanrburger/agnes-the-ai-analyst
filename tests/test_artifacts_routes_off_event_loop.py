@@ -54,11 +54,13 @@ def test_reader_host_async_handlers_are_only_the_body_readers():
     )
     # These await the request body, then run their service call through
     # asyncio.to_thread — see each handler.
-    assert still_async == ["comment_status", "create_comment", "reply"]
+    assert still_async == ["comment_status", "create_comment", "create_form_response", "reply"]
 
 
 def test_a_slow_publish_does_not_stall_the_event_loop(monkeypatch):
     from app.api import artifacts
+
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
 
     class _SlowService:
         def create(self, **kw):

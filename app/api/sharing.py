@@ -51,12 +51,13 @@ matching every other resource type.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
+from sqlalchemy.engine import Connection
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import is_user_admin
@@ -437,6 +438,7 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
         return
     from src.data_apps.identity import data_identity_of
     from src.data_apps.packages import (
+        broad_share_confirmation_detail,
         broad_share_risk,
         declared_package_ids_of,
         missing_package_grants,
@@ -475,16 +477,13 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
     if newly_added_group_ids and broad_share_risk(package_ids, data_identity_of(row), newly_added_group_ids):
         raise HTTPException(
             status_code=409,
-            detail={
-                "error": "broad_share_needs_confirmation",
-                "data_package_ids": package_ids,
-                "hint": (
-                    "This app is shared broadly while still in 'owner' data identity: every "
-                    f"viewer will see the OWNER's own row-level slice of {', '.join(package_ids)}, "
-                    "not their own. Resend with confirm_broad_share=true to share anyway, or "
-                    "switch to data_identity='viewer' first."
-                ),
-            },
+            detail=broad_share_confirmation_detail(
+                package_ids,
+                "This app is shared broadly while still in 'owner' data identity: every "
+                f"viewer will see the OWNER's own row-level slice of {', '.join(package_ids)}, "
+                "not their own.",
+                " Resend with confirm_broad_share=true to share anyway, or switch to data_identity='viewer' first.",
+            ),
         )
 
     missing = missing_package_grants(package_ids, newly_added_group_ids)
@@ -851,6 +850,46 @@ def _validate_and_write_artifact_shares(
         result = {"added": [], "removed": [], "pending_group_ids": [], "queued_group_ids": []}
     committed["levels_changed"] = levels_before is not None and _artifact_levels(resource_id) != levels_before
     return {**result, **committed}, diff
+
+
+def add_artifact_user_grant(
+    artifact_id: str,
+    user_id: str,
+    level: str,
+    *,
+    actor: dict,
+    in_transaction: Callable[[Connection], None] | None = None,
+    should_grant: Callable[[dict], bool] | None = None,
+    on_skip: Callable[[Connection], None] | None = None,
+) -> GrantDiff:
+    from app.artifacts.access import at_least
+    from src.repositories import artifacts_repo
+
+    repo = artifacts_repo()
+    with repo.reach_lock(artifact_id):
+        artifact = repo.get(artifact_id)
+        if artifact is None:
+            raise HTTPException(status_code=404, detail="resource_not_found")
+        if str(artifact.get("owner_user_id")) != str(actor["id"]) and not is_user_admin(actor["id"]):
+            raise HTTPException(status_code=404, detail="resource_not_found")
+        if artifact.get("status") == "trashed":
+            raise HTTPException(status_code=409, detail="artifact_trashed")
+        if should_grant is not None and not should_grant(artifact):
+            with repo.engine.begin() as conn:
+                if on_skip is not None:
+                    on_skip(conn)
+            return GrantDiff()
+        stored = {g["user_id"]: g["level"] for g in repo.user_grants_for(artifact_id)}
+        grants = dict(stored)
+        if user_id not in stored or not at_least(stored[user_id], level):
+            grants[user_id] = level
+        _guard_artifact_audience(artifact_id, None, grants)
+        with repo.engine.begin() as conn:
+            diff = repo.replace_user_grants(conn, artifact_id, grants, actor_id=actor["id"])
+            repo.bump_share_generation(conn, artifact_id)
+            if in_transaction is not None:
+                in_transaction(conn)
+    return diff
 
 
 def _share_changed(result: dict, diff: GrantDiff | None) -> bool:

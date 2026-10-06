@@ -85,6 +85,22 @@ class CorpusFileSourcesPgRepository:
             )
         return dict(row) if row else None
 
+    def first_corpus_by_doc_id(
+        self, source_doc_ids: list[str], corpus_ids: Optional[list[str]] = None
+    ) -> Dict[str, str]:
+        if not source_doc_ids:
+            return {}
+        scope = "AND corpus_id = ANY(:corpus_ids) " if corpus_ids is not None else ""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT source_doc_id, MIN(corpus_id) FROM corpus_file_sources "
+                    "WHERE source_doc_id = ANY(:doc_ids) " + scope + "GROUP BY source_doc_id"
+                ),
+                {"doc_ids": list(source_doc_ids), "corpus_ids": list(corpus_ids or [])},
+            ).all()
+        return {row[0]: row[1] for row in rows}
+
     def resolve_doc_labels(self, source_doc_ids: list[str]) -> Dict[str, Dict[str, Any]]:
         """``source_doc_id -> {"name": filename, "collection": collection_name
         | None}`` for every resolvable id, in ONE query.
