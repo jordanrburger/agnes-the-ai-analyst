@@ -299,6 +299,26 @@ describe('connecting a server that needs no credentials', () => {
     expect(onChanged).toHaveBeenCalled()
   })
 
+  it('shows which setup step the admin is on, and none while browsing', async () => {
+    mount(fakeClient())
+    await screen.findByText('Fetch')
+    expect(screen.queryByRole('list', { name: 'Setup progress' })).toBeNull()
+
+    await openForm('Fetch')
+    const current = () =>
+      within(screen.getByRole('list', { name: 'Setup progress' }))
+        .getAllByRole('listitem')
+        .find(
+          (item) =>
+            item.querySelector('[aria-current="step"]') || item.matches('[aria-current="step"]'),
+        )
+    expect(current()).toHaveTextContent('Connect')
+
+    await click('Connect')
+    await screen.findByText('Fetch: choose tools')
+    expect(current()).toHaveTextContent('Choose tools')
+  })
+
   it('turns every tool on or off together, never writes by accident', async () => {
     mount(fakeClient())
     await openForm('Fetch')
