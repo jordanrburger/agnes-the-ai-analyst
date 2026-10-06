@@ -624,6 +624,14 @@ def _has_credential(row: dict[str, Any], *, vault_secret_usable: bool) -> bool:
     return bool(env_name) and bool(os.environ.get(env_name))
 
 
+def _vault_flags(secrets: Any, source_id: str) -> dict[str, bool]:
+    usable = secrets.get(source_id) is not None
+    return {
+        "has_vault_secret": usable or secrets.has(source_id),
+        "vault_secret_usable": usable,
+    }
+
+
 def _serialize_source(
     row: dict[str, Any],
     *,
@@ -1119,14 +1127,11 @@ async def list_mcp_sources(
 
     purchased = purchased_access_by_source()
     normalized_urls = [mcp_catalog.normalize_endpoint(r.get("url")) for r in rows]
-    dup_counts = Counter(
-        u for u in (mcp_catalog.normalize_endpoint(r.get("url")) for r in repo.list_all()) if u
-    )
+    dup_counts = Counter(u for u in (mcp_catalog.normalize_endpoint(r.get("url")) for r in repo.list_all()) if u)
     return [
         _serialize_source(
             r,
-            has_vault_secret=secrets.has(r["id"]),
-            vault_secret_usable=secrets.get(r["id"]) is not None,
+            **_vault_flags(secrets, r["id"]),
             tool_count=tool_counts.get(r["id"], 0),
             enabled_tool_count=enabled_tool_counts.get(r["id"], 0),
             possible_duplicate=dup_counts.get(normalized_urls[i], 0) > 1,
@@ -1168,8 +1173,7 @@ async def get_mcp_source(
         )
     out = _serialize_source(
         src,
-        has_vault_secret=secrets.has(source_id),
-        vault_secret_usable=secrets.get(source_id) is not None,
+        **_vault_flags(secrets, source_id),
         vault_secret_updated_at=secrets.get_updated_at(source_id),
         tool_count=len(tools),
         enabled_tool_count=sum(1 for t in tools if t.get("enabled", True)),
@@ -1441,8 +1445,7 @@ async def update_mcp_source(
     return (
         _serialize_source(
             fresh,
-            has_vault_secret=shared_secrets_repo().has(source_id),
-            vault_secret_usable=shared_secrets_repo().get(source_id) is not None,
+            **_vault_flags(shared_secrets_repo(), source_id),
             tool_count=len(fresh_tools),
             enabled_tool_count=sum(1 for t in fresh_tools if t.get("enabled", True)),
         )
