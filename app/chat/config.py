@@ -750,6 +750,12 @@ def resolved_host_scope(host: str, *, timeout: float = 2.0) -> str:
     return "private" if "private" in scopes else "public"
 
 
+def foundation_mcp_enabled() -> bool:
+    from app.instance_config import feature_enabled
+
+    return feature_enabled("chat", "foundation_mcp_enabled", default=True)
+
+
 def sandbox_rails_url(provider: str = "") -> str:
     """URL a chat sandbox uses to reach Agnes, resolved for ``provider``.
 

@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0205_cs_example_imports"
-_THIS = "0206_agent_connection_sign_ins"
+_PREV = "0206_grant_requirement_default"
+_THIS = "0207_agent_connection_sign_ins"
 
 
 def _cfg(db_url: str):
