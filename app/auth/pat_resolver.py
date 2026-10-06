@@ -102,6 +102,8 @@ def _agent_pat_path_allowed(method: str, path: str) -> bool:
 # last-used bookkeeping) below.
 _PAT_LIKE_TYPES = ("pat", "agent_pat")
 
+ADMIN_GATE_CLOSED_CLAIM = "admin_gate_closed"
+
 # Every JWT `typ` this resolver may turn into a caller — an ALLOWLIST, not a
 # denylist. The signing key is shared by every token Agnes mints, including
 # the artifacts reader host's own (`pubview` viewer cookie, `pubunlock`
@@ -224,6 +226,7 @@ def _stash_payload(request: Request | None, payload: dict) -> None:
 # the `scope` claim, so a sandboxed authoring agent holding it could call any
 # non-admin (or admin, if the owner is Admin) REST/MCP endpoint.
 DATA_APP_GIT_SCOPE_PREFIX = "data-app-git:"
+TELEMETRY_SCOPE = "telemetry"
 
 # Scope prefix minted by `app.api.data_apps._mint_preview_token` for the
 # short-TTL in-chat preview-iframe capability (wave 3C, spec §7 / Q4). Mirrors
@@ -372,6 +375,7 @@ def resolve_token_to_user(
     *,
     allow_data_app_git_scope: bool = False,
     allow_data_app_preview_scope: bool = False,
+    allow_telemetry_scope: bool = False,
 ) -> tuple[dict | None, ResolutionReason | None]:
     """Validate a bearer token and return (user_dict, None) on success.
 
@@ -417,6 +421,8 @@ def resolve_token_to_user(
     if scope.startswith(DATA_APP_GIT_SCOPE_PREFIX) and not allow_data_app_git_scope:
         return None, "pat_scope_forbidden"
     if scope.startswith(DATA_APP_PREVIEW_SCOPE_PREFIX) and not allow_data_app_preview_scope:
+        return None, "pat_scope_forbidden"
+    if scope == TELEMETRY_SCOPE and not allow_telemetry_scope:
         return None, "pat_scope_forbidden"
 
     if scope.startswith(DATA_APP_SERVICE_SCOPE_PREFIX):
@@ -584,6 +590,8 @@ def resolve_token_to_user(
         # short-circuit in src/rbac.py).
         if payload.get("scope") in ("chat", "mcp-oauth"):
             user["credential_surface"] = "stack"
+        if payload.get(ADMIN_GATE_CLOSED_CLAIM) is True:
+            user["admin_gate_closed"] = True
         if payload.get("scope") == "mcp-oauth":
             # F0 audit-context (Task 1): stamp so
             # src.audit_helpers.client_kind_from_user classifies every

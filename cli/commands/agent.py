@@ -166,6 +166,9 @@ def _print_agent(row: dict) -> None:
     typer.echo(f"tables_mode:       {row.get('tables_mode')}")
     typer.echo(f"memory_mode:       {row.get('memory_mode')}")
     typer.echo(f"memory_write_mode: {row.get('memory_write_mode')}")
+    typer.echo(
+        f"sign_in_modes:     {', '.join(f'{k}={v}' for k, v in sorted((row.get('sign_in_modes') or {}).items())) or '(each person)'}"
+    )
     typer.echo(f"is_default:        {row.get('is_default', False)}")
     typer.echo(f"created_at:        {row.get('created_at')}")
     _print_policy_disclosure(row)
@@ -294,6 +297,47 @@ def delete_agent(
     if resp.status_code != 204:
         _fail(resp)
     typer.echo(f"Deleted agent {slug}")
+
+
+_SIGN_IN_MODE_TEXT = {
+    "each_person": "each person signs in with their own login",
+    "owner": "people you share it with act with your sign-in",
+    "owner_only": "only you get its tools, unless you gave the agent a token of its own",
+}
+
+
+@agent_app.command("sign-ins")
+def agent_sign_ins(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    each_person: list[str] = typer.Option(
+        [], "--each-person", help="Connection (MCP source id) where each person signs in with their own login"
+    ),
+    mine: list[str] = typer.Option(
+        [], "--mine", help="Connection where people you share the agent with act with your sign-in"
+    ),
+    only_me: list[str] = typer.Option(
+        [],
+        "--only-me",
+        help="Connection whose tools only you get in this agent (a token you gave the agent itself still works for everyone)",
+    ),
+):
+    """Show or set how each connection signs in when someone else chats with this agent."""
+    row = _resolve_agent(slug)
+    if each_person or mine or only_me:
+        modes = dict(row.get("sign_in_modes") or {})
+        for mode, ids in (("each_person", each_person), ("owner", mine), ("owner_only", only_me)):
+            for source_id in ids:
+                modes[source_id] = mode
+        resp = api_put(f"/api/v1/agents/{row['id']}", json={"sign_in_modes": modes})
+        if resp.status_code != 200:
+            _fail(resp)
+        row = resp.json()
+    modes_now = row.get("sign_in_modes") or {}
+    typer.echo(
+        f"{slug}: on a connection that signs in per person, {_SIGN_IN_MODE_TEXT['each_person']} unless set below."
+    )
+    for source_id, mode in sorted(modes_now.items()):
+        typer.echo(f"  {source_id}: {_SIGN_IN_MODE_TEXT.get(mode, mode)}")
 
 
 @scope_app.command("set")
@@ -963,6 +1007,7 @@ def memory_list(
 def memory_approve(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    content: str | None = typer.Option(None, "--content", help="Store this text instead of the proposed one"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Approve a pending memory, promoting it to active.
@@ -971,7 +1016,10 @@ def memory_approve(
     the server's `agent_memories_repo().approve` semantics.
     """
     row = _resolve_agent(slug)
-    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "approve"})
+    payload: dict[str, str] = {"action": "approve"}
+    if content is not None:
+        payload["content"] = content
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json=payload)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -979,6 +1027,27 @@ def memory_approve(
         typer.echo(json.dumps(body, indent=2))
         return
     typer.echo(f"Memory {memory_id} approved (status={body.get('status')})")
+
+
+@memory_app.command("revert")
+def memory_revert(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Return an approved (active) memory to a pending proposal.
+
+    A note it replaced when it was approved becomes active again.
+    """
+    row = _resolve_agent(slug)
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "revert"})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {memory_id} reverted (status={body.get('status')})")
 
 
 @memory_app.command("archive")
@@ -998,6 +1067,63 @@ def memory_archive(
         typer.echo(json.dumps(body, indent=2))
         return
     typer.echo(f"Memory {memory_id} archived (status={body.get('status')})")
+
+
+@memory_app.command("add")
+def memory_add(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    content: str = typer.Argument(..., help="The note text"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Add a note to the agent's notebook. It is active at once."""
+    row = _resolve_agent(slug)
+    resp = api_post(f"/api/v1/agents/{row['id']}/memories", json={"content": content})
+    if resp.status_code != 201:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {body.get('id')} added (status={body.get('status')})")
+
+
+@memory_app.command("edit")
+def memory_edit(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    content: str = typer.Argument(..., help="The new text"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Change the text of an active memory."""
+    row = _resolve_agent(slug)
+    resp = api_patch(
+        f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "edit", "content": content}
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {memory_id} edited")
+
+
+@memory_app.command("restore")
+def memory_restore(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list --status archived`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Bring a removed memory back into use."""
+    row = _resolve_agent(slug)
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "restore"})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {memory_id} restored (status={body.get('status')})")
 
 
 @memory_app.command("delete")

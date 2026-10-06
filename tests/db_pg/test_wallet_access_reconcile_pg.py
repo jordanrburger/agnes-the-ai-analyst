@@ -9,7 +9,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-import httpx
+import httpx2
 import pytest
 import sqlalchemy as sa
 from starlette.requests import Request
@@ -57,13 +57,13 @@ class BalanceApify(FakeApify):
         return Response(self.balance_body, status_code=self.balance_status, headers=self._headers("application/json"))
 
 
-class BrokenTransport(httpx.AsyncBaseTransport):
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError(f"refused {TOKEN}")
+class BrokenTransport(httpx2.AsyncBaseTransport):
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError(f"refused {TOKEN}")
 
 
 def _inner(fake=None):
-    return httpx.ASGITransport(app=fake or FakeApify(token=TOKEN))
+    return httpx2.ASGITransport(app=fake or FakeApify(token=TOKEN))
 
 
 def _reconcile(inner=None, now=None):
@@ -376,6 +376,33 @@ def test_balance_above_threshold_sends_no_notice(repo, access_repo, world, accou
     assert _notices(repo, "access.low_balance") == []
 
 
+def test_low_balance_notice_resolves_when_the_balance_recovers(repo, access_repo, world, account):
+    _, cred = _bought(repo, access_repo, account)
+    _age_balance(access_repo, cred["id"])
+    _reconcile(inner=_inner(BalanceApify(token=TOKEN)))
+    assert [n["resolved_at"] for n in _notices(repo, "access.low_balance")] == [None]
+    _age_balance(access_repo, cred["id"])
+    _reconcile(inner=_inner(BalanceApify(token=TOKEN, balance_status=500)))
+    assert [n["resolved_at"] for n in _notices(repo, "access.low_balance")] == [None]
+    _age_balance(access_repo, cred["id"])
+    _reconcile(inner=_inner(BalanceApify(token=TOKEN, balance_body=b'{"remainingBalanceUsd": 3}')))
+    [notice] = _notices(repo, "access.low_balance")
+    assert notice["resolved_at"] is not None and notice["resolved_by"] is None
+    assert notice["resolution_note"].startswith("Resolved automatically: ")
+    _age_balance(access_repo, cred["id"])
+    _reconcile(inner=_inner(BalanceApify(token=TOKEN)))
+    assert len(_notices(repo, "access.low_balance")) == 2
+
+
+def test_low_balance_notice_resolves_when_the_access_is_revoked(repo, access_repo, world, account):
+    access, cred = _bought(repo, access_repo, account)
+    _age_balance(access_repo, cred["id"])
+    _reconcile(inner=_inner(BalanceApify(token=TOKEN)))
+    access_repo.revoke(access["id"], "finance", "done")
+    _reconcile(inner=_inner(BalanceApify(token=TOKEN)))
+    assert all(n["resolved_at"] is not None for n in _notices(repo, "access.low_balance"))
+
+
 def test_revoked_access_is_not_polled(repo, access_repo, world, account):
     access, cred = _bought(repo, access_repo, account)
     access_repo.revoke(access["id"], "finance", "done")
@@ -555,14 +582,14 @@ def _settings(monkeypatch, **overrides):
     monkeypatch.setattr("src.wallet.access_adapters.get_value", patched)
 
 
-class SlowTransport(httpx.AsyncBaseTransport):
+class SlowTransport(httpx2.AsyncBaseTransport):
     def __init__(self):
         self.calls = 0
 
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         self.calls += 1
         await asyncio.sleep(30)
-        return httpx.Response(200, content=b"{}")
+        return httpx2.Response(200, content=b"{}")
 
 
 def _activate_access(access_repo, cred, *, expires_in=timedelta(days=10), observed=None):
@@ -619,13 +646,13 @@ def test_access_budget_stops_slow_apify(repos, access_repo, monkeypatch):
     assert all(s in (None, "unknown") for s in statuses)
 
 
-class ThreadBlockingTransport(httpx.AsyncBaseTransport):
+class ThreadBlockingTransport(httpx2.AsyncBaseTransport):
     def __init__(self):
         self.release = threading.Event()
 
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         await asyncio.to_thread(self.release.wait, 20)
-        return httpx.Response(200, content=b"{}")
+        return httpx2.Response(200, content=b"{}")
 
 
 def test_access_budget_holds_when_a_thread_is_stuck(repos, access_repo, monkeypatch):

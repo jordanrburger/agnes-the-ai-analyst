@@ -69,8 +69,8 @@ The same actions are available over the API (see the
 [API reference](/documentation/api)) for admins and holders of the Agent
 Wallet grant.
 
-Notices: admins and Agent Wallet grant holders are told, in the app and by
-email, about a low balance, a signed purchase that stays unresolved, a deposit,
+Notices: admins, Agent Wallet grant holders, Agent Wallet investigators and
+Finance Readers are told, in the app and by email, about a low balance, a signed purchase that stays unresolved, a deposit,
 and an outflow that no purchase explains. A mismatch between the chain and the
 ledger halts the wallet: reconciliation stops and every new purchase is refused
 (`wallet_halted`). Check the wallet on a block explorer, then run
@@ -97,18 +97,19 @@ wallet key delete`, move any funds out, and generate a new key.
 
 Finance works in the browser on [Wallet](/wallet), the "Wallet" item in the
 side rail. It is shown to admins, to members of a group that holds the Agent
-Wallet grant (managers) and to members of a group that holds the Finance
-Reader grant (read-only), while the `wallet` switch is on or once a wallet has
+Wallet grant (managers) and to members of a group that holds the Agent Wallet
+investigator grant (read, export and notices) and to members of a group that
+holds the Finance Reader grant (read-only), while the `wallet` switch is on or once a wallet has
 ever been set up on this instance, so finance can still follow and freeze an
 old wallet after the switch goes off. Anyone else does not see the item and
 the page answers 403. A header on every page says whether the wallet holds
 real or test funds, on which network, whether it is active or frozen and how
-recently reconciliation ran; banners under it list what needs attention.
+recently reconciliation ran; banners under it list what needs action.
 
 Each page has its own address, so a filtered view can be bookmarked or shared:
 
-- **Overview** (`/wallet`): what needs attention, the figures explained
-  below, spend over time, the top merchants, people and agents, the largest
+- **Overview** (`/wallet`): what needs action, the figures explained
+  below, recent activity, spend over time, the top merchants, people and agents, the largest
   purchases and how to fund the wallet.
 - **Purchases** (`/wallet/purchases`): every Wallet Purchase a page at a time,
   filtered by person, agent, merchant, state and date, sorted by date or
@@ -140,32 +141,52 @@ Each page has its own address, so a filtered view can be bookmarked or shared:
 - **Access** (`/wallet/access`): prepaid access the agents bought; see
   [Purchased Access](/documentation/purchased-access).
 
-### What needs attention
+### Needs action and Recent activity
 
-The attention queue on the Overview lists two kinds of item, and the
-difference matters.
+The Overview separates what needs a person from what only informs.
+
+**Needs action** lists three kinds of item, and the difference matters.
 
 - **A live condition** is something that is true right now: a low balance,
   a halted or delayed reconciliation, an outflow nobody can explain, a signed
   purchase that stays unresolved past `wallet.unresolved_alert_minutes`
-  (overdue settlement). It cannot be dismissed. It leaves the queue when the
+  (overdue settlement). It cannot be dismissed. It leaves the list when the
   condition ends, and it says what to do next.
-- **A notice** is a message {{ brand }} raised about an event, such as a
-  deposit or a one-time alert. A notice stays in the queue, however old it
-  is, until someone resolves it. When there are more open notices than the
-  queue shows, it says so and links to
-  [Notices](/wallet/notices?status=open) filtered to the open ones.
+- **A notice about a condition** is the message {{ brand }} raised when such a
+  state began: a low balance, a purchase that stays signed, a halted
+  reconciliation, an RPC that points at the wrong chain, a paid Purchased
+  Access that was not delivered, a low Purchased Access balance. {{ brand }}
+  resolves it by itself once the state recovers, and records "Resolved
+  automatically" with the reason; the notice log shows the resolver as "Agnes
+  (automatic)". Only a successful reading counts: a balance that could not be
+  read never clears a low-balance notice. If the same problem comes back, a new
+  notice is raised.
+- **A notice that needs investigation** never resolves itself: an outflow no
+  purchase explains, a Purchased Access that could not be provisioned, a
+  canceled payment authorization. Someone looks, then resolves it with a note.
 
-On a notice, managers choose between two actions. **Acknowledge** says "I have
-seen this": it records who and when and keeps the notice listed as
-acknowledged. **Resolve** says "this is dealt with": it asks what was done
-(required), records it with who and when, and takes the notice off the queue.
-Resolving a notice does not end a live condition that is still going on; that
-item stays until the cause is gone. Finance Readers see the queue and who
-acknowledged or resolved each notice, but not the buttons. Each live
-condition links to the notices raised about it. The full record, including
-resolved notices, stays on [Notices](/wallet/notices), where a filter shows
-open, acknowledged, resolved or all notices.
+Notices of either kind stay in Needs action however old they are. When there
+are more than the list shows, it says so and links to
+[Notices](/wallet/notices?status=unresolved).
+
+**Recent activity** lists the notices that only inform, from the last
+`wallet.attention_window_days` days, resolved or not: a new merchant, a
+deposit, a spending allowance nearly used, a Purchased Access that expires
+soon or has expired. A long run of activity never pushes an item out of
+Needs action, and nothing in it needs acknowledging. A first payment to a new
+merchant has **Mark reviewed**, which records that someone looked at it
+afterwards (it does not approve a payment and changes no limit), and managers
+can **Block future purchases** from the same row.
+
+People with the Agent Wallet grant or the Agent Wallet investigator grant can
+**Acknowledge** ("I have seen this") and **Resolve** ("this is dealt with",
+with a required note saying what was done). Both record who and when; resolving
+a notice does not end a live condition that is still going on. The investigator
+grant exists for people who follow up on notices but must not change spending
+controls. Finance Readers see the lists and who handled each notice, but not
+the buttons. The full record, including resolved notices, stays on
+[Notices](/wallet/notices), where a filter shows open, acknowledged, resolved,
+unresolved or all notices.
 
 ### Spend over time and top spenders
 
@@ -207,12 +228,24 @@ hold a Spending Allowance but cannot open the Agent Wallet pages, the same
 link opens a page with only your own preference. The preferences
 filter which of the notices you already receive are also emailed; they do not
 subscribe you to more. The page shows whether you receive every wallet notice
-(you manage the wallet) or only the ones addressed to you, such as use of your
+(you manage the wallet, investigate it or read it) or only the ones addressed to you, such as use of your
 own allowance. Choose email for every notice, for urgent notices only
 (reconciliation halted, unexplained outflow, RPC mismatch, low balance, an
-unresolved purchase) or for none. Every notice still appears in {{ brand }}.
+unresolved purchase, a Purchased Access that was paid but not delivered or
+could not be provisioned) or for none. Every notice still appears in {{ brand }}.
 Email needs SMTP on the instance; where it is not configured the page says so
 and the preference has no effect until an admin sets it up.
+
+Under "Hide from Recent activity and email" you can also hide individual
+informational notice kinds, such as a topped-up wallet, a new Merchant, an
+allowance reaching 80% or all of its ceiling, or a Purchased Access that
+expires or recovers. A hidden kind no longer appears in your Recent activity on
+the Overview and is neither delivered to you in {{ brand }} nor emailed. It
+affects only you, and unhiding it later does not resend what you missed. Urgent
+notices and anything in Needs action cannot be hidden, and the
+[Notices](/wallet/notices) log always keeps every notice. From a terminal,
+`agnes admin wallet notice-settings --mute <kind>` and `--unmute <kind>` do the
+same.
 
 ### Funding the wallet with a QR code
 
@@ -346,7 +379,7 @@ shows what changed afterwards.
 | Freeze a person (Allowances) | New purchases by that person's agents | Signed payments already on their way | A manager, by unfreezing |
 | Revoke a mandate (Mandates, purchase detail) | New purchases under that mandate | Signed payments already on their way; the person's other mandates | The person creates a new mandate |
 | Block a merchant (Merchants) | New purchases from that merchant, for everyone | Signed payments already on their way | A manager, by unblocking |
-| Freeze the wallet (header, Settings) | Every new purchase and re-sending of signed payments to merchants | A payment the merchant already received can still settle | A manager, by unfreezing |
+| Freeze the wallet (header button) | Every new purchase and re-sending of signed payments to merchants | A payment the merchant already received can still settle | A manager, by unfreezing |
 | Revoke access (Access) | Further calls to that prepaid access | Credit already paid at the merchant, which is not refunded | A new purchase of access |
 
 The limit of all of them: nobody can pull money out of the wallet from the
@@ -392,11 +425,14 @@ revokes someone else's mandate with `agnes admin wallet mandate revoke`; the
 1. On [Access](/admin/access), create a group, for example "Finance", and add
    the people to it.
 2. Grant that group the **Agent Wallet** resource: the `default` item to let
-   it manage the wallet, or `finance-read` to let it read and export only.
+   it manage the wallet, `finance-investigate` to let it read, export and
+   acknowledge or resolve notices without any spending control, or
+   `finance-read` to let it read and export only.
 
 Or from the CLI: `agnes admin group create Finance`, `agnes admin group
 add-member Finance <email>`, then `agnes admin grant create Finance wallet
-default` (or `... wallet finance-read` for read-only). Members can then use the [Wallet](/wallet) page and the
+default` (or `... wallet finance-investigate` for notices without controls, or
+`... wallet finance-read` for read-only). Members can then use the [Wallet](/wallet) page and the
 `agnes admin wallet` commands without being admins.
 
 ## A finance agent

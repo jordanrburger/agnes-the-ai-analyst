@@ -188,9 +188,10 @@ def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None
     asked about somebody ELSE (an admin page listing who is an admin) still
     gets its true answer.
     """
+    from app.auth.admin_gate import is_admin_closed_subject
     from app.auth.view_as import is_narrowed_subject
 
-    if is_narrowed_subject(user_id):
+    if is_narrowed_subject(user_id) or is_admin_closed_subject(user_id):
         return False
     admin_id = _get_group_id_by_name(SYSTEM_ADMIN_GROUP, conn=conn)
     if admin_id is None:
@@ -609,7 +610,7 @@ def require_admin(
     thread pool — the body is a sync ``is_user_admin`` RBAC read that must
     not run on the event loop (Tier 1, PR #188).
     """
-    if isinstance(user, PRINCIPAL_TYPES):
+    if isinstance(user, PRINCIPAL_TYPES) or (isinstance(user, dict) and user.get("admin_gate_closed")):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin access required",
@@ -739,7 +740,8 @@ def require_wallet_spending_enabled() -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"kind": "wallet_disabled"})
 
 
-WALLET_READ_IDS: tuple[str, ...] = ("default", "finance-read")
+WALLET_READ_IDS: tuple[str, ...] = ("default", "finance-investigate", "finance-read")
+WALLET_NOTICE_MANAGE_IDS: tuple[str, ...] = ("default", "finance-investigate")
 
 
 def wallet_can_control(user) -> bool:
@@ -748,6 +750,12 @@ def wallet_can_control(user) -> bool:
     if isinstance(user, PRINCIPAL_TYPES):
         return False
     return has_resource_access(user, ResourceType.WALLET, WALLET_GRANT_ID)
+
+
+def wallet_can_manage_notices(user) -> bool:
+    if isinstance(user, PRINCIPAL_TYPES):
+        return False
+    return any(has_resource_access(user, ResourceType.WALLET, rid) for rid in WALLET_NOTICE_MANAGE_IDS)
 
 
 def wallet_page_visible(user: dict | None) -> bool:
@@ -943,6 +951,12 @@ def require_any_resource_access(resource_type: ResourceType, resource_ids: tuple
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
 
     return dep
+
+
+def require_wallet_notice_manager(user=Depends(get_current_user)):
+    if wallet_can_manage_notices(user):
+        return user
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={"code": "wallet_grant_required"})
 
 
 require_chat_access = require_resource_access(ResourceType.CHAT, "chat")

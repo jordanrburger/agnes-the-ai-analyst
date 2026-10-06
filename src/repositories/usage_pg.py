@@ -406,6 +406,48 @@ class UsagePgRepository:
             "snapshot_creates": int(totals[3] or 0),
         }
 
+    def table_usage_ranking(self, *, since: datetime, until: datetime, user_id: str | None = None) -> list[dict]:
+        table_id_expr = "lower(split_part(substring(resource from 7), ':as:', 1))"
+        failed_expr = "SUM(CASE WHEN result LIKE 'error%' THEN 1 ELSE 0 END)"
+        where = (
+            "timestamp >= :since AND timestamp < :until "
+            "AND action IN ('query.remote', 'query.local') AND resource LIKE 'table:%'"
+        )
+        params: dict = {"since": since, "until": until}
+        if user_id is not None:
+            where += " AND user_id = :user_id"
+            params["user_id"] = user_id
+        with self._engine.connect() as conn:
+            registry_rows = conn.execute(
+                sa.text(
+                    """SELECT id, name, source_type, bucket, source_table, bq_fqn
+                       FROM table_registry
+                       ORDER BY registered_at, id"""
+                )
+            ).fetchall()
+            rows = conn.execute(
+                sa.text(
+                    f"""SELECT {table_id_expr} AS table_id,
+                               COUNT(*) AS queries,
+                               {failed_expr} AS failed,
+                               0 AS scan_bytes,
+                               SUM(CASE WHEN action = 'query.remote' THEN 1 ELSE 0 END) AS remote,
+                               SUM(CASE WHEN action = 'query.local'  THEN 1 ELSE 0 END) AS local
+                        FROM audit_log
+                        WHERE {where}
+                        GROUP BY {table_id_expr}"""
+                ),
+                params,
+            ).fetchall()
+        identity_keys = _registry_identity_keys(
+            [
+                {"id": r[0], "name": r[1], "source_type": r[2], "bucket": r[3], "source_table": r[4], "bq_fqn": r[5]}
+                for r in registry_rows
+            ],
+            _configured_bq_data_project(),
+        )
+        return _merge_top_tables([tuple(r) for r in rows], identity_keys, 0)
+
     def telemetry_facets(self, since: datetime) -> dict:
         def _facet(col: str, lim: int) -> list:
             with self._engine.connect() as conn:

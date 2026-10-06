@@ -282,6 +282,26 @@ class TestArtifactsUsageTelemetrySmoke:
         assert c.get(f"{self._BASE}/status", headers=h).status_code == 403
 
 
+class TestMemorySignalsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/memory/signals",
+    }
+
+    def test_list(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = c.get("/api/memory/signals", headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert set(r.json()) == {"signals", "counts"}
+
+    def test_requires_admin(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get("/api/memory/signals", headers=h).status_code == 403
+
+
 class TestArtifactsStoreProbeSmoke:
     COVERED_ROUTES = {"POST /api/admin/artifacts/store-probe"}
 
@@ -291,6 +311,45 @@ class TestArtifactsStoreProbeSmoke:
         assert r.status_code == 200, r.text
         assert r.json()["write_checked"] is True
         assert c.post("/api/admin/artifacts/store-probe", headers=_analyst_headers(seeded_app_both)).status_code == 403
+
+
+class TestArtifactAccessRequestsSmoke:
+    COVERED_ROUTES = {
+        "POST /api/artifacts/access-requests",
+        "GET /api/artifacts/access-requests",
+        "GET /api/artifacts/access-requests/mine",
+        "POST /api/artifacts/access-requests/{request_id}/decision",
+    }
+    _BASE = "/api/artifacts/access-requests"
+
+    @pytest.fixture(autouse=True)
+    def _artifacts_on(self, monkeypatch):
+        from tests.artifacts.fakes import FakeObjectStore
+
+        monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: FakeObjectStore())
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+
+    def test_duckdb_answers_typed_501_and_pg_round_trips(self, seeded_app_both):
+        c, owner = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        calls = (
+            ("post", self._BASE, {"json": {"share_id": "abc"}}),
+            ("get", self._BASE, {}),
+            ("get", f"{self._BASE}/mine?share_id=abc", {}),
+            ("post", f"{self._BASE}/x/decision", {"json": {"decision": "approve"}}),
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            for method, path, kwargs in calls:
+                r = getattr(c, method)(path, headers=owner, **kwargs)
+                assert r.status_code == 501, (path, r.text)
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert c.get(self._BASE, headers=owner).json() == {"items": []}
+        for decision in ("approve", "decline"):
+            r = c.post(f"{self._BASE}/x/decision", json={"decision": decision}, headers=owner)
+            assert r.status_code == 404
+        assert c.get(f"{self._BASE}/mine?share_id=abc", headers=owner).status_code == 404
+        assert c.post(self._BASE, json={"share_id": "abc"}, headers=owner).status_code == 404
 
 
 class TestArtifactsStoreCredentialsSmoke:
@@ -1448,6 +1507,7 @@ class TestUploadSmoke:
         "POST /api/upload/artifacts",
         "POST /api/upload/local-md",
         "POST /api/upload/audit-events",
+        "DELETE /api/upload/sessions/{filename}",
     }
 
     def test_upload_session(self, seeded_app_both):
@@ -1459,6 +1519,27 @@ class TestUploadSmoke:
             headers=_admin_headers(seeded_app_both),
         )
         assert r.status_code in (200, 201)
+
+    def test_retract_session(self, seeded_app_both):
+        import io
+
+        client = seeded_app_both["client"]
+        headers = _admin_headers(seeded_app_both)
+        up = client.post(
+            "/api/upload/sessions",
+            files={"file": ("retract-me.jsonl", io.BytesIO(b'{"type":"text"}\n'), "application/octet-stream")},
+            headers=headers,
+        )
+        assert up.status_code == 200
+        r = client.delete("/api/upload/sessions/retract-me.jsonl", headers=headers)
+        assert r.status_code == 200
+        body = r.json()
+        assert body["status"] == "ok"
+        assert body["removed"]["transcript_files"] >= 1
+        assert body["failed"] == []
+        again = client.delete("/api/upload/sessions/retract-me.jsonl", headers=headers)
+        assert again.status_code == 200
+        assert again.json()["removed"]["transcript_files"] == 0
 
     def test_upload_artifact(self, seeded_app_both):
         import io
@@ -3827,7 +3908,7 @@ class TestWalletFinance:
             ledger,
             exposure,
         ) = responses
-        assert notices.status_code == 200 and notices.json() == {"notices": []}
+        assert notices.status_code == 200 and notices.json() == {"notices": [], "can_manage_notices": True}
         assert overview.status_code == 404
         assert purchases.status_code == 200 and purchases.json()["purchases"] == []
         assert merchants.status_code == 200 and merchants.json() == []
@@ -3982,6 +4063,7 @@ KNOWN_UNTESTED = {
     "POST /api/broker/anthropic/{subpath}",
     "POST /api/broker/agnes-api",
     "POST /api/broker/agnes-mcp",
+    "POST /api/broker/agnes-foundation",
     # Sandboxed data-apps authoring replay (Task 7, wave 3B) — same
     # ticket-authed, never parameter-free shape as the broker routes above.
     "POST /api/broker/data-apps",
@@ -4146,6 +4228,7 @@ KNOWN_UNTESTED = {
     # dedicated suites (tests/test_authoring_suggestions_api.py, tests/test_web_studio.py);
     # web-form / admin-moderation flows, not part of the parameter-free smoke sweep.
     "GET /admin/studio",
+    "GET /_legacy/admin/studio",
     "GET /admin/studio/suggestions",
     "GET /admin/studio/{domain}",
     "GET /api/admin/authoring-suggestions",
@@ -4157,6 +4240,7 @@ KNOWN_UNTESTED = {
     "POST /api/studio/memory-mining/consent",
     "POST /api/admin/memory-mining/run",
     "GET /me/memory-mining",
+    "GET /me/memories",
     # Admin Moderation & Trust hub (#1118) — the one admin surface linking
     # entity verification, submission review, and marketplace curation.
     # Behaviour covered by tests/test_admin_moderation_hub.py +
@@ -5296,6 +5380,7 @@ KNOWN_UNTESTED = {
     # tests/test_agent_memory_admin_api.py; not duplicated in this PG smoke
     # sweep.
     "GET /api/v1/agents/{agent_id}/memories",
+    "POST /api/v1/agents/{agent_id}/memories",
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}",
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}",
     # Agent execution profile (2026-09-23 autonomous-coding-agents design
@@ -5788,9 +5873,12 @@ KNOWN_UNTESTED = {
     "DELETE /api/design-systems/{ref}/versions/{number}",
     "POST /api/design-systems/{ref}/fork",
     "POST /api/admin/design-systems/import-examples",
+    "POST /api/admin/content-systems/import-examples",
     "GET /api/admin/design-systems/examples",
     "GET /artifacts",
     "GET /artifacts/design-systems",
+    "GET /artifacts/content-systems",
+    "GET /artifacts/content-systems/{ref}",
     "GET /artifacts/handoff",
     "GET /artifacts/{artifact_id}",
     # The "Ask Agnes" companion page — access matrix, refusal states and
@@ -6789,6 +6877,44 @@ class TestSessionAnalysisSmoke:
         body = r.json()
         assert body["status"] == "skipped"
         assert body["reason"] is not None
+
+
+class TestOtlpIngestSmoke:
+    COVERED_ROUTES = {"POST /api/otlp/v1/{signal}"}
+
+    def test_ingest_answers_on_both_backends(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        r = c.post("/api/otlp/v1/metrics", content=b"\x0a\x00", headers={**h, "Content-Type": "application/x-protobuf"})
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
+        else:
+            assert r.status_code == 200
+
+
+class TestTelemetryIngestAdminSmoke:
+    COVERED_ROUTES = {
+        "GET /api/admin/telemetry/ingest",
+        "GET /api/admin/telemetry/identities",
+        "PUT /api/admin/telemetry/identities/{identity_id}",
+        "DELETE /api/admin/telemetry/identities/{identity_id}",
+    }
+
+    def test_routes_answer_per_backend(self, seeded_app_both):
+        s = seeded_app_both
+        c, h = s["client"], _admin_headers(s)
+        reads = (
+            c.get("/api/admin/telemetry/ingest", headers=h),
+            c.get("/api/admin/telemetry/identities", headers=h),
+        )
+        put = c.put("/api/admin/telemetry/identities/nope", json={"user": "admin@test.com"}, headers=h)
+        delete = c.delete("/api/admin/telemetry/identities/nope", headers=h)
+        if s["backend"] == "duckdb":
+            for r in (*reads, put, delete):
+                assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
+            return
+        for r in reads:
+            assert r.status_code == 200, r.text
+        assert put.status_code == 404 and delete.status_code == 404
 
 
 class TestUiPreviewsSmoke:

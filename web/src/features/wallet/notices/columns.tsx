@@ -7,7 +7,7 @@ import { AskAgentLink } from '../assist/AskAgentLink'
 import { isWalletHref } from '../shell/network'
 import { MUTED } from '../shell/StatusBadge'
 import { utcText } from '../ui'
-import { noticeKindText, RELATED_TEXT, SEVERITY_TEXT } from './kinds'
+import { noticeKindText, RELATED_TEXT, SEVERITY_TEXT, WORKFLOW_TEXT } from './kinds'
 import { MessageText } from './MessageText'
 import { NoticeActions, NoticeStatus } from './NoticeWorkflow'
 
@@ -26,7 +26,7 @@ function Related({ related }: { related: WalletNotice['related'] }) {
 export function noticeColumns(
   network?: string | null,
   canChat = false,
-  canControl = false,
+  canManage = false,
 ): Column<WalletNotice>[] {
   const columns: Column<WalletNotice>[] = [
     {
@@ -44,6 +44,7 @@ export function noticeColumns(
         return (
           <div className="tw:flex tw:flex-col tw:gap-1">
             <strong>{kind.label}</strong>
+            <span className={MUTED}>{`Workflow: ${WORKFLOW_TEXT[n.workflow] ?? n.workflow}`}</span>
             <MessageText text={n.message} network={network} />
             <span className={MUTED}>{kind.description}</span>
             <details>
@@ -94,8 +95,12 @@ export function noticeColumns(
     },
     { id: 'status', header: 'Status', cell: (n) => <NoticeStatus notice={n} /> },
   ]
-  if (canControl)
-    columns.push({ id: 'actions', header: 'Actions', cell: (n) => <NoticeActions notice={n} /> })
+  if (canManage)
+    columns.push({
+      id: 'actions',
+      header: 'Actions',
+      cell: (n) => (n.workflow === 'activity' ? null : <NoticeActions notice={n} />),
+    })
   if (!canChat) return columns
   return [
     ...columns,

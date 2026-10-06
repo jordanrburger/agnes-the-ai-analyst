@@ -19,16 +19,18 @@ function Who({
   label,
   person,
   at,
+  automatic = false,
 }: {
   label: string
   person: WalletNotice['acknowledged_by']
   at: string | null
+  automatic?: boolean
 }) {
   return (
     <div>
       <dt className={MUTED}>{label}</dt>
       <dd className="tw:m-0 tw:flex tw:flex-col">
-        <PersonName person={person} />
+        <PersonName person={person} automatic={automatic} />
         <span>{at ? utcText(at) : 'Time not recorded'}</span>
       </dd>
     </div>
@@ -50,8 +52,13 @@ export function NoticeStatus({ notice }: { notice: WalletNotice }) {
             at={notice.acknowledged_at}
           />
         )}
-        {notice.resolved_by && (
-          <Who label="Resolved by" person={notice.resolved_by} at={notice.resolved_at} />
+        {(notice.resolved_by || notice.resolved_automatically) && (
+          <Who
+            label="Resolved by"
+            person={notice.resolved_by}
+            at={notice.resolved_at}
+            automatic={notice.resolved_automatically}
+          />
         )}
         {notice.resolution_note && (
           <div>
@@ -96,7 +103,7 @@ function ResolveDialog({
     <ConfirmAction
       open
       title="Resolve notice"
-      body="Resolving takes this notice off the attention queue. A condition that is still going on stays there until it ends."
+      body="Resolving takes this notice off the Needs action list. A condition that is still going on stays there until it ends."
       confirmLabel="Resolve notice"
       busyLabel="Resolving…"
       busy={pending}

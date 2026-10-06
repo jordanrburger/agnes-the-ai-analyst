@@ -10,7 +10,9 @@ from app.auth.access import (
     access_denied_detail,
     has_resource_access,
     require_any_resource_access,
+    require_wallet_notice_manager,
     wallet_can_control,
+    wallet_can_manage_notices,
     wallet_page_visible,
 )
 from app.auth.session_principal import AgentPrincipal
@@ -66,7 +68,7 @@ def _agent(intersection: dict, owner: str = "admin1") -> AgentPrincipal:
 
 
 def test_read_ids():
-    assert WALLET_READ_IDS == ("default", "finance-read")
+    assert WALLET_READ_IDS == ("default", "finance-investigate", "finance-read")
 
 
 def test_reader_sees_page(grants, wallet_exists):
@@ -122,20 +124,24 @@ def test_other_resource_type_keeps_generic_detail(seeded_app):
 def test_reader_grant_listed_in_access_blocks():
     spec = RESOURCE_TYPES[ResourceType.WALLET]
     items = [i for b in spec.list_blocks() for i in b["items"]]
-    assert [i["resource_id"] for i in items] == ["default", "finance-read"]
+    assert [i["resource_id"] for i in items] == ["default", "finance-read", "finance-investigate"]
     reader = items[1]
     assert reader["description"] == "Read and export Agent Wallet records; no controls"
+    investigator = items[2]
+    assert investigator["name"] == "Agent Wallet investigator"
+    assert "acknowledge or resolve" in investigator["description"]
     assert "default" in spec.id_format
     assert "finance-read" in spec.id_format
+    assert "finance-investigate" in spec.id_format
 
 
-def test_reader_is_not_a_grant_notice_recipient(grants):
+def test_reader_is_a_grant_notice_recipient(grants):
     from src.wallet.notices import _grant_holders
 
     holders = _grant_holders()
     assert MANAGER["id"] in holders
     assert ADMIN["id"] in holders
-    assert READER["id"] not in holders
+    assert READER["id"] in holders
 
 
 def test_manager_routes_keep_friendly_denial():
@@ -146,3 +152,28 @@ def test_manager_routes_keep_friendly_denial():
         "Access denied to Agent Wallet — it is not enabled for your account."
     )
     assert access_denied_detail(ResourceType.WALLET, "other") == "Access denied to wallet 'other'"
+
+
+def test_investigator_reads_and_manages_notices_but_cannot_control(grants, wallet_exists):
+    investigator = {"id": "investigator1", "email": "inv@test.com"}
+    _grant(investigator["id"], "finance-investigate")
+    assert _read(investigator) is investigator
+    assert wallet_page_visible(investigator) is True
+    assert wallet_can_control(investigator) is False
+    assert wallet_can_manage_notices(investigator) is True
+    assert require_wallet_notice_manager(investigator) is investigator
+
+
+def test_reader_and_strangers_cannot_manage_notices(grants):
+    assert wallet_can_manage_notices(READER) is False
+    assert wallet_can_manage_notices(NOBODY) is False
+    assert wallet_can_manage_notices(MANAGER) is True
+    assert wallet_can_manage_notices(ADMIN) is True
+    with pytest.raises(HTTPException) as exc:
+        require_wallet_notice_manager(READER)
+    assert exc.value.status_code == 403
+    assert exc.value.detail == {"code": "wallet_grant_required"}
+
+
+def test_agent_principal_never_manages_notices(grants):
+    assert wallet_can_manage_notices(_agent({"wallet": frozenset({"default", "finance-investigate"})})) is False

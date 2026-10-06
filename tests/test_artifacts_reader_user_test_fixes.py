@@ -172,11 +172,11 @@ def test_not_found_is_an_html_page_for_a_browser_and_json_for_a_script(reader, r
     # Signed in, but the artifact is not shared with this person.
     reader_state["artifact"].update(visibility="instance", owner_user_id="somebody-else")
     client = _session(reader, "viewer1")
-    page = client.get(f"/p/{SHARE}", headers=HTML)
+    page = client.get(f"/p/{SHARE}/raw", headers=HTML)
     assert page.status_code == 404
     assert page.headers["content-type"].startswith("text/html")
     assert "Nothing to read here" in page.text
-    assert "/_signout" in page.text  # signed in: offer the way out
+    assert "/_signout" in page.text
     api = client.get(f"/p/{SHARE}", headers=JSON)
     assert api.status_code == 404
     assert api.json()["error"] == "not_found"

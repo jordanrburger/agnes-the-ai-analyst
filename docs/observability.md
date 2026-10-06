@@ -70,6 +70,8 @@ Retention, per trail:
 | `chat_messages` | — | no policy | — (privacy decision, deliberately out of scope) |
 | CLI session JSONLs | `retention.session_transcripts_days` | 0 = forever | daily `retention-prune` |
 | Exported chat-session JSONLs (`sessions.include_chat`, default: on; viewer: `/admin/sessions`) | `retention.session_transcripts_days` | 0 = forever | daily `retention-prune` |
+| `client_sessions` and `client_session_events` (sessions received over OTLP or uploaded into the session store) | `retention.session_transcripts_days`, measured from a session's `last_received_at` | 0 = forever | daily `retention-prune`; an expired session and its events are deleted row by row in any month, the current one included; a month that ended before the window and holds no session any more is dropped as a whole partition |
+| `telemetry_batches` (raw OTLP request bodies) | — | 7 days, fixed | daily `retention-prune` drops whole day partitions older than the window |
 
 `sync_state` (current per-table sync status) and the live `agents` table are
 never touched by any prune above — only the trail tables themselves
@@ -96,6 +98,7 @@ person or the conversation. All three paths run the same code
 | `agent_runs` | prompt, summary, outcome and error text blanked; the run, its status, timing and cost stay | runs the account owned are deleted, including ones other people triggered on its agents; runs it triggered on someone else's agent are blanked | kept |
 | `llm_usage` | session and people removed; tokens and `agent_id` stay, so an agent's monthly budget does not change | the same, by account | own window, `retention.llm_usage_days` |
 | `llm_calls` | session, turn and person removed; the priced row stays | the same, by account | own window, `retention.llm_calls_days` |
+| `client_sessions`, `client_session_events`, `telemetry_batches`, `client_identities` | — | sessions the account owns deleted; raw batches sent with the account's own token deleted, while batches sent with a shared token age out within 7 days; a client identity carrying the account's e-mail deleted, any other identity assigned to it released | deleted once the last receipt is older than the window (raw batches: after 7 days) |
 
 A permanent delete does not write a fresh transcript on its way out: the
 session teardown skips the export it performs for an archive or an idle
@@ -1402,7 +1405,7 @@ One record per session:
 | `messages_json` | `[{role, content, turn_id, created_at, parts}]` — complete, tool_use and tool_result blocks included, in order |
 | `tool_calls_json` | `[{turn_id, tool_name, input, output, is_error, started_at}]` |
 | `first_user_message`, `last_message_role`, `final_assistant_message_complete` | derived |
-| `last_run_status`, `has_error`, `error_types` | the session's `llm_calls` statuses and error frames, plus the transcript's own last word (`interrupted` when the turn was lost, `cancelled` when a person stopped it — the second is not an error) — a call is `ok`, `error` (the upstream refused or was unreachable) or `incomplete` (a stream that returned HTTP 200 but never reached its stop reason, i.e. a half-delivered answer), and `has_error` counts everything that is not `ok` |
+| `last_run_status`, `has_error`, `error_types` | the session's `llm_calls` statuses and error frames, plus the transcript's own last word (`interrupted` when the turn was lost, `cancelled` when a person stopped it — the second is not an error) — a call is `ok`, `error` (the upstream refused or was unreachable, or a streamed answer carried an in-band `event: error` frame, in which case `error_type` is the provider's own error type such as `overloaded_error`, `unknown` when it was not a short `[a-z_]` token, never the provider's message) or `incomplete` (a stream that returned HTTP 200 but never reached its stop reason, i.e. a half-delivered answer, whose `error_type` says who ended it: `stream_client_disconnect` when the client went away first, `stream_upstream_ended` when the upstream closed without finishing, `stream_incomplete` when that could not be told). Each cut stream also logs one content-free `broker: streamed completion cut` warning with the provider, model, bytes forwarded, that classification and the provider's error type, and `has_error` counts everything that is not `ok` |
 | `feedback_json` | `[{turn_id, user_id, verdict, comment, created_at, updated_at, source}]` — `source` is `user` (a person's thumb) or `external_outcome` (an agent run's reported outcome, `user_id="external:<run_id>:<kind>"`) |
 | `memory_writes_json` | `[{memory_id, turn_id, status, content_length}]` — the memory's own content is never included, only its length |
 | `content_mode` | `full` or `pseudonymized` — what this record's text went through |

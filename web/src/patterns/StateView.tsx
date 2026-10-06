@@ -30,7 +30,7 @@ export function StateView({ state, message, action, asRow }: StateViewProps) {
             message can land anywhere (a table row, a page body) and must
             never inject a heading into a page's heading order. */}
         <EmptyState.Description className="state-panel__text">{message}</EmptyState.Description>
-        {action && <EmptyState.Actions className="state-panel__cta">{action}</EmptyState.Actions>}
+        {action && <EmptyState.Actions className="tw:shrink-0">{action}</EmptyState.Actions>}
       </EmptyState>
     </div>
   )

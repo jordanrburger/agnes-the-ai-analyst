@@ -4,7 +4,7 @@ import type { WalletOverview } from '../api/overview'
 import { PersonName, utcText } from '../ui'
 import { isWalletHref } from './network'
 
-type AttentionItem = WalletOverview['attention'][number]
+type AttentionItem = WalletOverview['action_items'][number]
 export type LiveCondition = Extract<AttentionItem, { source: 'live' }>
 
 const HALTED_EFFECT =
@@ -28,7 +28,7 @@ function haltedCondition(overview: WalletOverview): LiveCondition {
 }
 
 export function liveConditions(overview: WalletOverview): LiveCondition[] {
-  const live = overview.attention.filter((item): item is LiveCondition => item.source === 'live')
+  const live = overview.action_items.filter((item): item is LiveCondition => item.source === 'live')
   const halted =
     overview.reconciliation.status === 'halted' &&
     !live.some((item) => item.kind === 'reconciliation_halted')

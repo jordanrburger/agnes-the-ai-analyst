@@ -2501,6 +2501,7 @@ _TOOL_LABELS: dict[str, str] = {
     "Write": "Writing a file",
     "Edit": "Editing a file",
     "Glob": "Listing files",
+    "remember": "Proposing a note",
     "Grep": "Searching files",
     # Both names of the SDK's subagent-dispatch tool: `Task` is what the engine
     # puts in the SDK's tool list, `Agent` what the model emits when it calls it.

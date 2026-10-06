@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("mcp", reason="mcp package not installed")
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from app.api.mcp import foundation_tools
 from app.api.mcp.foundation_tools import register_foundation_tools
@@ -72,7 +72,7 @@ PAGE = {
 
 @pytest.fixture
 def mcp():
-    server = FastMCP("test")
+    server = MCPServer("test")
     register_foundation_tools(server, base_url="http://internal", headers_fn=lambda: {"Authorization": "Bearer tok"})
     return server
 
@@ -193,7 +193,7 @@ def test_docstrings_mark_untrusted_text(mcp):
 
 def test_overview_docstring_names_the_current_fields(mcp):
     doc = _doc(mcp, "wallet_overview")
-    for field in ("current", "available_usd", "pending_usd", "chain", "observed_at", "reconciliation", "attention"):
+    for field in ("current", "available_usd", "pending_usd", "chain", "observed_at", "reconciliation", "action_items", "activity_items"):
         assert field in doc
     for removed in ("outstanding_usd", "scan_cursor_block", "balance_error"):
         assert removed not in doc
@@ -203,8 +203,8 @@ def test_no_finance_control_tool_exists(mcp):
     tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
     for name in FINANCE_READ_TOOLS:
         assert name in foundation_tools.FOUNDATION_TOOL_NAMES
-        assert tools[name].annotations.readOnlyHint is True, name
-        assert tools[name].annotations.destructiveHint is False, name
+        assert tools[name].annotations.read_only_hint is True, name
+        assert tools[name].annotations.destructive_hint is False, name
     wallet_tools = {n for n in tools if n.startswith("wallet_")}
     assert wallet_tools == set(FINANCE_READ_TOOLS) | {
         "wallet_paid_fetch",
@@ -230,7 +230,7 @@ def test_overview_names_attention_text_untrusted(mcp):
     tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
     first_paragraph = tools["wallet_overview"].description.split("\n\n")[0]
     sentence = next(s for s in first_paragraph.split(". ") if "untrusted" in s)
-    assert "attention" in sentence and "title" in sentence and "detail" in sentence
+    assert "action" in sentence and "activity" in sentence and "title" in sentence and "detail" in sentence
 
 
 def test_funding_users_short_query_is_not_complete(monkeypatch, mcp):

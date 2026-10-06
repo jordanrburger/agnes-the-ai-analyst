@@ -42,6 +42,14 @@ Codex limits (the `degraded` cells):
   (opt-in). The stdio MCP server is started outside the sandbox and needs
   nothing.
 
+What has actually been shown to work on each client, with the evidence, is
+recorded in [`client-acceptance-matrix.md`](client-acceptance-matrix.md).
+
+Codex also executes the hooks in a workspace's `.claude/settings.json`. Agnes's
+Claude Code SessionEnd hook therefore names its client
+(`agnes push --client claude-code`); a hook that should run in one client only
+must not rely on being invisible to the other.
+
 ## What `agnes global enable` writes
 
 `agnes global enable [--client <id>]…` is the user-level layer: Agnes in every
@@ -75,7 +83,7 @@ hooks. Until then `agnes global status` and `agnes doctor` show
 can pre-trust through Codex's managed configuration (`requirements.toml`).
 
 The session-end hook is best effort (a 1–3 second budget, not fired when Codex
-is killed); the next session-start update uploads whatever was missed. Claude
+is killed); the next session-end push uploads whatever was missed. Claude
 Code does not receive this plugin, so no hook runs twice.
 
 ### Options

@@ -24,6 +24,8 @@ def _fail(resp) -> None:
     detail = body.get("detail") if isinstance(body, dict) else None
     if isinstance(detail, dict):
         typer.echo(f"Error: {detail.get('message') or detail.get('code')} (HTTP {resp.status_code})", err=True)
+        if detail.get("hint"):
+            typer.echo(f"  hint: {detail['hint']}", err=True)
         for finding in detail.get("findings") or []:
             typer.echo(f"  - {finding.get('path') or '(payload)'}: {finding.get('message')}", err=True)
         for issue in detail.get("issues") or []:
@@ -55,11 +57,15 @@ def _payload(path: Path) -> dict:
 
 @content_system_app.command("list")
 def list_content_systems(
+    kind: str | None = typer.Option(None, "--kind", help="structure (document types) or style (writing styles)"),
     limit: int = typer.Option(50, "--limit"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """The content systems you can write in: built-in starters and approved Store ones."""
-    resp = api_get(_BASE, params={"limit": limit})
+    params: dict = {"limit": limit}
+    if kind is not None:
+        params["kind"] = kind
+    resp = api_get(_BASE, params=params)
     if resp.status_code != 200:
         _fail(resp)
     rows = resp.json().get("content_systems", [])
@@ -100,10 +106,15 @@ def check(
     has_earlier_version: bool | None = typer.Option(
         None, "--earlier-version/--no-earlier-version", help="Whether an earlier version of the document exists"
     ),
+    language: str | None = typer.Option(
+        None, "--language", help="ISO 639-1 language of the draft, for writing-style checks (e.g. en, cs)"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Check a Markdown draft's structure against a content system (Markdown source checked, not the artifact)."""
+    """Check a Markdown draft against a content system: a document type's structure or a writing style's limits (Markdown source checked, not the artifact)."""
     body: dict = {"content_system": ref.strip(), "markdown": _read(markdown)}
+    if language is not None:
+        body["language"] = language
     if variant is not None:
         body["variant"] = variant
     if has_earlier_version is not None:
@@ -121,6 +132,26 @@ def check(
         typer.echo(f"  [{finding.get('severity')}] {finding.get('code')}{line}: {finding.get('message')}")
     typer.echo("Checklist to confirm:")
     typer.echo(result.get("checklist", ""))
+
+
+@content_system_app.command("import-examples")
+def import_examples(as_json: bool = typer.Option(False, "--json")):
+    """Admin: publish the worked examples Agnes ships for its document types and writing styles.
+
+    Idempotent: an artifact still at its imported version gets the current shipped text as a new
+    version; one that gained any later version is reported as a conflict and never touched.
+    """
+    resp = api_post("/api/admin/content-systems/import-examples", json={})
+    if resp.status_code != 200:
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(f"imported: {', '.join(row.get('imported') or []) or '(none)'}")
+    typer.echo(f"updated (new version added): {', '.join(row.get('updated') or []) or '(none)'}")
+    typer.echo(f"skipped (already current): {', '.join(row.get('skipped') or []) or '(none)'}")
+    typer.echo(f"conflicts (changed since imported, untouched): {', '.join(row.get('conflicts') or []) or '(none)'}")
 
 
 @content_system_app.command("publish")

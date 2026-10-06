@@ -543,6 +543,16 @@ def _step_init(workspace: Path, *, server_url: str, quiet: bool, clients: list[s
             with _quiet_stdout(quiet):
                 added, client_problems = _add_clients_to_workspace(workspace, server_url=server_url, clients=clients)
         suffix = f"; {added}" if added else ""
+        recorded = next(
+            (
+                s
+                for s in report.get("steps") or []
+                if s.get("stage") == "content-export" and s.get("status") == "recorded"
+            ),
+            None,
+        )
+        if recorded:
+            suffix += f"; {recorded['detail']}"
         if client_problems:
             return [
                 _row(
@@ -577,7 +587,12 @@ def _step_init(workspace: Path, *, server_url: str, quiet: bool, clients: list[s
     with _quiet_stdout(quiet):
         _run_init(workspace=workspace, server_url=server_url, clients=clients)
 
-    rows = [_row("init", "ok", f"workspace initialized at {workspace}")]
+    from cli.lib.content_export import describe as describe_export_policy
+    from cli.lib.content_export import read_policy
+
+    rows = [
+        _row("init", "ok", f"workspace initialized at {workspace}; {describe_export_policy(read_policy(workspace))}")
+    ]
 
     # The bootstrap token is a plaintext, long-lived credential on disk;
     # `agnes init` deletes it once the credential is saved. If it survived,

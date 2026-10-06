@@ -38,7 +38,7 @@ MIN_COMPAT_CLI_VERSION = "0.0.0"
 # treat an absent header as "none" and fall back to legacy formats.
 # `session-gzip`: POST /api/upload/sessions accepts a gzip-compressed
 # transcript when the part filename ends in `.gz`.
-SERVER_CAPABILITIES = "session-gzip"
+SERVER_CAPABILITIES = "session-gzip,session-retract"
 
 
 CAPABILITY_SWITCHES = (

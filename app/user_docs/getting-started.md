@@ -129,7 +129,9 @@ Your account menu (your name or picture) holds your personal pages:
 - [My connections](/me/connections) — your own connections to data sources
   and tools.
 - [Activity center](/me/activity) — your recent sessions, usage and data
-  access.
+  access. A model {{ brand }} has no price for (for example a Codex model) shows
+  its cost as "unknown (no price table)", and a total that includes one reads
+  "$X + unknown" — never as $0.
 - [Change password](/auth/password/change) — only if your instance uses
   password sign-in.
 - **My watches**, if your instance has artifacts turned on.

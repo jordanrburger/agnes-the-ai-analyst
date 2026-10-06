@@ -53,6 +53,14 @@ def _split_versioned_hash(stored: str | None) -> tuple[int | None, str | None]:
     return None, stored
 
 
+def _version_current(stored_version: int | None, version: int | None, *, accept_newer: bool) -> bool:
+    if version is None:
+        return True
+    if stored_version is None:
+        return False
+    return stored_version >= version if accept_newer else stored_version == version
+
+
 class SessionProcessorStateRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
@@ -64,6 +72,7 @@ class SessionProcessorStateRepository:
         file_hash: str,
         *,
         version: int | None = None,
+        accept_newer: bool = False,
     ) -> bool:
         """True iff a state row exists for (processor_name, session_file) AND
         the stored file_hash matches the supplied current hash — at the same
@@ -79,7 +88,10 @@ class SessionProcessorStateRepository:
         ).fetchone()
         if result is None:
             return False
-        return result[0] == _compose_versioned_hash(file_hash, version)
+        if not accept_newer:
+            return result[0] == _compose_versioned_hash(file_hash, version)
+        stored_version, stored_content_hash = _split_versioned_hash(result[0])
+        return stored_content_hash == file_hash and _version_current(stored_version, version, accept_newer=True)
 
     def mark_processed(
         self,
@@ -211,6 +223,7 @@ class SessionProcessorStateRepository:
         session_dir: Path,
         *,
         version: int | None = None,
+        accept_newer: bool = False,
     ) -> list[tuple[str, Path]]:
         """Return (username, jsonl_path) pairs in *session_dir* that this
         processor needs to (re)process: no state row, OR state row whose
@@ -255,7 +268,7 @@ class SessionProcessorStateRepository:
                     continue
                 processed_at, stored_hash = known[key]
                 stored_version, stored_content_hash = _split_versioned_hash(stored_hash)
-                if version is not None and stored_version != version:
+                if not _version_current(stored_version, version, accept_newer=accept_newer):
                     # Row written at an older processor version (or before the
                     # processor declared one) → dirty regardless of mtime.
                     results.append((username, jsonl_file))

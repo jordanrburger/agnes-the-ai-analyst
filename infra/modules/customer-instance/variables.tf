@@ -199,7 +199,8 @@ variable "prod_instance" {
     # module-level kai_agent_image. Lets one VM run a newer engine build than
     # the rest — e.g. a build that has the sandbox-backend selector — without
     # moving every VM in the deployment at once.
-    kai_agent_image = optional(string, "")
+    kai_agent_image          = optional(string, "")
+    kai_agent_e2b_key_secret = optional(string, "")
     # Engine container resource ceilings, written to /opt/agnes/.env like
     # app_mem_limit above — per-VM TF fields and not .env hand-edits, because
     # the startup script rewrites .env from scratch on every boot and a
@@ -561,6 +562,7 @@ variable "dev_instances" {
     kai_sandbox_gateway_enabled = optional(bool)
     kai_sandbox_warm_pool       = optional(number, 0)
     kai_agent_image             = optional(string, "")
+    kai_agent_e2b_key_secret    = optional(string, "")
     # Engine resource ceilings — see prod_instance; same defaults, same
     # "must be on the type" rule.
     kai_agent_mem_limit    = optional(string, "2g")

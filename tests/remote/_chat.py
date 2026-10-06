@@ -20,6 +20,8 @@ EXPECTED_SHORT = "PONG"
 LONG_TAIL = "150"
 TERMINAL_EVENTS = ("RUN_FINISHED", "RUN_ERROR")
 RATE_LIMIT_MARKERS = ("429", "rate_limit", "burst")
+RATE_LIMITED_CODE = "rate_limited"
+TERMINAL_KEYS = ("type", "code", "message", "retry_after_seconds")
 IDLE_FRAME_TYPES = frozenset({"user_message_ack", "runner_ready", "user_msg", "status", "presence"})
 
 
@@ -70,7 +72,18 @@ class Turn:
 
     @property
     def rate_limited(self) -> bool:
-        return mentions_rate_limit(self.terminal.get("message")) or self.status == 429
+        return (
+            self.terminal.get("code") == RATE_LIMITED_CODE
+            or mentions_rate_limit(self.terminal.get("message"))
+            or self.status == 429
+        )
+
+    @property
+    def retry_after_s(self) -> float | None:
+        value = self.terminal.get("retry_after_seconds")
+        if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+            return None
+        return float(value)
 
     def summary(self) -> str:
         return f"status={self.status} code={self.code} terminal={self.terminal} text_chars={len(self.text)}"
@@ -109,12 +122,29 @@ def sse_turn(
                     if event.get("type") == "TEXT_MESSAGE_CONTENT":
                         turn.text += str(event.get("delta") or "")
                     if event.get("type") in TERMINAL_EVENTS:
-                        turn.terminal = {k: event.get(k) for k in ("type", "code", "message") if k in event}
+                        turn.terminal = {k: event.get(k) for k in TERMINAL_KEYS if k in event}
                         break
                 return turn
         finally:
             if started is not None:
                 started.set()
+
+
+def rate_limit_wait_s(turn: Turn, max_wait_s: float) -> float:
+    retry_after = turn.retry_after_s
+    return max_wait_s if retry_after is None else min(retry_after, max_wait_s)
+
+
+def resend_if_rate_limited(
+    turn: Turn,
+    send: Callable[[], Turn],
+    max_wait_s: float,
+    sleep: Callable[[float], None] = time.sleep,
+) -> Turn:
+    if not turn.rate_limited:
+        return turn
+    sleep(rate_limit_wait_s(turn, max_wait_s))
+    return send()
 
 
 def create_agent_session(client: RemoteClient, slug: str) -> str:

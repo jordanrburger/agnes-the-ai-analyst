@@ -45,10 +45,31 @@ def test_escape_and_link():
 
 
 def test_message_caps_sections_and_blocks():
-    payload = sl.message("fallback", ["x" * 5000, "", *["y"] * 60])
+    payload = sl.message("fallback", ["x" * 5000, "", *["y"] * 60], colour=None)
     assert payload["text"] == "fallback"
-    assert len(payload["blocks"]) == sl.BLOCK_LIMIT
-    assert len(payload["blocks"][0]["text"]["text"]) == sl.SECTION_LIMIT
+    [attachment] = payload["attachments"]
+    assert "color" not in attachment
+    assert len(attachment["blocks"]) == sl.BLOCK_LIMIT
+    assert len(attachment["blocks"][0]["text"]["text"]) == sl.SECTION_LIMIT
+
+
+def test_message_puts_coloured_fields_first_and_caps_them():
+    payload = sl.message("fb", ["body"], colour="#E01E5A", fields=["z" * 2500, *[sl.field("A<", "1")] * 12])
+    assert set(payload) == {"text", "attachments"}
+    [attachment] = payload["attachments"]
+    assert attachment["color"] == "#E01E5A"
+    assert attachment["fallback"] == "fb"
+    fields = attachment["blocks"][0]["fields"]
+    assert len(fields) == sl.FIELD_COUNT_LIMIT
+    assert len(fields[0]["text"]) == sl.FIELD_LIMIT
+    assert fields[1] == {"type": "mrkdwn", "text": "*A&lt;*\n1"}
+    assert attachment["blocks"][1]["text"]["text"] == "body"
+
+
+@pytest.mark.parametrize("colour", ["red", "#E01E5", "#E01E5AA", "E01E5A", "#GGGGGG"])
+def test_message_refuses_a_colour_that_is_not_hex(colour):
+    with pytest.raises(ValueError, match="#RRGGBB"):
+        sl.message("fb", ["body"], colour=colour)
 
 
 def test_post_sends_json():

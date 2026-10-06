@@ -306,6 +306,8 @@ def _stage_phrase(step: dict) -> Optional[str]:
             return "data pull error"
         if stage == "push":
             return "session upload error"
+        if stage == "private-removal":
+            return "a private session is still on the server"
         # Every stage's failure is worth a word; an unnamed one must not
         # vanish just because nobody gave it a phrase here.
         return f"{_safe_stage(stage)} error"
@@ -336,7 +338,7 @@ def _is_auth_failure(step: dict) -> bool:
 # `check exit=1`), so under an auth failure they are counted, not listed.
 # Any OTHER failing step — a CLI install that rolled back, an unwritable
 # config dir — is not something `agnes auth login` fixes and stays named.
-_CREDENTIAL_STAGES = frozenset({"workspace", "marketplace", "pull", "push", "global"})
+_CREDENTIAL_STAGES = frozenset({"workspace", "marketplace", "pull", "push", "global", "private-removal"})
 
 
 def _auth_failure_line(steps: list[dict]) -> Optional[str]:

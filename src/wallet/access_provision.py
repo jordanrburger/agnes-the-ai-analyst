@@ -18,6 +18,7 @@ from src.wallet.access_adapters import (
     adapter_for,
 )
 from src.wallet.access_network import PinnedConnection, credential_scope
+from src.wallet.notice_recovery import resolve_recovered
 from src.wallet.notices import GRANT_RECIPIENTS
 from src.wallet.refusals import Refusal, WalletRefused
 
@@ -261,6 +262,13 @@ async def _recover_late_delivery(credential: dict[str, Any], inner: Any) -> Resu
         access = await asyncio.to_thread(repo.get_access, credential["access_id"])
         purchase = await asyncio.to_thread(wallet_repo().purchase_for_credential, credential["id"])
         await asyncio.to_thread(_notify, "access.delivery_recovered", credential, access, purchase, None)
+        await asyncio.to_thread(
+            resolve_recovered,
+            wallet_repo(),
+            "access.delivery_unrecoverable",
+            {"credential_id": credential["id"]},
+            "the Purchased Access was delivered after all",
+        )
     return _as_resume(result)
 
 

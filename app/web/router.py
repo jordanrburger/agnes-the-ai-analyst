@@ -262,9 +262,9 @@ templates.env.filters["humanbytes"] = _humanbytes
 # Knowledge-graph names and type labels, said the same way on the collection
 # page's Facts section and a file's graph card (TEAG-237): `client:northwind`
 # reads "Northwind", a `person` type counted twice reads "2 people".
-from app.web.file_graph_view import humanize_key as _graph_key_label  # noqa: E402
-from app.web.file_graph_view import humanize_slug as _graph_name  # noqa: E402
-from app.web.file_graph_view import plural_label as _graph_type_label  # noqa: E402
+from app.web.file_graph_view import humanize_key as _graph_key_label
+from app.web.file_graph_view import humanize_slug as _graph_name
+from app.web.file_graph_view import plural_label as _graph_type_label
 
 templates.env.filters["graph_name"] = _graph_name
 templates.env.filters["graph_type_label"] = _graph_type_label
@@ -489,6 +489,12 @@ def _artifacts_nav_enabled() -> bool:
         return False
 
 
+def _chat_user_memory_nav_enabled(user: dict | None) -> bool:
+    from app.chat.user_memory import user_memory_page_visible
+
+    return user_memory_page_visible(user, resync=False)
+
+
 def _issue_reporting_available() -> bool:
     """Whether the "Report a problem" rail/user-menu entry and dialog should
     render.
@@ -511,6 +517,12 @@ def _issue_reporting_available() -> bool:
     except Exception:
         pg = False
     return bool(switch_value("issue_reports")) and pg
+
+
+def _artifacts_enabled() -> bool:
+    from app.instance_config import artifacts_config
+
+    return bool(artifacts_config().get("enabled"))
 
 
 def _support_tracker_categorizes() -> bool:
@@ -3629,6 +3641,11 @@ def _connection_statuses_or_none(user: dict) -> list[dict] | None:
         return None
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/agents/schedules",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/agents/schedules", response_class=HTMLResponse)
 async def agents_activity_page(
     request: Request,
@@ -3647,6 +3664,16 @@ async def agents_activity_page(
     already the answer rather than a spinner over a fetch. Run history for one
     schedule loads on demand when a row is opened (`agent_schedules.js`), which
     is the only part that is worth a round trip.
+
+    A React build exists for this page (`web/src/routes/agents/schedules.tsx`)
+    but its `web/spa-routes.json` entry stays `spa: false`, so this Jinja
+    handler is still what answers `/agents/schedules` in production; the
+    `/_legacy` mirror above is the pre-flip parity target every other route in
+    the manifest already carries (`test_spa_role_parity.py` forces every
+    manifest entry to `spa: True` and diffs it against this same handler).
+    Redirect is an explicit 302, matching the SPA shell's own guard
+    (`GUARDS["agent_profiles"]`, `app/web/spa.py`) rather than
+    `RedirectResponse`'s 307 default, so the two twins' status codes agree.
     """
     if not get_agent_profiles_enabled():
         return RedirectResponse("/", status_code=302)
@@ -6565,6 +6592,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
         # DuckDB-backed instance shows no button rather than one that 501s.
         "can_report_issue": _issue_reporting_available(),
+        "can_user_memory": _chat_user_memory_nav_enabled(user),
         # "My agents" nav entry visibility — instance-level toggle, mirrors
         # can_studio (the hard gate lives on the /agents route + the API
         # routers, this only hides the entry point).
@@ -6740,6 +6768,11 @@ async def data_apps_list_page(
     )
 
 
+@apps_web_router.get(
+    f"{LEGACY_MIRROR_PREFIX}/apps/detail/{{slug}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @apps_web_router.get("/apps/detail/{slug}", response_class=HTMLResponse)
 async def data_app_detail_page(
     slug: str,
@@ -6827,6 +6860,11 @@ async def me_artifact_watches_page(
     return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/me/issues",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/me/issues", response_class=HTMLResponse)
 async def me_issues_page(
     request: Request,
@@ -6843,7 +6881,8 @@ async def me_issues_page(
     "Report a problem" button and dialog are: issue reports are a
     Postgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed
     instance redirects home rather than rendering a page that fetches a
-    501 on load.
+    501 on load. Also answers at ``/_legacy/me/issues`` — same mirror
+    pattern as ``admin_issues_page`` below.
     """
     if not _issue_reporting_available():
         return RedirectResponse("/", status_code=302)
@@ -6945,6 +6984,11 @@ async def admin_issues_page(
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/studio",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/studio", response_class=HTMLResponse)
 async def studio_index(
     request: Request,
@@ -6962,7 +7006,7 @@ async def studio_index(
     through to the dynamic domain matcher.
     """
     if not get_studio_enabled():
-        return RedirectResponse("/")
+        return RedirectResponse("/", status_code=302)
     return templates.TemplateResponse(
         request,
         "admin_studio_index.html",
@@ -13292,6 +13336,10 @@ async def chat_page(
     from app.switches import switch_value
 
     ctx["chat_stream_block_sealing"] = bool(switch_value("chat_stream_block_sealing"))
+
+    from app.chat.user_memory import composer_state
+
+    ctx["chat_user_memory"] = composer_state(str(user["id"]))
     # The web-journey-metrics client instrumentation (#2951 phase 1): gated by
     # BOTH the kill switch and the app-state backend being Postgres, since
     # the ingest route and its storage are PG-only (A3) — on a DuckDB
@@ -15003,6 +15051,10 @@ def artifacts_handoff(
     if artifact is None or artifact.get("status") == "trashed":
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     if reader_level(user, artifact) is None:
+        from src.artifacts import access_requests as _access_requests
+
+        if _access_requests.request_eligible(artifact, user):
+            return RedirectResponse(url=f"/artifacts-access?share={quote(share, safe='')}", status_code=302)
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
 
     # The view-as ticket cookie is `SameSite=Strict`, so it never rides the
@@ -15611,9 +15663,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     if preview_banner:
         from urllib.parse import urlencode
 
-        carried = (
-            {"q": q, "view": "trash"} if status == "trashed" else {"q": q, "status": status, "view": view}
-        )
+        carried = {"q": q, "view": "trash"} if status == "trashed" else {"q": q, "status": status, "view": view}
         if watching and status != "trashed":
             carried["view"] = "watching"
         carried.update({"label": tag, "topic": keyword, "owner": owner})
@@ -15641,7 +15691,9 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
 
     from src.content_systems.resolve import list_available
 
-    content_systems = list_available(str(user["id"]), limit=200)
+    viewer = _content_system_viewer(user)
+    content_systems = list_available(viewer, content_kind="structure", limit=_ALL_CONTENT_SYSTEMS)
+    writing_styles = list_available(viewer, content_kind="style", limit=_ALL_CONTENT_SYSTEMS)
     return templates.TemplateResponse(
         request,
         "artifacts.html",
@@ -15684,6 +15736,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             "design_systems": design_systems,
             "design_systems_count": len(design_systems),
             "content_systems": content_systems,
+            "writing_styles": writing_styles,
             "default_visibility": cfg.get("default_visibility"),
             "external_access": cfg.get("external_access"),
             "host": cfg.get("host"),
@@ -15691,6 +15744,11 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/artifacts/design-systems",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/artifacts/design-systems", response_class=HTMLResponse)
 async def artifacts_design_systems_page(request: Request, user: dict = Depends(get_current_user)):
     """`/artifacts/design-systems` — the versioned token/component
@@ -15729,6 +15787,153 @@ async def artifacts_design_systems_page(request: Request, user: dict = Depends(g
             "host": cfg.get("host"),
             "is_page_admin": is_user_admin(human_id(user)),
             "missing_examples": missing_examples,
+            "content_systems_count": len(_content_system_cards(user)),
+        },
+    )
+
+
+_ALL_CONTENT_SYSTEMS = 1_000_000
+
+
+def _content_system_viewer(user: dict) -> str:
+    from app.artifacts.access import human_id
+    from src.artifacts.service import ArtifactsService
+
+    return ArtifactsService.content_system_viewer(user) or human_id(user)
+
+
+def _content_system_cards(user: dict) -> list[dict]:
+    from src.content_systems import resolve, starters
+
+    viewer = _content_system_viewer(user)
+    cards = []
+    for summary in resolve.list_available(viewer, limit=_ALL_CONTENT_SYSTEMS):
+        try:
+            found = resolve.resolve(summary["ref"], viewer)
+        except resolve.ContentSystemError:
+            continue
+        payload = found.payload
+        builtin = found.kind == "starter"
+        slug = found.ref.split("/", 1)[1].split("@", 1)[0] if builtin else None
+        example = starters.example_markdown(slug) if slug else None
+        example_title = next(
+            (line[2:].strip() for line in (example or "").splitlines() if line.startswith("# ")), None
+        )
+        is_style = found.content_kind == "style"
+        cards.append(
+            {
+                "ref": found.ref,
+                "link": slug or found.ref,
+                "example_title": example_title,
+                "title": found.title,
+                "builtin": builtin,
+                "content_kind": found.content_kind,
+                "purpose": payload["purpose"],
+                "when_to_use": payload.get("when_to_use"),
+                "when_not_to_use": payload.get("when_not_to_use"),
+                "sections": [] if is_style else payload["sections"],
+                "languages": payload.get("languages", []) if is_style else [],
+                "max_words_in_lists": payload.get("sentence", {}).get("max_words_in_lists") if is_style else None,
+                "max_words_in_paragraphs": (
+                    payload.get("sentence", {}).get("max_words_in_paragraphs") if is_style else None
+                ),
+                "max_sentences": payload.get("paragraph", {}).get("max_sentences") if is_style else None,
+            }
+        )
+    return cards
+
+
+@router.get("/artifacts/content-systems", response_class=HTMLResponse)
+async def artifacts_content_systems_page(request: Request, user: dict = Depends(get_current_user)):
+    from app.instance_config import artifacts_config
+
+    if not artifacts_config().get("enabled"):
+        return RedirectResponse(url="/", status_code=302)
+
+    from app.api.artifacts import _service
+
+    from app.api.content_system_examples import example_link_for, missing_example_slugs
+    from app.artifacts.access import human_id
+    from app.auth.access import is_user_admin
+
+    svc = _service()
+    cards = _content_system_cards(user)
+    for card in cards:
+        card["example_url"] = (
+            example_link_for(card["link"], user) if card["builtin"] and card["content_kind"] != "style" else None
+        )
+    is_admin = is_user_admin(human_id(user))
+    return templates.TemplateResponse(
+        request,
+        "artifacts_content_systems.html",
+        {
+            **_chrome_ctx(request, user),
+            "is_page_admin": is_admin,
+            "missing_examples": missing_example_slugs() if is_admin else [],
+            "content_systems": cards,
+            "document_types": [c for c in cards if c["content_kind"] != "style"],
+            "writing_styles": [c for c in cards if c["content_kind"] == "style"],
+            "content_systems_count": len(cards),
+            "design_systems_count": len(svc.design_systems.list()),
+        },
+    )
+
+
+@router.get("/artifacts/content-systems/{ref:path}", response_class=HTMLResponse)
+async def artifacts_content_system_detail_page(ref: str, request: Request, user: dict = Depends(get_current_user)):
+    from app.instance_config import artifacts_config
+
+    if not artifacts_config().get("enabled"):
+        return RedirectResponse(url="/", status_code=302)
+
+    from app.api.artifacts import _service
+    from src.content_systems import render, resolve, starters
+
+    svc = _service()
+    viewer = _content_system_viewer(user)
+    builtin_slug = None
+    try:
+        if "@" not in ref:
+            latest = next((s for s in starters.latest_versions() if s.slug == ref), None)
+            if latest is None:
+                raise resolve.ContentSystemNotFound(ref)
+            found = resolve.resolve(latest.ref, viewer)
+        else:
+            found = resolve.resolve(ref, viewer)
+    except resolve.ContentSystemError as exc:
+        raise HTTPException(status_code=404, detail="Content system not found") from exc
+    latest_ref = None
+    if found.kind == "starter":
+        builtin_slug = found.ref.split("/", 1)[1].split("@", 1)[0]
+        latest_ref = next((s.ref for s in starters.latest_versions() if s.slug == builtin_slug), None)
+    is_style = found.content_kind == "style"
+    show_example = builtin_slug is not None and latest_ref == found.ref and not is_style
+    from app.api.content_system_examples import example_link_for
+
+    example_url = example_link_for(builtin_slug, user) if show_example else None
+    showcase_url = example_link_for("showcase", user) if is_style and builtin_slug else None
+    showcase = starters.showcase_renditions().get(builtin_slug) if is_style and builtin_slug else None
+    return templates.TemplateResponse(
+        request,
+        "artifacts_content_system_detail.html",
+        {
+            **_chrome_ctx(request, user),
+            "cs": found.payload,
+            "is_style": is_style,
+            "showcase": showcase,
+            "precedence_rules": render.PRECEDENCE_RULES,
+            "ref": found.ref,
+            "title": found.title,
+            "builtin": found.kind == "starter",
+            "publisher": found.header.publisher,
+            "provenance": found.header.provenance,
+            "example": starters.example_markdown(builtin_slug) if show_example else None,
+            "example_url": example_url,
+            "showcase_url": f"{showcase_url}#style={builtin_slug}" if showcase_url else None,
+            "latest_ref": latest_ref if builtin_slug and latest_ref != found.ref else None,
+            "latest_link": builtin_slug,
+            "design_systems_count": len(svc.design_systems.list()),
+            "content_systems_count": len(_content_system_cards(user)),
         },
     )
 

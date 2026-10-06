@@ -21,20 +21,20 @@ In a Codex session the same command works when Codex runs it (it reads the sessi
 ## What "private" means
 
 - The JSONL for **this session** is not sent to the server.
-- The server never receives the tool calls, messages, or timing data from this session.
+- The server keeps none of the tool calls, messages, or timing data from this session.
 - Telemetry counts (skill invocations, Most Popular rankings) are not updated for work done in this session.
 
 ## What "private" does NOT mean
 
-- It does **not** affect sessions you've already uploaded. Marking the current session private is not retroactive.
-- It does **not** delete anything from the server. If you need a prior session removed, contact your admin.
+- It does **not** affect other sessions you've already uploaded; it removes only the session you mark.
+- It does **not** delete anything else from the server. If you need a different prior session removed, mark it with `agnes mark-private --session <id>` or contact your admin.
 - It does **not** prevent your queries from going through the server (remote queries still execute server-side). It only controls JSONL upload.
 - It does **not** affect other analysts' sessions.
 
-> **Important — `mark-private` is not retroactive.**
-> - It prevents the **current** session from being uploaded by `agnes push`.
-> - It does **not** remove previously-uploaded sessions from the server. Once a session reaches the server, the `UsageProcessor` will extract its events and admins can access it via `/admin/users/<id>/sessions`.
-> - If you need to redact a previously-uploaded session, contact your operator — they can delete the JSONL from `${SESSION_DATA_DIR}/<user>/` **and** run `agnes admin telemetry reprocess` to wipe extracted events.
+> **`mark-private` removes the uploaded copy.**
+> - It prevents the session from being uploaded by `agnes push`, and deletes a copy that was already uploaded, with the usage events and analysis derived from it.
+> - If the server is unreachable at that moment, `agnes push` retries the removal on its next run.
+> - A server too old to support removal cannot do it; the CLI says so. Then ask your operator to delete the JSONL from `${SESSION_DATA_DIR}/<user>/` and run `agnes admin telemetry reprocess`.
 
 ## When to use it
 
@@ -46,7 +46,7 @@ There is no always-private mode in v1. Each session is opt-in private. If you wa
 
 ## Undoing it
 
-There is no `agnes unmark-private`. If you marked a session private by mistake, you cannot push it retroactively. Start a new session and push from there.
+There is no `agnes unmark-private`. If you marked a session private by mistake, you cannot push it retroactively, and any copy already uploaded is gone. Start a new session and push from there.
 
 ## Admin visibility
 

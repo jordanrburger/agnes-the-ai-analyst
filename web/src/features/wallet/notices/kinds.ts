@@ -43,6 +43,30 @@ export const NOTICE_KINDS: Record<string, NoticeKindText> = {
     label: 'Allowance used up',
     description: 'A person has committed all of their Spending Allowance for the current window.',
   },
+  'access.provisioning_failed': {
+    label: 'Access provisioning failed',
+    description: 'Agnes could not set up purchased access for a Wallet Purchase.',
+  },
+  'access.delivery_unrecoverable': {
+    label: 'Access delivery failed',
+    description: 'Purchased access could not be delivered and cannot be recovered automatically.',
+  },
+  'access.delivery_recovered': {
+    label: 'Access delivery recovered',
+    description: 'Purchased access that failed to deliver was delivered after all.',
+  },
+  'access.expiring': {
+    label: 'Access expiring',
+    description: 'Purchased access is about to expire.',
+  },
+  'access.expired': {
+    label: 'Access expired',
+    description: 'Purchased access has expired.',
+  },
+  'access.low_balance': {
+    label: 'Access balance low',
+    description: 'The remaining balance of purchased access is running low.',
+  },
   'merchant.new': {
     label: 'New merchant paid',
     description:
@@ -54,6 +78,12 @@ export const NOTICE_KIND_IDS = Object.keys(NOTICE_KINDS)
 
 export function noticeKindText(kind: string, title: string): NoticeKindText {
   return NOTICE_KINDS[kind] ?? { label: title, description: 'An Agent Wallet event was recorded.' }
+}
+
+export const WORKFLOW_TEXT: Record<string, string> = {
+  condition: 'Condition',
+  investigation: 'Investigation',
+  activity: 'Activity',
 }
 
 export const SEVERITY_TEXT: Record<string, string> = {

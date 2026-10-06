@@ -1,6 +1,6 @@
 # Findings report — content system
 
-- Reference: `agnes/findings-report@1`
+- Reference: `agnes/findings-report@2`
 - Publisher: Agnes (built in)
 - Provenance: product release, built into Agnes
 
@@ -24,11 +24,12 @@ Proposing what to build (use design-proposal).
 
 1. **Define scope and criteria.** Write down what you examine, against which criteria, before you start.
 2. **Reproduce.** Reproduce each finding, or label it inspection-only.
-3. **Deduplicate and rank.** Merge findings with one root cause and rank them by demonstrated impact, not by how many you found.
+3. **Challenge each finding.** Look for counter-evidence and alternative explanations; rate impact on an explicit scale.
+4. **Deduplicate and rank.** Merge findings with one root cause and rank them by demonstrated impact, not by how many you found.
 
 ## Lead
 
-The verdict in one sentence, then how many findings by severity.
+The verdict in one sentence, then findings by severity. Bad: "Some issues found." Good: "Not ready to ship: 1 high, 2 medium findings in 6 of 9 checks."
 At most 80 words before the first section.
 
 ## Sections, in order
@@ -36,23 +37,40 @@ At most 80 words before the first section.
 Put each section's marker on its own line directly before the section's heading. Write the heading in the document's own language.
 
 - `<!-- cs:changes -->` **What changed** — What is different from the previous version? (only when an earlier version exists; at most 150 words)
-- `<!-- cs:verdict -->` **Verdict** — What is the overall conclusion? (required; at most 120 words)
-- `<!-- cs:scope -->` **Scope** — What was and was not examined, against which criteria? (required; at most 250 words)
+  Findings added, resolved or re-rated, with the reason.
+- `<!-- cs:scope -->` **Scope** — What was examined, against which criteria? (required; at most 250 words)
+  Target and version, criteria, method, dates, environment, and what was excluded.
+- `<!-- cs:coverage -->` **Coverage** — What was checked, and what remains untested? (required; at most 400 words)
+  Counts checked, passed, failed, blocked and untested, and their effect on the verdict.
 - `<!-- cs:findings -->` **Findings** — What was found, with evidence, impact and reproduction? (required)
-- `<!-- cs:next-steps -->` **Next steps** — What should happen about each finding? (required; at most 300 words)
-- `<!-- cs:coverage -->` **Coverage** — What remains untested? (required; at most 250 words)
+  Per stable ID: severity with rationale, confidence, location, preconditions, expected vs actual, evidence, reproduction or inspection basis, impact, fix and verification.
+- `<!-- cs:next-steps -->` **Next steps** — What should happen about each finding? (required; at most 400 words)
+  Map finding IDs to owners and the verification that closes each.
+- `<!-- cs:retest -->` **Remediation retest** — Which earlier findings are resolved after the fix? (required; variant `retest` only)
+  For every prior ID: tested version, evidence, and open, resolved or not-retested.
+- `<!-- cs:appendix -->` **Appendix** — What supports the main text without changing its conclusion? (optional; at most 1500 words)
+  Detailed method, sources, raw tables and history, referenced from the body; decisive caveats stay in the main text.
+
+## Variant `retest`: Remediation retest
+
+Use it only when the user chooses it: The document retests findings from an earlier report. It adds: `retest`.
 
 ## Hierarchy
 
-Verdict and the highest-impact findings first. Logs, payloads and long traces go into a collapsible block under their finding.
+The lead carries the verdict; the highest-impact findings come first. Logs, payloads and long traces go into a collapsible block under their finding or into the appendix.
 
 ## Voice
 
 - Every finding states its severity, its evidence and how to reproduce it.
+- Name the primary reader and what they already know; define terms they may not know.
+- Title the document by its subject and its finding, choice or task, never a generic label such as "Overview".
+- Show owner, status, updated date and evidence-as-of date near the top.
+- Cite each consequential claim with the inspected source, its date or version and a precise locator.
+- State confidence with its reason; never invent probabilities.
+- Give each visual a takeaway caption and a text equivalent; never rely on colour alone.
+- Every commitment names an owner, a deadline and completion evidence; an unknown one is marked unassigned. An operational step uses timing relative to its trigger instead of a date.
 - Label the evidence status of a consequential claim (verified, inferred or unverified) and say what it rests on; ordinary statements need no label.
 - Cite what you actually inspected (a query, a file, a page, a person); never cite what you only expect to exist.
-- Write a `changes` section only when an earlier version exists, and a `decisions` section only when you need a real decision from the reader.
-- Omit a section that does not apply; say why in one line when the omission matters.
 - No empty sections and no filler. Every sentence must change what the reader knows or does.
 - Keep justified uncertainty; remove only empty hedging.
 - Numbers over adjectives.
@@ -69,6 +87,9 @@ A table of findings (id, severity, area, status) when there are more than three.
 - [ ] Every finding is reproduced or labelled inspection-only.
 - [ ] Duplicates are merged.
 - [ ] Coverage names what was not tested.
+- [ ] Severity and confidence are stated separately.
+- [ ] No findings is not presented as proof of safety.
+- [ ] The reader can find the conclusion, its limits and their next action without reading the appendix.
 - [ ] Every consequential claim says whether it is verified, inferred or unverified.
 - [ ] Every source named was actually inspected.
 - [ ] No section is empty and no sentence is filler.

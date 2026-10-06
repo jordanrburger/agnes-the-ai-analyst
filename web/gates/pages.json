@@ -287,16 +287,26 @@
       "skip": "Behind a feature switch the gate server cannot turn on. validate_artifacts() (app/startup_guards.py) refuses startup unless `artifacts.host` and `artifacts.object_store.bucket` are configured AND the app-state backend is Postgres (artifacts is a PG-only feature under the A3 ratchet), so AGNES_ARTIFACTS_ENABLED=1 in web/gates/serve.sh would fail the DuckDB-backed gate server's own startup rather than render this page. With the switch off the route 302s to `/`, the redirect dispatcher, which lands on /how-it-works. Unblocked by a gate server on Postgres with a reader host and an object-store bucket configured."
     },
     {
+      "path": "/artifacts-access",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
       "path": "/artifacts-filters",
       "maxDiffRatio": 0.001,
-      "masks": [],
-      "skip": "Behind the artifacts_list_preview switch, which also needs artifacts enabled and the Postgres app-state backend; the DuckDB-backed gate server cannot satisfy either (see /artifacts above), so the route 302s to `/`. Unblocked together with /artifacts by a gate server on Postgres with a reader host and an object-store bucket."
+      "masks": []
     },
     {
       "path": "/artifacts-preview",
       "maxDiffRatio": 0.001,
       "masks": [],
       "skip": "Behind the artifacts_list_preview switch, which also needs artifacts enabled and the Postgres app-state backend; the DuckDB-backed gate server cannot satisfy either (see /artifacts above), so the route 302s to `/`. Unblocked together with /artifacts by a gate server on Postgres with a reader host and an object-store bucket."
+    },
+    {
+      "path": "/artifacts/content-systems",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Behind the same artifacts feature switch as /artifacts, which the gate server cannot enable: validate_artifacts() requires Postgres app-state plus `artifacts.host` and `artifacts.object_store.bucket`. Redirects with the switch off, and is unblocked together with /artifacts."
     },
     {
       "path": "/artifacts/design-systems",
@@ -482,6 +492,12 @@
       "masks": [],
       "skip": "Legacy alias for /me/ai-connector; no page of its own.",
       "redirectOnly": true
+    },
+    {
+      "path": "/me/memories",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Postgres-only page: the notes live in the Postgres-only agent memory store and the page's guard (app/chat/user_memory.py::chat_user_memory_available) also needs the chat_user_memory switch, so on this DuckDB-backed gate server it redirects home. Covered by web/src/routes/me/memories.test.tsx."
     },
     {
       "path": "/me/memory-mining",

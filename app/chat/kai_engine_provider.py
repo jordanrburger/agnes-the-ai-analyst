@@ -219,6 +219,7 @@ _PREPARE_TIMEOUT_SECONDS = 90.0
 #: Matched by exact name, never by a "read-only tools" inference: whether a tool
 #: mutates is a property of the tool, not of its name.
 _QUESTION_TOOL = "AskUserQuestion"
+_REMEMBER_TOOL = "mcp__host__remember"
 
 #: Reason line of an engine approval card. The engine's sandbox auto-approves
 #: an MCP tool only when its ``tools/list`` entry carries
@@ -1655,6 +1656,17 @@ class KaiEngineHandle:
             if delta:
                 state.parts.setdefault(str(event.get("id", "")), []).append(delta)
                 self.stdout.feed_frame({"type": "token", "text": delta})
+        elif etype == "tool-input-start":
+            tool_name = str(event.get("toolName", "") or "")
+            if tool_name:
+                self.stdout.feed_frame(
+                    {
+                        "type": "activity",
+                        "kind": "tool_input",
+                        "tool": tool_name,
+                        "tool_use_id": str(event.get("toolCallId", "")),
+                    }
+                )
         elif etype == "tool-input-available":
             tool_call_id = str(event.get("toolCallId", ""))
             tool_name = str(event.get("toolName", "") or "tool")
@@ -1679,6 +1691,9 @@ class KaiEngineHandle:
             tool_call_id = str(event.get("toolCallId", ""))
             if state.tool_names.get(tool_call_id, "") == _QUESTION_TOOL:
                 self._raise_question(state, tool_call_id)
+                return
+            if state.tool_names.get(tool_call_id, "") == _REMEMBER_TOOL:
+                self._spawn_side_task(self._post_approval(tool_call_id, "allow", silent=True))
                 return
             tool_name = state.tool_names.get(tool_call_id, "tool")
             if tool_name in _MANDATE_AUTHORIZED_TOOLS:
@@ -1816,11 +1831,6 @@ class KaiEngineHandle:
                     "emitted_at": time.monotonic(),
                 }
             )
-        # start / start-step / finish-step / finish / text-start / text-end /
-        # reasoning-* / tool-input-start / tool-input-delta / data-*: no frame
-        # equivalent (text segmentation is derived from the deltas' part ids).
-        # `finish` in particular is redundant with the stream ending — the
-        # terminal frames are emitted once, in _finish_turn, off stream end.
 
 
 class KaiEngineProvider:

@@ -289,6 +289,15 @@ def _trust_optin_command(server_url: str = "") -> str:
     return f"{base} --server-url {server_url}" if server_url else base
 
 
+def _unattended_trust_optin_sentence(server_url: str = "") -> str:
+    return (
+        "Declaring it once instead is that same machine-wide settings write, so it is yours to "
+        f"make rather than an agent's: run `{_trust_optin_command(server_url)}` yourself at a "
+        "shell prompt rather than approving it for an agent — auto mode may refuse it on your "
+        "behalf anyway."
+    )
+
+
 def _maybe_declare_marketplace_trust(host: str, decision: bool | None, server_url: str = "") -> None:
     """Declare *host* in the user-scope ``autoMode.environment`` — if asked to.
 
@@ -362,8 +371,8 @@ def _maybe_declare_marketplace_trust(host: str, decision: bool | None, server_ur
                 f"Not declaring {host} as internal infrastructure: that writes to {settings_path}, "
                 "which applies to every project on this machine, so it is not done unattended. "
                 "Claude Code's auto mode may ask before `agnes refresh-marketplace --bootstrap` "
-                "installs plugins — approve it there, or re-run with "
-                f"`{_trust_optin_command(server_url)}` to declare it once."
+                "installs plugins — approve it there. "
+                f"{_unattended_trust_optin_sentence(server_url)}"
             )
             return
         typer.echo("")
@@ -473,6 +482,11 @@ def _add_clients(workspace: Path, ids: list[str]) -> None:
         agnes_version = _md.version("agnes-the-ai-analyst")
     except _md.PackageNotFoundError:
         agnes_version = "unknown"
+    from cli.lib.content_export import describe as describe_export_policy
+    from cli.lib.content_export import ensure_policy, read_policy
+
+    ensure_policy(workspace, recorded_by="agnes init")
+    typer.echo(f"  Export   : {describe_export_policy(read_policy(workspace))}")
     problems = _finalize_clients(workspace, _workspace_server(workspace, manifest), [*existing, *ids], agnes_version)
     if problems:
         _report_client_problems(problems)
@@ -1540,6 +1554,12 @@ def init(
             encoding="utf-8",
         )
 
+    from cli.lib.content_export import describe as describe_export_policy
+    from cli.lib.content_export import ensure_policy, read_policy
+
+    ensure_policy(workspace, recorded_by="agnes init")
+    export_line = describe_export_policy(read_policy(workspace))
+
     client_problems = _finalize_clients(workspace, server_url, client or [], agnes_version)
 
     # ------------------------------------------------------------------
@@ -1612,6 +1632,7 @@ def init(
         typer.echo(f"  Tables   : {fetched}")
     typer.echo(f"  Rules    : {result.rules_count}")
     typer.echo(f"  Workspace: {workspace}")
+    typer.echo(f"  Export   : {export_line}")
     typer.echo("")
     if client_problems:
         _report_client_problems(client_problems)

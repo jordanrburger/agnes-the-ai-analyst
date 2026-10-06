@@ -1,4 +1,4 @@
-import { Button, RadioGroup } from '@keboola/design'
+import { Button, Checkbox, RadioGroup } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
@@ -10,6 +10,7 @@ import {
   type EmailMode,
   type NoticeSettings,
 } from '../api/noticeSettings'
+import { overviewKeys } from '../api/overview'
 import { errorText } from '../format'
 import { useWalletApi } from '../shell/useWalletOverview'
 
@@ -48,13 +49,20 @@ function EmailForm({ settings }: { settings: NoticeSettings }) {
   const client = useMemo(() => noticeSettingsApi(api), [api])
   const queryClient = useQueryClient()
   const [mode, setMode] = useState<EmailMode>(settings.email_mode)
+  const [muted, setMuted] = useState<string[]>(settings.muted_kinds)
   const save = useMutation({
-    mutationFn: (next: EmailMode) => client.set(next),
+    mutationFn: (next: { mode: EmailMode; muted: string[] }) => client.set(next.mode, next.muted),
     onSuccess: (data) => {
       queryClient.setQueryData(noticeSettingsKeys.all, data)
+      void queryClient.invalidateQueries({ queryKey: overviewKeys.all })
       setMode(data.email_mode)
+      setMuted(data.muted_kinds)
     },
   })
+  const toggleKind = (kind: string, checked: boolean) => {
+    save.reset()
+    setMuted((current) => (checked ? [...current, kind] : current.filter((k) => k !== kind)))
+  }
   const disabled = !settings.email_available
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
@@ -82,18 +90,39 @@ function EmailForm({ settings }: { settings: NoticeSettings }) {
       <p className="tw:m-0" style={{ color: 'var(--ds-text-secondary)' }}>
         {filterText(brand)}
       </p>
+      <strong id="wallet-muted-kinds">Hide from Recent activity and email</strong>
+      <fieldset
+        aria-labelledby="wallet-muted-kinds"
+        className="tw:m-0 tw:flex tw:flex-col tw:gap-1 tw:border-0 tw:p-0"
+      >
+        {settings.mutable_kinds.map((item) => (
+          <Checkbox
+            key={item.kind}
+            id={`wallet-muted-${item.kind}`}
+            aria-label={item.label}
+            checked={muted.includes(item.kind)}
+            onCheckedChange={(checked) => toggleKind(item.kind, checked === true)}
+          >
+            {item.label}
+          </Checkbox>
+        ))}
+      </fieldset>
+      <p className="tw:m-0" style={{ color: 'var(--ds-text-secondary)' }}>
+        Urgent notices and anything in Needs action always reach you. The Notices log keeps every
+        notice.
+      </p>
       <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
         <Button
           type="button"
           variant="primary"
-          disabled={disabled || save.isPending}
-          onClick={() => save.mutate(mode)}
+          disabled={save.isPending}
+          onClick={() => save.mutate({ mode, muted })}
         >
-          {save.isPending ? 'Saving…' : 'Save email preference'}
+          {save.isPending ? 'Saving…' : 'Save notification settings'}
         </Button>
-        {save.isSuccess && <span role="status">Email preference saved.</span>}
+        {save.isSuccess && <span role="status">Notification settings saved.</span>}
         {save.isError && (
-          <span role="alert">{`Could not save the email preference: ${errorText(save.error)}`}</span>
+          <span role="alert">{`Could not save the notification settings: ${errorText(save.error)}`}</span>
         )}
       </span>
     </div>

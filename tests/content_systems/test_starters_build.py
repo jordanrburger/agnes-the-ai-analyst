@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -10,10 +11,26 @@ from src.content_systems import starters
 from src.content_systems.render import render_skill_md
 
 REPO = Path(__file__).resolve().parents[2]
-EXPECTED = {"design-proposal", "data-report", "findings-report", "strategy-brief", "living-register"}
+EXPECTED = {
+    "design-proposal",
+    "data-report",
+    "findings-report",
+    "strategy-brief",
+    "living-register",
+    "runbook",
+    "company-strategy",
+    "product-feature",
+    "e2e-test-plan",
+    "simple-technical-english",
+    "simple-technical-english-strict",
+    "plain-language",
+    "plain-language-cs",
+    "concise-executive",
+    "explainer",
+}
 
 
-def test_the_five_starters_ship_and_validate():
+def test_the_fifteen_starters_ship_and_validate():
     latest = starters.latest_versions()
     assert {s.slug for s in latest} == EXPECTED
     for s in latest:
@@ -88,7 +105,7 @@ def _origin_main_versions() -> list[str] | None:
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return None
-    return [line for line in out.splitlines() if line.endswith(".json") and "/v" in line]
+    return [line for line in out.splitlines() if re.search(r"/v\d+\.json$", line)]
 
 
 def test_shipped_versions_are_append_only_against_origin_main():

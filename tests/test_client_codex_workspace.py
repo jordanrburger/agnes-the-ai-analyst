@@ -287,6 +287,18 @@ def test_add_client_to_an_initialized_workspace_needs_no_force(init_workspace_de
     assert json.loads((ws / ".agnes/workspace.json").read_text())["clients"] == ["claude-code", "codex"]
 
 
+def test_adding_a_client_to_an_older_workspace_records_the_export_policy(init_workspace_default_mode):
+    from cli.commands.init import init_app
+    from cli.lib.content_export import RECORDED, policy_path, read_policy
+
+    ws = init_workspace_default_mode(extra_args=[])
+    policy_path(ws).unlink()
+    result = CliRunner().invoke(init_app, ["--workspace", str(ws), "--client", "codex"])
+    assert result.exit_code == 0, result.output
+    assert read_policy(ws).source == RECORDED and read_policy(ws).enabled is True
+    assert "session content export: ON" in result.output
+
+
 def test_grant_records_what_it_added_and_revoke_restores_the_file(tmp_path):
     cfg = tmp_path / "config.toml"
     original = (

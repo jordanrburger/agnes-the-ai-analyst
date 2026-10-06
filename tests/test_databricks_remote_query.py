@@ -272,7 +272,32 @@ class TestGate:
             default_catalog="main",
         )
         assert blocked["reason"] == "databricks_access_denied"
-        assert blocked["registered_as"] == "orders"
+        assert "registered_as" not in blocked
+        assert "orders" not in str(blocked)
+
+    def test_policied_twin_the_caller_is_not_granted_is_never_named(self, e2e_env):
+        from src.repositories import table_registry_repo
+
+        _register(id="dbx.sales.orders", name="orders", source_type="databricks", bucket="sales", source_table="o")
+        _register(
+            id="dbx.sales.orders_secret",
+            name="orders_secret",
+            source_type="databricks",
+            bucket="sales",
+            source_table="o",
+        )
+        table_registry_repo().set_access_policy(
+            "dbx.sales.orders_secret", "SELECT * FROM orders_secret WHERE 1=0", None, "admin1"
+        )
+        _, blocked = guardrail_inputs(
+            'SELECT * FROM dbx."sales"."o"',
+            'select * from dbx."sales"."o"',
+            allowed=["dbx.sales.orders"],
+            is_admin=False,
+            default_catalog="main",
+        )
+        assert blocked["reason"] == "databricks_access_denied"
+        assert "orders_secret" not in str(blocked)
 
     def test_grant_check_keys_on_id_not_display_name(self, e2e_env):
         """`get_accessible_tables` returns registry ids; matching those against

@@ -1,0 +1,12 @@
+<div class="pub-toolbar">
+  <div class="pub-toolbar__tabs">
+    {{ ds.tabs(items=[
+         {'label': 'Artifacts', 'href': '/artifacts', 'active': False},
+         {'label': 'Design systems (' ~ design_systems_count ~ ')', 'href': '/artifacts/design-systems', 'active': False},
+         {'label': 'Content systems (' ~ content_systems_count ~ ')', 'href': '/artifacts/content-systems', 'active': True},
+       ], aria_label='Artifacts sections') }}
+  </div>
+  <div class="pub-toolbar__actions">
+    {{ ds.button('Add content system', variant='primary', id='cs-add-btn') }}
+  </div>
+</div>

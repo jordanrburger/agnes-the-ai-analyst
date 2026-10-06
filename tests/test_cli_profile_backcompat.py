@@ -136,7 +136,7 @@ def test_workspace_hooks_are_todays_literals(iso):
         SESSION_START_CONTEXT_HOOK_CMD,
     ]
     assert SESSION_START_CONTEXT_HOOK_CMD == 'bash -c "agnes statusline --session-start 2>/dev/null ; true"'
-    assert end == ['bash -c "( nohup agnes push --quiet </dev/null >/dev/null 2>&1 & ) ; true"']
+    assert end == ['bash -c "( nohup agnes push --quiet --client claude-code </dev/null >/dev/null 2>&1 & ) ; true"']
     assert all("--profile" not in c and "cd " not in c for c in start + end)
 
 

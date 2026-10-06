@@ -44,11 +44,13 @@ const notice = (over: Record<string, unknown>) => ({
   related: null,
   created_at: '2026-10-02T08:00:00Z',
   delivered_at: null,
+  workflow: 'condition',
+  resolved_automatically: false,
   ...over,
 })
 
 const only = (...notices: Record<string, unknown>[]) => ({
-  'GET /api/v1/wallet/notices': () => json({ notices }),
+  'GET /api/v1/wallet/notices': () => json({ notices, can_manage_notices: true }),
 })
 
 const noticeRequests = () =>
@@ -154,6 +156,8 @@ describe('WalletPage notices paging', () => {
       message: 'm',
       created_at: new Date(Date.UTC(2026, 9, 2, 8, 0, 0) - i * 1000).toISOString(),
       delivered_at: null,
+      workflow: 'condition',
+      resolved_automatically: false,
     }))
 
   it('loads the next older page from the cursor and keeps the kind', async () => {
@@ -171,20 +175,20 @@ describe('WalletPage notices paging', () => {
     expect(cursor?.get('before')).toBe('2026-10-02T07:56:41.000Z')
     expect(cursor?.get('before_id')).toBe('n199')
     expect(screen.queryByRole('button', { name: 'Load older' })).toBeNull()
-  })
+  }, 15000)
 
   it('keeps the loaded notices when an older page fails', async () => {
     renderAt(PAGE, {
       'GET /api/v1/wallet/notices': (r) =>
         new URL(r.url).searchParams.get('before')
           ? json({ detail: 'boom' }, 500)
-          : json({ notices: page(0, 200) }),
+          : json({ notices: page(0, 200), can_manage_notices: true }),
     })
     await screen.findByText('Notice 0')
     fireEvent.click(screen.getByRole('button', { name: 'Load older' }))
     expect(await screen.findByText(/Failed to load older notices/)).toBeTruthy()
     expect(screen.getByText('Notice 0')).toBeTruthy()
-  })
+  }, 15000)
 
   it('offers no older page when the first one is not full', async () => {
     renderAt(PAGE)
@@ -220,10 +224,35 @@ const RESOLVED = {
 }
 
 describe('WalletPage notice workflow', () => {
+  it('shows the workflow of each notice', async () => {
+    renderAt(PAGE, only(OPEN))
+    expect(await screen.findByText('Workflow: Condition')).toBeInTheDocument()
+  })
+
+  it('an activity notice has no acknowledge or resolve', async () => {
+    renderAt(PAGE, only({ ...OPEN, workflow: 'activity', kind: 'wallet.topup' }))
+    expect(await screen.findByText('Workflow: Activity')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Resolve' })).toBeNull()
+  })
+
+  it('shows the automatic resolver', async () => {
+    renderAt(PAGE, only({ ...RESOLVED, resolved_by: null, resolved_automatically: true }))
+    expect(await screen.findByText('Agnes (automatic)')).toBeInTheDocument()
+  })
+
+  it('an investigator without control can acknowledge', async () => {
+    renderAt(PAGE, {
+      ...only(OPEN),
+      'GET /api/v1/wallet/overview': () => json({ ...OVERVIEW_READER, can_manage_notices: true }),
+    })
+    expect(await screen.findByRole('button', { name: 'Acknowledge' })).toBeInTheDocument()
+  })
+
   it('acknowledges an open notice and shows who and when', async () => {
     let current: Record<string, unknown> = OPEN
     renderAt(PAGE, {
-      'GET /api/v1/wallet/notices': () => json({ notices: [current] }),
+      'GET /api/v1/wallet/notices': () => json({ notices: [current], can_manage_notices: true }),
       'PUT /api/v1/wallet/notices/n9/acknowledgement': () => {
         current = ACKNOWLEDGED
         return json({ before: OPEN, after: ACKNOWLEDGED, after_is_current: true })

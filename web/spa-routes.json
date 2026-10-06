@@ -56,6 +56,14 @@
       "section_tabs": true
     },
     {
+      "path": "/admin/studio",
+      "spa": false,
+      "title": "Studio",
+      "chrome": "app",
+      "guard": "studio",
+      "admin": false
+    },
+    {
       "path": "/admin/studio/suggestions",
       "spa": false,
       "title": "Studio suggestions",
@@ -115,6 +123,22 @@
       "stylesheets": ["css/admin_tokens.css"]
     },
     {
+      "path": "/agents/schedules",
+      "spa": false,
+      "title": "Schedules",
+      "chrome": "app",
+      "guard": "agent_profiles",
+      "admin": false
+    },
+    {
+      "path": "/artifacts/design-systems",
+      "spa": false,
+      "title": "Design systems",
+      "chrome": "app",
+      "guard": "artifacts",
+      "admin": false
+    },
+    {
       "path": "/admin/sync",
       "spa": false,
       "title": "Sync",
@@ -151,6 +175,15 @@
       "full_width": true
     },
     {
+      "path": "/artifacts-access",
+      "spa": true,
+      "title": "Request access",
+      "chrome": "app",
+      "admin": false,
+      "legacy": false,
+      "private": true
+    },
+    {
       "path": "/documentation",
       "spa": false,
       "title": "Documentation",
@@ -171,6 +204,25 @@
       "chrome": "app",
       "admin": false,
       "stylesheets": ["css/section_card.css"]
+    },
+    {
+      "path": "/me/issues",
+      "spa": false,
+      "title": "My reports",
+      "chrome": "app",
+      "guard": "issue_reports",
+      "admin": false
+    },
+    {
+      "path": "/me/memories",
+      "spa": true,
+      "legacy": false,
+      "title": "What Agnes remembers about you",
+      "chrome": "app",
+      "guard": "chat_user_memory",
+      "access": "user_memory",
+      "admin": false,
+      "private": true
     },
     {
       "path": "/connections/{source_id}",
@@ -332,6 +384,22 @@
       "access": "wallet_settings",
       "admin": false,
       "legacy": false
+    },
+    {
+      "path": "/semantic-layer/{slug}/$",
+      "spa": false,
+      "title": "Semantic object",
+      "chrome": "app",
+      "admin": false,
+      "entity": "semantic_model"
+    },
+    {
+      "path": "/apps/detail/{slug}",
+      "spa": false,
+      "title": "Data app",
+      "chrome": "app",
+      "admin": false,
+      "entity": "data_app"
     }
   ]
 }

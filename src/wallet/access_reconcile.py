@@ -14,6 +14,7 @@ from src.repositories.wallet_access_pg import credential_secret_name
 from src.wallet.access_adapters import ACCESS_SETTING_DEFAULTS, access_setting, adapter_for
 from src.wallet.access_network import credential_scope, pinned_get
 from src.wallet.access_provision import resume, sync_projection
+from src.wallet.notice_recovery import resolve_recovered, sweep_recovered
 from src.wallet.notices import GRANT_RECIPIENTS
 from src.wallet.units import usd_to_atomic
 
@@ -189,7 +190,16 @@ async def _balances(now: datetime, inner: Any, report: AccessReconcileReport) ->
         balance = await _observe_balance(credential, inner)
         await asyncio.to_thread(repo.record_balance, credential["id"], balance, now)
         report.balances += 1
-        if balance is None or balance >= threshold:
+        if balance is None:
+            return
+        if balance >= threshold:
+            await asyncio.to_thread(
+                resolve_recovered,
+                wallet_repo(),
+                "access.low_balance",
+                {"credential_id": credential["id"]},
+                "the Purchased Access balance recovered",
+            )
             return
         payload = {
             "access_id": credential["access_id"],
@@ -250,6 +260,9 @@ async def reconcile_access(now: datetime, *, inner: Any = None) -> AccessReconci
                 await run()
             except Exception as exc:  # noqa: BLE001
                 _failed(report, step, exc)
+    await asyncio.to_thread(
+        sweep_recovered, wallet_repo(), access_low_balance_atomic=_low_balance_threshold()
+    )
     if scope.cancelled_caught:
         report.errors += 1
         logger.warning("access-reconcile: budget exhausted; the rest waits for the next run")

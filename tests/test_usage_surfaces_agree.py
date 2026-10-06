@@ -245,6 +245,10 @@ def test_cost_is_the_price_of_the_reported_tokens(agree):
     assert body["totals"]["cost_usd"] == pytest.approx(EXPECTED_COST, abs=USD)
 
 
+def test_the_total_says_whether_every_model_could_be_priced(agree):
+    assert _me_totals(agree)["totals"]["cost_complete"] is True
+
+
 def test_cost_column_is_present_per_model(agree):
     body = _me_totals(agree)
     rows = {m["model"]: m for m in body["by_model"]}

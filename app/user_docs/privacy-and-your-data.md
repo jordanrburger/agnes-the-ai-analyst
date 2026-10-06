@@ -45,8 +45,18 @@ Your admin decides who gets access to what. To ask for more data, see
 If you use {{ brand }} from Claude Code, `agnes push` uploads your session
 transcripts and your `CLAUDE.local.md` notes file to the server. You do not
 usually run it yourself: the workspace runs it automatically when a Claude
-Code session ends, and catches up on anything missed when the next one
-starts.
+Code or Codex session ends, and the next session end uploads anything an
+earlier one missed. Starting a session, `agnes update` and `agnes global
+enable` never upload session content or `CLAUDE.local.md`.
+
+Each workspace has an explicit export policy in
+`.claude/agnes/content-export.json`. `agnes init` and `agnes onboard` write it with
+export on and print it in their summary; `agnes update` records it as on, once,
+for a workspace created before the policy existed. Set
+`"session_content_export"` to `false` in that file and `agnes push` uploads no
+session content and no `CLAUDE.local.md`, whoever runs it. Sessions you mark
+private are never uploaded either way, and `agnes update` still removes a
+server copy of a session you marked private after it was uploaded.
 
 A transcript contains your prompts, the agent's replies and the tools it
 called, with their results. Whatever appeared in the session is part of it,
@@ -71,9 +81,10 @@ To keep a Claude Code session from being uploaded, type this in the session:
 ```
 
 That session is then skipped by every later `agnes push`, and the Claude
-Code status bar shows it is private. It works any time before the session is
-uploaded, but an upload that already happened is not undone. If you think a
-session might be sensitive, mark it private at the start.
+Code status bar shows it is private. Marking a session private also removes
+any copy of it that was already uploaded. If the server cannot be reached at
+that moment, the next `agnes push` removes it. Marking it at the start is
+still the safest.
 
 `/agnes-private` only works in Claude Code. Web chat conversations are
 always stored on the server.
@@ -93,8 +104,8 @@ agnes mark-private
 ```
 
 From a terminal outside the session, `agnes mark-private --session <id>` does
-the same for the session id you give it. As in Claude Code, an upload that
-already happened is not undone.
+the same for the session id you give it. As in Claude Code, a copy that was
+already uploaded is removed.
 
 ## Who can see your conversations
 
@@ -142,7 +153,8 @@ as candidates for shared knowledge. This does not depend on the memory
 mining setting above — opting out of memory mining does not stop it. Your
 admin decides whether it runs and how those candidates are reviewed.
 A session marked private with `/agnes-private` is never uploaded, so it is
-not used for either. Your `CLAUDE.local.md` file is still uploaded. For
+not used for either. Your `CLAUDE.local.md` file is still uploaded unless the
+workspace's export policy is off. For
 more, see [Knowledge and memory](/documentation/corporate-memory).
 
 ## Data on your laptop

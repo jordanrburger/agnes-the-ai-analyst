@@ -73,6 +73,8 @@ MigrationTask = GenericCopyTask
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
     "chat_broker_tickets": ["token"],
+    "client_session_events": ["part", "session_id", "event_key"],
+    "telemetry_batches": ["received_on", "id"],
     "artifact_user_grants": ["artifact_id", "user_id"],
     "purchased_access_groups": ["access_id", "group_id"],
     "wallet_notice_settings": ["user_id"],
@@ -184,6 +186,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_grants": ["artifact_id", "group_id"],
     "artifact_counters": ["scope", "key", "bucket"],
     "artifact_search_index": ["artifact_id"],
+    "content_system_example_imports": ["example_slug"],
+    "agent_connection_sign_ins": ["agent_id", "source_id"],
     "design_system_versions": ["design_system_id", "number"],
     # artifacts wave 2 (0123) — PG-only with no DuckDB source. A stored
     # snapshot is keyed by (artifact, query name) because the object it
@@ -206,6 +210,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "session_facet_embeddings": ["source", "thread_id"],
     "session_topics": ["run_id", "topic_id"],
     "session_topic_assignments": ["run_id", "source", "thread_id"],
+    "memory_signal_captures": ["source", "thread_id", "prompt_version"],
 }
 
 

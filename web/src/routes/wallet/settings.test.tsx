@@ -27,6 +27,11 @@ function section(id: string) {
 
 const NOTICE_SETTINGS = {
   email_mode: 'all',
+  muted_kinds: [],
+  mutable_kinds: [
+    { kind: 'wallet.topup', label: 'Agent Wallet topped up' },
+    { kind: 'merchant.new', label: 'New Merchant paid' },
+  ],
   eligible_for: 'wallet_notices',
   email_available: true,
   explanation: 'You receive every Agent Wallet notice.',
@@ -58,16 +63,26 @@ describe('WalletPage settings', () => {
 
   it('shows who froze the wallet, when and why', async () => {
     renderAt(PAGE, { 'GET /api/v1/wallet/overview': () => json(OVERVIEW_FROZEN) })
-    await screen.findByRole('heading', { name: 'Freeze the wallet' })
+    await screen.findByRole('heading', { name: 'Wallet status' })
     const security = section('security')
     expect(security.getByText('Ada Lovelace')).toBeInTheDocument()
     expect(security.getByText('2026-10-03 09:00:00 UTC')).toBeInTheDocument()
     expect(security.getByText('Unknown merchant charged twice')).toBeInTheDocument()
   })
 
+  it('says so when no freeze was ever recorded', async () => {
+    renderAt(PAGE, { 'GET /api/v1/wallet/overview': () => json(OVERVIEW_V2) })
+    await screen.findByRole('heading', { name: 'Wallet status' })
+    const security = section('security')
+    expect(security.getByText('No freeze history recorded')).toBeInTheDocument()
+    expect(security.queryByText('Changed by')).toBeNull()
+    expect(security.queryByText('Nobody')).toBeNull()
+    expect(security.queryByText('None given')).toBeNull()
+  })
+
   it('points to narrower controls for one person or agent', async () => {
     renderAt(PAGE)
-    await screen.findByRole('heading', { name: 'Freeze the wallet' })
+    await screen.findByRole('heading', { name: 'Wallet status' })
     const security = section('security')
     expect(security.getByRole('link', { name: 'Allowances' })).toHaveAttribute(
       'href',
@@ -176,7 +191,7 @@ describe('WalletPage settings', () => {
 
   it('funding section is the low-balance banner target', async () => {
     renderAt(PAGE, {
-      'GET /api/v1/wallet/overview': () => json({ ...OVERVIEW_V2, attention: [LOW_BALANCE] }),
+      'GET /api/v1/wallet/overview': () => json({ ...OVERVIEW_V2, action_items: [LOW_BALANCE] }),
     })
     const link = await screen.findByRole('link', { name: 'Fund the wallet' })
     const target = link.getAttribute('href')?.split('#')[1] ?? ''
@@ -196,12 +211,36 @@ describe('WalletPage settings', () => {
     const notifications = section('notifications')
     expect(await notifications.findByRole('radio', { name: /Every notice/ })).toBeChecked()
     fireEvent.click(notifications.getByRole('radio', { name: /Urgent only/ }))
-    fireEvent.click(notifications.getByRole('button', { name: 'Save email preference' }))
-    expect(await notifications.findByText('Email preference saved.')).toBeInTheDocument()
+    fireEvent.click(notifications.getByRole('button', { name: 'Save notification settings' }))
+    expect(await notifications.findByText('Notification settings saved.')).toBeInTheDocument()
     expect(await bodyOf('PUT', '/api/v1/wallet/notice-settings')).toEqual({
       email_mode: 'urgent',
+      muted_kinds: [],
     })
     expect(notifications.getByRole('radio', { name: /Urgent only/ })).toBeChecked()
+  })
+
+  it('hides chosen informational kinds with visible labels in one save', async () => {
+    renderAt(PAGE, {
+      ...noticeSettings({ muted_kinds: ['merchant.new'] }),
+      'PUT /api/v1/wallet/notice-settings': () =>
+        json({ ...NOTICE_SETTINGS, muted_kinds: ['merchant.new', 'wallet.topup'] }),
+    })
+    await screen.findByRole('heading', { name: 'Notifications' })
+    const notifications = section('notifications')
+    expect(await notifications.findByText('Agent Wallet topped up')).toBeVisible()
+    expect(notifications.getByText('New Merchant paid')).toBeVisible()
+    expect(notifications.getByRole('checkbox', { name: 'New Merchant paid' })).toBeChecked()
+    fireEvent.click(notifications.getByRole('checkbox', { name: 'Agent Wallet topped up' }))
+    expect(
+      notifications.getByText(/Urgent notices and anything in Needs action always reach you/),
+    ).toBeInTheDocument()
+    fireEvent.click(notifications.getByRole('button', { name: 'Save notification settings' }))
+    expect(await notifications.findByText('Notification settings saved.')).toBeInTheDocument()
+    expect(await bodyOf('PUT', '/api/v1/wallet/notice-settings')).toEqual({
+      email_mode: 'all',
+      muted_kinds: ['merchant.new', 'wallet.topup'],
+    })
   })
 
   it('explains the preference as a filter on notices you already receive', async () => {
@@ -251,7 +290,7 @@ describe('WalletPage settings', () => {
       await notifications.findByText('Email is not configured on this instance'),
     ).toBeInTheDocument()
     for (const radio of notifications.getAllByRole('radio')) expect(radio).toBeDisabled()
-    expect(notifications.getByRole('button', { name: 'Save email preference' })).toBeDisabled()
+    expect(notifications.getByRole('button', { name: 'Save notification settings' })).toBeEnabled()
   })
 
   it('explains addressed-only eligibility for readers', async () => {
@@ -276,9 +315,9 @@ describe('WalletPage settings', () => {
     await screen.findByRole('heading', { name: 'Notifications' })
     const notifications = section('notifications')
     fireEvent.click(await notifications.findByRole('radio', { name: /No email/ }))
-    fireEvent.click(notifications.getByRole('button', { name: 'Save email preference' }))
+    fireEvent.click(notifications.getByRole('button', { name: 'Save notification settings' }))
     expect(await notifications.findByRole('alert')).toHaveTextContent(
-      'Could not save the email preference',
+      'Could not save the notification settings',
     )
   })
 })

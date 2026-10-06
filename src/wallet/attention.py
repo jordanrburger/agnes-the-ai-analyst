@@ -16,16 +16,39 @@ LiveSeverity = Literal["urgent", "warning"]
 NoticeSeverity = Literal["urgent", "warning", "info"]
 ReconciliationStatus = Literal["current", "delayed", "halted"]
 
-URGENT_NOTICE_KINDS = frozenset(
-    {
-        "wallet.scan_halted",
-        "wallet.outflow_unexplained",
-        "wallet.rpc_mismatch",
-        "wallet.low_balance",
-        "purchase.unresolved",
-    }
+NoticeWorkflow = Literal["condition", "investigation", "activity"]
+
+
+@dataclass(frozen=True, slots=True)
+class NoticeClass:
+    severity: NoticeSeverity
+    workflow: NoticeWorkflow
+
+
+NOTICE_CLASSES: dict[str, NoticeClass] = {
+    "purchase.unresolved": NoticeClass("urgent", "condition"),
+    "wallet.low_balance": NoticeClass("urgent", "condition"),
+    "wallet.scan_halted": NoticeClass("urgent", "condition"),
+    "wallet.rpc_mismatch": NoticeClass("urgent", "condition"),
+    "access.delivery_unrecoverable": NoticeClass("urgent", "condition"),
+    "access.low_balance": NoticeClass("warning", "condition"),
+    "wallet.outflow_unexplained": NoticeClass("urgent", "investigation"),
+    "access.provisioning_failed": NoticeClass("urgent", "investigation"),
+    "purchase.canceled": NoticeClass("warning", "investigation"),
+    "merchant.new": NoticeClass("warning", "activity"),
+    "allowance.80": NoticeClass("warning", "activity"),
+    "allowance.100": NoticeClass("warning", "activity"),
+    "wallet.topup": NoticeClass("info", "activity"),
+    "access.delivery_recovered": NoticeClass("info", "activity"),
+    "access.expiring": NoticeClass("info", "activity"),
+    "access.expired": NoticeClass("info", "activity"),
+}
+_UNKNOWN_NOTICE = NoticeClass("info", "activity")
+URGENT_NOTICE_KINDS = frozenset(kind for kind, c in NOTICE_CLASSES.items() if c.severity == "urgent")
+ACTION_NOTICE_KINDS = frozenset(kind for kind, c in NOTICE_CLASSES.items() if c.workflow != "activity")
+MUTABLE_NOTICE_KINDS = tuple(
+    kind for kind, c in NOTICE_CLASSES.items() if c.workflow == "activity" and c.severity != "urgent"
 )
-_WARNING_NOTICE_KINDS = frozenset({"allowance.80", "allowance.100", "purchase.canceled", "merchant.new"})
 _NOTICE_TO_LIVE: dict[str, LiveKind] = {
     "wallet.low_balance": "low_balance",
     "wallet.scan_halted": "reconciliation_halted",
@@ -203,11 +226,11 @@ def live_conditions(
 
 
 def notice_severity(kind: str) -> NoticeSeverity:
-    if kind in URGENT_NOTICE_KINDS:
-        return "urgent"
-    if kind in _WARNING_NOTICE_KINDS:
-        return "warning"
-    return "info"
+    return NOTICE_CLASSES.get(kind, _UNKNOWN_NOTICE).severity
+
+
+def notice_workflow(kind: str) -> NoticeWorkflow:
+    return NOTICE_CLASSES.get(kind, _UNKNOWN_NOTICE).workflow
 
 
 def notice_incident_key(kind: str, payload: dict[str, Any], *, wallet_id: str | None = None) -> str | None:

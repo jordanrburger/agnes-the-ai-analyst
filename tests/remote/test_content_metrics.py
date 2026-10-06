@@ -17,8 +17,6 @@ VISIBILITY_METRIC = "revenue/net_revenue"
 @pytest.fixture(scope="module")
 def sample_s(admin, seeder, remote_config, personas, tmp_path_factory):
     loaded = data.load_sample(admin, seeder, remote_config, tmp_path_factory.mktemp("content_metrics_sample"), SIZE)
-    missing = sorted(k for k, t in loaded.tables.items() if t.status != "indexed" or not t.registry_name)
-    assert not missing, f"sample {SIZE} tables not loaded: {missing}"
     data.repair_views(admin, remote_config, loaded)
     return loaded
 
@@ -37,6 +35,8 @@ def _import(admin, seeder, entry, prefix, loaded):
 
 @pytest.mark.parametrize("entry", METRICS, ids=[e["id"] for e in METRICS])
 def test_metric_import_read_back_and_value(entry, admin, seeder, remote_config, sample_s):
+    missing = data.missing_tables(sample_s, entry["tables"])
+    assert not missing, f"{entry['id']}: sample {SIZE} tables not loaded: {missing}"
     prefix = data.name_prefix(remote_config)
     rendered = data.render_metric(
         entry, prefix=prefix, views=sample_s.table_ids(), registry_names=sample_s.registry_names()
@@ -74,6 +74,8 @@ def test_metric_import_read_back_and_value(entry, admin, seeder, remote_config, 
 
 def test_metric_visible_to_granted_analyst_only(admin, seeder, remote_config, sample_s, persona_clients):
     entry = next(e for e in METRICS if e["id"] == VISIBILITY_METRIC)
+    missing = data.missing_tables(sample_s, entry["tables"])
+    assert not missing, f"{VISIBILITY_METRIC}: sample {SIZE} tables not loaded: {missing}"
     tables = [sample_s.table_ids()[t] for t in entry["tables"]]
     data.granted_package(admin, seeder, remote_config, tables)
     metric_id, response = _import(admin, seeder, entry, data.name_prefix(remote_config), sample_s)

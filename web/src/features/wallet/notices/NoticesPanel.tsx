@@ -35,7 +35,7 @@ export interface NoticesPanelProps {
   network?: string | null
   liveCount?: number
   canChat?: boolean
-  canControl?: boolean
+  canManage?: boolean
 }
 
 function LiveNote({ liveCount }: { liveCount?: number }) {
@@ -64,14 +64,14 @@ export function NoticesPanel({
   network,
   liveCount,
   canChat = false,
-  canControl = false,
+  canManage = false,
 }: NoticesPanelProps) {
   const kind = search.kind ?? ''
   const status = search.status
   const filtered = Boolean(kind || status)
   const columns = useMemo(
-    () => noticeColumns(network, canChat, canControl),
-    [network, canChat, canControl],
+    () => noticeColumns(network, canChat, canManage),
+    [network, canChat, canManage],
   )
   const notices = useInfiniteQuery({
     queryKey: noticesKeys.list(search),

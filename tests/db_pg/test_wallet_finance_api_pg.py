@@ -109,7 +109,7 @@ def test_overview_unknown_chain_keeps_ledger_figures(env, chain):
     body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
     assert body["chain"] == {"balance_usd": None, "error": "chain_unavailable", "observed_at": None}
     assert body["current"]["ledger_balance_usd"] == "5" and body["current"]["available_usd"] == "5"
-    assert not [a for a in body["attention"] if a["kind"] == "low_balance"]
+    assert not [a for a in body["action_items"] if a["kind"] == "low_balance"]
 
 
 def test_overview_no_journal_available_null(env, chain):
@@ -126,7 +126,9 @@ def test_overview_reader_cannot_control(env, chain):
     r = env["client"].get(f"{API}/overview", headers=reader)
     assert r.status_code == 200, r.text
     assert r.json()["can_control"] is False
+    assert r.json()["can_manage_notices"] is False
     assert env["client"].get(f"{API}/overview", headers=env["fin"]).json()["can_control"] is True
+    assert env["client"].get(f"{API}/overview", headers=env["fin"]).json()["can_manage_notices"] is True
     assert env["client"].get(f"{API}/overview", headers=env["admin"]).json()["can_control"] is True
     assert env["client"].post(f"{API}/freeze", headers=reader, json={"reason": "x"}).status_code == 403
     assert env["client"].get(f"{API}/overview", headers=env["owner"]).status_code == 403
@@ -145,10 +147,10 @@ def test_overview_attention_live_conditions(env, chain, monkeypatch):
     monkeypatch.setattr("app.api.wallet_finance.get_value", fake)
     _halt(env)
     body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
-    kinds = [a["kind"] for a in body["attention"]]
+    kinds = [a["kind"] for a in body["action_items"]]
     assert kinds == ["reconciliation_halted", "low_balance"]
-    assert all(a["source"] == "live" for a in body["attention"])
-    assert body["attention"][0]["key"] == f"reconciliation_halted:wallet:{env['wallet']['id']}"
+    assert all(a["source"] == "live" for a in body["action_items"])
+    assert body["action_items"][0]["key"] == f"reconciliation_halted:wallet:{env['wallet']['id']}"
     assert body["reconciliation"]["status"] == "halted"
     assert body["reconciliation"]["halted_reason"]
     assert body["low_balance_threshold_usd"] == "100"
@@ -591,7 +593,7 @@ def test_overview_bad_settings_fall_back_to_defaults(env, chain, monkeypatch, ca
         with caplog.at_level(logging.WARNING):
             r = env["client"].get(f"{API}/overview", headers=env["fin"])
         assert r.status_code == 200, r.text
-        assert "overdue_settlement" in [a["kind"] for a in r.json()["attention"]]
+        assert "overdue_settlement" in [a["kind"] for a in r.json()["action_items"]]
     assert "unresolved_alert_minutes" in caplog.text
 
 

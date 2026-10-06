@@ -28,10 +28,17 @@ from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMTimeoutError
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
 from services.session_pipeline.lib import parse_jsonl
+from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
 from src.session_analysis.extract import extract_facets
 from src.session_analysis.llm_model import extractor_model
-from src.session_analysis.prompt import clip_transcript
-from src.session_analysis.record import ConversationRecord, Message, already_extracted
+from src.session_analysis.prompt import render_transcript
+from src.session_analysis.record import (
+    PROMPT_VERSION,
+    ConversationRecord,
+    Message,
+    already_extracted,
+    facets_prompt_version,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +87,43 @@ def _call_budget() -> float:
     return min(_LLM_CALL_TIMEOUT_S, remaining)
 
 
+def _capture_deadline() -> float:
+    tick_deadline = TICK_DEADLINE.get()
+    if tick_deadline is not None:
+        return tick_deadline
+    return time.monotonic() + _LLM_CALL_TIMEOUT_S
+
+
+class MemoryCaptureIncomplete(RuntimeError):
+    pass
+
+
+def _guarded_capture(thread_id: str, capture: Callable[[], CaptureStatus]) -> CaptureStatus | None:
+    try:
+        return capture()
+    except Exception:
+        logger.exception("memory-signals: capture failed for analyst/%s", thread_id)
+        return None
+
+
+def _settle_capture(thread_id: str, status: CaptureStatus | None) -> None:
+    if status is CaptureStatus.PENDING:
+        raise MemoryCaptureIncomplete(
+            f"memory signals for analyst/{thread_id} are incomplete; the session is retried next tick"
+        )
+
+
+def _pending_refs(thread_id: str, conversation_end: Any) -> list[dict[str, Any]] | None:
+    try:
+        pending = pending_captures("analyst", [thread_id]).get(thread_id)
+    except Exception:
+        logger.exception("memory-signals: could not read capture state for analyst/%s", thread_id)
+        return None
+    if pending is None or pending[0] != conversation_end:
+        return None
+    return pending[1]
+
+
 def _content_text(content: Any) -> str:
     """Flatten Claude Code's content shapes to text.
 
@@ -100,7 +144,7 @@ def _content_text(content: Any) -> str:
     return ""
 
 
-def record_from_turns(turns: list[dict], thread_id: str) -> ConversationRecord:
+def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = None) -> ConversationRecord:
     """Map parsed session JSONL onto the shared input contract."""
     from datetime import datetime
 
@@ -184,7 +228,8 @@ def record_from_turns(turns: list[dict], thread_id: str) -> ConversationRecord:
             if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("is_error"):
                 tool_errors += 1
 
-    transcript = clip_transcript("\n".join(f"{m.role}: {m.content}" for m in messages if m.content))
+    message_tuple = tuple(messages)
+    transcript = render_transcript(message_tuple)
 
     return ConversationRecord(
         source="analyst",
@@ -192,7 +237,7 @@ def record_from_turns(turns: list[dict], thread_id: str) -> ConversationRecord:
         conversation_start=min(timestamps) if timestamps else None,
         conversation_end=max(timestamps) if timestamps else None,
         transcript=transcript,
-        messages=tuple(messages),
+        messages=message_tuple,
         turn_count=user_turns,
         message_count=len(messages),
         tool_call_count=len(tool_names),
@@ -211,6 +256,7 @@ def record_from_turns(turns: list[dict], thread_id: str) -> ConversationRecord:
         # No agent run behind a laptop session, so nothing can report what
         # became of its work.
         external_outcome_rating=None,
+        user_id=user_id,
     )
 
 
@@ -224,8 +270,8 @@ class FacetsProcessor:
     #: the scheduler's ``SCHEDULER_SESSION_FACETS_INTERVAL`` row, whose
     #: default (3600s) mirrors this value.
     cadence_minutes = 60
-    #: Bump ONLY with a deliberate prompt change — it reprocesses everything.
-    version = 1
+    version = PROMPT_VERSION
+    accepts_newer_versions = True
 
     def __init__(
         self,
@@ -234,10 +280,13 @@ class FacetsProcessor:
         model: str,
         repo_factory: Callable[[], Any],
         max_sessions_per_run: int | None = None,
+        knowledge_signals: bool = False,
     ) -> None:
         self._extractor = extractor
         self._model = model
         self._repo_factory = repo_factory
+        self._knowledge_signals = knowledge_signals
+        self.version = facets_prompt_version(knowledge_signals=knowledge_signals)
         #: Read by ``/api/admin/run-session-processor`` (via ``getattr``, so
         #: no other processor has to declare it) and passed to the runner as
         #: its attempt cap for this tick. This is how
@@ -297,7 +346,8 @@ class FacetsProcessor:
         if session_key.rsplit("/", 1)[-1] == f"{_CHAT_SESSION_PREFIX}{thread_id}.jsonl":
             return ProcessorResult(items_count=0)
 
-        record = record_from_turns(turns, thread_id=thread_id)
+        raw_user_id = kwargs.get("user_id")
+        record = record_from_turns(turns, thread_id=thread_id, user_id=str(raw_user_id) if raw_user_id else None)
 
         repo = self._repo_factory()
         # (conversation_end, prompt_version) — the version half is what makes a
@@ -307,20 +357,48 @@ class FacetsProcessor:
         # session, so `get_cache_keys` here would re-read every stored
         # analyst key per candidate.
         cached = repo.get_cache_key("analyst", thread_id)
-        if already_extracted(cached, record.conversation_end):
+        if already_extracted(cached, record.conversation_end, self.version):
+            refs = _pending_refs(thread_id, record.conversation_end) if self._knowledge_signals else None
+            if refs is not None:
+                _settle_capture(
+                    thread_id,
+                    _guarded_capture(
+                        thread_id,
+                        lambda: retry_capture(
+                            record, refs, self._extractor, model=self._model, deadline=_capture_deadline()
+                        ),
+                    ),
+                )
             logger.debug("facets: %s unchanged, skipping", thread_id)
             return ProcessorResult(items_count=0)
 
         # A raise here is deliberate: the runner will NOT mark the session
         # processed, so a transient LLM failure retries on the next tick.
-        facets = extract_facets(record, self._extractor, model=self._model, timeout_s=_call_budget())
-        if not repo.upsert(facets.to_row()):
+        facets = extract_facets(
+            record,
+            self._extractor,
+            model=self._model,
+            timeout_s=_call_budget(),
+            knowledge_signals=self._knowledge_signals,
+        )
+        stored = repo.upsert(facets.to_row())
+        if not stored:
             # See SessionFacetsRepositoryPg.upsert: a concurrent pass already
             # stored a newer extraction of this conversation. The stored row
             # wins; this session still counts as processed.
             logger.info(
                 "session-facets: kept a newer stored row for analyst/%s, discarding this one",
                 record.thread_id,
+            )
+        else:
+            _settle_capture(
+                record.thread_id,
+                _guarded_capture(
+                    record.thread_id,
+                    lambda: capture_memory_signals(
+                        facets, self._extractor, model=self._model, deadline=_capture_deadline()
+                    ),
+                ),
             )
         return ProcessorResult(items_count=1)
 
@@ -346,10 +424,13 @@ def facets_config_fingerprint() -> "tuple | None":
         ai_config = (load_instance_config() or {}).get("ai")
     except Exception:  # noqa: BLE001 - mirrors build_facets_processor's own fallback
         ai_config = None
+    from app.instance_config import get_memory_config
+
     return (
         cfg["model"],
         cfg["max_conversations_per_run"],
         repr(sorted(ai_config.items())) if isinstance(ai_config, dict) else repr(ai_config),
+        get_memory_config() is not None,
     )
 
 
@@ -357,7 +438,7 @@ def build_facets_processor() -> FacetsProcessor:
     """Construct from instance config + env. Raises when the feature is off
     or the LLM is unconfigured — the registry catches that and simply omits
     the processor, exactly as it does for verification."""
-    from app.instance_config import get_session_analysis_config
+    from app.instance_config import get_memory_config, get_session_analysis_config
     from connectors.llm import create_extractor_from_env_or_config
     from src.repositories import session_facets_repo
 
@@ -401,4 +482,5 @@ def build_facets_processor() -> FacetsProcessor:
         model=model,
         repo_factory=session_facets_repo,
         max_sessions_per_run=cfg["max_conversations_per_run"],
+        knowledge_signals=get_memory_config() is not None,
     )

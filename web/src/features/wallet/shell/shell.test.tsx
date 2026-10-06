@@ -176,7 +176,7 @@ describe('wallet banners', () => {
       [OVERVIEW]: () =>
         json({
           ...OVERVIEW_V2,
-          attention: [
+          action_items: [
             LOW_BALANCE,
             OVERDUE_SETTLEMENT,
             { ...LOW_BALANCE, key: 'x', title: 'Elsewhere', action_href: 'https://evil.example' },

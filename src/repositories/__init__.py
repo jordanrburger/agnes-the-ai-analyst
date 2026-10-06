@@ -213,6 +213,7 @@ __all__ = [
     "chat_uploads_repo",
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
+    "memory_signals_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
     "sharepoint_state_repo",
     # SharePoint crawl per-file state (ctag/failed_items/empty_items) — Postgres-only
@@ -241,8 +242,10 @@ __all__ = [
     "data_app_tables_repo",
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
+    "artifact_access_requests_repo",
     "artifact_comments_repo",
     "design_systems_repo",
+    "content_system_example_imports_repo",
     # Artifacts wave 2 (live data, readership, change webhooks) — Postgres-only
     "artifact_data_repo",
     "artifact_reads_repo",
@@ -252,6 +255,7 @@ __all__ = [
     "artifact_decisions_repo",
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
+    "client_sessions_repo",
     # Knowledge item follow-ups (0123_knowledge_item_follow_ups) — Postgres-only
     "knowledge_follow_ups_repo",
     # Human annotations on a session (0138_session_annotations) — Postgres-only
@@ -264,6 +268,7 @@ __all__ = [
     "agent_execution_profiles_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
+    "agent_connection_sign_ins_repo",
     "wallet_repo",
     "wallet_finance_repo",
     "wallet_access_repo",
@@ -838,6 +843,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "memory_detection_runs": {
         PG: ("src.repositories.memory_detection_runs_pg", "MemoryDetectionRunsPgRepository"),
     },
+    "memory_signals": {
+        PG: ("src.repositories.memory_signals_pg", "MemorySignalsPgRepository"),
+    },
     # SharePoint crawl/facts per-connection state (horizontal-scale
     # extraction workers) — POSTGRES-ONLY, A3 ratchet: no DuckDB backend.
     # Never resolved directly on a DuckDB-backed instance — the caller
@@ -920,8 +928,17 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_comments": {
         PG: ("src.repositories.artifact_comments_pg", "ArtifactCommentsPgRepository"),
     },
+    "artifact_access_requests": {
+        PG: ("src.repositories.artifact_access_requests_pg", "ArtifactAccessRequestsPgRepository"),
+    },
     "design_systems": {
         PG: ("src.repositories.design_systems_pg", "DesignSystemsPgRepository"),
+    },
+    "content_system_example_imports": {
+        PG: (
+            "src.repositories.content_system_example_imports_pg",
+            "ContentSystemExampleImportsPgRepository",
+        ),
     },
     # Artifacts wave 2 — live-data snapshots, readership and change webhooks
     # (migration 0154_artifacts_live_data) — POSTGRES-ONLY, A3 ratchet:
@@ -954,6 +971,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "session_facets": {
         PG: ("src.repositories.session_facets_pg", "SessionFacetsPgRepository"),
     },
+    "client_sessions": {
+        PG: ("src.repositories.client_sessions_pg", "ClientSessionsPgRepository"),
+    },
     # Human annotations on a session (0138_session_annotations) —
     # POSTGRES-ONLY under the A3 ratchet, same shape as session_facets above.
     "session_annotations": {
@@ -978,6 +998,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # POSTGRES-ONLY under the A3 ratchet. The MCP forward path tolerates the
     # DuckDB-side RequiresPostgresBackend (no agent credential exists there);
     # the management routes answer the typed 501.
+    "agent_connection_sign_ins": {
+        PG: ("src.repositories.agent_connection_sign_ins_pg", "AgentConnectionSignInsPgRepository"),
+    },
     "agent_credentials": {
         PG: ("src.repositories.agent_credentials_pg", "AgentCredentialsPgRepository"),
     },
@@ -1516,6 +1539,10 @@ def memory_detection_runs_repo() -> Any:
     return _build("memory_detection_runs")
 
 
+def memory_signals_repo() -> Any:
+    return _build("memory_signals")
+
+
 # SharePoint crawl/facts per-connection state — POSTGRES-ONLY. Callers go
 # through connectors.sharepoint.state_store, which checks use_pg() itself
 # before ever calling this factory, so RequiresPostgresBackend never reaches
@@ -1624,6 +1651,11 @@ def artifacts_repo() -> Any:
     return _build("artifacts")
 
 
+def artifact_access_requests_repo() -> Any:
+    """Artifact access requests (PG-only)."""
+    return _build("artifact_access_requests")
+
+
 def artifact_comments_repo() -> Any:
     """Artifact comment threads + replies (PG-only)."""
     return _build("artifact_comments")
@@ -1632,6 +1664,11 @@ def artifact_comments_repo() -> Any:
 def design_systems_repo() -> Any:
     """Design systems + versions (PG-only)."""
     return _build("design_systems")
+
+
+def content_system_example_imports_repo() -> Any:
+    """Which artifact each imported content-system worked example became (PG-only)."""
+    return _build("content_system_example_imports")
 
 
 # Artifacts wave 2 (live data, readership, change webhooks) — POSTGRES-ONLY.
@@ -1674,6 +1711,10 @@ def session_facets_repo() -> Any:
     return _build("session_facets")
 
 
+def client_sessions_repo() -> Any:
+    return _build("client_sessions")
+
+
 # Human annotations on a session (0138_session_annotations) — POSTGRES-ONLY.
 # Raises RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
 def session_annotations_repo() -> Any:
@@ -1702,6 +1743,10 @@ def agent_execution_profiles_repo() -> Any:
 
 # Credentials an agent holds in its own right (0148_agent_credentials) —
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
+def agent_connection_sign_ins_repo() -> Any:
+    return _build("agent_connection_sign_ins")
+
+
 def agent_credentials_repo() -> Any:
     return _build("agent_credentials")
 

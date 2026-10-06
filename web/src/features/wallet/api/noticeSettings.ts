@@ -11,8 +11,8 @@ export const noticeSettingsKeys = {
 export function noticeSettingsApi(api: ApiClient) {
   return {
     get: (): Promise<NoticeSettings> => call(api.GET('/api/v1/wallet/notice-settings')),
-    set: (email_mode: EmailMode): Promise<NoticeSettings> =>
-      call(api.PUT('/api/v1/wallet/notice-settings', { body: { email_mode } })),
+    set: (email_mode: EmailMode, muted_kinds: string[]): Promise<NoticeSettings> =>
+      call(api.PUT('/api/v1/wallet/notice-settings', { body: { email_mode, muted_kinds } })),
   }
 }
 

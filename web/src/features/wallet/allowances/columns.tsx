@@ -2,7 +2,8 @@ import { Badge } from '@keboola/design'
 import type { Column } from '../../../patterns'
 import type { Allowance } from '../api/allowances'
 import { MUTED } from '../shell/StatusBadge'
-import { money, PersonName, utcText } from '../ui'
+import { money, PersonName, SortHeader, utcText } from '../ui'
+import { nextOrder, type AllowanceSort, type AllowanceSortKey } from './sort'
 import { headroom, utilisation, type Level } from './usage'
 
 const STACK = 'tw:flex tw:flex-col tw:gap-1'
@@ -111,51 +112,59 @@ function Frozen({ allowance }: { allowance: Allowance }) {
   )
 }
 
-export const ALLOWANCE_COLUMNS: Column<Allowance>[] = [
-  {
-    id: 'person',
-    header: 'Person',
-    cell: (a) => (
-      <div className={STACK}>
-        <PersonName person={a.user} />
-        {!a.user.deleted && a.user.email && a.user.name && (
-          <span className={MUTED}>{a.user.email}</span>
-        )}
-      </div>
-    ),
-  },
-  {
-    id: 'daily',
-    header: 'Today',
-    cell: (a) => (
-      <Usage
-        limit={a.daily_usd}
-        used={a.used_today_usd}
-        pending={a.pending_today_usd}
-        period="today"
-      />
-    ),
-  },
-  {
-    id: 'monthly',
-    header: 'This month',
-    cell: (a) => (
-      <Usage
-        limit={a.monthly_usd}
-        used={a.used_month_usd}
-        pending={a.pending_month_usd}
-        period="this month"
-      />
-    ),
-  },
-  { id: 'frozen', header: 'Frozen', cell: (a) => <Frozen allowance={a} /> },
-  { id: 'set_by', header: 'Set by', cell: (a) => <PersonName person={a.set_by} /> },
-  {
-    id: 'updated',
-    header: 'Updated',
-    cell: (a) => utcText(a.updated_at) ?? 'Time not recorded',
-  },
-]
+export function allowanceColumns(
+  sort: AllowanceSort,
+  onSort: (key: AllowanceSortKey) => void,
+): Column<Allowance>[] {
+  const header = (key: AllowanceSortKey, label: string, noun: string) => (
+    <SortHeader
+      label={label}
+      noun={noun}
+      active={sort.key === key}
+      order={sort.order}
+      nextOrder={nextOrder(sort, key)}
+      onSort={() => onSort(key)}
+    />
+  )
+  return [
+    {
+      id: 'person',
+      header: header('person', 'Person', 'person'),
+      cell: (a) => <PersonName person={a.user} detail />,
+    },
+    {
+      id: 'daily',
+      header: header('daily', 'Today', 'utilisation today'),
+      cell: (a) => (
+        <Usage
+          limit={a.daily_usd}
+          used={a.used_today_usd}
+          pending={a.pending_today_usd}
+          period="today"
+        />
+      ),
+    },
+    {
+      id: 'monthly',
+      header: header('monthly', 'This month', 'utilisation this month'),
+      cell: (a) => (
+        <Usage
+          limit={a.monthly_usd}
+          used={a.used_month_usd}
+          pending={a.pending_month_usd}
+          period="this month"
+        />
+      ),
+    },
+    { id: 'frozen', header: 'Frozen', cell: (a) => <Frozen allowance={a} /> },
+    { id: 'set_by', header: 'Set by', cell: (a) => <PersonName person={a.set_by} detail /> },
+    {
+      id: 'updated',
+      header: header('updated', 'Updated', 'update time'),
+      cell: (a) => utcText(a.updated_at) ?? 'Time not recorded',
+    },
+  ]
+}
 
 export function matchesAllowance(a: Allowance, term: string): boolean {
   const q = term.trim().toLowerCase()

@@ -23,7 +23,7 @@ import pytest
 pytest.importorskip("mcp", reason="mcp SDK not installed")
 
 from connectors.mcp.client import ToolCallResult
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from src.db import get_system_db
 from src.repositories.mcp_sources import MCPSourceRepository
 from src.repositories.tool_registry import PASSTHROUGH, ToolRegistryRepository
@@ -75,7 +75,7 @@ def _closure(exposed_name: str, caller_id_fn):
     """Register passthrough tools on a fresh FastMCP and return the closure fn."""
     from app.api.mcp.tools_generator import register_passthrough_tools
 
-    mcp = FastMCP("Test", instructions="t")
+    mcp = MCPServer("Test", instructions="t")
     register_passthrough_tools(mcp, caller_id_fn=caller_id_fn)
     return mcp._tool_manager.get_tool(exposed_name).fn
 

@@ -30,7 +30,7 @@ from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, model_serializer
 from sqlalchemy import exc as sa_exc
 
 from app.agents_model import build_agent_card, may_manage_agent
@@ -41,6 +41,7 @@ from app.auth_context import AuthContext, build_auth_context
 from app.chat.agent_display import initials as agent_initials
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
+from src.memory_note_flags import note_flags
 from src.object_store import object_store
 from src.repositories import (
     RequiresPostgresBackend,
@@ -51,11 +52,13 @@ from src.repositories import (
     agent_memories_repo,
     agent_runs_repo,
     agent_schedules_repo,
+    agent_connection_sign_ins_repo,
     agent_triggers_repo,
     agent_webhooks_repo,
     agents_repo,
     audit_repo,
     resource_grants_repo,
+    use_pg,
     users_repo,
 )
 
@@ -153,6 +156,7 @@ class CreateAgentRequest(BaseModel):
     #: `/agents` builder router used (behaviour only, see
     #: `app.api.agents_builder_shared._template_prefill`).
     template_entity_id: str | None = None
+    sign_in_modes: dict[str, str] | None = None
 
 
 class UpdateAgentRequest(BaseModel):
@@ -169,6 +173,7 @@ class UpdateAgentRequest(BaseModel):
     tables_mode: str | None = None
     memory_mode: str | None = None
     memory_write_mode: str | None = None
+    sign_in_modes: dict[str, str] | None = None
     # --- Builder-shape projections (Task C1.1), see CreateAgentRequest.
     instructions: str | None = None
     role: str | None = None
@@ -341,6 +346,7 @@ def _serialize(
     owner_names: dict[str, dict[str, Any]] | None = None,
     auth: AuthContext | None = None,
     schedule_counts: dict[str, int] | None = None,
+    sign_in_modes: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Wire shape for one agent row.
 
@@ -376,6 +382,8 @@ def _serialize(
         if out.get(key) is not None:
             out[key] = str(out[key])
     out["instructions"] = out.get("system_prompt") or ""
+    modes_by_agent = sign_in_modes if sign_in_modes is not None else _sign_in_modes_by_agent([out["id"]])
+    out["sign_in_modes"] = modes_by_agent.get(out["id"], {})
     # The card's "· N schedules". The list endpoint hands in one batched
     # count for the whole page (`schedule_counts`); a single-row read counts
     # its one agent, so a card re-rendered from `GET /agents/{id}` after a
@@ -532,6 +540,40 @@ def _is_token_live(token: dict[str, Any]) -> bool:
     return datetime.now(UTC) <= expires_at
 
 
+def _sign_in_modes_by_agent(agent_ids: list[str]) -> dict[str, dict[str, str]]:
+    try:
+        return agent_connection_sign_ins_repo().modes_for_agents(agent_ids)
+    except RequiresPostgresBackend:
+        return {}
+
+
+def _validated_sign_in_modes(requested: dict[str, str] | None) -> dict[str, str] | None:
+    if requested is None:
+        return None
+    from src.repositories.agent_connection_sign_ins_pg import EACH_PERSON, SIGN_IN_MODES
+
+    bad_modes = sorted({m for m in requested.values() if m not in SIGN_IN_MODES})
+    if bad_modes:
+        raise _err(400, "invalid_sign_in_mode", f"sign-in mode must be one of {sorted(SIGN_IN_MODES)}: {bad_modes}")
+    modes = {sid: mode for sid, mode in sorted(requested.items()) if mode != EACH_PERSON}
+    if not use_pg():
+        if modes:
+            raise RequiresPostgresBackend("per-connection sign-in modes")
+        return None
+    from app.api.mcp_policy import uses_personal_login
+    from src.repositories import mcp_sources_repo
+
+    sources = {s["id"]: s for s in mcp_sources_repo().list_all()}
+    bad = [sid for sid in modes if sid not in sources or not uses_personal_login(sources[sid])]
+    if bad:
+        raise _err(
+            400,
+            "not_a_personal_sign_in",
+            f"only a connection that signs in with each person's own login has a sign-in mode: {bad}",
+        )
+    return modes
+
+
 def _load_agent(
     agent_id: str,
     user: dict,
@@ -642,6 +684,7 @@ async def create_agent(
     from app.api.agents_builder_shared import _validated_connections
 
     _validated_connections(payload.connections, user["id"])
+    sign_in_modes = _validated_sign_in_modes(payload.sign_in_modes)
 
     agent_id = str(uuid.uuid4())
     try:
@@ -691,8 +734,16 @@ async def create_agent(
         agent_id, payload.knowledge or [], payload.plugins or [], user["id"], connections=payload.connections
     )
 
+    if sign_in_modes:
+        agent_connection_sign_ins_repo().replace(agent_id, sign_in_modes, user["id"])
+
     row = repo.get_by_id(agent_id)
-    _audit(user["id"], "agent.create", agent_id, {"slug": slug})
+    _audit(
+        user["id"],
+        "agent.create",
+        agent_id,
+        {"slug": slug, "sign_in_modes": sign_in_modes or {}},
+    )
     # Same "Create your first agent" onboarding step the retired /agents
     # builder router marked (Task C1.2) — v1 create had never marked it, so
     # an agent built through the (now sole) v1 path counts toward it too.
@@ -763,6 +814,7 @@ async def list_agents(
     # block, so a PAT caller's cards agree with each other on why they can't
     # manage an agent from here.
     auth = build_auth_context(user)
+    modes_by_agent = _sign_in_modes_by_agent([r["id"] for r in rows])
     return {
         "data": [
             _serialize(
@@ -773,6 +825,7 @@ async def list_agents(
                 owner_names=owner_names,
                 auth=auth,
                 schedule_counts=schedules_by_agent,
+                sign_in_modes=modes_by_agent,
             )
             for r in rows
         ],
@@ -871,6 +924,7 @@ async def update_agent(
     # other fields. Keeps this guard live so a future field added to the
     # request model without a matching _UPDATABLE_FIELDS entry fails loudly
     # instead of silently reaching `agents_repo().update()`.
+    sign_in_modes = _validated_sign_in_modes(updates.pop("sign_in_modes", None))
     bad = set(updates) - _UPDATABLE_FIELDS
     if bad:
         raise _err(400, "invalid_field", f"cannot update field(s): {sorted(bad)}")
@@ -927,6 +981,10 @@ async def update_agent(
         from app.api.agents_builder_shared import _validated_connections
 
         _validated_connections(supplied["connections"], user["id"])
+
+    if sign_in_modes is not None and sign_in_modes != _sign_in_modes_by_agent([agent_id]).get(agent_id, {}):
+        agent_connection_sign_ins_repo().replace(agent_id, sign_in_modes, user["id"])
+        _audit(user["id"], "agent.update", agent_id, {"fields": ["sign_in_modes"], "sign_in_modes": sign_in_modes})
 
     if updates:
         agents_repo().update(agent_id, **updates)
@@ -1180,6 +1238,11 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
             agent_id,
         )
 
+    try:
+        agent_connection_sign_ins_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
+
 
 @router.put("/{agent_id}/scope")
 async def set_agent_scope(
@@ -1388,11 +1451,55 @@ async def create_agent_token(
 # Memory management — inspect/approve/archive/delete (agent-api V1c Task 5)
 # ---------------------------------------------------------------------------
 
-_MEMORY_ACTIONS = frozenset({"approve", "archive"})
+_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert", "edit", "restore"})
 
 
 class MemoryActionRequest(BaseModel):
     action: str
+    content: str | None = None
+
+
+class MemoryCreateRequest(BaseModel):
+    content: str
+
+
+class MemoryRow(BaseModel):
+    id: str
+    agent_id: str
+    content: str
+    status: str
+    source_session_id: str | None = None
+    created_at: str | None = None
+    activated_at: str | None = None
+    archived_at: str | None = None
+    origin: str | None = None
+    reason: str | None = None
+    replaces_id: str | None = None
+    flags: list[dict[str, Any]] = []
+    in_budget: bool | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_in_budget(self, handler):
+        data = handler(self)
+        if data.get("in_budget") is None:
+            data.pop("in_budget", None)
+        return data
+
+
+class MemoryListResponse(BaseModel):
+    data: list[MemoryRow]
+    has_more: bool = False
+    next_cursor: str | None = None
+
+
+def _refuse_note_text(content: str) -> None:
+    from app.api.agent_memory import current_memory_config, validate_note_content
+
+    refusal = validate_note_content(content, current_memory_config())
+    if refusal == "empty_content":
+        raise _err(400, refusal, "The note text cannot be empty")
+    if refusal == "memory_too_large":
+        raise _err(413, refusal, "The note text is too long")
 
 
 def _in_budget_ids(agent_id: str) -> set:
@@ -1419,6 +1526,10 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
         "created_at": str(row["created_at"]) if row.get("created_at") is not None else None,
         "activated_at": str(row["activated_at"]) if row.get("activated_at") is not None else None,
         "archived_at": str(row["archived_at"]) if row.get("archived_at") is not None else None,
+        "origin": row.get("origin"),
+        "reason": row.get("reason"),
+        "replaces_id": row.get("replaces_id"),
+        "flags": note_flags(row["content"]),
     }
     # Only meaningful for active rows — pending/archived memories never
     # materialize into a spawn regardless of budget, so the key is omitted
@@ -1435,7 +1546,7 @@ def _load_agent_memory(agent_id: str, memory_id: str) -> dict[str, Any]:
     return row
 
 
-@router.get("/{agent_id}/memories")
+@router.get("/{agent_id}/memories", response_model=MemoryListResponse)
 async def list_agent_memories(
     agent_id: str,
     status: str | None = None,
@@ -1459,7 +1570,32 @@ async def list_agent_memories(
     }
 
 
-@router.patch("/{agent_id}/memories/{memory_id}")
+@router.post("/{agent_id}/memories", status_code=201, response_model=MemoryRow)
+async def create_agent_memory(
+    agent_id: str,
+    payload: MemoryCreateRequest,
+    user: dict = Depends(require_session_token),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Add a note to an agent's notebook as its owner. It is active at once."""
+    agent = _load_agent(agent_id, user, conn, require_owner=True)
+    _refuse_note_text(payload.content)
+    memory_id = str(uuid.uuid4())
+    agent_memories_repo().create(
+        id=memory_id,
+        agent_id=agent_id,
+        owner_user_id=agent["owner_user_id"],
+        content=payload.content,
+        source_session_id=None,
+        status="active",
+        origin="stated",
+    )
+    _audit(user["id"], "agent.memory.create", memory_id, {"agent_id": agent_id, "content_length": len(payload.content)})
+    row = agent_memories_repo().get(memory_id)
+    return _serialize_memory(row, _in_budget_ids(agent_id))
+
+
+@router.patch("/{agent_id}/memories/{memory_id}", response_model=MemoryRow)
 async def update_agent_memory(
     agent_id: str,
     memory_id: str,
@@ -1468,7 +1604,7 @@ async def update_agent_memory(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     _load_agent(agent_id, user, conn, require_owner=True)
-    _load_agent_memory(agent_id, memory_id)
+    target = _load_agent_memory(agent_id, memory_id)
 
     if payload.action not in _MEMORY_ACTIONS:
         raise _err(
@@ -1477,12 +1613,45 @@ async def update_agent_memory(
             f"action must be one of {sorted(_MEMORY_ACTIONS)}, got '{payload.action}'",
         )
 
+    if payload.content is not None and payload.action not in ("approve", "edit"):
+        raise _err(400, "content_not_allowed", "content can only be sent with the approve or edit action")
+    if payload.action == "edit" and payload.content is None:
+        raise _err(400, "content_required", "The edit action needs the new text")
+    if payload.action == "approve" and payload.content is not None and target["status"] != "pending":
+        raise _err(409, "memory_not_pending", "Only a pending note can be approved with edited text")
+    if payload.action == "edit" and target["status"] != "active":
+        raise _err(409, "memory_not_active", "Only an active note can be edited")
+    if payload.action == "restore" and target["status"] != "archived":
+        raise _err(409, "memory_not_archived", "Only a removed note can be restored")
+    if payload.content is not None:
+        _refuse_note_text(payload.content)
+
+    if payload.action == "revert" and target["status"] != "active":
+        raise _err(409, "memory_not_active", "Only an active note can be returned to a proposal")
+
     repo = agent_memories_repo()
-    if payload.action == "approve":
-        repo.approve(memory_id)
+    audit_params: dict[str, Any] = {"agent_id": agent_id}
+    if payload.action == "revert":
+        repo.revert(memory_id)
+        if target.get("replaces_id"):
+            audit_params["replaces_id"] = target["replaces_id"]
+    elif payload.action == "approve":
+        repo.approve(memory_id, content=payload.content)
+        if payload.content is not None:
+            audit_params["edited"] = True
+            audit_params["content_length"] = len(payload.content)
+        if target.get("replaces_id"):
+            audit_params["replaces_id"] = target["replaces_id"]
+    elif payload.action == "edit":
+        if not repo.update_content(memory_id, payload.content):
+            raise _err(409, "memory_not_active", "Only an active note can be edited")
+        audit_params["content_length"] = len(payload.content)
+    elif payload.action == "restore":
+        if not repo.restore(memory_id):
+            raise _err(409, "memory_superseded", "A newer note replaced this one; edit that note instead")
     else:
         repo.archive(memory_id)
-    _audit(user["id"], f"agent.memory.{payload.action}", memory_id, {"agent_id": agent_id})
+    _audit(user["id"], f"agent.memory.{payload.action}", memory_id, audit_params)
 
     updated = repo.get(memory_id)
     assert updated is not None  # just mutated above, same transaction/connection

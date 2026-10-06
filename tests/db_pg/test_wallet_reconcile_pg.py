@@ -216,7 +216,9 @@ def test_cursor_hash_mismatch_halts_scan_until_resumed(env):
     assert env["repo"].resume_scan(env["wallet"]["id"]) is None
     _run(env)
     assert "recorded hash" in _wallet(env)["scan_halted_reason"]
-    assert len(_notices(env, f"wallet.scan_halted:{env['wallet']['id']}:")) == 1
+    halts = _notices(env, f"wallet.scan_halted:{env['wallet']['id']}:")
+    assert len(halts) == 2
+    assert sorted(h["resolved_at"] is None for h in halts) == [False, True]
 
     env["repo"].resume_scan(env["wallet"]["id"])
     chain.blocks[cursor] = Block(cursor, "0x" + f"{cursor:064x}", "0x" + "00" * 32, 0)
