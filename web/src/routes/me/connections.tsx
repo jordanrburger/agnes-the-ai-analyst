@@ -83,29 +83,35 @@ function MyConnectionsRoute() {
     card.querySelector<HTMLInputElement>('input')?.focus()
   }, [loaded, focus])
 
+  const note = (
+    <Note tone="neutral">
+      Your token is encrypted and used only for your own requests. Admins cannot see it, and it
+      never passes through the chat. Remove/Disconnect stops {brand} from using the token — to fully
+      revoke it, revoke it in the upstream system.
+    </Note>
+  )
+
   const sections = list.isPending ? (
     <StateView state="loading" message="Loading…" />
   ) : list.isError ? (
     <StateView state="failed" message={'Failed to load: ' + failureText(list.error)} />
-  ) : list.data.sources.length === 0 ? (
-    <StateView state="empty" message={EMPTY_TEXT} />
   ) : (
     <>
-      {list.data.sources.map((source) => (
-        <ConnectionCard
-          key={source.id}
-          source={source}
-          brand={brand}
-          isAdmin={list.data.is_admin}
-          client={client}
-          onChanged={refresh}
-        />
-      ))}
-      <Note tone="neutral">
-        Your token is encrypted and used only for your own requests. Admins cannot see it, and it
-        never passes through the chat. Remove/Disconnect stops {brand} from using the token — to
-        fully revoke it, revoke it in the upstream system.
-      </Note>
+      {list.data.sources.length === 0 ? (
+        <StateView state="empty" message={EMPTY_TEXT} />
+      ) : (
+        list.data.sources.map((source) => (
+          <ConnectionCard
+            key={source.id}
+            source={source}
+            brand={brand}
+            isAdmin={list.data.is_admin}
+            client={client}
+            onChanged={refresh}
+          />
+        ))
+      )}
+      {note}
     </>
   )
 
