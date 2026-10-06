@@ -536,7 +536,7 @@ def _audit(
             params=params,
             params_before=params_before,
         )
-    except Exception:  # noqa: BLE001 — best-effort audit write; must not fail the caller's actual request
+    except Exception:  # noqa: BLE001
         logger.warning("audit log failed for %s/%s", action, resource)
 
 
@@ -862,14 +862,14 @@ def _probe_caller_user_id(src: dict[str, Any], user: dict) -> str | None:
     try:
         if per_user_secrets_repo().get(src["id"], user["id"]):
             return user["id"]
-    except Exception:  # noqa: BLE001, S110 — vault/db unavailable; keep the legacy caller-less path
+    except Exception:  # noqa: BLE001, S110
         pass
     try:
         from src.repositories import mcp_user_oauth_tokens_repo
 
         if mcp_user_oauth_tokens_repo().has(src["id"], user["id"]):
             return user["id"]
-    except Exception:  # noqa: BLE001, S110 — vault/db unavailable; keep the legacy caller-less path
+    except Exception:  # noqa: BLE001, S110
         pass
     return None
 
@@ -2233,7 +2233,7 @@ async def test_mcp_source(
         try:
             tools = await mcp_extractor.introspect_source_async(src, caller_user_id=_probe_caller_user_id(src, user))
             result = {"ok": True, "tool_count": len(tools), "error": None}
-        except Exception as exc:  # noqa: BLE001 — an upstream MCP server can raise almost anything; reported in the test result, not swallowed
+        except Exception as exc:  # noqa: BLE001
             summary = _exc_summary(exc)
             logger.warning("test connection failed for source %s: %s", source_id, summary)
             result = {"ok": False, "tool_count": 0, "error": summary}
