@@ -614,6 +614,7 @@ describe('connecting a server that signs each person in with OAuth', () => {
   describe('when the authorization server cannot register clients itself', () => {
     const detail = {
       error: 'oauth_discovery_failed',
+      manual_client: true,
       message:
         'oauth_discovery_failed: OAuthDiscoveryError: no registration_endpoint; configure PUT /api/admin/mcp-sources/new-id/oauth/client',
       authorization_endpoint: 'https://as.example/authorize',
@@ -752,12 +753,15 @@ describe('connecting a server that signs each person in with OAuth', () => {
   })
 
   it('offers retry or removal, and a way to fix the public URL, when the OAuth client cannot be created', async () => {
-    const reason =
-      'no public URL is configured for this server. Set one at /admin/server-config (Server config, server.public_url), then retry.'
+    const detail = {
+      error: 'public_url_not_configured',
+      message:
+        'no public URL is configured for this server. Set one at /admin/server-config, then retry.',
+    }
     const client = fakeClient({
       registerOAuthClient: vi
         .fn()
-        .mockRejectedValueOnce(new ApiError(reason, 409, [], reason))
+        .mockRejectedValueOnce(new ApiError(JSON.stringify(detail), 409, [], detail))
         .mockResolvedValue(undefined),
     })
     const { onClose } = mount(client)
@@ -881,7 +885,10 @@ describe('closing the panel', () => {
   })
 
   it('treats leaving through the address bar like any other way out', async () => {
-    const detail = { message: 'oauth_discovery_failed: no registration_endpoint (oauth/client)' }
+    const detail = {
+      manual_client: true,
+      message: 'oauth_discovery_failed: no registration_endpoint',
+    }
     const client = fakeClient({
       registerOAuthClient: vi.fn(async () => {
         throw new ApiError(JSON.stringify(detail), 502, [], detail)

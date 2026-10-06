@@ -6,6 +6,8 @@ export type CreateMCPSourceRequest = components['schemas']['CreateMCPSourceReque
 export type CatalogEntry = components['schemas']['MCPCatalogEntryResponse']
 export type OAuthClientConfigRequest = components['schemas']['OAuthClientConfigRequest']
 export type Group = components['schemas']['GroupResponse']
+export type MCPSourceIntrospection = components['schemas']['MCPSourceIntrospection']
+export type MCPSourceGrantResult = components['schemas']['MCPSourceGrantResult']
 
 export interface DiscoveredTool {
   name: string

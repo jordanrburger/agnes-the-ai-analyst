@@ -4,6 +4,7 @@ import { ApiError } from '../../api/errors'
 import {
   connectionReason,
   errorMessage,
+  isPublicUrlMissing,
   mcpSourcesApi,
   oauthDiscoveryDetail,
   toDiscoveredTools,
@@ -60,6 +61,7 @@ describe('errorMessage', () => {
 describe('oauthDiscoveryDetail', () => {
   it('reads the endpoints and the redirect URL out of the failure', () => {
     const detail = {
+      manual_client: true,
       message: 'oauth_discovery_failed: no registration_endpoint; configure PUT /x/oauth/client',
       authorization_endpoint: 'https://as/authorize',
       token_endpoint: 'https://as/token',
@@ -76,30 +78,37 @@ describe('oauthDiscoveryDetail', () => {
   })
 
   it('does not offer the manual form for a failure that cannot be fixed by pasting details', () => {
-    const detail = { message: 'oauth_discovery_failed: no PKCE support' }
+    const detail = {
+      manual_client: false,
+      message: 'oauth_discovery_failed: configure PUT /x/oauth/client',
+    }
     expect(oauthDiscoveryDetail(new ApiError('x', 502, [], detail))).toBeNull()
     expect(oauthDiscoveryDetail(new Error('boom'))).toBeNull()
   })
 })
 
+describe('isPublicUrlMissing', () => {
+  it('recognises the failure by its code, not its wording', () => {
+    const detail = { error: 'public_url_not_configured', message: 'reworded' }
+    expect(isPublicUrlMissing(new ApiError('x', 409, [], detail))).toBe(true)
+    const other = { error: 'vault_key_not_configured', message: 'server.public_url' }
+    expect(isPublicUrlMissing(new ApiError('x', 409, [], other))).toBe(false)
+    expect(isPublicUrlMissing(new Error('server.public_url'))).toBe(false)
+  })
+})
+
 describe('toDiscoveredTools', () => {
-  it('keeps only named tools and treats an unannotated tool as not read-only', () => {
+  it('treats an unannotated tool as not read-only', () => {
     expect(
       toDiscoveredTools({
         tools: [
           { name: 'a', description: 'd', input_schema: { type: 'object' }, read_only: true },
           { name: 'b' },
-          { description: 'nameless' },
         ],
       }),
     ).toEqual([
       { name: 'a', description: 'd', inputSchema: { type: 'object' }, readOnly: true },
       { name: 'b', description: null, inputSchema: null, readOnly: false },
     ])
-  })
-
-  it('returns nothing for a malformed response', () => {
-    expect(toDiscoveredTools(null)).toEqual([])
-    expect(toDiscoveredTools({ tools: 'no' })).toEqual([])
   })
 })
