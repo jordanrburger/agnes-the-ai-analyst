@@ -77,9 +77,10 @@ from app.api.broker_vertex import (
     validate_vertex_target,
     vertex_upstream_base,
 )
-from app.auth.access import is_user_admin, mint_agent_session_jwt, mint_co_session_jwt, require_admin
+from app.auth.access import mint_agent_session_jwt, mint_co_session_jwt, require_admin
 from app.auth.dependencies import require_session_token
 from app.auth.jwt import create_access_token
+from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
 from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
 from app.chat.turn_usage import add_turn_timing, add_turn_usage
 from src.net import ssrf_safe_client
@@ -614,7 +615,7 @@ def _require_scope(row: Dict[str, Any], *scopes: str) -> None:
         raise HTTPException(status_code=401, detail="ticket_scope_mismatch")
 
 
-def _mint_identity_jwt(session_id: str) -> str:
+def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> str:
     """Mint the JWT the replayed request runs under, for the ticket's session.
 
     - **Co-session**: mint a ``co_session`` JWT (``mint_co_session_jwt``). It
@@ -641,7 +642,7 @@ def _mint_identity_jwt(session_id: str) -> str:
       mentioning user's own authority instead of the agent's.
     - **Solo session, no narrowing agent**: resolve the owner via the
       dual-backend chat-session + users lookup and mint an ordinary
-      identity JWT (unchanged legacy/no-agent path).
+      identity JWT.
 
     All three carry ``chat_session_id`` so ``execute_query``'s per-session
     BigQuery budget accounting works identically to a direct call.
@@ -684,11 +685,10 @@ def _mint_identity_jwt(session_id: str) -> str:
     # off — it ignores the claim without that scope. The pre-broker solo token
     # (`mint_session_jwt`) carried it; keep it so the scan-budget cap still
     # applies to brokered solo sessions. (security review on #849)
-    return create_access_token(
-        user_id=user["id"],
-        email=user["email"],
-        extra_claims={"scope": "chat", "chat_session_id": session_id},
-    )
+    extra_claims: dict[str, Any] = {"scope": "chat", "chat_session_id": session_id}
+    if admin_gate_closed:
+        extra_claims[ADMIN_GATE_CLOSED_CLAIM] = True
+    return create_access_token(user_id=user["id"], email=user["email"], extra_claims=extra_claims)
 
 
 async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -> httpx.Response:
@@ -773,7 +773,7 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
         except Exception:
             pass
 
-    jwt_token = _mint_identity_jwt(row["session_id"])
+    jwt_token = _mint_identity_jwt(row["session_id"], admin_gate_closed=not is_admin_route)
     transport = httpx.ASGITransport(app=request.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://broker-replay") as client:
         return await client.request(
@@ -977,8 +977,8 @@ async def data_apps_git_broker(
     call.
 
     Authorization is layered, not replaced: this route pins the slug to an app
-    the ticket's owner may reach, and the git surface then applies its own
-    owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
+    the session's user owns, admin or not, and the git surface then applies
+    its own owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
     (an app repo is a scaffold, not a monorepo); a genuinely large push is a
     reason to revisit, not a reason to stream today.
     """
@@ -990,7 +990,7 @@ async def data_apps_git_broker(
     app_row = data_apps_repo().get_by_slug(slug)
     if app_row is None:
         raise HTTPException(status_code=404, detail="data_app_not_found")
-    if app_row.get("owner_user_id") != user["id"] and not is_user_admin(user["id"]):
+    if app_row.get("owner_user_id") != user["id"]:
         try:
             audit_repo().log(
                 action="broker_data_apps_git_rejected",
