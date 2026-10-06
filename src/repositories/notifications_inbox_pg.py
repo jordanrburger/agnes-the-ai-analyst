@@ -97,14 +97,14 @@ class NotificationsInboxPgRepository:
             ).first()
             return row is not None
 
-    def mark_all_read(self, user_id: str, *, cutoff: datetime) -> int:
+    def mark_all_read(self, user_id: str) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
                     "UPDATE notifications SET read_at = now() "
-                    "WHERE user_id = :uid AND read_at IS NULL AND created_at <= :cutoff"
+                    "WHERE user_id = :uid AND read_at IS NULL AND created_at <= now()"
                 ),
-                {"uid": user_id, "cutoff": cutoff},
+                {"uid": user_id},
             )
             return int(result.rowcount or 0)
 

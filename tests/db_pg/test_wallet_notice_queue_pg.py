@@ -590,3 +590,24 @@ def test_a_delivered_notice_lands_in_each_recipients_inbox(env, monkeypatch):
     assert item["kind"] == "wallet.low_balance" and item["url"] == "/wallet"
     assert item["target_type"] == "wallet_notice" and item["target_id"] == nid
     assert item["title"] and item["event_key"] == f"wallet_notice:{nid}"
+
+
+def test_a_retried_notice_after_a_failed_email_keeps_one_inbox_item(env, monkeypatch):
+    from src.repositories import notifications_inbox_repo
+
+    state = {"fail": 1}
+
+    def send(user, subject, text, html_body):
+        if state["fail"]:
+            state["fail"] -= 1
+            return False
+        return True
+
+    monkeypatch.setattr("app.auth._common.smtp_configured", lambda: True)
+    monkeypatch.setattr("src.artifacts.share_notify.send_user_email", send)
+    nid = _notice(env, "retry1", "wallet.low_balance", {"balance_atomic": USD, "threshold_atomic": 2 * USD})
+    assert _deliver(env) == (0, 1)
+    assert _deliver(env) == (1, 0)
+    for uid in ("fin1", "admin1"):
+        items = [i for i in notifications_inbox_repo().list_for_user(uid) if i["target_id"] == nid]
+        assert len(items) == 1, uid

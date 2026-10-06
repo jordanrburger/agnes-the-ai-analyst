@@ -133,6 +133,7 @@ def origins(monkeypatch):
         "https://agnes.example.com/artifacts/a1",
         "https://hub.example.com/p/s1/review#rv-thread-t1",
         "https://AGNES.example.com/x",
+        "https://Hub.Example.Com/p/s1",
     ],
 )
 def test_safe_urls_are_kept(origins, url):
@@ -157,6 +158,12 @@ def test_safe_urls_are_kept(origins, url):
         None,
         42,
         "https://agnes.example.com.evil.com/x",
+        "https://evil.com.agnes.example.com/x",
+        "https://agnes.example.com@evil.com/x",
+        "/artifacts/a1\tx",
+        "https://agnes.example.com/x\ny",
+        "//evil.com",
+        "https://evil.com",
         "https://agnes.example.com:8443/x",
     ],
 )
@@ -171,3 +178,64 @@ def test_every_known_kind_has_a_reason_and_an_unknown_one_a_default():
     assert notif.inbox_reason("agent_schedule_attention") == "You own this schedule"
     assert notif.inbox_reason("wallet.low_balance") == "You receive Agent Wallet notices"
     assert notif.inbox_reason("something_new") == "Agnes sent this to you"
+
+
+def test_clipped_text_ends_with_an_ellipsis(wired):
+    repo, _ = wired
+    notif.publish_notification("u1", {**_ENVELOPE, "title": "t" * 300, "body": "b" * 900})
+    row = repo.rows[0]
+    assert row["title"].endswith("…") and row["body"].endswith("…")
+
+
+def test_an_oversized_event_key_or_kind_drops_the_item_but_still_publishes(wired):
+    repo, coord = wired
+    notif.publish_notification("u1", {**_ENVELOPE, "event_key": "k" * 10_000})
+    notif.publish_notification("u1", {**_ENVELOPE, "kind": "x" * 10_000})
+    assert repo.rows == []
+    assert len(coord.published) == 2
+
+
+def test_oversized_target_fields_are_dropped_not_stored(wired):
+    repo, _ = wired
+    notif.publish_notification("u1", {**_ENVELOPE, "target_type": "t" * 10_000, "target_id": "i" * 10_000})
+    assert repo.rows[0]["target_type"] is None and repo.rows[0]["target_id"] is None
+
+
+def test_a_failed_inbox_write_increments_the_failure_metric(monkeypatch):
+    from app.observability import metrics
+
+    monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: _Repo(fail=True))
+    monkeypatch.setattr(notif, "coordination", lambda: _Coord())
+    counter = metrics.notification_inbox_write_failures_total.labels(
+        kind="artifact_mention", role=metrics.role_label(), replica=metrics._REPLICA_ID
+    )
+    before = counter._value.get()
+    notif.publish_notification("u1", _ENVELOPE)
+    assert counter._value.get() == before + 1
+
+
+def test_a_statement_timeout_from_the_repo_never_reaches_the_producer(monkeypatch):
+    import sqlalchemy.exc
+
+    class _Timeout:
+        def add(self, **kw):
+            raise sqlalchemy.exc.OperationalError(
+                "INSERT", {}, Exception("canceling statement due to statement timeout")
+            )
+
+    coord = _Coord()
+    monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: _Timeout())
+    monkeypatch.setattr(notif, "coordination", lambda: coord)
+    notif.publish_notification("u1", _ENVELOPE)
+    assert len(coord.published) == 1
+
+
+def test_an_unreachable_database_never_reaches_the_producer(monkeypatch):
+    def _down():
+        raise RuntimeError("could not connect to server")
+
+    coord = _Coord()
+    monkeypatch.setattr("src.repositories.notifications_inbox_repo", _down)
+    monkeypatch.setattr(notif, "coordination", lambda: coord)
+    notif.publish_notification("u1", _ENVELOPE)
+    assert len(coord.published) == 1

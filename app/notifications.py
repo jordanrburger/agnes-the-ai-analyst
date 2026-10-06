@@ -37,6 +37,7 @@ _CHANNEL_PREFIX = "notify:"
 
 INBOX_TITLE_MAX = 200
 INBOX_BODY_MAX = 500
+INBOX_KEY_MAX = 200
 
 _REASONS: dict[str, str] = {
     "artifact_access_request": "You own this artifact",
@@ -117,14 +118,19 @@ def _clip(value: Any, limit: int) -> str | None:
 
 
 def _optional_str(value: Any) -> str | None:
-    return str(value) if isinstance(value, (str, int)) and str(value) else None
+    if not isinstance(value, (str, int)) or isinstance(value, bool):
+        return None
+    text = str(value)
+    return text if text and len(text) <= INBOX_KEY_MAX else None
 
 
 def inbox_envelope(payload: dict) -> dict[str, Any] | None:
     kind = payload.get("kind")
     event_key = payload.get("event_key")
     title = _clip(payload.get("title"), INBOX_TITLE_MAX)
-    if not isinstance(kind, str) or not kind or not isinstance(event_key, str) or not event_key or not title:
+    if not isinstance(kind, str) or not kind or len(kind) > INBOX_KEY_MAX or not title:
+        return None
+    if not isinstance(event_key, str) or not event_key or len(event_key) > INBOX_KEY_MAX:
         return None
     return {
         "kind": kind,

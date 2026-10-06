@@ -177,4 +177,20 @@ describe('NotificationsPage', () => {
       '?limit=50&before=1',
     ])
   })
+
+  it('re-syncs the rail badge when the tab becomes visible again', async () => {
+    let unread = 4
+    const row = railRow(4)
+    mount([[item('n1', 'First')]], () => unread)
+    expect(await screen.findByText('First')).toBeInTheDocument()
+    unread = 0
+    document.dispatchEvent(new Event('visibilitychange'))
+    await waitFor(() => expect(row.querySelector('.rail-i-attn')).toBeNull())
+    unread = 2
+    window.dispatchEvent(new Event('pageshow'))
+    await waitFor(() => expect(row.querySelector('.rail-i-attn')?.textContent).toBe('2'))
+    unread = 12
+    window.dispatchEvent(new Event('focus'))
+    await waitFor(() => expect(row.querySelector('.rail-i-attn')?.textContent).toBe('9+'))
+  })
 })

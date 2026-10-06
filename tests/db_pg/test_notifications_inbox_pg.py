@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -122,18 +123,51 @@ def test_mark_read_never_touches_another_users_row(repo):
     assert repo.mark_read("u1", "missing") is False
 
 
-def test_mark_all_read_only_marks_items_created_at_or_before_the_cutoff(repo, pg_engine):
-    cutoff = datetime.now(UTC)
-    _add(repo, key="old")
-    _add(repo, key="new")
+def test_mark_all_read_uses_the_database_clock(repo, pg_engine):
+    _add(repo, key="now")
+    _add(repo, key="later")
     _add(repo, user_id="u2", key="other")
-    old_id, new_id = sorted(r["id"] for r in repo.list_for_user("u1"))
-    _set_created(pg_engine, old_id, cutoff - timedelta(seconds=5))
-    _set_created(pg_engine, new_id, cutoff + timedelta(seconds=5))
-    assert repo.mark_all_read("u1", cutoff=cutoff) == 1
-    state = {r["id"]: r["read_at"] for r in repo.list_for_user("u1")}
-    assert state[old_id] is not None and state[new_id] is None
+    rows = {r["event_key"]: r["id"] for r in repo.list_for_user("u1")}
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE notifications SET created_at = now() + interval '5 seconds' WHERE id = :id"),
+            {"id": rows["later"]},
+        )
+    assert repo.mark_all_read("u1") == 1
+    state = {r["event_key"]: r["read_at"] for r in repo.list_for_user("u1")}
+    assert state["now"] is not None and state["later"] is None
     assert repo.unread_count("u2") == 1
+
+
+def test_mark_all_read_leaves_a_row_inserted_afterwards_unread(repo):
+    _add(repo, key="before")
+    assert repo.mark_all_read("u1") == 1
+    _add(repo, key="after")
+    state = {r["event_key"]: r["read_at"] for r in repo.list_for_user("u1")}
+    assert state["before"] is not None and state["after"] is None
+
+
+def test_concurrent_duplicate_adds_store_exactly_one_row(repo, pg_engine):
+    from concurrent.futures import ThreadPoolExecutor
+
+    barrier = threading.Barrier(8)
+
+    def add_once(_):
+        barrier.wait()
+        return _add(repo, key="race")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(add_once, range(8)))
+    assert results.count(True) == 1
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM notifications")).scalar() == 1
+
+
+def test_a_deactivated_user_can_still_receive_an_item_harmlessly(repo, pg_engine):
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE users SET active = FALSE WHERE id = 'u1'"))
+    assert _add(repo) is True
+    assert repo.unread_count("u1") == 1
 
 
 def test_prune_deletes_rows_older_than_the_window(repo, pg_engine):

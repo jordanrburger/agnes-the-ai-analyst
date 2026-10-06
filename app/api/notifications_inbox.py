@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import base64
 import binascii
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -119,7 +119,7 @@ def mark_all_read(user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> 
 
     Items that arrive while this runs stay unread.
     """
-    return MarkedAllRead(marked=repo.mark_all_read(user["id"], cutoff=datetime.now(UTC)))
+    return MarkedAllRead(marked=repo.mark_all_read(user["id"]))
 
 
 @router.post("/{notification_id}/read", response_model=MarkedRead)

@@ -58,3 +58,20 @@ def test_mark_read_needs_exactly_one_target(tools):
         asyncio.run(tools["notification_mark_read"]())
     with pytest.raises(ValueError):
         asyncio.run(tools["notification_mark_read"](notification_id="n1", all=True))
+
+
+def test_a_refused_caller_gets_an_error_not_data(tools):
+    import httpx
+
+    refused = httpx.Response(
+        403,
+        json={"detail": "This endpoint requires an interactive session or a qualifying user PAT"},
+        request=httpx.Request("GET", "http://internal/api/notifications"),
+    )
+    with patch("httpx.AsyncClient") as client:
+        client.return_value.__aenter__.return_value.get = AsyncMock(return_value=refused)
+        client.return_value.__aenter__.return_value.post = AsyncMock(return_value=refused)
+        with pytest.raises(httpx.HTTPStatusError):
+            asyncio.run(tools["notifications_list"]())
+        with pytest.raises(httpx.HTTPStatusError):
+            asyncio.run(tools["notification_mark_read"](all=True))

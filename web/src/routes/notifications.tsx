@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useAppToast } from '../components/Toaster'
 import {
   notificationsApi,
@@ -43,6 +43,22 @@ function NotificationsRoute() {
     }
   }
   const fail = (e: Error) => toast(failureText(e), 'error')
+
+  useEffect(() => {
+    const resync = () => {
+      if (document.visibilityState === 'hidden') return
+      void refreshBadge()
+      void queryClient.invalidateQueries({ queryKey: KEY })
+    }
+    window.addEventListener('focus', resync)
+    window.addEventListener('pageshow', resync)
+    document.addEventListener('visibilitychange', resync)
+    return () => {
+      window.removeEventListener('focus', resync)
+      window.removeEventListener('pageshow', resync)
+      document.removeEventListener('visibilitychange', resync)
+    }
+  })
 
   const markLocally = (id: string) =>
     queryClient.setQueryData<Pages>(KEY, (prev) =>

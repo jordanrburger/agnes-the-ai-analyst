@@ -176,3 +176,96 @@ def test_the_duckdb_backend_answers_a_typed_501(state_backend, seeded_app_both):
     ):
         assert resp.status_code == 501, resp.text
         assert resp.json()["error"] == "requires_postgres_backend"
+
+
+def test_read_all_ignores_a_skewed_application_clock(env, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    import app.api.notifications_inbox as mod
+
+    class _BehindClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(UTC) - timedelta(hours=1)
+
+    monkeypatch.setattr(mod, "datetime", _BehindClock)
+    _seed(env, env["analyst"], 2)
+    assert env["c"].post(f"{_BASE}/read-all", headers=env["analyst_h"]).json() == {"marked": 2}
+    assert env["repo"].unread_count(env["analyst"]["id"]) == 0
+
+
+@pytest.mark.parametrize("limit", ["0", "-1", "201", "abc"])
+def test_an_out_of_range_limit_is_422(env, limit):
+    assert env["c"].get(_BASE, params={"limit": limit}, headers=env["analyst_h"]).status_code == 422
+
+
+def _cursor(raw: str) -> str:
+    import base64
+
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+@pytest.mark.parametrize(
+    "cursor",
+    [
+        "!!!",
+        _cursor("not-a-date|x"),
+        _cursor("2026-10-01T00:00:00|x"),
+        _cursor("2026-10-01T00:00:00+00:00|"),
+        "%ff%fe",
+        "A" * 5000,
+    ],
+)
+def test_a_malformed_cursor_is_400(env, cursor):
+    resp = env["c"].get(_BASE, params={"before": cursor}, headers=env["analyst_h"])
+    assert resp.status_code == 400, resp.text
+
+
+def test_a_cursor_built_from_another_users_item_never_returns_their_rows(env):
+    _seed(env, env["admin"], 3, prefix="adm")
+    _seed(env, env["analyst"], 2)
+    other = env["repo"].list_for_user(env["admin"]["id"])[0]
+    stamp = (other["created_at"]).isoformat()
+    resp = env["c"].get(_BASE, params={"before": _cursor(f"{stamp}|{other['id']}")}, headers=env["analyst_h"])
+    assert resp.status_code == 200
+    admin_ids = {r["id"] for r in env["repo"].list_for_user(env["admin"]["id"])}
+    assert not admin_ids & {i["id"] for i in resp.json()["items"]}
+
+
+def test_lookalike_ids_never_reach_another_users_item(env):
+    _seed(env, env["admin"], 1)
+    other = env["repo"].list_for_user(env["admin"]["id"])[0]["id"]
+    for variant in (other, other + " ", other + "%20", other.upper(), " " + other, other + "%09"):
+        resp = env["c"].post(f"{_BASE}/{variant}/read", headers=env["analyst_h"])
+        assert resp.status_code == 404, (variant, resp.status_code)
+    assert env["repo"].unread_count(env["admin"]["id"]) == 1
+
+
+def test_the_scheduler_token_is_refused(env, monkeypatch):
+    secret = "s" * 48
+    monkeypatch.setenv("SCHEDULER_API_TOKEN", secret)
+    for resp in (
+        env["c"].get(_BASE, headers=_h(secret)),
+        env["c"].get(f"{_BASE}/unread-count", headers=_h(secret)),
+        env["c"].post(f"{_BASE}/read-all", headers=_h(secret)),
+    ):
+        assert resp.status_code in (401, 403), resp.text
+
+
+def test_a_storage_api_token_credential_is_refused(env):
+    from app.auth.dependencies import get_current_user
+
+    app = env["c"].app
+    app.dependency_overrides[get_current_user] = lambda: dict(env["analyst"])
+    try:
+        resp = env["c"].get(_BASE, headers={"X-StorageApi-Token": "kbc-token"})
+        assert resp.status_code == 403
+        assert env["c"].post(f"{_BASE}/read-all", headers={"X-StorageApi-Token": "kbc-token"}).status_code == 403
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+def test_a_stack_surface_connector_token_is_allowed(env):
+    token = _pat(env["analyst"]["id"], env["analyst"]["email"], surface="stack")
+    assert env["c"].post(f"{_BASE}/read-all", headers=_h(token)).status_code == 200
+    assert env["c"].get(f"{_BASE}/unread-count", headers=_h(token)).status_code == 200
