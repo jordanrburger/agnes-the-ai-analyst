@@ -1,0 +1,2 @@
+### Added
+- **An admin switch for the docker chat sandbox's foundation MCP tools**: `chat.foundation_mcp_enabled` in `/admin/server-config` (default on, no restart). Off, new docker chat sessions get no `agnes-foundation` MCP server and no `foundation_mcp` broker ticket, and `POST /api/broker/agnes-foundation` answers `404 foundation_mcp_disabled` for sessions already running. The stdio `agnes` MCP server is unaffected.

@@ -23,13 +23,13 @@ is not consulted here.
 from __future__ import annotations
 
 import logging
+import re
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-
-from app.services.usage_stats import period_start as _period_start
 from typing import Any
 
+from app.services.usage_stats import period_start as _period_start
 from src.repositories import (
     audit_repo,
     usage_repo,
@@ -247,6 +247,8 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
     # rows the Sessions view lists) so the picture and the table agree; every
     # day in the range is present, zero or not, so gaps read as gaps.
     daily: list[dict[str, Any]] = []
+    daily_available = False
+    by_day: dict[str, dict[str, int]] = {}
     # Uploaded sessions the usage processor has not indexed yet. They are in
     # the Sessions view already (`processed=False`), so the strip must not
     # call the period empty while the record below lists one; it reports them
@@ -257,7 +259,6 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
     try:
         from app.services import usage_stats
 
-        by_day: dict[str, dict[str, int]] = {}
         processed_rows = usage_stats.sessions_for_user(user_id)
         processed_names = {Path(str(r.get("session_file") or "")).name for r in processed_rows}
         pending_sessions = sum(
@@ -284,23 +285,24 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
             bucket = by_day.setdefault(key, {"sessions": 0, "prompts": 0})
             bucket["sessions"] += 1
             bucket["prompts"] += int(row.get("user_messages") or 0)
-        today = datetime.now(UTC).date()
-        for offset in range(period_days - 1, -1, -1):
-            date_ = today - timedelta(days=offset)
-            day = date_.isoformat()
-            bucket = by_day.get(day, {})
-            daily.append(
-                {
-                    "day": day,
-                    # "21 Sep" — the label the chart's hover and axis show.
-                    "label": f"{date_.day} {date_.strftime('%b')}",
-                    "sessions": bucket.get("sessions", 0),
-                    "prompts": bucket.get("prompts", 0),
-                }
-            )
+        daily_available = True
     except Exception:
         logger.warning("could not bucket sessions per day for %s", user_id, exc_info=True)
-        daily = []
+        by_day = {}
+
+    today = datetime.now(UTC).date()
+    for offset in range(period_days - 1, -1, -1):
+        date_ = today - timedelta(days=offset)
+        day = date_.isoformat()
+        bucket = by_day.get(day, {})
+        daily.append(
+            {
+                "day": day,
+                "label": f"{date_.day} {date_.strftime('%b')}",
+                "sessions": bucket.get("sessions", 0),
+                "prompts": bucket.get("prompts", 0),
+            }
+        )
 
     start_date = since.date()
     end_date = datetime.now(UTC).date()
@@ -311,6 +313,7 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
         "sessions": sessions,
         "pending_sessions": pending_sessions,
         "daily": daily,
+        "daily_available": daily_available,
         "tools_explored": tools_explored,
         "top_tools": top_tools[:_TOOLKIT_TOP_N],
         "top_resources": top_resources,
@@ -364,12 +367,34 @@ def _ranked(rows: list[dict]) -> list[dict]:
     return ranked
 
 
+def _team_display(name: str) -> tuple[str, str]:
+    """Display a directory group address without changing its stored identity."""
+    local, at, domain = name.partition("@")
+    parts = local.split("_", 2)
+    label = name
+    words = name.split()
+    if at and domain and "@" not in domain and len(parts) == 3 and parts[0].lower() == "grp" and parts[1]:
+        team = [word for word in re.split(r"[_\-\s]+", parts[2]) if word]
+        if team:
+            acronyms = {"ai", "api", "bi", "crm", "hr", "hris", "it", "qa", "ui", "ux"}
+            words = [word.upper() if word.lower() in acronyms else word.lower() for word in team]
+            words[0] = words[0][0].upper() + words[0][1:]
+            label = " ".join(words) + " group"
+    initials = "".join(word[0] for word in words[:2]) if len(words) > 1 else (words[0][:2] if words else "")
+    if label != name and len(words) == 1 and not words[0].isupper():
+        initials = words[0][0]
+    return label, initials.upper()
+
+
 def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, dict]) -> dict:
+    display_name, initials = _team_display(name)
     member_days = [activity_by_user.get(uid, {}).get("active_days", 0) for uid in member_ids]
     members = len(member_ids)
     active_members = sum(1 for d in member_days if d > 0)
     return {
         "name": name,
+        "display_name": display_name,
+        "initials": initials,
         "members": members,
         "active_members": active_members,
         "avg_active_days": round(sum(member_days) / members, 1) if members else 0.0,
@@ -437,7 +462,8 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
             "rank": r["rank"],
             "user_id": r["user_id"],
             "display_name": _display_name(info, r["user_id"]),
-            "team_label": ", ".join(teams_for_user.get(r["user_id"], [])) or "No team",
+            "team_label": ", ".join(_team_display(name)[0] for name in teams_for_user.get(r["user_id"], []))
+            or "No team",
             "active_days": r["active_days"],
             "sessions": r["sessions"],
             "is_me": r["user_id"] == current_user_id,
