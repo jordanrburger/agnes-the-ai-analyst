@@ -141,11 +141,21 @@ def _delete_session_events(conn: Connection, sessions: Sequence[Any]) -> None:
         )
 
 
-def _delete_projection(conn: Connection, legacy_keys: Sequence[str | None]) -> None:
+def _delete_projection(
+    conn: Connection, legacy_keys: Sequence[str | None], *, keep_annotations_of: Sequence[str] = ()
+) -> None:
     keys = [key for key in dict.fromkeys(legacy_keys) if key]
     if not keys:
         return
+    kept = set(keep_annotations_of)
     for table in _PROJECTED_TABLES:
+        if table == "session_annotations":
+            annotated = [key for key in keys if key not in kept]
+            if annotated:
+                conn.execute(
+                    sa.text(f"delete from {quote_ident(table)} where session_file = any(:keys)"), {"keys": annotated}
+                )
+            continue
         conn.execute(sa.text(f"delete from {quote_ident(table)} where session_file = any(:keys)"), {"keys": keys})
 
 
@@ -619,6 +629,48 @@ class ClientSessionsPgRepository:
                 return current
         return self._legacy_key(session_id)
 
+    def retract_files(self, legacy_keys: Sequence[str]) -> list[str]:
+        keys = [key for key in dict.fromkeys(legacy_keys) if key and not key.startswith(_PROJECTION_KEY_PREFIX)]
+        if not keys:
+            return []
+        survivors: list[str] = []
+        with self._engine.begin() as conn:
+            sessions = conn.execute(
+                sa.text(
+                    "select id, part, legacy_key from client_sessions "
+                    "where legacy_key = any(:keys) and has_file for update"
+                ),
+                {"keys": keys},
+            ).all()
+            for row in sessions:
+                conn.execute(
+                    sa.text(
+                        "delete from client_session_events where part = :p and session_id = :sid and source = 'file'"
+                    ),
+                    {"p": row.part, "sid": row.id},
+                )
+                remaining = conn.execute(
+                    sa.text("select count(*) from client_session_events where part = :p and session_id = :sid"),
+                    {"p": row.part, "sid": row.id},
+                ).scalar_one()
+                _delete_projection(conn, [row.legacy_key])
+                if not remaining:
+                    conn.execute(sa.text("delete from client_sessions where id = :id"), {"id": row.id})
+                    continue
+                conn.execute(
+                    sa.text(
+                        "update client_sessions set has_file = false, has_telemetry = true, legacy_key = null, "
+                        "projected_revision = null, revision = revision + 1, events = :n, "
+                        "first_event_at = (select min(occurred_at) from client_session_events "
+                        "where part = :p and session_id = :sid), "
+                        "last_event_at = (select max(occurred_at) from client_session_events "
+                        "where part = :p and session_id = :sid) where id = :sid"
+                    ),
+                    {"n": remaining, "p": row.part, "sid": row.id},
+                )
+                survivors.append(row.id)
+        return survivors
+
     def claim_projection_in(self, conn: Connection, session_id: str, revision: int) -> bool:
         current = conn.execute(
             sa.text("select revision from client_sessions where id = :id for update"), {"id": session_id}
@@ -855,12 +907,16 @@ class ClientSessionsPgRepository:
             deleted = conn.execute(
                 sa.text(
                     "delete from client_sessions where part = :p and last_received_at < :cutoff "
-                    "returning id, legacy_key"
+                    "returning id, legacy_key, has_file"
                 ),
                 {"p": part, "cutoff": cutoff},
             ).all()
             ids = [row.id for row in deleted]
-            _delete_projection(conn, [row.legacy_key for row in deleted])
+            _delete_projection(
+                conn,
+                [row.legacy_key for row in deleted],
+                keep_annotations_of=[row.legacy_key for row in deleted if row.has_file and row.legacy_key],
+            )
             remaining = conn.execute(
                 sa.text("select exists (select 1 from client_sessions where part = :p)"), {"p": part}
             ).scalar_one()

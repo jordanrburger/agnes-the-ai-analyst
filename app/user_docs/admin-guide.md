@@ -318,10 +318,16 @@ or unassigned.
   or a subagent file, is also processed on its own. `agnes admin telemetry
   ingest-status` counts such sessions as duplicate summaries.
 - The **Source** filter, and `agnes admin sessions list --source upload` or
-  `--source telemetry`, narrow the page to one origin.
+  `--source telemetry`, narrow the page to one origin. A merged session
+  ("Uploaded + telemetry") appears under the telemetry filter, not the
+  upload one.
 - Deleting a telemetry session, through retention or by deleting the
   account, removes it from these overviews together with its tags, note
-  and review state.
+  and review state. When retention removes the telemetry of a merged
+  session, the uploaded transcript keeps its tags, note and review state
+  and reappears as a plain upload.
+- Deleting an uploaded transcript also removes its content from a merged
+  session; what remains is the telemetry part.
 
 ### From the CLI (technical)
 
