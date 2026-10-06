@@ -112,10 +112,8 @@ def test_a_missing_job_is_reported():
 
 def test_the_message_names_night_step_error_and_run():
     payload = alert.render("2026-10-06", JOB, alert.Failure("Start the fleet candidate cut", REFUSED), RUN_URL)
-    assert payload["text"] == (
-        "RC freeze 2026-10-06: the freeze failed at 'Start the fleet candidate cut'; "
-        "no candidate was handed to fleet by this run"
-    )
+    assert payload["text"] == "RC freeze 2026-10-06: the freeze failed at 'Start the fleet candidate cut'"
+    assert "no candidate" not in payload["text"]
     blob = json.dumps(payload)
     assert "night: 2026-10-06" in blob
     assert "step: Start the fleet candidate cut" in blob

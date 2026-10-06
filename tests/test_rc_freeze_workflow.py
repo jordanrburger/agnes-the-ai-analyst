@@ -108,7 +108,7 @@ def test_a_failed_dispatch_names_the_fleet_workflow_shows_what_gh_said_and_fails
     assert script.index(DISPATCH_CALL) < script.index("::error::could not start ${RC_CUT_WORKFLOW} in ${FLEET_REPO}")
     error = script.split("::error::could not start", 1)[1]
     assert '2>&1)"; then' in script
-    assert "gh said: ${answer//$'\\n'/ }" in error.splitlines()[0]
+    assert "gh said: ${answer//[$'\\r\\n']/ }" in error.splitlines()[0]
     assert "exit 1" in error
 
 

@@ -155,8 +155,12 @@ def describe_failures(state: StepState) -> str:
     text = f"{state.step.id}: {len(failures)} {noun} {where} failed{at} (latest: {failures[0].url})"
     if state.step.missed:
         text += f"; {state.step.missed}"
-    tried = "; ".join(f"ended {run.conclusion}{_failed_at(run)} ({run.url})" for run in failures)
-    return f"{text}. Failed runs: {tried}"
+    return text
+
+
+def described(state: StepState, workflow_url: str) -> list[str]:
+    tried = [f"{state.step.id} run: ended {run.conclusion}{_failed_at(run)} ({run.url})" for run in state.failures]
+    return [describe(state, workflow_url), *tried]
 
 
 def lines(report: Report, workflow_urls: Mapping[str, str]) -> list[str]:
@@ -167,9 +171,9 @@ def lines(report: Report, workflow_urls: Mapping[str, str]) -> list[str]:
         out.append("No successful rc-baseline run tonight.")
     if not out:
         out.append("Tonight's semaphore and baseline both arrived.")
-    out.append(describe(report.baseline, workflow_urls[report.baseline.step.id]))
+    out.extend(described(report.baseline, workflow_urls[report.baseline.step.id]))
     for state in report.chain:
-        out.append(describe(state, workflow_urls[state.step.id]))
+        out.extend(described(state, workflow_urls[state.step.id]))
     skipped = [
         state.step.id
         for state in report.chain
@@ -198,10 +202,24 @@ def render_slack(report: Report, workflow_urls: Mapping[str, str], run_url: str)
     headline = f"RC watchdog {report.night}: {body[0]}"
     sections = [
         f"*{slack.escape(headline)}*",
-        "\n".join(f"• {slack.escape(line)}" for line in body[1:]),
+        *bounded_sections([f"• {slack.escape(line)}" for line in body[1:]]),
         slack.link(run_url, "watchdog run"),
     ]
     return slack.message(headline, sections)
+
+
+def bounded_sections(bullets: Sequence[str]) -> list[str]:
+    sections: list[str] = []
+    current = ""
+    for bullet in bullets:
+        joined = f"{current}\n{bullet}" if current else bullet
+        if current and len(joined) > slack.SECTION_LIMIT:
+            sections.append(current)
+            joined = bullet
+        current = joined
+    if current:
+        sections.append(current)
+    return sections
 
 
 def fetch(

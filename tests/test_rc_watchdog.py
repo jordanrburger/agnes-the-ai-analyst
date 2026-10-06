@@ -345,8 +345,8 @@ def test_a_winter_no_merge_night_ignores_the_daily_release_push(tmp_path, monkey
             False,
             (
                 "rc-freeze: 1 run inside the window failed at 'Start the fleet candidate cut' "
-                "(latest: https://github.com/x/actions/runs/2); no candidate was handed to fleet. Failed runs: "
-                "ended failure at 'Start the fleet candidate cut' in job 'Freeze tonight's candidate' "
+                "(latest: https://github.com/x/actions/runs/2); no candidate was handed to fleet\n"
+                "- rc-freeze run: ended failure at 'Start the fleet candidate cut' in job 'Freeze tonight's candidate' "
                 "(https://github.com/x/actions/runs/2)"
             ),
         ),
@@ -355,7 +355,7 @@ def test_a_winter_no_merge_night_ignores_the_daily_release_push(tmp_path, monkey
             False,
             (
                 "rc-freeze: 1 run inside the window failed (latest: https://github.com/x/actions/runs/2); "
-                "no candidate was handed to fleet. Failed runs: ended failure in job 'Freeze tonight's candidate' "
+                "no candidate was handed to fleet\n- rc-freeze run: ended failure in job 'Freeze tonight's candidate' "
                 "(https://github.com/x/actions/runs/2)"
             ),
         ),
@@ -496,17 +496,17 @@ def test_last_nights_five_refused_dispatches_are_named_not_the_later_gate_skip(t
     freeze_jobs[GATE_SKIP[0]] = _gate_skip_jobs()
     text, payload = _watch(tmp_path, monkeypatch, freeze_runs, freeze_jobs)
     assert "The chain stopped at rc-freeze." in text
-    line = next(line for line in text.splitlines() if line.startswith("- rc-freeze:"))
-    assert line.startswith(
+    freeze_lines = [line for line in text.splitlines() if line.startswith("- rc-freeze")]
+    assert freeze_lines[0] == (
         "- rc-freeze: 5 runs inside the window failed at 'Start the fleet candidate cut' "
-        f"(latest: {AGNES_RUNS}/37391375469); no candidate was handed to fleet. Failed runs: "
+        f"(latest: {AGNES_RUNS}/37391375469); no candidate was handed to fleet"
     )
-    for run_id, _ in FAILED_FREEZES:
-        assert (
-            f"ended failure at 'Start the fleet candidate cut' in job 'Freeze tonight's candidate' "
-            f"({AGNES_RUNS}/{run_id})"
-        ) in line
-    assert str(GATE_SKIP[0]) not in line
+    assert freeze_lines[1:] == [
+        "- rc-freeze run: ended failure at 'Start the fleet candidate cut' in job 'Freeze tonight's candidate' "
+        f"({AGNES_RUNS}/{run_id})"
+        for run_id, _ in reversed(FAILED_FREEZES)
+    ]
+    assert str(GATE_SKIP[0]) not in text
     assert "ended success" not in text
     assert f"{AGNES_RUNS}/37391375469" in json.dumps(payload)
 
@@ -543,3 +543,30 @@ def test_a_run_that_started_the_cut_still_wins_over_earlier_failures(tmp_path, m
     )
     assert f"- rc-freeze: done ({AGNES_RUNS}/{second[0]})\n" in text
     assert "The chain stopped at rc-cut." in text
+
+
+def test_a_long_failure_list_keeps_every_run_link_in_slack():
+    many = tuple(
+        runs.RunInfo(
+            id=1000 + n,
+            url=f"https://github.com/keboola/agnes-the-ai-analyst/actions/runs/{1000 + n}",
+            created_at=datetime(2026, 10, 1, 22, n, tzinfo=UTC),
+            status="completed",
+            conclusion="failure",
+            night=NIGHT,
+            event="workflow_dispatch",
+            worked=False,
+            in_window=True,
+            failed_job="Freeze tonight's candidate",
+            failed_step="Start the fleet candidate cut",
+        )
+        for n in range(40)
+    )
+    report = _report(_fetched(**{"rc-freeze": list(many), "rc-cut": [], "rc-qa apply": [], "rc-nightly": []}))
+    payload = wd.render_slack(report, URLS, "https://github.com/x/actions/runs/99")
+    texts = [block["text"]["text"] for block in payload["blocks"]]
+    assert all(len(text) <= 3000 for text in texts)
+    assert not any(text.endswith("…") for text in texts)
+    blob = "\n".join(texts)
+    for run in many:
+        assert run.url in blob

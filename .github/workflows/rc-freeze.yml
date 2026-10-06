@@ -135,7 +135,7 @@ jobs:
           if ! answer="$(gh api --method POST "repos/${FLEET_REPO}/actions/workflows/${RC_CUT_WORKFLOW}/dispatches" \
             -f ref="${RC_CUT_REF}" -f "inputs[night]=${CANDIDATE_NIGHT}" -f "inputs[candidate_tag]=${CANDIDATE_TAG}" \
             -f "inputs[candidate_digest]=${CANDIDATE_DIGEST}" -f "inputs[candidate_commit]=${CANDIDATE_COMMIT}" 2>&1)"; then
-            echo "::error::could not start ${RC_CUT_WORKFLOW} in ${FLEET_REPO}: it has to exist on ${RC_CUT_REF} of that repository and RC_CHAIN_TO_FLEET has to be allowed to run it; nothing was handed to fleet for night ${CANDIDATE_NIGHT}; gh said: ${answer//$'\n'/ }"
+            echo "::error::could not start ${RC_CUT_WORKFLOW} in ${FLEET_REPO}: it has to exist on ${RC_CUT_REF} of that repository and RC_CHAIN_TO_FLEET has to be allowed to run it; nothing was handed to fleet for night ${CANDIDATE_NIGHT}; gh said: ${answer//[$'\r\n']/ }"
             exit 1
           fi
           echo "- started \`${RC_CUT_WORKFLOW}\` on \`${RC_CUT_REF}\` in \`${FLEET_REPO}\`" >> "${GITHUB_STEP_SUMMARY}"

@@ -60,7 +60,7 @@ def read_failure(github: GitHub, *, repo: str, run_id: int, job_name: str) -> Fa
 
 def render(night: str, job_name: str, failure: Failure, run_url: str) -> dict[str, Any]:
     where = f"at '{failure.step}'" if failure.step else f"in '{job_name}'"
-    headline = f"RC freeze {night}: the freeze failed {where}; no candidate was handed to fleet by this run"
+    headline = f"RC freeze {night}: the freeze failed {where}"
     error = failure.error or "no error line was recorded"
     sections = [
         f"*{slack.escape(headline)}*",
