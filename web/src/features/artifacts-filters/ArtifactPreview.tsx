@@ -12,24 +12,49 @@ const FRAME_HEIGHT = 800
 const MAX_LOADING = 3
 const EMBED_GATE = 'agnes-artifact-embed-gate'
 
+/** Past this, a frame that has not finished loading gives its slot back, so
+ *  one slow artifact cannot hold up the rest of the grid. */
+const SLOT_TIMEOUT_MS = 15_000
+/** After a frame loads, wait this long for the reader host's "may not show
+ *  this" message before revealing it, so its gate page never flashes. */
+const REVEAL_DELAY_MS = 150
+
 let loading = 0
 const waiting: (() => void)[] = []
 
-function whenFree(): Promise<() => void> {
-  return new Promise((resolve) => {
-    const start = () => {
-      loading += 1
-      let done = false
-      resolve(() => {
-        if (done) return
-        done = true
-        loading -= 1
-        waiting.shift()?.()
-      })
-    }
-    if (loading < MAX_LOADING) start()
-    else waiting.push(start)
-  })
+/**
+ * Ask for one of the {@link MAX_LOADING} loading slots. `granted` runs with a
+ * `free` callback once a slot is this caller's. The returned function gives
+ * the request up: a waiting one leaves the queue, a granted one frees its
+ * slot. Either is safe to call more than once.
+ */
+export function acquireSlot(granted: (free: () => void) => void): () => void {
+  let state: 'waiting' | 'granted' | 'done' = 'waiting'
+  const free = () => {
+    if (state !== 'granted') return
+    state = 'done'
+    loading -= 1
+    waiting.shift()?.()
+  }
+  const start = () => {
+    state = 'granted'
+    loading += 1
+    granted(free)
+  }
+  if (loading < MAX_LOADING) start()
+  else waiting.push(start)
+  return () => {
+    if (state === 'waiting') {
+      state = 'done'
+      const i = waiting.indexOf(start)
+      if (i >= 0) waiting.splice(i, 1)
+    } else free()
+  }
+}
+
+/** For tests: how many slots are taken and how many requests wait. */
+export function slotState(): { loading: number; waiting: number } {
+  return { loading, waiting: waiting.length }
 }
 
 export function canPreview(row: ArtifactRowData): boolean {
@@ -49,12 +74,10 @@ type State = 'waiting' | 'loading' | 'ready' | 'unavailable'
 export function ArtifactPreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
   const box = useRef<HTMLDivElement | null>(null)
   const frame = useRef<HTMLIFrameElement | null>(null)
-  // The loading slot this card holds: freed once its frame has loaded (or
-  // failed), so the next card can start.
-  const slot = useRef<(() => void) | null>(null)
+  const release = useRef<(() => void) | null>(null)
   const freeSlot = () => {
-    slot.current?.()
-    slot.current = null
+    release.current?.()
+    release.current = null
   }
   const previewable = canPreview(row)
   const [near, setNear] = useState(false)
@@ -62,6 +85,9 @@ export function ArtifactPreview({ row, api }: { row: ArtifactRowData; api: Filte
   const [src, setSrc] = useState<string | null>(null)
   const [state, setState] = useState<State>(previewable ? 'waiting' : 'unavailable')
 
+  // Load once the card comes within 200px of the screen; unload once it is
+  // more than ~two screens away, so a long grid does not keep every page
+  // running. Coming back loads it again.
   useEffect(() => {
     const el = box.current
     if (!el || !previewable) return
@@ -69,17 +95,24 @@ export function ArtifactPreview({ row, api }: { row: ArtifactRowData; api: Filte
       setNear(true)
       return
     }
-    const observer = new IntersectionObserver(
+    const load = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setNear(true)
-          observer.disconnect()
-        }
+        if (entries.some((e) => e.isIntersecting)) setNear(true)
       },
       { rootMargin: '200px' },
     )
-    observer.observe(el)
-    return () => observer.disconnect()
+    const keep = new IntersectionObserver(
+      (entries) => {
+        if (entries.every((e) => !e.isIntersecting)) setNear(false)
+      },
+      { rootMargin: '1600px' },
+    )
+    load.observe(el)
+    keep.observe(el)
+    return () => {
+      load.disconnect()
+      keep.disconnect()
+    }
   }, [previewable])
 
   useEffect(() => {
@@ -94,31 +127,42 @@ export function ArtifactPreview({ row, api }: { row: ArtifactRowData; api: Filte
 
   const version = row.head_version
   useEffect(() => {
-    if (!near || !previewable || !version || !row.url) return
+    if (!previewable) return
+    if (!near || !version || !row.url) {
+      setSrc(null)
+      setState('waiting')
+      return
+    }
     let cancelled = false
+    let timer = 0
     setState('loading')
-    void whenFree()
-      .then((free) => {
-        slot.current = free
-        if (cancelled) return null
-        return api.embedCode(row.id, version)
-      })
-      .then((code) => {
-        if (cancelled) return
-        if (!code) {
-          setState('unavailable')
-          freeSlot()
-          return
-        }
-        setSrc(`${row.url}/v/${version}/embed?c=${encodeURIComponent(code)}`)
-      })
-      .catch(() => {
-        if (!cancelled) setState('unavailable')
-        freeSlot()
-      })
+    release.current = acquireSlot((free) => {
+      if (cancelled) {
+        free()
+        return
+      }
+      timer = window.setTimeout(free, SLOT_TIMEOUT_MS)
+      api
+        .embedCode(row.id, version)
+        .then((code) => {
+          if (cancelled) return
+          if (!code) {
+            setState('unavailable')
+            free()
+            return
+          }
+          setSrc(`${row.url}/v/${version}/embed?c=${encodeURIComponent(code)}`)
+        })
+        .catch(() => {
+          if (!cancelled) setState('unavailable')
+          free()
+        })
+    })
     return () => {
       cancelled = true
-      freeSlot()
+      window.clearTimeout(timer)
+      release.current?.()
+      release.current = null
     }
   }, [near, previewable, version, row.id, row.url, api])
 
@@ -141,6 +185,10 @@ export function ArtifactPreview({ row, api }: { row: ArtifactRowData; api: Filte
     <div
       ref={box}
       aria-hidden
+      // A picture of the page, not part of this one: nothing inside it takes
+      // focus or clicks (tabIndex alone leaves the frame's own links in the
+      // Tab order).
+      inert
       data-preview={state}
       className="tw:relative tw:overflow-hidden tw:rounded-md"
       style={{
@@ -159,7 +207,10 @@ export function ArtifactPreview({ row, api }: { row: ArtifactRowData; api: Filte
           referrerPolicy="no-referrer"
           onLoad={() => {
             freeSlot()
-            setState((s) => (s === 'loading' ? 'ready' : s))
+            window.setTimeout(
+              () => setState((s) => (s === 'loading' ? 'ready' : s)),
+              REVEAL_DELAY_MS,
+            )
           }}
           style={{
             position: 'absolute',
