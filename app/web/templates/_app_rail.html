@@ -577,7 +577,7 @@
        since every one of those pages IS this destination. #}
     <div class="rail-admin">
         <a class="rail-i {% if _admin_page %}on{% endif %}" href="/admin"{% if _admin_page %} aria-current="page"{% endif %}>
-            {{ ico.icon('gauge', 18) }}
+            {{ ico.icon('settings', 18) }}
             <span class="rail-i-label">Admin</span>
             {# No count rides here. It did for one build, and a bare numeral
                next to a navigation row has exactly one established meaning —
@@ -1018,7 +1018,7 @@
                     <div class="app-user-menu-email">{{ session.user.email }}{% if session.user.is_admin and 'member' not in dev_preview_on %}<span class="app-user-menu-role">Admin</span>{% endif %}</div>
                 </div>
                 {% if session.user.is_admin and 'member' not in dev_preview_on %}
-                <a class="app-user-menu-item has-ico {% if _admin_page %}is-active{% endif %}" role="menuitem" href="/admin" id="rail-admin-link">{{ _mi('gauge') }}<span>Admin</span></a>
+                <a class="app-user-menu-item has-ico {% if _admin_page %}is-active{% endif %}" role="menuitem" href="/admin" id="rail-admin-link">{{ _mi('settings') }}<span>Admin</span></a>
                 <div class="app-user-menu-sep" role="separator"></div>
                 {% elif session.user.is_admin_paused %}
                 <a class="app-user-menu-item has-ico is-state" role="menuitem" href="/me/profile#admin-mode" id="rail-admin-link">{{ _mi('lock') }}<span>Admin paused <span class="app-user-menu-hint">Resume in Profile</span></span></a>

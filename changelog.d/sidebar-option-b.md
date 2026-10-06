@@ -57,7 +57,6 @@
   tablets it lives in the open menu instead of the bar. The account menu is
   grouped (Admin; your profile and connections; your activity, watches and
   reports; theme; Logout) and every item, like every Help item, has an icon.
-  The Admin row uses a gauge icon, so it no longer looks like a settings cog.
 - **A denser sidebar.** Rows are 30px instead of 34px with tighter spacing,
   so more conversations fit before the list scrolls; phones keep the larger
   rows. Library has a bookshelf icon so it no longer looks like Artifacts,
