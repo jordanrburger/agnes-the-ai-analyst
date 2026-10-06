@@ -279,3 +279,36 @@ def test_each_person_driving_a_shared_agent_spends_their_own_rate_limit(seeded_a
     with pytest.raises(RuntimeError, match="[Rr]ate"):
         _forward(runner, _principal(agent_id, first))
     reset_rate_buckets_for_tests()
+
+
+def test_an_unreadable_mode_keeps_personal_logins_to_the_owner(seeded_app, monkeypatch, delegation):
+    import src.repositories as repos
+
+    d = delegation
+
+    class _Broken:
+        def modes_for_agent(self, agent_id):
+            raise RuntimeError("database went away")
+
+    monkeypatch.setattr(repos, "agent_connection_sign_ins_repo", lambda: _Broken())
+    child = d["child"]()
+
+    assert d["linear"]["exposed"] not in _listed(child)
+    with pytest.raises(RuntimeError, match="personal login"):
+        _forward(d["linear"], child)
+
+
+def test_an_unreadable_agent_token_refuses_cleanly(seeded_app, monkeypatch, delegation):
+    from src.agent_credentials import AgentCredentialUnavailable
+
+    d = delegation
+
+    def _unreadable(agent_id, source_id):
+        raise AgentCredentialUnavailable(agent_id, source_id)
+
+    monkeypatch.setattr("src.agent_credentials.agent_mcp_credential", _unreadable)
+    child = d["child"]()
+
+    assert d["linear"]["exposed"] not in _listed(child)
+    with pytest.raises(RuntimeError, match="Could not check how"):
+        _forward(d["linear"], child)

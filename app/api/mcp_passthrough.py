@@ -42,6 +42,7 @@ from app.api.mcp_policy import (
     OwnerLoginNotLent,
     PerUserCredentialMissing,
     RateLimited,
+    SignInUnavailable,
     SourceUrlRefused,
     agent_call_authority,
     caller_authority,
@@ -53,8 +54,8 @@ from app.api.mcp_policy import (
     enforce_per_user_credential,
     enforce_personal_sign_in,
     enforce_source_url_runtime_policy,
-    sign_in_plan,
     redact_response,
+    sign_in_plan,
     user_may_use_tool,
     uses_personal_login,
     visible_mcp_source_ids,
@@ -439,6 +440,8 @@ async def invoke_passthrough_tool(
         enforce_per_user_credential(source, sign_in_user, agent_id=agent_id)
     except PerUserCredentialMissing as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except AgentCredentialUnavailable as exc:
+        raise HTTPException(status_code=403, detail=str(SignInUnavailable(source.get("name") or source["id"]))) from exc
 
     try:
         result = await call_tool_async(

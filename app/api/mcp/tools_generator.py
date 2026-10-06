@@ -102,6 +102,7 @@ async def _forward_with_gates(
             OwnerLoginNotLent,
             PerUserCredentialMissing,
             RateLimited,
+            SignInUnavailable,
             agent_call_authority,
             credential_agent_id,
             enforce_passthrough_access,
@@ -109,6 +110,7 @@ async def _forward_with_gates(
             enforce_personal_sign_in,
             enforce_source_url_runtime_policy,
         )
+        from src.agent_credentials import AgentCredentialUnavailable
         from src.repositories import mcp_sources_repo, tool_registry_repo
         from src.repositories.tool_registry import PASSTHROUGH
 
@@ -151,6 +153,8 @@ async def _forward_with_gates(
             enforce_per_user_credential(source, forward_user_id, agent_id=caller_agent_id)
         except PerUserCredentialMissing as exc:
             raise RuntimeError(str(exc)) from exc
+        except AgentCredentialUnavailable as exc:
+            raise RuntimeError(str(SignInUnavailable(source.get("name") or source["id"]))) from exc
         pii = fresh.get("pii_fields")
         pii_fields = pii if isinstance(pii, list) else None
 

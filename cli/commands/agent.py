@@ -302,7 +302,7 @@ def delete_agent(
 _SIGN_IN_MODE_TEXT = {
     "each_person": "each person signs in with their own login",
     "owner": "people you share it with act with your sign-in",
-    "owner_only": "only you get its tools",
+    "owner_only": "only you get its tools, unless you gave the agent a token of its own",
 }
 
 
@@ -315,7 +315,11 @@ def agent_sign_ins(
     mine: list[str] = typer.Option(
         [], "--mine", help="Connection where people you share the agent with act with your sign-in"
     ),
-    only_me: list[str] = typer.Option([], "--only-me", help="Connection whose tools only you get in this agent"),
+    only_me: list[str] = typer.Option(
+        [],
+        "--only-me",
+        help="Connection whose tools only you get in this agent (a token you gave the agent itself still works for everyone)",
+    ),
 ):
     """Show or set how each connection signs in when someone else chats with this agent."""
     row = _resolve_agent(slug)

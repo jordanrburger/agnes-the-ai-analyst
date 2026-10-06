@@ -148,7 +148,7 @@ class CallerAuthority:
     restricted: bool = False
     driven_by_non_owner: bool = False
     driver_user_id: Optional[str] = None
-    sign_in_modes: Tuple[Tuple[str, str], ...] = ()
+    sign_in_modes: Optional[Tuple[Tuple[str, str], ...]] = ()
 
     @property
     def rate_limit_user_id(self) -> Optional[str]:
@@ -157,8 +157,10 @@ class CallerAuthority:
         return self.user_id
 
     def sign_in_mode(self, source_id: Optional[str]) -> str:
-        from src.repositories.agent_connection_sign_ins_pg import EACH_PERSON
+        from src.repositories.agent_connection_sign_ins_pg import EACH_PERSON, OWNER_ONLY
 
+        if self.sign_in_modes is None:
+            return OWNER_ONLY
         return dict(self.sign_in_modes).get(source_id or "", EACH_PERSON)
 
 
@@ -184,9 +186,7 @@ def caller_authority(caller: Any) -> CallerAuthority:
                 restricted=True,
                 driven_by_non_owner=driven_by_non_owner,
                 driver_user_id=caller.caller_user_id or None,
-                sign_in_modes=tuple(sorted(agent_sign_in_modes(caller.agent_id).items()))
-                if driven_by_non_owner
-                else (),
+                sign_in_modes=_frozen_modes(agent_sign_in_modes(caller.agent_id)) if driven_by_non_owner else (),
             )
         # Co-session: no single owner whose per-user MCP credentials or tool
         # grants could stand in for the session. Fail closed.
@@ -196,7 +196,7 @@ def caller_authority(caller: Any) -> CallerAuthority:
     return CallerAuthority(user_id=user_id, is_admin=bool(user_id) and is_user_admin(user_id))
 
 
-def agent_sign_in_modes(agent_id: Optional[str]) -> dict[str, str]:
+def agent_sign_in_modes(agent_id: Optional[str]) -> Optional[dict[str, str]]:
     if not agent_id:
         return {}
     from src.repositories import RequiresPostgresBackend, agent_connection_sign_ins_repo
@@ -206,8 +206,14 @@ def agent_sign_in_modes(agent_id: Optional[str]) -> dict[str, str]:
     except RequiresPostgresBackend:
         return {}
     except Exception:
-        logger.warning("agent_sign_in_modes: agent %s lookup failed; each person signs in", agent_id, exc_info=True)
-        return {}
+        logger.warning(
+            "agent_sign_in_modes: agent %s lookup failed; keeping its sign-ins to the owner", agent_id, exc_info=True
+        )
+        return None
+
+
+def _frozen_modes(modes: Optional[dict[str, str]]) -> Optional[Tuple[Tuple[str, str], ...]]:
+    return None if modes is None else tuple(sorted(modes.items()))
 
 
 def agent_call_authority(caller: Any, agent_id: Optional[str]) -> CallerAuthority:
@@ -575,9 +581,23 @@ def user_may_use_tool(tool: Dict[str, Any], user_id: Optional[str]) -> bool:
     )
 
 
+class SignInUnavailable(GrantDenied):
+    def __init__(self, source_label: str):
+        super().__init__(
+            f"Could not check how {source_label} signs in for this agent right now. Try again in a moment."
+        )
+
+
 def enforce_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authority: CallerAuthority) -> Optional[str]:
-    user_id = forwarding_user_id(authority, source)
-    _, uses_driver_login = sign_in_plan(source, authority)
+    from src.agent_credentials import AgentCredentialUnavailable
+
+    label = source.get("name") or source["id"]
+    try:
+        user_id, uses_driver_login = sign_in_plan(source, authority)
+    except AgentCredentialUnavailable as exc:
+        raise SignInUnavailable(label) from exc
+    if not user_id:
+        raise OwnerLoginNotLent(source_label=label, source_id=source["id"])
     if uses_driver_login:
         if not user_may_use_tool(tool, user_id):
             raise GrantDenied(f"no grant on tool {tool.get('tool_id')!r} for your groups")

@@ -1238,6 +1238,11 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
             agent_id,
         )
 
+    try:
+        agent_connection_sign_ins_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
+
 
 @router.put("/{agent_id}/scope")
 async def set_agent_scope(

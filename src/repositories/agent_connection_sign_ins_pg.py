@@ -34,6 +34,10 @@ class AgentConnectionSignInsPgRepository:
                 out.setdefault(agent_id, {})[source_id] = mode
         return out
 
+    def delete_for_agent(self, agent_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("DELETE FROM agent_connection_sign_ins WHERE agent_id = :a"), {"a": agent_id})
+
     def replace(self, agent_id: str, modes: Mapping[str, str], set_by: str) -> None:
         wanted = {sid: mode for sid, mode in modes.items() if mode != EACH_PERSON}
         with self._engine.begin() as conn:

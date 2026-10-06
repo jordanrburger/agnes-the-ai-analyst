@@ -12,10 +12,10 @@
   page, and a system you sign in to with your own account (OAuth) now asks you
   to sign in there instead of telling you to paste a token.
 - **A shared agent's tool calls record who was driving and whose account
-  signed in.** The `mcp.passthrough_call` and `mcp.tool_call` audit rows of
-  an agent someone else is chatting with now carry `driven_by`, and
-  `signed_in_as` when the call went out under that person's own account
-  rather than the owner's.
+  signed in.** The `mcp.tool_call` and `mcp.passthrough_call` audit rows of
+  an agent someone else is chatting with now carry `driven_by`; the
+  `mcp.passthrough_call` row also carries `signed_in_as` when the call went
+  out under that person's own account rather than the owner's.
 - **Someone using an agent shared with them spends their own tool rate
   limit.** A tool's per-minute cap used to be counted against the agent's
   owner, so everyone using a shared agent shared one budget; it now counts

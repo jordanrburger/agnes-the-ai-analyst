@@ -36,9 +36,7 @@ def _put(client, token, agent_id, modes):
 
 
 class TestPostgres:
-    def test_each_person_by_default_and_the_owner_sets_one_connection_at_a_time(
-        self, tmp_path, monkeypatch, pg_engine
-    ):
+    def test_each_person_by_default_and_the_owner_sets_one_connection_at_a_time(self, tmp_path, monkeypatch, pg_engine):
         client, token = _client("pg", tmp_path, monkeypatch, pg_engine)
         linear = _source("src_linear", scope="per_user")
         gmail = _source("src_gmail", scope="per_user", auth_method="oauth")
@@ -88,6 +86,20 @@ class TestPostgres:
         assert agent_sign_in_modes(agent["id"]) == {}
         _put(client, token, agent["id"], {linear: "owner_only"})
         assert agent_sign_in_modes(agent["id"]) == {linear: "owner_only"}
+
+
+class TestAgentDelete:
+    def test_deleting_the_agent_drops_its_sign_in_modes(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import agent_connection_sign_ins_repo
+
+        client, token = _client("pg", tmp_path, monkeypatch, pg_engine)
+        linear = _source("src_linear", scope="per_user")
+        agent = _create(client, token, sign_in_modes={linear: "owner"})
+        assert agent_connection_sign_ins_repo().modes_for_agent(agent["id"]) == {linear: "owner"}
+
+        resp = client.delete(f"/api/v1/agents/{agent['id']}", headers=_auth(token))
+        assert resp.status_code in (200, 204), resp.text
+        assert agent_connection_sign_ins_repo().modes_for_agent(agent["id"]) == {}
 
 
 class TestDuckDB:
