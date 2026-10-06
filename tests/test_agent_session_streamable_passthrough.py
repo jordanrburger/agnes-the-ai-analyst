@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip("mcp", reason="mcp SDK not installed")
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 import app.api.mcp_streamable as ms
 from app.chat.types import Surface
@@ -163,7 +163,7 @@ def test_agent_session_tools_list_filter_uses_the_principal(seeded_app, monkeypa
     seed = _seed(uuid.uuid4().hex[:8])
     _, token = _agent_session(seed)
     monkeypatch.setattr(ms, "get_access_token", lambda: _Access(token))
-    mcp = FastMCP("t")
+    mcp = MCPServer("t")
     names = register_passthrough_tools(mcp, caller_id_fn=ms._current_passthrough_caller)
     filtered = install_grant_filtered_list_tools(
         mcp,
@@ -240,7 +240,7 @@ def test_agent_session_tool_calls_are_audited_under_the_agent_owner(seeded_app, 
     seed = _seed(uuid.uuid4().hex[:8])
     _, token = _agent_session(seed)
     monkeypatch.setattr(ms, "get_access_token", lambda: _Access(token))
-    mcp = FastMCP("t")
+    mcp = MCPServer("t")
     register_passthrough_tools(mcp, caller_id_fn=ms._current_passthrough_caller)
     audited = install_tool_call_audit(mcp, caller_id_fn=ms._current_passthrough_caller)
 
