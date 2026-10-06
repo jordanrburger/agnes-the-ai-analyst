@@ -459,6 +459,11 @@ whatever mode its neighbours have.
 `/api/query/hybrid` additionally refuses, in every mode, any statement that
 calls `bigquery_query`, `bigquery_scan`, `query` or `query_table`, because a
 SQL string built at run time cannot be checked.
+`/api/query` and `--from-query` snapshots refuse, in every mode and for
+admins too, any call to a BigQuery extension function (`bigquery_query`,
+`bigquery_scan`, `bigquery_execute`, `bigquery_jobs` and every other
+`bigquery_*` function): it would run under the service identity without the
+checks above.
 
 ## Refusals
 

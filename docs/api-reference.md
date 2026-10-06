@@ -6533,6 +6533,13 @@ table they cannot read (`403 bq_path_access_denied` for a BigQuery path);
 function): each takes a SQL string or table name built at run time, which
 cannot be checked.
 
+`POST /api/query` and `agnes snapshot create --from-query` refuse, for
+admins too, a statement that calls any BigQuery extension function
+(`bigquery_query`, `bigquery_scan`, `bigquery_execute`, `bigquery_jobs`, or
+any other `bigquery_*` function) with `400`: such a call runs under the
+service identity, outside the registry and the passthrough checks. Name the
+registered table instead.
+
 A read of a BigQuery table whose enforcement mode Agnes cannot work out (the
 registry, the connections or the project settings unreadable, a stored mode
 that is not `service` or `passthrough`, a pin to a non-BigQuery connection)

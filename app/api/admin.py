@@ -9581,10 +9581,6 @@ def register_table(
     is_bigquery = request.source_type == "bigquery"
     if is_bigquery:
         _validate_bigquery_register_payload(request)
-        if request.enforcement_mode == "passthrough":
-            from src.source_access.modes import gate_table_change
-
-            gate_table_change(None, _registered_bigquery_row(request))
     if request.source_type == "databricks":
         # Materialized-only (model validator enforced); server-generate the
         # full-table SQL when the admin supplied bucket+source_table only.
@@ -9659,6 +9655,10 @@ def register_table(
     with _registry_write_lock(table_id, bigquery=is_bigquery):
         if repo.get(table_id):
             raise HTTPException(status_code=409, detail=f"Table '{table_id}' already registered")
+        if is_bigquery:
+            from src.source_access.modes import gate_table_change
+
+            gate_table_change(None, _registered_bigquery_row(request))
         try:
             _orphaned = access_policy_revisions_repo().delete_for_table(table_id)
             if _orphaned:
