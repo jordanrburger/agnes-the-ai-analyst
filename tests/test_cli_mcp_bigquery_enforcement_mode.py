@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from cli.main import app
 from tests._cli import CliRunner
@@ -201,7 +201,7 @@ def test_mcp_register_tool_forwards_the_mode(seeded_app):
         kwargs["transport"] = httpx.MockTransport(_handler)
         return real_client(*args, **kwargs)
 
-    mcp = FastMCP("test")
+    mcp = MCPServer("test")
     register_foundation_tools(mcp, base_url="http://internal", headers_fn=dict)
     tool = mcp._tool_manager.get_tool("admin_register_table").fn
     with patch("app.api.mcp.foundation_tools.httpx.AsyncClient", side_effect=_client_factory):
