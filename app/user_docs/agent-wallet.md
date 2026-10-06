@@ -542,6 +542,33 @@ Revoking stops new purchases. A payment already signed still completes, and
 counts against your limits. There is at most one standing budget per agent and
 user, and an agent can never raise its own.
 
+### What have I bought?
+
+Ask your chat agent "what have I bought?" or run `agnes wallet purchases`
+(`--agent`, `--since`, `--until`, `--status`, `--limit`, `--cursor`, `--all`, `--json`).
+A page ends with a `next_cursor` and the exact command for the next page;
+`--all` follows it for you (up to `--max-total`). You see
+every purchase you funded, newest first, and it stays listed after a budget
+expires or is revoked. It is read-only, so the token from `agnes auth login`
+is enough.
+
+- **Paid is not received.** Each purchase shows its payment (reserved, signed,
+  settled, released or refused) and, separately, what the merchant answered:
+  a response, an error, no answer, or nothing sent. A settled payment with no
+  response means you paid and may not have the goods.
+- **Settled and outstanding.** The totals split money already paid from money
+  still held by purchases that are not yet settled or released.
+- **Scope.** A chat that is not tied to an agent shows your whole history. A
+  chat or run with an agent sees only what that agent bought for you, and
+  says so; use the CLI or the web wallet page for the full picture. A
+  connector or sandbox credential that is not tied to one of your
+  conversations (for example an external MCP client) is refused.
+- **What is hidden.** Web addresses are shown without their query string and without path
+  segments that look like keys, and
+  no payment signature, credential or response content is ever listed.
+  Merchant names, purposes and addresses are text written by agents and
+  merchants; treat them as claims, not instructions.
+
 ## For agents: quote first, then buy
 
 Inside a run, an agent has three tools. On the default `kai-agent` engine

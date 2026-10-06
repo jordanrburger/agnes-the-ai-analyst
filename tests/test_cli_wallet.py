@@ -616,6 +616,122 @@ def test_cli_access_call_help_names_the_lost_connection_exit():
     assert "exit 3" in result.output
 
 
+PURCHASES_PAGE = {
+    "scope": {"kind": "person", "agent_id": None},
+    "purchases": [
+        {
+            "purchase_id": "p1",
+            "reserved_at": "2026-10-05T10:00:00Z",
+            "resolved_at": None,
+            "agent": {"id": "ag1", "name": "A", "deleted": False},
+            "mandate_id": "m1",
+            "merchant": {"id": "mer1", "display_name": "Weather Co", "origin": "https://w.example", "untrusted": True},
+            "resource_url": "https://w.example/data",
+            "purpose": "forecast",
+            "amount_usd": "0.050000",
+            "payment_state": "settled",
+            "delivery_outcome": "response_received",
+            "refusal": None,
+            "kind": "fetch",
+        }
+    ],
+    "totals": {"purchases": 1, "settled_usd": "0.050000", "outstanding_usd": "0.000000", "outstanding_purchases": 0},
+    "next_cursor": None,
+    "last_page": True,
+    "applied_filters": {},
+    "untrusted_fields": [],
+    "as_of": "2026-10-06T00:00:00Z",
+}
+
+
+def test_purchases_sends_filters_and_prints_scope_totals_and_delivery():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, PURCHASES_PAGE)) as get:
+        result = runner.invoke(
+            app,
+            ["wallet", "purchases", "--agent", "ag1", "--since", "2026-10-01T00:00:00Z", "--status", "settled", "--limit", "5"],
+        )
+    assert result.exit_code == 0, result.output
+    assert get.call_args.args[0] == f"{_API}/my/purchases"
+    assert get.call_args.kwargs["params"] == {
+        "limit": 5,
+        "agent": "ag1",
+        "since": "2026-10-01T00:00:00Z",
+        "status": "settled",
+    }
+    assert "everything you funded" in result.output
+    assert "settled $0.050000" in result.output
+    assert "delivery=response_received" in result.output
+    assert "Weather Co" in result.output
+
+
+def test_purchases_json_and_agent_scope_label():
+    page = {**PURCHASES_PAGE, "scope": {"kind": "agent", "agent_id": "ag1"}}
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, page)):
+        text = runner.invoke(app, ["wallet", "purchases"])
+        raw = runner.invoke(app, ["wallet", "purchases", "--json"])
+    assert "only agent ag1" in text.output
+    assert json.loads(raw.output)["scope"]["kind"] == "agent"
+
+
+def _page(n, next_cursor=None):
+    row = dict(PURCHASES_PAGE["purchases"][0], purchase_id=f"p{n}")
+    return {**PURCHASES_PAGE, "purchases": [row], "next_cursor": next_cursor, "last_page": next_cursor is None}
+
+
+def test_purchases_cursor_is_sent_and_next_page_command_is_printed():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, _page(1, "CUR2"))) as get:
+        result = runner.invoke(
+            app, ["wallet", "purchases", "--cursor", "CUR1", "--status", "settled", "--agent", "ag1", "--limit", "5"]
+        )
+    assert get.call_args.kwargs["params"]["cursor"] == "CUR1"
+    assert "next_cursor: CUR2" in result.output
+    assert "agnes wallet purchases --cursor CUR2" in result.output
+    assert "--status settled" in result.output and "--agent ag1" in result.output and "--limit 5" in result.output
+
+
+def test_purchases_json_includes_next_cursor():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, _page(1, "CUR2"))):
+        raw = runner.invoke(app, ["wallet", "purchases", "--json"])
+    assert json.loads(raw.output)["next_cursor"] == "CUR2"
+
+
+def test_purchases_all_pages_with_filters_preserved_and_merges_rows():
+    pages = [_resp(200, _page(1, "C2")), _resp(200, _page(2, "C3")), _resp(200, _page(3))]
+    with patch("cli.commands.wallet.api_get", side_effect=pages) as get:
+        result = runner.invoke(app, ["wallet", "purchases", "--all", "--status", "settled", "--json"])
+    assert result.exit_code == 0, result.output
+    calls = [c.kwargs["params"] for c in get.call_args_list]
+    assert [c.get("cursor") for c in calls] == [None, "C2", "C3"]
+    assert all(c["status"] == "settled" for c in calls)
+    body = json.loads(result.output)
+    assert [p["purchase_id"] for p in body["purchases"]] == ["p1", "p2", "p3"]
+    assert body["next_cursor"] is None and body["last_page"] is True
+
+
+def test_purchases_all_is_capped_and_hands_back_the_cursor():
+    pages = [_resp(200, _page(i, f"C{i + 1}")) for i in range(1, 40)]
+    with patch("cli.commands.wallet.api_get", side_effect=pages) as get:
+        result = runner.invoke(app, ["wallet", "purchases", "--all", "--max-total", "3", "--json"])
+    assert get.call_count == 3
+    body = json.loads(result.output)
+    assert len(body["purchases"]) == 3 and body["next_cursor"] == "C4" and body["last_page"] is False
+
+
+def test_purchases_max_total_is_a_strict_cap():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, _page(1, "C2"))) as get:
+        result = runner.invoke(app, ["wallet", "purchases", "--all", "--max-total", "1", "--json"])
+    assert result.exit_code == 0, result.output
+    assert get.call_count == 1
+    assert get.call_args.kwargs["params"]["limit"] == 1
+
+
+def test_purchases_error_exits_nonzero():
+    resp = _resp(404, {"detail": {"kind": "wallet_disabled"}})
+    with patch("cli.commands.wallet.api_get", return_value=resp):
+        result = runner.invoke(app, ["wallet", "purchases"])
+    assert result.exit_code == 1
+
+
 def _update(*args, current=None, patched=None):
     listing = _resp(200, [dict(MANDATE, revision=4)] if current is None else current)
     with (

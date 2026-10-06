@@ -391,6 +391,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "wallet_purchases",
         "wallet_reconciliation",
         "wallet_spend_trend",
+        "wallet_my_purchases",
         "wallet_status",
         "wallet_top_spend",
         "whoami",
