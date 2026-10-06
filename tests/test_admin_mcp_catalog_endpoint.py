@@ -74,6 +74,29 @@ def test_list_sources_flags_same_endpoint_rows_as_possible_duplicates(seeded_app
     assert by_id["dup_c"]["possible_duplicate"] is False
 
 
+def test_sources_that_differ_only_by_query_are_not_duplicates(seeded_app):
+    _register("tenant_one", "Tenant one", "https://mcp.example.com/mcp?tenant=one")
+    _register("tenant_two", "Tenant two", "https://mcp.example.com/mcp?tenant=two")
+    client = seeded_app["client"]
+
+    r = client.get("/api/admin/mcp-sources", headers=_hdr(seeded_app))
+    assert r.status_code == 200, r.text
+    by_id = {row["id"]: row for row in r.json()}
+
+    assert by_id["tenant_one"]["possible_duplicate"] is False
+    assert by_id["tenant_two"]["possible_duplicate"] is False
+
+
+def test_a_source_with_an_out_of_range_port_does_not_break_the_list(seeded_app):
+    _register("bad_port", "Bad port", "https://mcp.example.com:99999/mcp")
+    client = seeded_app["client"]
+
+    r = client.get("/api/admin/mcp-sources", headers=_hdr(seeded_app))
+    assert r.status_code == 200, r.text
+    row = next(row for row in r.json() if row["id"] == "bad_port")
+    assert row["possible_duplicate"] is False
+
+
 def test_list_sources_carries_the_catalog_match_for_icon_display(seeded_app):
     _register("icon_src", "our github", "https://api.githubcopilot.com/mcp/")
     client = seeded_app["client"]
