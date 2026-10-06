@@ -101,6 +101,15 @@ PR rather than letting it land ungated.
    an `ENTITIES` lookup in `app/web/spa.py` (existence check + the 404 detail
    the Jinja twin already gives); and a `seed` plus a template `path` entry in
    `web/gates/pages.json` so the gates have a concrete id to render against.
+
+   **A splat route** (a path ending in `/$`, TanStack's catch-all, e.g.
+   `/semantic-layer/{slug}/$`) is served as `{_splat:path}` — the same shape
+   as a Jinja `{x:path}` twin, which `anchor_param_routes` matches regardless
+   of the parameter's name. It still declares one `{name}` segment and an
+   entity, and that entity's `EntityLookup` also sets `splat_exists(value,
+   rest, user, query)`: the existence check for the whole path, so a missing
+   object behind an existing parent answers the twin's 404 instead of a 200
+   shell. `tests/test_spa_role_parity.py` needs a seed for the entity.
 7. **Register the mirror.** Append an entry to `web/mirrors.json`: both heads,
    and every file the two share with a note saying what the dependency is.
    `heads.jinja` lists the template first, then every page script only the

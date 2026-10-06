@@ -2914,6 +2914,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "chat.docker_max_total_sandboxes ceiling still applies on top."
             ),
         },
+        "kai_max_total_sandboxes": {
+            "kind": "int",
+            "default": _chat_config_default("kai_max_total_sandboxes"),
+            "hint": (
+                "Instance-wide ceiling on the sandboxes the local sandbox gateway "
+                "(chat.provider kai-agent on the docker sandbox backend) keeps on "
+                "this host, running and paused together; each can hold up to its "
+                "memory limit (1 GB by default) even while paused. Creating one "
+                "past the ceiling removes the least-recently-paused sandbox "
+                "first, and its files with it; a running sandbox is never "
+                "removed, so when all of them are running the new chat is "
+                "refused. Lowering it trims the surplus within seconds. 0 "
+                "disables the ceiling. Read by the apps-runner sidecar on every "
+                "pass, so a save applies without a restart. Has no effect on the "
+                "E2B backend or the docker provider "
+                "(chat.docker_max_total_sandboxes)."
+            ),
+        },
     },
     "studio": {
         "enabled": {
@@ -9609,10 +9627,6 @@ def register_table(
     is_bigquery = request.source_type == "bigquery"
     if is_bigquery:
         _validate_bigquery_register_payload(request)
-        if request.enforcement_mode == "passthrough":
-            from src.source_access.modes import gate_table_change
-
-            gate_table_change(None, _registered_bigquery_row(request))
     if request.source_type == "databricks":
         # Materialized-only (model validator enforced); server-generate the
         # full-table SQL when the admin supplied bucket+source_table only.
@@ -9687,6 +9701,10 @@ def register_table(
     with _registry_write_lock(table_id, bigquery=is_bigquery):
         if repo.get(table_id):
             raise HTTPException(status_code=409, detail=f"Table '{table_id}' already registered")
+        if is_bigquery:
+            from src.source_access.modes import gate_table_change
+
+            gate_table_change(None, _registered_bigquery_row(request))
         try:
             _orphaned = access_policy_revisions_repo().delete_for_table(table_id)
             if _orphaned:

@@ -125,7 +125,8 @@ def setup_logging(service: str | None = None, level: str | None = None) -> None:
     access_logger = logging.getLogger("uvicorn.access")
     access_logger.setLevel(logging.INFO if debug else logging.WARNING)
     access_logger.addFilter(_OAuthCallbackQueryRedactFilter())
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    for http_client_logger in ("httpx", "httpx2"):
+        logging.getLogger(http_client_logger).setLevel(logging.WARNING)
     # OTLP trace export shares this one entrypoint choke point, so a scheduler
     # or collector process follows the same observability.otlp settings as the
     # app. Never fatal.

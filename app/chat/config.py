@@ -145,6 +145,7 @@ class ChatConfig:
     # Host-wide ceiling on live sandboxes, checked at spawn on top of
     # ``concurrency_per_user``.
     docker_max_total_sandboxes: int = 10
+    kai_max_total_sandboxes: int = 20
     # Lifecycle when the last sink detaches: "pause" (snapshot, resumable)
     # or "kill" (legacy cost-minimizing behavior).
     on_detach: str = "pause"
@@ -608,6 +609,7 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         docker_egress_allow_hosts=[str(h) for h in (raw.get("docker_egress_allow_hosts") or [])],
         docker_egress_proxy_url=_raw_str(raw, "docker_egress_proxy_url", "http://agnes-egress-proxy:3128"),
         docker_max_total_sandboxes=_raw_int(raw, "docker_max_total_sandboxes", 10),
+        kai_max_total_sandboxes=_raw_int(raw, "kai_max_total_sandboxes", 20),
         on_detach=_parse_on_detach(raw),
         detach_linger_seconds=detach_linger_seconds,
         # Falls back to detach_linger_seconds's own resolved value when the

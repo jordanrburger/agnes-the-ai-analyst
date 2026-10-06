@@ -614,6 +614,34 @@ class TestPostServerConfigChatSection:
         assert resp.status_code == 422, resp.text
 
 
+class TestPostServerConfigKaiSandboxCap:
+    def test_the_saved_cap_is_what_the_sidecar_reads_and_is_declared_in_the_panel(
+        self, seeded_app, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"chat": {"kai_max_total_sandboxes": 7}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+
+        from services.apps_runner import kai_sandbox_gateway as gw
+
+        gw.reset_state()
+        assert gw._max_total_sandboxes() == 7
+        gw.reset_state()
+
+        listing = c.get("/api/admin/server-config", headers=_auth(token)).json()
+        assert listing["known_fields"]["chat"]["kai_max_total_sandboxes"]["kind"] == "int"
+        assert listing["known_fields"]["chat"]["kai_max_total_sandboxes"]["default"] == gw.DEFAULT_MAX_TOTAL_SANDBOXES
+
+
 class TestPostServerConfigDailyBackupRetention:
     def test_admin_can_set_the_daily_backup_retention(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))

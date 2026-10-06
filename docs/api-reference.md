@@ -1672,7 +1672,11 @@ support-bundle snapshot that feeds the server section of `agnes doctor`:
 `build` (version/channel/image tag/commit), `schema` (backend + migration
 verdict), `retrieval` (`hybrid`/`lexical_only`, the latter a loud
 `warning`), `sync` (per-source rollup with the most recent failures),
-`disk`, `process`, `support_mirror` (whether issue reports leave this
+`disk`, `process`, `kai_sandboxes` (the local chat sandbox gateway's
+`{status, running, paused, max_total}` read from its `/e2b/readyz`: `ok`,
+`warning` once running plus paused reaches `chat.kai_max_total_sandboxes`,
+`info` when no gateway key is configured or the sidecar cannot be reached),
+`support_mirror` (whether issue reports leave this
 instance, and the `AGNES_SUPPORT_*` variables that stop them if not —
 `{status, outbound_gap: [{variable, why}], inbound_configured}`, names and
 fixed reasons, never values; its `status` is the same `ok`/`info`/`warning`
@@ -4339,6 +4343,9 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id} — "Ask Agnes" settings on `PATCH` (Editor): `chat_enabled` (bool, the artifact's opt-in) and `chat_agent_id` (slug or id of an agent the SETTING user owns, whose instructions the companion adopts; explicit `null` clears the pin, an omitted key leaves it). Both answer `409 artifact_chat_disabled` while the instance switch `artifacts.chat.enabled` is off; the pin also `403 chat_agent_not_owned` (someone else's agent, or a restricted principal) and `422 invalid_chat_agent` (no live agent by that slug or id). Every artifact row carries `chat_enabled` and `chat_available` (the instance switch AND the opt-in — what the reader menu's "Ask Agnes" item and the detail page's Ask button show on); `chat_agent_id` and `chat_agent_name` (resolved server-side, `null` when unpinned or the agent is gone) are manager-only and omitted for a Reader.
 - /api/artifacts/{artifact_id} — suggested questions on `PATCH` (Editor): `chat_suggested_questions`, a list of at most 5 one-line questions of at most 200 characters each (trimmed, blank and duplicate items dropped; `422 invalid_chat_questions` otherwise; `[]` or an explicit `null` clears, an omitted key leaves them; setting a non-empty list answers `409 artifact_chat_disabled` while `artifacts.chat.enabled` is off, clearing is allowed). Every artifact row carries `chat_suggested_questions` (a list, possibly empty; empty for every reader while `artifacts.chat.enabled` is off, the stored list kept) for every reader — the artifact's conversation in the chat offers them as chips that put the question in the composer for the reader to send, until the conversation has a message; returned regardless of the instance switch (only the writes are gated). Mirrors MCP `artifact_settings(chat_suggested_questions=[...])` and `agnes artifact settings --chat-question … / --no-chat-questions`.
 - /api/artifacts/{artifact_id}/tags — `PUT {tags?, add?, remove?}` sets the caller's private tags on an artifact they can read (`404 artifact_not_found` otherwise); tags are trimmed, lower-cased, 1-40 characters, at most 20 per artifact (`400 invalid_tag`). Returns `{artifact_id, tags}`.
+- /api/artifacts/access-requests — `POST {share_id, message?}` asks the owner of the artifact behind a share link for Reader access (any signed-in person; an agent or other restricted credential gets `403`, a view-as session `404`): `{id, status, created_at}` with `201`, or `200` and the existing request when one from the caller is already pending. `404 not_found` when the link is not the artifact's current one, the artifact is in the bin, or the caller may not ask, so nothing about the artifact is revealed; `409 request_declined_recently` inside 7 days of a decline; `422 message_too_long` past 1000 characters; `429 quota_exceeded` past 150 requests a day. The owner is notified by email and chat after the response. `GET ?artifact_id=&status=pending&limit=&offset=` lists the requests for artifacts the caller owns (an Admin sees all): `{items: [{id, artifact_id, artifact_title, requester: {id, name, email}, message, status, created_at, decided_at}]}`; a pending request whose requester already has access, was deactivated, or whose artifact is in the bin is left out; `status` is `pending|approved|declined|resolved|cancelled`; the read is audited. CLI `agnes artifact access-requests list`, MCP `artifact_access_requests`.
+- /api/artifacts/access-requests/mine — `GET ?share_id=` the caller's own state for a share link: `{state: form|pending|declined|has_access, request: {id, created_at} | null}`, sent with `Cache-Control: no-store`. `404 not_found` when the link is not current or the caller may not ask. Backs the request page; no CLI or MCP tool.
+- /api/artifacts/access-requests/{request_id}/decision — `POST {decision: "approve" | "decline"}` (any other value is `422`), artifact owner or Admin. `approve` grants the requester Reader access: adds one grant, keeps every other, and tells the requester through the usual "shared with you" notice. Returns `{id, artifact_id, status, created_at, decided_at, granted_level}`; `status` is `resolved` and nothing is added when the requester already had access. `404 not_found` for anyone who may not decide, `403` in a view-as session, `409 request_closed` when the request was already answered or is no longer open (artifact in the bin, requester deactivated), `409 audience_exceeded` when the artifact's audience rule forbids the grant. `decline` closes the request; the requester gets one neutral notice with no reviewer or reason, and may ask again after 7 days. CLI `agnes artifact access-requests approve|decline`, MCP `artifact_access_request_decide`.
 - /api/artifacts/{artifact_id}/decisions — `GET` the decisions recorded on the artifact, newest first: `{data, may_manage, artifact_status}`; every reader may list them. `POST {title, statement?, rationale?, outcome?, decided_by_name?, decided_by_user_id?, decided_at?, version_number?, source_thread_ids?, supersedes_id?}` records one (Editor, `403 insufficient_level` otherwise), also while the artifact is `final`, refused only in the bin. `outcome` is `accepted` (default), `rejected` or `deferred`; `supersedes_id` names an accepted, not yet superseded decision of the same artifact, which then reads `superseded: true` (derived, never stored; deleting the newer decision frees it again). Each row carries `source_threads`: `{available, id, kind, label, url, version_number}` for a comment thread the caller may see and `{available: false}` for one they may not (or one that is gone), so a private comment's existence is not revealed. `400 invalid_content` for a bad field, `429 quota_exceeded` past 500 decisions. CLI `agnes artifact decision list|add`, MCP `artifact_decisions`, `artifact_decision_add`.
 - /api/artifacts/{artifact_id}/decisions/{decision_id} — `GET` one decision (`404 not_found` for an unknown id); `PATCH` changes only the fields sent (Editor; an explicit `null` clears an optional one; `supersedes_id` supersedes an older decision); `DELETE` removes it (Editor, `204`). CLI `agnes artifact decision update|delete`, MCP `artifact_decision_update`, `artifact_decision_delete`.
 - /api/artifacts/{artifact_id}/versions/{number}/decision-suggestions — `POST` (no body, Editor): the instance's server-side model drafts candidate decisions for that version from the diff to the previous live version, the version note and the comment threads addressed in it (or dismissed on it), and they are RETURNED, not saved: `{version, drafts: [{title, statement, rationale, outcome, source_thread_ids}]}`; every cited thread id is one the model was shown. `409 llm_not_configured`, `409 nothing_to_suggest` when the version has no note, change or resolved comment, `502 llm_failed` on a provider error or past `artifacts.summaries.suggest_timeout_seconds`, `429 rate_limited` past `artifacts.summaries.suggest_per_minute`. Recorded in the `llm_calls` ledger as workload `artifacts`, purpose `artifact_decision_suggest`. CLI `agnes artifact decision suggest`, MCP `artifact_decision_suggest`.
@@ -4438,6 +4445,14 @@ stored with its digest; MCP `clear_content_system=true`, CLI
 refuses with `409 content_system_unavailable`, and an unknown or unauthorised
 ref is `422 content_system_invalid` — see
 [`artifacts.md` → Content systems](artifacts.md#content-systems).
+`writing_style` is a second, independent slot with the same contract (MCP
+`writing_style` / `clear_writing_style`, CLI `--writing-style` /
+`--no-writing-style`, stored as `writing_style_ref` + `writing_style_digest`,
+`409 writing_style_unavailable`, `422 writing_style_invalid`). The kind is
+enforced both ways: `content_system` takes only a document type and
+`writing_style` only a writing style, and a wrong-kind ref is a `422` whose
+`hint` names the right field. The reader-host `/meta` carries `writing_style`
+beside `content_system`.
 `require_head: true`
 (opt-in, also `agnes artifact update --require-head` and MCP
 `artifact_update(require_head=True)`) refuses the publish with `409
@@ -4477,7 +4492,8 @@ translation every surface (REST, reader host, CLI, MCP) shares:
 `invalid_state` 409, `external_access_denied` 403, `password_required` 401,
 `password_wrong` 403, `design_system_invalid` 422,
 `design_system_unavailable` 409, `content_system_invalid` 422,
-`content_system_unavailable` 409, `invalid_content` 400,
+`content_system_unavailable` 409, `writing_style_invalid` 422,
+`writing_style_unavailable` 409, `invalid_content` 400,
 `build_failed` 422, `base_not_head` 409 (`POST …/versions` with
 `require_head: true` and a `base_version` that is no longer the latest;
 the body's `head_version` names the current head), `storage_failed` 503,
@@ -4652,6 +4668,7 @@ owner). Requires Artifacts to be enabled and the Postgres app-state backend
 - /api/content-systems
 - /api/content-systems/{ref}
 - /api/content-systems/check
+- /api/admin/content-systems/import-examples
 
 `GET /api/content-systems?limit=&offset=` returns `{content_systems: [{ref,
 kind, title, purpose, when_to_use, publisher, provenance, digest,
@@ -4659,16 +4676,33 @@ sections}]}`. `GET /api/content-systems/{ref}` adds `payload`, `brief` (fenced
 as untrusted content unless `raw=true`) and `notice`; `404
 content_system_not_found`, `422 content_system_invalid`. `POST
 /api/content-systems/check` takes `{content_system, markdown, variant?,
-has_earlier_version?}` and returns `{content_system, digest,
+has_earlier_version?, language?}` (ISO 639-1; used when the ref is a writing style, which runs the style check instead of the structure check) and returns `{content_system, digest,
 checker_version, draft_sha256, source: "markdown", note, status: checked |
 partial, findings, truncated, checklist}`; a draft over 200,000 characters is
-`413 content_system_too_large`. Nothing about the draft is stored.
+`413 content_system_too_large`. A style result adds `segmenter_version`,
+`effective_language` and `skipped_checks`, and its findings carry `kind`,
+`observed`, `limit` and `suggestion`. Nothing about the draft is stored.
+
+`POST /api/admin/content-systems/import-examples` (Admin) publishes the worked
+examples Agnes ships (one per document type, plus the writing-style showcase)
+as artifacts owned by the calling admin, `visibility=instance`,
+`instance_audience=everyone`, each document type pinned to the starter version
+its example was written for. Identity lives in the Postgres-only
+`content_system_example_imports` table, never in keywords or titles. Imports
+are serialised. The response is `{imported, updated, skipped, conflicts}`: an
+example whose artifact still has the imported version as head is `skipped`, or
+`updated` with a new version when the shipped content changed; an artifact with
+any later version (by anyone), or one that is trashed or final, is a `conflict`
+and untouched; an artifact that no longer exists is imported again. Audit:
+`artifact.create` / `artifact.version.submit` per artifact plus
+`content_system.import_examples`.
 
 **CLI** `agnes content-system list | show REF [--raw] | check REF --markdown
-FILE [--variant V] [--earlier-version/--no-earlier-version] | publish
---payload FILE [--private] | update ID --payload FILE`. **MCP** (read-only)
-`content_system_list`, `content_system_get`, `content_system_check`;
-publishing has no MCP tool.
+FILE [--variant V] [--earlier-version/--no-earlier-version] [--language L] | publish
+--payload FILE [--private] | update ID --payload FILE | import-examples`.
+**MCP** `content_system_list`, `content_system_get`, `content_system_check`
+(read-only) and `content_system_import_examples` (admin only); publishing has no
+MCP tool.
 
 **CLI** (`cli/commands/design_system.py`, plan Task 9): `agnes design-system
 list [--mine] | show REF | register FILE.json | version REF FILE.json |
@@ -6031,6 +6065,27 @@ the engine exposes nothing.
   mints. A co-session is refused (`403 mcp_not_available_to_co_session`)
   rather than resolved to its stored owner. Point the engine's
   `HOST_BROKER_MCP_URL` here and set `KAI_BROKER_MCP_ENABLED`.
+- /api/broker/agnes-foundation — `POST`, authenticated by a
+  **`foundation_mcp`-scoped broker ticket**, minted per native (`docker`)
+  sandbox session next to `main`, `mcp` and `data_apps` and pushed to the
+  in-sandbox relay, whose `/agnes-foundation` prefix is the only thing that
+  carries it. The route is the native twin of `/api/kai/mcp`: the same
+  streamed hop to the Streamable-HTTP foundation MCP server, so a docker
+  agent sees the same HTTP foundation tools (`whoami`, …) the `kai-agent`
+  engine does, beside the stdio `agnes mcp` server's local tools. No other
+  broker or kai route accepts the scope (`401 ticket_scope_mismatch`), and
+  `foundation_mcp` is accepted nowhere but here; the `main`, `mcp`, `llm`,
+  `kai_mcp` tickets are refused here the same way. The forwarded request runs
+  as the chat's own user on the stack data surface (the same `scope=chat`
+  identity the `agnes-api` replay uses, so the per-session scan budget and the
+  wallet's session resolution apply unchanged); a scope-limited agent session
+  runs as its `AgentPrincipal`; a co-session is refused
+  (`403 mcp_not_available_to_co_session`). Every `require_admin` route is
+  closed to the brokered token — an admin's chat agent gets
+  `403 Admin access required` from the `admin_*` tools exactly as the broker
+  refuses admin mutations over `agnes-api` and `agnes-mcp`. Not served by the
+  Streamable transport: a `GET` or `DELETE` answers `405`, which MCP clients
+  accept. Design: [ADR 0012](adr/0012-native-sandbox-foundation-mcp.md).
 - /api/broker/otlp/v1/{signal} — `POST`, authenticated by a **`kai_otlp`-scoped
   broker ticket** — the one `/api/kai/tickets` returns under the `otlp` key
   on every turn. `signal` is exactly `traces`,
@@ -6477,6 +6532,13 @@ table they cannot read (`403 bq_path_access_denied` for a BigQuery path);
 `query` (`Blocked SQL pattern`, `details.blocked_keyword` names the
 function): each takes a SQL string or table name built at run time, which
 cannot be checked.
+
+`POST /api/query` and `agnes snapshot create --from-query` refuse, for
+admins too, a statement that calls any BigQuery extension function
+(`bigquery_query`, `bigquery_scan`, `bigquery_execute`, `bigquery_jobs`, or
+any other `bigquery_*` function) with `400`: such a call runs under the
+service identity, outside the registry and the passthrough checks. Name the
+registered table instead.
 
 A read of a BigQuery table whose enforcement mode Agnes cannot work out (the
 registry, the connections or the project settings unreadable, a stored mode

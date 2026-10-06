@@ -744,17 +744,18 @@ def _refuse_materialized_bigquery_reference(sql_lower: str, user) -> None:
     rows = [r for r in table_registry_repo().list_all() if is_materialized_bigquery(r)]
     if not rows:
         return
+    references = _sql_reference_test(sql_lower)
+    referenced = [
+        (row, key) for row in rows for key in (row.get("id"), row.get("name")) if key and references(str(key).lower())
+    ]
+    if not referenced:
+        return
     from src.source_access.stored_results import materialized_withheld
 
     resolver = modes.ModeResolver()
-    rows = [r for r in rows if resolver.is_protected(r) or materialized_withheld(r, resolver=resolver)]
-    if not rows:
-        return
-    references = _sql_reference_test(sql_lower)
-    for row in rows:
-        for key in (row.get("id"), row.get("name")):
-            if key and references(str(key).lower()):
-                raise materialized_bigquery_refusal(user, table=str(row.get("id") or key))
+    for row, key in referenced:
+        if resolver.is_protected(row) or materialized_withheld(row, resolver=resolver):
+            raise materialized_bigquery_refusal(user, table=str(row.get("id") or key))
 
 
 def _bigquery_rows_in(referenced: list) -> list[dict]:
@@ -1781,14 +1782,23 @@ _SQL_STRING_TABLE_FUNCTIONS = frozenset(
     }
 )
 
+_BIGQUERY_EXTENSION_FUNCTION_PREFIX = "bigquery_"
+
 # Fallback ONLY for unparseable SQL, mirroring `_FROM_STRING_LITERAL_RE`: the
 # function name followed by its opening paren. Over-matching is acceptable on
 # SQL that does not parse — it is almost certainly invalid anyway. The optional
 # quote characters are there because DuckDB accepts a quoted function name
 # (`"query"('…')`) and the fallback must see the same call the parser does.
 _SQL_STRING_FN_RE = re.compile(
-    r"""["`\[]?\b(?:""" + "|".join(sorted(_SQL_STRING_TABLE_FUNCTIONS)) + r""")\b["`\]]?\s*\("""
+    r"""["`\[]?\b(?:"""
+    + "|".join([*sorted(_SQL_STRING_TABLE_FUNCTIONS), _BIGQUERY_EXTENSION_FUNCTION_PREFIX + r"\w*"])
+    + r""")\b["`\]]?\s*\("""
 )
+
+
+def _is_refused_table_function_name(name: str) -> bool:
+    lowered = name.lower()
+    return lowered in _SQL_STRING_TABLE_FUNCTIONS or lowered.startswith(_BIGQUERY_EXTENSION_FUNCTION_PREFIX)
 
 
 def _anonymous_name(node) -> str:
@@ -1837,7 +1847,7 @@ def _has_sql_string_table_function(sql: str) -> bool:
         found_statement = True
         for node in statement.find_all(exp.Anonymous):
             name = _anonymous_name(node)
-            if name and name.lower() in _SQL_STRING_TABLE_FUNCTIONS:
+            if name and _is_refused_table_function_name(name):
                 return True
     if not found_statement:
         # sqlglot returned nothing parseable (e.g. all-None statements) —
@@ -1926,8 +1936,9 @@ def _assert_select_only(sql_lower: str) -> None:
         raise HTTPException(
             status_code=400,
             detail=(
-                "Table functions that take SQL as a string (query, query_table, "
-                "bigquery_query, …) are not allowed; query registered views by name"
+                "Table functions that take SQL or a table path as a string (query, query_table, "
+                "bigquery_query and the other BigQuery extension functions, …) are not allowed; "
+                "query registered views by name"
             ),
         )
     # Accept any whitespace (newline, tab, space) after the keyword so

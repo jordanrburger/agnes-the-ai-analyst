@@ -116,8 +116,23 @@
   it; `/admin/server-config` hides a leftover value and refuses to save one
   (`422 retired_key`, send `null` to remove it), and a value left in
   `instance.yaml` logs a warning at startup.
+- **Registering a BigQuery table checks the passthrough gates under the
+  enforcement lock**, in the same step as the insert, so a connection or
+  table change landing between the check and the insert can no longer slip a
+  `materialized` table under passthrough or skip a widening check.
+- **A `materialized` BigQuery table's mode is read only when a statement
+  names it.** When the modes cannot be read, `/api/query` and
+  `--from-query` snapshots that read no such table run as usual; one that
+  does still answers `503 enforcement_unresolvable`.
 - **`/api/query` reports what its `bytes_scanned` is based on**
   (`bytes_scanned_basis`, `dry_run` for a BigQuery estimate).
+
+### Fixed
+- **`/api/query` and `--from-query` snapshots refuse every BigQuery
+  extension function**, for admins too: `bigquery_scan`, `bigquery_execute`,
+  `bigquery_jobs` and any other `bigquery_*` call now answer `400` like
+  `bigquery_query` always did. They ran under the service identity, outside
+  the registry and RBAC, and an access-policy body may not call them either.
 
 ### Internal
 - Alembic revisions `0184_source_user_credentials`, `0185_chat_session_origin`,
