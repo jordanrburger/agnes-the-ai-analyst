@@ -82,14 +82,15 @@ function railRow(count: number) {
 }
 
 function mount(pages: Item[][], unread: () => number) {
-  handlers.set(`GET ${LIST}`, (req) => {
-    const before = new URL(req.url).searchParams.get('before')
-    const index = before ? Number(before) : 0
-    return json({
-      items: pages[index] ?? [],
-      next_cursor: index + 1 < pages.length ? String(index + 1) : null,
+  if (!handlers.has(`GET ${LIST}`))
+    handlers.set(`GET ${LIST}`, (req) => {
+      const before = new URL(req.url).searchParams.get('before')
+      const index = before ? Number(before) : 0
+      return json({
+        items: pages[index] ?? [],
+        next_cursor: index + 1 < pages.length ? String(index + 1) : null,
+      })
     })
-  })
   handlers.set(`GET ${COUNT}`, () => json({ count: unread() }))
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -111,6 +112,23 @@ function mount(pages: Item[][], unread: () => number) {
 }
 
 describe('NotificationsPage', () => {
+  it('says the inbox needs Postgres and offers no mark-all when the API answers the typed 501', async () => {
+    handlers.set(`GET ${LIST}`, () =>
+      json(
+        { error: 'requires_postgres_backend', detail: 'notifications inbox requires Postgres' },
+        501,
+      ),
+    )
+    mount([], () => 0)
+    expect(
+      await screen.findByText(
+        'Notifications are not available on this instance: they need the Postgres app-state backend.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Mark all as read' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Mark all as read' })).not.toBeInTheDocument()
+  })
+
   it('lists items with their reason and an empty state', async () => {
     mount([[item('n1', 'Jana mentioned you in “Q3 plan”', { body: 'Two replies' })]], () => 1)
     expect(await screen.findByRole('heading', { name: 'Notifications' })).toBeInTheDocument()

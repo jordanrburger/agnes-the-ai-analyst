@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
+import { ApiError } from '../api/errors'
 import { useAppToast } from '../components/Toaster'
 import {
   notificationsApi,
@@ -20,6 +21,15 @@ export const Route = createFileRoute('/notifications')({
 })
 
 type Pages = { pages: NotificationPage[]; pageParams: (string | undefined)[] }
+
+const UNAVAILABLE =
+  'Notifications are not available on this instance: they need the Postgres app-state backend.'
+
+function failedText(error: Error): string {
+  return error instanceof ApiError && error.status === 501
+    ? UNAVAILABLE
+    : 'Failed to load notifications: ' + failureText(error)
+}
 
 function NotificationsRoute() {
   const { api } = Route.useRouteContext()
@@ -123,7 +133,9 @@ function NotificationsRoute() {
         subtitle: 'What happened, why you got it, and where to act. Kept for 90 days.',
       }}
       query={{ data: items, isPending: list.isPending, isError: list.isError, error: list.error }}
-      primaryAction={{ label: 'Mark all as read', onClick: () => markAll.mutate() }}
+      primaryAction={
+        list.isError ? undefined : { label: 'Mark all as read', onClick: () => markAll.mutate() }
+      }
       body={{
         columns: notificationColumns(now),
         rowKey: (item) => item.id,
@@ -132,9 +144,7 @@ function NotificationsRoute() {
           loading: 'Loading notifications…',
           empty:
             'No notifications yet. When someone asks for access, mentions you or a schedule needs you, it appears here.',
-          failed: list.error
-            ? 'Failed to load notifications: ' + failureText(list.error)
-            : undefined,
+          failed: list.error ? failedText(list.error) : undefined,
         },
         footer: list.hasNextPage ? (
           <LoadMore busy={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()} />
