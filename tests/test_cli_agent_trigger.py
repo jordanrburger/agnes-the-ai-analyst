@@ -174,3 +174,86 @@ def test_unknown_trigger_hints_list():
         result = runner.invoke(app, ["agent", "trigger", "delete", "coder", "nope", "--yes"])
     assert result.exit_code == 1
     assert "agnes agent trigger list coder" in result.output
+
+
+_CONDITIONS = [
+    {"path": "data.labels[].name", "op": "contains", "value": "bot"},
+    {"path": "updatedFrom.labelIds", "op": "exists"},
+]
+
+
+def test_create_sends_each_when_as_a_string():
+    created = _resp(201, {**_ROW, "payload_filter": _CONDITIONS, "secret": "ab" * 32})
+    with patch("cli.commands.agent_trigger.api_post", return_value=created) as m:
+        result = runner.invoke(
+            app,
+            [
+                "agent",
+                "trigger",
+                "create",
+                "coder",
+                "--name",
+                "tickets",
+                "--prompt-template",
+                "x",
+                "--when",
+                "data.labels[].name contains bot",
+                "--when",
+                "updatedFrom.labelIds exists",
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    assert m.call_args.kwargs["json"]["payload_filter"] == [
+        "data.labels[].name contains bot",
+        "updatedFrom.labelIds exists",
+    ]
+    assert 'data.labels[].name contains "bot"' in result.output
+    assert "updatedFrom.labelIds exists" in result.output
+
+
+def test_create_without_when_sends_no_payload_filter():
+    created = _resp(201, {**_ROW, "secret": "ab" * 32})
+    with patch("cli.commands.agent_trigger.api_post", return_value=created) as m:
+        result = runner.invoke(app, ["agent", "trigger", "create", "coder", "--name", "t", "--prompt-template", "x"])
+    assert result.exit_code == 0, result.output
+    assert "payload_filter" not in m.call_args.kwargs["json"]
+    assert "(no payload condition)" in result.output
+
+
+def test_update_sends_when_strings():
+    with (
+        patch("cli.commands.agent_trigger.api_get", return_value=_LIST),
+        patch(
+            "cli.commands.agent_trigger.api_patch", return_value=_resp(200, {**_ROW, "payload_filter": _CONDITIONS})
+        ) as p,
+    ):
+        result = runner.invoke(app, ["agent", "trigger", "update", "coder", "tickets", "--when", "action eq update"])
+    assert result.exit_code == 0, result.output
+    assert p.call_args.args[0] == "/api/v1/agents/coder/triggers/trg_1"
+    assert p.call_args.kwargs["json"] == {"payload_filter": ["action eq update"]}
+
+
+def test_update_clear_when_sends_an_empty_list():
+    with (
+        patch("cli.commands.agent_trigger.api_get", return_value=_LIST),
+        patch("cli.commands.agent_trigger.api_patch", return_value=_resp(200, _ROW)) as p,
+    ):
+        result = runner.invoke(app, ["agent", "trigger", "update", "coder", "tickets", "--clear-when"])
+    assert result.exit_code == 0, result.output
+    assert p.call_args.kwargs["json"] == {"payload_filter": []}
+
+
+def test_update_needs_a_change_and_refuses_both():
+    assert runner.invoke(app, ["agent", "trigger", "update", "coder", "tickets"]).exit_code == 1
+    both = runner.invoke(app, ["agent", "trigger", "update", "coder", "tickets", "--when", "a exists", "--clear-when"])
+    assert both.exit_code == 1
+
+
+def test_update_surfaces_a_server_refusal():
+    bad = _resp(422, {"error": "invalid_payload_filter", "message": "bad op"})
+    with (
+        patch("cli.commands.agent_trigger.api_get", return_value=_LIST),
+        patch("cli.commands.agent_trigger.api_patch", return_value=bad),
+    ):
+        result = runner.invoke(app, ["agent", "trigger", "update", "coder", "tickets", "--when", "a nope"])
+    assert result.exit_code == 1

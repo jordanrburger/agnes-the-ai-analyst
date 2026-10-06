@@ -666,6 +666,26 @@ is scoped to infrastructure noise, never a document-content problem.
 Should every retry be exhausted, the document lands in the same
 `failed_items` backlog `--retry-failed` above replays.
 
+**A database wait cannot hold a shard on one document
+(`extraction.crawler.item_timeout_s`).** Every Postgres transaction the
+crawl's ingest, rename and delete steps open runs with `SET LOCAL
+lock_timeout` and `SET LOCAL statement_timeout` at `item_timeout_s` (300 s by
+default, `0` disables). A lock wait on `corpus_files` or a statement that
+runs past the bound is cancelled by the server. Its transaction rolls back,
+so nothing is half-written. An ingest then fails as `ingest_failed` and stays
+in the retry backlog with `error_class: other`, which never becomes doomed,
+because a database wait says nothing about the document itself. Like every
+class, it is given up after five failed attempts and stays visible as
+`given_up`, and "Retry failed" (`retry_failed: true`) replays it. A rename is skipped and checked again next run. A
+delete fails its shard rather than advancing past an unconfirmed delete.
+Cancellation (`57014`) and lock-timeout (`55P03`) errors are not in the
+transient family above, so they are not retried within the run. Waiting for
+a pooled connection happens before a transaction begins, so it is bounded
+by the pool's own checkout timeout (30 s by default), not by this setting. The bound
+is a per-call context (`src.db_pg.bounded_statements`), so no other
+Postgres caller in the process is affected. On the DuckDB app-state backend
+it has no effect.
+
 All three can run against a self-hosted OpenAI-compatible endpoint instead
 of the Anthropic API — globally (`ai.provider: openai_compat` + `ai.base_url`,
 see the `ai` block in [`config/instance.yaml.example`](../config/instance.yaml.example))
