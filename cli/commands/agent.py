@@ -59,7 +59,7 @@ from typing import Optional
 import typer
 from typer.core import TyperGroup
 
-from cli.client import api_delete, api_get, api_patch, api_post, api_put
+from cli.client import AgnesMaintenanceError, api_delete, api_get, api_patch, api_post, api_put
 from cli.error_render import render_error
 
 agent_app = typer.Typer(help="Manage agents, scope, tokens, and one-shot asks")
@@ -836,6 +836,10 @@ def _render_job_result(job: dict, as_json: bool) -> None:
     typer.echo(result.get("answer") or "(no answer)")
 
 
+def _skip_maintenance_wait(_client) -> None:
+    return None
+
+
 def _poll_job(job_id: str, timeout_s: float) -> dict:
     """Poll `GET /api/v1/jobs/{job_id}` until it reaches a terminal status or
     `timeout_s` elapses.
@@ -853,7 +857,11 @@ def _poll_job(job_id: str, timeout_s: float) -> dict:
     for attempt in range(max_attempts):
         get_timeout = max(1.0, min(30.0, deadline - time.monotonic()))
         try:
-            resp = api_get(f"/api/v1/jobs/{_segment(job_id, 'job id')}", timeout=get_timeout)
+            resp = api_get(
+                f"/api/v1/jobs/{_segment(job_id, 'job id')}", timeout=get_timeout, on_client=_skip_maintenance_wait
+            )
+        except AgnesMaintenanceError:
+            resp = None
         except KeyboardInterrupt:
             typer.echo(
                 f"Stopped waiting for job {job_id}. The run keeps going server-side and is not cancelled. "
@@ -861,9 +869,10 @@ def _poll_job(job_id: str, timeout_s: float) -> dict:
                 err=True,
             )
             raise typer.Exit(130)
-        if resp.status_code != 200:
-            _fail(resp)
-        job = resp.json()
+        if resp is not None:
+            if resp.status_code != 200:
+                _fail(resp)
+            job = resp.json()
         if job.get("status") in _TERMINAL_JOB_STATUSES:
             return job
         if time.monotonic() >= deadline:

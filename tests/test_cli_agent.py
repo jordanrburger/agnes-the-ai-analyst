@@ -1724,3 +1724,17 @@ class TestJobPollingBounds:
                 app, ["agent", "ask", "research", "hello world", "--timeout", "90", "--background", "--idempotency-key", "k-7"]
             )
         assert "agnes agent ask research 'hello world' --idempotency-key k-7 --timeout 90 --background" in result.output
+
+
+def test_poll_job_keeps_its_deadline_during_maintenance():
+    import cli.commands.agent as agent_mod
+
+    maintenance = agent_mod.AgnesMaintenanceError.__new__(agent_mod.AgnesMaintenanceError)
+    done = _resp(200, {"status": "completed", "result": {"answer": "ok"}})
+    with (
+        patch("cli.commands.agent.api_get", side_effect=[maintenance, done]) as get,
+        patch("cli.commands.agent.time.sleep"),
+    ):
+        job = agent_mod._poll_job("job_1", 30.0)
+    assert job["status"] == "completed"
+    assert all(c.kwargs.get("on_client") is agent_mod._skip_maintenance_wait for c in get.call_args_list)
