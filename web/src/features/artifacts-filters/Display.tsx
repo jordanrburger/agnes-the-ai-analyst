@@ -5,10 +5,11 @@ import {
   Select,
   Checkbox,
   Separator,
+  ToggleGroup,
   Tooltip,
   type SelectItem,
 } from '@keboola/design'
-import { SlidersHorizontal } from '@keboola/design/icons'
+import { LayoutGrid, Rows3, SlidersHorizontal } from '@keboola/design/icons'
 import { useState } from 'react'
 import { T } from '../artifacts-preview/styles'
 import type { ArtifactRowData } from '../artifacts-preview/types'
@@ -44,9 +45,18 @@ const PROPERTY_HINTS: Partial<Record<Property, string>> = {
   marks: 'New, live data, open comments and link warnings',
 }
 
+export type Layout = 'list' | 'grid'
+
 export interface DisplayPrefs {
   group: Grouping
   hidden: readonly Property[]
+  /** Absent means the list: settings saved before the grid existed stay as
+   *  they were. */
+  layout?: Layout
+}
+
+export function layoutOf(prefs: DisplayPrefs): Layout {
+  return prefs.layout === 'grid' ? 'grid' : 'list'
 }
 
 export const DEFAULT_DISPLAY: DisplayPrefs = { group: 'none', hidden: ['created'] }
@@ -72,13 +82,13 @@ const STORAGE_KEY = 'agnes.artifacts-filters.display'
 
 export function parseDisplay(value: unknown): DisplayPrefs {
   if (!value || typeof value !== 'object') return DEFAULT_DISPLAY
-  const parsed = value as { group?: unknown; hidden?: unknown }
+  const parsed = value as { group?: unknown; hidden?: unknown; layout?: unknown }
   const group = GROUPINGS.find((g) => g.value === parsed.group)?.value ?? DEFAULT_DISPLAY.group
   const raw = parsed.hidden
   const hidden = Array.isArray(raw)
     ? PROPERTIES.filter((p) => raw.includes(p))
     : DEFAULT_DISPLAY.hidden
-  return { group, hidden }
+  return parsed.layout === 'grid' ? { group, hidden, layout: 'grid' } : { group, hidden }
 }
 
 function storageKey(place: string): string {
@@ -120,6 +130,7 @@ export function shows(prefs: DisplayPrefs, property: Property): boolean {
 
 export function isDefaultDisplay(prefs: DisplayPrefs): boolean {
   return (
+    layoutOf(prefs) === 'list' &&
     prefs.group === DEFAULT_DISPLAY.group &&
     prefs.hidden.length === DEFAULT_DISPLAY.hidden.length &&
     prefs.hidden.every((p) => DEFAULT_DISPLAY.hidden.includes(p))
@@ -282,6 +293,30 @@ export function DisplayMenu({
       )}
       <Popover.Content align="end" collisionPadding={16} className="tw:w-80 tw:p-4">
         <div className="tw:flex tw:flex-col tw:gap-4">
+          <div className="tw:flex tw:items-center tw:justify-between tw:gap-3">
+            <span id="display-layout" className="tw:text-sm" style={{ color: T.textSecondary }}>
+              Layout
+            </span>
+            <ToggleGroup
+              type="single"
+              size="small"
+              aria-labelledby="display-layout"
+              value={layoutOf(prefs)}
+              onValueChange={(next) => {
+                if (next === 'grid') onChange({ ...prefs, layout: 'grid' })
+                else if (next === 'list') onChange({ group: prefs.group, hidden: prefs.hidden })
+              }}
+            >
+              <ToggleGroup.Item value="list" aria-label="List">
+                <Rows3 aria-hidden size={14} />
+                List
+              </ToggleGroup.Item>
+              <ToggleGroup.Item value="grid" aria-label="Grid">
+                <LayoutGrid aria-hidden size={14} />
+                Grid
+              </ToggleGroup.Item>
+            </ToggleGroup>
+          </div>
           <div className="tw:flex tw:items-center tw:justify-between tw:gap-3">
             <span id="display-ordering" className="tw:text-sm" style={{ color: T.textSecondary }}>
               Ordering

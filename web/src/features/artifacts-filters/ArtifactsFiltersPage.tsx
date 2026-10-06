@@ -37,6 +37,7 @@ import {
   DisplayMenu,
   GROUP_LABELS,
   groupRows,
+  layoutOf,
   shows,
   useDisplay,
   type DisplayPrefs,
@@ -876,7 +877,7 @@ export function ArtifactsFiltersPage({
         rowKey={(r) => r.id}
         state={ready}
         messages={messages}
-        view={narrow ? 'cards' : 'table'}
+        view={narrow || layoutOf(display) === 'grid' ? 'cards' : 'table'}
         card={(row) => <ArtifactCard row={row} ctx={ctx} />}
         onRowActivate={(row) => showDetails(row)}
         selectedKey={search.sel}
@@ -905,6 +906,7 @@ export function ArtifactsFiltersPage({
       search.sort && search.sort !== 'relevance' && search.sort !== defaultSort(search)
         ? `Sorted by ${SORT_LABELS[search.sort].toLowerCase()}`
         : null,
+      layoutOf(display) === 'grid' ? 'Shown as a grid' : null,
       display.group === 'none' ? null : `Grouped by ${GROUP_LABELS[display.group].toLowerCase()}`,
       display.hidden.some((p) => !DEFAULT_DISPLAY.hidden.includes(p))
         ? plural(

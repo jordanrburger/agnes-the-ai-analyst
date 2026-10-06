@@ -3,7 +3,7 @@ import { Check, ChevronDown, Layers, Palette, Pencil, Plus, Trash2 } from '@kebo
 import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { ConfirmAction } from '../../patterns'
 import { T } from '../artifacts-preview/styles'
-import { parseDisplay, type DisplayPrefs } from './Display'
+import { layoutOf, parseDisplay, type DisplayPrefs } from './Display'
 import {
   FACET_KEYS,
   PLACE_TITLES,
@@ -94,7 +94,11 @@ export function sameSearch(a: FiltersSearch, b: FiltersSearch): boolean {
 }
 
 export function sameDisplay(a: DisplayPrefs, b: DisplayPrefs): boolean {
-  return a.group === b.group && [...a.hidden].sort().join() === [...b.hidden].sort().join()
+  return (
+    a.group === b.group &&
+    layoutOf(a) === layoutOf(b) &&
+    [...a.hidden].sort().join() === [...b.hidden].sort().join()
+  )
 }
 
 export function hasViewChanges(search: FiltersSearch): boolean {

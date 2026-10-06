@@ -991,6 +991,24 @@ describe('ArtifactsFiltersPage', () => {
     expect(within(bar).getByRole('button', { name: 'Add tag…' })).toBeEnabled()
   })
 
+  it('Display switches the list to a grid of cards and remembers it', async () => {
+    const user = userEvent.setup()
+    mount()
+    await screen.findByText('Rough notes')
+    expect(document.querySelectorAll('.index-card')).toHaveLength(0)
+    await user.click(screen.getByRole('button', { name: /^Display/ }))
+    await user.click(await screen.findByRole('radio', { name: 'Grid' }))
+    await waitFor(() => expect(document.querySelectorAll('.index-card').length).toBeGreaterThan(0))
+    expect(
+      JSON.parse(window.localStorage.getItem('agnes.artifacts-filters.display') ?? '{}'),
+    ).toMatchObject({ layout: 'grid' })
+    await user.click(screen.getByRole('radio', { name: 'List' }))
+    await waitFor(() => expect(document.querySelectorAll('.index-card')).toHaveLength(0))
+    expect(
+      JSON.parse(window.localStorage.getItem('agnes.artifacts-filters.display') ?? '{}'),
+    ).not.toHaveProperty('layout')
+  })
+
   it('Display groups the list and hides what you do not want on each row, and remembers it', async () => {
     const user = userEvent.setup()
     mount()

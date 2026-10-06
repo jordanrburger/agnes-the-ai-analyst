@@ -221,3 +221,17 @@ describe('validateSearch — Edited', () => {
     expect(validateSearch({ edited: 'Someday' }).edited).toBeUndefined()
   })
 })
+
+describe('display layout', () => {
+  it('reads a stored grid and treats anything else as the list', async () => {
+    const { parseDisplay, layoutOf, isDefaultDisplay } = await import('./Display')
+    expect(layoutOf(parseDisplay({ group: 'none', hidden: ['created'], layout: 'grid' }))).toBe(
+      'grid',
+    )
+    expect(layoutOf(parseDisplay({ group: 'none', hidden: ['created'], layout: 'tiles' }))).toBe(
+      'list',
+    )
+    expect(layoutOf(parseDisplay({ group: 'none', hidden: ['created'] }))).toBe('list')
+    expect(isDefaultDisplay({ group: 'none', hidden: ['created'], layout: 'grid' })).toBe(false)
+  })
+})
