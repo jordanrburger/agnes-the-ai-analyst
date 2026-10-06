@@ -522,9 +522,9 @@ is enough.
   response means you paid and may not have the goods.
 - **Settled and outstanding.** The totals split money already paid from money
   still held by purchases that are not yet settled or released.
-- **Scope.** A chat with an ordinary agent shows your whole history. An agent
-  working under a restricted budget sees only what that agent bought for you,
-  and says so; use the CLI or the agent builder for the full picture.
+- **Scope.** A chat that is not tied to an agent shows your whole history. A
+  chat or run with an agent sees only what that agent bought for you, and
+  says so; use the CLI or the web wallet page for the full picture.
 - **What is hidden.** Web addresses are shown without their query string, and
   no payment signature, credential or response content is ever listed.
   Merchant names, purposes and addresses are text written by agents and

@@ -3345,9 +3345,10 @@ the purchase's immutable funding user so history stays after a Spending
 Mandate expires or is revoked. Read-only and not money-capable, so it accepts
 an interactive session, a person's PAT of any surface (including the
 stack-surface login PAT) and an ordinary chat session's own identity (the
-session owner's history). A restricted agent run sees only what that agent
-bought for the run's funding user; asking for another agent is
-`403 wallet_history_agent_scope`. A durable agent PAT is refused (`401`, the
+session owner's history). Any agent run, whatever the agent's scope mode, sees
+only what that agent bought for the run's funding user (`scope.kind` is
+`agent`); only a session not bound to an agent gets the person view. Asking
+for another agent is `403 wallet_history_agent_scope`. A durable agent PAT is refused (`401`, the
 agent-PAT route allowlist; the resolver also answers `403
 wallet_history_agent_token`), as is a co-drive or data-app credential
 (`403 wallet_history_not_available`). Answers `404 wallet_disabled` while the

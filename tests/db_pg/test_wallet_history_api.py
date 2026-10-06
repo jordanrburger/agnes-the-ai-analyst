@@ -260,3 +260,166 @@ def test_wallet_disabled_is_a_clean_404(env, monkeypatch):
 
 def test_anonymous_is_refused(env):
     assert env["client"].get(API).status_code in (401, 403)
+
+
+def _bridge_headers(session_id: str, user="owner1", email="owner@test.com") -> dict:
+    token = create_access_token(
+        user_id=user, email=email, extra_claims={"scope": "mcp-oauth", "chat_session_id": session_id}
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _chat_headers(session_id: str, user="owner1", email="owner@test.com") -> dict:
+    token = create_access_token(
+        user_id=user, email=email, extra_claims={"scope": "chat", "chat_session_id": session_id}
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_mcp_bridge_token_of_an_agent_session_gets_agent_scope(env):
+    _buy(env, agent="ag_a")
+    _buy(env, agent="ag_b")
+    body = env["client"].get(API, headers=_bridge_headers(_session(agent_id="ag_a"))).json()
+    assert body["scope"] == {"kind": "agent", "agent_id": "ag_a"}
+    assert [p["agent"]["id"] for p in body["purchases"]] == ["ag_a"]
+    assert body["totals"]["purchases"] == 1
+
+
+def test_agent_bound_session_user_dict_gets_agent_scope_whatever_the_scope_mode(env):
+    _buy(env, agent="ag_a")
+    _buy(env, agent="ag_b")
+    body = env["client"].get(API, headers=_chat_headers(_session(agent_id="ag_b"))).json()
+    assert body["scope"] == {"kind": "agent", "agent_id": "ag_b"}
+    assert [p["agent"]["id"] for p in body["purchases"]] == ["ag_b"]
+
+
+def test_agent_bound_session_cannot_widen_with_agent_param(env):
+    _buy(env, agent="ag_a")
+    for headers in (_bridge_headers(_session(agent_id="ag_b")), _chat_headers(_session(agent_id="ag_b"))):
+        r = env["client"].get(API, headers=headers, params={"agent": "ag_a"})
+        assert r.status_code == 403 and r.json()["detail"]["code"] == "wallet_history_agent_scope"
+        same = env["client"].get(API, headers=headers, params={"agent": "ag_b"})
+        assert same.status_code == 200 and same.json()["scope"]["kind"] == "agent"
+
+
+def test_ordinary_chat_and_bridge_session_without_an_agent_keep_person_scope(env):
+    _buy(env, agent="ag_a")
+    _buy(env, agent="ag_b")
+    session = _session(agent_id=None)
+    for headers in (_bridge_headers(session), _chat_headers(session)):
+        body = env["client"].get(API, headers=headers).json()
+        assert body["scope"] == {"kind": "person", "agent_id": None}
+        assert body["totals"]["purchases"] == 2
+
+
+def test_session_of_another_user_is_refused(env):
+    other_session = _session(agent_id="ag_a")
+    r = env["client"].get(API, headers=_bridge_headers(other_session, user="other1", email="other@test.com"))
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "wallet_history_not_available"
+
+
+def test_agent_param_of_another_users_agent_returns_only_own_purchases(env):
+    _buy(env, user="owner1", agent="ag_b")
+    body = env["client"].get(API, headers=env["other"], params={"agent": "ag_b"}).json()
+    assert body["purchases"] == [] and body["totals"]["purchases"] == 0
+    mixed = env["client"].get(API, headers=env["other"], params={"agent": "ag_a"})
+    assert mixed.status_code == 200 and mixed.json()["totals"]["purchases"] == 0
+
+
+def test_agent_param_whitespace_and_case_are_handled_cleanly(env):
+    _buy(env, agent="ag_a")
+    padded = env["client"].get(API, headers=env["owner"], params={"agent": "  ag_a  "})
+    assert padded.status_code == 200 and padded.json()["totals"]["purchases"] == 1
+    upper = env["client"].get(API, headers=env["owner"], params={"agent": "AG_A"})
+    assert upper.status_code == 200 and upper.json()["purchases"] == []
+    uuid_like = env["client"].get(API, headers=env["owner"], params={"agent": str(uuid.uuid4()).upper()})
+    assert uuid_like.status_code == 200 and uuid_like.json()["purchases"] == []
+    too_long = env["client"].get(API, headers=env["owner"], params={"agent": "a" * 500})
+    assert too_long.status_code == 422
+
+
+def test_garbage_and_foreign_cursors_are_invalid_cursor(env):
+    for _ in range(3):
+        _buy(env)
+    first = env["client"].get(API, headers=env["owner"], params={"limit": 2}).json()
+    cursor = first["next_cursor"]
+    tampered = cursor[:-4] + ("AAAA" if not cursor.endswith("AAAA") else "BBBB")
+    for bad in ("garbage", "!!!", tampered, "a" * 1000):
+        r = env["client"].get(API, headers=env["owner"], params={"cursor": bad})
+        assert r.status_code == 422 and r.json()["detail"]["code"] == "invalid_cursor", bad
+    assert env["client"].get(API, headers=env["owner"], params={"cursor": "a" * 2000}).status_code == 422
+    foreign = env["client"].get(API, headers=env["other"], params={"cursor": cursor})
+    assert foreign.status_code == 422 and foreign.json()["detail"]["code"] == "invalid_cursor"
+
+
+def test_limit_bounds_are_enforced(env):
+    for bad in (0, -1, 201, "x"):
+        assert env["client"].get(API, headers=env["owner"], params={"limit": bad}).status_code == 422
+    assert env["client"].get(API, headers=env["owner"], params={"limit": 200}).status_code == 200
+    assert env["client"].get(API, headers=env["owner"], params={"limit": 1}).status_code == 200
+
+
+def test_since_after_until_is_refused(env):
+    _buy(env)
+    now = datetime.now(UTC)
+    r = env["client"].get(
+        API,
+        headers=env["owner"],
+        params={"since": now.isoformat(), "until": (now - timedelta(days=1)).isoformat()},
+    )
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "invalid_query"
+    equal = env["client"].get(API, headers=env["owner"], params={"since": now.isoformat(), "until": now.isoformat()})
+    assert equal.status_code == 422
+    garbage = env["client"].get(API, headers=env["owner"], params={"since": "not-a-date"})
+    assert garbage.status_code == 422
+
+
+def test_huge_purpose_and_merchant_text_never_break_the_response(env):
+    row = _buy(env)
+    huge = "x" * 20000
+    with env["repo"]._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE wallet_purchases SET purpose = :p WHERE id = :i"), {"p": huge, "i": row["id"]})
+        conn.execute(sa.text("UPDATE merchants SET display_name = :p"), {"p": huge})
+    r = env["client"].get(API, headers=env["owner"])
+    assert r.status_code == 200
+    item = r.json()["purchases"][0]
+    assert item["purchase_id"] == row["id"]
+    assert r.json()["untrusted_fields"] == ["merchant.display_name", "merchant.origin", "purpose", "resource_url"]
+
+
+def test_stack_surface_pat_is_allowed_and_agent_pat_is_refused_with_a_code(env):
+    _buy(env)
+    allowed = env["client"].get(API, headers=_token_headers("pat", "stack"))
+    assert allowed.status_code == 200
+    refused = env["client"].get(API, headers=_token_headers("agent_pat", "all", agent_id="ag_a"))
+    assert refused.status_code in (401, 403)
+    assert refused.json()
+
+
+def test_settled_purchase_with_failed_delivery_is_paid_but_not_delivered(env):
+    row = _buy(env, amount=2 * USD)
+    with env["repo"]._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE wallet_purchases SET send_attempts = 1, response_status = 502 WHERE id = :i"),
+            {"i": row["id"]},
+        )
+    item = env["client"].get(API, headers=env["owner"]).json()["purchases"][0]
+    assert item["payment_state"] == "settled"
+    assert item["delivery_outcome"] == "merchant_error"
+
+
+def test_settled_purchase_with_no_response_is_paid_but_no_response(env):
+    row = _buy(env)
+    with env["repo"]._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE wallet_purchases SET send_attempts = 3 WHERE id = :i"), {"i": row["id"]})
+    item = env["client"].get(API, headers=env["owner"]).json()["purchases"][0]
+    assert (item["payment_state"], item["delivery_outcome"]) == ("settled", "no_response")
+
+
+def test_unresolved_purchase_counts_only_as_outstanding(env):
+    _buy(env, amount=4 * USD, settle=False, sign=False)
+    _buy(env, agent="ag_b", amount=5 * USD, settle=False, sign=True)
+    totals = env["client"].get(API, headers=env["owner"]).json()["totals"]
+    assert float(totals["settled_usd"]) == 0.0
+    assert float(totals["outstanding_usd"]) == 9.0
+    assert totals["outstanding_purchases"] == 2

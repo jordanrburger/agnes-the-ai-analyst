@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from app.api.wallet_caller import CallerNotResolved, resolve
+from app.api.wallet_caller import CallerNotResolved, _mcp_bridge_session_id, resolve
 from app.api.wallet_refs import AgentRef, agent_ref
 from app.auth.access import require_wallet_spending_enabled
 from app.auth.dependencies import get_current_user
@@ -116,12 +116,20 @@ def resolve_history_scope(request: Request, user: Any) -> HistoryScope:
         raise _refuse("wallet_history_not_available", "This credential cannot read purchase history.")
     state = getattr(request, "state", None)
     payload = getattr(state, "token_payload", None) or {}
-    session_id = getattr(state, "chat_session_id", None) or payload.get("chat_session_id")
+    session_id = (
+        _mcp_bridge_session_id(request) or getattr(state, "chat_session_id", None) or payload.get("chat_session_id")
+    )
     if session_id:
         session = chat_session_repo().get_session(session_id)
         owner = str(getattr(session, "user_email", "") or "").lower()
         if session is None or getattr(session, "is_co_session", False) or owner != str(user.get("email") or "").lower():
             raise _refuse("wallet_history_not_available", "This chat session does not belong to the caller.")
+        if getattr(session, "agent_id", None):
+            try:
+                caller = resolve(request, user)
+            except CallerNotResolved:
+                raise _refuse("wallet_history_not_available", "This agent run has no funding user.") from None
+            return HistoryScope(funding_user_id=str(caller.funding_user_id), agent_id=caller.agent_id)
     return HistoryScope(funding_user_id=str(user["id"]), agent_id=None)
 
 
@@ -196,6 +204,10 @@ def list_my_purchases(
         raise _refuse("wallet_history_agent_scope", "This agent run can only read its own purchases.")
     effective_agent = scope.agent_id or agent_id
     since, until = _utc(since), _utc(until)
+    if since is not None and until is not None and since >= until:
+        raise HTTPException(
+            status_code=422, detail={"code": "invalid_query", "message": "since must be before until."}
+        )
     states = tuple(sorted(set(status)))
     applied = {
         "scope": scope.view["kind"],
