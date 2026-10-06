@@ -2712,6 +2712,14 @@ _EXEMPT: dict[str, str] = {
         "memory-signal review data for admins, CLI-reachable (agnes admin memory signals list) "
         "but deliberately not MCP-exposed: an agent never reads the pipeline that curates its own memory"
     ),
+    "/api/memory/proposals": (
+        "memory review queue for admins and domain curators, CLI-reachable (agnes admin memory proposals) "
+        "but deliberately not MCP-exposed: an agent never decides what goes into its own memory"
+    ),
+    "/api/memory/proposals/{proposal_id}": "same review queue as /api/memory/proposals; CLI only, never MCP",
+    "/api/memory/items": "memory item store for reviewers, CLI-reachable (agnes admin memory items); never MCP",
+    "/api/memory/items/{item_id}": "same item store as /api/memory/items; CLI only, never MCP",
+    "/api/memory/items/{item_id}/retire": "a reviewer retires an item; CLI only, never MCP",
     "/api/admin/sharepoint/connections/{connection_id}/extraction/config": (
         "read-only effective extraction configuration with per-leaf origins for the "
         "source card's config drawer — admin display primitive, no analyst CLI/MCP analogue"

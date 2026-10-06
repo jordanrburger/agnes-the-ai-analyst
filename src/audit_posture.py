@@ -641,6 +641,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.memory --------------------------------------------------------
     "DELETE /api/memory/{item_id}/dismiss": "corporate_memory.undismiss",
     "PATCH /api/memory/admin/{item_id}": "corporate_memory.dynamic",
+    "PATCH /api/memory/proposals/{proposal_id}": "memory.proposal_decide",
     "POST /api/memory": "corporate_memory.create",
     "POST /api/memory/admin/approve": "corporate_memory.dynamic",
     "POST /api/memory/admin/batch": "corporate_memory.dynamic",
@@ -662,6 +663,7 @@ POSTURE: dict[str, str] = {
     "POST /api/memory/admin/revoke": "corporate_memory.dynamic",
     "POST /api/memory/items/{item_id}/mark-mandatory": "memory_item.set_required",
     "POST /api/memory/items/{item_id}/mark-unmandatory": "memory_item.set_required",
+    "POST /api/memory/items/{item_id}/retire": "memory.item_retire",
     "POST /api/memory/{item_id}/dismiss": "corporate_memory.dismiss",
     "POST /api/memory/{item_id}/personal": "corporate_memory.toggle_personal",
     "POST /api/memory/{item_id}/vote": "corporate_memory.vote",
@@ -1698,6 +1700,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/tree": "exempt:ui_support",
     "GET /api/memory/{item_id}/provenance": "exempt:ui_support",
     "GET /api/memory/signals": "memory.signals_browse",
+    "GET /api/memory/proposals": "memory.proposals_browse",
+    "GET /api/memory/proposals/{proposal_id}": "memory.proposals_browse",
+    "GET /api/memory/items": "memory.items_browse",
+    "GET /api/memory/items/{item_id}": "memory.items_browse",
     # -- app.api.memory_domain_suggestions --
     "GET /api/admin/memory-domain-suggestions": "exempt:ui_support",
     "GET /api/admin/memory-domain-suggestions/count-pending": "exempt:ui_support",

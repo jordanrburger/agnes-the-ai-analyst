@@ -6428,11 +6428,16 @@ which instance it is talking to.
 - /api/memory/bundle
 - /api/memory/domains
 - /api/memory/domains/{slug}
+- /api/memory/items
+- /api/memory/items/{item_id}
 - /api/memory/items/{item_id}/mark-mandatory
 - /api/memory/items/{item_id}/mark-unmandatory
+- /api/memory/items/{item_id}/retire
 - /api/memory/my-contributions
 - /api/memory/my-votes
 - /api/memory/overview
+- /api/memory/proposals
+- /api/memory/proposals/{proposal_id}
 - /api/memory/signals
 - /api/memory/stats
 - /api/memory/tree
@@ -6457,6 +6462,26 @@ default 50) and `kind` (one of `user_taught`, `user_corrected`,
 `agent_discovered`, `knowledge_missing`; an unknown value is a `422`).
 Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
 `501` on the DuckDB app-state backend.
+
+`GET /api/memory/proposals` (`status`, `limit`), `GET /api/memory/proposals/{proposal_id}`
+and `PATCH /api/memory/proposals/{proposal_id}` are the rebuilt memory's review
+queue, for an admin or a holder of a `memory_domain_curation` grant. A curator
+sees the proposals that touch a domain they curate and decides only one whose
+domains, before and after any edit, are all domains they curate; a proposal with
+no domain is the admins'. PATCH takes `{"decision": "approve" | "reject", "note"?,
+"title"?, "statement"?, "entities"?, "audience"?, "domain_ids"?}` and returns
+`{proposal, item}`; an approval applies the proposal in one transaction, and a
+decided proposal answers `409 proposal_not_open`. Errors are
+`{"detail": {"error": <code>}}`; a caller with no curation, or a restricted
+agent or session credential, gets `403 not_a_curator`.
+
+`GET /api/memory/items` (`status`, `domain_id`, `limit`),
+`GET /api/memory/items/{item_id}` (with its `revisions`) and
+`POST /api/memory/items/{item_id}/retire` (`{"note"?}`) are the rebuilt
+memory's item store, under the same rules: a curator reads the items that touch
+their domains and retires only one whose domains they all curate. A retired
+item answers `409 target_not_active` on a second retire. All six routes are
+Postgres-only: the typed `501` on the DuckDB app-state backend.
 
 ### `/api/metrics` — Metric catalog (user-facing)
 
