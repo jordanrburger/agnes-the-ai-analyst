@@ -354,3 +354,218 @@ class TestPromptTemplate:
     def test_an_empty_template_is_invalid(self):
         with pytest.raises(core.TemplateInvalid):
             core.validate_template("   ")
+
+
+LINEAR_UPDATE = {
+    "action": "update",
+    "type": "Issue",
+    "data": {
+        "id": "i1",
+        "labels": [{"name": "bug"}, {"name": "bot"}],
+        "assignee": {"email": "bot@example.com"},
+        "estimate": 3,
+        "flag": True,
+        "nothing": None,
+        "groups": [{"tags": [{"n": "a"}, {"n": "b"}]}, {"tags": [{"n": "c"}]}, {"other": 1}],
+    },
+    "updatedFrom": {"labelIds": ["l1"]},
+}
+
+
+def _match(entry, payload=LINEAR_UPDATE):
+    return core.payload_matches(payload, core.normalize_payload_filter([entry]))
+
+
+class TestPayloadFilterParsing:
+    def test_text_form_becomes_a_dict(self):
+        assert core.parse_payload_condition("data.labels[].name contains bot") == {
+            "path": "data.labels[].name",
+            "op": "contains",
+            "value": "bot",
+        }
+
+    def test_valueless_ops_carry_no_value(self):
+        assert core.parse_payload_condition("updatedFrom.labelIds exists") == {
+            "path": "updatedFrom.labelIds",
+            "op": "exists",
+        }
+        assert core.parse_payload_condition({"path": "a", "op": "missing"}) == {"path": "a", "op": "missing"}
+
+    def test_value_is_the_rest_of_the_line(self):
+        assert core.parse_payload_condition("data.title eq hello big world")["value"] == "hello big world"
+
+    def test_json_values_are_parsed(self):
+        assert core.parse_payload_condition("a eq 3")["value"] == 3
+        assert core.parse_payload_condition("a eq true")["value"] is True
+        assert core.parse_payload_condition("a eq null")["value"] is None
+        assert core.parse_payload_condition('a eq "x y"')["value"] == "x y"
+        assert core.parse_payload_condition("a eq abc")["value"] == "abc"
+
+    def test_in_splits_commas_when_not_json(self):
+        assert core.parse_payload_condition("action in create, update ,remove")["value"] == [
+            "create",
+            "update",
+            "remove",
+        ]
+        assert core.parse_payload_condition('a in ["x", 2]')["value"] == ["x", 2]
+        assert core.parse_payload_condition("a in solo")["value"] == ["solo"]
+
+    def test_dict_form_is_accepted_and_normalized(self):
+        assert core.normalize_payload_filter([{"path": "a.b", "op": "in", "value": ["x"]}, "action eq update"]) == [
+            {"path": "a.b", "op": "in", "value": ["x"]},
+            {"path": "action", "op": "eq", "value": "update"},
+        ]
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            "justapath",
+            "a bogus x",
+            "a eq",
+            "a exists extra",
+            "a..b eq 1",
+            "a.b[]c eq 1",
+            "a.[b] eq 1",
+            "a$ eq 1",
+            "a in",
+            {"path": "a", "op": "in", "value": "x"},
+            {"path": "a", "op": "eq"},
+            {"path": "a", "op": "exists", "value": 1},
+            {"path": "a", "op": "eq", "value": 1, "extra": 1},
+            {"path": "", "op": "eq", "value": 1},
+            {"path": 3, "op": "eq", "value": 1},
+            5,
+            None,
+        ],
+    )
+    def test_bad_conditions_are_refused_naming_the_condition(self, entry):
+        with pytest.raises(ValueError, match="payload_filter condition 1"):
+            core.normalize_payload_filter([entry])
+
+    def test_the_error_names_the_position(self):
+        with pytest.raises(ValueError, match="condition 2"):
+            core.normalize_payload_filter(["a exists", "a nope"])
+
+    def test_limits(self):
+        with pytest.raises(ValueError, match="at most 10"):
+            core.normalize_payload_filter(["a exists"] * 11)
+        assert len(core.normalize_payload_filter(["a exists"] * 10)) == 10
+        with pytest.raises(ValueError, match="200"):
+            core.normalize_payload_filter(["a" * 201 + " exists"])
+        with pytest.raises(ValueError, match="16 segments"):
+            core.normalize_payload_filter([".".join(["a"] * 17) + " exists"])
+        assert core.normalize_payload_filter([".".join(["a"] * 16) + " exists"])
+        with pytest.raises(ValueError, match="bytes"):
+            core.normalize_payload_filter([{"path": "a", "op": "eq", "value": "x" * 3000}])
+
+    def test_empty_is_no_filter(self):
+        assert core.normalize_payload_filter([]) == []
+        assert core.payload_matches(LINEAR_UPDATE, [])
+
+
+class TestPayloadFilterValueDepth:
+    def test_a_deeply_nested_object_value_is_refused_not_a_crash(self):
+        deep: object = 1
+        for _ in range(3000):
+            deep = [deep]
+        with pytest.raises(ValueError, match="nest at most"):
+            core.parse_payload_condition({"path": "a", "op": "eq", "value": deep})
+
+    def test_a_deeply_nested_text_value_is_refused_not_a_crash(self):
+        with pytest.raises(ValueError, match="payload_filter condition 1"):
+            core.parse_payload_condition("a eq " + "[" * 5000 + "]" * 5000)
+
+    def test_a_shallow_nested_value_is_kept(self):
+        assert core.parse_payload_condition({"path": "a", "op": "eq", "value": [[[1]]]})["value"] == [[[1]]]
+
+
+class TestPayloadFilterEvaluation:
+    def test_eq_and_ne(self):
+        assert _match("action eq update")
+        assert not _match("action eq create")
+        assert _match("action ne create")
+        assert not _match("action ne update")
+        assert _match("data.estimate eq 3")
+        assert _match("data.flag eq true")
+        assert not _match("data.estimate eq true")
+        assert not _match("data.flag eq 1")
+        assert _match("data.nothing eq null")
+
+    def test_ne_on_a_missing_path_is_true(self):
+        assert _match("data.absent ne x")
+        assert not _match("data.absent eq x")
+
+    def test_mapped_list_compares_as_a_list(self):
+        assert _match('data.labels[].name eq ["bug", "bot"]')
+        assert not _match('data.labels[].name eq ["bot"]')
+
+    def test_contains_on_lists_and_strings(self):
+        assert _match("data.labels[].name contains bot")
+        assert not _match("data.labels[].name contains nope")
+        assert _match("updatedFrom.labelIds contains l1")
+        assert _match("data.assignee.email contains @example.com")
+        assert not _match("data.estimate contains 3")
+        assert not _match({"path": "data.assignee.email", "op": "contains", "value": 5})
+
+    def test_not_contains_is_false_on_a_missing_path(self):
+        assert _match("data.labels[].name not_contains nope")
+        assert not _match("data.labels[].name not_contains bot")
+        assert not _match("data.absent not_contains bot")
+        assert not _match("data.absent[].name not_contains bot")
+
+    def test_in_for_scalars_and_lists(self):
+        assert _match("action in create,update")
+        assert not _match("action in create,remove")
+        assert _match("data.labels[].name in bot,other")
+        assert not _match("data.labels[].name in other")
+        assert not _match("data.absent in a,b")
+
+    def test_exists_and_missing(self):
+        assert _match("updatedFrom.labelIds exists")
+        assert _match("data.nothing missing")
+        assert not _match("data.nothing exists")
+        assert _match("data.absent missing")
+        assert _match("data.assignee.email exists")
+        assert not _match("data.assignee.email.deeper exists")
+        assert _match("data.assignee.email.deeper missing")
+
+    def test_mapped_exists_needs_a_non_empty_list(self):
+        assert _match("data.labels[].name exists")
+        assert not _match("data.labels[].name exists", {"data": {"labels": []}})
+        assert _match("data.labels[].name missing", {"data": {"labels": []}})
+        assert _match("data.labels[].name missing", {"data": {"labels": "bot"}})
+        assert _match("data.labels[].name missing", {"data": {"labels": [{"x": 1}]}})
+
+    def test_an_empty_list_or_only_nulls_is_not_a_usable_value(self):
+        assert not _match("a exists", {"a": []})
+        assert _match("a missing", {"a": []})
+        assert not _match("a[].b exists", {"a": [{"b": None}]})
+        assert _match("a[].b missing", {"a": [{"b": None}, {"c": 1}]})
+        assert _match("a[].b exists", {"a": [{"b": None}, {"b": 0}]})
+        assert _match("a exists", {"a": [None, "x"]})
+
+    def test_not_contains_holds_on_an_empty_list_but_not_on_a_missing_path(self):
+        assert _match("updatedFrom.labelIds not_contains l1", {"updatedFrom": {"labelIds": []}})
+        assert not _match("updatedFrom.labelIds not_contains l1", {"updatedFrom": {}})
+
+    def test_mapping_drops_missing_and_flattens_nested_maps(self):
+        assert _match('data.groups[].tags[].n eq ["a", "b", "c"]')
+        assert _match("data.groups[].tags[].n contains c")
+        assert _match('data.groups[].tags eq [[{"n": "a"}, {"n": "b"}], [{"n": "c"}]]')
+
+    def test_a_non_object_in_the_way_is_missing(self):
+        assert _match("action.deeper missing")
+        assert _match("data.labels.name missing")
+        assert not _match("a exists", [1, 2])
+
+    def test_all_conditions_must_hold(self):
+        conditions = core.normalize_payload_filter(
+            ["data.labels[].name contains bot", "updatedFrom.labelIds exists", "action eq update"]
+        )
+        assert core.payload_matches(LINEAR_UPDATE, conditions)
+        payload = {**LINEAR_UPDATE, "updatedFrom": {}}
+        assert not core.payload_matches(payload, conditions)
+
+    def test_hostile_keys_are_plain_lookups(self):
+        assert _match("__class__ missing")
+        assert _match("data.__proto__ missing")

@@ -501,6 +501,9 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.mandate.read": AuditEvent(
         "wallet.mandate.read", "read", "Spending Mandates were listed, or one was read with its usage."
     ),
+    "wallet.mandate.updated": AuditEvent(
+        "wallet.mandate.updated", "mutation", "A Spending Mandate's task, amount, cap or expiry was edited."
+    ),
     "wallet.mandate.revoke": AuditEvent("wallet.mandate.revoke", "mutation", "A Spending Mandate was revoked."),
     "wallet.overview.read": AuditEvent(
         "wallet.overview.read", "read", "The Agent Wallet overview (balance, outstanding and settled spend) was read."
@@ -615,6 +618,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "wallet.status.read": AuditEvent(
         "wallet.status.read", "read", "An agent read its Spending Mandate balance and recent Wallet Purchases."
+    ),
+    "wallet.history.read": AuditEvent(
+        "wallet.history.read", "read", "A person's own Wallet Purchase history was read, by them or by their chat agent."
     ),
     "wallet.discover.read": AuditEvent(
         "wallet.discover.read",

@@ -42,7 +42,7 @@ from app.chat.artifact_sources import (
     strip_prior_parts,
 )
 from app.chat.audit import hash_args, write_audit
-from app.chat.config import ChatConfig, concurrency_cap, sandbox_rails_url
+from app.chat.config import ChatConfig, concurrency_cap, foundation_mcp_enabled, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
 from app.chat.message_parts import (
@@ -4708,6 +4708,8 @@ class ChatManager:
             # ticket arrives in the `ticket_push` frame, the token never.
             if agent_id and await asyncio.to_thread(_agent_uses_git_broker, agent_id):
                 env["AGNES_GIT_BROKER"] = "1"
+        if not foundation_mcp_enabled():
+            env["AGNES_FOUNDATION_MCP"] = "0"
         argv = ["python3", "/work/runner.py", "--session-id", session.id]
         handle = await self._spawn_with_capacity_reclaim(
             workdir=session_dir, env=env, argv=argv, sandbox_template=sandbox_template
@@ -4901,14 +4903,14 @@ class ChatManager:
         # own _feature_gate() when the feature is off, so an unused ticket
         # never reaches a live route.
         data_apps = ticket_repo().mint(live.chat_id, "data_apps")
-        foundation_mcp = ticket_repo().mint(live.chat_id, "foundation_mcp")
         frame = {
             "type": "ticket_push",
             "main": main,
             "mcp": mcp,
             "data_apps": data_apps,
-            "foundation_mcp": foundation_mcp,
         }
+        if foundation_mcp_enabled():
+            frame["foundation_mcp"] = ticket_repo().mint(live.chat_id, "foundation_mcp")
         # Git broker (§D of the 2026-09-23 autonomous-coding-agents design):
         # a `git` ticket exists only for a session whose agent holds a git
         # credential — every other sandbox's relay has no `/git` leg to open.

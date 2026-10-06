@@ -61,6 +61,7 @@ from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_tables import DataAppTable
 from src.models.data_apps import DataApp
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
+from src.models.agent_connection_sign_ins import AgentConnectionSignIn
 from src.models.content_system_example_imports import ContentSystemExampleImport
 from src.models.design_systems import DesignSystem, DesignSystemVersion
 from src.models.export_watermarks import ExportWatermark

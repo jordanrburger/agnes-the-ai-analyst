@@ -30,6 +30,24 @@ off goes further: Agnes stops re-sending signed authorizations to the
 merchant as well, and only the chain decides whether one already delivered
 settles.
 
+A person may also **edit** their own active mandate - its task, amount,
+per-purchase cap and expiry, widening or narrowing - through the same gate as
+creating one (`PATCH /api/v1/wallet/mandates/{id}`: an interactive session or
+the person's own full-surface token, never an agent, stack-surface, sandbox or
+MCP caller). The funding person, agent, session, wallet and period never
+change. Because the intent check and the reservation are separate steps, an
+edit is fenced by a monotonic `revision` on the mandate: the editor must name
+the revision they read, the edit is refused while any purchase on the mandate
+is `reserved`, locks follow the reservation order (wallet, allowance, mandate),
+and a reservation carries the revision its intent check used and is refused
+(`mandate_changed`) when the mandate has moved since, so an authorization
+judged against the old task or cap can never be signed under the new one.
+Signed purchases are unaffected. The new amount may not fall below what the
+mandate already settled (its lifetime, or the current month for a monthly
+mandate) plus every unresolved purchase, and any widening edit re-checks the
+funding person's allowance exactly as creation does. The edit is audited with
+before and after limits and the revision, never the task text.
+
 ## Considered Options
 
 - **Merchant allowlist with first-payment approval.** Rejected: it removes

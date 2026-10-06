@@ -261,8 +261,8 @@ mirror is missing.
 | A `web/spa-routes.json` entry is added, or its `spa` flag flips | the file route under `web/src/routes/`; `src/audit_posture.py` GET entries for BOTH `<path>` and `/_legacy<path>`; the page test (`tests/test_admin_*_page.py`) re-pointed to `/_legacy<path>` for its server-rendered assertions, plus a shell test. A flip additionally turns the parity and a11y gates on for that path (`web/gates/parity.spec.ts`, `web/gates/a11y.spec.ts` skip while nothing is `spa: true`), so it lands only with `frontend-gates` green | BLOCKING | partial — `tests/test_spa_shell.py` + `tests/test_audit_read_posture.py` |
 | A `response_model` is added or changed on a route the SPA consumes | `tests/snapshots/openapi.json` via `make update-openapi-snapshot`; `web/src/api/schema.d.ts` via `pnpm --dir web gen:api`; both committed | BLOCKING | `tests/test_openapi_snapshot.py` + the `web` CI job's `git diff --exit-code` drift guard |
 | A page `<style>` block is extracted to `app/web/static/css/<page>.css` | the `<link>` in the Jinja template AND the `stylesheets` list of that route's `web/spa-routes.json` entry | BLOCKING | `tests/test_web_asset_reachability.py` + `tests/test_spa_shell.py` |
-| A page is flipped to React (`spa: true`) while its Jinja template still exists | An entry in `web/mirrors.json` naming both heads and every shared CSS/JS file; removed again in the commit that deletes the template. A page built in React with no Jinja rendering declares `"legacy": false` instead and has no entry | BLOCKING | yes — `tests/test_frontend_mirrors.py` |
-| A file named by a `web/mirrors.json` entry changes | The other head of that page changes too, or the PR body says why one side is deliberately different | advisory at edit time (`scripts/frontend_mirror_notice.py` hook), blocking in CI | partial — `frontend-gates` compares the two renderings |
+| A page is flipped to React (`spa: true`) while its Jinja template still exists, or its React head is built while it stays `spa: false` | An entry in `web/mirrors.json` naming both heads and every shared CSS/JS file — under `staged` while the page is `spa: false`, moved to `mirrors` by the flip; removed again in the commit that deletes the template. A page built in React with no Jinja rendering declares `"legacy": false` instead and has no entry | BLOCKING | yes — `tests/test_frontend_mirrors.py` |
+| A file named by a `web/mirrors.json` entry changes (`mirrors` or `staged`) | The other head of that page changes too, or the PR body says why one side is deliberately different | advisory at edit time (`scripts/frontend_mirror_notice.py` hook), blocking in CI for a flipped page | partial — `frontend-gates` compares the two renderings of a flipped page; a staged page is compared only once it flips |
 | Agent, skill, slash command or path rule added, renamed, removed or re-described under `.claude/` | the generated Codex layer: run `scripts/dev/sync_codex_kit.py` and commit what it writes (`.agents/skills/`, `.codex/agents/`, and each explicit-only skill's `agents/openai.yaml`) | BLOCKING | `tests/test_codex_kit.py` |
 | New or changed hook in `.claude/settings.json` | port it to `.codex/hooks.json` as a dispatch through `scripts/codex_hook.py` (Codex reads that file from the main checkout even in a worktree), or exempt the event in `tests/test_codex_kit.py` with a reason | BLOCKING | `tests/test_codex_kit.py` |
 
@@ -302,7 +302,8 @@ callbacks, and internal/SSE routes — must also be:
 > a pointer to this paragraph.
 
 > **Standing exemption — spending-authority writes.** Endpoints that create
-> or change what an agent may spend (Spending Mandates, Spending Allowances,
+> or change what an agent may spend (Spending Mandates — create, edit and
+> revoke — Spending Allowances,
 > the wallet key and RPC URL, Merchant status, freezes) are human-only:
 > CLI-reachable, never MCP, never reachable from a sandbox (ADR-0003).
 > Classify them `_EXEMPT` with a pointer to this paragraph.

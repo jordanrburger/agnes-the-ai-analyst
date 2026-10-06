@@ -455,7 +455,7 @@ def _render_markdown(bundle: dict) -> str:
             limit = sandboxes.get("max_total") or "none"
             lines.append(
                 f"- [{_status_mark(sandboxes.get('status'))}] {sandboxes.get('running')} running, "
-                f"{sandboxes.get('paused')} paused (limit {limit})"
+                f"{sandboxes.get('paused')} paused, {sandboxes.get('stopped', 0)} stopped (limit {limit})"
             )
         else:
             lines.append(f"- [{_status_mark(sandboxes.get('status'))}] {sandboxes.get('detail', 'not reported')}")

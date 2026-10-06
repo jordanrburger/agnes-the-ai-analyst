@@ -18,6 +18,8 @@
     "src/**/*.ts",
     "src/**/*.tsx",
     "gates/**/*.ts",
+    ".storybook/**/*.ts",
+    ".storybook/**/*.tsx",
     "playwright.config.ts",
     "vite.config.ts"
   ]
