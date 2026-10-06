@@ -209,6 +209,37 @@ class AgentMemoriesPgRepository:
                 {"archived_at": datetime.now(UTC), "id": id},
             )
 
+    def restore(self, id: str) -> bool:
+        with self._engine.begin() as conn:
+            owner = conn.execute(sa.text("SELECT agent_id FROM agent_memories WHERE id = :id"), {"id": id}).scalar()
+            if owner is None:
+                return False
+            _lock_agent_memories(conn, owner)
+            restored = conn.execute(
+                sa.text(
+                    """
+                    UPDATE agent_memories
+                    SET status = 'active', activated_at = :now, archived_at = NULL
+                    WHERE id = :id AND status = 'archived'
+                      AND NOT EXISTS (
+                        SELECT 1 FROM agent_memories r
+                        WHERE r.replaces_id = :id AND r.agent_id = :agent_id AND r.status = 'active'
+                      )
+                    RETURNING id
+                    """
+                ),
+                {"now": datetime.now(UTC), "id": id, "agent_id": owner},
+            ).first()
+        return restored is not None
+
+    def update_content(self, id: str, content: str) -> bool:
+        with self._engine.begin() as conn:
+            updated = conn.execute(
+                sa.text("UPDATE agent_memories SET content = :content WHERE id = :id AND status = 'active' RETURNING id"),
+                {"content": content, "id": id},
+            ).first()
+        return updated is not None
+
     def delete(self, id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(sa.text("DELETE FROM agent_memories WHERE id = :id"), {"id": id})

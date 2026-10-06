@@ -472,3 +472,40 @@ def test_pg_an_approval_that_waited_for_the_lock_is_stamped_after_the_wait(repo)
     worker.join(timeout=10)
     assert repo.get("new")["activated_at"] >= released_at
     assert repo.get("old")["archived_at"] >= released_at
+
+
+def test_restore_brings_a_removed_note_back(repo):
+    repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="x", source_session_id=None, status="active")
+    repo.archive("m1")
+
+    assert repo.restore("m1") is True
+    row = repo.get("m1")
+    assert row["status"] == "active"
+    assert row["archived_at"] is None and row["activated_at"] is not None
+
+
+def test_restore_is_a_no_op_for_a_note_that_is_not_removed(repo):
+    repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="x", source_session_id=None)
+    assert repo.restore("m1") is False
+    assert repo.get("m1")["status"] == "pending"
+
+
+def test_pg_restore_refuses_a_note_whose_replacement_is_active(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="new", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
+    repo.approve("new")
+
+    assert repo.restore("old") is False
+    assert repo.get("old")["status"] == "archived"
+
+
+def test_update_content_changes_only_an_active_note(repo):
+    repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="x", source_session_id=None, status="active")
+    repo.create(id="m2", agent_id="a1", owner_user_id="u1", content="y", source_session_id=None)
+
+    assert repo.update_content("m1", "x2") is True
+    assert repo.update_content("m2", "y2") is False
+    assert repo.get("m1")["content"] == "x2"
+    assert repo.get("m2")["content"] == "y"
