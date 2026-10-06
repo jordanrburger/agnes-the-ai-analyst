@@ -47,6 +47,7 @@ infra/
 server/
 .dockerignore
 web/node_modules/
+web/storybook-static/
 web/gates/output/
 # The bundle is BUILT by the `web` stage in Dockerfile.e2e and copied in
 # from there. Never take a developer's local build out of the context —

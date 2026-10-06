@@ -158,3 +158,19 @@ def test_empty_name_is_refused_before_calling_the_server():
     )
     assert not [c for c in out["calls"] if c["method"] == "POST"]
     assert "Give the token a name." in out["html"]
+
+
+def test_structured_credential_refusal_shows_its_message():
+    out = _run(
+        "const a = agent(); await window.AgentSpending.open(a); await tick();"
+        "window.AgentSpending.sectionHtml(a, 7, false);"
+        "reply = (url) => url.indexOf('/tokens') > 0"
+        "  ? { ok: false, status: 403, body: { detail: { code: 'sandbox_credential_not_allowed',"
+        " message: 'Ask the person to do it in the web UI.' } } }"
+        "  : { ok: true, status: 200, body: [] };"
+        "fire('click', { 'data-sp-tok-create': '' });"
+        "await tick(); await tick();"
+        "out.html = body.innerHTML;"
+    )
+    assert "Ask the person to do it in the web UI." in out["html"]
+    assert "Something went wrong" not in out["html"]

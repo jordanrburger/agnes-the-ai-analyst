@@ -32864,6 +32864,10 @@ export interface components {
             plugins?: string[] | null;
             /** Role */
             role?: string | null;
+            /** Sign In Modes */
+            sign_in_modes?: {
+                [key: string]: string;
+            } | null;
             /** Slug */
             slug?: string | null;
             /** Status */
@@ -33406,6 +33410,8 @@ export interface components {
             event_filter?: unknown[] | null;
             /** Name */
             name: string;
+            /** Payload Filter */
+            payload_filter?: unknown[] | null;
             /** Prompt Template */
             prompt_template: string;
             /** Rate Limit Per Hour */
@@ -38716,6 +38722,12 @@ export interface components {
              * @default false
              */
             mutating: boolean;
+            /**
+             * Sign In
+             * @default shared
+             * @enum {string}
+             */
+            sign_in: "shared" | "personal" | "personal_oauth";
             /** Source Id */
             source_id: string;
             /** Source Name */
@@ -42568,6 +42580,10 @@ export interface components {
             last_status?: string | null;
             /** Name */
             name: string;
+            /** Payload Filter */
+            payload_filter: {
+                [key: string]: unknown;
+            }[];
             /** Prompt Template */
             prompt_template: string;
             /** Rate Limit Per Hour */
@@ -42623,6 +42639,10 @@ export interface components {
             last_status?: string | null;
             /** Name */
             name: string;
+            /** Payload Filter */
+            payload_filter: {
+                [key: string]: unknown;
+            }[];
             /** Prompt Template */
             prompt_template: string;
             /** Rate Limit Per Hour */
@@ -42712,6 +42732,10 @@ export interface components {
             plugins_mode?: string | null;
             /** Role */
             role?: string | null;
+            /** Sign In Modes */
+            sign_in_modes?: {
+                [key: string]: string;
+            } | null;
             /** Slug */
             slug?: string | null;
             /** Status */
@@ -43048,6 +43072,8 @@ export interface components {
             event_filter?: unknown[] | null;
             /** Name */
             name?: string | null;
+            /** Payload Filter */
+            payload_filter?: unknown[] | null;
             /** Prompt Template */
             prompt_template?: string | null;
             /** Rate Limit Per Hour */

@@ -13233,6 +13233,20 @@
             ],
             "title": "Role"
           },
+          "sign_in_modes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sign In Modes"
+          },
           "slug": {
             "anyOf": [
               {
@@ -14839,6 +14853,18 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "payload_filter": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payload Filter"
           },
           "prompt_template": {
             "title": "Prompt Template",
@@ -29657,6 +29683,16 @@
             "title": "Mutating",
             "type": "boolean"
           },
+          "sign_in": {
+            "default": "shared",
+            "enum": [
+              "shared",
+              "personal",
+              "personal_oauth"
+            ],
+            "title": "Sign In",
+            "type": "string"
+          },
           "source_id": {
             "title": "Source Id",
             "type": "string"
@@ -40426,6 +40462,14 @@
             "title": "Name",
             "type": "string"
           },
+          "payload_filter": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Payload Filter",
+            "type": "array"
+          },
           "prompt_template": {
             "title": "Prompt Template",
             "type": "string"
@@ -40449,6 +40493,7 @@
           "name",
           "verifier",
           "event_filter",
+          "payload_filter",
           "prompt_template",
           "enabled",
           "rate_limit_per_hour",
@@ -40566,6 +40611,14 @@
             "title": "Name",
             "type": "string"
           },
+          "payload_filter": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Payload Filter",
+            "type": "array"
+          },
           "prompt_template": {
             "title": "Prompt Template",
             "type": "string"
@@ -40593,6 +40646,7 @@
           "name",
           "verifier",
           "event_filter",
+          "payload_filter",
           "prompt_template",
           "enabled",
           "rate_limit_per_hour",
@@ -40930,6 +40984,20 @@
               }
             ],
             "title": "Role"
+          },
+          "sign_in_modes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sign In Modes"
           },
           "slug": {
             "anyOf": [
@@ -42331,6 +42399,18 @@
               }
             ],
             "title": "Name"
+          },
+          "payload_filter": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payload Filter"
           },
           "prompt_template": {
             "anyOf": [
