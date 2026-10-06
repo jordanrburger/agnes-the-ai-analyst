@@ -202,6 +202,15 @@
       "admin": false
     },
     {
+      "path": "/notifications",
+      "spa": true,
+      "legacy": false,
+      "title": "Notifications",
+      "chrome": "app",
+      "admin": false,
+      "private": true
+    },
+    {
       "path": "/me/memories",
       "spa": true,
       "legacy": false,

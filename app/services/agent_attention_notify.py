@@ -78,6 +78,9 @@ def notify_if_new_problem(run: dict[str, Any] | None) -> bool:
                 "schedule_id": schedule_id,
                 "run_id": run.get("id"),
                 "agent_id": run.get("agent_id"),
+                "event_key": f"agent_run:{run.get('id')}:attention",
+                "target_type": "agent_run",
+                "target_id": run.get("id"),
             },
         )
         return True

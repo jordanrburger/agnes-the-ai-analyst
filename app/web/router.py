@@ -457,6 +457,26 @@ def _agent_attention_count(user: dict | None) -> int:
         return 0
 
 
+def _notifications_nav_enabled(user: dict | None) -> bool:
+    if not user:
+        return False
+    from src.repositories import use_pg
+
+    return use_pg()
+
+
+def _notifications_unread_count(user: dict | None) -> int:
+    if not _notifications_nav_enabled(user):
+        return 0
+    try:
+        from src.repositories import notifications_inbox_repo
+
+        return int(notifications_inbox_repo().unread_count(user["id"]))
+    except Exception:
+        logger.warning("rail: notification unread count failed", exc_info=True)
+        return 0
+
+
 def _data_apps_nav_enabled() -> bool:
     """Whether the "Apps" primary-nav entry should render. Registered as a
     Jinja global (like `static_url` above) rather than threaded through
@@ -6606,6 +6626,8 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # (agent profiles off, `agent_runs` unavailable, or the read failing) —
         # a badge that cannot be trusted to be right is worse than none.
         "agent_attention_count": _agent_attention_count(user),
+        "can_notifications": _notifications_nav_enabled(user),
+        "notifications_unread_count": _notifications_unread_count(user),
         # MCP connector surface visibility (#1024), same reason as
         # can_agent_profiles above — set independently here so it survives on
         # every _chrome_ctx page too.
@@ -11647,7 +11669,27 @@ async def admin_mcp_source_detail_page(
     user: dict = Depends(require_admin),
 ):
     """Detail page for a single MCP source — config, introspect, curation."""
-    ctx = _build_context(request, user=user, source_id=source_id)
+    from app.api.mcp_oauth_connect import CONNECT_ERROR_FALLBACK, CONNECT_ERROR_MESSAGES
+
+    error_code = request.query_params.get("connect_error") or ""
+    just_connected = False
+    if request.query_params.get("connected"):
+        from src.repositories import mcp_user_oauth_tokens_repo
+
+        just_connected = mcp_user_oauth_tokens_repo().get(source_id, user["id"]) is not None
+    if error_code == "client_registration_missing":
+        connect_error = "no OAuth client is registered for this source yet — register one below, then reconnect"
+    elif error_code == "public_url_unset":
+        connect_error = "no public URL is configured for this server — set one at /admin/server-config, then reconnect"
+    else:
+        connect_error = CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else ""
+    ctx = _build_context(
+        request,
+        user=user,
+        source_id=source_id,
+        connect_error=connect_error,
+        just_connected=just_connected,
+    )
     return templates.TemplateResponse(request, "admin_mcp_source_detail.html", ctx)
 
 

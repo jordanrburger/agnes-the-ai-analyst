@@ -32,4 +32,4 @@ def dispatch_desktop_notification(username: str, output: dict, script_name: str)
     if image_path and os.path.isfile(image_path):
         filename = os.path.basename(image_path)
         notification["image_url"] = f"/api/notifications/images/{filename}"
-    publish_notification(username, notification)
+    publish_notification(username, notification, inbox=False)
