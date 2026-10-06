@@ -14,7 +14,8 @@ import {
 } from './ArtifactSharing'
 import { quoteOf } from './ArtifactDrawer'
 import { isValidTag, normalizeTag, pickerTags } from './TagsField'
-import { groupRows } from './Display'
+import { DEFAULT_DISPLAY, groupRows, parseDisplay } from './Display'
+import { hasViewChanges, sameDisplay, sameSearch, viewSearch } from './Views'
 import { applyFacets } from '../../patterns/facets'
 
 function row(extra: Partial<ArtifactRowData>): ArtifactRowData {
@@ -243,5 +244,43 @@ describe('grouping', () => {
     expect(applyFacets(rows, [{ ...facet, match: 'all' as const }], sel).map((r) => r.id)).toEqual([
       'a',
     ])
+  })
+})
+
+describe('saved views', () => {
+  it('keeps the view, filters and sort, never the search, selection or view id', () => {
+    expect(
+      viewSearch({ view: 'mine', topic: 'x', q: 'hello', sel: 'a1', v: 'v1', sort: 'title' }),
+    ).toEqual({
+      view: 'mine',
+      topic: 'x',
+      sort: 'title',
+    })
+    expect(sameSearch({ topic: 'x', q: 'a' }, { topic: 'x' })).toBe(true)
+    expect(sameSearch({ topic: 'x' }, { topic: 'y' })).toBe(false)
+  })
+  it('offers to save only once something differs from the plain view', () => {
+    expect(hasViewChanges({ view: 'mine' })).toBe(false)
+    expect(hasViewChanges({ q: 'search only' })).toBe(false)
+    expect(hasViewChanges({ state: 'Draft' })).toBe(true)
+    expect(hasViewChanges({ sort: 'updated' })).toBe(false)
+    expect(
+      sameDisplay(
+        { group: 'none', hidden: ['a' as never, 'b' as never] },
+        { group: 'none', hidden: ['b' as never, 'a' as never] },
+      ),
+    ).toBe(true)
+  })
+})
+
+describe('stored settings', () => {
+  it('falls back to defaults for anything it cannot read', () => {
+    expect(parseDisplay({})).toEqual(DEFAULT_DISPLAY)
+    expect(parseDisplay(null)).toEqual(DEFAULT_DISPLAY)
+    expect(parseDisplay({ group: 'nonsense', hidden: 'tags' })).toEqual(DEFAULT_DISPLAY)
+    expect(parseDisplay({ group: 'owner', hidden: ['tags', 'bogus'] })).toEqual({
+      group: 'owner',
+      hidden: ['tags'],
+    })
   })
 })

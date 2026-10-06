@@ -1,14 +1,12 @@
 ### Added
 - **A second opt-in Artifacts list at `/artifacts-filters`, to compare with
-  `/artifacts-preview`.** A short list of places with counts (All I can see, My
-  work, Sent to me, Watching, Trash, and All on instance for admins) sits
-  beside one list of artifacts and folds into one menu on a narrow screen.
-  Above the list: a search box that filters as you type, an All / Final /
-  Drafts tabs with counts, a Uses live data switch, the Library's Filter menu
-  (press F) for owner, agent, keyword, access, last edited and open comments,
-  with several values per filter and a count on each, and a Sort that always
-  shows the order in use. Your tags have their own section under the places,
-  each a shortcut to that tag's filter, and Design systems opens inside the page, with
+  `/artifacts-preview`.** Tabs of views (All I can see, My work, Sent to me,
+  Watching, All on instance for admins, then Design systems and Trash) sit
+  above one list of artifacts. Above the list: a search box that filters as
+  you type, the Library's Filter menu (press F) for tags, status, live data,
+  owner, agent, keyword, access, last edited and open comments, with several
+  values per filter and a count on each, and a Sort that always shows the
+  order in use. Design systems opens inside the page, with
   a side panel to create one and, for admins, the starter set. Like the
   Library, it sits on a white page. Selecting a row shows its details beside
   the list: a compact action bar (open, watch, copy link or trash under ⋯,
@@ -39,9 +37,13 @@
   access or last edited (groups fold away and show a count) and picks what each
   artifact shows, remembered per browser. Tags are now a filter in the Filter
   menu too: tick several to see artifacts that carry all of them, or switch to
-  any of them; a tag in the sidebar opens that filter, and old `?tag=` links
-  still work. The details panel's expand button opens the artifact's details page,
+  any of them; old `?tag=` links still work. The details panel's expand button opens the artifact's details page,
   where its settings are too.
+
+- **Saved views on `/artifacts-filters`.** Filters, sort and display choices can be saved as a named view
+  with a description, which becomes a tab of its own; a changed view offers
+  Reset, Save as new view and Save view, and its pencil renames or deletes it.
+  Saved views stay in the browser for this preview.
 
 ### Changed
 - The banner on `/artifacts` now offers both new pages as "Design A"

@@ -29,7 +29,7 @@ import type { ArtifactPatch, ArtifactRowData } from '../artifacts-preview/types'
 import { KEYS, type FiltersApi } from './api'
 import { ArtifactSharing, ReaderAccess } from './ArtifactSharing'
 import { agentOwner, dateText, ownerName, type FocusRequest } from './columns'
-import type { TagCount } from './Places'
+import type { TagCount } from './TagsField'
 import { TagsField } from './TagsField'
 
 export interface DrawerVersion {

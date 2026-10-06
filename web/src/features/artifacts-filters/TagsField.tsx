@@ -2,7 +2,11 @@ import { Badge, Button, Command, Popover } from '@keboola/design'
 import { Check, Plus, X } from '@keboola/design/icons'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { T } from '../artifacts-preview/styles'
-import type { TagCount } from './Places'
+
+export interface TagCount {
+  tag: string
+  count: number
+}
 
 export const MAX_TAG_LENGTH = 40
 const CONTROL_CHARS = /\p{Cc}/u

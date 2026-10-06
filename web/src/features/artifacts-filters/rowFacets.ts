@@ -1,7 +1,7 @@
 import type { Facet, FacetMatch } from '../../patterns/facets'
 import type { ArtifactRowData } from '../artifacts-preview/types'
 import { accessShort, ownerName } from './columns'
-import { YOU, type FacetKey, type Place } from './state'
+import { DRAFT, FINAL, LIVE_DATA, STATIC_DATA, YOU, type FacetKey, type Place } from './state'
 
 const DAY_MS = 86_400_000
 
@@ -48,6 +48,18 @@ export function rowFacets(
       matchLabel: 'Show artifacts with',
     },
     {
+      key: 'state',
+      label: 'Status',
+      values: (row) => (row.status === 'final' ? [FINAL] : row.status === 'draft' ? [DRAFT] : []),
+      order: [DRAFT, FINAL],
+    },
+    {
+      key: 'data',
+      label: 'Data',
+      values: (row) => [row.data_mode && row.data_mode !== 'none' ? LIVE_DATA : STATIC_DATA],
+      order: [LIVE_DATA, STATIC_DATA],
+    },
+    {
       key: 'owner',
       label: 'Owner',
       values: (row) => [ownerName(row, me)],
@@ -82,5 +94,7 @@ export function rowFacets(
       order: ['Has open comments', 'No open comments'],
     },
   ]
-  return facets.filter((f) => !(place === 'mine' && f.key === 'owner'))
+  return facets.filter(
+    (f) => !(place === 'mine' && f.key === 'owner') && !(place === 'trash' && f.key === 'state'),
+  )
 }

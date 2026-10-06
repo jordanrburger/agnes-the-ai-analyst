@@ -1,6 +1,6 @@
 ---
 title: Artifacts with search and filters
-summary: Try the Artifacts list with a short list of places, a status switch, Library-style filters and a visible sort, and tell us what you think.
+summary: Try the Artifacts list with view tabs, Library-style filters, saved views and display choices, and tell us what you think.
 section: Building with Agnes
 order: 32
 requires: artifacts_filters_preview
@@ -15,38 +15,45 @@ agents in a panel beside the list. Both show the same artifacts as the
 [current Artifacts page](/artifacts); nothing about your artifacts changes,
 and the current page keeps working exactly as before.
 
-## Choosing what you see
+## Views
 
-A short list of places beside the artifacts says where you are and how many
-artifacts each holds: **All I can see**, **My work** (what you own), **Sent to
-me** (what was sent to you or one of your groups), **Watching**, and for admins
-**All on instance**. The **Tags** section under them, which you can fold away,
-lists the tags you put on artifacts, most used first; selecting one goes to **All I can
-see** with that tag as a **Tags** filter, which you can add more tags to.
-Selecting the tag again, or another place, takes the tag off.
-Only you see your tags. At the bottom, **Design systems** lists the
-design systems your artifacts can use, with a link to each one's style guide;
-**New design system** creates one there, and admins can add the starter set
-that ships with {{ brand }}. **Trash** sits beside it. On a narrow screen the
-same list opens from a single menu above the artifacts. Moving to another place
-keeps your search and filters.
+Tabs above the list are views of your artifacts: **All I can see**, **My work**
+(what you own), **Sent to me** (what was sent to you or one of your groups),
+**Watching**, and for admins **All on instance**. Each starts from its own,
+empty set of filters. **Sent to me** leaves out what everyone on {{ brand }}
+can open; those are in **All I can see**.
 
-**Sent to me** leaves out what everyone on {{ brand }} can open; those are
-in **All I can see**.
+At the end of the tabs, **Design systems** lists the design systems your
+artifacts can use, with a link to each one's style guide; **New design system**
+creates one there, and admins can add the starter set that ships with
+{{ brand }}. **Trash** holds what you moved to the trash.
 
-## Status, search, filters and sort
+### Saving a view
 
-The tabs **All**, **Final** and **Drafts** just above the list switch between
-all artifacts, the finished ones and the work in progress, with a count on
-each. **Uses live data** in the toolbar shows only artifacts that load live
-data, with the number it would show beside it.
+When you have filters, a sort or display choices you want to come back to,
+select **Save as view** beside the filter chips (or **+** after the tabs), give
+the view a name and, if you like, a description, and choose **Create view**.
+The form says what the view keeps: the tab it starts from, its filters, its
+sort and its display choices. It does not keep a search. Each view needs its
+own name. The view becomes a tab of its own, named on the page with its
+description; when there are more views than fit, the rest wait under **more**
+after the tabs. Design systems and Trash cannot be saved as views.
+
+Change a saved view's filters, sort or display and **Reset**, **Save as new
+view** and **Save view** appear: put it back as it was, keep the changes as a
+second view, or update this one. The pencil beside the open view's tab renames
+it, changes its description or deletes it. Saved views are yours alone and,
+for now, stay in the browser you made them in.
+
+## Search, filters and sort
 
 Type in the search box to search titles, summaries, owners and the text of the
 documents; the list updates as you type. When a search matches inside a
 document, the matching passage is shown under the title.
 
 **Filter** (or press F) works like the filter on the [Library](/library). It
-lists the things you can filter by: **Tags** (your own), **Owner**, **Agent**, **Keyword** (the
+lists the things you can filter by: **Tags** (your own), **Status** (draft
+or final), **Data** (live or static), **Owner**, **Agent**, **Keyword** (the
 topics {{ brand }} picks out of each artifact), **Access** (private, selected
 people, everyone or a public link), **Edited** (today, the last 7 or 30 days,
 or older) and **Comments**. Pick one to see its values and how many artifacts
@@ -60,7 +67,7 @@ the search box, such as "Owner: You, Priya Raman" or "Tags, all of: board,
 q3". Select a chip to change its values, its × to remove it, or **Clear
 all**.
 
-Filters look at up to 200 artifacts in the place you are in, in the current
+Filters look at up to 200 artifacts in the view you are in, in the current
 order. When a place holds more, the page says so; search to reach the rest.
 
 **Sort** always shows the order in use: last edited, created or title, and

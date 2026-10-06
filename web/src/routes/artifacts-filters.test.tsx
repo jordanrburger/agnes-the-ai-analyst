@@ -162,12 +162,15 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.queryByText('#pricing')).not.toBeInTheDocument()
   })
 
-  it('the status switch narrows to finals and lands in the URL', async () => {
+  it('Status is one of the filters and lands in the URL', async () => {
     const user = userEvent.setup()
     const { history } = mount()
     await screen.findByText('Rough notes')
-    await user.click(screen.getByRole('radio', { name: /^Final/ }))
-    await waitFor(() => expect(history.location.search).toContain('status=final'))
+    await user.keyboard('f')
+    const menu = await screen.findByRole('menu', { name: 'Filter artifacts' })
+    await user.click(within(menu).getByRole('button', { name: /^Status/ }))
+    await user.click(within(menu).getByRole('checkbox', { name: /^Final/ }))
+    await waitFor(() => expect(history.location.search).toContain('state=Final'))
     await waitFor(() => expect(screen.queryByText('Rough notes')).not.toBeInTheDocument())
     expect(screen.getByText('Quarterly review')).toBeInTheDocument()
   })
@@ -206,19 +209,20 @@ describe('ArtifactsFiltersPage', () => {
     expect(await screen.findByText('Rough notes')).toBeInTheDocument()
   })
 
-  it('restores the place and filters from the URL, including old live=1 links', async () => {
-    mount({}, '/artifacts-filters?view=mine&agent=Research%20agent&live=1')
+  it('restores the view and filters from the URL, including old live=1 and status links', async () => {
+    const { history } = mount({}, '/artifacts-filters?view=mine&agent=Research%20agent&live=1')
     await screen.findByText('Pricing sketch')
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('My work')
+    expect(screen.getByRole('link', { name: 'My work' })).toHaveAttribute('aria-current', 'page')
     expect(screen.queryByText('Rough notes')).not.toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: 'Edit filter — Agent: Research agent' }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^Uses live data/ })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
+    expect(
+      screen.getByRole('button', { name: 'Edit filter — Data: Live data' }),
+    ).toBeInTheDocument()
     expect(listRequests().at(-1)?.get('view')).toBe('mine')
+    await waitFor(() => expect(history.location.search).not.toContain('live='))
   })
 
   it('when nothing matches it names the filter to remove and how many that would show', async () => {
@@ -1013,13 +1017,13 @@ describe('ArtifactsFiltersPage', () => {
 
   it('drops a selected row from the count once it leaves the list', async () => {
     const user = userEvent.setup()
-    mount({}, '/artifacts-filters')
+    const { history } = mount({}, '/artifacts-filters')
     await screen.findByText('Rough notes')
     await user.click(screen.getByRole('checkbox', { name: 'Select Rough notes' }))
     expect(screen.getByRole('region', { name: 'Selected artifacts' })).toHaveTextContent(
       '1 selected',
     )
-    await user.click(screen.getByRole('radio', { name: /^Final/ }))
+    await history.push('/artifacts-filters?state=Final')
     await waitFor(() =>
       expect(screen.queryByRole('region', { name: 'Selected artifacts' })).not.toBeInTheDocument(),
     )
@@ -1091,45 +1095,99 @@ describe('ArtifactsFiltersPage', () => {
     expect(await screen.findByText(/These filters could not be applied\./)).toBeInTheDocument()
   })
 
-  it('Clear all removes the filter chips and keeps the status tab and the Live data switch', async () => {
+  it('Clear all removes every filter chip, status and data included, and keeps the view', async () => {
     const user = userEvent.setup()
-    const { history } = mount({}, '/artifacts-filters?status=draft&topic=pricing&live=1')
+    const { history } = mount(
+      {},
+      '/artifacts-filters?view=mine&state=Draft&topic=pricing&data=Live%20data',
+    )
     await screen.findByText('Pricing sketch')
-    expect(screen.queryByText('Rough notes')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Clear all' }))
-    await waitFor(() => expect(history.location.search).toBe('?status=draft&live=true'), {
-      timeout: 1500,
-    })
+    await waitFor(() => expect(history.location.search).toBe('?view=mine'), { timeout: 1500 })
   })
 
-  it('Live data is one switch with a count, and turning it on narrows the list', async () => {
+  it('Data filters artifacts that load live data', async () => {
     const user = userEvent.setup()
     const { history } = mount()
     await screen.findByText('Rough notes')
-    const toggle = screen.getByRole('button', { name: 'Uses live data 1' })
-    expect(toggle).toHaveAttribute('aria-pressed', 'false')
-    await user.click(toggle)
-    await waitFor(() => expect(history.location.search).toContain('live=true'))
+    await user.keyboard('f')
+    const menu = await screen.findByRole('menu', { name: 'Filter artifacts' })
+    await user.click(within(menu).getByRole('button', { name: /^Data/ }))
+    await user.click(within(menu).getByRole('checkbox', { name: /^Live data/ }))
+    await waitFor(() => expect(history.location.search).toContain('data=Live+data'))
     expect(screen.queryByText('Rough notes')).not.toBeInTheDocument()
     expect(screen.getByText('Pricing sketch')).toBeInTheDocument()
   })
 
-  it('your tags sit in their own sidebar section and open as their own list', async () => {
+  it('view tabs replace the sidebar and switching view starts from its own filters', async () => {
     const user = userEvent.setup()
-    const { history } = mount()
+    const { history } = mount({}, '/artifacts-filters?topic=pricing')
     await screen.findByText('Rough notes')
-    const tagsToggle = screen
-      .getAllByRole('button', { name: /^Tags/ })
-      .find((b) => b.hasAttribute('aria-expanded')) as HTMLElement
-    expect(tagsToggle).toHaveAttribute('aria-expanded', 'true')
-    await user.click(screen.getAllByRole('link', { name: /^to-read/ })[0] as HTMLElement)
-    await waitFor(() => expect(history.location.search).toContain('tags=to-read'))
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('All I can see')
-    expect(screen.getByText(/Showing the ones you tagged “to-read”/)).toBeInTheDocument()
-    await waitFor(() => expect(listRequests().at(-1)?.get('tag')).toBe('to-read'))
-    await user.click(screen.getAllByRole('link', { name: /^All I can see/ })[0] as HTMLElement)
-    await waitFor(() => expect(history.location.search).not.toContain('tags='))
+    const tabs = screen.getByRole('navigation', { name: 'Views' })
+    expect(within(tabs).getByRole('link', { name: 'All I can see' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+    expect(within(tabs).getByRole('link', { name: 'Design systems' })).toBeInTheDocument()
+    expect(within(tabs).getByRole('link', { name: 'Trash' })).toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: 'Artifacts sections' })).toBeNull()
+    await user.click(within(tabs).getByRole('link', { name: 'Watching' }))
+    await waitFor(() => expect(history.location.search).toBe('?watching=true'))
   })
+
+  it('saves the current filters as a view, reopens it, notices changes and deletes it', async () => {
+    const user = userEvent.setup()
+    const { history } = mount({}, '/artifacts-filters?view=mine&topic=pricing')
+    await screen.findByText('Quarterly review')
+    await user.click(screen.getByRole('button', { name: 'Save as view' }))
+    const form = screen.getByRole('form', { name: 'New view' })
+    expect(
+      within(form).getByText('Saves: My work · Keyword: pricing · Sorted by last edited.'),
+    ).toBeInTheDocument()
+    await user.type(within(form).getByRole('textbox', { name: 'View name' }), 'Pricing work')
+    await user.click(within(form).getByRole('button', { name: 'Create view' }))
+    const tabs = screen.getByRole('navigation', { name: 'Views' })
+    const tab = await within(tabs).findByRole('link', { name: 'Pricing work' })
+    expect(tab).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Pricing work')
+    expect(history.location.search).toMatch(/v=v/)
+    const stored = JSON.parse(
+      window.localStorage.getItem('agnes.artifacts-filters.views.u-me') ?? '[]',
+    ) as { name: string; search: Record<string, string> }[]
+    expect(stored).toEqual([
+      expect.objectContaining({ name: 'Pricing work', search: { view: 'mine', topic: 'pricing' } }),
+    ])
+    expect(screen.queryByRole('button', { name: 'Save view' })).not.toBeInTheDocument()
+    await user.click(within(tabs).getByRole('button', { name: 'New view' }))
+    const second = screen.getByRole('form', { name: 'New view' })
+    await user.type(within(second).getByRole('textbox', { name: 'View name' }), 'pricing WORK')
+    expect(within(second).getByRole('alert')).toHaveTextContent('You already have a view called')
+    expect(within(second).getByRole('button', { name: 'Create view' })).toBeDisabled()
+    await user.click(within(second).getByRole('button', { name: 'Cancel' }))
+    await user.click(screen.getByRole('button', { name: 'Clear Keyword filter' }))
+    expect(await screen.findByRole('button', { name: 'Save view' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await waitFor(() => expect(history.location.search).toContain('topic=pricing'))
+    await user.click(within(tabs).getByRole('link', { name: 'All I can see' }))
+    await waitFor(() => expect(history.location.search).toBe(''))
+    await user.click(within(tabs).getByRole('link', { name: 'Pricing work' }))
+    await waitFor(() => expect(history.location.search).toContain('topic=pricing'))
+    await user.click(within(tabs).getByRole('button', { name: 'Edit view Pricing work' }))
+    await user.click(
+      within(screen.getByRole('form', { name: 'Edit view' })).getAllByRole('button', {
+        name: 'Delete view',
+      })[0] as HTMLElement,
+    )
+    await user.click(
+      within(await screen.findByRole('dialog', { name: 'Delete this view?' })).getByRole('button', {
+        name: 'Delete view',
+      }),
+    )
+    await waitFor(() =>
+      expect(within(tabs).queryByRole('link', { name: 'Pricing work' })).toBeNull(),
+    )
+    expect(history.location.search).toBe('?view=mine')
+  }, 20_000)
 
   it('shows your private tags on the row', async () => {
     mount({

@@ -19,8 +19,13 @@ function ArtifactsFiltersRoute() {
   const search =
     raw.view === 'instance' && !bootstrap.user.is_admin ? { ...raw, view: undefined } : raw
   const navigate = Route.useNavigate()
-  const legacyTag = new URLSearchParams(useLocation().searchStr).has('tag')
-  const rewrite = legacyTag ? JSON.stringify(nextSearch(search)) : null
+  const params = new URLSearchParams(useLocation().searchStr)
+  const legacy =
+    params.has('tag') ||
+    params.has('live') ||
+    params.get('status') === 'final' ||
+    params.get('status') === 'draft'
+  const rewrite = legacy ? JSON.stringify(nextSearch(search)) : null
   useEffect(() => {
     if (rewrite) navigate({ search: JSON.parse(rewrite) as FiltersSearch, replace: true })
   }, [rewrite, navigate])

@@ -3,18 +3,15 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
-import { Activity } from '@keboola/design/icons'
 import {
   FacetChips,
   FacetFilter,
-  FacetToggle,
-  FilterTabs,
   IndexBody,
   SidePanel,
   StateView,
   useFacetMenu,
 } from '../../patterns'
-import { applyFacets, type FacetSelection } from '../../patterns/facets'
+import { appliedCount, applyFacets, chipLabel, type FacetSelection } from '../../patterns/facets'
 import { isNoDefaultChannel } from '../artifacts-preview/api'
 import { FeedbackButton } from '../artifacts-preview/FeedbackButton'
 import { plural } from '../artifacts-preview/format'
@@ -35,9 +32,26 @@ import {
   matchesDesignSystem,
   type DesignSystemRow,
 } from './DesignSystems'
-import { DisplayMenu, groupRows, shows, useDisplay } from './Display'
+import {
+  DEFAULT_DISPLAY,
+  DisplayMenu,
+  GROUP_LABELS,
+  groupRows,
+  shows,
+  useDisplay,
+  type DisplayPrefs,
+} from './Display'
 import { NewMenu, SortMenu } from './Menus'
-import { PlacesNav, type PlaceCounts, type TagCount } from './Places'
+import type { TagCount } from './TagsField'
+import {
+  ViewEditor,
+  ViewTabs,
+  hasViewChanges,
+  sameDisplay,
+  sameSearch,
+  useSavedViews,
+  type SavedView,
+} from './Views'
 import { rowFacets } from './rowFacets'
 import { TagPicker } from './TagsField'
 import {
@@ -45,11 +59,8 @@ import {
   PLACE_TITLES,
   ROW_LIMIT,
   SORT_LABELS,
-  STATUS_LABELS,
   clearFilters,
   currentPageLink,
-  goToPlace,
-  goToTag,
   tagsOf,
   isFiltered,
   isSentToMe,
@@ -65,8 +76,6 @@ import {
 } from './state'
 
 const NARROW_QUERY = '(max-width: 760px)'
-const TWO_COLUMN_MIN = 900
-const NAV_WIDTH = 216
 const COMPACT_TABLE_MAX = 1100
 const SEARCH_DELAY_MS = 300
 const DOCK_MIN = 1100
@@ -128,13 +137,12 @@ function useWidth(ref: { current: HTMLElement | null }): number | null {
   return width
 }
 
-function useFacets(api: FiltersApi, query: FacetQuery, enabled = true) {
+function useFacets(api: FiltersApi, query: FacetQuery) {
   return useQuery({
     queryKey: KEYS.facets(query),
     queryFn: () => api.facets(query),
     placeholderData: keepPreviousData,
     staleTime: 30_000,
-    enabled,
   })
 }
 
@@ -158,7 +166,6 @@ export function ArtifactsFiltersPage({
   const narrow = useNarrow()
   const rootRef = useRef<HTMLDivElement | null>(null)
   const width = useWidth(rootRef)
-  const twoColumn = width === null || width >= TWO_COLUMN_MIN
   const compactTable = width !== null && width < COMPACT_TABLE_MAX
   const docked =
     (width === null || width >= DOCK_MIN) &&
@@ -167,20 +174,38 @@ export function ArtifactsFiltersPage({
   const searchRef = useRef<HTMLInputElement | null>(null)
   const place = placeOf(search)
   const selectedTags = tagsOf(search)
-  const [display, setDisplay] = useDisplay()
-  const tagShortcut = place === 'all' && selectedTags.length === 1 ? selectedTags[0] : undefined
-  const placeTitle = PLACE_TITLES[place]
+  const [baseDisplay, setBaseDisplay] = useDisplay()
+  const savedViews = useSavedViews(me)
+  const activeView = search.v ? savedViews.views.find((v) => v.id === search.v) : undefined
+  const unknownView = Boolean(search.v) && !activeView
+  const [viewDisplay, setViewDisplay] = useState<{ id: string; prefs: DisplayPrefs } | null>(null)
+  const display = activeView
+    ? viewDisplay?.id === activeView.id
+      ? viewDisplay.prefs
+      : activeView.display
+    : baseDisplay
+  const setDisplay = (next: DisplayPrefs) =>
+    activeView ? setViewDisplay({ id: activeView.id, prefs: next }) : setBaseDisplay(next)
+  const viewChanged = activeView
+    ? !sameSearch(search, activeView.search) || !sameDisplay(display, activeView.display)
+    : hasViewChanges(search)
+  const [editor, setEditor] = useState<
+    { mode: 'create' } | { mode: 'edit'; view: SavedView } | null
+  >(null)
+  const placeTitle = activeView?.name ?? PLACE_TITLES[place]
   const tagNames = selectedTags.map((t) => `“${t}”`)
   const tagList =
     tagNames.length <= 1
       ? (tagNames[0] ?? '')
       : `${tagNames.slice(0, -1).join(', ')} ${search.tagmatch === 'any' ? 'or' : 'and'} ${tagNames[tagNames.length - 1]}`
-  const placeLede = tagList
-    ? `${PLACE_DESCRIPTIONS[place]} Showing the ones you tagged ${tagList}.`
-    : PLACE_DESCRIPTIONS[place]
+  const placeLede = activeView
+    ? (activeView.description ?? `A view you saved, starting from ${PLACE_TITLES[place]}.`)
+    : tagList
+      ? `${PLACE_DESCRIPTIONS[place]} Showing the ones you tagged ${tagList}.`
+      : PLACE_DESCRIPTIONS[place]
   const sharedPlace = place === 'shared'
   const patch = (next: Partial<FiltersSearch>, options?: { replace?: boolean }) =>
-    onSearch({ ...search, ...next }, options)
+    onSearch({ ...search, ...(unknownView ? { v: undefined } : {}), ...next }, options)
 
   const [draft, setDraft] = useState(search.q ?? '')
   const latestQ = useRef(search.q)
@@ -257,31 +282,7 @@ export function ArtifactsFiltersPage({
   }, [api])
 
   const allPlace = useFacets(api, { view: 'all', include_trashed: false })
-  const minePlace = useFacets(api, { view: 'mine', include_trashed: false })
-  const watchingPlace = useFacets(api, { view: 'all', include_trashed: false, watching: true })
-  const instancePlace = useFacets(api, { view: 'instance', include_trashed: false }, isAdmin)
-  const sharedPlaceQuery = listQuery({ view: 'shared' })
-  const sharedPlaceList = useQuery({
-    queryKey: KEYS.list(sharedPlaceQuery),
-    queryFn: () => api.list(sharedPlaceQuery),
-    staleTime: 30_000,
-  })
-  const sharedPlaceSent = sharedPlaceList.data?.data.filter(isSentToMe).length
-  const sharedPlaceCount =
-    sharedPlaceSent === undefined
-      ? undefined
-      : (sharedPlaceList.data?.total ?? 0) > ROW_LIMIT
-        ? `${sharedPlaceSent}+`
-        : sharedPlaceSent
   const tags: TagCount[] = allPlace.data?.my_labels ?? []
-  const placeCounts: PlaceCounts = {
-    all: allPlace.data?.total,
-    mine: minePlace.data?.total,
-    shared: sharedPlaceCount,
-    watching: watchingPlace.data?.total,
-    instance: instancePlace.data?.total,
-    trash: allPlace.data?.status.trashed,
-  }
 
   const query = listQuery(search)
   const isDesignSystems = place === 'design-systems'
@@ -297,7 +298,6 @@ export function ArtifactsFiltersPage({
     staleTime: 30_000,
   })
   const allDesignSystems: DesignSystemRow[] = designSystems.data?.data ?? []
-  placeCounts['design-systems'] = designSystems.data?.data.length
   const designSystemRows = allDesignSystems.filter((row) => matchesDesignSystem(row, search.q))
   const examples = useQuery({
     queryKey: KEYS.designSystemExamples,
@@ -319,13 +319,7 @@ export function ArtifactsFiltersPage({
       patch({ tagmatch: match === 'any' ? 'any' : undefined }, { replace: true }),
   })
   const selection = selectionOf(search)
-  const byStatus = (from: ArtifactRowData[], status = search.status) =>
-    status && status !== 'trashed' ? from.filter((r) => r.status === status) : from
-  const isLive = (row: ArtifactRowData) => Boolean(row.data_mode && row.data_mode !== 'none')
-  const byLive = (from: ArtifactRowData[], live = search.live) =>
-    live ? from.filter(isLive) : from
-  const statusRows = byStatus(byLive(baseRows))
-  const rows = applyFacets(statusRows, facets, selection)
+  const rows = applyFacets(baseRows, facets, selection)
   const total = rows.length
   const loading = list.isPending
   const settled = !loading && !list.isPlaceholderData
@@ -334,28 +328,18 @@ export function ArtifactsFiltersPage({
   const invalidFilters =
     listError instanceof ApiError && (listError.status === 400 || listError.status === 422)
   const filtered = isFiltered(search)
-  const onlyTagShortcut = tagShortcut !== undefined && !isFiltered({ ...search, tags: undefined })
   const nothingAtAll = settled && !failed && baseRows.length === 0 && !filtered && place === 'all'
 
-  const facetRows = applyFacets(byLive(baseRows), facets, selection)
-  const liveCount = loading
-    ? undefined
-    : applyFacets(byStatus(baseRows), facets, selection).filter(isLive).length
-  const statusCounts = loading
-    ? undefined
-    : {
-        final: facetRows.filter((r) => r.status === 'final').length,
-        draft: facetRows.filter((r) => r.status === 'draft').length,
-      }
-
-  const placeCount = onlyTagShortcut
-    ? tags.find((t) => t.tag === tagShortcut)?.count
-    : placeCounts[place]
-  const ofTotal = typeof placeCount === 'number' ? placeCount : truncated ? undefined : total
+  const serverNarrowed = listQuery(search).tag !== undefined
+  const placeTotal =
+    sharedPlace || serverNarrowed || list.isPlaceholderData ? undefined : list.data?.total
+  const ofTotal = placeTotal ?? (truncated ? undefined : sharedPlace ? baseRows.length : total)
   const headingCount =
-    filtered && !onlyTagShortcut && ofTotal !== undefined && ofTotal !== total
+    filtered && ofTotal !== undefined && ofTotal !== total
       ? `${total} of ${ofTotal}`
-      : (ofTotal ?? total)
+      : truncated && ofTotal === undefined
+        ? `${total}+`
+        : (ofTotal ?? total)
 
   const setSelection = (next: FacetSelection) => onSearch(withSelection(search, next))
 
@@ -369,27 +353,9 @@ export function ArtifactsFiltersPage({
         return {
           label: `“${f.label}: ${(selection[f.key] ?? []).join(', ')}”`,
           next: withSelection(search, rest),
-          total: applyFacets(statusRows, facets, rest).length,
+          total: applyFacets(baseRows, facets, rest).length,
         }
       }),
-    ...(search.live
-      ? [
-          {
-            label: '“Uses live data”',
-            next: { ...search, live: undefined },
-            total: applyFacets(byStatus(baseRows), facets, selection).length,
-          },
-        ]
-      : []),
-    ...(search.status && search.status !== 'trashed'
-      ? [
-          {
-            label: `“${STATUS_LABELS[search.status]}”`,
-            next: { ...search, status: undefined },
-            total: facetRows.length,
-          },
-        ]
-      : []),
   ]
   const bestRelax = relaxCandidates.filter((c) => c.total > 0).sort((a, b) => b.total - a.total)[0]
 
@@ -527,12 +493,7 @@ export function ArtifactsFiltersPage({
   }
 
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
-  const scopeKey = JSON.stringify([
-    listQuery(search),
-    selectionOf(search),
-    search.status,
-    search.live,
-  ])
+  const scopeKey = JSON.stringify([listQuery(search), selectionOf(search), search.status])
   useEffect(() => {
     setChecked(new Set())
   }, [scopeKey])
@@ -739,16 +700,12 @@ export function ArtifactsFiltersPage({
   }
 
   const emptyState = (): { message: ReactNode; action?: ReactNode } => {
-    if (onlyTagShortcut)
+    if (activeView && !search.q && sameSearch(search, activeView.search))
       return {
-        message: `Nothing you can open is tagged “${tagShortcut}” right now.`,
-        action: (
-          <Button type="button" variant="outline" size="small" onClick={() => onSearch({})}>
-            See all I can see
-          </Button>
-        ),
+        message: `Nothing in “${activeView.name}” right now. Its filters match no artifacts you can open.`,
       }
     if (filtered) {
+      const searchOnly = Boolean(search.q) && appliedCount(selection) === 0
       const what = search.q ? `Nothing matches “${search.q}”` : 'No artifacts match these filters'
       const where = truncated ? `among the first ${ROW_LIMIT} in ${placeTitle}` : `in ${placeTitle}`
       return {
@@ -771,9 +728,13 @@ export function ArtifactsFiltersPage({
               type="button"
               variant="outline"
               size="small"
-              onClick={() => onSearch(clearFilters(search))}
+              onClick={() =>
+                searchOnly
+                  ? onSearch({ ...search, q: undefined, sort: undefined })
+                  : onSearch(clearFilters(search))
+              }
             >
-              Clear all filters
+              {searchOnly ? 'Clear search' : 'Clear all filters'}
             </Button>
           </span>
         ),
@@ -880,24 +841,155 @@ export function ArtifactsFiltersPage({
     )
   }
 
-  const nav = (
-    <PlacesNav
-      active={place}
-      activeTag={tagShortcut}
-      isAdmin={isAdmin}
-      counts={placeCounts}
-      tags={tags}
-      compact={!twoColumn}
-      hrefFor={(target: Place) => searchHref(placeSearch(target))}
-      tagHref={(tag) => searchHref(goToTag({}, tag))}
-      onPlace={(target: Place) =>
-        onSearch(goToPlace(tagShortcut ? { ...search, tags: undefined } : search, target))
-      }
-      onTag={(tag) =>
-        onSearch(tag === tagShortcut ? { ...search, tags: undefined } : goToTag(search, tag))
-      }
+  const placeTabs: Place[] = [
+    'all',
+    'mine',
+    'shared',
+    'watching',
+    ...(isAdmin ? ['instance' as const] : []),
+  ]
+  const openView = (view: SavedView) => {
+    setEditor(null)
+    setViewDisplay(null)
+    onSearch({ ...view.search, v: view.id })
+  }
+  const viewSummary = () => {
+    const filters = facets
+      .filter((f) => (selection[f.key]?.length ?? 0) > 0)
+      .map(
+        (f) =>
+          `${chipLabel(f, selection[f.key]?.length ?? 0)}: ${(selection[f.key] ?? []).join(', ')}`,
+      )
+    const savedSort = search.sort && search.sort !== 'relevance' ? search.sort : 'updated'
+    const hidden = display.hidden.filter((p) => !DEFAULT_DISPLAY.hidden.includes(p)).length
+    const parts = [
+      PLACE_TITLES[place],
+      ...(filters.length > 0 ? filters : ['no filters']),
+      `Sorted by ${SORT_LABELS[savedSort].toLowerCase()}`,
+      display.group === 'none' ? null : `Grouped by ${GROUP_LABELS[display.group].toLowerCase()}`,
+      hidden > 0 ? `${plural(hidden, 'field')} hidden` : null,
+    ].filter(Boolean)
+    return `Saves: ${parts.join(' · ')}.${search.q ? ' Your search is not saved.' : ''}`
+  }
+  const focusActiveTab = () =>
+    window.setTimeout(() => {
+      document.querySelector<HTMLElement>('nav[aria-label="Views"] [aria-current="page"]')?.focus()
+    }, 0)
+  const createView = (draft: { name: string; description?: string }) => {
+    const { view, stored } = savedViews.create(draft, search, display)
+    setEditor(null)
+    setViewDisplay(null)
+    onSearch({ ...view.search, v: view.id, q: search.q, sel: search.sel })
+    focusActiveTab()
+    if (stored)
+      toast.success(`Saved the view “${view.name}”`, {
+        description: 'It stays in this browser for now.',
+      })
+    else
+      toast.error(`“${view.name}” could not be stored`, {
+        description: 'This browser blocks saving, so the view lasts until you reload.',
+      })
+  }
+  const saveActiveView = () => {
+    if (!activeView) return
+    savedViews.update(activeView.id, { search, display })
+    setViewDisplay(null)
+    onSearch({ ...search, v: activeView.id })
+    toast.success(`Updated the view “${activeView.name}”`)
+  }
+  const resetActiveView = () => {
+    if (!activeView) return
+    setViewDisplay(null)
+    onSearch({ ...activeView.search, v: activeView.id, q: search.q, sel: search.sel })
+  }
+  const viewTabs = (
+    <ViewTabs
+      places={placeTabs}
+      utilities={['design-systems', 'trash']}
+      activePlace={place}
+      activeViewId={activeView?.id ?? null}
+      views={savedViews.views}
+      hrefFor={(target) => searchHref(placeSearch(target))}
+      viewHref={(view) => searchHref({ ...view.search, v: view.id })}
+      onPlace={(target) => {
+        setEditor(null)
+        onSearch(placeSearch(target))
+      }}
+      onView={openView}
+      onNew={isDesignSystems || place === 'trash' ? undefined : () => setEditor({ mode: 'create' })}
+      inlineLimit={narrow || docked ? 0 : width !== null && width >= 1300 ? 2 : 1}
+      compact={docked}
+      onEdit={(view) => setEditor({ mode: 'edit', view })}
     />
   )
+  const viewEditor = editor ? (
+    <ViewEditor
+      key={editor.mode === 'edit' ? editor.view.id : 'new'}
+      mode={editor.mode}
+      initial={
+        editor.mode === 'edit'
+          ? { name: editor.view.name, description: editor.view.description }
+          : { name: '' }
+      }
+      summary={editor.mode === 'edit' ? 'Changes the name and description only.' : viewSummary()}
+      takenNames={savedViews.views.map((v) => v.name)}
+      onCancel={() => {
+        setEditor(null)
+        focusActiveTab()
+      }}
+      onSubmit={(draft) => {
+        if (editor.mode === 'create') return createView(draft)
+        savedViews.update(editor.view.id, { name: draft.name, description: draft.description })
+        setEditor(null)
+        focusActiveTab()
+      }}
+      onDelete={
+        editor.mode === 'edit'
+          ? () => {
+              const name = editor.view.name
+              savedViews.remove(editor.view.id)
+              setEditor(null)
+              setViewDisplay(null)
+              onSearch(placeSearch(placeOf(editor.view.search)))
+              toast.success(`Deleted the view “${name}”`)
+              focusActiveTab()
+            }
+          : undefined
+      }
+    />
+  ) : null
+  const viewActions =
+    !isDesignSystems && place !== 'trash' && viewChanged && !editor ? (
+      <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1">
+        {activeView ? (
+          <>
+            <Button type="button" variant="invisible" size="small" onClick={resetActiveView}>
+              Reset
+            </Button>
+            <Button
+              type="button"
+              variant="invisible"
+              size="small"
+              onClick={() => setEditor({ mode: 'create' })}
+            >
+              Save as new view
+            </Button>
+            <Button type="button" variant="outline" size="small" onClick={saveActiveView}>
+              Save view
+            </Button>
+          </>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            size="small"
+            onClick={() => setEditor({ mode: 'create' })}
+          >
+            Save as view
+          </Button>
+        )}
+      </span>
+    ) : null
 
   const drawerOpen = Boolean(search.sel) && !isDesignSystems
   const renderDrawer = (inSheet: boolean) =>
@@ -1042,12 +1134,6 @@ export function ArtifactsFiltersPage({
       </div>
     ) : null
 
-  const statusTabs = [
-    { value: 'all', label: 'All', count: statusCounts && statusCounts.final + statusCounts.draft },
-    { value: 'final', label: STATUS_LABELS.final, count: statusCounts?.final },
-    { value: 'draft', label: STATUS_LABELS.draft, count: statusCounts?.draft },
-  ]
-
   return (
     <TooltipProvider>
       <div
@@ -1058,33 +1144,12 @@ export function ArtifactsFiltersPage({
         <div
           className="tw:grid tw:items-start"
           style={{
-            gridTemplateColumns: twoColumn
-              ? `${NAV_WIDTH}px minmax(0, 1fr)${docked ? ` ${DRAWER_WIDTH}px` : ''}`
-              : 'minmax(0, 1fr)',
+            gridTemplateColumns: `minmax(0, 1fr)${docked ? ` ${DRAWER_WIDTH}px` : ''}`,
             columnGap: 32,
             rowGap: 16,
             marginBottom: 'calc(-1 * var(--space-10))',
           }}
         >
-          {twoColumn ? (
-            <aside
-              aria-label="Artifacts sections"
-              className="tw:sticky tw:top-0 tw:overflow-y-auto"
-              style={{
-                height: '100vh',
-                marginLeft: 'calc(-1 * var(--space-4))',
-                marginTop: 'calc(-1 * var(--space-4))',
-                padding: 'var(--space-4) var(--space-2)',
-                borderRight: `1px solid ${T.border}`,
-              }}
-            >
-              {nav}
-            </aside>
-          ) : (
-            <div className="tw:@container/section-nav" style={{ maxWidth: 600, width: '100%' }}>
-              {nav}
-            </div>
-          )}
           <div className="tw:min-w-0" style={{ maxWidth: 'var(--width-wide)' }}>
             <div
               className="tw:mb-4 tw:flex tw:items-center tw:justify-between tw:gap-2 tw:text-xs"
@@ -1107,7 +1172,7 @@ export function ArtifactsFiltersPage({
                   {placeTitle}
                   {(isDesignSystems ? designSystems.isSuccess : settled && !failed) && (
                     <span
-                      className="tw:text-base tw:font-medium tw:tabular-nums"
+                      className="tw:whitespace-nowrap tw:text-base tw:font-medium tw:tabular-nums"
                       style={{ color: T.textMuted }}
                     >
                       {isDesignSystems
@@ -1118,7 +1183,13 @@ export function ArtifactsFiltersPage({
                     </span>
                   )}
                 </h1>
-                <p className="page-lede">{placeLede}</p>
+                <p
+                  className="page-lede tw:line-clamp-2"
+                  title={activeView?.description}
+                  style={{ overflowWrap: 'anywhere' }}
+                >
+                  {placeLede}
+                </p>
               </div>
               {isDesignSystems
                 ? narrow && (
@@ -1140,6 +1211,8 @@ export function ArtifactsFiltersPage({
                     />
                   )}
             </div>
+            {viewTabs}
+            {viewEditor}
             {isDesignSystems && (
               <>
                 <div className="fbar fbar--ranked" role="group" aria-label="Find design systems">
@@ -1220,18 +1293,11 @@ export function ArtifactsFiltersPage({
                   <FacetFilter
                     label="Filter artifacts"
                     facets={facets}
-                    rows={statusRows}
+                    rows={baseRows}
                     selection={selection}
                     onChange={setSelection}
                     menu={menu}
                     counts
-                  />
-                  <FacetToggle
-                    label="Uses live data"
-                    icon={<Activity aria-hidden />}
-                    pressed={Boolean(search.live)}
-                    count={liveCount}
-                    onChange={(pressed) => patch({ live: pressed || undefined })}
                   />
                   <span className="fbar__end tw:flex tw:items-center tw:gap-2">
                     <SortMenu search={search} compact={docked || narrow} onPatch={patch} />
@@ -1246,21 +1312,24 @@ export function ArtifactsFiltersPage({
                     )}
                   </span>
                 </div>
-                <FacetChips
-                  facets={facets}
-                  selection={selection}
-                  onChange={setSelection}
-                  onEdit={menu.openAt}
-                />
-                {place !== 'trash' && (
-                  <FilterTabs
-                    label="Status"
-                    tabs={statusTabs}
-                    value={search.status ?? 'all'}
-                    onChange={(next) =>
-                      patch({ status: next === 'all' ? undefined : (next as 'final' | 'draft') })
+                {(appliedCount(selection) > 0 || viewActions) && (
+                  <div
+                    className={
+                      narrow
+                        ? 'tw:flex tw:flex-col tw:items-start tw:gap-2'
+                        : 'tw:flex tw:flex-wrap tw:items-start tw:justify-between tw:gap-2'
                     }
-                  />
+                  >
+                    <div className="tw:min-w-0 tw:flex-1">
+                      <FacetChips
+                        facets={facets}
+                        selection={selection}
+                        onChange={setSelection}
+                        onEdit={menu.openAt}
+                      />
+                    </div>
+                    {viewActions}
+                  </div>
                 )}
               </>
             )}

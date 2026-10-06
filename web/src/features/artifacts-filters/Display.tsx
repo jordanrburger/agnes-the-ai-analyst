@@ -60,20 +60,30 @@ const GROUPINGS: { value: Grouping; label: string }[] = [
   { value: 'edited', label: 'Last edited' },
 ]
 
+export const GROUP_LABELS = Object.fromEntries(GROUPINGS.map((g) => [g.value, g.label])) as Record<
+  Grouping,
+  string
+>
+
 const GROUP_ITEMS: SelectItem[] = GROUPINGS.map((g) => ({ value: g.value, label: g.label }))
 
 const STORAGE_KEY = 'agnes.artifacts-filters.display'
 
+export function parseDisplay(value: unknown): DisplayPrefs {
+  if (!value || typeof value !== 'object') return DEFAULT_DISPLAY
+  const parsed = value as { group?: unknown; hidden?: unknown }
+  const group = GROUPINGS.find((g) => g.value === parsed.group)?.value ?? DEFAULT_DISPLAY.group
+  const raw = parsed.hidden
+  const hidden = Array.isArray(raw)
+    ? PROPERTIES.filter((p) => raw.includes(p))
+    : DEFAULT_DISPLAY.hidden
+  return { group, hidden }
+}
+
 export function readDisplay(): DisplayPrefs {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (!raw) return DEFAULT_DISPLAY
-    const parsed = JSON.parse(raw) as Partial<DisplayPrefs>
-    const group = GROUPINGS.find((g) => g.value === parsed.group)?.value ?? DEFAULT_DISPLAY.group
-    const hidden = Array.isArray(parsed.hidden)
-      ? PROPERTIES.filter((p) => parsed.hidden?.includes(p))
-      : DEFAULT_DISPLAY.hidden
-    return { group, hidden }
+    return raw ? parseDisplay(JSON.parse(raw)) : DEFAULT_DISPLAY
   } catch {
     return DEFAULT_DISPLAY
   }

@@ -6,8 +6,6 @@ import { editedBuckets, rowFacets } from './rowFacets'
 import {
   clearFilters,
   currentPageLink,
-  goToPlace,
-  goToTag,
   isFiltered,
   isSentToMe,
   listQuery,
@@ -33,7 +31,7 @@ describe('validateSearch', () => {
       }),
     ).toEqual({
       view: 'shared',
-      status: 'final',
+      state: 'Final',
       q: 'pricing',
       owner: 'Priya Raman,You',
       sort: 'title',
@@ -49,10 +47,22 @@ describe('validateSearch', () => {
     })
   })
 
-  it('reads live=1 and the older data=Live data links as the Live data switch', () => {
-    expect(validateSearch({ live: '1' })).toEqual({ live: true })
-    expect(validateSearch({ data: 'Live data' })).toEqual({ live: true })
-    expect(nextSearch({ data: 'Static', live: true } as never)).toEqual({ live: true })
+  it('reads status and live data links, old and new, as filters', () => {
+    expect(validateSearch({ live: '1' })).toEqual({ data: 'Live data' })
+    expect(validateSearch({ data: 'Live data,Static' })).toEqual({ data: 'Live data,Static' })
+    expect(validateSearch({ status: 'final' })).toEqual({ state: 'Final' })
+    expect(validateSearch({ state: 'Draft', status: 'final' })).toEqual({ state: 'Draft,Final' })
+    expect(validateSearch({ view: 'trash', state: 'Draft' })).toEqual({ status: 'trashed' })
+    expect(nextSearch({ live: true, data: 'Static' } as never)).toEqual({ data: 'Static' })
+  })
+
+  it('ignores status values that are not a status', () => {
+    expect(validateSearch({ status: 'constructor' })).toEqual({})
+    expect(validateSearch({ status: '__proto__' })).toEqual({})
+  })
+
+  it('keeps the saved view a link names', () => {
+    expect(validateSearch({ v: 'v123', view: 'mine' })).toEqual({ view: 'mine', v: 'v123' })
   })
 
   it('treats design systems as a place with only a search', () => {
@@ -61,10 +71,6 @@ describe('validateSearch', () => {
       q: 'memo',
     })
     expect(placeOf({ view: 'design-systems' })).toBe('design-systems')
-    expect(goToPlace({ q: 'pipeline', topic: 'x' }, 'design-systems')).toEqual({
-      view: 'design-systems',
-    })
-    expect(goToPlace({ view: 'design-systems', q: 'memo' }, 'mine')).toEqual({ view: 'mine' })
   })
 
   it('treats tags as a filter of several values, matching all of them unless asked for any', () => {
@@ -76,16 +82,6 @@ describe('validateSearch', () => {
     })
     expect(validateSearch({ tagmatch: 'any' })).toEqual({ tagmatch: 'any' })
     expect(validateSearch({ tag: 'a,b' })).toEqual({ tags: 'a\\,b' })
-    expect(goToTag({ view: 'mine', topic: 'x', live: true }, 'to-read')).toEqual({
-      tags: 'to-read',
-      topic: 'x',
-      live: true,
-    })
-    expect(goToPlace({ tags: 'to-read', q: 'x' }, 'watching')).toEqual({
-      watching: true,
-      tags: 'to-read',
-      q: 'x',
-    })
     expect(listQuery({ tags: 'to-read' }).tag).toBe('to-read')
     expect(listQuery({ tags: 'a,b' }).tag).toBe('a')
     expect(listQuery({ tags: 'a,b', tagmatch: 'any' }).tag).toBeUndefined()
@@ -103,26 +99,10 @@ describe('validateSearch', () => {
 describe('places', () => {
   it('derives where you are from the URL', () => {
     expect(placeOf({})).toBe('all')
-    expect(placeOf({ view: 'mine', status: 'draft' })).toBe('mine')
+    expect(placeOf({ view: 'mine', state: 'Draft' })).toBe('mine')
     expect(placeOf({ view: 'shared' })).toBe('shared')
     expect(placeOf({ watching: true })).toBe('watching')
     expect(placeOf({ status: 'trashed' })).toBe('trash')
-  })
-
-  it('moving between places keeps your filters, except ones that cannot match there', () => {
-    expect(goToPlace({ q: 'x', topic: 'pricing', status: 'draft' }, 'mine')).toEqual({
-      view: 'mine',
-      q: 'x',
-      topic: 'pricing',
-      status: 'draft',
-    })
-    expect(goToPlace({ owner: 'You,Priya Raman' }, 'shared')).toEqual({
-      view: 'shared',
-      owner: 'Priya Raman',
-    })
-    expect(goToPlace({ owner: 'Priya Raman' }, 'mine')).toEqual({ view: 'mine' })
-    expect(goToPlace({ status: 'final' }, 'trash')).toEqual({ status: 'trashed' })
-    expect(goToPlace({ status: 'trashed' }, 'all')).toEqual({})
   })
 })
 
@@ -134,7 +114,7 @@ describe('sorting and loading', () => {
   })
 
   it('asks the server only for the place and the search, and filters the rest in the browser', () => {
-    expect(listQuery({ view: 'mine', topic: 'pricing', status: 'draft', q: 'x' })).toEqual({
+    expect(listQuery({ view: 'mine', topic: 'pricing', state: 'Draft', q: 'x' })).toEqual({
       view: 'mine',
       include_trashed: false,
       q: 'x',
@@ -152,8 +132,8 @@ describe('sorting and loading', () => {
 
 describe('filters', () => {
   it('maps the URL to a multi-value selection and back', () => {
-    const sel = selectionOf({ owner: 'You,Priya Raman', live: true })
-    expect(sel).toEqual({ owner: ['You', 'Priya Raman'] })
+    const sel = selectionOf({ owner: 'You,Priya Raman', data: 'Live data' })
+    expect(sel).toEqual({ data: ['Live data'], owner: ['You', 'Priya Raman'] })
     expect(withSelection({ view: 'mine' }, { topic: ['a', 'b'] })).toMatchObject({
       view: 'mine',
       topic: 'a,b',
@@ -171,7 +151,7 @@ describe('filters', () => {
       sort: 'title',
     })
     expect(isFiltered({ status: 'trashed' })).toBe(false)
-    expect(isFiltered({ status: 'draft' })).toBe(true)
+    expect(isFiltered({ state: 'Draft' })).toBe(true)
     expect(isFiltered({ edited: 'Today' })).toBe(true)
   })
 
@@ -214,7 +194,9 @@ describe('links', () => {
     expect(currentPageLink({ view: 'mine', topic: 'pricing', watching: true })).toBe(
       '/artifacts?view=mine&keyword=pricing&watching=1',
     )
-    expect(currentPageLink({ topic: 'a,b', tags: 'x', live: true })).toBe('/artifacts?tag=x&live=1')
+    expect(currentPageLink({ topic: 'a,b', tags: 'x', data: 'Live data' })).toBe(
+      '/artifacts?tag=x&live=1',
+    )
     expect(searchHref({ watching: true })).toBe('/artifacts-filters?watching=true')
     expect(searchHref({})).toBe('/artifacts-filters')
   })

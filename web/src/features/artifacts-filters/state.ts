@@ -2,7 +2,6 @@ import type { FacetSelection } from '../../patterns/facets'
 import type { ArtifactRowData, ListQuery } from '../artifacts-preview/types'
 
 export type Scope = 'all' | 'mine' | 'shared' | 'instance'
-export type Status = 'final' | 'draft' | 'trashed'
 export type Sort = 'updated' | 'created' | 'title' | 'opens' | 'relevance'
 export type Place = 'all' | 'mine' | 'shared' | 'watching' | 'trash' | 'instance' | 'design-systems'
 
@@ -10,6 +9,8 @@ export const DESIGN_SYSTEMS_VIEW = 'design-systems'
 
 export const FACET_KEYS = [
   'tags',
+  'state',
+  'data',
   'owner',
   'agent',
   'topic',
@@ -21,11 +22,11 @@ export type FacetKey = (typeof FACET_KEYS)[number]
 
 export type FiltersSearch = {
   view?: Exclude<Scope, 'all'> | typeof DESIGN_SYSTEMS_VIEW
-  status?: Status
+  status?: 'trashed'
   q?: string
   watching?: boolean
   tagmatch?: 'any'
-  live?: boolean
+  v?: string
   sel?: string
   sort?: Sort
 } & Partial<Record<FacetKey, string>>
@@ -51,11 +52,6 @@ export const PLACE_DESCRIPTIONS: Record<Place, string> = {
     'A design system gives artifacts a consistent look: colours, type and components, with a style guide.',
 }
 
-export const STATUS_LABELS: Record<Exclude<Status, 'trashed'>, string> = {
-  final: 'Final',
-  draft: 'Drafts',
-}
-
 export const SORT_LABELS: Record<Sort, string> = {
   updated: 'Last edited',
   created: 'Created',
@@ -67,9 +63,11 @@ export const SORT_LABELS: Record<Sort, string> = {
 export const ROW_LIMIT = 200
 export const YOU = 'You'
 export const LIVE_DATA = 'Live data'
+export const STATIC_DATA = 'Static'
+export const DRAFT = 'Draft'
+export const FINAL = 'Final'
 
 const SCOPES: readonly Exclude<Scope, 'all'>[] = ['mine', 'shared', 'instance']
-const STATUSES: readonly Status[] = ['final', 'draft', 'trashed']
 const SORTS: readonly Sort[] = ['updated', 'created', 'title', 'opens', 'relevance']
 
 function text(raw: unknown): string | undefined {
@@ -122,31 +120,45 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
   const out: FiltersSearch = {}
   const view = SCOPES.find((s) => s === raw.view)
   if (view) out.view = view
-  const status = raw.view === 'trash' ? 'trashed' : STATUSES.find((s) => s === raw.status)
-  if (status) out.status = status
+  if (raw.view === 'trash' || raw.status === 'trashed') out.status = 'trashed'
   const q = text(raw.q)
   if (q) out.q = q
   for (const key of FACET_KEYS) {
     const values = splitValues(raw[key])
-    const legacy = key === 'tags' ? text(raw.tag) : undefined
+    const legacy =
+      key === 'tags'
+        ? text(raw.tag)
+        : key === 'state'
+          ? raw.status === 'draft'
+            ? DRAFT
+            : raw.status === 'final'
+              ? FINAL
+              : undefined
+          : key === 'data' && flag(raw.live)
+            ? LIVE_DATA
+            : undefined
     if (legacy && !values.includes(legacy)) values.push(legacy)
     const joined = joinValues(values)
     if (joined) out[key] = joined
   }
   if (raw.tagmatch === 'any') out.tagmatch = 'any'
-  if (flag(raw.live) || splitValues(raw.data).includes(LIVE_DATA)) out.live = true
+  const v = text(raw.v)
+  if (v) out.v = v
   const sel = text(raw.sel)
   if (sel) out.sel = sel
   if (flag(raw.watching)) out.watching = true
   const sort = SORTS.find((s) => s === raw.sort)
   if (sort && (sort !== 'relevance' || out.q)) out.sort = sort
-  if (out.status === 'trashed') delete out.view
+  if (out.status === 'trashed') {
+    delete out.view
+    delete out.state
+  }
   if (out.view || out.status === 'trashed') delete out.watching
   if (out.view === 'mine') delete out.owner
   return out
 }
 
-const LEGACY_KEYS = new Set(['made_by', 'data'])
+const LEGACY_KEYS = new Set(['made_by', 'live', 'tag'])
 
 export function nextSearch(next: FiltersSearch): FiltersSearch {
   return validateSearch(
@@ -198,31 +210,6 @@ export function withSelection(search: FiltersSearch, sel: FacetSelection): Filte
   return next
 }
 
-export function goToPlace(search: FiltersSearch, place: Place): FiltersSearch {
-  if (place === 'design-systems' || placeOf(search) === 'design-systems') return placeSearch(place)
-  const sel = { ...selectionOf(search) }
-  if (place === 'shared' && sel.owner) sel.owner = sel.owner.filter((v) => v !== YOU)
-  const keep = withSelection(
-    {
-      q: search.q,
-      live: search.live,
-      tagmatch: search.tagmatch,
-      sort: search.sort,
-      status: search.status === 'trashed' || place === 'trash' ? undefined : search.status,
-    },
-    sel,
-  )
-  return validateSearch({ ...keep, ...placeSearch(place) } as Record<string, unknown>)
-}
-
-export function goToTag(search: FiltersSearch, tag: string): FiltersSearch {
-  return validateSearch({
-    ...goToPlace(search, 'all'),
-    tags: joinValues([tag]),
-    tagmatch: undefined,
-  } as Record<string, unknown>)
-}
-
 export function tagsOf(search: FiltersSearch): string[] {
   return splitValues(search.tags)
 }
@@ -255,18 +242,14 @@ export function listQuery(search: FiltersSearch): ListQuery {
 export function clearFilters(search: FiltersSearch): FiltersSearch {
   return {
     ...placeSearch(placeOf(search)),
+    v: search.v,
     sel: search.sel,
     sort: search.sort === 'relevance' ? undefined : search.sort,
   }
 }
 
 export function isFiltered(search: FiltersSearch): boolean {
-  return Boolean(
-    search.q ||
-    search.live ||
-    FACET_KEYS.some((key) => search[key]) ||
-    (search.status && search.status !== 'trashed'),
-  )
+  return Boolean(search.q || FACET_KEYS.some((key) => search[key]))
 }
 
 export function isSentToMe(
@@ -279,13 +262,16 @@ export function currentPageLink(search: FiltersSearch): string {
   const params = new URLSearchParams()
   if (search.view) params.set('view', search.view)
   if (search.status) params.set('status', search.status)
+  const state = splitValues(search.state)
+  if (state.length === 1) params.set('status', state[0]!.toLowerCase())
   if (search.q) params.set('q', search.q)
   const tags = tagsOf(search)
   if (tags.length === 1) params.set('tag', tags[0]!)
   const topic = splitValues(search.topic)
   if (topic.length === 1) params.set('keyword', topic[0]!)
   if (search.watching) params.set('watching', '1')
-  if (search.live) params.set('live', '1')
+  const data = splitValues(search.data)
+  if (data.length === 1 && data[0] === LIVE_DATA) params.set('live', '1')
   const qs = params.toString()
   return qs ? `/artifacts?${qs}` : '/artifacts'
 }
