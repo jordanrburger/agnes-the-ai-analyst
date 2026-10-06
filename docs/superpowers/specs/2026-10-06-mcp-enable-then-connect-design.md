@@ -30,7 +30,7 @@ A **Member Access** is a standing rule on one MCP source: these groups get every
 
 - One row per source in a new Postgres-only table `mcp_source_member_access`: `source_id` (FK `mcp_sources.id`, cascade), `allow_writes` (bool, default false), `updated_by`, `updated_at`.
 - The groups are not stored on the row. They are the source's `mcp_source` resource grants (`resource_grants`, `ResourceType.MCP_SOURCE`), the existing "who may see this server" knob. Setting Member Access replaces that grant set with exactly the chosen groups.
-- Tool grants are derived and kept in step: for every enabled tool of the source and every Member Access group, a `tool_grants` row exists; `allow_mutating` is true exactly when the tool is mutating and `allow_writes` is on. Groups removed from the Member Access lose the tool grants it gave them. Grants to groups the Member Access never named are left alone.
+- Tool grants are derived and kept in step: for every enabled tool of the source and every Member Access group, a `tool_grants` row exists; `allow_mutating` is true exactly when the tool is mutating and `allow_writes` is on. A group that loses the source's grant loses its tool grants on that source. Tool grants to groups that never held the source's grant are left alone.
 - A source without a Member Access row behaves exactly as today. Nothing is migrated or backfilled: legacy sources whose tools were deliberately never granted stay that way.
 
 ### Tools are found when the first person connects
@@ -80,7 +80,7 @@ Off by default. One switch per source (`allow_writes`) turns every write tool on
 ## S1 build order
 
 1. Alembic revision `mcp_source_member_access`, SQLAlchemy model, PG-only repository + registry entry.
-2. `src/mcp_member_access.py`: read/apply Member Access, sync tool grants, discover-and-register.
+2. `app/services/mcp_member_access.py`: read/apply Member Access, sync tool grants, discover-and-register.
 3. Admin endpoints + typed models; audit catalog + posture; API reference; OpenAPI snapshot; smoke list; triple-surface classification.
 4. Hooks: OAuth callback, `set_my_secret`, and `PUT member-access`.
 5. Visibility: `_require_source_grant`, `connection_statuses`.

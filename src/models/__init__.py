@@ -110,6 +110,7 @@ from src.models.mcp import (
     ToolGrant,
     ToolRegistry,
 )
+from src.models.mcp_source_member_access import MCPSourceMemberAccess
 from src.models.memory_detection_runs import MemoryDetectionRun
 from src.models.memory_signals import MemorySignal, MemorySignalCapture
 from src.models.misc import (
@@ -298,6 +299,7 @@ __all__ = [
     "MCPOAuthFlow",
     "MCPSecret",
     "MCPSource",
+    "MCPSourceMemberAccess",
     "MCPSourceOAuthClient",
     "MCPUserOAuthToken",
     "MCPUserSecret",

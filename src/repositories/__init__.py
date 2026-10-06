@@ -264,6 +264,7 @@ __all__ = [
     "session_saved_views_repo",
     # Unattended tool approvals per agent (0149_agent_tool_approvals) — Postgres-only
     "agent_tool_approvals_repo",
+    "mcp_source_member_access_repo",
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
     "agent_execution_profiles_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
@@ -988,6 +989,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # POSTGRES-ONLY under the A3 ratchet.
     "agent_tool_approvals": {
         PG: ("src.repositories.agent_tool_approvals_pg", "AgentToolApprovalsPgRepository"),
+    },
+    "mcp_source_member_access": {
+        PG: ("src.repositories.mcp_source_member_access_pg", "MCPSourceMemberAccessPgRepository"),
     },
     # Per-agent execution profiles (0151_agent_execution_profiles) —
     # POSTGRES-ONLY under the A3 ratchet.
@@ -1731,6 +1735,10 @@ def session_saved_views_repo() -> Any:
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
 def agent_tool_approvals_repo() -> Any:
     return _build("agent_tool_approvals")
+
+
+def mcp_source_member_access_repo() -> Any:
+    return _build("mcp_source_member_access")
 
 
 # Per-agent execution profiles (0151_agent_execution_profiles) — POSTGRES-ONLY.

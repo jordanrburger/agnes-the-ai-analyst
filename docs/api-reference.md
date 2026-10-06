@@ -1245,6 +1245,7 @@ see `src/mcp_catalog.py`). Connecting itself still goes through the existing
 - /api/admin/mcp-tools/{tool_id}/projection-map
 - /api/admin/mcp-sources/{source_id}/grants
 - /api/admin/mcp-sources/{source_id}/grants/{group_id}
+- /api/admin/mcp-sources/{source_id}/member-access
 
 `PUT …/mcp-tools/{tool_id}/projection-map` records which of a lister tool's
 columns carry an app's id, URL and name; an empty body clears it and restores
@@ -1279,6 +1280,21 @@ tools, and returns `granted` / `already_granted` / `total` separately — "grant
 0 of 37" and "granted 37 of 37" are different news. CLI: `agnes admin mcp source
 grant <src> --group <id> [--revoke]`. Not MCP-exposed: a tool an agent can call
 that widens which tools a group may call is a privilege-escalation seam.
+
+`PUT …/mcp-sources/{source_id}/member-access` enables a source for groups:
+body `{group_ids, allow_writes}`. It replaces the source's `mcp_source` grants
+with exactly those groups, grants them every enabled tool (write tools only
+when `allow_writes` is true), and keeps doing so for tools found later — the
+first time a member stores a token or completes an OAuth sign-in, Agnes lists
+the source's tools under that member's credential and registers the new ones.
+Discovery only adds: it never re-enables a disabled tool or changes an existing
+one. Members of those groups see the source on My connections and may connect
+before any tool exists. The response reports the access, the tool grants
+`added` / `updated` / `removed`, and whether tools were listed now. `GET`
+reads it; `DELETE` stops granting future tools and keeps grants already
+written. Postgres only (typed 501 on the DuckDB app-state backend). CLI:
+`agnes admin mcp source member-access show|set|clear <src>`. Not MCP-exposed,
+for the same reason as the source-wide grant.
 
 ### `/api/admin/memory-domains` — Knowledge domain management (admin)
 

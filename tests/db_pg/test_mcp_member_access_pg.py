@@ -1,0 +1,387 @@
+from __future__ import annotations
+
+import pytest
+
+SOURCE_ID = "src_tracker"
+
+
+def _h(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _url(source_id: str = SOURCE_ID) -> str:
+    return f"/api/admin/mcp-sources/{source_id}/member-access"
+
+
+def _seed_source(*, source_id: str = SOURCE_ID, scope: str = "per_user", auth_method: str = "bearer") -> None:
+    from src.mcp_source_grants import ensure_default_mcp_source_grant
+    from src.repositories import mcp_sources_repo
+
+    mcp_sources_repo().upsert(
+        id=source_id,
+        name=source_id.replace("src_", ""),
+        transport="http",
+        url="https://mcp.example.com/mcp",
+        auth_method=auth_method,
+        scope=scope,
+    )
+    ensure_default_mcp_source_grant(source_id)
+
+
+def _group(name: str, *members: str) -> str:
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    group = user_groups_repo().create(name=name, created_by="admin1")
+    for user_id in members:
+        user_group_members_repo().add_member(user_id, group["id"], source="admin", added_by="admin1")
+    return group["id"]
+
+
+def _tool(name: str, *, read_only: bool) -> dict:
+    return {"name": name, "description": f"{name} tool", "input_schema": {"type": "object"}, "read_only": read_only}
+
+
+@pytest.fixture
+def upstream(monkeypatch):
+    calls: list[str | None] = []
+    state = {"tools": [_tool("search_issues", read_only=True), _tool("create_issue", read_only=False)]}
+
+    async def _introspect(src, *, caller_user_id=None):
+        calls.append(caller_user_id)
+        if isinstance(state["tools"], Exception):
+            raise state["tools"]
+        return list(state["tools"])
+
+    async def _allowed(src):
+        return True
+
+    monkeypatch.setattr("connectors.mcp.extractor.introspect_source_async", _introspect)
+    monkeypatch.setattr("app.services.mcp_member_access._dial_allowed", _allowed)
+    return {"calls": calls, "state": state}
+
+
+@pytest.fixture
+def vault(monkeypatch):
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+
+
+@pytest.fixture
+def pg(seeded_app_both, vault):
+    if seeded_app_both["backend"] != "pg":
+        pytest.skip("mcp_source_member_access is Postgres-only")
+    return seeded_app_both
+
+
+def _grants(source_id: str = SOURCE_ID) -> dict[str, dict[str, bool]]:
+    from src.repositories import tool_registry_repo
+
+    repo = tool_registry_repo()
+    return {
+        t["original_name"]: {g["group_id"]: g["allow_mutating"] for g in repo.grant_rows_for_tool(t["tool_id"])}
+        for t in repo.list_for_source(source_id)
+    }
+
+
+def _source_grant_groups(source_id: str = SOURCE_ID) -> set[str]:
+    from src.repositories import resource_grants_repo
+
+    return {
+        r["group_id"]
+        for r in resource_grants_repo().list_all(resource_type="mcp_source")
+        if r["resource_id"] == source_id
+    }
+
+
+class TestDuckDbFailsClean:
+    def test_routes_answer_the_typed_501(self, seeded_app_both):
+        if seeded_app_both["backend"] != "duckdb":
+            pytest.skip("DuckDB half")
+        _seed_source()
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        for resp in (
+            c.get(_url(), headers=_h(token)),
+            c.put(_url(), json={"group_ids": ["x"]}, headers=_h(token)),
+            c.delete(_url(), headers=_h(token)),
+        ):
+            assert resp.status_code == 501, resp.text
+            assert resp.json()["error"] == "requires_postgres_backend"
+
+    def test_storing_a_token_still_works_without_the_feature(self, seeded_app_both, vault, upstream):
+        if seeded_app_both["backend"] != "duckdb":
+            pytest.skip("DuckDB half")
+        _seed_source()
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        r = c.put(f"/api/mcp/sources/{SOURCE_ID}/my-secret", json={"value": "tok"}, headers=_h(token))
+        assert r.status_code == 204, r.text
+        assert upstream["calls"] == []
+
+
+class TestAccessRules:
+    def test_only_admins_reach_the_routes(self, pg):
+        _seed_source()
+        c, token = pg["client"], pg["analyst_token"]
+        assert c.get(_url(), headers=_h(token)).status_code == 403
+        assert c.put(_url(), json={"group_ids": ["x"]}, headers=_h(token)).status_code == 403
+        assert c.delete(_url(), headers=_h(token)).status_code == 403
+
+    def test_unknown_source_and_group_are_refused(self, pg):
+        _seed_source()
+        c, token = pg["client"], pg["admin_token"]
+        assert c.get(_url("nope"), headers=_h(token)).status_code == 404
+        r = c.put(_url(), json={"group_ids": ["no-such-group"]}, headers=_h(token))
+        assert r.status_code == 404
+        assert r.json()["detail"]["error"] == "user_group_not_found"
+        assert c.put(_url(), json={"group_ids": []}, headers=_h(token)).status_code == 422
+
+
+class TestSetAndRead:
+    def test_a_source_starts_without_member_access(self, pg):
+        _seed_source()
+        r = pg["client"].get(_url(), headers=_h(pg["admin_token"]))
+        assert r.status_code == 200, r.text
+        assert r.json()["enabled"] is False
+        assert r.json()["group_ids"] == []
+
+    def test_put_replaces_the_default_everyone_grant_and_is_audited(self, pg):
+        from src.repositories import audit_repo
+
+        _seed_source()
+        sales = _group("Sales", "analyst1")
+        c, token = pg["client"], pg["admin_token"]
+        r = c.put(_url(), json={"group_ids": [sales]}, headers=_h(token))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["access"] == {
+            "source_id": SOURCE_ID,
+            "enabled": True,
+            "group_ids": [sales],
+            "allow_writes": False,
+            "updated_by": "admin1",
+            "updated_at": body["access"]["updated_at"],
+        }
+        assert body["discovery"]["attempted"] is False
+        assert _source_grant_groups() == {sales}
+        assert c.get(_url(), headers=_h(token)).json()["group_ids"] == [sales]
+        rows, _ = audit_repo().query(action="mcp_source.member_access.set", limit=50)
+        assert rows and rows[0]["resource"] == f"mcp_source:{SOURCE_ID}"
+
+    def test_clear_keeps_grants_already_written(self, pg, upstream):
+        _seed_source(scope="shared")
+        sales = _group("Sales", "analyst1")
+        c, token = pg["client"], pg["admin_token"]
+        c.put(_url(), json={"group_ids": [sales]}, headers=_h(token))
+        assert c.delete(_url(), headers=_h(token)).status_code == 204
+        assert c.get(_url(), headers=_h(token)).json()["enabled"] is False
+        assert _grants()["search_issues"] == {sales: False}
+
+
+class TestDiscovery:
+    def test_a_shared_source_is_listed_as_soon_as_it_is_enabled(self, pg, upstream):
+        _seed_source(scope="shared")
+        sales = _group("Sales", "analyst1")
+        r = pg["client"].put(_url(), json={"group_ids": [sales]}, headers=_h(pg["admin_token"]))
+        assert r.json()["discovery"] == {"attempted": True, "listed": 2, "registered": 2, "error": None}
+        assert upstream["calls"] == [None]
+        assert _grants() == {"search_issues": {sales: False}, "create_issue": {sales: False}}
+
+    def test_a_members_first_connect_finds_and_grants_the_tools(self, pg, upstream):
+        _seed_source()
+        sales = _group("Sales", "analyst1")
+        c = pg["client"]
+        c.put(_url(), json={"group_ids": [sales]}, headers=_h(pg["admin_token"]))
+        assert _grants() == {}
+
+        r = c.put(f"/api/mcp/sources/{SOURCE_ID}/my-secret", json={"value": "tok"}, headers=_h(pg["analyst_token"]))
+        assert r.status_code == 204, r.text
+        assert upstream["calls"] == ["analyst1"]
+        assert _grants() == {"search_issues": {sales: False}, "create_issue": {sales: False}}
+
+        from src.repositories import tool_registry_repo
+
+        create = tool_registry_repo().get(f"{SOURCE_ID}__create_issue")
+        search = tool_registry_repo().get(f"{SOURCE_ID}__search_issues")
+        assert create["mutating"] is True
+        assert search["mutating"] is False
+        assert search["exposed_name"] == "search_issues"
+
+    def test_discovery_adds_only_and_never_reenables(self, pg, upstream):
+        from src.repositories import tool_registry_repo
+
+        _seed_source(scope="shared")
+        sales = _group("Sales", "analyst1")
+        c, token = pg["client"], pg["admin_token"]
+        c.put(_url(), json={"group_ids": [sales]}, headers=_h(token))
+        repo = tool_registry_repo()
+        row = repo.get(f"{SOURCE_ID}__create_issue")
+        repo.upsert(**{k: row[k] for k in _UPSERT_KEYS}, enabled=False)
+        upstream["state"]["tools"] = [_tool("search_issues", read_only=False), _tool("close_issue", read_only=False)]
+        c.put(_url(), json={"group_ids": [sales]}, headers=_h(token))
+
+        assert repo.get(f"{SOURCE_ID}__create_issue")["enabled"] is False
+        assert repo.get(f"{SOURCE_ID}__search_issues")["mutating"] is False
+        assert repo.get(f"{SOURCE_ID}__close_issue") is not None
+
+    def test_a_failing_upstream_never_fails_the_connect(self, pg, upstream):
+        _seed_source()
+        sales = _group("Sales", "analyst1")
+        c = pg["client"]
+        c.put(_url(), json={"group_ids": [sales]}, headers=_h(pg["admin_token"]))
+        upstream["state"]["tools"] = RuntimeError("upstream down")
+        r = c.put(f"/api/mcp/sources/{SOURCE_ID}/my-secret", json={"value": "tok"}, headers=_h(pg["analyst_token"]))
+        assert r.status_code == 204, r.text
+        assert _grants() == {}
+
+    def test_a_source_without_member_access_is_never_listed_on_connect(self, pg, upstream):
+        _seed_source()
+        c = pg["client"]
+        r = c.put(f"/api/mcp/sources/{SOURCE_ID}/my-secret", json={"value": "tok"}, headers=_h(pg["admin_token"]))
+        assert r.status_code == 204, r.text
+        assert upstream["calls"] == []
+
+
+class TestGrants:
+    def test_allow_writes_opens_and_closes_the_write_tools(self, pg, upstream):
+        _seed_source(scope="shared")
+        sales = _group("Sales", "analyst1")
+        c, token = pg["client"], pg["admin_token"]
+        r = c.put(_url(), json={"group_ids": [sales], "allow_writes": True}, headers=_h(token))
+        assert r.status_code == 200, r.text
+        assert _grants() == {"search_issues": {sales: False}, "create_issue": {sales: True}}
+
+        r = c.put(_url(), json={"group_ids": [sales], "allow_writes": False}, headers=_h(token))
+        assert r.json()["grants"] == {"added": 0, "updated": 1, "removed": 0}
+        assert _grants()["create_issue"] == {sales: False}
+
+    def test_narrowing_the_groups_takes_their_tool_grants_away(self, pg, upstream):
+        _seed_source(scope="shared")
+        sales = _group("Sales", "analyst1")
+        ops = _group("Ops")
+        c, token = pg["client"], pg["admin_token"]
+        c.put(_url(), json={"group_ids": [sales, ops]}, headers=_h(token))
+        assert _grants()["search_issues"] == {sales: False, ops: False}
+
+        r = c.put(_url(), json={"group_ids": [ops]}, headers=_h(token))
+        assert r.json()["grants"]["removed"] == 2
+        assert _grants()["search_issues"] == {ops: False}
+        assert _source_grant_groups() == {ops}
+
+    def test_a_group_that_never_held_the_source_keeps_its_hand_made_grant(self, pg, upstream):
+        from src.repositories import tool_registry_repo
+
+        _seed_source(scope="shared")
+        sales = _group("Sales", "analyst1")
+        c, token = pg["client"], pg["admin_token"]
+        c.put(_url(), json={"group_ids": [sales]}, headers=_h(token))
+        other = _group("Other")
+        tool_registry_repo().add_grant(f"{SOURCE_ID}__create_issue", other, allow_mutating=True)
+        c.put(_url(), json={"group_ids": [sales]}, headers=_h(token))
+        assert _grants()["create_issue"] == {sales: False, other: True}
+
+
+class TestMemberVisibility:
+    def test_a_member_sees_and_may_connect_before_any_tool_exists(self, pg):
+        from app.services.per_user_connections import connection_statuses
+
+        _seed_source(auth_method="bearer")
+        sales = _group("Sales", "analyst1")
+        c = pg["client"]
+        c.put(_url(), json={"group_ids": [sales]}, headers=_h(pg["admin_token"]))
+
+        cards = {s["id"]: s for s in connection_statuses({"id": "analyst1"})}
+        assert cards[SOURCE_ID]["can_act"] is True
+        r = c.get(f"/api/mcp/sources/{SOURCE_ID}/my-secret", headers=_h(pg["analyst_token"]))
+        assert r.status_code == 200, r.text
+
+    def test_someone_outside_the_groups_sees_nothing(self, pg):
+        from app.services.per_user_connections import connection_statuses
+
+        _seed_source(auth_method="bearer")
+        ops = _group("Ops")
+        c = pg["client"]
+        c.put(_url(), json={"group_ids": [ops]}, headers=_h(pg["admin_token"]))
+
+        assert SOURCE_ID not in {s["id"] for s in connection_statuses({"id": "analyst1"})}
+        r = c.get(f"/api/mcp/sources/{SOURCE_ID}/my-secret", headers=_h(pg["analyst_token"]))
+        assert r.status_code == 403
+
+    def test_a_source_without_member_access_stays_hidden_until_a_tool_is_granted(self, pg):
+        from app.services.per_user_connections import connection_statuses
+
+        _seed_source(auth_method="bearer")
+        assert SOURCE_ID not in {s["id"] for s in connection_statuses({"id": "analyst1"})}
+
+    def test_discovered_read_tools_reach_the_member(self, pg, upstream):
+        _seed_source()
+        sales = _group("Sales", "analyst1")
+        c = pg["client"]
+        c.put(_url(), json={"group_ids": [sales]}, headers=_h(pg["admin_token"]))
+        c.put(f"/api/mcp/sources/{SOURCE_ID}/my-secret", json={"value": "tok"}, headers=_h(pg["analyst_token"]))
+        r = c.get("/api/mcp/passthrough/tools", headers=_h(pg["analyst_token"]))
+        assert r.status_code == 200, r.text
+        names = {t["exposed_name"] for t in r.json()}
+        assert {"search_issues", "create_issue"} <= names
+
+
+class TestOAuthConnect:
+    def test_a_member_signs_in_before_any_tool_exists_and_the_callback_finds_them(self, pg, upstream, monkeypatch):
+        from urllib.parse import parse_qs, urlparse
+
+        import connectors.mcp.oauth_client as oauth_client
+        from src.repositories import mcp_source_oauth_clients_repo, mcp_user_oauth_tokens_repo
+
+        monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
+        _seed_source(auth_method="oauth")
+        mcp_source_oauth_clients_repo().upsert(
+            SOURCE_ID,
+            issuer="https://as.example.com",
+            client_id="agnes-client",
+            client_secret="agnes-secret",
+            registration_access_token=None,
+            authorization_endpoint="https://as.example.com/authorize",
+            token_endpoint="https://as.example.com/token",
+            scopes=None,
+        )
+        sales = _group("Sales", "analyst1")
+        c, hdr = pg["client"], _h(pg["analyst_token"])
+        c.put(_url(), json={"group_ids": [sales]}, headers=_h(pg["admin_token"]))
+
+        r = c.get(f"/api/mcp/sources/{SOURCE_ID}/oauth/authorize", headers=hdr, follow_redirects=False)
+        assert r.status_code == 302, r.text
+        assert r.headers["location"].startswith("https://as.example.com/authorize")
+        state = parse_qs(urlparse(r.headers["location"]).query)["state"][0]
+
+        class _Tokens:
+            access_token = "atok"
+            refresh_token = "rtok"
+            expires_in = 3600
+            scopes = None
+
+        async def _exchange(**_kwargs):
+            return _Tokens()
+
+        monkeypatch.setattr(oauth_client, "exchange_code_for_token", _exchange)
+        r = c.get(
+            "/api/mcp/oauth-client/callback",
+            params={"code": "code-1", "state": state},
+            headers=hdr,
+            follow_redirects=False,
+        )
+        assert r.status_code == 303, r.text
+        assert r.headers["location"] == f"/me/connections?connected={SOURCE_ID}"
+        assert mcp_user_oauth_tokens_repo().get(SOURCE_ID, "analyst1") is not None
+        assert upstream["calls"] == ["analyst1"]
+        assert _grants() == {"search_issues": {sales: False}, "create_issue": {sales: False}}
+
+
+_UPSERT_KEYS = (
+    "tool_id",
+    "source_id",
+    "original_name",
+    "exposed_name",
+    "mode",
+    "input_schema",
+    "description",
+    "mutating",
+)

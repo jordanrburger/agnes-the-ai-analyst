@@ -2412,6 +2412,12 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/source-connections/{connection_id}/test": _SOURCE_CONNECTIONS_CRUD_REASON,
     "/api/admin/mcp-sources/{source_id}/grants": _MCP_SOURCE_GRANT_REASON,
     "/api/admin/mcp-sources/{source_id}/grants/{group_id}": _MCP_SOURCE_GRANT_REASON,
+    "/api/admin/mcp-sources/{source_id}/member-access": (
+        "enables an MCP source for groups and grants them every tool it offers, "
+        "now and as members connect — an RBAC widening write. Reachable via "
+        "`agnes admin mcp source member-access show|set|clear`; never "
+        "MCP-exposed on the same reasoning as the source-wide grant above"
+    ),
     "/api/admin/source-connections/{connection_id}/chat-tools": (
         "derives a Keboola MCP source from a connection and copies that "
         "connection's storage token into the MCP vault — a credential-"

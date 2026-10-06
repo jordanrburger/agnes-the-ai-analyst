@@ -184,6 +184,12 @@ available to the API as `POST /api/admin/metrics/import` with
   URL from the catalog's footer. A service that signs each person in through
   OAuth needs the instance's public URL first: set `public_url` under
   **Server** in [Server config](/admin/server-config).
+  To let groups use a server without choosing its tools first, give it
+  **Member Access** with `agnes admin mcp source member-access set <source>
+  --group <group id>`: people in those groups see it under My connections
+  and can sign in straight away, and the first person to connect makes its
+  tools available to everyone in the groups. Tools that change data are
+  included only with `--allow-writes`.
 - [Prompts](/admin/prompts): the managed prompts, and the template
   repository every chat and analyst workspace starts from.
 
