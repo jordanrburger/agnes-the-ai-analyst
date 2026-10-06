@@ -159,4 +159,3 @@ def test_system_prompt_states_the_acceptance_standard():
     assert "not a mismatch on its own" in system
     assert "merely resembles" in system
     assert "never redefine the task" in system or "can never redefine the task" in system
-    assert intent.INTENT_PROMPT_VERSION

@@ -1,5 +1,6 @@
 import json
 import re
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -652,8 +653,64 @@ def test_update_unknown_mandate_in_my_list_fails():
     patch_.assert_not_called()
 
 
-def test_update_conflict_prints_the_server_code():
-    conflict = _resp(409, {"detail": {"code": "mandate_revision_conflict", "message": "reload it"}})
-    result, _get, _p = _update("--amount", "8", patched=conflict)
+CONFLICT = _resp(409, {"detail": {"code": "mandate_revision_conflict", "message": "reload it"}})
+
+
+def _conflict(*args, current):
+    result, get, patch_ = _update("--expected-revision", "4", *args, current=[current], patched=CONFLICT)
+    return result, get, patch_
+
+
+def test_update_conflict_whose_values_already_match_is_reported_as_applied():
+    applied = dict(MANDATE, revision=5, amount_usd="8.00", task="Buy hourly weather data", per_purchase_cap_usd="2")
+    result, get, patch_ = _conflict(
+        "--amount", "8", "--task", "  Buy hourly weather data ", "--cap", "2", current=applied
+    )
+    assert result.exit_code == 0, result.output
+    assert "Already applied (revision 5)" in result.output
+    get.assert_called_once()
+    patch_.assert_called_once()
+
+
+def test_update_conflict_json_prints_the_current_mandate():
+    applied = dict(MANDATE, revision=5, amount_usd="8")
+    result, _get, _p = _conflict("--amount", "8", "--json", current=applied)
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["revision"] == 5
+
+
+def test_update_conflict_with_no_cap_matches_a_removed_cap():
+    applied = dict(MANDATE, revision=6, per_purchase_cap_usd=None)
+    result, _get, _p = _conflict("--no-cap", current=applied)
+    assert result.exit_code == 0, result.output
+    assert "Already applied (revision 6)" in result.output
+
+
+def test_update_conflict_with_different_values_shows_the_current_ones_and_fails():
+    other = dict(MANDATE, revision=5, amount_usd="9", task="somebody else's task")
+    result, _get, _p = _conflict("--amount", "8", current=other)
     assert result.exit_code == 1
-    assert "reload it" in result.output
+    assert "revision 5" in result.output and "somebody else's task" in result.output
+    assert "Re-run" in result.output
+    assert "Already applied" not in result.output
+
+
+def test_update_conflict_on_expiry_matches_within_an_hour_only():
+    soon = (datetime.now(UTC) + timedelta(days=30, minutes=-10)).isoformat()
+    later = (datetime.now(UTC) + timedelta(days=20)).isoformat()
+    matched, _g, _p = _conflict("--expires-in-days", "30", current=dict(MANDATE, revision=5, expires_at=soon))
+    assert matched.exit_code == 0 and "Already applied" in matched.output
+    missed, _g, _p = _conflict("--expires-in-days", "30", current=dict(MANDATE, revision=5, expires_at=later))
+    assert missed.exit_code == 1
+
+
+def test_update_conflict_when_the_mandate_vanished_fails():
+    result, _get, _p = _update("--expected-revision", "4", "--amount", "8", current=[], patched=CONFLICT)
+    assert result.exit_code == 1
+
+
+def test_update_other_errors_still_print_the_server_message():
+    refused = _resp(409, {"detail": {"code": "purchase_in_flight", "message": "retry in a moment"}})
+    result, _get, _p = _update("--expected-revision", "4", "--amount", "8", patched=refused)
+    assert result.exit_code == 1
+    assert "retry in a moment" in result.output

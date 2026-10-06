@@ -367,3 +367,124 @@ def test_edit_racing_a_reservation_never_leaves_a_purchase_under_the_old_terms(r
         with repo._engine.begin() as conn:
             conn.execute(sa.text("DELETE FROM wallet_purchases"))
             conn.execute(sa.text("DELETE FROM spending_mandates"))
+
+
+def _expire_now(mandate_id: str) -> None:
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE spending_mandates SET expires_at = :t WHERE id = :id"),
+            {"t": datetime.now(UTC) - timedelta(minutes=1), "id": mandate_id},
+        )
+
+
+def test_edit_task_at_the_limit_is_accepted_and_one_over_is_refused(env, enabled):  # noqa: F811
+    m = _create(env)
+    ok = _patch(env, m, task="x" * 2000)
+    assert ok.status_code == 200 and ok.json()["task"] == "x" * 2000
+    over = _patch(env, ok.json(), task="y" * 2001)
+    assert over.status_code == 422
+    assert env["client"].get(f"{API}/mandates", headers=env["owner"]).json()[0]["task"] == "x" * 2000
+
+
+def test_create_one_over_the_task_limit_is_refused(env, enabled):  # noqa: F811
+    _allow(env)
+    r = env["client"].post(f"{API}/mandates", headers=env["owner"], json=_body(env, task="x" * 2001))
+    assert r.status_code == 422
+
+
+@pytest.mark.parametrize("task", ["​", "​ ​", "\x00\x01"])
+def test_invisible_only_task_is_required_on_create_and_edit(env, enabled, task):  # noqa: F811
+    m = _create(env)
+    assert _code(_patch(env, m, task=task)) == "task_required"
+    r = env["client"].post(f"{API}/mandates", headers=env["owner"], json=_body(env, task=task))
+    assert r.status_code == 422 and _code(r) == "task_required"
+
+
+def test_control_characters_are_stripped_before_storing(env, enabled):  # noqa: F811
+    m = _create(env, task="Buy\x00 weather data")
+    assert m["task"] == "Buy weather data"
+    edited = _patch(env, m, task="Buy\x07 hourly weather data")
+    assert edited.status_code == 200 and edited.json()["task"] == "Buy hourly weather data"
+
+
+def test_placeholder_with_odd_formatting_is_refused_on_create_and_edit(env, enabled):  # noqa: F811
+    m = _create(env)
+    for task in ("WHAT   IT IS FOR...", "wh​at the money is for?", "  Task  "):
+        assert _code(_patch(env, m, task=task)) == "task_is_placeholder"
+        r = env["client"].post(f"{API}/mandates", headers=env["owner"], json=_body(env, task=task))
+        assert r.status_code == 422 and _code(r) == "task_is_placeholder"
+
+
+def test_editing_someone_elses_mandate_matches_revoke_and_leaks_nothing(env, enabled):  # noqa: F811
+    m = _create(env, task="Buy the confidential merger report", per_purchase_cap_usd="2")
+    revoke = env["client"].delete(f"{API}/mandates/{m['id']}", headers=env["other"])
+    edit = _patch(env, m, who="other", amount_usd="1")
+    assert edit.status_code == revoke.status_code == 403
+    assert _code(edit) == _code(revoke) == "not_mandate_owner"
+    assert set(edit.json()["detail"]) == {"code", "message"}
+    assert "confidential" not in edit.text and "merger" not in edit.text
+    still = env["client"].get(f"{API}/mandates", headers=env["owner"]).json()[0]
+    assert (still["amount_usd"], still["revision"], still["status"]) == ("5", 1, "active")
+
+
+def test_editing_an_expired_mandate_is_refused(env, enabled):  # noqa: F811
+    m = _create(env)
+    _expire_now(m["id"])
+    r = _patch(env, m, expires_in_days=30)
+    assert r.status_code == 409 and _code(r) == "mandate_not_active"
+    assert _code(_patch(env, m, amount_usd="1")) == "mandate_not_active"
+
+
+def test_editing_a_finance_revoked_mandate_is_refused(env, enabled):  # noqa: F811
+    m = _create(env)
+    revoked = env["client"].put(
+        f"{API}/finance/mandates/{m['id']}/revocation", headers=env["admin"], json={"reason": "review"}
+    )
+    assert revoked.status_code == 200, revoked.text
+    r = _patch(env, m, amount_usd="1")
+    assert r.status_code == 409 and _code(r) == "mandate_not_active"
+
+
+def test_frozen_allowance_allows_every_narrowing_and_refuses_widening(env, enabled):  # noqa: F811
+    m = _create(env, per_purchase_cap_usd="3")
+    frozen = env["client"].put(
+        f"{API}/allowances/owner1/freeze", headers=env["admin"], json={"frozen": True, "reason": "review"}
+    )
+    assert frozen.status_code == 200, frozen.text
+    assert _code(_patch(env, m, expires_in_days=3650)) == "allowance_frozen"
+    assert _code(_patch(env, m, per_purchase_cap_usd=None)) == "allowance_frozen"
+    assert _code(_patch(env, m, amount_usd="9")) == "allowance_frozen"
+    lower_amount = _patch(env, m, amount_usd="4")
+    assert lower_amount.status_code == 200, lower_amount.text
+    lower_cap = _patch(env, lower_amount.json(), per_purchase_cap_usd="1")
+    assert lower_cap.status_code == 200, lower_cap.text
+    earlier = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    shorter = _patch(env, lower_cap.json(), expires_at=earlier)
+    assert shorter.status_code == 200, shorter.text
+    assert shorter.json()["revision"] == 4
+
+
+def test_edit_while_signed_is_allowed_and_the_signed_amount_is_the_floor(repo, wallet, merchant):  # noqa: F811
+    mandate = _setup(repo, wallet)
+    signed = _reserve(repo, wallet, mandate, merchant, amount=3 * USD)
+    assert _sign(repo, signed)
+    _before, after = _edit(repo, mandate, task="Something else entirely")
+    assert after["revision"] == 2
+    with pytest.raises(AmountBelowUsage) as exc:
+        _edit(repo, after, amount_atomic=3 * USD - 1, revision=after["revision"])
+    assert exc.value.floor_atomic == 3 * USD
+    _b, narrowed = _edit(repo, after, amount_atomic=3 * USD, revision=after["revision"])
+    assert narrowed["amount_atomic"] == 3 * USD
+
+
+def test_monthly_floor_counts_signed_exposure_from_last_month_but_not_settled(repo, wallet, merchant):  # noqa: F811
+    mandate = _setup(repo, wallet, period="monthly")
+    settled = _reserve(repo, wallet, mandate, merchant, amount=2 * USD, now=NOW - timedelta(days=40))
+    assert _sign(repo, settled, now=NOW - timedelta(days=40)) and _settle(repo, settled)
+    signed = _reserve(repo, wallet, mandate, merchant, amount=3 * USD, now=NOW - timedelta(days=35))
+    assert _sign(repo, signed, now=NOW - timedelta(days=35))
+    with pytest.raises(AmountBelowUsage) as exc:
+        _edit(repo, mandate, amount_atomic=3 * USD - 1)
+    assert exc.value.floor_atomic == 3 * USD

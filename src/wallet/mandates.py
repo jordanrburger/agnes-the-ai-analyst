@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import unicodedata
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -40,13 +41,21 @@ class MandateSpec(BaseModel):
     per_purchase_cap_usd: str | None = None
 
 
+_EDGE_PUNCTUATION = " .:?!,;\u2026\"'`-"
+
+
 def _placeholder_key(task: str) -> str:
-    key = task.strip().casefold().rstrip(" .:?!")
-    return key.removeprefix("e.g.").strip()
+    key = " ".join(task.casefold().split()).strip(_EDGE_PUNCTUATION)
+    key = key.removeprefix("e.g.").strip(_EDGE_PUNCTUATION)
+    return " ".join(key.split())
+
+
+def _without_invisible(task: str) -> str:
+    return "".join(ch for ch in task if ch in "\n\t" or unicodedata.category(ch) not in ("Cc", "Cf"))
 
 
 def validate_task(task: str) -> str:
-    trimmed = task.strip()
+    trimmed = _without_invisible(task).strip()
     if not trimmed:
         raise MandateRefused("task_required", 422)
     if len(trimmed) > MAX_TASK_LENGTH:
@@ -174,7 +183,7 @@ def create_mandate_for(
             funding_user_id=funding_user["id"],
             agent_id=agent_id,
             session_id=session_id,
-            task=spec.task.strip(),
+            task=validate_task(spec.task),
             amount_atomic=amount,
             period=period,
             per_purchase_cap_atomic=cap,

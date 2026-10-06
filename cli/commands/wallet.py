@@ -4,6 +4,7 @@ import base64
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -125,6 +126,54 @@ def _current_revision(mandate_id: str) -> int:
     raise typer.Exit(1)
 
 
+def _decimal(value: Any) -> Decimal | None:
+    try:
+        return None if value is None else Decimal(str(value).strip())
+    except InvalidOperation:
+        return None
+
+
+def _already_applied(body: dict[str, Any], current: dict) -> bool:
+    if "task" in body and str(body["task"]).strip() != current["task"]:
+        return False
+    if "amount_usd" in body:
+        wanted = _decimal(body["amount_usd"])
+        if wanted is None or wanted != _decimal(current["amount_usd"]):
+            return False
+    if "per_purchase_cap_usd" in body and _decimal(body["per_purchase_cap_usd"]) != _decimal(
+        current["per_purchase_cap_usd"]
+    ):
+        return False
+    if "expires_in_days" in body:
+        expires = datetime.fromisoformat(str(current["expires_at"]).replace("Z", "+00:00"))
+        wanted_at = datetime.now(UTC) + timedelta(days=body["expires_in_days"])
+        if abs(expires - wanted_at) > timedelta(hours=1):
+            return False
+    return True
+
+
+def _resolve_revision_conflict(mandate_id: str, body: dict[str, Any], as_json: bool) -> None:
+    resp = api_get(f"{_API}/mandates", params={"limit": 500})
+    if resp.status_code != 200:
+        _fail(resp)
+    current = next((row for row in resp.json() if row["id"] == mandate_id), None)
+    if current is None:
+        typer.echo(f"Error: no mandate {mandate_id} among yours; see `agnes wallet mandate list`.", err=True)
+        raise typer.Exit(1)
+    if _already_applied(body, current):
+        if as_json:
+            typer.echo(json.dumps(current, indent=2))
+        else:
+            typer.echo(f"Already applied (revision {current['revision']}): {_line(current)}")
+        return
+    typer.echo(
+        f"Error (409): the mandate changed since you read it and now is at revision {current['revision']}: "
+        f"{_line(current)}\nRe-run the command to apply your change on top of it.",
+        err=True,
+    )
+    raise typer.Exit(1)
+
+
 @mandate_app.command("update")
 def mandate_update(
     mandate_id: str = typer.Argument(..., help="Mandate id"),
@@ -162,6 +211,9 @@ def mandate_update(
         raise typer.Exit(1)
     body["expected_revision"] = expected_revision if expected_revision is not None else _current_revision(mandate_id)
     resp = api_patch(f"{_API}/mandates/{mandate_id}", json=body)
+    if resp.status_code == 409 and _error_code(resp) == "mandate_revision_conflict":
+        _resolve_revision_conflict(mandate_id, {k: v for k, v in body.items() if k != "expected_revision"}, as_json)
+        return
     if resp.status_code != 200:
         _fail(resp)
     updated = resp.json()

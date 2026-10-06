@@ -1100,8 +1100,8 @@ class WalletPgRepository:
         fields: dict[str, Any],
         now: datetime,
         settings: ReservationSettings,
+        expected_mandate_revision: int | None,
         access_operation_token: str | None = None,
-        expected_mandate_revision: int | None = None,
     ) -> tuple[dict[str, Any], bool]:
         unknown = set(fields) - _PURCHASE_FIELDS
         if unknown:

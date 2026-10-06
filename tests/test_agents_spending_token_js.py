@@ -218,3 +218,23 @@ def test_revision_conflict_reloads_the_mandate_and_keeps_the_message():
     assert "$9" in out["html"]
     assert "changed since you opened it" in out["html"]
     assert "data-sp-edit-save" not in out["html"]
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        r"=>",
+        r"\w\?\.[\w\[(]",
+        r"\?\?",
+        r"(^|[\s;(])(let|const)\s",
+        r"`",
+        r"(^|[\s;(])(async|await)\s",
+        r"\.\.\.\w",
+        r"\|\|=|&&=",
+    ],
+)
+def test_spending_script_stays_at_the_syntax_level_of_older_browsers(pattern):
+    import re
+
+    source = JS.read_text()
+    assert re.search(pattern, source, re.MULTILINE) is None
