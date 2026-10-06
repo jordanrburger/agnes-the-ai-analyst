@@ -49,6 +49,7 @@ class ResourceType(StrEnum):
     SEMANTIC_MODEL = "semantic_model"
     MEMORY_DOMAIN = "memory_domain"
     MEMORY_ITEM = "memory_item"
+    MEMORY_DOMAIN_CURATION = "memory_domain_curation"
     RECIPE = "recipe"
     CHAT = "chat"
     SLACK_CHANNEL = "slack_channel"
@@ -463,6 +464,30 @@ def _memory_domain_blocks() -> list[Block]:
                     "description": r.get("description"),
                     "icon": r.get("icon"),
                     "color": r.get("color"),
+                    "slug": r.get("slug"),
+                }
+                for r in rows
+            ],
+        }
+    ]
+
+
+def _memory_domain_curation_blocks() -> list[Block]:
+    from src.repositories import memory_domains_repo
+
+    rows = memory_domains_repo().list(limit=_GRANT_PROJECTION_LIMIT)
+    if not rows:
+        return []
+    return [
+        {
+            "id": "memory_domain_curation",
+            "name": "Memory domain curation",
+            "items": [
+                {
+                    "resource_id": r["id"],
+                    "name": f"Curate {r['name']}",
+                    "category": "memory_domain_curation",
+                    "description": "Decide memory proposals and retire items in this domain.",
                     "slug": r.get("slug"),
                 }
                 for r in rows
@@ -1280,6 +1305,18 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="<knowledge_item_id>",
         list_blocks=_memory_item_blocks,
+    ),
+    ResourceType.MEMORY_DOMAIN_CURATION: ResourceTypeSpec(
+        key=ResourceType.MEMORY_DOMAIN_CURATION,
+        family=ResourceFamily.KNOWLEDGE,
+        display_name="Memory domain curation",
+        description=(
+            "Who may decide corporate-memory proposals and retire items in a domain without "
+            "being an admin. It grants no extra visibility; reading a domain is the Memory "
+            "domains type. With no grant only admins decide."
+        ),
+        id_format="<memory_domain_id>",
+        list_blocks=_memory_domain_curation_blocks,
     ),
     ResourceType.RECIPE: ResourceTypeSpec(
         key=ResourceType.RECIPE,
