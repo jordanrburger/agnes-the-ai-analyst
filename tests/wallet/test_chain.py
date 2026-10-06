@@ -6,7 +6,7 @@ from eth_abi import encode
 from eth_utils import keccak
 
 from src.wallet import chain as chain_mod
-from src.wallet.chain import ChainClient, ChainUnavailable
+from src.wallet.chain import ChainClient, ChainRangeRefused, ChainUnavailable
 from src.wallet.networks import BASE_SEPOLIA
 from src.wallet.refusals import Refusal, WalletRefused
 
@@ -370,3 +370,68 @@ def test_authorization_topic_comparison_is_case_insensitive():
 
     events = rpc_client(handler).events(USDC, ME, 1, 20)
     assert [e.kind for e in events] == ["authorization_used"]
+
+
+def _logs_client(status, body):
+    def handler(request):
+        return httpx.Response(status, json=body)
+
+    return ChainClient("https://rpc.example/v1/SECRETKEY", transport=httpx.MockTransport(handler))
+
+
+def _rpc_error(code, message):
+    return {"jsonrpc": "2.0", "id": 1, "error": {"code": code, "message": message}}
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (413, _rpc_error(-32614, "eth_getLogs is limited to a 500 range")),
+        (413, {}),
+        (400, _rpc_error(-32600, "You can make eth_getLogs requests with up to a 10 block range.")),
+        (200, _rpc_error(-32614, "eth_getLogs is limited to a 10,000 range")),
+        (200, _rpc_error(-32602, "eth_getLogs and eth_newFilter are limited to a 10,000 blocks range")),
+        (200, _rpc_error(-32005, "query returned more than 10000 results")),
+    ],
+)
+def test_a_provider_range_refusal_is_chain_range_refused(status, body):
+    with pytest.raises(ChainRangeRefused) as exc:
+        _logs_client(status, body).events(USDC, ME, 1, 2000)
+    assert "SECRETKEY" not in str(exc.value)
+    assert str(exc.value) == "eth_getLogs: range refused"
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (500, _rpc_error(-32614, "eth_getLogs is limited to a 500 range")),
+        (503, {}),
+        (429, _rpc_error(-32005, "too many requests")),
+        (429, _rpc_error(-32614, "eth_getLogs is limited to a 500 range")),
+        (200, _rpc_error(-32005, "daily request count exceeded, request rate limited")),
+        (200, _rpc_error(-32005, "limit exceeded: monthly quota reached")),
+        (200, _rpc_error(-32600, "invalid request")),
+        (200, _rpc_error(-32602, "invalid params")),
+        (200, _rpc_error(-32000, "boom")),
+        (401, _rpc_error(-32600, "unauthorized: block range access denied")),
+        (200, _rpc_error(-32602, "fromBlock is out of range")),
+        (403, {}),
+    ],
+)
+def test_other_provider_failures_are_not_range_refusals(status, body):
+    with pytest.raises(ChainUnavailable) as exc:
+        _logs_client(status, body).events(USDC, ME, 1, 2000)
+    assert not isinstance(exc.value, ChainRangeRefused)
+
+
+def test_a_range_refusal_outside_get_logs_is_plain_unavailable():
+    with pytest.raises(ChainUnavailable) as exc:
+        _logs_client(413, {}).chain_id()
+    assert not isinstance(exc.value, ChainRangeRefused)
+
+
+def test_a_huge_error_message_is_not_scanned_whole():
+    body = _rpc_error(-32000, "x" * 1_000_000 + " range")
+    with pytest.raises(ChainUnavailable) as exc:
+        _logs_client(400, body).events(USDC, ME, 1, 2000)
+    assert not isinstance(exc.value, ChainRangeRefused)

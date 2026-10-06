@@ -56,6 +56,30 @@ describe('wallet header', () => {
     expect(
       freshnessText({ status: 'delayed', checked_at: '2026-10-04T09:15:00Z' } as never, now),
     ).toBe('Reconciliation delayed, last checked 45 min ago')
+    expect(
+      freshnessText(
+        {
+          status: 'delayed',
+          checked_at: '2026-10-04T09:59:00Z',
+          checked_through: '2026-10-03T15:00:00Z',
+          failure: 'provider_refused_range',
+        } as never,
+        now,
+      ),
+    ).toBe(
+      "Reconciliation delayed, payments checked up to 19 h ago: the blockchain data provider refuses Agnes's queries as too large",
+    )
+    expect(
+      freshnessText(
+        {
+          status: 'delayed',
+          checked_at: '2026-10-04T09:59:00Z',
+          checked_through: '2026-10-04T08:00:00Z',
+          failure: null,
+        } as never,
+        now,
+      ),
+    ).toBe('Reconciliation delayed, payments checked up to 2 h ago')
     expect(freshnessText({ status: 'halted', checked_at: null } as never, now)).toBe(
       'Reconciliation halted',
     )
