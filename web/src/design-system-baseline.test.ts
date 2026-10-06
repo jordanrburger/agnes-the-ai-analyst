@@ -77,6 +77,8 @@ describe('design-system baseline', () => {
       ["<Badge color={on ? 'gray' : 'green'} />", 1],
       ["<Badge color={on ? 'green' : off ? 'blue' : 'gray'} />", 1],
       ["<Badge color={tone || 'gray'} />", 1],
+      ["<Badge color={enabled ? tone || 'gray' : 'blue'} />", 1],
+      ["<Badge color={(tone ?? (on ? 'green' : 'gray')) as string} />", 1],
       ['<Badge color="gray-inverse" />', 0],
       ['<Badge color={tone} />', 0],
       ["<Badge color={tone === 'gray' ? 'gray-inverse' : 'blue-inverse'} />", 0],
@@ -85,10 +87,10 @@ describe('design-system baseline', () => {
     const found = await Promise.all(
       cases.map(async ([jsx]) => {
         const [result] = await eslint.lintText(
-          `import { Badge } from '@keboola/design'\nexport const P = ({ on, off, tone, toneOf }: any) => ${jsx}\n`,
+          `import { Badge } from '@keboola/design'\nexport const P = ({ on, off, enabled, tone, toneOf }: any) => ${jsx}\n`,
           { filePath: join(WEB, 'src/features/probe/Probe.tsx') },
         )
-        return result?.messages.filter((m) => m.message.startsWith('Badge color="gray"')).length
+        return result?.messages.filter((m) => m.ruleId === 'agnes/no-low-contrast-badge').length
       }),
     )
     expect(found).toEqual(cases.map(([, count]) => count))

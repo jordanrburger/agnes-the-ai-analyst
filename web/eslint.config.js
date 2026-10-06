@@ -15,21 +15,53 @@ const innerHtml = {
   message: 'Render JSX; untrusted HTML goes through the server-side sanitiser, never innerHTML.',
 }
 
-const badgeColor = "JSXOpeningElement[name.name='Badge'] > JSXAttribute[name.name='color']"
-const grayValue =
-  ":matches(Literal[value='gray'], TemplateLiteral[expressions.length=0][quasis.0.value.cooked='gray'])"
-const branch = ':matches(.consequent, .alternate)'
-const lowContrastBadges = [
-  `${badgeColor} > ${grayValue}`,
-  `${badgeColor} > JSXExpressionContainer > ${grayValue}`,
-  `${badgeColor} > JSXExpressionContainer > ConditionalExpression > ${grayValue}${branch}`,
-  `${badgeColor} > JSXExpressionContainer > ConditionalExpression > ConditionalExpression${branch} > ${grayValue}${branch}`,
-  `${badgeColor} > JSXExpressionContainer > LogicalExpression > ${grayValue}.right`,
-].map((selector) => ({
-  selector,
-  message:
-    'Badge color="gray" puts white text on #7c8594 (3.7:1, below WCAG AA 4.5:1); use "gray-inverse" for a neutral label, or "gray-darker" for a solid one.',
-}))
+function colourResults(node) {
+  if (!node) return []
+  switch (node.type) {
+    case 'JSXExpressionContainer':
+    case 'TSAsExpression':
+    case 'TSSatisfiesExpression':
+    case 'TSNonNullExpression':
+      return colourResults(node.expression)
+    case 'ConditionalExpression':
+      return [...colourResults(node.consequent), ...colourResults(node.alternate)]
+    case 'LogicalExpression':
+      return [...colourResults(node.left), ...colourResults(node.right)]
+    case 'SequenceExpression':
+      return colourResults(node.expressions.at(-1))
+    default:
+      return [node]
+  }
+}
+
+function isGray(node) {
+  if (node.type === 'Literal') return node.value === 'gray'
+  return (
+    node.type === 'TemplateLiteral' &&
+    node.expressions.length === 0 &&
+    node.quasis[0]?.value.cooked === 'gray'
+  )
+}
+
+const noLowContrastBadge = {
+  meta: {
+    type: 'problem',
+    messages: {
+      gray: 'Badge color="gray" puts white text on #7c8594 (3.7:1, below WCAG AA 4.5:1); use "gray-inverse" for a neutral label, or "gray-darker" for a solid one.',
+    },
+  },
+  create(context) {
+    return {
+      "JSXOpeningElement[name.name='Badge'] > JSXAttribute[name.name='color']"(attribute) {
+        for (const node of colourResults(attribute.value)) {
+          if (isGray(node)) context.report({ node, messageId: 'gray' })
+        }
+      },
+    }
+  },
+}
+
+const agnes = { rules: { 'no-low-contrast-badge': noLowContrastBadge } }
 
 const designSystemInstead = {
   select: 'field.SelectField or MultiComboboxField',
@@ -95,23 +127,21 @@ export default defineConfig([
   },
   {
     files: ['src/routes/**/*.tsx', 'src/patterns/**/*.tsx', 'src/features/**/*.tsx'],
-    rules: { 'no-restricted-syntax': ['error', innerHtml, ...lowContrastBadges] },
+    plugins: { agnes },
+    rules: {
+      'no-restricted-syntax': ['error', innerHtml],
+      'agnes/no-low-contrast-badge': 'error',
+    },
   },
   {
     files: ['src/routes/**/*.{ts,tsx}', 'src/features/**/*.{ts,tsx}'],
     ignores: ['**/*.test.{ts,tsx}', ...nativeElementFiles],
     rules: {
-      'no-restricted-syntax': [
-        'error',
-        innerHtml,
-        ...lowContrastBadges,
-        ...nativeElements,
-        ...pageCss,
-      ],
+      'no-restricted-syntax': ['error', innerHtml, ...nativeElements, ...pageCss],
     },
   },
   {
     files: nativeElementFiles,
-    rules: { 'no-restricted-syntax': ['error', innerHtml, ...lowContrastBadges, ...pageCss] },
+    rules: { 'no-restricted-syntax': ['error', innerHtml, ...pageCss] },
   },
 ])
