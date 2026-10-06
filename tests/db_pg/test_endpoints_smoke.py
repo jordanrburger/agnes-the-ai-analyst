@@ -661,6 +661,7 @@ class TestMeSmoke:
     COVERED_ROUTES = {
         "GET /api/me",
         "GET /api/me/home-stats",
+        "GET /api/me/connections",
         "GET /api/me/effective-access",
         "POST /api/me/onboarded",
         "POST /api/me/elevation",
@@ -680,6 +681,11 @@ class TestMeSmoke:
     def test_me_home_stats(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/me/home-stats", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
+
+    def test_me_connections(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/me/connections", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        assert r.json()["is_admin"] is True
 
     def test_me_effective_access(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/me/effective-access", headers=_admin_headers(seeded_app_both))
@@ -4773,8 +4779,10 @@ KNOWN_UNTESTED = {
     "DELETE /api/admin/mcp-sources/{source_id}/grants/{group_id}",
     "GET /api/admin/mcp-sources",
     "GET /api/admin/mcp-sources/{source_id}",
+    "GET /api/admin/mcp-catalog",
     "GET /api/admin/mcp-tools",
     "GET /api/admin/mcp-tools/{tool_id}",
+    "GET /api/admin/mcp-tools/{tool_id}/grants",
     "POST /api/admin/mcp-sources",
     "POST /api/admin/mcp-sources/{source_id}/classify",
     "POST /api/admin/mcp-sources/{source_id}/introspect",
@@ -6981,3 +6989,29 @@ class TestUiPreviewsSmoke:
             assert r.status_code == 404 and r.json()["detail"]["error"] == "preview_disabled", r.text
         assert summary.status_code == 200, summary.text
         assert summary.json()["visitors"] == 0
+
+
+class TestNotificationInboxSmoke:
+    COVERED_ROUTES = {
+        "GET /api/notifications",
+        "GET /api/notifications/unread-count",
+        "POST /api/notifications/read-all",
+        "POST /api/notifications/{notification_id}/read",
+    }
+
+    def test_routes_answer_per_backend(self, seeded_app_both):
+        s = seeded_app_both
+        c = s["client"]
+        h = _analyst_headers(s)
+        listing = c.get("/api/notifications", headers=h)
+        count = c.get("/api/notifications/unread-count", headers=h)
+        read_all = c.post("/api/notifications/read-all", headers=h)
+        read_one = c.post("/api/notifications/nope/read", headers=h)
+        if s["backend"] != "pg":
+            for r in (listing, count, read_all, read_one):
+                _assert_issue_501(r)
+            return
+        assert listing.status_code == 200 and listing.json() == {"items": [], "next_cursor": None}
+        assert count.json() == {"count": 0}
+        assert read_all.json() == {"marked": 0}
+        assert read_one.status_code == 404

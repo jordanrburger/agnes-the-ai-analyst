@@ -418,6 +418,8 @@ POSTURE: dict[str, str] = {
     # -- app.api.agents_admin --------------------------------------------------
     "DELETE /api/v1/agents/{agent_id}": "agent.delete",
     "POST /api/v1/agents/{agent_id}/memories": "agent.memory.create",
+    "POST /api/notifications/read-all": "notification.read_all",
+    "POST /api/notifications/{notification_id}/read": "notification.read",
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.delete",
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.dynamic",
     "POST /api/v1/agents": "agent.create",
@@ -1165,10 +1167,12 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_doctor --
     "GET /api/admin/doctor/support": "exempt:health",
     # -- app.api.admin_mcp --
+    "GET /api/admin/mcp-catalog": "exempt:ui_support",
     "GET /api/admin/mcp-sources": "exempt:ui_support",
     "GET /api/admin/mcp-sources/{source_id}": "exempt:ui_support",
     "GET /api/admin/mcp-tools": "exempt:ui_support",
     "GET /api/admin/mcp-tools/{tool_id}": "exempt:ui_support",
+    "GET /api/admin/mcp-tools/{tool_id}/grants": "exempt:ui_support",
     # -- app.api.admin_reports --
     "GET /api/admin/reports/marketplace-digest": "reports.marketplace_digest",
     # -- app.api.admin_session_analysis --
@@ -1374,6 +1378,8 @@ READ_POSTURE: dict[str, str] = {
     # attention feed is scoped to `owner_user_id` — so `self` throughout,
     # same as `/usage` and `/schedules` beside it.
     "GET /api/v1/agent-runs/attention": "exempt:self",
+    "GET /api/notifications": "exempt:self",
+    "GET /api/notifications/unread-count": "exempt:self",
     # The owner's own schedules across their own agents — `self`, like the
     # attention feed above and the per-agent `/schedules` below.
     "GET /api/v1/agent-schedules": "exempt:self",
@@ -1674,6 +1680,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.me --
     "GET /api/me": "exempt:self",
     "GET /api/me/external-identity": "exempt:self",
+    "GET /api/me/connections": "exempt:self",
     "GET /api/me/home-stats": "exempt:self",
     "GET /api/me/onboarding-status": "exempt:self",
     # -- app.api.me_stats --
@@ -2045,6 +2052,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/activity": "usage.leaderboard_view",
     "GET /me/ai-connector": "exempt:ui_support",
     "GET /me/connections": "exempt:ui_support",
+    "GET /_legacy/me/connections": "exempt:ui_support",
     "GET /me/cowork": "exempt:ui_support",
     # Renders a static shell; list/detail/comment all run client-side against
     # the ALREADY-declared /api/issues* routes above, which carry their own
@@ -2056,6 +2064,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/memory-mining": "exempt:ui_support",
     "GET /_legacy/me/memory-mining": "exempt:ui_support",
     "GET /me/memories": "exempt:ui_support",
+    "GET /notifications": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
     "GET /me/stats": "exempt:ui_support",
     # Memory — its own named destination when `named_browse_destinations` is
@@ -2723,6 +2732,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # which writes the same action itself.
     "agent_run_report_outcome": "agent.run_outcome.record",
     "agent_attention": "exempt:self",
+    "notifications_list": "exempt:self",
+    "notification_mark_read": "notification.read",
     # The caller's own schedules across their own agents — a read of their
     # own stack, like the runs tools beside it.
     "agent_schedules": "exempt:self",

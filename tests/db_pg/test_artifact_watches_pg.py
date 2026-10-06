@@ -808,6 +808,26 @@ def test_relay_to_agnes_notifies_in_app(env, monkeypatch, pg_engine):
     assert "business class" in sent[0][1]["summary"] and "type" not in sent[0][1]
 
 
+def test_relay_to_agnes_keeps_an_inbox_item_without_the_answer(env, pg_engine):
+    import app.artifacts.watch_delivery as d
+    import src.artifacts.watches as w
+    from src.repositories import notifications_inbox_repo
+
+    _agent(pg_engine)
+    ch = w.create_channel(READER, name="policy", target_kind="agent", agent="policy-bot", instruction="Assess.")
+    job = _finished_run(pg_engine, ch["id"])
+
+    d.relay_agent_result({"channel_id": ch["id"], "job_id": job["id"], "status": "completed"})
+    d.relay_agent_result({"channel_id": ch["id"], "job_id": job["id"], "status": "completed"})
+
+    [item] = notifications_inbox_repo().list_for_user(READER)
+    assert item["kind"] == "artifact_watch"
+    assert item["title"] == "Watch “policy”: your agent answered"
+    assert item["body"] is None and "business" not in item["title"].lower()
+    assert item["url"] == "/chat?session=chat_1"
+    assert item["target_type"] == "artifact_watch_channel" and item["target_id"] == ch["id"]
+
+
 def test_relay_to_telegram_and_a_failed_send_is_recorded(env, monkeypatch, pg_engine):
     import app.artifacts.watch_delivery as d
     import src.artifacts.watches as w

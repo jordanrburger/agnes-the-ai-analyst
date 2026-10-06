@@ -151,6 +151,7 @@ user sees there, and when to send them.
   text.
 - `/me/memory-mining` — opt in/out of memory mining over their sessions.
 - `/me/memories` — see, add, edit, remove and restore the notes Agnes remembers about them, and turn memory on or off.
+- `/notifications` — their notification inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it and a link to where they act; mark one or all as read. Only on instances whose app state runs on Postgres.
 - `/me/issues` — the reports they've filed with "Report a problem" (rail foot
   button or account menu): status, replies and age at a glance, and a detail
   view with the auto-captured context, the screenshot when there is one, and

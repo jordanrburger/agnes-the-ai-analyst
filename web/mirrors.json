@@ -171,6 +171,16 @@
         ]
       },
       "shared": []
+    },
+    {
+      "route": "/me/connections",
+      "legacy_route": "/_legacy/me/connections",
+      "flipped": "2026-10-06",
+      "heads": {
+        "jinja": ["app/web/templates/me_connections.html", "app/web/static/css/catalog_card.css"],
+        "react": ["web/src/routes/me/connections.tsx", "web/src/features/my-connections/"]
+      },
+      "shared": []
     }
   ],
   "staged": [

@@ -202,6 +202,15 @@
       "admin": false
     },
     {
+      "path": "/notifications",
+      "spa": true,
+      "legacy": false,
+      "title": "Notifications",
+      "chrome": "app",
+      "admin": false,
+      "private": true
+    },
+    {
       "path": "/me/memories",
       "spa": true,
       "legacy": false,
@@ -211,6 +220,13 @@
       "access": "user_memory",
       "admin": false,
       "private": true
+    },
+    {
+      "path": "/me/connections",
+      "spa": true,
+      "title": "My connections",
+      "chrome": "app",
+      "admin": false
     },
     {
       "path": "/connections/{source_id}",
