@@ -206,11 +206,35 @@ def test_an_agents_own_token_is_used_for_everyone_whatever_the_mode(seeded_app, 
     agent_id = _agent(owner)
     monkeypatch.setattr("src.agent_credentials.agent_mcp_credential", lambda agent, source: "agent-token")
 
-    for mode in ("each_person", "owner", "owner_only"):
+    from app.api.mcp.tools_generator import _forward_with_gates
+    from connectors.mcp.client import ToolCallResult, resolve_source_credential
+
+    forwarded_as = {"each_person": colleague["id"], "owner": owner["id"], "owner_only": colleague["id"]}
+    for mode, expected_user in forwarded_as.items():
         _modes(monkeypatch, {agent_id: {linear["source_id"]: mode}})
         principal = _principal(agent_id, colleague)
         assert linear["exposed"] in _listed(principal)
-        assert _forward(linear, principal) == colleague["id"]
+        seen = {}
+
+        async def _upstream(source, name, arguments=None, *, caller_user_id=None, caller_agent_id=None, **_):
+            seen["user"] = caller_user_id
+            seen["credential"] = resolve_source_credential(
+                source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id
+            )
+            return ToolCallResult(text="ok", data=None, is_error=False)
+
+        with patch("app.api.mcp.tools_generator.call_tool_async", new=_upstream):
+            asyncio.run(
+                _forward_with_gates(
+                    source=mcp_sources_repo().get(linear["source_id"]),
+                    original_name="run",
+                    arguments={},
+                    caller=principal,
+                    tool_id=linear["tool_id"],
+                )
+            )
+        assert seen["user"] == expected_user, mode
+        assert seen["credential"] == ("agent-token", "agent"), mode
 
 
 def test_an_agent_pat_cannot_reach_passthrough_tools(seeded_app):

@@ -1520,7 +1520,7 @@
 
   function loadAgentCreds(a, force) {
     if (!a || !a.id || isNewAgent || cardOf(a).ownership.kind === 'shared') {
-      if (agentCreds.agentId !== ((a && a.id) || null)) agentCreds = { agentId: (a && a.id) || null, rows: null, unavailable: false };
+      if (agentCreds.agentId !== null) agentCreds = { agentId: null, rows: null, unavailable: false };
       return;
     }
     if (agentCreds.agentId === a.id && !force) return;
