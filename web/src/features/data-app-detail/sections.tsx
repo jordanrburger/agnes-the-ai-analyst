@@ -56,9 +56,11 @@ export function factsSection(app: DataAppDetail): DetailSection {
       label: 'State',
       value:
         app.kind === 'linked' ? (
-          <Badge color="gray-inverse">linked</Badge>
+          <Badge variant="pill" color="gray-inverse">
+            linked
+          </Badge>
         ) : (
-          <Badge color={app.state === 'running' ? 'green-inverse' : 'gray-inverse'}>
+          <Badge variant="pill" color={app.state === 'running' ? 'green-inverse' : 'gray-inverse'}>
             {app.state}
           </Badge>
         ),
@@ -89,7 +91,7 @@ export function factsSection(app: DataAppDetail): DetailSection {
   facts.push({
     label: 'Sharing',
     value: (
-      <Badge color={app.visibility === 'private' ? 'gray-inverse' : 'blue-inverse'}>
+      <Badge variant="pill" color={app.visibility === 'private' ? 'gray-inverse' : 'blue-inverse'}>
         {VISIBILITY_LABEL[app.visibility]}
       </Badge>
     ),
