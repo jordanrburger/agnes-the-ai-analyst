@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import importlib.util
 import json
 import os
@@ -21,6 +22,7 @@ OK = "ok"
 FAILED = "failed"
 RUNNING = "running"
 MISSING = "missing"
+GATED = "gated"
 UNREADABLE = "unreadable"
 
 
@@ -35,6 +37,7 @@ def _load(name: str, filename: str) -> ModuleType:
 
 
 runs = _load("rc_watchdog_runs", "runs.py")
+gh_api = _load("rc_watchdog_gh_api", "gh_api.py")
 slack = _load("rc_watchdog_slack_message", "slack_message.py")
 
 Fetched = list["runs.RunInfo"] | str
@@ -47,6 +50,8 @@ class StepState:
     status: str
     run: runs.RunInfo | None = None
     detail: str = ""
+    failures: tuple[runs.RunInfo, ...] = ()
+    gated: int = 0
 
 
 @dataclass(frozen=True)
@@ -79,6 +84,11 @@ def state_of(
     newest = max(relevant, key=lambda run: run.created_at)
     if newest.status != "completed":
         return StepState(step, repo, RUNNING, newest)
+    failures = tuple(sorted((run for run in relevant if run.failed), key=lambda run: run.created_at, reverse=True))
+    if failures:
+        return StepState(step, repo, FAILED, failures[0], failures=failures)
+    if all(run.gate_only for run in relevant):
+        return StepState(step, repo, GATED, newest, gated=len(relevant))
     return StepState(step, repo, FAILED, newest)
 
 
@@ -110,6 +120,14 @@ def describe(state: StepState, workflow_url: str) -> str:
         return f"{step.id}: no run of {where} for tonight ({workflow_url})"
     if state.status == RUNNING:
         return f"{step.id}: the run is still {state.run.status} ({state.run.url})"
+    if state.status == GATED:
+        noun = "run" if state.gated == 1 else "runs"
+        return (
+            f"{step.id}: no run inside the window happened; {state.gated} {noun} of {where} tonight "
+            f"stopped at the clock gate (latest: {state.run.url})"
+        )
+    if state.failures:
+        return describe_failures(state)
     if step.job_step is not None:
         return (
             f"{step.id}: the run ended {state.run.conclusion or 'without a conclusion'} before the step "
@@ -122,6 +140,46 @@ def describe(state: StepState, workflow_url: str) -> str:
     return f"{step.id}: the run ended {state.run.conclusion or 'without a conclusion'} ({state.run.url})"
 
 
+def _failed_at(run: runs.RunInfo) -> str:
+    if run.failed_step and run.failed_job:
+        return f" at '{run.failed_step}' in job '{run.failed_job}'"
+    if run.failed_job:
+        return f" in job '{run.failed_job}'"
+    return ""
+
+
+def _where_failed(run: runs.RunInfo) -> str:
+    if run.failed_step:
+        return f" at '{run.failed_step}'"
+    if run.failed_job:
+        return f" in job '{run.failed_job}'"
+    return ""
+
+
+def describe_failures(state: StepState) -> str:
+    failures = state.failures
+    noun = "run" if len(failures) == 1 else "runs"
+    where = "in the window" if all(run.in_window for run in failures) else "tonight"
+    groups: dict[tuple[str, str], int] = {}
+    for run in failures:
+        key = (_where_failed(run), run.error)
+        groups[key] = groups.get(key, 0) + 1
+    if len(groups) == 1:
+        (at, error), _ = next(iter(groups.items()))
+        cause = f"{at}: {error}" if error else at
+    else:
+        cause = ": " + "; ".join(
+            f"{count}{at}: {error}" if error else f"{count}{at}" for (at, error), count in groups.items()
+        )
+    missed = f"{state.step.missed}: " if state.step.missed else ""
+    return f"{state.step.id}: {missed}{len(failures)} {noun} {where} failed{cause} (latest: {failures[0].url})"
+
+
+def described(state: StepState, workflow_url: str) -> list[str]:
+    tried = [f"{state.step.id} run: ended {run.conclusion}{_failed_at(run)} ({run.url})" for run in state.failures]
+    return [describe(state, workflow_url), *tried]
+
+
 def lines(report: Report, workflow_urls: Mapping[str, str]) -> list[str]:
     out: list[str] = []
     if report.stop is not None:
@@ -130,9 +188,9 @@ def lines(report: Report, workflow_urls: Mapping[str, str]) -> list[str]:
         out.append("No successful rc-baseline run tonight.")
     if not out:
         out.append("Tonight's semaphore and baseline both arrived.")
-    out.append(describe(report.baseline, workflow_urls[report.baseline.step.id]))
+    out.extend(described(report.baseline, workflow_urls[report.baseline.step.id]))
     for state in report.chain:
-        out.append(describe(state, workflow_urls[state.step.id]))
+        out.extend(described(state, workflow_urls[state.step.id]))
     skipped = [
         state.step.id
         for state in report.chain
@@ -159,12 +217,42 @@ def render_summary(report: Report, workflow_urls: Mapping[str, str], run_url: st
 def render_slack(report: Report, workflow_urls: Mapping[str, str], run_url: str) -> dict[str, object]:
     body = lines(report, workflow_urls)
     headline = f"RC watchdog {report.night}: {body[0]}"
-    sections = [
-        f"*{slack.escape(headline)}*",
-        "\n".join(f"• {slack.escape(line)}" for line in body[1:]),
-        slack.link(run_url, "watchdog run"),
-    ]
+    body_sections = bounded_sections([f"• {slack.escape(line)}" for line in body[1:]])
+    room = slack.BLOCK_LIMIT - 2
+    if len(body_sections) > room:
+        hidden = len(body_sections) - room + 1
+        body_sections = [*body_sections[: room - 1], f"… {hidden} more sections in the watchdog run's summary"]
+    sections = [f"*{slack.escape(headline)}*", *body_sections, slack.link(run_url, "watchdog run")]
     return slack.message(headline, sections)
+
+
+def bounded_sections(bullets: Sequence[str]) -> list[str]:
+    sections: list[str] = []
+    current = ""
+    for bullet in bullets:
+        joined = f"{current}\n{bullet}" if current else bullet
+        if current and len(joined) > slack.SECTION_LIMIT:
+            sections.append(current)
+            joined = bullet
+        current = joined
+    if current:
+        sections.append(current)
+    return sections
+
+
+def with_errors(github: runs.GitHub, repo: str, fetched: Fetched, error_chars: int) -> Fetched:
+    if isinstance(fetched, str):
+        return fetched
+    out: list[runs.RunInfo] = []
+    for run in fetched:
+        if run.failed and run.failed_job_id:
+            try:
+                error = gh_api.error_line(github.job_annotations(repo, run.failed_job_id), error_chars)
+            except runs.RunsError:
+                error = ""
+            run = dataclasses.replace(run, error=error)
+        out.append(run)
+    return out
 
 
 def fetch(
@@ -207,6 +295,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--agnes-token-env", required=True)
     parser.add_argument("--fleet-token-env", required=True)
     parser.add_argument("--timeout-s", required=True, type=float)
+    parser.add_argument("--error-chars", required=True, type=int, help="the longest error line to quote per failure")
     parser.add_argument("--run-url", required=True, help="this watchdog run")
     parser.add_argument("--summary-out", required=True, type=Path)
     parser.add_argument("--slack-out", required=True, type=Path)
@@ -227,14 +316,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_ERROR
     fetched: dict[str, Fetched] = {}
     for step in (chain.baseline, *chain.steps):
-        fetched[step.id] = fetch(
+        fetched[step.id] = with_errors(
             clients[step.repo],
-            repo=repos[step.repo],
-            step=step,
-            gate_jobs=chain.gate_jobs,
-            night=night,
-            tz=tz,
-            offset_hours=args.night_offset_hours,
+            repos[step.repo],
+            fetch(
+                clients[step.repo],
+                repo=repos[step.repo],
+                step=step,
+                gate_jobs=chain.gate_jobs,
+                night=night,
+                tz=tz,
+                offset_hours=args.night_offset_hours,
+            ),
+            args.error_chars,
         )
     states, stop = walk(chain.steps, repos, fetched)
     last = chain.steps[-1]
