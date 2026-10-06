@@ -12,22 +12,17 @@ from tests.source_access.test_read_guard import COMMENT_SPLIT_PATHS, UNSERIALIZA
 
 
 def _register_pinned(table_id: str, *, name: str, bucket: str, source_table: str, connection_id: str) -> None:
-    from src.db import get_system_db
-    from src.repositories.table_registry import TableRegistryRepository
+    from src.repositories import table_registry_repo
 
-    conn = get_system_db()
-    try:
-        TableRegistryRepository(conn).register(
-            id=table_id,
-            name=name,
-            source_type="bigquery",
-            bucket=bucket,
-            source_table=source_table,
-            query_mode="remote",
-            connection_id=connection_id,
-        )
-    finally:
-        conn.close()
+    table_registry_repo().register(
+        id=table_id,
+        name=name,
+        source_type="bigquery",
+        bucket=bucket,
+        source_table=source_table,
+        query_mode="remote",
+        connection_id=connection_id,
+    )
 
 
 def _bigquery_file(tmp_path) -> str:
@@ -44,23 +39,18 @@ def _bigquery_file(tmp_path) -> str:
 
 
 def _register_materialized(table_id: str, *, name: str, source_query: str) -> None:
-    from src.db import get_system_db
-    from src.repositories.table_registry import TableRegistryRepository
+    from src.repositories import table_registry_repo
 
-    conn = get_system_db()
-    try:
-        TableRegistryRepository(conn).register(
-            id=table_id,
-            name=name,
-            source_type="bigquery",
-            bucket="ops",
-            source_table=name,
-            source_query=source_query,
-            query_mode="materialized",
-            connection_id="bq-mode",
-        )
-    finally:
-        conn.close()
+    table_registry_repo().register(
+        id=table_id,
+        name=name,
+        source_type="bigquery",
+        bucket="ops",
+        source_table=name,
+        source_query=source_query,
+        query_mode="materialized",
+        connection_id="bq-mode",
+    )
 
 
 def _bigquery_extract_file(tmp_path) -> str:

@@ -61,16 +61,11 @@ def test_hybrid_refuses_a_statement_that_desyncs_the_text_maskers(mixed_hybrid, 
 def test_query_never_serves_an_ungranted_bigquery_table_through_a_dollar_after_a_name(
     seeded_app, monkeypatch, tmp_path, sql
 ):
-    from src.db import get_system_db
-    from src.repositories.table_registry import TableRegistryRepository
+    from src.repositories import table_registry_repo
 
-    conn = get_system_db()
-    try:
-        TableRegistryRepository(conn).register(
-            id="bq.fin.ue", name="ue", source_type="bigquery", bucket="fin", source_table="ue_src", query_mode="remote"
-        )
-    finally:
-        conn.close()
+    table_registry_repo().register(
+        id="bq.fin.ue", name="ue", source_type="bigquery", bucket="fin", source_table="ue_src", query_mode="remote"
+    )
     path = _bigquery_file(tmp_path)
 
     def _reader():
