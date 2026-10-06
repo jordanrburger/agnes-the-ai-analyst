@@ -5731,12 +5731,16 @@ rule.
 
 ### `POST /auth/tokens/telemetry` — telemetry-only token
 
-`POST /auth/tokens/telemetry` with `{"device": "<1-60 printable characters>"}`
+`POST /auth/tokens/telemetry` with `{"device": "<1-60 printable ASCII characters>"}`
 mints a `telemetry`-scoped personal access token for the caller and returns
 `201` with the usual token response (`expires_at` is `null`; the token is shown
 once). The scope reaches only the OTLP ingest endpoints, so a leaked copy
 cannot read data. Minting again for the same device revokes the earlier active
-token named `telemetry · <device>`. Only a signed-in person's own session or
+token named `telemetry · <device>`. The device name is stripped of leading
+and trailing spaces; a name that is empty after that, or outside printable
+ASCII, is `422`. A person may hold at most 20 active telemetry tokens; a
+request that would add a 21st for a new device answers `409` and mints nothing
+(minting again for an existing device still replaces it). Only a signed-in person's own session or
 personal access token may call it: a telemetry token, a service account or any
 other credential gets `401`/`403`. Audited as `token.create` with
 `{name, scope: "telemetry", replaced}`. CLI: `agnes telemetry enable`; no MCP

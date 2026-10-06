@@ -26521,6 +26521,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/tokens/telemetry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Telemetry Token */
+        post: operations["create_telemetry_token_auth_tokens_telemetry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/tokens/{token_id}": {
         parameters: {
             query?: never;
@@ -33378,6 +33395,11 @@ export interface components {
             payload: {
                 [key: string]: unknown;
             };
+        };
+        /** CreateTelemetryTokenRequest */
+        CreateTelemetryTokenRequest: {
+            /** Device */
+            device: string;
         };
         /** CreateTokenRequest */
         CreateTokenRequest: {
@@ -94978,6 +95000,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CreateTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateTokenResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_telemetry_token_auth_tokens_telemetry_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTelemetryTokenRequest"];
             };
         };
         responses: {

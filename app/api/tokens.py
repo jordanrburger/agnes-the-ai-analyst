@@ -7,7 +7,7 @@ from typing import Optional, List
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.auth.access import require_admin
 from app.auth.dependencies import require_session_token, require_person_credential, get_current_user, _get_db
@@ -45,8 +45,17 @@ class CreateTokenRequest(BaseModel):
     surface: str = "all"
 
 
+MAX_ACTIVE_TELEMETRY_TOKENS = 20
+TELEMETRY_NAME_PREFIX = "telemetry \u00b7 "
+
+
 class CreateTelemetryTokenRequest(BaseModel):
     device: str = Field(min_length=1, max_length=60, pattern=r"^[ -~]+$")
+
+    @field_validator("device", mode="before")
+    @classmethod
+    def _strip_device(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
 
 class CreateTokenResponse(BaseModel):
@@ -229,13 +238,22 @@ async def create_telemetry_token(
     payload: CreateTelemetryTokenRequest,
     user: dict = Depends(require_person_credential),
 ):
-    name = f"telemetry \u00b7 {payload.device.strip()}"
+    name = f"{TELEMETRY_NAME_PREFIX}{payload.device}"
     repo = access_token_repo()
-    replaced = 0
-    for row in repo.list_for_user(user["id"], include_revoked=False):
-        if row["name"] == name:
-            repo.revoke(row["id"])
-            replaced += 1
+    telemetry_rows = [
+        row
+        for row in repo.list_for_user(user["id"], include_revoked=False)
+        if str(row["name"]).startswith(TELEMETRY_NAME_PREFIX)
+    ]
+    same_device = [row for row in telemetry_rows if row["name"] == name]
+    if len(telemetry_rows) - len(same_device) >= MAX_ACTIVE_TELEMETRY_TOKENS:
+        raise HTTPException(
+            status_code=409,
+            detail="too many active telemetry tokens; revoke unused ones with agnes auth token revoke or the token page",
+        )
+    for row in same_device:
+        repo.revoke(row["id"])
+    replaced = len(same_device)
     result = mint_pat(
         user["id"],
         user["email"],

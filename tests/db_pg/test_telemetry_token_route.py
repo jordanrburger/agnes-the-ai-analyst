@@ -92,9 +92,64 @@ def test_unauthenticated_is_refused(seeded_app):
 
 def test_the_device_is_validated(seeded_app):
     h = _bearer(seeded_app["analyst_token"])
-    for bad in ("", "x" * 61, "tab\there"):
+    for bad in ("", "   ", "x" * 61, "tab\there", "m\u00e1c"):
         r = seeded_app["client"].post("/auth/tokens/telemetry", json={"device": bad}, headers=h)
         assert r.status_code == 422
+
+
+def test_the_device_name_is_stripped(seeded_app):
+    h = _bearer(seeded_app["analyst_token"])
+    r = seeded_app["client"].post("/auth/tokens/telemetry", json={"device": "  laptop  "}, headers=h)
+    assert r.status_code == 201, r.text
+    assert r.json()["name"] == "telemetry · laptop"
+
+
+def test_a_service_account_pat_cannot_mint(seeded_app):
+    from src.repositories import users_repo
+
+    users_repo().create_service_account("svc1", "svc@test.com", "Svc")
+    minted = mint_pat("svc1", "svc@test.com", CreateTokenRequest(name="svc", scope="cli-login"))
+    r = seeded_app["client"].post("/auth/tokens/telemetry", json={"device": "x"}, headers=_bearer(minted.token))
+    assert r.status_code == 403
+    assert [t for t in access_token_repo().list_for_user("svc1") if t["name"].startswith("telemetry")] == []
+
+
+def _active_telemetry(user_id):
+    return [
+        t
+        for t in access_token_repo().list_for_user(user_id, include_revoked=False)
+        if t["name"].startswith("telemetry")
+    ]
+
+
+def test_a_person_is_capped_at_twenty_active_telemetry_tokens(seeded_app):
+    client = seeded_app["client"]
+    h = _bearer(seeded_app["analyst_token"])
+    for n in range(20):
+        assert client.post("/auth/tokens/telemetry", json={"device": f"d{n}"}, headers=h).status_code == 201
+    over = client.post("/auth/tokens/telemetry", json={"device": "one-too-many"}, headers=h)
+    assert over.status_code == 409
+    assert "too many active telemetry tokens" in over.json()["detail"]
+    assert "agnes auth token revoke" in over.json()["detail"]
+    assert len(_active_telemetry("analyst1")) == 20
+
+
+def test_replacing_a_device_at_the_cap_still_works(seeded_app):
+    client = seeded_app["client"]
+    h = _bearer(seeded_app["analyst_token"])
+    for n in range(20):
+        client.post("/auth/tokens/telemetry", json={"device": f"d{n}"}, headers=h)
+    again = client.post("/auth/tokens/telemetry", json={"device": "d3"}, headers=h)
+    assert again.status_code == 201
+    assert len(_active_telemetry("analyst1")) == 20
+
+
+def test_other_peoples_tokens_do_not_count_toward_the_cap(seeded_app):
+    client = seeded_app["client"]
+    for n in range(20):
+        client.post("/auth/tokens/telemetry", json={"device": f"d{n}"}, headers=_bearer(seeded_app["analyst_token"]))
+    r = client.post("/auth/tokens/telemetry", json={"device": "mine"}, headers=_bearer(seeded_app["admin_token"]))
+    assert r.status_code == 201
 
 
 def test_duckdb_answers_the_typed_501_and_mints_nothing(tmp_path, monkeypatch):
