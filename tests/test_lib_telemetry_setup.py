@@ -273,12 +273,12 @@ def test_codex_another_exporter_is_a_clash(home):
 def test_state_codex(home):
     assert ts.state_codex(None)["status"] == "absent"
     row = ts.apply_codex(SERVER, "t0k", force=False)
-    assert ts.state_codex(row["grant"])["status"] == "installed"
+    assert ts.state_codex(row["grant"], "t0k")["status"] == "installed"
     text = codex_config(home).read_text().replace("Bearer t0k", "Bearer zzz")
     codex_config(home).write_text(text, encoding="utf-8")
-    assert ts.state_codex(row["grant"])["status"] == "changed_by_you"
-    ts.remove_codex(row["grant"])
-    assert ts.state_codex(row["grant"])["status"] == "changed_by_you"
+    assert ts.state_codex(row["grant"], "t0k")["status"] == "changed_by_you"
+    ts.remove_codex(row["grant"], "t0k")
+    assert ts.state_codex(row["grant"], "t0k")["status"] == "changed_by_you"
 
 
 def test_state_reports_absent_before_enable_and_missing_after_the_settings_are_gone(home):
@@ -289,3 +289,38 @@ def test_state_reports_absent_before_enable_and_missing_after_the_settings_are_g
     codex_config(home).write_text(CODEX_TOML, encoding="utf-8")
     assert ts.state_claude(claude["grant"])["status"] == "missing"
     assert ts.state_codex(codex["grant"])["status"] == "missing"
+
+
+def test_codex_grant_holds_a_placeholder_never_the_token(home):
+    row = ts.apply_codex(SERVER, "t0k", force=False)
+    assert "t0k" not in json.dumps(row["grant"])
+    assert ts.TOKEN_PLACEHOLDER in json.dumps(row["grant"])
+    assert ts.state_codex(row["grant"], "t0k")["status"] == "installed"
+    assert ts.state_codex(row["grant"], "other")["status"] == "changed_by_you"
+    assert ts.state_codex(row["grant"])["status"] == "installed"
+
+
+def test_codex_remove_with_the_token_restores_the_file(home):
+    codex_config(home).write_text(CODEX_TOML, encoding="utf-8")
+    row = ts.apply_codex(SERVER, "t0k", force=False)
+    assert ts.remove_codex(row["grant"], "t0k")["status"] == "removed"
+    assert codex_config(home).read_text() == CODEX_TOML
+
+
+def test_codex_rotation_with_the_previous_token_needs_no_force(home):
+    first = ts.apply_codex(SERVER, "old", force=False)
+    second = ts.apply_codex(SERVER, "new", force=False, previous=first["grant"], previous_token="old")
+    assert second["status"] == "installed"
+    assert "Bearer new" in codex_config(home).read_text()
+
+
+def test_codex_remove_keeps_0600_while_an_edited_exporter_stays(home):
+    codex_config(home).write_text(CODEX_TOML, encoding="utf-8")
+    codex_config(home).chmod(0o644)
+    row = ts.apply_codex(SERVER, "t0k", force=False)
+    text = codex_config(home).read_text().replace("/api/otlp/v1/logs", "/api/otlp/v1/edited")
+    codex_config(home).write_text(text, encoding="utf-8")
+    removed = ts.remove_codex(row["grant"], "t0k")
+    assert removed["status"] == "changed_by_you"
+    assert "0600" in removed["detail"]
+    assert stat.S_IMODE(codex_config(home).stat().st_mode) == 0o600

@@ -28,6 +28,7 @@ CLAUDE_ENV: dict[str, str] = {
 OTEL_HEADER = "otel"
 EXPORTER_HEADER = "otel.exporter.otlp-http"
 OTEL_BODY = "log_user_prompt = true\nlog_agent_responses = true\n"
+TOKEN_PLACEHOLDER = "<telemetry-token>"
 
 
 def _row(stage: str, status: str, detail: str = "", grant: dict | None = None) -> Row:
@@ -58,6 +59,34 @@ def _exporter_body(server_url: str, token: str) -> str:
 
 def codex_tables(server_url: str, token: str) -> dict[str, str]:
     return {OTEL_HEADER: OTEL_BODY, EXPORTER_HEADER: _exporter_body(server_url, token)}
+
+
+def grant_tables(server_url: str) -> dict[str, str]:
+    return codex_tables(server_url, TOKEN_PLACEHOLDER)
+
+
+def _map_authorization(parsed: dict, convert) -> dict:
+    headers = parsed.get("headers")
+    if not isinstance(headers, dict) or not isinstance(headers.get("Authorization"), str):
+        return parsed
+    return {**parsed, "headers": {**headers, "Authorization": convert(headers["Authorization"])}}
+
+
+def _mask_bearer(value: str) -> str:
+    return "Bearer *" if value.startswith("Bearer ") else value
+
+
+def _same_exporter(existing: dict | None, template_body: str, token: str | None) -> bool:
+    if existing is None:
+        return False
+    expected = _parsed(template_body)
+    if token is None:
+        return _map_authorization(existing, _mask_bearer) == _map_authorization(expected, _mask_bearer)
+
+    def fill(value: str) -> str:
+        return value.replace(TOKEN_PLACEHOLDER, token)
+
+    return existing == _map_authorization(expected, fill)
 
 
 def _claude_state() -> tuple[dict | None, str]:
@@ -189,7 +218,9 @@ def _existing(path: Path) -> tuple[dict | None, dict | None, list[str]]:
     return flat, _toml.table(path, EXPORTER_HEADER), foreign
 
 
-def apply_codex(server_url: str, token: str, *, force: bool, previous: dict | None = None) -> Row:
+def apply_codex(
+    server_url: str, token: str, *, force: bool, previous: dict | None = None, previous_token: str | None = None
+) -> Row:
     from cli.clients import get
 
     if get("codex").detect() is None:
@@ -201,20 +232,22 @@ def apply_codex(server_url: str, token: str, *, force: bool, previous: dict | No
         want_otel, want_exporter = _parsed(tables[OTEL_HEADER]), _parsed(tables[EXPORTER_HEADER])
         prev_tables = (previous or {}).get("tables", {})
         prev_otel = _parsed(prev_tables[OTEL_HEADER]) if OTEL_HEADER in prev_tables else None
-        prev_exporter = _parsed(prev_tables[EXPORTER_HEADER]) if EXPORTER_HEADER in prev_tables else None
+        prev_exporter_owned = EXPORTER_HEADER in prev_tables and _same_exporter(
+            exporter, prev_tables[EXPORTER_HEADER], previous_token
+        )
         clashes = list(foreign)
         if otel and otel != want_otel and otel != prev_otel:
             clashes.append(f"[{OTEL_HEADER}]")
-        if exporter and exporter != want_exporter and exporter != prev_exporter:
+        if exporter and exporter != want_exporter and not prev_exporter_owned:
             clashes.append(f"[{EXPORTER_HEADER}]")
         if clashes and not force:
             return _row("codex", "changed_by_you", "already set to something else: " + ", ".join(clashes))
         existed = path.exists()
         current_mode = path.stat().st_mode & 0o777 if existed else 0o600
         mode_before = previous["mode_before"] if previous else current_mode
-        grant = {"tables": tables, "mode_before": mode_before}
+        grant = {"tables": grant_tables(server_url), "mode_before": mode_before}
         if otel == want_otel and exporter == want_exporter and not foreign:
-            return _row("codex", "unchanged", "", previous or grant)
+            return _row("codex", "unchanged", "", grant)
         if existed:
             os.chmod(path, 0o600)
         _toml.replace_table(path, OTEL_HEADER, tables[OTEL_HEADER])
@@ -225,7 +258,7 @@ def apply_codex(server_url: str, token: str, *, force: bool, previous: dict | No
     return _row("codex", "installed", "", grant)
 
 
-def remove_codex(grant: dict | None) -> Row:
+def remove_codex(grant: dict | None, token: str | None = None) -> Row:
     if not grant:
         return _row("codex", "absent", "nothing was written by agnes")
     path = _codex_path()
@@ -237,7 +270,7 @@ def remove_codex(grant: dict | None) -> Row:
         leftovers = []
         removed = False
         if exporter is not None:
-            if exporter == _parsed(tables[EXPORTER_HEADER]):
+            if _same_exporter(exporter, tables[EXPORTER_HEADER], token):
                 _toml.remove_table(path, EXPORTER_HEADER)
                 removed = True
             else:
@@ -253,17 +286,21 @@ def remove_codex(grant: dict | None) -> Row:
         return _row("codex", "skipped_malformed", str(exc))
     if not removed and not leftovers:
         return _row("codex", "absent")
+    token_left = f"[{EXPORTER_HEADER}]" in leftovers
     if path.exists():
         if path.read_text(encoding="utf-8").strip() == "":
             path.unlink()
+        elif token_left:
+            os.chmod(path, 0o600)
         elif isinstance(grant.get("mode_before"), int):
             os.chmod(path, grant["mode_before"])
     if leftovers:
-        return _row("codex", "changed_by_you", "left in place, you changed them: " + ", ".join(leftovers))
+        suffix = "; the file stays owner-only (0600) because it may still hold the token" if token_left else ""
+        return _row("codex", "changed_by_you", "left in place, you changed them: " + ", ".join(leftovers) + suffix)
     return _row("codex", "removed")
 
 
-def state_codex(grant: dict | None) -> Row:
+def state_codex(grant: dict | None, token: str | None = None) -> Row:
     from cli.clients import get
 
     if get("codex").detect() is None:
@@ -277,6 +314,6 @@ def state_codex(grant: dict | None) -> Row:
     if otel is None and exporter is None:
         return _row("codex", "missing")
     tables = grant.get("tables", {})
-    if otel == _parsed(tables[OTEL_HEADER]) and exporter == _parsed(tables[EXPORTER_HEADER]):
+    if otel == _parsed(tables[OTEL_HEADER]) and _same_exporter(exporter, tables[EXPORTER_HEADER], token):
         return _row("codex", "installed", "", grant)
     return _row("codex", "changed_by_you")
