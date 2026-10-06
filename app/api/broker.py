@@ -1282,6 +1282,12 @@ def _upstream_error_type(body: Optional[bytes]) -> Optional[str]:
     return name if _ERROR_TYPE_TOKEN.fullmatch(name) else None
 
 
+_STREAM_ENDED_BY_ERROR_TYPE = {
+    "client": "stream_client_disconnect",
+    "upstream": "stream_upstream_ended",
+}
+
+
 def _record_completion(
     *,
     context: LlmCallContext,
@@ -1295,6 +1301,8 @@ def _record_completion(
     error: Optional[BaseException] = None,
     response_truncated: bool = False,
     upstream_error_type: Optional[str] = None,
+    stream_ended_by: Optional[str] = None,
+    bytes_forwarded: Optional[int] = None,
 ) -> Optional[LlmCallRecord]:
     """Build, price and buffer the ``llm_calls`` row for one completion.
 
@@ -1310,7 +1318,8 @@ def _record_completion(
     """
     try:
         trace_id, span_id = _otel.span_ids(span) if span is not None else (None, None)
-        failed = error is not None or (status_code is not None and status_code >= 400)
+        stream_error_type = summary.stream_error_type
+        failed = error is not None or (status_code is not None and status_code >= 400) or stream_error_type is not None
         # A STREAM that never reached a stop reason -- the client walked
         # away, the upstream cut the connection mid-answer -- returned a
         # perfectly good HTTP 200, so a status derived from the status code
@@ -1320,6 +1329,17 @@ def _record_completion(
         # non-streaming call (only `text/event-stream` sets it), so nothing
         # but a real interrupted stream can land here.
         incomplete = not failed and summary.stream_complete is False
+        incomplete_error_type = _STREAM_ENDED_BY_ERROR_TYPE.get(stream_ended_by, "stream_incomplete")
+        if stream_error_type is not None or incomplete:
+            logger.warning(
+                "broker: streamed completion cut (provider=%s, model=%s, bytes_forwarded=%s, "
+                "classification=%s, upstream_error_type=%s)",
+                "gcp.vertex_ai" if upstream == "vertex" else "anthropic",
+                (usage or {}).get("model") or summary.model or model_requested,
+                bytes_forwarded,
+                incomplete_error_type,
+                stream_error_type,
+            )
         if status_code == 200 and not usage:
             # A 200 from the Messages API always carries usage, so "none
             # parsed" means the body did not read as one — and the row below
@@ -1351,9 +1371,9 @@ def _record_completion(
                 # made every refusal look alike: 154 rows on one instance
                 # all reading `400`, with the reason discarded.
                 else (
-                    (upstream_error_type or str(status_code))
+                    (upstream_error_type or stream_error_type or str(status_code))
                     if failed
-                    else ("stream_incomplete" if incomplete else None)
+                    else (incomplete_error_type if incomplete else None)
                 )
             ),
             http_status=status_code,
@@ -2197,7 +2217,13 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         turn_session_id = row.get("session_id") if is_completion else None
         collect_usage = (agent_row is not None or turn_session_id is not None) and resp.status_code == 200
         collected = bytearray()
-        state: dict[str, Any] = {"overflow": False, "first_byte_at": None, "exhausted": False}
+        state: dict[str, Any] = {
+            "overflow": False,
+            "first_byte_at": None,
+            "exhausted": False,
+            "upstream_failed": False,
+            "bytes_forwarded": 0,
+        }
         # The bounded edges kept for EVERY streamed completion regardless of
         # the full mirror's own overflow state: a 64 KiB append-only head and
         # a 64 KiB rolling tail (whole chunks, so the cap is approximate, not
@@ -2220,6 +2246,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 async for chunk in resp.aiter_bytes():
                     if state["first_byte_at"] is None:
                         state["first_byte_at"] = time.perf_counter()
+                    state["bytes_forwarded"] += len(chunk)
                     if mirror_body:
                         if len(head) < _SSE_EDGE_BYTES:
                             head.extend(chunk[: _SSE_EDGE_BYTES - len(head)])
@@ -2237,6 +2264,9 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 # the client consumed all of it — a drop on either side
                 # leaves this False and the timing below unrecorded.
                 state["exhausted"] = True
+            except httpx.HTTPError:
+                state["upstream_failed"] = True
+                raise
             finally:
                 # Returns the connection to the shared pool; the client stays open.
                 await resp.aclose()
@@ -2296,6 +2326,8 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                         # from the tail's own `message_delta` instead.
                         summary.stop_reason = usage.get("stop_reason")
                         summary.stream_complete = bool(usage.get("stop_reason"))
+                    if state["overflow"]:
+                        summary.stream_error_type = _otel.sse_error_type(b"".join(tail))
                     record = _record_completion(
                         context=completion_context,
                         span=otel_span,
@@ -2306,6 +2338,8 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                         latency_ms=int((time.monotonic() - forward_started) * 1000),
                         summary=summary,
                         response_truncated=state["overflow"],
+                        stream_ended_by="upstream" if state["exhausted"] or state["upstream_failed"] else "client",
+                        bytes_forwarded=state["bytes_forwarded"],
                     )
                 if turn_session_id and resp.status_code == 200 and state["exhausted"]:
                     # Independent of the usage parse above (an over-long
