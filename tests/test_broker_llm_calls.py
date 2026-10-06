@@ -260,8 +260,8 @@ def test_client_disconnect_mid_stream_is_labelled_as_such(otel_broker, otel_expo
 
 
 def test_upstream_close_without_a_stop_reason_is_labelled_upstream_ended(
-    otel_broker,
-    otel_exporter,
+    otel_broker,  # noqa: F811
+    otel_exporter,  # noqa: F811
     ledger,  # noqa: F811
     caplog,
 ):
@@ -313,6 +313,44 @@ def test_in_band_error_event_is_an_error_row_typed_by_the_provider(otel_broker, 
     assert "overloaded_error" in cut_logs[0].getMessage()
     assert "SECRET-PROMPT-FRAGMENT" not in cut_logs[0].getMessage()
     assert "SECRET-PROMPT-FRAGMENT" not in json.dumps(row, default=str)
+    (span,) = otel_exporter.get_finished_spans()
+    assert span.status.status_code.name == "ERROR"
+    assert dict(span.attributes)["error.type"] == "overloaded_error"
+
+
+def test_a_malformed_block_before_an_in_band_error_still_files_the_error(otel_broker, otel_exporter, ledger):  # noqa: F811
+    from app.api.broker_agent_policy import usage_accumulator
+
+    _FakeUpstream.content_type = "text/event-stream"
+    _FakeUpstream.sse_chunks = _sse(
+        [
+            ("message_start", {"type": "message_start", "message": {"model": "claude-test", "usage": {}}}),
+            ("content_block_start", {"type": "content_block_start", "index": "bad", "content_block": {}}),
+            ("error", {"type": "error", "error": {"type": "overloaded_error", "message": "busy"}}),
+        ]
+    )
+    tok = ticket_repo().mint("chat_ledger_malformed_block", "main", ttl_seconds=60)
+    r = _post(otel_broker, tok, "/api/broker/anthropic/v1/messages", _STREAM_BODY_REQUEST)
+    assert r.status_code == 200
+    usage_accumulator.flush()
+    (row,) = ledger
+    assert row["status"] == "error"
+    assert row["error_type"] == "overloaded_error"
+
+
+def test_a_model_name_that_is_not_an_identifier_is_not_logged(otel_broker, otel_exporter, ledger, caplog):  # noqa: F811
+    _FakeUpstream.content_type = "text/event-stream"
+    _FakeUpstream.sse_chunks = _sse(
+        [
+            ("message_start", {"type": "message_start", "message": {"model": "evil\nINJECTED line", "usage": {}}}),
+            ("error", {"type": "error", "error": {"type": "overloaded_error", "message": "busy"}}),
+        ]
+    )
+    tok = ticket_repo().mint("chat_ledger_model_log", "main", ttl_seconds=60)
+    with caplog.at_level("WARNING", logger="app.api.broker"):
+        _post(otel_broker, tok, "/api/broker/anthropic/v1/messages", _STREAM_BODY_REQUEST)
+    (cut_log,) = [r for r in caplog.records if "streamed completion cut" in r.getMessage()]
+    assert "INJECTED" not in cut_log.getMessage()
 
 
 def test_in_band_error_with_an_unshaped_type_is_recorded_as_unknown(otel_broker, otel_exporter, ledger):  # noqa: F811

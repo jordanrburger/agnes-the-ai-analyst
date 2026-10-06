@@ -1282,6 +1282,13 @@ def _upstream_error_type(body: Optional[bytes]) -> Optional[str]:
     return name if _ERROR_TYPE_TOKEN.fullmatch(name) else None
 
 
+_LOGGABLE_MODEL = re.compile(r"[A-Za-z0-9._@:/-]{1,128}")
+
+
+def _loggable_model(value: Any) -> str:
+    return value if isinstance(value, str) and _LOGGABLE_MODEL.fullmatch(value) else "unknown"
+
+
 _STREAM_ENDED_BY_ERROR_TYPE = {
     "client": "stream_client_disconnect",
     "upstream": "stream_upstream_ended",
@@ -1335,7 +1342,7 @@ def _record_completion(
                 "broker: streamed completion cut (provider=%s, model=%s, bytes_forwarded=%s, "
                 "classification=%s, upstream_error_type=%s)",
                 "gcp.vertex_ai" if upstream == "vertex" else "anthropic",
-                (usage or {}).get("model") or summary.model or model_requested,
+                _loggable_model((usage or {}).get("model") or summary.model or model_requested),
                 bytes_forwarded,
                 incomplete_error_type,
                 stream_error_type,

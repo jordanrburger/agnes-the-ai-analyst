@@ -794,6 +794,9 @@ def end_completion_span(
         elif status_code is not None and status_code >= 400:
             span.set_attribute("error.type", upstream_error_type or str(status_code))
             span.set_status(StatusCode.ERROR, f"upstream {status_code}")
+        elif described.stream_error_type is not None:
+            span.set_attribute("error.type", described.stream_error_type)
+            span.set_status(StatusCode.ERROR, "upstream stream error")
         else:
             span.set_status(StatusCode.OK)
     except Exception:
@@ -988,34 +991,37 @@ def _summarize_sse(body: bytes) -> dict[str, Any]:
         if not isinstance(data, dict):
             continue
         kind = event_type or data.get("type")
-        if kind == "message_start":
-            message = data.get("message") or {}
-            model = message.get("model") or model
-        elif kind == "content_block_start":
-            index = int(data.get("index", len(blocks)))
-            block = dict(data.get("content_block") or {})
-            if block.get("type") == "text":
-                block.setdefault("text", "")
-            elif block.get("type") == "tool_use":
-                partial_json[index] = []
-            elif block.get("type") == "thinking":
-                block.setdefault("thinking", "")
-            blocks[index] = block
-        elif kind == "content_block_delta":
-            index = int(data.get("index", 0))
-            delta = data.get("delta") or {}
-            block = blocks.setdefault(index, {"type": "text", "text": ""})
-            if delta.get("type") == "text_delta":
-                block["text"] = str(block.get("text", "")) + str(delta.get("text", ""))
-            elif delta.get("type") == "input_json_delta":
-                partial_json.setdefault(index, []).append(str(delta.get("partial_json", "")))
-            elif delta.get("type") == "thinking_delta":
-                block["thinking"] = str(block.get("thinking", "")) + str(delta.get("thinking", ""))
-        elif kind == "message_delta":
-            delta = data.get("delta") or {}
-            stop_reason = delta.get("stop_reason") or stop_reason
-        elif kind == "error":
-            error_type = _bounded_stream_error_type(data)
+        try:
+            if kind == "message_start":
+                message = data.get("message") or {}
+                model = message.get("model") or model
+            elif kind == "content_block_start":
+                index = int(data.get("index", len(blocks)))
+                block = dict(data.get("content_block") or {})
+                if block.get("type") == "text":
+                    block.setdefault("text", "")
+                elif block.get("type") == "tool_use":
+                    partial_json[index] = []
+                elif block.get("type") == "thinking":
+                    block.setdefault("thinking", "")
+                blocks[index] = block
+            elif kind == "content_block_delta":
+                index = int(data.get("index", 0))
+                delta = data.get("delta") or {}
+                block = blocks.setdefault(index, {"type": "text", "text": ""})
+                if delta.get("type") == "text_delta":
+                    block["text"] = str(block.get("text", "")) + str(delta.get("text", ""))
+                elif delta.get("type") == "input_json_delta":
+                    partial_json.setdefault(index, []).append(str(delta.get("partial_json", "")))
+                elif delta.get("type") == "thinking_delta":
+                    block["thinking"] = str(block.get("thinking", "")) + str(delta.get("thinking", ""))
+            elif kind == "message_delta":
+                delta = data.get("delta") or {}
+                stop_reason = delta.get("stop_reason") or stop_reason
+            elif kind == "error":
+                error_type = _bounded_stream_error_type(data)
+        except (ValueError, TypeError, AttributeError):
+            continue
     for index, chunks in partial_json.items():
         joined = "".join(chunks)
         block = blocks.get(index)
