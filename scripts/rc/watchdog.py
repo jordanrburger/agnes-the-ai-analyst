@@ -214,16 +214,19 @@ def render_summary(report: Report, workflow_urls: Mapping[str, str], run_url: st
     return "\n".join([title, "", body[0], "", *[f"- {line}" for line in body[1:]], "", f"Run: {run_url}"]) + "\n"
 
 
-def render_slack(report: Report, workflow_urls: Mapping[str, str], run_url: str) -> dict[str, object]:
+def render_slack(
+    report: Report, workflow_urls: Mapping[str, str], run_url: str, *, alert_colour: str
+) -> dict[str, object]:
     body = lines(report, workflow_urls)
-    headline = f"RC watchdog {report.night}: {body[0]}"
+    prefix = f"{slack.ALERT_EMOJI} " if report.alert else ""
+    headline = slack.escape(f"{prefix}RC watchdog {report.night}: {body[0]}")
     body_sections = bounded_sections([f"• {slack.escape(line)}" for line in body[1:]])
-    room = slack.BLOCK_LIMIT - 2
+    room = slack.BLOCK_LIMIT - 1
     if len(body_sections) > room:
         hidden = len(body_sections) - room + 1
         body_sections = [*body_sections[: room - 1], f"… {hidden} more sections in the watchdog run's summary"]
-    sections = [f"*{slack.escape(headline)}*", *body_sections, slack.link(run_url, "watchdog run")]
-    return slack.message(headline, sections)
+    sections = [*body_sections, slack.link(run_url, "watchdog run")]
+    return slack.message(headline, sections, colour=alert_colour if report.alert else None)
 
 
 def bounded_sections(bullets: Sequence[str]) -> list[str]:
@@ -297,6 +300,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--timeout-s", required=True, type=float)
     parser.add_argument("--error-chars", required=True, type=int, help="the longest error line to quote per failure")
     parser.add_argument("--run-url", required=True, help="this watchdog run")
+    parser.add_argument("--alert-colour", required=True, type=slack.hex_colour, help="#RRGGBB bar of an alert")
     parser.add_argument("--summary-out", required=True, type=Path)
     parser.add_argument("--slack-out", required=True, type=Path)
     args = parser.parse_args(argv)
@@ -345,7 +349,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
     try:
         args.summary_out.write_text(render_summary(report, workflow_urls, args.run_url), encoding="utf-8")
-        args.slack_out.write_text(json.dumps(render_slack(report, workflow_urls, args.run_url)), encoding="utf-8")
+        args.slack_out.write_text(
+            json.dumps(render_slack(report, workflow_urls, args.run_url, alert_colour=args.alert_colour)),
+            encoding="utf-8",
+        )
     except OSError as exc:
         print(f"::error::watchdog: cannot write an output ({type(exc).__name__})")
         return EXIT_ERROR

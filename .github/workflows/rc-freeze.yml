@@ -28,6 +28,7 @@ env:
   RC_CUT_REF: main
   RC_GITHUB_TIMEOUT_S: "30"
   RC_SLACK_TIMEOUT_S: "30"
+  RC_SLACK_ALERT: "#E01E5A"
   RC_ERROR_CHARS: "500"
   RC_ARTIFACT_RETENTION_DAYS: "30"
   RESULTS: rc-freeze
@@ -168,7 +169,8 @@ jobs:
           python3 scripts/rc/freeze_alert.py --repo "${GITHUB_REPOSITORY}" --run-id "${GITHUB_RUN_ID}" \
             --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
             --job "${RC_FREEZE_JOB}" --night "${NIGHT}" --api-url "${GITHUB_API_URL}" --token-env GH_TOKEN \
-            --timeout-s "${RC_GITHUB_TIMEOUT_S}" --error-chars "${RC_ERROR_CHARS}" --slack-out "${RESULTS}/alert.json"
+            --timeout-s "${RC_GITHUB_TIMEOUT_S}" --error-chars "${RC_ERROR_CHARS}" --alert-colour "${RC_SLACK_ALERT}" \
+            --slack-out "${RESULTS}/alert.json"
 
       - name: Send the alert to Slack
         env:

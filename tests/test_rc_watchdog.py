@@ -31,6 +31,7 @@ URLS = {
     for step in (CHAIN.baseline, *CHAIN.steps)
 }
 NIGHT = date(2026, 10, 2)
+ALERT = "#E01E5A"
 
 
 def _info(run_id: int, hour: int, minute: int = 0, *, worked=True, status="completed", conclusion="success", day=2):
@@ -70,6 +71,13 @@ def test_a_complete_night_raises_no_alert():
     assert report.alert is False
     assert report.stop is None
     assert wd.lines(report, URLS)[0] == "Tonight's semaphore and baseline both arrived."
+
+
+def test_a_complete_night_renders_a_neutral_slack_message():
+    payload = wd.render_slack(_report(_fetched()), URLS, "https://github.com/x/actions/runs/99", alert_colour=ALERT)
+    assert payload["text"] == "RC watchdog 2026-10-02: Tonight's semaphore and baseline both arrived."
+    [attachment] = payload["attachments"]
+    assert "color" not in attachment
 
 
 def test_a_missing_baseline_alone_alerts():
@@ -189,9 +197,13 @@ def test_slack_and_summary_carry_the_links():
     report = _report(
         _fetched(**{"rc-cut": [_info(3, 22, 45, day=1, worked=False, conclusion="failure")], "rc-nightly": []})
     )
-    payload = wd.render_slack(report, URLS, "https://github.com/x/actions/runs/99")
+    payload = wd.render_slack(report, URLS, "https://github.com/x/actions/runs/99", alert_colour=ALERT)
     blob = json.dumps(payload)
-    assert payload["text"] == "RC watchdog 2026-10-02: The chain stopped at rc-cut."
+    assert payload["text"] == "⚠️ RC watchdog 2026-10-02: The chain stopped at rc-cut."
+    assert "blocks" not in payload
+    [attachment] = payload["attachments"]
+    assert attachment["color"] == ALERT
+    assert attachment["fallback"] == payload["text"]
     assert "https://github.com/x/actions/runs/3" in blob
     assert "<https://github.com/x/actions/runs/99|watchdog run>" in blob
     summary = wd.render_summary(report, URLS, "https://github.com/x/actions/runs/99")
@@ -273,7 +285,7 @@ def test_cli_end_to_end_reports_a_missing_fleet_workflow(tmp_path, monkeypatch):
             "--chain", str(CHAIN_PATH), "--night", "2026-10-02", "--tz", "Europe/Prague", "--night-offset-hours", "3",
             "--agnes-repo", REPOS["agnes"], "--fleet-repo", REPOS["fleet"], "--api-url", "https://api.github.com",
             "--server-url", "https://github.com", "--agnes-token-env", "AGNES_TOKEN", "--fleet-token-env", "FLEET_TOKEN",
-            "--timeout-s", "5", "--error-chars", "500", "--run-url", "https://github.com/x/actions/runs/99",
+            "--timeout-s", "5", "--error-chars", "500", "--run-url", "https://github.com/x/actions/runs/99", "--alert-colour", ALERT,
             "--summary-out", str(summary), "--slack-out", str(slack_out),
         ]
     )  # fmt: skip
@@ -330,7 +342,7 @@ def test_a_winter_no_merge_night_ignores_the_daily_release_push(tmp_path, monkey
             "--chain", str(CHAIN_PATH), "--night", "2026-12-05", "--tz", "Europe/Prague", "--night-offset-hours", "3",
             "--agnes-repo", REPOS["agnes"], "--fleet-repo", REPOS["fleet"], "--api-url", "https://api.github.com",
             "--server-url", "https://github.com", "--agnes-token-env", "AGNES_TOKEN", "--fleet-token-env", "FLEET_TOKEN",
-            "--timeout-s", "5", "--error-chars", "500", "--run-url", "https://github.com/x/actions/runs/99",
+            "--timeout-s", "5", "--error-chars", "500", "--run-url", "https://github.com/x/actions/runs/99", "--alert-colour", ALERT,
             "--summary-out", str(summary), "--slack-out", str(slack_out),
         ]
     )  # fmt: skip
@@ -395,7 +407,7 @@ def test_a_freeze_counts_once_it_started_the_cut_even_if_it_went_red_later(tmp_p
             "--chain", str(CHAIN_PATH), "--night", "2026-10-02", "--tz", "Europe/Prague", "--night-offset-hours", "3",
             "--agnes-repo", REPOS["agnes"], "--fleet-repo", REPOS["fleet"], "--api-url", "https://api.github.com",
             "--server-url", "https://github.com", "--agnes-token-env", "AGNES_TOKEN", "--fleet-token-env", "FLEET_TOKEN",
-            "--timeout-s", "5", "--error-chars", "500", "--run-url", "https://github.com/x/actions/runs/99",
+            "--timeout-s", "5", "--error-chars", "500", "--run-url", "https://github.com/x/actions/runs/99", "--alert-colour", ALERT,
             "--summary-out", str(summary), "--slack-out", str(slack_out),
         ]
     )  # fmt: skip
@@ -417,7 +429,7 @@ def test_cli_without_the_fleet_token_fails_clearly(tmp_path, monkeypatch, capsys
             "--chain", str(CHAIN_PATH), "--night", "2026-10-02", "--tz", "Europe/Prague", "--night-offset-hours", "3",
             "--agnes-repo", "a/b", "--fleet-repo", "c/d", "--api-url", "https://api.github.com",
             "--server-url", "https://github.com", "--agnes-token-env", "AGNES_TOKEN", "--fleet-token-env", "FLEET_TOKEN",
-            "--timeout-s", "5", "--error-chars", "500", "--run-url", "u", "--summary-out", str(tmp_path / "s"), "--slack-out", str(tmp_path / "k"),
+            "--timeout-s", "5", "--error-chars", "500", "--run-url", "u", "--alert-colour", ALERT, "--summary-out", str(tmp_path / "s"), "--slack-out", str(tmp_path / "k"),
         ]
     )  # fmt: skip
     assert code == wd.EXIT_ERROR
@@ -505,7 +517,7 @@ def _watch(tmp_path, monkeypatch, freeze_runs, freeze_jobs, annotations=None, er
             "--chain", str(CHAIN_PATH), "--night", "2026-10-06", "--tz", "Europe/Prague", "--night-offset-hours", "3",
             "--agnes-repo", REPOS["agnes"], "--fleet-repo", REPOS["fleet"], "--api-url", "https://api.github.com",
             "--server-url", "https://github.com", "--agnes-token-env", "AGNES_TOKEN", "--fleet-token-env", "FLEET_TOKEN",
-            "--timeout-s", "5", "--error-chars", error_chars, "--run-url", "https://github.com/x/actions/runs/99",
+            "--timeout-s", "5", "--error-chars", error_chars, "--run-url", "https://github.com/x/actions/runs/99", "--alert-colour", ALERT,
             "--summary-out", str(summary), "--slack-out", str(slack_out),
         ]
     )  # fmt: skip
@@ -627,8 +639,8 @@ def test_a_long_failure_list_keeps_every_run_link_in_slack():
         for n in range(40)
     )
     report = _report(_fetched(**{"rc-freeze": list(many), "rc-cut": [], "rc-qa apply": [], "rc-nightly": []}))
-    payload = wd.render_slack(report, URLS, "https://github.com/x/actions/runs/99")
-    texts = [block["text"]["text"] for block in payload["blocks"]]
+    payload = wd.render_slack(report, URLS, "https://github.com/x/actions/runs/99", alert_colour=ALERT)
+    texts = [block["text"]["text"] for block in payload["attachments"][0]["blocks"]]
     assert all(len(text) <= 3000 for text in texts)
     assert not any(text.endswith("…") for text in texts)
     blob = "\n".join(texts)
@@ -652,7 +664,10 @@ def test_a_failure_list_beyond_the_block_cap_keeps_the_watchdog_link():
         for n in range(60)
     )
     report = _report(_fetched(**{"rc-freeze": list(many), "rc-cut": [], "rc-qa apply": [], "rc-nightly": []}))
-    payload = wd.render_slack(report, URLS, "https://github.com/x/actions/runs/99")
-    assert len(payload["blocks"]) == 50
-    assert payload["blocks"][-1]["text"]["text"] == "<https://github.com/x/actions/runs/99|watchdog run>"
-    assert "more sections in the watchdog run's summary" in payload["blocks"][-2]["text"]["text"]
+    payload = wd.render_slack(report, URLS, "https://github.com/x/actions/runs/99", alert_colour=ALERT)
+    blocks = payload["attachments"][0]["blocks"]
+    assert len(blocks) == 50
+    assert all(len(block["text"]["text"]) <= 3000 for block in blocks)
+    assert blocks[-1]["text"]["text"] == "<https://github.com/x/actions/runs/99|watchdog run>"
+    assert "more sections in the watchdog run's summary" in blocks[-2]["text"]["text"]
+    assert payload["attachments"][0]["color"] == ALERT
