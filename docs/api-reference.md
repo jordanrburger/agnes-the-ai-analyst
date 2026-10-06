@@ -6514,6 +6514,7 @@ tool — the desktop's one bootstrap read to learn who it is signed in as and
 which instance it is talking to.
 
 - /api/me
+- /api/me/connections
 - /api/me/display-name
 - /api/me/effective-access
 - /api/me/elevation

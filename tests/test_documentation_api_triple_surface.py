@@ -1795,6 +1795,12 @@ _EXEMPT: dict[str, str] = {
         "re-opens first-login email attach for that user (an auth-trust "
         "mutation), and is admin recovery tooling, not analyst tooling"
     ),
+    "/api/me/connections": (
+        "web-page-only read backing the /me/connections SPA migration — the "
+        "per-source state is CLI-reachable via `agnes mcp my-secret status` "
+        "and testable via the `my_secret_test` MCP tool; the redirect banner "
+        "fields only mean something to the page an OAuth callback lands on"
+    ),
     "/api/me/external-identity": (
         "the caller's own external-identity linkage — CLI-reachable via the "
         "`agnes whoami` linked-identity line, deliberately never MCP-exposed "

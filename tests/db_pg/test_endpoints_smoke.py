@@ -680,6 +680,7 @@ class TestMeSmoke:
     COVERED_ROUTES = {
         "GET /api/me",
         "GET /api/me/home-stats",
+        "GET /api/me/connections",
         "GET /api/me/effective-access",
         "POST /api/me/onboarded",
         "POST /api/me/elevation",
@@ -699,6 +700,11 @@ class TestMeSmoke:
     def test_me_home_stats(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/me/home-stats", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
+
+    def test_me_connections(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/me/connections", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        assert r.json()["is_admin"] is True
 
     def test_me_effective_access(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/me/effective-access", headers=_admin_headers(seeded_app_both))

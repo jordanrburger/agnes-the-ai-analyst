@@ -1986,6 +1986,11 @@ async def mcp_connect_page(
     return templates.TemplateResponse(request, "mcp_connect.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/me/connections",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/me/connections", response_class=HTMLResponse)
 async def me_connections_page(
     request: Request,
@@ -2000,44 +2005,30 @@ async def me_connections_page(
     vault-backed per-user secrets table — same card, a Connect/Disconnect
     button in place of the paste-field (template branches on
     ``s.auth_kind``)."""
-    from app.services.per_user_connections import connection_statuses
-    from src.repositories import mcp_sources_repo, mcp_user_oauth_tokens_repo
+    from app.services.per_user_connections import connect_banner, connection_statuses
 
     caller_is_admin = is_user_admin(user["id"], conn)
-    # The same assembly /agents/schedules reads to warn about a lapsed
-    # connection before a run hits it — see app/services/per_user_connections.
     sources = connection_statuses(user, is_admin=caller_is_admin)
-    from app.api.mcp_oauth_connect import CONNECT_ERROR_FALLBACK, CONNECT_ERROR_MESSAGES
-
+    from app.api.mcp_oauth_connect import CONNECT_ERROR_MESSAGES
     from app.api.source_credentials import SOURCE_CONNECT_ERROR_MESSAGES, connection_cards
 
     source_cards = connection_cards(user)
-    error_messages = {**SOURCE_CONNECT_ERROR_MESSAGES, **CONNECT_ERROR_MESSAGES}
+    connected_param = request.query_params.get("connected") or ""
     error_code = request.query_params.get("connect_error") or ""
-    connected = request.query_params.get("connected") or ""
-    connected_name = ""
-    source_card = next((c for c in source_cards if c["connection"] == connected), None)
-    if source_card is not None:
-        if source_card["connected"]:
-            connected_name = source_card["label"]
-        else:
-            connected = ""
-    elif connected:
-        if mcp_user_oauth_tokens_repo().get(connected, user["id"]) is None:
-            connected = ""
-        else:
-            src_row = mcp_sources_repo().get(connected)
-            # Show the human name, not a UUID (UX round on #1130).
-            connected_name = (src_row or {}).get("name") or connected
-    # `retry` names the source a failed connect can be retried against —
-    # rendered as a one-click "Try again" link. Validated against the cards
-    # the caller can actually authorize against, NOT merely the listed ones:
-    # since this page started showing a card for a stored-but-ungranted
-    # source, "listed" stopped implying "connectable", and retrying a
-    # not_granted failure would just fail again.
-    retry = request.query_params.get("retry") or ""
-    if not error_code or retry not in {s["id"] for s in sources if s["can_act"]}:
-        retry = ""
+    banner = connect_banner(
+        user,
+        sources,
+        is_admin=caller_is_admin,
+        connected=connected_param,
+        connect_error=error_code,
+        retry=request.query_params.get("retry") or "",
+    )
+    source_card = next((c for c in source_cards if c["connection"] == connected_param), None)
+    if source_card is not None and source_card["connected"]:
+        banner["connected_source"] = connected_param
+        banner["connected_name"] = source_card["label"]
+    if error_code in SOURCE_CONNECT_ERROR_MESSAGES and error_code not in CONNECT_ERROR_MESSAGES:
+        banner["connect_error"] = SOURCE_CONNECT_ERROR_MESSAGES[error_code]
     ctx = _build_context(
         request,
         user=user,
@@ -2045,20 +2036,8 @@ async def me_connections_page(
         is_admin=caller_is_admin,
         connect_sources=sources,
         highlight_source=request.query_params.get("source") or "",
-        connected_source=connected,
-        connected_name=connected_name,
         source_cards=source_cards,
-        connect_error=error_messages.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else "",
-        # `retry` (the authorize URL) is useless for this one code — the
-        # authorize call would just 303 right back with the same error, since
-        # nothing about retrying changes whether a client is registered. An
-        # admin gets a link to the fix instead; a non-admin already has the
-        # fixed "contact your admin" message and no action of their own to
-        # take, so no link renders for them.
-        connect_error_admin_fix_source=(
-            retry if error_code == "client_registration_missing" and caller_is_admin else ""
-        ),
-        retry_source=retry if error_code != "client_registration_missing" else "",
+        **banner,
     )
     return templates.TemplateResponse(request, "me_connections.html", ctx)
 

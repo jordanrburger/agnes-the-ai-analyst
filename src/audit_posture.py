@@ -1684,6 +1684,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.me --
     "GET /api/me": "exempt:self",
     "GET /api/me/external-identity": "exempt:self",
+    "GET /api/me/connections": "exempt:self",
     "GET /api/me/home-stats": "exempt:self",
     "GET /api/me/onboarding-status": "exempt:self",
     # -- app.api.me_stats --
@@ -2055,6 +2056,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/activity": "usage.leaderboard_view",
     "GET /me/ai-connector": "exempt:ui_support",
     "GET /me/connections": "exempt:ui_support",
+    "GET /_legacy/me/connections": "exempt:ui_support",
     "GET /me/cowork": "exempt:ui_support",
     # Renders a static shell; list/detail/comment all run client-side against
     # the ALREADY-declared /api/issues* routes above, which carry their own
