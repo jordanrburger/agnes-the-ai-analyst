@@ -30,7 +30,7 @@ from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, model_serializer
 from sqlalchemy import exc as sa_exc
 
 from app.agents_model import build_agent_card, may_manage_agent
@@ -1389,12 +1389,55 @@ async def create_agent_token(
 # Memory management — inspect/approve/archive/delete (agent-api V1c Task 5)
 # ---------------------------------------------------------------------------
 
-_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert"})
+_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert", "edit", "restore"})
 
 
 class MemoryActionRequest(BaseModel):
     action: str
     content: str | None = None
+
+
+class MemoryCreateRequest(BaseModel):
+    content: str
+
+
+class MemoryRow(BaseModel):
+    id: str
+    agent_id: str
+    content: str
+    status: str
+    source_session_id: str | None = None
+    created_at: str | None = None
+    activated_at: str | None = None
+    archived_at: str | None = None
+    origin: str | None = None
+    reason: str | None = None
+    replaces_id: str | None = None
+    flags: list[dict[str, Any]] = []
+    in_budget: bool | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_in_budget(self, handler):
+        data = handler(self)
+        if data.get("in_budget") is None:
+            data.pop("in_budget", None)
+        return data
+
+
+class MemoryListResponse(BaseModel):
+    data: list[MemoryRow]
+    has_more: bool = False
+    next_cursor: str | None = None
+
+
+def _refuse_note_text(content: str) -> None:
+    from app.api.agent_memory import current_memory_config, validate_note_content
+
+    refusal = validate_note_content(content, current_memory_config())
+    if refusal == "empty_content":
+        raise _err(400, refusal, "The note text cannot be empty")
+    if refusal == "memory_too_large":
+        raise _err(413, refusal, "The note text is too long")
 
 
 def _in_budget_ids(agent_id: str) -> set:
@@ -1441,7 +1484,7 @@ def _load_agent_memory(agent_id: str, memory_id: str) -> dict[str, Any]:
     return row
 
 
-@router.get("/{agent_id}/memories")
+@router.get("/{agent_id}/memories", response_model=MemoryListResponse)
 async def list_agent_memories(
     agent_id: str,
     status: str | None = None,
@@ -1465,7 +1508,32 @@ async def list_agent_memories(
     }
 
 
-@router.patch("/{agent_id}/memories/{memory_id}")
+@router.post("/{agent_id}/memories", status_code=201, response_model=MemoryRow)
+async def create_agent_memory(
+    agent_id: str,
+    payload: MemoryCreateRequest,
+    user: dict = Depends(require_session_token),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Add a note to an agent's notebook as its owner. It is active at once."""
+    agent = _load_agent(agent_id, user, conn, require_owner=True)
+    _refuse_note_text(payload.content)
+    memory_id = str(uuid.uuid4())
+    agent_memories_repo().create(
+        id=memory_id,
+        agent_id=agent_id,
+        owner_user_id=agent["owner_user_id"],
+        content=payload.content,
+        source_session_id=None,
+        status="active",
+        origin="stated",
+    )
+    _audit(user["id"], "agent.memory.create", memory_id, {"agent_id": agent_id, "content_length": len(payload.content)})
+    row = agent_memories_repo().get(memory_id)
+    return _serialize_memory(row, _in_budget_ids(agent_id))
+
+
+@router.patch("/{agent_id}/memories/{memory_id}", response_model=MemoryRow)
 async def update_agent_memory(
     agent_id: str,
     memory_id: str,
@@ -1483,18 +1551,18 @@ async def update_agent_memory(
             f"action must be one of {sorted(_MEMORY_ACTIONS)}, got '{payload.action}'",
         )
 
-    if payload.content is not None and payload.action != "approve":
-        raise _err(400, "content_not_allowed", "content can only be sent with the approve action")
-    if payload.content is not None and target["status"] != "pending":
+    if payload.content is not None and payload.action not in ("approve", "edit"):
+        raise _err(400, "content_not_allowed", "content can only be sent with the approve or edit action")
+    if payload.action == "edit" and payload.content is None:
+        raise _err(400, "content_required", "The edit action needs the new text")
+    if payload.action == "approve" and payload.content is not None and target["status"] != "pending":
         raise _err(409, "memory_not_pending", "Only a pending note can be approved with edited text")
+    if payload.action == "edit" and target["status"] != "active":
+        raise _err(409, "memory_not_active", "Only an active note can be edited")
+    if payload.action == "restore" and target["status"] != "archived":
+        raise _err(409, "memory_not_archived", "Only a removed note can be restored")
     if payload.content is not None:
-        from app.api.agent_memory import current_memory_config, validate_note_content
-
-        refusal = validate_note_content(payload.content, current_memory_config())
-        if refusal == "empty_content":
-            raise _err(400, refusal, "The note text cannot be empty")
-        if refusal == "memory_too_large":
-            raise _err(413, refusal, "The note text is too long")
+        _refuse_note_text(payload.content)
 
     if payload.action == "revert" and target["status"] != "active":
         raise _err(409, "memory_not_active", "Only an active note can be returned to a proposal")
@@ -1512,6 +1580,13 @@ async def update_agent_memory(
             audit_params["content_length"] = len(payload.content)
         if target.get("replaces_id"):
             audit_params["replaces_id"] = target["replaces_id"]
+    elif payload.action == "edit":
+        if not repo.update_content(memory_id, payload.content):
+            raise _err(409, "memory_not_active", "Only an active note can be edited")
+        audit_params["content_length"] = len(payload.content)
+    elif payload.action == "restore":
+        if not repo.restore(memory_id):
+            raise _err(409, "memory_superseded", "A newer note replaced this one; edit that note instead")
     else:
         repo.archive(memory_id)
     _audit(user["id"], f"agent.memory.{payload.action}", memory_id, audit_params)

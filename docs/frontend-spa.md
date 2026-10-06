@@ -13,7 +13,8 @@ Agnes serves two kinds of HTML page from the same FastAPI process:
 The rule that makes gradual migration safe: **a flipped page keeps its Jinja
 twin at `/_legacy<path>`** until its Jinja template is deleted, so the two
 renders can be compared side by side. `web/mirrors.json` lists every page in
-that state (see *Mirrors* below). A brand-new page has no twin and declares
+that state, and every page whose React head is built but not flipped yet (see
+*Mirrors* below). A brand-new page has no twin and declares
 `"legacy": false`. The gates that diff them are already in the repo —
 `web/gates/parity.spec.ts` (pixels) and `web/gates/a11y.spec.ts` (axe
 violations) walk every `spa: true` entry against its `/_legacy` twin, so the
@@ -112,10 +113,15 @@ PR rather than letting it land ungated.
    shell. `tests/test_spa_role_parity.py` needs a seed for the entity.
 7. **Register the mirror.** Append an entry to `web/mirrors.json`: both heads,
    and every file the two share with a note saying what the dependency is.
-   `heads.jinja` lists the template first, then every page script only the
-   Jinja head loads (`filter_toolbar.js`, a page's own `admin_x.js`), so editing
-   one of those hands you the notice too. `tests/test_frontend_mirrors.py` fails
-   the PR if the entry is missing or a script the template loads is unlisted. A new
+   A page whose React head landed earlier behind `spa: false` already has one
+   under `staged`: the flip moves it to `mirrors` and adds `legacy_route` and
+   `flipped`. A PR that builds a React head and leaves the page `spa: false`
+   adds the `staged` entry itself.
+   `heads.jinja` lists the template first, then every page script and
+   stylesheet only the Jinja head loads (`filter_toolbar.js`, a page's own
+   `admin_x.js` or `admin_x.css`), so editing one of those hands you the notice
+   too. `tests/test_frontend_mirrors.py` fails the PR if the entry is missing or
+   a script or stylesheet the template loads is unlisted. A new
    page with no Jinja twin skips this and declares `"legacy": false` instead.
 
 ## `IndexPage`: sections and facets
@@ -466,7 +472,13 @@ filter input that lost its border because a design-system token shadowed a
 legacy `:root` name (see *Gotchas*).
 
 `web/mirrors.json` lists every page in that state, both heads, and each shared
-file with a note saying what the dependency is. The shared files are
+file with a note saying what the dependency is. Its `staged` list holds the
+pages one step earlier: the React head is built and merged, `web/spa-routes.json`
+still says `spa: false`, so users see Jinja and no gate compares the two. Those
+pages have two heads just the same, and an edit to one that skips the other is
+found only when the page flips and the structural parity gate fails on drift
+nobody remembers making. A staged entry has the same `heads` and `shared` shape
+and no `legacy_route`, because nothing is served at `/_legacy<path>` yet. The shared files are
 **page-level** only: the page's own CSS and legacy JS, and every stylesheet its
 `web/spa-routes.json` entry declares. Assets every page inherits — the
 design-system tokens, `base_ds.html`, the SPA shell and the global JS it loads
@@ -476,14 +488,16 @@ Two things read it:
 
 - `scripts/frontend_mirror_notice.py`, a `PostToolUse` hook in
   `.claude/settings.json`, hands the agent the twin as additional context when
-  it edits any file an entry names. Advisory — it never blocks. Run it by hand
-  with a path to see the same notice on stderr.
+  it edits any file an entry names, `staged` included — there it says the
+  React head is not live yet. Advisory — it never blocks. Run it by hand with
+  a path to see the same notice on stderr.
 - `tests/test_frontend_mirrors.py` keeps the registry in step with
   `web/spa-routes.json`, `web/gates/pages.json` and the served `/_legacy`
-  routes.
+  routes, and fails when a `spa: false` route has no `staged` entry.
 
-**Flipping a page adds an entry** (step 7 of *Adding a page*). **Deleting the
-Jinja template removes it**, in the same commit — which makes the file the
+**Building a React head behind `spa: false` adds a `staged` entry.**
+**Flipping a page moves it to `mirrors`**, or adds it there (step 7 of *Adding
+a page*). **Deleting the Jinja template removes it**, in the same commit — which makes the file the
 migration's burn-down list. A React page that never had a Jinja head is not a
 mirror: give it `"legacy": false` in `web/spa-routes.json` instead.
 
@@ -497,7 +511,8 @@ in, and the migration order ends up set by the feature backlog.
 |---|---|---|
 | A brand-new page | React. `"spa": true, "legacy": false` — no `/_legacy` twin, no mirror entry, one head | the parity gate's **selftest** (it must render identically twice), the a11y gate, `tests/test_design_system_contract.py` on its CSS, vitest tests. Only the *legacy* comparisons are skipped — they diff a React head against a Jinja one, and this page has no Jinja head |
 | A change to an already-flipped page | Both heads, one change | structural parity + a11y twin audit + the mirror notice |
-| A change to a page still on Jinja | Jinja, unchanged recipe. It does **not** trigger that page's migration | the gates a Jinja page already has |
+| A change to a page whose React head is built but not flipped (`spa: false`, listed under `staged`) | Both heads, one change — Jinja is what users see, the React head is what they see after the flip. Leaving the React head behind is allowed only when the PR body says so | the mirror notice and the React head's vitest tests; structural parity only once the page flips, which is why the drift has to be closed in the PR that makes it |
+| A change to a page still on Jinja, with no React head | Jinja, unchanged recipe. It does **not** trigger that page's migration | the gates a Jinja page already has |
 | A feature that really wants the React head first | Flip the page as its own PR, then build the feature on top | the flip carries the parity gates; the feature carries the new-page gates |
 
 Two rules make the table hold:

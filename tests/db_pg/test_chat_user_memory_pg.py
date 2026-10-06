@@ -325,3 +325,33 @@ def test_reverting_a_note_created_active_with_a_replacement_restores_the_replace
 
     assert repo.get("new1")["status"] == "pending"
     assert repo.get("old1")["status"] == "active"
+
+
+def test_restoring_a_note_a_later_note_replaced_is_refused_over_the_api(seeded_app_both):
+    if seeded_app_both["backend"] != "pg":
+        pytest.skip("PG side only")
+    from src.repositories import agent_memories_repo, agents_repo
+
+    agent = agents_repo().get_or_create_default("analyst1")
+    repo = agent_memories_repo()
+    for note_id, replaces in (("a", None), ("b", "a"), ("c", "b")):
+        repo.create(
+            id=note_id,
+            agent_id=agent["id"],
+            owner_user_id="analyst1",
+            content=f"note {note_id}",
+            source_session_id=None,
+            status="active",
+            replaces_id=replaces,
+        )
+
+    r = seeded_app_both["client"].patch(
+        f"/api/v1/agents/{agent['id']}/memories/a",
+        json={"action": "restore"},
+        headers={"Authorization": f"Bearer {seeded_app_both['analyst_token']}"},
+    )
+
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "memory_superseded"
+    assert repo.get("a")["status"] == "archived"
+    assert [row["id"] for row in repo.list_active(agent["id"])] == ["c"]
