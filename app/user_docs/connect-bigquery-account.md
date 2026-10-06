@@ -54,7 +54,10 @@ renews your access while the query runs.
   of BigQuery data already on your computer are removed the next time
   `agnes pull` runs, and it tells you which ones. A snapshot it cannot trace
   to a table is moved to a new folder under
-  `user/snapshots/.passthrough-quarantine/` instead, once. Nothing there is
+  `user/snapshots/.passthrough-quarantine/` instead. That happens on the
+  first pull after BigQuery starts reading as you, again if it stopped and
+  started again, and when more tables start reading as you; each time it
+  moves only snapshots made since the last move. Nothing there is
   queried or listed. To keep a snapshot that came from another source, move
   its `.parquet` and `.meta.json` files back into `user/snapshots/` and run
   `agnes pull`; to discard them, delete the folder.

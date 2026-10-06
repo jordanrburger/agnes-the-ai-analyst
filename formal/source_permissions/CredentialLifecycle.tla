@@ -1,44 +1,4 @@
 --------------------------- MODULE CredentialLifecycle ---------------------------
-(***************************************************************************)
-(* Review model for PR #3150: the per-person delegated Google credential.  *)
-(*                                                                         *)
-(* One person, one connection key. Each Connect yields a fresh Google      *)
-(* grant (a new refresh token). Requests read the row, then either use the *)
-(* access token against BigQuery or refresh it at Google; both paths can   *)
-(* end in a compare-and-set on the generation they read.                   *)
-(*                                                                         *)
-(* Action -> code (post-fix; files under src/ unless noted)                  *)
-(*   Connect      app/api/source_credentials.py store_source_credential ->   *)
-(*                repositories/source_user_credentials_pg.py upsert: a       *)
-(*                generation from source_user_credentials_generation_seq     *)
-(*                on INSERT and on CONFLICT (migration 0202).                *)
-(*   Disconnect   app/api/source_credentials.py                              *)
-(*                disconnect_source_credential: get, delete, then revoke     *)
-(*                at Google, best effort (may fail).                         *)
-(*   Read(r)      source_access/credentials.py get_valid_access_token:       *)
-(*                row, status, the per-process cooldown keyed (key, gen);    *)
-(*                a token is handed out only with handout_lifetime_s left.   *)
-(*   UseToken(r)  connectors/bigquery/delegated.py run_user_query_to_arrow;  *)
-(*                a 401 that survives renewal -> map_user_bigquery_error ->  *)
-(*                credentials.invalidate_access_token: expires_at = now      *)
-(*                WHERE generation = g AND status = 'active'.                *)
-(*   Refresh(r)   credentials._refresh (also reached from the client's       *)
-(*                refresh_handler via refreshed_access_token): google        *)
-(*                refresh; invalid_grant -> cooldown + mark_expired WHERE    *)
-(*                generation = g; success -> update_tokens WHERE             *)
-(*                status = 'active' AND generation = g.                      *)
-(*                                                                           *)
-(*   Lapse(r)     the access token a request holds runs out while the        *)
-(*                query is still running; the client's refresh_handler       *)
-(*                (bigquery.py _renewing_credentials) renews it and          *)
-(*                google-auth retries the same call.                         *)
-(*                                                                           *)
-(* GenResets = TRUE is the pre-fix code (server default 1, DELETE + INSERT). *)
-(* GenResets = FALSE is the code: a sequence-backed generation.              *)
-(* ExpireOn401 = TRUE is the pre-fix code (any 401 marked the row expired).  *)
-(* ExpireOn401 = FALSE is the code: a 401 only forces the next refresh;      *)
-(* only invalid_grant from Google's token endpoint expires the row.          *)
-(***************************************************************************)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS Grants, Reqs, NoGrant, GenResets, RevokeMayFail, ExpireOn401, MaxGen
@@ -143,14 +103,8 @@ TypeOK ==
   /\ row.status \in {"none", "active", "expired"}
   /\ revoked \subseteq Grants /\ unused \subseteq Grants
 
-\* A credential stored by a later Connect is never marked expired by a
-\* request that read an earlier one.
 ReconnectSurvives == ~wrongExpire
-\* The stored access token always comes from the grant connected last.
 NoStaleToken == ~staleOverwrite
-\* A fresh credential is never refused because of an older one's cooldown.
 NoInheritedCooldown == ~wrongRefusal
-\* A credential whose Google grant is still valid is never marked expired
-\* (marking it forces the person through the consent flow again).
 HealthyNeverExpired == ~healthyExpired
 ===============================================================================

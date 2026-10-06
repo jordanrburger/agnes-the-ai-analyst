@@ -723,16 +723,23 @@ session start) deletes:
 - local parquets of the tables marked `source_passthrough`;
 - snapshots of those tables;
 
-and, once per workspace, on the first pull that sees a passthrough table,
-moves every snapshot it cannot attribute to a table in the manifest (such as
+and moves snapshots it cannot attribute to a table in the manifest (such as
 one made with `agnes snapshot create --from-query`, which may hold BigQuery
 rows) into `user/snapshots/.passthrough-quarantine/<UTC timestamp>/`. Nothing
 there is deleted; move a snapshot back into `user/snapshots/` if it came
-from another source. The workspace remembers that it has seen a passthrough
-table (`bigquery_passthrough_seen` in its sync state), and a later pull with
-no passthrough table does not reset it, so the move happens at most once.
-BigQuery snapshots are refused from then on, so a new unattributed one comes
-from another source.
+from another source. The move runs on the first pull that sees a passthrough
+table, on the first pull that sees one after a pull that saw none (service
+mode was back, so BigQuery snapshots could be made again), and on a pull
+whose set of passthrough tables is larger than the previous pull's. Each move
+takes only unattributed snapshots fetched since the previous move
+(`bigquery_passthrough_swept_at` in the sync state, with
+`bigquery_passthrough_seen` and `bigquery_passthrough_keys`), so a snapshot
+moved back by hand is not moved again. While the passthrough set stays the
+same, BigQuery snapshots are refused, so a new unattributed one comes from
+another source and stays. A switch to service mode and back with no pull in
+between leaves no trace the workspace can see; the next pull deletes the
+snapshots of passthrough tables it can attribute, but not an unattributed one
+made in that window.
 
 `agnes pull` changes nothing locally unless the server decided: when the
 server cannot read the modes, or cannot build any of the manifest's
@@ -880,12 +887,17 @@ Delegation (`POST /api/v1/agents/{slug}/delegate`, the in-session
 | `POST /api/chat/{id}/invite` | the conversation to share | `403 session_private`; sharing a conversation that is not private first marks it `shared`, so a later delegated read in it is refused |
 | `POST /api/chat/{id}/join-ticket`, WebSocket `/api/chat/sessions/{id}/join`, `POST /api/chat/{id}/fork` by anyone but the starter | | `403 session_private` (the WebSocket closes `4403 session_private`). These routes act on a co-session, which can never be private, so they are a second line behind the claim |
 | `POST /api/v1/agents/{slug}/delegate` | the target agent is not the starter's own | `200` with `status: "denied"`, `reason: "session_private"`; no child session is created |
-| Agent run close (web chat, `/responses`, background jobs) | | the run's `summary` is not stored |
+| Agent run close (web chat, `/responses`, background jobs) | | the run's `summary` and its `outcome` (the validated `response_format` answer) are not stored; status, tokens and cost are |
 | Conversation corpus (`GET /api/admin/conversations/corpus`, the push sink, session facets) | | the session is left out |
 
 A web co-drive participant's turn marks the session `foreign_driver`, as the
 API drive path does, so a delegated read in it is refused from then on; the
 participant's existence already keeps the session from becoming private.
+The mark is one conditional update that leaves a private session alone: a
+drive that races the first delegated read either marks the session first (and
+the read is refused `session_not_private`) or finds it private and is refused
+`403 session_private` (the WebSocket closes `4403 session_private`) before its
+turn is delivered.
 
 ## Refusals
 

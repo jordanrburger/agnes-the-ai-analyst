@@ -2373,10 +2373,15 @@ def _remove_passthrough_local_copies(
     passthrough = manifest.get("source_passthrough")
     keys = set((passthrough or {}).get("bigquery") or []) if isinstance(passthrough, dict) else set()
     seen_before = bool(local_state.get("bigquery_passthrough_seen"))
-    first_passthrough_pull = bool(keys) and not seen_before
-    local_state["bigquery_passthrough_seen"] = seen_before or bool(keys)
+    local_state["bigquery_passthrough_seen"] = bool(keys)
     if not keys:
         return [], [], None
+    swept_at = _parse_utc(local_state.get("bigquery_passthrough_swept_at"))
+    protected_before = set(local_state.get("bigquery_passthrough_keys") or [])
+    sweep_unattributed = not seen_before or not keys <= protected_before
+    local_state["bigquery_passthrough_keys"] = sorted(keys)
+    if sweep_unattributed:
+        local_state["bigquery_passthrough_swept_at"] = datetime.now(UTC).isoformat()
     stems = {tid for tid, info in server_tables.items() if info.get("source_passthrough")}
     passthrough_ids, other_ids = _manifest_passthrough_split(manifest)
     other_ids.update(tid for tid in server_tables if tid not in stems)
@@ -2404,11 +2409,28 @@ def _remove_passthrough_local_copies(
             if meta.table_id in snapshot_keys or meta.policy_table_id in snapshot_keys:
                 if delete_snapshot(snap_dir, meta.name):
                     removed.add(meta.name)
-            elif first_passthrough_pull and meta.table_id not in known:
+            elif sweep_unattributed and meta.table_id not in known and _fetched_since(meta, swept_at):
                 untraceable.append(meta.name)
         moved, quarantine = _move_to_quarantine(snap_dir, sorted(untraceable))
     removed.update(moved)
     return sorted(removed), sorted(moved), quarantine
+
+
+def _parse_utc(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _fetched_since(meta: SnapshotMeta, swept_at: datetime | None) -> bool:
+    if swept_at is None:
+        return True
+    fetched = _parse_utc(meta.fetched_at)
+    return fetched is None or fetched >= swept_at
 
 
 def _manifest_passthrough_split(manifest: dict) -> tuple[set[str], set[str]]:

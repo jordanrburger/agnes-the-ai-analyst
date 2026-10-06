@@ -91,7 +91,7 @@ def _serve(monkeypatch, state: dict) -> None:
     monkeypatch.setattr("cli.lib.pull._file_md5", lambda p: "h_kb" if "kb_orders" in str(p) else "h_mat", raising=False)
 
 
-def _snapshot(snap_dir, name: str, table_id: str) -> None:
+def _snapshot(snap_dir, name: str, table_id: str, fetched_at: str = "2026-09-01T00:00:00+00:00") -> None:
     snap_dir.mkdir(parents=True, exist_ok=True)
     (snap_dir / f"{name}.parquet").write_bytes(PARQUET)
     write_meta(
@@ -103,8 +103,8 @@ def _snapshot(snap_dir, name: str, table_id: str) -> None:
             where=None,
             limit=None,
             order_by=None,
-            fetched_at="2026-09-01T00:00:00+00:00",
-            effective_as_of="2026-09-01T00:00:00+00:00",
+            fetched_at=fetched_at,
+            effective_as_of=fetched_at,
             rows=1,
             bytes_local=len(PARQUET),
             estimated_scan_bytes_at_fetch=0,
@@ -236,7 +236,7 @@ def test_the_review_sequence_purges_unattributed_snapshots_once(tmp_path, monkey
 
     state["manifest"] = _manifest(passthrough=False)
     run_pull(server_url="http://x", token="t", workspace=tmp_path)
-    assert get_sync_state(workspace=tmp_path)["bigquery_passthrough_seen"] is True
+    assert get_sync_state(workspace=tmp_path)["bigquery_passthrough_seen"] is False
 
     _snapshot(snap_dir, "sf_slice", "sf_slice")
     _snapshot(snap_dir, "dbx_slice", "dbx_slice")
@@ -247,6 +247,52 @@ def test_the_review_sequence_purges_unattributed_snapshots_once(tmp_path, monkey
     assert read_meta(snap_dir, "dbx_slice") is not None
     assert fourth.passthrough_unattributed == []
     assert (tmp_path / "server" / "parquet" / "mat.parquet").exists()
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def test_an_unattributed_snapshot_made_while_passthrough_was_off_is_quarantined_when_it_returns(tmp_path, monkeypatch):
+    snap_dir = tmp_path / "user" / "snapshots"
+    state = {"manifest": _passthrough_ue_manifest()}
+    _serve(monkeypatch, state)
+    run_pull(server_url="http://x", token="t", workspace=tmp_path)
+    _snapshot(snap_dir, "made_under_passthrough", "made_under_passthrough", fetched_at=_now())
+    assert run_pull(server_url="http://x", token="t", workspace=tmp_path).passthrough_unattributed == []
+
+    state["manifest"] = _manifest(passthrough=False)
+    run_pull(server_url="http://x", token="t", workspace=tmp_path)
+    _snapshot(snap_dir, "made_in_service_mode", "made_in_service_mode", fetched_at=_now())
+    state["manifest"] = _passthrough_ue_manifest()
+    back = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+    again = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+    assert back.passthrough_unattributed == ["made_in_service_mode", "made_under_passthrough"]
+    assert read_meta(snap_dir, "made_in_service_mode") is None
+    assert again.passthrough_unattributed == []
+
+
+def test_an_unattributed_snapshot_is_quarantined_when_the_protected_set_grows(tmp_path, monkeypatch):
+    snap_dir = tmp_path / "user" / "snapshots"
+    _snapshot(snap_dir, "restored", "restored")
+    state = {"manifest": _passthrough_ue_manifest()}
+    _serve(monkeypatch, state)
+    first = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+    assert first.passthrough_unattributed == ["restored"]
+    quarantine = tmp_path / first.passthrough_quarantine
+    for path in quarantine.iterdir():
+        path.rename(snap_dir / path.name)
+    _snapshot(snap_dir, "from_query", "from_query", fetched_at=_now())
+
+    state["manifest"] = _manifest(passthrough=True)
+    grown = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+    steady = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+    assert grown.passthrough_unattributed == ["from_query"]
+    assert read_meta(snap_dir, "restored") is not None
+    assert read_meta(snap_dir, "from_query") is None
+    assert steady.passthrough_unattributed == []
 
 
 def test_an_unavailable_manifest_changes_nothing_and_fails(tmp_path, monkeypatch):
@@ -325,7 +371,8 @@ def _seed_package_copy(workspace) -> dict:
     return row
 
 
-def test_a_withheld_package_table_is_not_fetched_and_its_typed_copy_stays_tracked(tmp_path, monkeypatch):
+@pytest.mark.parametrize("server_only", [False, True])
+def test_a_withheld_package_table_is_not_fetched_and_its_typed_copy_stays_tracked(tmp_path, monkeypatch, server_only):
     row = _seed_package_copy(tmp_path)
     entry = {
         "id": "bq.fin.mat",
@@ -333,7 +380,7 @@ def test_a_withheld_package_table_is_not_fetched_and_its_typed_copy_stays_tracke
         "hash": "h_mat_rebuilt",
         "md5": "h_mat_rebuilt",
         "query_mode": "materialized",
-        "server_only": False,
+        "server_only": server_only,
         "stored_withheld": True,
     }
     state = {"manifest": _package_manifest(entry), "refused": ["bq.fin.mat"]}

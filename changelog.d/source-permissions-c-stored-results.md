@@ -2,8 +2,10 @@
 - **`agnes pull` removes local copies of passthrough BigQuery data.** The
   manifest marks passthrough tables, and `materialized` ones built from them
   (`source_passthrough`); pull deletes their local parquets and snapshots.
-  Once per workspace, on the first pull that sees a passthrough table, it
-  moves snapshots it cannot attribute to a table (`--from-query`) to a new
+  On the first pull that sees a passthrough table, again on the first pull
+  after one that saw none, and when the set of passthrough tables grows, it
+  moves snapshots it cannot attribute to a table (`--from-query`) and that
+  were made since the previous such move to a new
   `user/snapshots/.passthrough-quarantine/<timestamp>-<suffix>/` folder
   instead of deleting them; move one back to keep it. It prints one line naming them; `agnes pull --json`, the `agnes
   update` run report and the stdio MCP `pull` result carry
