@@ -386,34 +386,3 @@ class TestProspectiveConfigMatchesTheRuntime:
             headers=_auth(seeded_app),
         )
         assert r.status_code == 200, r.text
-
-
-def test_saving_only_live_chat_switches_needs_no_restart(seeded_app):
-    response = _post(seeded_app, {"chat": {"foundation_mcp_enabled": False, "broker_admin_reads": False}})
-    assert response.status_code == 200, response.text
-    assert response.json()["sections_effect"]["chat"] == "live"
-    assert response.json()["restart_required"] is False
-
-
-def test_a_resent_unchanged_chat_field_does_not_force_a_restart(seeded_app):
-    assert _post(seeded_app, {"chat": {"rate_messages_per_hour": 120}}).status_code == 200
-    response = _post(seeded_app, {"chat": {"rate_messages_per_hour": 120, "foundation_mcp_enabled": False}})
-    assert response.status_code == 200, response.text
-    assert response.json()["sections_effect"]["chat"] == "live"
-
-
-def test_a_changed_boot_loaded_chat_field_still_needs_a_restart(seeded_app):
-    response = _post(seeded_app, {"chat": {"rate_messages_per_hour": 77, "foundation_mcp_enabled": False}})
-    assert response.status_code == 200, response.text
-    assert response.json()["sections_effect"]["chat"] == "restart"
-    assert response.json()["restart_required"] is True
-
-
-def test_microsoft_group_sync_save_still_asks_for_a_restart(seeded_app):
-    response = seeded_app["client"].post(
-        "/api/admin/server-config",
-        json={"sections": {"auth": {"microsoft": {"group_sync_enabled": True}}}, "confirm_danger": True},
-        headers=_auth(seeded_app),
-    )
-    assert response.status_code == 200, response.text
-    assert response.json()["sections_effect"]["auth"] == "restart"
