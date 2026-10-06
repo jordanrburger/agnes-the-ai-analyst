@@ -14025,8 +14025,8 @@ export interface paths {
          *     call.
          *
          *     Authorization is layered, not replaced: this route pins the slug to an app
-         *     the ticket's owner may reach, and the git surface then applies its own
-         *     owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
+         *     the session's user owns, admin or not, and the git surface then applies
+         *     its own owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
          *     (an app repo is a scaffold, not a monorepo); a genuinely large push is a
          *     reason to revisit, not a reason to stream today.
          */
@@ -14056,8 +14056,8 @@ export interface paths {
          *     call.
          *
          *     Authorization is layered, not replaced: this route pins the slug to an app
-         *     the ticket's owner may reach, and the git surface then applies its own
-         *     owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
+         *     the session's user owns, admin or not, and the git surface then applies
+         *     its own owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
          *     (an app repo is a scaffold, not a monorepo); a genuinely large push is a
          *     reason to revisit, not a reason to stream today.
          */
