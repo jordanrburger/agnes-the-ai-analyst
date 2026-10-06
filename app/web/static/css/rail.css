@@ -1122,7 +1122,7 @@ html[data-ui-layout="rail"] .rail-chatsec.is-collapsed .rail-chatsec-toggle[data
     html[data-ui-layout="rail"] .rail-history-all:not([aria-current]) {
         opacity: 0;
     }
-    html[data-ui-layout="rail"] .rail-chatsec-hd:hover .rail-chatsec-chev,
+    html[data-ui-layout="rail"] .rail-chatsec:hover .rail-chatsec-chev,
     html[data-ui-layout="rail"] .rail-chatsec-hd:has(:focus-visible) .rail-chatsec-chev,
     html[data-ui-layout="rail"] .rail-chatsec-hd:hover .rail-history-all,
     html[data-ui-layout="rail"] .rail-chatsec-hd:has(:focus-visible) .rail-history-all {
