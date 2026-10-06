@@ -492,7 +492,7 @@ def _artifacts_nav_enabled() -> bool:
 def _chat_user_memory_nav_enabled(user: dict | None) -> bool:
     from app.chat.user_memory import user_memory_page_visible
 
-    return user_memory_page_visible(user)
+    return user_memory_page_visible(user, resync=False)
 
 
 def _issue_reporting_available() -> bool:
