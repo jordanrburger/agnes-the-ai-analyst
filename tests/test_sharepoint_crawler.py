@@ -1675,6 +1675,94 @@ class TestDoomedAfterRepeatedFailure:
         assert fourth["skipped_doomed_items"][0]["reason_type"] == "doomed_after_repeated_timeout"
 
 
+class _HangingIngestor(FakeIngestor):
+    release = threading.Event()
+
+    def ingest(self, **kwargs):
+        if kwargs["stable_id"] == "graph:item1":
+            _HangingIngestor.release.wait(8)
+        return super().ingest(**kwargs)
+
+
+class TestPerItemDeadline:
+    BUDGET_S = 0.3
+    WALL_CLOCK_LIMIT_S = 5.0
+
+    @pytest.fixture(autouse=True)
+    def _tiny_budget(self, monkeypatch):
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: self.BUDGET_S)
+        _HangingIngestor.release = threading.Event()
+        yield
+        _HangingIngestor.release.set()
+
+    @staticmethod
+    def _two_files(stalled_download: bool = False) -> Callable[[httpx.Request], Any]:
+        items = [_file_item("item1", name="a.docx", ctag="c-1"), _file_item("item2", name="b.docx", ctag="c-2")]
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url.endswith("/content"):
+                if stalled_download and "/items/item1/" in url:
+                    await asyncio.sleep(8)
+                return _content_response()
+            return httpx.Response(200, json={"value": items, "@odata.deltaLink": f"{DRIVE_DELTA}?token=END"})
+
+        return handler
+
+    def _assert_item1_failed_and_item2_landed(self, crawl_env, report, started):
+        assert time.monotonic() - started < self.WALL_CLOCK_LIMIT_S
+        assert report["errors"] == 1
+        assert report["new"] == 1
+        state = _state(crawl_env)
+        assert "graph:item2" in state["ctags"]
+        assert "graph:item1" not in state["ctags"]
+        entry = state["failed_items"]["graph:item1"]
+        assert entry["error_class"] == "timeout"
+        assert "time budget" in entry["last_error"]
+        assert [row["reason"] for row in report["errors_detail"]["items"]] == ["item_timeout"]
+
+    @pytest.mark.parametrize("concurrency", [1, 3])
+    def test_a_blocked_ingest_fails_the_item_and_the_shard_moves_on(self, crawl_env, monkeypatch, concurrency):
+        monkeypatch.setattr(crawler, "_Ingestor", _HangingIngestor)
+        _at_concurrency(monkeypatch, concurrency)
+        _install_graph(monkeypatch, self._two_files())
+
+        started = time.monotonic()
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        self._assert_item1_failed_and_item2_landed(crawl_env, report, started)
+
+    @pytest.mark.parametrize("concurrency", [1, 3])
+    def test_a_stalled_download_fails_the_item_and_the_shard_moves_on(self, crawl_env, monkeypatch, concurrency):
+        _at_concurrency(monkeypatch, concurrency)
+        _install_graph(monkeypatch, self._two_files(stalled_download=True))
+
+        started = time.monotonic()
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        self._assert_item1_failed_and_item2_landed(crawl_env, report, started)
+
+    def test_zero_disables_the_deadline(self, crawl_env, monkeypatch):
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 0)
+        monkeypatch.setattr(crawler, "_Ingestor", _HangingIngestor)
+        _HangingIngestor.release.set()
+        _install_graph(monkeypatch, self._two_files())
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert report["errors"] == 0
+        assert report["new"] == 2
+
+    def test_the_deadline_covers_the_size_scaled_conversion_budget(self, monkeypatch):
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 60)
+        small = crawler._item_deadline_seconds({"size": 1024})
+        large = crawler._item_deadline_seconds({"size": 40 * 1024 * 1024})
+        assert small > 60
+        assert large > small
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 0)
+        assert crawler._item_deadline_seconds({"size": 40 * 1024 * 1024}) == 0
+
+
 class TestDoomedClassificationHelper:
     """Direct, no-crawl coverage of `_doomed_classification` — the single
     place `_doomed_skip_reason` (live skip) and `_retry_backlog_snapshot`
@@ -7043,6 +7131,7 @@ class TestConcurrencyOneIsTheOldPath:
         REST of the pipeline, which ``ingest`` below stands in for.
         """
         _at_concurrency(monkeypatch, 1)
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 0)
         threads: List[int] = []
         main = threading.get_ident()
 

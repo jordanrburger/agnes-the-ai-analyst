@@ -609,6 +609,24 @@ NOT replay an already-doomed item under either rule — only `force_reprocess`
 does — so a plain "Retry failed" click never re-burns hours replaying the
 same doomed documents; combine it with "Re-process everything" to force them.
 
+**One stuck step fails one document, never the shard
+(`extraction.crawler.item_timeout_s`).** The per-item time bound used to cover
+only the conversion child, so a download that kept trickling bytes, or an
+ingest blocked on the database or the object store, held its item forever: the
+shard sat on a single file for hours with no checkpoint while its job kept
+heartbeating, the parent run could never finalize, and a webhook-triggered
+crawl was refused as long as that run stayed open. The same setting now also
+caps the whole per-item path (download, hash, convert, anonymize, ingest). The
+ceiling is `item_timeout_s` plus the size-scaled conversion budget
+(`item_timeout_s` + 20 s per MB, capped at 30 minutes), so a large document
+still gets the conversion time it needs; when it expires the item is counted
+as an error with reason `item_timeout`, queued in the retry backlog with
+`error_class: timeout` (so three timeouts against an unchanged cTag make it
+doomed, per the rule above), and the shard moves on and checkpoints. The step
+that was running is abandoned rather than interrupted, since a blocked thread
+cannot be cancelled. `0` disables the bound and restores the old behaviour,
+including running the ingest on the crawl's own thread at concurrency 1.
+
 **A resync or an admin-requested backlog replay is consumed once per job,
 not once per byte-identical payload.** A worker recreated mid-run reclaims
 the job and re-dispatches the SAME payload — including `resync: true` or

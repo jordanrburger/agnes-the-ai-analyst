@@ -98,7 +98,7 @@ import sys
 import tempfile
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from multiprocessing.connection import Connection
@@ -5247,7 +5247,81 @@ def _doomed_skip_reason(
     return reason_type, reason
 
 
-async def _process_item(
+class _DaemonThreadExecutor(Executor):
+    def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Future:
+        future: Future = Future()
+
+        def _run() -> None:
+            if not future.set_running_or_notify_cancel():
+                return
+            try:
+                future.set_result(fn(*args, **kwargs))
+            except BaseException as exc:  # noqa: BLE001
+                future.set_exception(exc)
+
+        threading.Thread(target=_run, name="sp-crawl-item", daemon=True).start()
+        return future
+
+
+def _item_deadline_seconds(item: Dict[str, Any]) -> float:
+    base = _item_timeout_seconds()
+    if base <= 0:
+        return 0.0
+    from src.ingest.convert import conversion_budget_seconds
+
+    try:
+        size = int(item.get("size") or 0)
+    except (TypeError, ValueError):
+        size = 0
+    return base + conversion_budget_seconds(size, base_seconds=base)
+
+
+def _note_item_timeout(
+    item: Dict[str, Any],
+    deadline_s: float,
+    *,
+    target: DriveTarget,
+    state: Dict[str, Any],
+    stats: CrawlStats,
+) -> None:
+    from src.ingest.convert import ERROR_CLASS_TIMEOUT
+
+    name = str(item.get("name") or "")
+    path = drive_relative_path(item.get("parentReference") or {}, name)
+    detail = f"item exceeded the {deadline_s:.0f}s per-item time budget"
+    stats.add(errors=1)
+    stats.note_error(path, "item_timeout", detail=detail)
+    logger.warning("sharepoint crawl: %s: %s", path, detail)
+    if item.get("deleted") or "file" not in item:
+        return
+    _note_retry(
+        state,
+        stats,
+        f"graph:{item['id']}",
+        target=target,
+        item=item,
+        path=path,
+        error_class=ERROR_CLASS_TIMEOUT,
+        detail=detail,
+    )
+
+
+async def _process_item(item: Dict[str, Any], **kwargs: Any) -> None:
+    deadline_s = _item_deadline_seconds(item)
+    if deadline_s <= 0:
+        await _process_item_steps(item, **kwargs)
+        return
+    kwargs["pool"] = _DaemonThreadExecutor()
+    try:
+        async with asyncio.timeout(deadline_s) as scope:
+            await _process_item_steps(item, **kwargs)
+    except TimeoutError:
+        if not scope.expired():
+            raise
+        _note_item_timeout(item, deadline_s, target=kwargs["target"], state=kwargs["state"], stats=kwargs["stats"])
+
+
+async def _process_item_steps(
     item: Dict[str, Any],
     *,
     target: DriveTarget,
