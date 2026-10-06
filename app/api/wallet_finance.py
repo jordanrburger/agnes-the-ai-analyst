@@ -925,15 +925,13 @@ class _NoticeContext:
 
 def _action_lane(repo: Any, conditions: list[LiveCondition]) -> tuple[list[Any], bool]:
     limit = _ATTENTION_NOTICE_LIMIT
-    kinds = (
-        ACTION_NOTICE_KINDS - FOLDED_WHILE_STALLED
-        if any(c.kind in STALLED_KINDS for c in conditions)
-        else ACTION_NOTICE_KINDS
-    )
+    stalled = any(c.kind in STALLED_KINDS for c in conditions)
+    kinds = ACTION_NOTICE_KINDS - FOLDED_WHILE_STALLED if stalled else ACTION_NOTICE_KINDS
     rows = repo.list_notices(limit=limit + 1, status="unresolved", kinds=kinds)
     shown = rows[:limit]
-    context = _NoticeContext(repo, shown)
-    notices = [context.attention_item(r) for r in shown]
+    folded = repo.list_notices(limit=limit, status="unresolved", kinds=FOLDED_WHILE_STALLED) if stalled else []
+    context = _NoticeContext(repo, shown + folded)
+    notices = [context.attention_item(r) for r in shown + folded]
     items = [
         live_condition_view(item) if isinstance(item, LiveCondition) else item
         for item in attention_queue(conditions, notices)

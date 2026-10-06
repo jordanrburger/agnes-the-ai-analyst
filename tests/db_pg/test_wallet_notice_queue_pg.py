@@ -687,3 +687,14 @@ def test_folded_purchase_notices_do_not_crowd_other_actions_out_of_a_stalled_ove
     ids = [a.get("notice_id") for a in overview["action_items"]]
     assert older in ids
     assert overview["action_truncated"] is False
+
+
+def test_an_unlinked_purchase_notice_stays_visible_while_reconciliation_is_stalled(env, chain):
+    with env["repo"]._engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM wallet_notices"))
+    unlinked = _notice(env, "u-unlinked", "purchase.unresolved", {"purchase_id": "missing"})
+    linked = _notice(env, "u-linked", "purchase.unresolved", {"purchase_id": "x", "wallet_id": env["wallet"]["id"]})
+    overview = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    ids = [a.get("notice_id") for a in overview["action_items"]]
+    assert unlinked in ids
+    assert linked not in ids
