@@ -54,6 +54,7 @@ VERIFIED_SOURCES = frozenset({"token", "upload"})
 CLAIMED_SOURCES = frozenset({"management", "client"})
 ASSIGNED_SOURCES = frozenset({"admin"})
 _USAGE_ROW_TABLES = ("usage_turns", "usage_events", "usage_session_summary")
+_ADOPTION_CLEARED_TABLES = (*_USAGE_ROW_TABLES, "session_processor_state")
 _PROJECTION_KEY_PREFIX = "telemetry/"
 _PROJECTED_TABLES = (
     "usage_turns",
@@ -550,10 +551,8 @@ class ClientSessionsPgRepository:
             {"k": legacy_key, "id": session_id},
         )
         if held is not None:
-            for table in _USAGE_ROW_TABLES:
-                conn.execute(
-                    sa.text(f"delete from {quote_ident(table)} where session_file = :old"), {"old": held}
-                )
+            for table in _ADOPTION_CLEARED_TABLES:
+                conn.execute(sa.text(f"delete from {quote_ident(table)} where session_file = :old"), {"old": held})
             conn.execute(
                 sa.text(
                     "update session_annotations set session_file = :new where session_file = :old "
@@ -633,11 +632,7 @@ class ClientSessionsPgRepository:
     def forget_projections(self) -> list[str]:
         with self._engine.begin() as conn:
             return list(
-                conn.execute(
-                    sa.text(
-                        "update client_sessions set projected_revision = null returning id"
-                    )
-                ).scalars()
+                conn.execute(sa.text("update client_sessions set projected_revision = null returning id")).scalars()
             )
 
     def owners_by_legacy_key(self, legacy_keys: Sequence[str]) -> dict[str, dict]:

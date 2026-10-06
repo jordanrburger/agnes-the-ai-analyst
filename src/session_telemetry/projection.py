@@ -5,6 +5,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from services.session_processors.telemetry_merge import adopt_uploaded_file
 from services.session_processors.usage_lib import (
     TOKEN_COLUMNS,
     USAGE_PROCESSOR_VERSION,
@@ -18,6 +19,7 @@ from src.repositories import client_sessions_repo, usage_repo, usage_turns_repo,
 from src.session_telemetry.legacy_turns import legacy_turns
 
 ORIGIN = "telemetry"
+MERGED_ORIGIN = "telemetry+upload"
 _KEY_DIR = "telemetry"
 _SAFE_ID = re.compile(r"^[A-Za-z0-9._-]{1,150}$")
 _CHAT_PREFIX = "chat-"
@@ -71,7 +73,7 @@ def build_projection(
         session_id=client_session_id,
         username=username,
         user_id=user_id,
-        origin=ORIGIN,
+        origin=MERGED_ORIGIN if session.get("has_file") else ORIGIN,
         uploaded_at=session.get("first_received_at"),
     )
     surface = "codex" if session["client"] == "codex" else "claude_code"
@@ -115,6 +117,9 @@ def _write(
 
 def project_session(session_id: str) -> dict[str, Any]:
     store = client_sessions_repo()
+    first = store.get(session_id)
+    if first is not None and first["legacy_key"] is None:
+        adopt_uploaded_file(first)
     for _ in range(_ATTEMPTS):
         session = store.get(session_id)
         if session is None:
