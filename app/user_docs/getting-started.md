@@ -107,7 +107,7 @@ You can shrink the navigation to a column of icons with the **Collapse
 navigation** button, or `Ctrl+\` (`Cmd+\` on a Mac), and bring it back the same
 way. Collapsed, it stays narrow, and pointing at an icon shows its name and its
 keyboard shortcut. On a phone or tablet the navigation is a bar with New chat,
-Search, Admin (for admins) and a menu button; the menu opens over the page and
+Search and a menu button; the menu opens over the page and
 holds everything else, Help and your account included.
 
 Your conversations are listed in the navigation too, pinned ones first, with a
@@ -134,7 +134,7 @@ Admins also find every admin page here, so you can jump straight to, say,
 
 ### Admin
 
-If you are an admin, the **Admin** row in the navigation switches the
+If you are an admin, **Admin** at the top of your account menu switches the
 navigation to the admin pages: an overview of what needs your attention, then
 people, data, access and the rest of the instance settings. **API docs**
 opens the API guide and reference in a new tab. **Exit admin** at the top

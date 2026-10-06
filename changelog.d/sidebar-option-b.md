@@ -2,11 +2,11 @@
 - **The sidebar is reorganized around what you do most.** New chat, Search,
   Artifacts, Agents and Library now sit at the top, followed by one **Chats**
   list of up to ten conversations, pinned ones first and recent ones after
-  them, with **View all** for the rest. Admin, Help, the
-  onboarding row and your account stay at the bottom. "Take Agnes to your
+  them, with **View all** for the rest. Help, the onboarding
+  row and your account stay at the bottom. "Take Agnes to your
   tools" moved from a sidebar row into the **Help** menu.
 - **Admin is now a mode of the sidebar instead of a second column.** Choosing
-  **Admin** swaps the sidebar's contents for the admin sections, with
+  **Admin** in the account menu swaps the sidebar's contents for the admin sections, with
   **Exit admin** at the top to return to the page you came from, so admin
   pages get their full width back. Opening one admin section closes the
   others, so the section you are in never scrolls out of view. **API docs** at the foot of the admin
@@ -28,7 +28,7 @@
   ones.
 
 - **On phones and tablets the navigation bar is one slim row.** It shows
-  New chat, Search, Admin (for admins) and the menu button. Help, the setup checklist and your
+  New chat, Search and the menu button. Help, the setup checklist and your
   account moved into the menu, so the bar no longer takes a fifth of a phone
   screen. The menu opens as a panel over the page, one destination per line,
   and closes with its X, Escape or a tap outside it.
@@ -50,6 +50,15 @@
   above your avatar when the sidebar is collapsed. The account menu opens
   above your name, across the sidebar, and lists **My reports** too when
   issue reporting is on.
+- **Admin moved into the account menu.** Admins open it from the first item
+  of the menu under their name; it no longer takes a row in the sidebar or a
+  button in the phone bar. The account menu is grouped (Admin; your profile
+  and connections; your activity, watches and reports; theme; Logout) and
+  every item, like every Help item, has an icon.
+- **A denser sidebar.** Rows are 30px instead of 34px with tighter spacing,
+  so more conversations fit before the list scrolls; phones keep the larger
+  rows. Library has a bookshelf icon so it no longer looks like Artifacts,
+  and in admin mode Data and Activity have icons that say what they are.
 - **Notifications is a bell beside your account** instead of a row in the
   list: it sits between your name and **?**, carries the unread count, and
   tops the stack above **?** and your avatar when the sidebar is collapsed.
