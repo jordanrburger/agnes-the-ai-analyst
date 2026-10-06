@@ -84,6 +84,12 @@ SPA_PUBLIC_BASE: Final = "/static/spa/"
 DEV_SERVER_ENV: Final = "AGNES_SPA_DEV_SERVER"
 
 
+def _user_memory_page_visible(user: dict[str, Any]) -> bool:
+    from app.chat.user_memory import user_memory_page_visible
+
+    return user_memory_page_visible(user)
+
+
 def _chat_user_memory_available() -> bool:
     from app.chat.user_memory import chat_user_memory_available
 
@@ -104,6 +110,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,
     "wallet_settings": wallet_settings_visible,
+    "user_memory": _user_memory_page_visible,
 }
 CHROMES: Final = frozenset({"admin", "app"})
 

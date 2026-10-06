@@ -489,10 +489,10 @@ def _artifacts_nav_enabled() -> bool:
         return False
 
 
-def _chat_user_memory_nav_enabled() -> bool:
-    from app.chat.user_memory import chat_user_memory_available
+def _chat_user_memory_nav_enabled(user: dict | None) -> bool:
+    from app.chat.user_memory import user_memory_page_visible
 
-    return chat_user_memory_available()
+    return user_memory_page_visible(user)
 
 
 def _issue_reporting_available() -> bool:
@@ -6592,7 +6592,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
         # DuckDB-backed instance shows no button rather than one that 501s.
         "can_report_issue": _issue_reporting_available(),
-        "can_user_memory": _chat_user_memory_nav_enabled(),
+        "can_user_memory": _chat_user_memory_nav_enabled(user),
         # "My agents" nav entry visibility — instance-level toggle, mirrors
         # can_studio (the hard gate lives on the /agents route + the API
         # routers, this only hides the entry point).
