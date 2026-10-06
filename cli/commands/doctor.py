@@ -245,6 +245,35 @@ def _collect_workspace_clients() -> list[dict]:
     return rows
 
 
+def _collect_telemetry() -> dict:
+    try:
+        from cli.config import load_config
+        from cli.lib import telemetry_setup, telemetry_token
+
+        cfg = load_config()
+        granted = cfg.get("telemetry_grant")
+        grants = granted if isinstance(granted, dict) else {}
+        record = telemetry_token.load()
+        server = (get_server_url() or "").rstrip("/")
+        rows = []
+        for grant_key, state in (
+            ("claude-code", telemetry_setup.state_claude),
+            ("codex", telemetry_setup.state_codex),
+        ):
+            row = state(grants.get(grant_key))
+            rows.append({"client": row["stage"], "state": row["status"], "detail": row["detail"]})
+        return {
+            "enabled": bool(cfg.get("telemetry_enabled")),
+            "endpoint": f"{server}/api/otlp",
+            "token_stored": record is not None,
+            "token_name": record.get("name") if record else None,
+            "token_minted_at": record.get("minted_at") if record else None,
+            "clients": rows,
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"unavailable": f"{type(exc).__name__}: {exc}"}
+
+
 def _build_bundle() -> dict:
     from cli.main import _cli_version
 
@@ -259,6 +288,7 @@ def _build_bundle() -> dict:
             "workspace": _collect_workspace(),
             "local_data": _collect_local_delivery(),
             "clients": _collect_clients(),
+            "telemetry": _collect_telemetry(),
             "recent_errors": _collect_error_log_tail(),
         },
         "server": _fetch_server_section(),
@@ -321,6 +351,20 @@ def _render_markdown(bundle: dict) -> str:
     for row in c.get("clients") or []:
         hint = f" — {row['hint']}" if row.get("hint") else ""
         lines.append(f"- {row['client']}/{row['capability']}: {row['state']} {row.get('detail', '')}{hint}".rstrip())
+
+    tel = c.get("telemetry") or {}
+    if "unavailable" in tel:
+        lines.append(f"- telemetry: unavailable ({tel['unavailable']})")
+    elif tel:
+        token = "stored" if tel.get("token_stored") else "not stored"
+        if tel.get("token_name"):
+            token += f" ({tel['token_name']}, minted {tel.get('token_minted_at') or 'unknown'})"
+        lines.append(
+            f"- telemetry: {'enabled' if tel.get('enabled') else 'disabled'}, endpoint {tel.get('endpoint')}, token {token}"
+        )
+        for row in tel.get("clients") or []:
+            detail = f" — {row['detail']}" if row.get("detail") else ""
+            lines.append(f"  - telemetry/{row['client']}: {row['state']}{detail}")
 
     if c["recent_errors"]:
         lines += [

@@ -725,6 +725,58 @@ def _step_global(*, report: list[dict], quiet: bool = False) -> None:
     )
 
 
+def _step_telemetry(*, report: list[dict]) -> None:
+    from cli.config import resolve_server_url, save_config
+    from cli.lib import telemetry_setup, telemetry_token
+
+    cfg = load_config()
+    if not cfg.get("telemetry_enabled"):
+        report.append({"stage": "telemetry", "status": "skipped", "detail": "telemetry not enabled"})
+        return
+    granted = cfg.get("telemetry_grant")
+    grants = dict(granted) if isinstance(granted, dict) else {}
+    server = (resolve_server_url() or "").rstrip("/")
+    if not server:
+        report.append({"stage": "telemetry", "status": "warning", "detail": "no server configured"})
+        return
+    record = telemetry_token.load()
+    token_ok = record is not None and str(record.get("server") or "").rstrip("/") == server
+    rows: list[dict] = []
+    if isinstance(grants.get("claude-code"), dict):
+        rows.append(telemetry_setup.apply_claude(server, force=False, previous=grants["claude-code"]))
+    if isinstance(grants.get("codex"), dict):
+        if token_ok:
+            rows.append(telemetry_setup.apply_codex(server, record["token"], force=False, previous=grants["codex"]))
+        else:
+            rows.append(
+                {
+                    "stage": "codex",
+                    "status": "no_token",
+                    "detail": "no telemetry token stored for this server; run `agnes telemetry enable`",
+                    "grant": None,
+                }
+            )
+    if not rows:
+        report.append({"stage": "telemetry", "status": "ok", "detail": "nothing set up by `agnes telemetry enable`"})
+        return
+    updated = dict(grants)
+    for row in rows:
+        if row["grant"] is not None:
+            updated[row["stage"]] = row["grant"]
+    if updated != grants:
+        save_config({"telemetry_grant": updated})
+    good = {"installed", "unchanged"}
+    report.append(
+        {
+            "stage": "telemetry",
+            "status": "ok" if all(r["status"] in good for r in rows) else "warning",
+            "detail": "; ".join(
+                f"{r['stage']}={r['status']}" + (f" ({r['detail']})" if r["detail"] else "") for r in rows
+            ),
+        }
+    )
+
+
 def _step_content_export_policy(workspace: Path, *, report: list[dict]) -> None:
     from cli.lib.content_export import POLICY_REL, describe, ensure_policy, predates_policy, read_policy
 
@@ -984,6 +1036,7 @@ def update(
         # runs from the LAUNCHING cwd (safe: the user target performs no
         # cwd writes) and also when workspace is None.
         _run_step("global", lambda: _step_global(report=report, quiet=step_quiet), report)
+        _run_step("telemetry", lambda: _step_telemetry(report=report), report)
 
         entry = {
             "ts": _utc_stamp(),
