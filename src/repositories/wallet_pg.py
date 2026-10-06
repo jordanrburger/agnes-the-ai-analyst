@@ -401,6 +401,35 @@ class PurchasesInFlight(Exception):
     pass
 
 
+class MandateRevisionConflict(Exception):
+    def __init__(self, current_revision: int):
+        super().__init__(f"mandate is at revision {current_revision}")
+        self.current_revision = current_revision
+
+
+class MandateNotEditable(Exception):
+    def __init__(self, status: str):
+        super().__init__(f"mandate is {status}")
+        self.status = status
+
+
+class MandatePurchaseInFlight(Exception):
+    pass
+
+
+class AmountBelowUsage(Exception):
+    def __init__(self, floor_atomic: int):
+        super().__init__(f"amount is below the {floor_atomic} already used or outstanding")
+        self.floor_atomic = floor_atomic
+
+
+_MANDATE_EDITABLE_FIELDS = frozenset({"task", "amount_atomic", "per_purchase_cap_atomic", "expires_at"})
+
+
+def _mandate_audit_state(row: dict[str, Any], task_changed: bool) -> dict[str, Any]:
+    return {**row, "task_length": len(row["task"]), "task_changed": task_changed}
+
+
 _OPEN_PURCHASES_SQL = (
     "SELECT 1 FROM wallet_purchases WHERE wallet_id = ANY(:ids) AND state IN ('reserved', 'signed') LIMIT 1"
 )
@@ -742,6 +771,70 @@ class WalletPgRepository:
             ).all()
         return [dict(r._mapping) for r in rows]
 
+    def update_mandate(
+        self,
+        mandate_id: str,
+        *,
+        funding_user_id: str,
+        expected_revision: int,
+        values: dict[str, Any],
+        now: datetime,
+        widening: bool,
+        audit: ControlAudit | None = None,
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        unknown = set(values) - _MANDATE_EDITABLE_FIELDS
+        if unknown or not values:
+            raise ValueError(f"invalid mandate edit fields: {sorted(unknown)}")
+        with self._engine.begin() as conn:
+            head = conn.execute(
+                sa.text("SELECT wallet_id, funding_user_id FROM spending_mandates WHERE id = :i"), {"i": mandate_id}
+            ).first()
+            if head is None or head.funding_user_id != funding_user_id:
+                return None
+            wallet, allowance, before, _ = _lock_chain(conn, head.wallet_id, head.funding_user_id, mandate_id, None)
+            if before is None or before["funding_user_id"] != funding_user_id:
+                return None
+            if before["revision"] != expected_revision:
+                raise MandateRevisionConflict(before["revision"])
+            if before["status"] != "active" or before["expires_at"] <= now:
+                raise MandateNotEditable("expired" if before["status"] == "active" else before["status"])
+            if widening:
+                if wallet is None or wallet["status"] != "active":
+                    raise WalletNotActive(head.wallet_id)
+                if allowance is None:
+                    raise AllowanceMissing(funding_user_id)
+                if allowance["frozen"]:
+                    raise AllowanceFrozen(funding_user_id)
+            in_flight = conn.execute(
+                sa.text("SELECT 1 FROM wallet_purchases WHERE mandate_id = :m AND state = 'reserved' LIMIT 1"),
+                {"m": mandate_id},
+            ).first()
+            if in_flight is not None:
+                raise MandatePurchaseInFlight(mandate_id)
+            if "amount_atomic" in values and values["amount_atomic"] != before["amount_atomic"]:
+                scope = {"mandate_id": mandate_id}
+                if before["period"] == "monthly":
+                    start, end = month_bounds(now)
+                    windowed = _usage(conn, scope, start, end)
+                else:
+                    windowed = _usage(conn, scope)
+                floor = windowed.settled + _usage(conn, scope).outstanding
+                if values["amount_atomic"] < floor:
+                    raise AmountBelowUsage(floor)
+            sets = [f"{k} = :{k}" for k in values]
+            row = conn.execute(
+                sa.text(
+                    f"UPDATE spending_mandates SET {', '.join(sets)}, revision = revision + 1,"
+                    " updated_at = CURRENT_TIMESTAMP WHERE id = :id RETURNING *"
+                ),
+                {**values, "id": mandate_id},
+            ).one()
+            after = dict(row._mapping)
+            if audit is not None:
+                task_changed = after["task"] != before["task"]
+                audit.write(conn, _mandate_audit_state(before, False), _mandate_audit_state(after, task_changed))
+        return before, after
+
     def revoke_mandate(
         self, mandate_id: str, by: str, reason: str | None = None, *, audit: ControlAudit | None = None
     ) -> tuple[dict[str, Any], dict[str, Any]] | None:
@@ -1008,6 +1101,7 @@ class WalletPgRepository:
         now: datetime,
         settings: ReservationSettings,
         access_operation_token: str | None = None,
+        expected_mandate_revision: int | None = None,
     ) -> tuple[dict[str, Any], bool]:
         unknown = set(fields) - _PURCHASE_FIELDS
         if unknown:
@@ -1044,6 +1138,8 @@ class WalletPgRepository:
             if refusal is not None:
                 raise WalletRefused(refusal)
             assert allowance is not None and mandate is not None
+            if expected_mandate_revision is not None and mandate["revision"] != expected_mandate_revision:
+                raise WalletRefused(Refusal.mandate_changed)
             agent_id = fields.get("agent_id", mandate["agent_id"])
             if agent_id != mandate["agent_id"]:
                 raise WalletRefused(Refusal.no_active_mandate)

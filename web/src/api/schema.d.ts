@@ -24769,7 +24769,22 @@ export interface paths {
         delete: operations["revoke_mandate_api_v1_wallet_mandates__mandate_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Mandate
+         * @description Edit your own active Spending Mandate: its task, amount, per-purchase cap or expiry.
+         *
+         *     `expected_revision` is the `revision` you read; a mandate changed since answers `409
+         *     mandate_revision_conflict`. Send only the fields to change: `per_purchase_cap_usd: null` removes the
+         *     cap, an omitted field is kept, `expires_in_days` is an alternative to `expires_at`. The funding
+         *     person, agent, session and period never change. Refused while a purchase on the mandate is being
+         *     reserved (`409 purchase_in_flight`), when the mandate is not active (`409 mandate_not_active`), when
+         *     `amount_usd` is below what the mandate already used or has outstanding (`409 amount_below_usage`),
+         *     for a task that is interface text (`422 task_is_placeholder`) and for a request that changes nothing
+         *     (`422 no_changes`). A task change, cap removal or increase, amount increase or later expiry re-checks
+         *     your allowance like creation does. A purchase authorized before the edit is refused with
+         *     `mandate_changed` and the agent retries it.
+         */
+        patch: operations["update_mandate_api_v1_wallet_mandates__mandate_id__patch"];
         trace?: never;
     };
     "/api/v1/wallet/merchants": {
@@ -37127,6 +37142,21 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** MandateUpdateBody */
+        MandateUpdateBody: {
+            /** Amount Usd */
+            amount_usd?: string | null;
+            /** Expected Revision */
+            expected_revision: number;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Expires In Days */
+            expires_in_days?: number | null;
+            /** Per Purchase Cap Usd */
+            per_purchase_cap_usd?: string | null;
+            /** Task */
+            task?: string | null;
+        };
         /** MandateView */
         MandateView: {
             /** Agent Id */
@@ -37151,6 +37181,8 @@ export interface components {
             per_purchase_cap_usd: string | null;
             /** Period */
             period: string;
+            /** Revision */
+            revision: number;
             /** Revoked By */
             revoked_by: string | null;
             /** Session Id */
@@ -91437,6 +91469,57 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_mandate_api_v1_wallet_mandates__mandate_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                mandate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MandateUpdateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MandateView"];
+                };
             };
             /** @description Not authenticated */
             401: {

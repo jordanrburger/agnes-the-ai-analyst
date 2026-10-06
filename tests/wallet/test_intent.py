@@ -50,18 +50,18 @@ def _run(extractor, monkeypatch, enabled=True, context=None):
 
 
 def test_intent_accepts_consistent_purchase_and_builds_prompt(monkeypatch):
-    fake = FakeExtractor({"consistent": True, "reason": "ok"})
+    fake = FakeExtractor({"task_is_actionable": True, "consistent": True, "reason": "ok"})
     _run(fake, monkeypatch)
     call = fake.calls[0]
     for needle in ("Research EU energy prices", "price data", "a table", "https://m.example/api", "Acme", "0.02"):
         assert needle in call["prompt"]
     assert "untrusted" in call["system"].lower()
-    assert call["schema"]["required"] == ["consistent", "reason"]
+    assert call["schema"]["required"] == ["task_is_actionable", "consistent", "reason"]
     assert call["timeout_s"] == 15
 
 
 def test_intent_rejected_carries_reason(monkeypatch):
-    fake = FakeExtractor({"consistent": False, "reason": "unrelated to task"})
+    fake = FakeExtractor({"task_is_actionable": True, "consistent": False, "reason": "unrelated to task"})
     with pytest.raises(WalletRefused) as exc:
         _run(fake, monkeypatch)
     assert exc.value.code is Refusal.intent_rejected
@@ -92,13 +92,13 @@ def test_intent_malformed_answer_fails_closed(monkeypatch):
 
 
 def test_intent_switch_off_skips_llm(monkeypatch):
-    fake = FakeExtractor({"consistent": False, "reason": "x"})
+    fake = FakeExtractor({"task_is_actionable": True, "consistent": False, "reason": "x"})
     _run(fake, monkeypatch, enabled=False)
     assert fake.calls == []
 
 
 def test_intent_call_recorded_in_ledger(monkeypatch):
-    fake = FakeExtractor({"consistent": True, "reason": "ok"})
+    fake = FakeExtractor({"task_is_actionable": True, "consistent": True, "reason": "ok"})
     _run(
         fake,
         monkeypatch,
@@ -110,7 +110,7 @@ def test_intent_call_recorded_in_ledger(monkeypatch):
 
 
 def test_untrusted_fields_are_single_line_and_fenced(monkeypatch):
-    fake = FakeExtractor({"consistent": True, "reason": "ok"})
+    fake = FakeExtractor({"task_is_actionable": True, "consistent": True, "reason": "ok"})
     monkeypatch.setattr(intent, "wallet_intent_check_enabled", lambda: True)
     monkeypatch.setattr(intent, "_extractor", lambda: fake)
     intent.check_intent(
@@ -130,3 +130,33 @@ def test_untrusted_fields_are_single_line_and_fenced(monkeypatch):
     assert "&lt;/untrusted&gt;" in prompt
     assert '<untrusted field="purpose">' in prompt and '<untrusted field="expected_deliverable">' in prompt
     assert "purpose" in system and "deliverable" in system and "written by the agent" in system
+
+
+def test_non_actionable_task_always_refuses_with_its_own_code(monkeypatch):
+    fake = FakeExtractor({"task_is_actionable": False, "consistent": True, "reason": "ok"})
+    with pytest.raises(WalletRefused) as exc:
+        _run(fake, monkeypatch)
+    assert exc.value.code is Refusal.mandate_task_not_actionable
+    assert "edit the task" in exc.value.detail
+
+
+def test_missing_actionable_flag_fails_closed(monkeypatch):
+    with pytest.raises(WalletRefused) as exc:
+        _run(FakeExtractor({"consistent": True, "reason": "ok"}), monkeypatch)
+    assert exc.value.code is Refusal.intent_check_unavailable
+
+
+@pytest.mark.parametrize("value", ["yes", 1, None])
+def test_non_boolean_actionable_flag_fails_closed(monkeypatch, value):
+    with pytest.raises(WalletRefused) as exc:
+        _run(FakeExtractor({"task_is_actionable": value, "consistent": True, "reason": "ok"}), monkeypatch)
+    assert exc.value.code is Refusal.intent_check_unavailable
+
+
+def test_system_prompt_states_the_acceptance_standard():
+    system = intent.INTENT_SYSTEM.lower()
+    assert "plausibly serves" in system
+    assert "not a mismatch on its own" in system
+    assert "merely resembles" in system
+    assert "never redefine the task" in system or "can never redefine the task" in system
+    assert intent.INTENT_PROMPT_VERSION

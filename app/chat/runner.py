@@ -2329,7 +2329,7 @@ _PAID_FETCH_DESCRIPTION = (
     "there is no approval prompt, the mandate is the approval. "
     + PAID_FETCH_GUIDANCE
     + " Set max_amount_usd to the most you will pay for this one request, and state the purpose and the "
-    "expected deliverable truthfully: they are checked against the mandate's task. `delivered` false with "
+    "expected deliverable truthfully, never by echoing the task's wording: they are checked against the mandate's task, so call wallet_status first to read it. `delivered` false with "
     "`paid` true means the merchant took the authorization but sent no content yet."
 )
 _WALLET_STATUS_DESCRIPTION = (
@@ -2357,7 +2357,10 @@ _PAID_FETCH_SCHEMA = {
         "url": {"type": "string", "description": "HTTPS URL to fetch"},
         "method": {"type": "string", "description": "HTTP method, default GET"},
         "max_amount_usd": {"type": "string", "description": 'Most you will pay for this request, e.g. "0.25"'},
-        "purpose": {"type": "string", "description": "Why this purchase serves the mandate's task"},
+        "purpose": {
+            "type": "string",
+            "description": "An honest explanation, in your own words, of how this purchase contributes to the mandate's task; call wallet_status first to read the task",
+        },
         "expected_deliverable": {"type": "string", "description": "What the response should contain"},
         "body": {"type": "string", "description": "Request body as UTF-8 text"},
         "headers": {"type": "object", "additionalProperties": {"type": "string"}},
@@ -2475,7 +2478,10 @@ _BUY_ACCESS_SCHEMA = {
     "properties": {
         "adapter": {"type": "string", "description": 'The Access Adapter, e.g. "apify"'},
         "amount_usd": {"type": "string", "description": 'Whole USD of prepaid credit to buy, e.g. "1"'},
-        "purpose": {"type": "string", "description": "Why this purchase serves the mandate's task"},
+        "purpose": {
+            "type": "string",
+            "description": "An honest explanation, in your own words, of how this purchase contributes to the mandate's task; call wallet_status first to read the task",
+        },
         "sharing": {
             "type": "array",
             "items": {"type": "string"},

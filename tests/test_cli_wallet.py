@@ -597,3 +597,62 @@ def test_cli_access_usage_rejects_unknown_group_by_and_renders_validation_errors
 def test_cli_access_call_help_names_the_lost_connection_exit():
     result = runner.invoke(app, ["wallet", "access", "call", "--help"])
     assert "exit 3" in result.output
+
+
+def _update(*args, current=None, patched=None):
+    listing = _resp(200, [dict(MANDATE, revision=4)] if current is None else current)
+    with (
+        patch("cli.commands.wallet.api_get", return_value=listing) as get,
+        patch("cli.commands.wallet.api_patch", return_value=patched or _resp(200, dict(MANDATE, revision=5))) as patch_,
+    ):
+        result = runner.invoke(app, ["wallet", "mandate", "update", "m1", *args])
+    return result, get, patch_
+
+
+def test_update_fetches_the_revision_and_patches_only_what_changed():
+    result, get, patch_ = _update("--task", "Buy hourly weather data", "--amount", "8")
+    assert result.exit_code == 0, result.output
+    assert patch_.call_args.args[0] == f"{_API}/mandates/m1"
+    assert patch_.call_args.kwargs["json"] == {
+        "task": "Buy hourly weather data",
+        "amount_usd": "8",
+        "expected_revision": 4,
+    }
+    assert "revision 5" in result.output
+
+
+def test_update_no_cap_sends_an_explicit_null():
+    result, _get, patch_ = _update("--no-cap")
+    assert result.exit_code == 0, result.output
+    assert patch_.call_args.kwargs["json"] == {"per_purchase_cap_usd": None, "expected_revision": 4}
+
+
+def test_update_explicit_revision_skips_the_lookup():
+    result, get, patch_ = _update("--cap", "2", "--expected-revision", "9", "--expires-in-days", "30")
+    assert result.exit_code == 0, result.output
+    get.assert_not_called()
+    assert patch_.call_args.kwargs["json"] == {
+        "per_purchase_cap_usd": "2",
+        "expires_in_days": 30,
+        "expected_revision": 9,
+    }
+
+
+def test_update_rejects_cap_with_no_cap_and_empty_edits():
+    both, _g, patch_ = _update("--cap", "1", "--no-cap")
+    assert both.exit_code == 1 and "either --cap or --no-cap" in both.output
+    empty, _g, _p = _update()
+    assert empty.exit_code == 1 and "nothing to change" in empty.output
+    patch_.assert_not_called()
+
+
+def test_update_unknown_mandate_in_my_list_fails():
+    result, _get, patch_ = _update("--amount", "8", current=[])
+    assert result.exit_code == 1
+    patch_.assert_not_called()
+
+
+def test_update_conflict_prints_the_server_code():
+    conflict = _resp(409, {"detail": {"code": "mandate_revision_conflict", "message": "reload it"}})
+    result, _get, _p = _update("--amount", "8", patched=conflict)
+    assert result.exit_code == 1

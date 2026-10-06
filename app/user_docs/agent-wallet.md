@@ -84,7 +84,10 @@ Optional settings under `wallet:` in [server configuration](/admin/server-config
 include the per-purchase ceiling (`max_purchase_usd`), the low-balance
 threshold and the intent check. The intent check has a model compare each
 purchase with the task before it is signed and refuse a mismatch; it needs a
-working model provider.
+working model provider. It accepts a purchase whose deliverable plausibly serves
+the task, even when the agent's project name differs from the task's, but the
+good actually bought has to fit: a merchant that matches by address alone is not
+enough.
 
 **What a key leak means.** The operating key can move everything in the wallet
 directly on the chain, around {{ brand }}. Allowances, mandates and freezes
@@ -495,6 +498,29 @@ budget belongs to one agent and one task.
   `agnes wallet mandate revoke <id>` stops future spending at once. Finance
   managers revoke other people's mandates, with a reason, on the Mandates page
   of [Wallet](/wallet).
+- **Changing a budget.** You can edit your own active budget instead of
+  revoking it and setting a new one: the Edit button in the Spending section, or
+  `agnes wallet mandate update <id> --task "..." --amount 8 --cap 2 --expires-in-days 30`
+  (`--no-cap` removes the ceiling). It works only through your own login or
+  full-surface token, never through an agent. Only the amount, the per-purchase
+  ceiling, the expiry and the task change; the agent, the period and the person
+  paying stay as they are. You cannot set the amount below what the budget
+  already spent or has on its way to being paid (`amount_below_usage`), and an
+  edit is refused for a moment while a purchase is being paid
+  (`purchase_in_flight`). If the budget changed since you opened it
+  (`mandate_revision_conflict`), reload it and edit again. A purchase the agent
+  started just before you saved is refused with `mandate_changed`; the agent
+  retries and is judged against the new task. Raising the amount, removing or
+  raising the ceiling, extending the expiry or changing the task needs your
+  spending allowance to exist and not be frozen, as setting a budget does.
+- **Writing a good task.** The task is the only thing the agent is allowed to
+  spend on, and the purchase check judges every purchase against it. Say what is
+  bought and from whom or why, for example: "Buy hourly weather data for Prague
+  from weather.example to feed the flood-risk dashboard". A short task is fine
+  ("Buy weather data"); a label, a question about the form or a placeholder is
+  not, and the server answers `task_is_placeholder`. When the purchase check
+  finds a task that describes nothing to buy it refuses every purchase with
+  `mandate_task_not_actionable` until you edit the task.
 - **For one run only.** A call to `POST /api/v1/agents/{slug}/responses` can
   carry `mandate: {amount_usd, task, per_purchase_cap_usd}`; the budget exists
   for that run alone.
@@ -524,6 +550,8 @@ below say `paid_fetch` for either name.
    preview, try it first.
 3. Buy: call `paid_fetch` again without `quote_only`, with `max_amount_usd` set
    to the most the answer is worth, a purpose and what you expect to receive.
+   Read the mandate's task with `wallet_status` first; the purpose is an honest
+   explanation of how this purchase contributes to it, not a copy of its wording.
    A higher price is refused, not paid. Any call without `quote_only` can pay,
    whatever the URL looks like.
 
@@ -559,6 +587,8 @@ A refusal names its reason and nothing was paid; do not repeat the same call.
 | `purchase_in_flight`, `duplicate_intent` | Another purchase is being reserved, or the same request just ran. |
 | `purchase_released` | This idempotency key's purchase was released before anything was paid. Nothing was spent; retry with a new idempotency key. |
 | `intent_rejected`, `intent_check_unavailable` | The check found the purchase does not fit the task, or could not run. |
+| `mandate_task_not_actionable` | The mandate's task does not describe anything to buy. The person who funds it should edit the task. |
+| `mandate_changed` | The mandate was edited while this purchase was being checked. Nothing was paid; retry the call. |
 | `request_too_large`, `idempotency_conflict` | The request is over the size limit, or the key was reused with a different request. |
 | `discovery_unavailable` | The service catalog has not been copied to this instance yet. Nothing was paid; try again later or use a URL you already know. |
 | `use_buy_access` | The URL belongs to a service sold as prepaid access; buy it with `wallet_buy_access`. |
