@@ -5127,6 +5127,7 @@ def register_foundation_tools(
         source_query: str = "",
         description: str = "",
         dry_run: bool = False,
+        enforcement_mode: str = "",
     ) -> dict:
         """Register a table from an upstream source (admin only).
 
@@ -5145,6 +5146,8 @@ def register_foundation_tools(
             source_query: Optional SQL/materialize query. Omit for full-table auto-generation.
             description: Optional table description; pass "" to clear a stored one, omit to keep it.
             dry_run: If true, call ``/api/admin/register-table/precheck`` instead (validation only).
+            enforcement_mode: BigQuery only. ``inherit`` (default, follow the connection) | ``service`` |
+                ``passthrough`` (read as each user's own Google credential).
 
         Mirrors ``POST /api/admin/register-table`` and ``agnes admin register-table``.
         Requires an admin PAT.
@@ -5168,6 +5171,8 @@ def register_foundation_tools(
         }
         if source_query:
             payload["source_query"] = source_query
+        if enforcement_mode:
+            payload["enforcement_mode"] = enforcement_mode
         path = "/api/admin/register-table/precheck" if dry_run else "/api/admin/register-table"
         async with httpx.AsyncClient() as c:
             r = await c.post(

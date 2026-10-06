@@ -7,7 +7,7 @@ import type { Page } from '@playwright/test'
  *  footer that live outside it. */
 export const CONTENT_ROOT = '.admin-main'
 
-export const APP_CONTENT_ROOT = '.container'
+export const APP_CONTENT_ROOT = '.container, main.idx'
 
 export function contentRootFor(chrome: 'admin' | 'app'): string {
   return chrome === 'app' ? APP_CONTENT_ROOT : CONTENT_ROOT

@@ -6,7 +6,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0211_ingest_runs_corpus_gin"
-down_revision: str | None = "0210_notifications"
+down_revision: str | None = "0201_bigquery_enforcement_epoch"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

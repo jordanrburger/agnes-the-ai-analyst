@@ -257,8 +257,35 @@
       const res = await fetch('/api/v2/sample/' + encodeURIComponent(TABLE_ID) + '?n=10', { credentials: 'same-origin' });
       if (!res.ok) {
         let msg = res.statusText || ('HTTP ' + res.status);
-        try { const err = await res.json(); msg = (err && err.detail && (err.detail.message || err.detail)) || msg; } catch (_) {}
-        body.innerHTML = '<div class="td-preview-error">' + escapeHtml(String(msg)) + '</div>';
+        let link = '';
+        let protectedCols = [];
+        try {
+          const err = await res.json();
+          const d = err && err.detail;
+          if (typeof d === 'string' && d) msg = d;
+          else if (d && typeof d === 'object') {
+            msg = (typeof d.hint === 'string' && d.hint) || (typeof d.message === 'string' && d.message) || (typeof d.reason === 'string' && d.reason) || msg;
+            if (typeof d.connect_url === 'string' && /^https?:\/\//i.test(d.connect_url)) link = d.connect_url;
+            if (Array.isArray(d.columns)) protectedCols = d.columns.filter(function (c) { return typeof c === 'string' && c; });
+          }
+        } catch (_) {}
+        body.textContent = '';
+        const box = document.createElement('div');
+        box.className = 'td-preview-error';
+        box.textContent = String(msg);
+        if (link) {
+          box.appendChild(document.createTextNode(' '));
+          const a = document.createElement('a');
+          a.href = link;
+          a.textContent = 'Connect';
+          box.appendChild(a);
+        }
+        if (protectedCols.length) {
+          const cols = document.createElement('div');
+          cols.textContent = 'Protected columns: ' + protectedCols.join(', ');
+          box.appendChild(cols);
+        }
+        body.appendChild(box);
         return;
       }
       const data = await res.json();

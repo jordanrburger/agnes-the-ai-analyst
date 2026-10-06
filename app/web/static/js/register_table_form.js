@@ -256,6 +256,7 @@
           name: row.name, source_type: 'bigquery', profile_after_sync: false,
           description: s.description, folder: s.folder, sync_schedule: s.syncSchedule,
         };
+        if (s.enforcementMode && s.enforcementMode !== 'inherit') base.enforcement_mode = s.enforcementMode;
         if (mode === 'synced_custom') {
           return Object.assign(base, { query_mode: 'materialized', source_query: s.customQuery, server_only: s.serverOnly });
         }
@@ -388,6 +389,8 @@
   }
 
   function _errText(detail, fallback) {
+    var refusal = typeof window.enforcementRefusalText === 'function' ? window.enforcementRefusalText(detail) : null;
+    if (refusal) return refusal;
     if (typeof window.apiDetailText === 'function') return window.apiDetailText(detail, fallback);
     return (detail && (detail.message || detail.error)) || fallback;
   }
@@ -533,6 +536,29 @@
       refreshMode.value = 'on_change';
       onRefreshModeChange();
     }
+    var enforcement = document.getElementById('rtfEnforcement');
+    if (enforcement) {
+      enforcement.value = 'inherit';
+      enforcement.options[0].textContent = 'Inherit from the connection';
+    }
+  }
+
+  async function _loadInheritedEnforcement() {
+    var sel = document.getElementById('rtfEnforcement');
+    if (!sel || !state || state.inheritedEnforcementLoaded) return;
+    state.inheritedEnforcementLoaded = true;
+    var rows;
+    try {
+      rows = await _apiGet('/api/admin/source-connections?source_type=bigquery');
+    } catch (e) {
+      return;
+    }
+    var list = Array.isArray(rows) ? rows : [];
+    var pinned = state.connectionId ? list.filter(function (c) { return c.id === state.connectionId; })[0] : null;
+    var conn = pinned || list.filter(function (c) { return c.is_default === true || c.is_default === 1; })[0] || null;
+    var mode = conn && conn.enforcement_mode === 'passthrough' ? 'passthrough' : 'service';
+    var label = typeof window.enforcementModeLabel === 'function' ? window.enforcementModeLabel(mode) : mode;
+    sel.options[0].textContent = 'Inherit (' + label + ')';
   }
 
   function close() {
@@ -962,6 +988,11 @@
   function _applyModeVisibility() {
     var shape = state.connector.modeShape(state.mode);
     document.getElementById('rtfProjectField').hidden = !shape.project;
+    var enforcementField = document.getElementById('rtfEnforcementField');
+    if (enforcementField) {
+      enforcementField.hidden = state.sourceType !== 'bigquery';
+      if (!enforcementField.hidden) _loadInheritedEnforcement();
+    }
     document.getElementById('rtfScheduleRow').hidden = !shape.schedule;
 
     // The refresh-mode choice only exists for Keboola — every other
@@ -1033,6 +1064,7 @@
       primaryKey: (document.getElementById('rtfPrimaryKey').value || '')
         .split(',').map(function (v) { return v.trim(); }).filter(Boolean),
       connectionId: state.connectionId || null,
+      enforcementMode: (document.getElementById('rtfEnforcement') || {}).value || 'inherit',
       kbStrategy: document.getElementById('rtfKbStrategy').value,
       incrementalWindowDays: _intOrNull('rtfKbIncrementalWindowDays'),
       maxHistoryDays: _intOrNull('rtfKbMaxHistoryDays'),
