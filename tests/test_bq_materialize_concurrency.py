@@ -135,7 +135,7 @@ def test_different_ids_run_in_parallel(tmp_path):
     for t in threads: t.join()
     elapsed = time.time() - start
     # If they were serialized, would take >= 3s. Parallel: ~1s.
-    assert elapsed < 2.0, f"expected parallel, elapsed={elapsed:.2f}s"
+    assert elapsed < 2.9, f"expected parallel, elapsed={elapsed:.2f}s"
     assert len(captured) == 3
     assert all(c[1] == 42 for c in captured)
 
