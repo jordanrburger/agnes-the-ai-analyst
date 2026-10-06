@@ -221,7 +221,7 @@
 .note__body pre {
   margin: 0;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .note--warn {
@@ -270,10 +270,13 @@
 
 .fbar-exclusive-cards__opt {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: flex-start;
+  justify-content: flex-start;
   height: auto;
-  padding: 10px 14px;
+  min-width: 0;
+  padding: 10px 12px;
+  text-align: left;
+  white-space: normal;
   border: 1px solid var(--ds-border);
   border-radius: 10px;
   background: var(--ds-surface);
@@ -315,7 +318,15 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
   line-height: 1.2;
+}
+
+.fbar-exclusive-cards__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .fbar-exclusive-cards__value {
@@ -330,6 +341,7 @@
   text-transform: uppercase;
   letter-spacing: 0.4px;
   color: var(--ds-text-muted);
+  overflow-wrap: break-word;
 }
 
 .fbar-exclusive-cards__opt[data-state='on'] .fbar-exclusive-cards__label {
@@ -440,7 +452,7 @@
   max-width: 100%;
   font-weight: 400;
   text-align: left;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 @media (max-width: 640px) {
@@ -595,7 +607,7 @@
 }
 .fbar-menu__opt-text {
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .fbar-menu__foot {
   display: flex;

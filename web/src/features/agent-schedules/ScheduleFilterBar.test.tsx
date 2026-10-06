@@ -58,12 +58,34 @@ describe('ScheduleFilterBar', () => {
 
   it('hides the Agent facet with only one distinct agent', () => {
     mount([row({ id: 's1' }), row({ id: 's2' })])
-    expect(screen.queryByRole('button', { name: /Filter/ })).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Filter by agent' })).toBeNull()
   })
 
   it('shows the Agent facet with two or more distinct agents', () => {
     mount([row({ id: 's1', agent_id: 'a1' }), row({ id: 's2', agent_id: 'a2', agent_name: 'Bea' })])
-    expect(screen.getByRole('button', { name: /Filter/ })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Filter by agent' })).toBeInTheDocument()
+  })
+
+  it('picks one agent and goes back to all agents', async () => {
+    const onAgentSelectionChange = vi.fn()
+    mount(
+      [row({ id: 's1', agent_id: 'a1' }), row({ id: 's2', agent_id: 'a2', agent_name: 'Bea' })],
+      { onAgentSelectionChange },
+    )
+    await userEvent.click(screen.getByRole('combobox', { name: 'Filter by agent' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Bea' }))
+    expect(onAgentSelectionChange).toHaveBeenLastCalledWith(['Bea'])
+  })
+
+  it('maps All agents to an empty selection', async () => {
+    const onAgentSelectionChange = vi.fn()
+    mount(
+      [row({ id: 's1', agent_id: 'a1' }), row({ id: 's2', agent_id: 'a2', agent_name: 'Bea' })],
+      { agentSelection: ['Bea'], onAgentSelectionChange },
+    )
+    await userEvent.click(screen.getByRole('combobox', { name: 'Filter by agent' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'All agents' }))
+    expect(onAgentSelectionChange).toHaveBeenLastCalledWith([])
   })
 
   it('reports a sort change', async () => {

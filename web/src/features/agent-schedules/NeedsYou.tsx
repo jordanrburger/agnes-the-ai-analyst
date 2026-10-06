@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Button, ButtonInline } from '@keboola/design'
 import { useState } from 'react'
 import { RowActions, type RowAction } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
@@ -134,23 +134,23 @@ export function NeedsYou({
       }
     >
       <ul className="tw:list-none tw:m-0 tw:p-0">
-        {visible.map((s) => {
+        {visible.map((s, index) => {
           const a = s.attention_summary
           return (
             <li
               key={s.id}
-              className="tw:flex tw:items-center tw:gap-4 tw:py-3 tw:border-t tw:border-border"
+              className={`tw:flex tw:items-center tw:gap-4 tw:py-3${index > 0 ? ' tw:border-t tw:border-border' : ''}`}
             >
               <div className="tw:flex-1 tw:min-w-0">
                 <div className="tw:flex tw:flex-wrap tw:items-baseline tw:gap-x-2">
-                  <Button
-                    variant="inline"
+                  <ButtonInline
+                    className="tw:font-medium"
                     data-needs-open
                     title="Show this schedule’s runs"
                     onClick={() => onOpenRuns(s)}
                   >
                     {s.name}
-                  </Button>{' '}
+                  </ButtonInline>{' '}
                   <span className="tw:text-sm tw:text-muted-foreground">
                     {s.agent_name || s.agent_slug}
                   </span>

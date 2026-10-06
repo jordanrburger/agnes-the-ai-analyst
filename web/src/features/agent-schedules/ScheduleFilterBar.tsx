@@ -1,11 +1,8 @@
 import { Select, type SelectItem } from '@keboola/design'
 import {
   ExclusiveFacetFilter,
-  FacetFilter,
   type ExclusiveFacet,
   type ExclusiveFacetOptionTone,
-  type Facet,
-  type FacetSelection,
 } from '../../patterns'
 import { applyShow } from './filters'
 import type { ScheduleRow, ScheduleShowFilter, ScheduleSort } from './types'
@@ -64,11 +61,12 @@ const SHOW_ORDER: {
   },
 ]
 
-const AGENT_FACET: Facet<ScheduleRow> = {
-  key: 'agent',
-  label: 'Agent',
-  multi: true,
-  values: (s) => [s.agent_name || s.agent_slug || s.agent_id],
+const ALL_AGENTS = '__all__'
+
+function agentItems(schedules: ScheduleRow[]): SelectItem[] {
+  const names = [...new Set(schedules.map((s) => s.agent_name || s.agent_slug || s.agent_id))]
+  names.sort((a, b) => a.localeCompare(b))
+  return [{ value: ALL_AGENTS, label: 'All agents' }, ...names.map((n) => ({ value: n, label: n }))]
 }
 
 export interface ScheduleFilterBarProps {
@@ -119,13 +117,17 @@ export function ScheduleFilterBar({
   return (
     <>
       {distinctAgents > 1 ? (
-        <FacetFilter
-          label="Agent"
-          facets={[AGENT_FACET]}
-          rows={schedules}
-          selection={{ agent: agentSelection } as FacetSelection}
-          onChange={(next) => onAgentSelectionChange(next.agent ?? [])}
-        />
+        <div className="tw:w-56">
+          <Select
+            aria-label="Filter by agent"
+            sizing="small"
+            items={agentItems(schedules)}
+            value={agentSelection[0] ?? ALL_AGENTS}
+            onValueChange={(value) =>
+              onAgentSelectionChange(value === ALL_AGENTS ? [] : [value as string])
+            }
+          />
+        </div>
       ) : null}
       <div className="tw:ml-auto tw:w-56">
         <Select

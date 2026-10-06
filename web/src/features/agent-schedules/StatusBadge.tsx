@@ -29,7 +29,7 @@ export function runStatusTone(status: string): StatusTone {
 
 export function StatusBadge({ tone, children }: { tone: StatusTone; children: string }) {
   return (
-    <Badge color={TONE_COLOR[tone]} data-tone={tone}>
+    <Badge variant="pill" color={TONE_COLOR[tone]} data-tone={tone}>
       {children}
     </Badge>
   )
