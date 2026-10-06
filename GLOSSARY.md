@@ -439,6 +439,10 @@ Who may reach what in Agnes, and where the groups that decide it come from.
 A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace or Okta. It only reads; it never changes the directory.
 _Avoid_: Group sync provider, directory connector, source
 
+**Sign-in Mode**:
+How one of a shared agent's connections signs in when someone other than its owner chats with the agent, for a connection where each person signs in with their own login: each person with their own sign-in (the default), with the owner's sign-in, or only for the owner. A connection with one login for everyone, and a token stored for the agent itself, have no Sign-in Mode.
+_Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
+
 ## MCP
 
 External Model Context Protocol servers whose tools Agnes offers to its people.
