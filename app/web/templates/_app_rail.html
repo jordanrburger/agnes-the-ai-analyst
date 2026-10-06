@@ -1207,13 +1207,10 @@
                    bottom-of-column account block answers is "which account am I
                    signed in as", and on an instance where several people share
                    a screen — or where one person has a work and a personal
-                   login — "Admin" does not answer it. The role has not gone
-                   anywhere: it is a chip on line one for an admin, and the menu
-                   header still carries it in full. #}
+                   login — "Admin" does not answer it. #}
                 <span class="rail-user-txt">
                     <span class="rail-user-name">
                         <b>{{ session.user.name or session.user.email }}</b>
-                        {% if session.user.is_admin and 'member' not in dev_preview_on %}<span class="rail-user-role">Admin</span>{% endif %}
                     </span>
                     <span class="rail-user-sub">{{ session.user.email }}</span>
                 </span>
