@@ -41,7 +41,7 @@
     },
     {
       "path": "/admin/mcp-tools/{tool_id}/grants",
-      "spa": false,
+      "spa": true,
       "title": "Tool grants",
       "chrome": "admin",
       "admin": true,
@@ -203,7 +203,7 @@
     },
     {
       "path": "/connections/{source_id}",
-      "spa": false,
+      "spa": true,
       "title": "Connection",
       "chrome": "app",
       "admin": false,

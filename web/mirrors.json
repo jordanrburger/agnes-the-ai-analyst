@@ -145,6 +145,32 @@
           "note": "binds .data-table-wrap at DOMContentLoaded, before React renders one; IndexBody calls window.AgnesTableScrollCue.scan() on mount, and a table that renders outside IndexBody loses the pinned-column shadow"
         }
       ]
+    },
+    {
+      "route": "/admin/mcp-tools/{tool_id}/grants",
+      "legacy_route": "/_legacy/admin/mcp-tools/{tool_id}/grants",
+      "flipped": "2026-10-06",
+      "heads": {
+        "jinja": ["app/web/templates/admin_mcp_tool_grants.html"],
+        "react": [
+          "web/src/routes/admin/mcp-tools/$tool_id/grants.tsx",
+          "web/src/features/mcp-tool-grants/"
+        ]
+      },
+      "shared": []
+    },
+    {
+      "route": "/connections/{source_id}",
+      "legacy_route": "/_legacy/connections/{source_id}",
+      "flipped": "2026-10-06",
+      "heads": {
+        "jinja": ["app/web/templates/connection_detail.html"],
+        "react": [
+          "web/src/routes/connections/$source_id.tsx",
+          "web/src/features/connection-detail/"
+        ]
+      },
+      "shared": []
     }
   ]
 }
