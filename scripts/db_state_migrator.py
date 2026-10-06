@@ -694,6 +694,8 @@ def copy_pg_to_pg(
                     writer.update_table_progress(tname, i, total_tables)
                 except Exception:
                     pass
+            if not source_inspector.has_table(tname):
+                continue
             source_cols = {c["name"] for c in source_inspector.get_columns(tname)}
             cols = [c.name for c in table.columns if c.name in source_cols]
             pk_cols = _PK_COLUMNS.get(tname, ["id"])
@@ -820,9 +822,12 @@ def verify_pg_row_counts(source_url: str, target_url: str) -> list[dict]:
     source = _bounded_engine(source_url)
     target = _bounded_engine(target_url)
     source_inspector = sa.inspect(source)
+    target_inspector = sa.inspect(target)
     try:
         for table in Base.metadata.sorted_tables:
             tname = table.name
+            if not source_inspector.has_table(tname) and target_inspector.has_table(tname):
+                continue
             try:
                 with source.connect() as c:
                     src_count = c.execute(sa.text(f"SELECT COUNT(*) FROM {quote_ident(tname)}")).scalar()

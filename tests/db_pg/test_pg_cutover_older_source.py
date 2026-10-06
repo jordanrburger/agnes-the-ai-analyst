@@ -21,9 +21,7 @@ def _alembic_config(db_url: str):
 def test_a_source_without_payload_filter_copies_and_verifies(pg_engine):
     from alembic import command
 
-    import src.models  # noqa: F401
     from scripts.db_state_migrator import alembic_upgrade_head, copy_pg_to_pg, verify_pg_row_counts
-    from src.db_pg import Base
 
     source_db = f"src_{uuid.uuid4().hex[:12]}"
     admin = pg_engine.execution_options(isolation_level="AUTOCOMMIT")
@@ -34,9 +32,10 @@ def test_a_source_without_payload_filter_copies_and_verifies(pg_engine):
     try:
         source_str = source_url.render_as_string(hide_password=False)
         command.upgrade(_alembic_config(source_str), SOURCE_REVISION)
-        Base.metadata.create_all(source, checkfirst=True)
         with source.connect() as conn:
-            source_cols = {c["name"] for c in sa.inspect(conn).get_columns("agent_triggers")}
+            inspector = sa.inspect(conn)
+            source_cols = {c["name"] for c in inspector.get_columns("agent_triggers")}
+            assert not inspector.has_table("agent_connection_sign_ins")
         assert "payload_filter" not in source_cols
         with source.begin() as conn:
             conn.execute(
@@ -56,7 +55,7 @@ def test_a_source_without_payload_filter_copies_and_verifies(pg_engine):
         copy_pg_to_pg(source_str, target_url)
         diffs = verify_pg_row_counts(source_str, target_url)
 
-        assert [d for d in diffs if d["table"] in ("agents", "agent_triggers")] == []
+        assert [d for d in diffs if d["table"] in ("agents", "agent_triggers", "agent_connection_sign_ins")] == []
         with pg_engine.connect() as conn:
             row = conn.execute(
                 sa.text("SELECT event_filter, payload_filter, prompt_template FROM agent_triggers WHERE id = 't1'")
