@@ -1,26 +1,3 @@
-/-
-The effective enforcement mode of a BigQuery registry row
-(src/source_access/modes.py: mode_in_view, physical_target,
-passthrough_physical_targets, shared_passthrough_ids, _resolve, used through
-EnforcementSnapshot.resolution / ModeResolver.mode).
-
-`own` is a row's mode before sharing (table override, else its connection,
-else the default connection, else service). `target` is physical_target():
-(project or default project, dataset, table), lower-cased; `proj = none`
-when the data project cannot be resolved, which matches any project.
-
-Only rows whose own mode resolves are modelled. A row whose own mode cannot be
-resolved (EnforcementUnresolvable) gets no mode in _resolve: it and every row
-sharing its target are refused, which is stricter than passthrough, so the
-theorems below still bound what reads as service.
-
-What is proved here is the decision rule only. Its security depends on one
-assumption no proof here can reach: physical_target is a sound
-over-approximation of BigQuery's own name resolution (two rows BigQuery
-reads as the same table always `matches`). A project given as a number is
-the known exception, and the service-statement check refuses it.
--/
-
 inductive Mode where
   | service
   | passthrough
@@ -51,8 +28,6 @@ def effective (rows : List Row) (r : Row) : Mode :=
   else if rows.any (fun p => sharesWith r p) then .passthrough
   else r.own
 
-/-- A row whose own mode is passthrough protects its physical target: no
-other row over a matching target reads as service. -/
 theorem protected_target_never_service (rows : List Row) (r p : Row) (a b : Target)
     (hp : p ∈ rows) (hown : p.own = .passthrough) (hne : p.id ≠ r.id)
     (ha : r.target = some a) (hb : p.target = some b) (hm : Target.matches a b = true) :
@@ -66,8 +41,6 @@ theorem protected_target_never_service (rows : List Row) (r p : Row) (a b : Targ
       simp [sharesWith, ha, hb, hown, hm, hne]
     simp [h, hany]
 
-/-- Registering a row never moves an existing row from passthrough to
-service, which is why registration skips the widen check. -/
 theorem register_never_widens (rows : List Row) (n r : Row)
     (h : effective rows r = .passthrough) :
     effective (n :: rows) r = .passthrough := by
@@ -82,11 +55,6 @@ theorem register_never_widens (rows : List Row) (n r : Row)
       | service => rw [hr] at h; cases h
       | passthrough => exact absurd hr ho
 
-/-- Sharing is one step (only rows whose OWN mode is passthrough protect a
-target), and `matches` is not transitive once a project is unknown. Yet the
-rule still never leaves a service row over a protected target: the witness
-below has a row with an unknown project drawn into passthrough by `b`, while
-`c` (another project) correctly stays service. -/
 def pa : Row := ⟨1, .service, some ⟨none, "ds", "t"⟩⟩
 def pb : Row := ⟨2, .passthrough, some ⟨some "p1", "ds", "t"⟩⟩
 def pc : Row := ⟨3, .service, some ⟨some "p2", "ds", "t"⟩⟩
@@ -94,9 +62,6 @@ def pc : Row := ⟨3, .service, some ⟨some "p2", "ds", "t"⟩⟩
 example : effective [pa, pb, pc] pa = .passthrough := by decide
 example : effective [pa, pb, pc] pc = .service := by decide
 
-/-- Raising one row's own mode to passthrough never lowers any row's
-effective mode (the "more passthrough is never wider" monotonicity the widen
-check relies on). -/
 def raise (q : Nat) (x : Row) : Row :=
   if x.id = q then { x with own := .passthrough } else x
 
