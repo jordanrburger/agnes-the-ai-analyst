@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as ArtifactsAccessRouteImport } from './routes/artifacts-access'
 import { Route as ArtifactsPreviewRouteImport } from './routes/artifacts-preview'
 import { Route as DocumentationRouteImport } from './routes/documentation'
+import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as AdminAgentsRouteImport } from './routes/admin/agents'
 import { Route as AdminDatabaseRouteImport } from './routes/admin/database'
 import { Route as AdminIssuesRouteImport } from './routes/admin/issues'
@@ -68,6 +69,11 @@ const ArtifactsPreviewRoute = ArtifactsPreviewRouteImport.update({
 const DocumentationRoute = DocumentationRouteImport.update({
   id: '/documentation',
   path: '/documentation',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const NotificationsRoute = NotificationsRouteImport.update({
+  id: '/notifications',
+  path: '/notifications',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminAgentsRoute = AdminAgentsRouteImport.update({
@@ -292,6 +298,7 @@ export interface FileRoutesByFullPath {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
+  '/notifications': typeof NotificationsRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/database': typeof AdminDatabaseRoute
   '/admin/issues': typeof AdminIssuesRoute
@@ -339,6 +346,7 @@ export interface FileRoutesByTo {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
+  '/notifications': typeof NotificationsRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/database': typeof AdminDatabaseRoute
   '/admin/issues': typeof AdminIssuesRoute
@@ -387,6 +395,7 @@ export interface FileRoutesById {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
+  '/notifications': typeof NotificationsRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/database': typeof AdminDatabaseRoute
   '/admin/issues': typeof AdminIssuesRoute
@@ -436,6 +445,7 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/artifacts-preview'
     | '/documentation'
+    | '/notifications'
     | '/admin/agents'
     | '/admin/database'
     | '/admin/issues'
@@ -483,6 +493,7 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/artifacts-preview'
     | '/documentation'
+    | '/notifications'
     | '/admin/agents'
     | '/admin/database'
     | '/admin/issues'
@@ -530,6 +541,7 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/artifacts-preview'
     | '/documentation'
+    | '/notifications'
     | '/admin/agents'
     | '/admin/database'
     | '/admin/issues'
@@ -578,6 +590,7 @@ export interface RootRouteChildren {
   ArtifactsAccessRoute: typeof ArtifactsAccessRoute
   ArtifactsPreviewRoute: typeof ArtifactsPreviewRoute
   DocumentationRoute: typeof DocumentationRoute
+  NotificationsRoute: typeof NotificationsRoute
   AdminAgentsRoute: typeof AdminAgentsRoute
   AdminDatabaseRoute: typeof AdminDatabaseRoute
   AdminIssuesRoute: typeof AdminIssuesRoute
@@ -643,6 +656,13 @@ declare module '@tanstack/react-router' {
       path: '/documentation'
       fullPath: '/documentation'
       preLoaderRoute: typeof DocumentationRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/notifications': {
+      id: '/notifications'
+      path: '/notifications'
+      fullPath: '/notifications'
+      preLoaderRoute: typeof NotificationsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/agents': {
@@ -946,6 +966,7 @@ const rootRouteChildren: RootRouteChildren = {
   ArtifactsAccessRoute: ArtifactsAccessRoute,
   ArtifactsPreviewRoute: ArtifactsPreviewRoute,
   DocumentationRoute: DocumentationRoute,
+  NotificationsRoute: NotificationsRoute,
   AdminAgentsRoute: AdminAgentsRoute,
   AdminDatabaseRoute: AdminDatabaseRoute,
   AdminIssuesRoute: AdminIssuesRoute,

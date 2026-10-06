@@ -42,6 +42,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     # tools landed (see test_library_not_exempt_now_that_its_mcp_tools_exist).
     "/api/metrics": ("catalog", "metrics_list"),
     "/api/metrics/{metric_id}": ("catalog", "metric_get"),
+    "/api/notifications": ("notifications list", "notifications_list"),
+    "/api/notifications/unread-count": ("notifications list", "notifications_list"),
+    "/api/notifications/{notification_id}/read": ("notifications read", "notification_mark_read"),
+    "/api/notifications/read-all": ("notifications read", "notification_mark_read"),
     # Ask Agnes in Artifacts, phase 1 (spec 2026-09-27): an agent's read
     # surface over one artifact's document text and its live-data query
     # results (Task 2 REST, Task 3 MCP, Task 4 CLI).

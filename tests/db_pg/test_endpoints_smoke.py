@@ -6983,3 +6983,29 @@ class TestUiPreviewsSmoke:
             assert r.status_code == 404 and r.json()["detail"]["error"] == "preview_disabled", r.text
         assert summary.status_code == 200, summary.text
         assert summary.json()["visitors"] == 0
+
+
+class TestNotificationInboxSmoke:
+    COVERED_ROUTES = {
+        "GET /api/notifications",
+        "GET /api/notifications/unread-count",
+        "POST /api/notifications/read-all",
+        "POST /api/notifications/{notification_id}/read",
+    }
+
+    def test_routes_answer_per_backend(self, seeded_app_both):
+        s = seeded_app_both
+        c = s["client"]
+        h = _analyst_headers(s)
+        listing = c.get("/api/notifications", headers=h)
+        count = c.get("/api/notifications/unread-count", headers=h)
+        read_all = c.post("/api/notifications/read-all", headers=h)
+        read_one = c.post("/api/notifications/nope/read", headers=h)
+        if s["backend"] != "pg":
+            for r in (listing, count, read_all, read_one):
+                _assert_issue_501(r)
+            return
+        assert listing.status_code == 200 and listing.json() == {"items": [], "next_cursor": None}
+        assert count.json() == {"count": 0}
+        assert read_all.json() == {"marked": 0}
+        assert read_one.status_code == 404
