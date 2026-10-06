@@ -1088,7 +1088,8 @@ class TestRailCollapseCss:
         assert 'getElementById("rail-collapse-toggle")' in shortcut, "? must open the menu before opening Help in it"
         tablet = RAIL_CSS.split("@media (min-width: 601px) and (max-width: 1024px) {", 1)[1].split("\n}\n", 1)[0]
         assert ".rail-nav-top .rail-i-label" in tablet and "clip-path: none;" in tablet
-        assert not re.search(r"\.rail-admin[^-]", narrow), "on phones Admin lives in the open menu, not in the bar"
+        assert not re.search(r"(?<!\.is-nav-open )\.rail-admin[^-]", narrow), "on phones Admin lives in the open menu, not in the bar"
+        assert ".rail.is-nav-open .rail-admin {\n        position: sticky;\n        bottom: 0;" in narrow, "and stays in view under a long chat list"
 
     def test_an_opened_section_scrolls_its_pages_into_view(self) -> None:
         handler = ADMIN_NAV_JS.split("const willOpen = !!(body && body.hidden);", 1)[1].split("writeSectionState(", 1)[0]

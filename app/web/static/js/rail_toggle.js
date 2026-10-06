@@ -60,6 +60,7 @@
       /* private mode / quota — the toggle still works for this page load */
     }
     syncLabel();
+    rail.dispatchEvent(new CustomEvent("agnes:rail-collapse"));
   }
 
   // The server-rendered aria attributes reflect the DEFAULT (path-based)

@@ -223,7 +223,7 @@ class TestUserMenuKeepsAnOrientationEntry:
         def _rail_orientation_entry_present() -> bool:
             body = c.get("/how-it-works", headers=_auth(token)).text
             rail = body.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-            return 'href="/how-it-works"' in rail and ">How Agnes works</a>" in rail
+            return 'href="/how-it-works"' in rail and "<span>How Agnes works</span></a>" in rail
 
         assert _rail_orientation_entry_present(), "orientation entry must be present with the switch on"
 

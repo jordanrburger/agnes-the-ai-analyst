@@ -988,6 +988,9 @@ class TestRailChatHistory:
         assert 'localStorage.setItem("agnes.rail.chats.collapsed", "1")' in wire
         assert 'setAttribute("aria-expanded"' in wire
         assert 'closest(".rail-icon-mode") && window.matchMedia("(min-width: 1025px)").matches' in wire, "the strip's chat panel always lists the chats"
+        assert 'railNav.addEventListener("agnes:rail-collapse", syncChatsToggle)' in js, "in the strip the heading is not a control"
+        toggle_js = web_client.get("/static/js/rail_toggle.js").text
+        assert 'rail.dispatchEvent(new CustomEvent("agnes:rail-collapse"))' in toggle_js
         status_js = web_client.get("/static/js/chat_session_status.js").text
         assert '["nav-chats", "rail-chats-toggle"]' in status_js, "a closed Chats heading still says a chat needs you"
         assert '"Chats, " + n' in status_js, "and says it to a screen reader too"
@@ -996,6 +999,17 @@ class TestRailChatHistory:
         assert ".rail-chatsec.is-collapsed .rail-chatsec-toggle[data-attention]::after {" in css
         desktop = css.split("@media (min-width: 1025px) {", 1)[1]
         assert ".rail.rail-icon-mode .rail-chatsec.is-collapsed .rail-chatsec-body {\n        display: block;" in desktop
+
+    def test_paused_admin_row_is_quiet_and_view_as_keeps_the_rail_clear(self, web_client):
+        css = web_client.get("/static/css/rail.css").text
+        muted = css.split('html[data-ui-layout="rail"] .rail-i--muted {', 1)[1].split("}", 1)[0]
+        assert "color: var(--ds-text-muted)" in muted
+        assert 'html[data-ui-layout="rail"] .rail-i--muted .rail-i-label {\n    font-style: italic;' in css
+        assert 'html[data-ui-layout="rail"] body:has(.view-as-banner) .rail {\n    top: 45px;' in css
+        view_as = web_client.get("/static/css/view_as.css").text
+        assert "body:has(.view-as-banner) {\n  padding-top: 45px;" in view_as, "the page and the rail clear the same banner height"
+        narrow = css[css.index("@media (max-width: 1024px)") :]
+        assert ".rail:not(.is-nav-open) {\n        position: sticky;\n        top: 0;" in narrow, "the phone bar stays reachable while the page scrolls"
 
     def test_view_all_and_the_chevron_reveal_on_hover_only_with_a_mouse(self, web_client):
         css = web_client.get("/static/css/rail.css").text

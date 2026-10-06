@@ -152,6 +152,17 @@
   const chatsToggle = document.getElementById("rail-chats-toggle");
   const chatsSection = document.getElementById("rail-chats");
   if (chatsToggle && chatsSection) {
+    const stripQuery = window.matchMedia("(min-width: 1025px)");
+    const syncChatsToggle = () => {
+      const strip = !!chatsToggle.closest(".rail-icon-mode") && stripQuery.matches;
+      chatsToggle.tabIndex = strip ? -1 : 0;
+      if (strip) chatsToggle.removeAttribute("aria-expanded");
+      else chatsToggle.setAttribute("aria-expanded", chatsSection.classList.contains("is-collapsed") ? "false" : "true");
+    };
+    const railNav = chatsToggle.closest("nav.rail");
+    if (railNav) railNav.addEventListener("agnes:rail-collapse", syncChatsToggle);
+    stripQuery.addEventListener("change", syncChatsToggle);
+    syncChatsToggle();
     chatsToggle.addEventListener("click", () => {
       if (chatsToggle.closest(".rail-icon-mode") && window.matchMedia("(min-width: 1025px)").matches) return;
       const collapsed = !chatsSection.classList.contains("is-collapsed");
@@ -353,7 +364,7 @@
     if (typeof window.promptModal !== "function") return;
     const next = await window.promptModal({
       title: "Rename conversation",
-      message: "This is the name shown in the history panel.",
+      message: "This is the name shown in your Chats list.",
       defaultValue: s.title || "",
       placeholder: "Conversation name",
       confirmText: "Rename",

@@ -546,6 +546,19 @@ html[data-ui-layout="rail"] .rail-i.on .rail-i-count {
     color: var(--ds-primary-dark);
 }
 
+/* A row that reports a STATE rather than offering a destination of the same
+   rank — today only "Admin paused" (elevation is off for this browser, so the
+   Admin row is correctly gone and this says why). Quieter than a live
+   destination and never carries the active tint: it must not compete with the
+   rows that actually take you somewhere in the app. It is still a link — to
+   the switch on /me/profile — so hover behaves normally. */
+html[data-ui-layout="rail"] .rail-i--muted {
+    color: var(--ds-text-muted);
+}
+html[data-ui-layout="rail"] .rail-i--muted .rail-i-label {
+    font-style: italic;
+}
+
 
 /* The label takes the free space so any trailing element in a nav item hugs
    the right edge, and truncates rather than wrapping — same treatment the
@@ -1880,7 +1893,28 @@ html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-role {
 }
 
 html[data-ui-layout="rail"] .rail-user-menu .app-theme-toggle {
-    padding: 4px 10px 4px 36px;
+    padding: 4px 10px;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-theme-toggle-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item.is-state > span {
+    display: flex;
+    flex-direction: column;
+}
+
+html[data-ui-layout="rail"] body:has(.view-as-banner) .rail {
+    top: 45px;
+}
+
+@media (hover: none) and (pointer: coarse) {
+    html[data-ui-layout="rail"] #rail-shortcuts-open {
+        display: none;
+    }
 }
 
 html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item.is-state {
@@ -1888,7 +1922,6 @@ html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item.is-state {
 }
 
 html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-hint {
-    margin-left: 4px;
     color: var(--ds-text-muted);
     font-weight: 400;
 }
@@ -2533,6 +2566,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         right: 0;
         bottom: calc(100% + 6px);
         width: auto;
+        min-width: 0;
     }
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) #rail-search-trigger {
         display: none;
@@ -3973,6 +4007,18 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
     }
     html[data-ui-layout="rail"] .rail.is-nav-open .rail-nav-top {
         margin-bottom: calc(var(--rail-nav-gap, 1px) - 2px);
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-admin {
+        position: sticky;
+        bottom: 0;
+        z-index: 1;
+        margin-top: auto;
+        padding-top: 4px;
+        background: var(--ds-surface);
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) {
+        position: sticky;
+        top: 0;
     }
     html[data-ui-layout="rail"] .rail.is-nav-open .rail-account > .rail-bell {
         order: 1;

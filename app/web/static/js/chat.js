@@ -1471,7 +1471,11 @@ function setThreadTitle(title) {
   // Server-rendered for the initial load (_app_rail.html); kept in sync here
   // across in-page open-session / new-chat transitions. Absent on topnav — no-op.
   const railNewChat = document.getElementById("new-chat");
-  if (railNewChat) railNewChat.classList.toggle("on", !title);
+  if (railNewChat) {
+    railNewChat.classList.toggle("on", !title);
+    if (title) railNewChat.removeAttribute("aria-current");
+    else railNewChat.setAttribute("aria-current", "page");
+  }
 }
 
 /** Longest artifact title the "Discussing" line shows. The server already
@@ -4702,7 +4706,7 @@ async function renameSessionPrompt(s) {
   if (typeof window.promptModal !== "function") return;
   const next = await window.promptModal({
     title: "Rename conversation",
-    message: "This is the name shown in the history panel.",
+    message: "This is the name shown in your Chats list.",
     defaultValue: s.title || "",
     placeholder: "Conversation name",
     confirmText: "Rename",

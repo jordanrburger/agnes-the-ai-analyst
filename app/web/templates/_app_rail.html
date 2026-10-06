@@ -1033,7 +1033,7 @@
                 {% if can_artifacts %}<a class="app-user-menu-item has-ico {% if _path.startswith('/me/artifact-watches') %}is-active{% endif %}" role="menuitem" href="/me/artifact-watches">{{ _mi('eye') }}<span>My watches</span></a>{% endif %}
                 {% if can_report_issue %}<a class="app-user-menu-item has-ico {% if _path.startswith('/me/issues') %}is-active{% endif %}" role="menuitem" href="/me/issues">{{ _mi('inbox') }}<span>My reports</span></a>{% endif %}
                 <div class="app-user-menu-sep" role="separator"></div>
-                {% include "_theme_toggle.html" %}
+                {% with theme_toggle_icon=_mi('sun') %}{% include "_theme_toggle.html" %}{% endwith %}
                 <div class="app-user-menu-sep" role="separator"></div>
                 <a class="app-user-menu-item has-ico" role="menuitem" href="{{ url_for('auth.logout') }}">{{ _mi('logout') }}<span>Logout</span></a>
             </div>
