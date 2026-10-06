@@ -39,7 +39,15 @@ const pageCss = ['ImportDeclaration', 'ImportExpression'].map((node) => ({
 const nativeElementFiles = Object.keys(baseline.native_elements)
 
 export default defineConfig([
-  { ignores: ['node_modules/', 'gates/output/', 'src/routeTree.gen.ts', 'src/api/schema.d.ts'] },
+  {
+    ignores: [
+      'node_modules/',
+      'gates/output/',
+      'storybook-static/',
+      'src/routeTree.gen.ts',
+      'src/api/schema.d.ts',
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

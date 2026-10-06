@@ -37,5 +37,6 @@ infra/
 server/
 docs/ZS_PADAK_*
 web/node_modules/
+web/storybook-static/
 web/gates/output/
 app/web/static/spa/

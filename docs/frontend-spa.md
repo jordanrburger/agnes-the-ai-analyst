@@ -240,6 +240,21 @@ so it renders in React at its own URL with no extra step. To preview a page whos
 entry is still `spa: false`, flip it in your working copy and restart uvicorn;
 `web/spa-routes.json` is read once at import.
 
+### Patterns Storybook
+
+Every module in `web/src/patterns/` has a sibling `<Module>.stories.tsx`.
+`pnpm --dir web storybook` serves them on :6006; the `main` build is published
+at <https://agnes-patterns.vercel.app> by `.github/workflows/storybook-deploy.yml`
+for anyone without a checkout, designers and PMs included. The preview renders
+each story inside the same `#agnes-spa` shell and legacy `--ds-*` sheets the
+SPA shell loads, with a toolbar for the `data-theme` values.
+
+`web/src/patterns/stories-coverage.test.ts` fails `pnpm check` when a pattern
+module ships without a story, and the `web` CI job runs `pnpm build-storybook`,
+so a story that no longer compiles against a changed pattern fails the pull
+request. Fixtures in `web/src/patterns/fixtures/` are invented and generic: the
+page is public.
+
 ## Pilot scorecard
 
 What each flipped page cost, so the decision gates in the frontend plan are

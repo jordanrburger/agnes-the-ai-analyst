@@ -1,7 +1,7 @@
 # Patterns Storybook — design
 
 Date: 2026-10-06
-Status: draft, awaiting review
+Status: implemented in PR A (steps 2 and 3 pending)
 
 ## Goal
 
@@ -64,9 +64,10 @@ web/storybook-static/  ──vercel deploy (static dir)──▶  agnes-patterns
   of the `web` stage.
 - `web/.storybook/main.ts`:
   - `stories: ['../src/**/*.stories.tsx']`
-  - the same `vite.config.ts` plugins the app needs to render patterns (the
-    design-token scoping plugin in `src/build-plugins/`), reused through
-    `viteFinal`, not copied
+  - a dedicated `web/.storybook/vite.config.ts` (`builder.viteConfigPath`)
+    that imports the design-token scoping plugin from `src/build-plugins/`
+    rather than copying it, and does not inherit the app's base path, outDir
+    or router plugin
   - `build.sourcemap = false`, so the public build exposes no readable source
   - telemetry and crash reports off, as in the design system
 - `web/.storybook/preview.tsx`:
@@ -122,7 +123,9 @@ web/storybook-static/  ──vercel deploy (static dir)──▶  agnes-patterns
   production domain `agnes-patterns.vercel.app`, public, and Git integration
   off (deploys come only from CI, like the design system's).
 - Workflow `.github/workflows/storybook-deploy.yml`:
-  - trigger: `push` to `main` with `paths: ['web/**']`, plus
+  - trigger: `push` to `main` touching `web/**`, the legacy stylesheets the
+    preview imports (`app/web/static/style-custom.css`,
+    `app/web/static/css/**`) or the workflow itself, plus
     `workflow_dispatch`
   - steps: checkout, setup-node 22, pnpm 11.9.0, `pnpm install
     --frozen-lockfile`, `pnpm build-storybook`, then `vercel deploy storybook-static --prod`
