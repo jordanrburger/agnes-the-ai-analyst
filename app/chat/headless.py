@@ -361,19 +361,6 @@ async def await_completion(
     ``ChatManager.attach``) and waits again, this time with the job's own
     (typically much longer) timeout.
 
-    **Race the sink can't see (documented adaptation):** the turn may have
-    already finished — ``"done"`` frame broadcast, ``turn_buffer`` cleared
-    — in the gap between the sync call's timeout and the worker picking up
-    the job. A sink attached AFTER that point replays an empty
-    ``turn_buffer`` (see ``ChatManager._seat_sink``) and would otherwise
-    wait out the full job timeout for a frame that already happened. Right
-    after attaching, this checks ``LiveSession.turn_in_flight`` (via
-    ``manager.list_live()``); if the turn is not in flight and the sink
-    has seen no ``done`` frame, the answer is read straight from persisted storage
-    (:func:`_last_assistant_message`) instead of waiting. The same fallback
-    also covers the (rarer) case where the wait genuinely timed out but the
-    turn actually completed in the interim.
-
     Returns the same shape as :func:`run_one_shot` minus the answer having
     necessarily come from a prompt sent in THIS call.
     """
