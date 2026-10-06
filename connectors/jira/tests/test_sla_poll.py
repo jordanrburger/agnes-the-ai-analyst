@@ -302,3 +302,35 @@ class TestUpdateIssueSlaJsonMissing:
         # Should not have attempted to fetch or transform
         mock_fetch.assert_not_called()
         # Nothing is transformed here any more: `run()` batches the parquet write.
+
+
+def test_run_writes_back_into_the_tree_it_scanned(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from connectors.jira.scripts import poll_sla
+
+    scanned = tmp_path / "extracts" / "jira" / "data"
+    monkeypatch.setenv("JIRA_PARQUET_DIR", str(scanned))
+    monkeypatch.setattr(
+        poll_sla,
+        "load_config",
+        lambda: {"data_dir": tmp_path / "raw", "base_url": "https://x", "email": "e", "api_token": "t"},
+    )
+    monkeypatch.setattr(poll_sla, "configured_field_ids", lambda: ["customfield_1"])
+    seen: dict = {}
+
+    def _find(parquet_dir):
+        seen["scanned"] = parquet_dir
+        return {"SUP-1"}, 0
+
+    def _transform(keys, raw_dir=None, output_dir=None):
+        seen["written"] = output_dir
+        return list(keys)
+
+    monkeypatch.setattr(poll_sla, "find_open_issues", _find)
+    monkeypatch.setattr(poll_sla, "update_issue_sla", lambda *a: "updated")
+    monkeypatch.setattr(poll_sla, "transform_issues", _transform)
+    monkeypatch.setattr(poll_sla.time, "sleep", lambda s: None)
+
+    poll_sla.run()
+
+    assert seen["scanned"] == scanned
+    assert seen["written"] == scanned

@@ -106,6 +106,7 @@ class ChatSession(Base):
     # created as a delegate target, 0 otherwise. NULL = unknown (a pre-migration
     # agent-API row that could be a delegate child), which the guard refuses.
     delegation_depth: Mapped[int | None] = mapped_column(Integer, server_default=text("0"), nullable=True)
+    memory_off: Mapped[bool | None] = mapped_column(Boolean, server_default=text("false"), nullable=True)
     # 0171: the server-owned binding of an `artifact-companion` conversation
     # — `{"artifact_id", "version", "agent_id"}` and nothing else (no rendered
     # prompt, no grant, no cached decision). NULL for every other session.

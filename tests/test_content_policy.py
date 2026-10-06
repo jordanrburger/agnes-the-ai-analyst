@@ -19,8 +19,7 @@ def _cfg(**block):
     return {"observability": {"content_export": block}}
 
 
-def test_off_when_absent(monkeypatch):
-    monkeypatch.delenv(cp.DEPRECATED_ENV_VAR, raising=False)
+def test_off_when_absent():
     p = cp.load_content_export_policy({})
     assert p.mode == "off" and p.warnings == ()
 
@@ -50,9 +49,8 @@ def test_unknown_mode_or_placement_is_off():
     assert cp.load_content_export_policy(_cfg(mode="full", placement="cloud", basis="b", approved_by="a")).mode == "off"
 
 
-def test_yaml_off_parses_as_a_boolean_and_still_means_off(monkeypatch):
+def test_yaml_off_parses_as_a_boolean_and_still_means_off():
     """`mode: off` in YAML 1.1 is the boolean False, not the string."""
-    monkeypatch.delenv(cp.DEPRECATED_ENV_VAR, raising=False)
     p = cp.load_content_export_policy(_cfg(mode=False, placement="operator", basis="b", approved_by="a"))
     assert p.mode == "off" and p.requested_mode == "off" and p.warnings == ()
 
@@ -204,11 +202,13 @@ def test_content_export_mode_empty_allowlist_excludes_nothing(monkeypatch):
     assert cp.content_export_mode(workload="anything") == "pseudonymized"
 
 
-def test_the_env_var_is_a_deprecated_alias_that_never_enables_content(monkeypatch):
-    monkeypatch.setenv(cp.DEPRECATED_ENV_VAR, "1")
+@pytest.mark.parametrize("value", ["1", "true", "full"])
+def test_the_retired_env_var_is_not_read(monkeypatch, value):
+    monkeypatch.setenv("AGNES_OTEL_CAPTURE_CONTENT", value)
     p = cp.load_content_export_policy({})
-    assert p.mode == "off"
-    assert any("deprecated" in w for w in p.warnings)
+    assert p.mode == "off" and p.requested_mode == "off"
+    assert p.warnings == ()
+    assert not hasattr(cp, "DEPRECATED_ENV_VAR")
 
 
 def test_export_text_by_mode(monkeypatch):

@@ -32,25 +32,24 @@ import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple
 
+import anyio
+import httpx2
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.sse import sse_client
 from mcp.client.stdio import stdio_client
-
-# Deliberately the OLD spelling, and deliberately NOT aliased to the SDK's
-# newer `streamable_http_client`. The rename is not a rename — the new entry
-# point takes `http_client: httpx.AsyncClient` where this one takes `headers`,
-# so aliasing it makes the callsite below raise `TypeError` on every HTTP MCP
-# connection and drop the resolved auth headers on the floor. Speaking the new
-# API is a migration (build the client, carry the headers on it, re-check the
-# yield arity), not an import swap; until that happens `mcp<2` in pyproject is
-# what keeps this callable, and `test_mcp_client_transport.py` guards both ends.
-from mcp.client.streamable_http import streamablehttp_client
+from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.exceptions import MCPError
 
 from connectors.mcp.bounded_session import BoundedClientSession
 
+if TYPE_CHECKING:
+    from src.wallet.access_network import PinnedConnection
+
 logger = logging.getLogger(__name__)
+
+_STREAMABLE_HTTP_TIMEOUT = httpx2.Timeout(30.0, read=300.0)
 
 
 def exc_summary(exc: BaseException) -> str:
@@ -227,6 +226,9 @@ def resolve_source_credential(
     they have no calling user; per-user scope falls back to shared only in
     that caller-less path.
     """
+    from src.wallet.access_classify import refuse_purchased_source
+
+    refuse_purchased_source(source)
     source_id = source.get("id")
     scope = (source.get("scope") or "shared").lower()
 
@@ -295,6 +297,9 @@ def credential_origin(
     still inject one through ``auth_secret_env``); an ``oauth`` source rides
     the caller's own stored token.
     """
+    from src.wallet.access_classify import refuse_purchased_source
+
+    refuse_purchased_source(source)
     auth_method = (source.get("auth_method") or "").lower()
     transport = (source.get("transport") or "").lower()
     if auth_method == "oauth":
@@ -790,25 +795,122 @@ async def _resolve_http_headers_async(
     return _build_http_headers(source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id)
 
 
+def _single_leaf(exc: BaseException) -> Optional[BaseException]:
+    if not isinstance(exc, BaseExceptionGroup):
+        return exc
+    leaves = [leaf for leaf in (_single_leaf(e) for e in exc.exceptions) if leaf is not None]
+    real = [leaf for leaf in leaves if not isinstance(leaf, anyio.get_cancelled_exc_class())]
+    return real[0] if len(real) == 1 else None
+
+
+class _CallerAbort(Exception):
+    def __init__(self, original: BaseException) -> None:
+        super().__init__(type(original).__name__)
+        self.original = original
+
+
+def _contained_outcome(exc: BaseException, failure: Optional[BaseException]) -> BaseException:
+    from src.wallet.access_network import DestinationRefused, ResponseTooLarge, UpstreamFailure, UpstreamRpcError
+
+    if isinstance(exc, (anyio.get_cancelled_exc_class(), KeyboardInterrupt, SystemExit, GeneratorExit)):
+        return exc
+    if failure is not None:
+        return failure
+    leaf = _single_leaf(exc)
+    if isinstance(
+        leaf, (_CallerAbort, DestinationRefused, ResponseTooLarge, TimeoutError, UpstreamFailure, UpstreamRpcError)
+    ):
+        return leaf
+    return UpstreamFailure(type(leaf if leaf is not None else exc).__name__)
+
+
+class _PinnedClientSession(BoundedClientSession):
+    async def validate_tool_result(self, name: str, result: Any) -> None:
+        return None
+
+
+def _detach_upstream_failure(exc: BaseException) -> None:
+    from src.wallet.access_network import UpstreamFailure, UpstreamRpcError
+
+    if isinstance(exc, (UpstreamFailure, UpstreamRpcError)):
+        exc.__context__ = None
+        exc.__cause__ = None
+        exc.__suppress_context__ = True
+
+
+def _pinned_allowlist() -> frozenset[str]:
+    from src.wallet.access_adapters import ADAPTERS
+
+    return frozenset(name for adapter in ADAPTERS.values() for name in adapter.upstream_names)
+
+
+def _pinned_rpc_failure(code: int, message: str) -> Exception:
+    from mcp.types import CONNECTION_CLOSED, REQUEST_TIMEOUT
+
+    from src.wallet.access_network import UpstreamFailure, UpstreamRpcError
+
+    if code == REQUEST_TIMEOUT:
+        return TimeoutError()
+    if code == CONNECTION_CLOSED:
+        return UpstreamFailure("MCPError")
+    return UpstreamRpcError(code, message)
+
+
+@asynccontextmanager
+async def _open_pinned_session(
+    pinned: PinnedConnection, inner: Optional[httpx2.AsyncBaseTransport]
+) -> AsyncIterator[ClientSession]:
+    from src.wallet.access_network import access_deadline, credential_scope, pinned_http_client_factory
+
+    factory = pinned_http_client_factory(pinned, inner=inner)
+    deadline = min(access_deadline("access_call_timeout_seconds"), pinned.timeout_s)
+    outcome: Optional[BaseException] = None
+    with credential_scope([pinned.token]):
+        try:
+            with anyio.fail_after(deadline), anyio.CancelScope() as cancel_scope:
+                factory.on_refused = cancel_scope.cancel
+                async with (
+                    factory(headers={"Authorization": f"Bearer {pinned.token}"}) as http_client,
+                    streamable_http_client(pinned.endpoint, http_client=http_client, max_sse_event_size=None) as (
+                        read,
+                        write,
+                    ),
+                    _PinnedClientSession(read, write) as session,
+                ):
+                    await session.initialize()
+                    yield session
+        except BaseException as exc:
+            outcome = _contained_outcome(exc, factory.failure)
+            if outcome is exc:
+                raise
+        else:
+            outcome = factory.failure
+    if outcome is not None:
+        raise outcome
+
+
 @asynccontextmanager
 async def _open_session(
     source: Dict[str, Any],
     *,
     caller_user_id: Optional[str] = None,
     caller_agent_id: Optional[str] = None,
+    pinned: Optional[PinnedConnection] = None,
+    inner: Optional[httpx2.AsyncBaseTransport] = None,
 ) -> AsyncIterator[ClientSession]:
     """Open an MCP session for the given source row (see mcp_sources schema).
-
-    Routes to one of three SDK transports based on ``source['transport']``:
-
-    * ``stdio`` — ``mcp.client.stdio.stdio_client`` with the command/args.
-    * ``http``  — ``mcp.client.streamable_http.streamablehttp_client``
-      (MCP 2025-03-26+; the recommended transport for new servers).
-    * ``sse``   — ``mcp.client.sse.sse_client`` (legacy HTTP+SSE).
 
     ``caller_user_id`` is propagated through to the secret lookup so
     sources with ``scope='per_user'`` resolve the analyst's own token.
     """
+    if pinned is not None:
+        async with _open_pinned_session(pinned, inner) as pinned_session:
+            yield pinned_session
+        return
+
+    from src.wallet.access_classify import refuse_purchased_source
+
+    await asyncio.to_thread(refuse_purchased_source, source)
     transport = (source.get("transport") or "").lower()
 
     if transport == "stdio":
@@ -875,17 +977,21 @@ async def _open_session(
         url = source.get("url")
         if not url:
             raise ValueError(f"{transport!r} transport requires 'url'")
+        from app.api.mcp_policy import enforce_source_url_runtime_policy
+
+        enforce_source_url_runtime_policy(source)
         headers = await _resolve_http_headers_async(
             source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id
         )
 
         if transport == "http":
-            # streamablehttp_client yields (read, write, get_session_id) — we
-            # ignore the session-id callable for now (no resume support yet).
-            async with streamablehttp_client(url, headers=headers or None) as (read, write, _get_session_id):
-                async with BoundedClientSession(read, write) as session:
-                    await session.initialize()
-                    yield session
+            async with (
+                httpx2.AsyncClient(headers=headers or None, timeout=_STREAMABLE_HTTP_TIMEOUT) as http_client,
+                streamable_http_client(url, http_client=http_client, max_sse_event_size=None) as (read, write),
+                BoundedClientSession(read, write) as session,
+            ):
+                await session.initialize()
+                yield session
         else:  # sse
             async with sse_client(url, headers=headers or None) as (read, write):
                 async with BoundedClientSession(read, write) as session:
@@ -901,6 +1007,8 @@ async def list_tools_async(
     *,
     caller_user_id: Optional[str] = None,
     caller_agent_id: Optional[str] = None,
+    pinned: Optional[PinnedConnection] = None,
+    inner: Optional[httpx2.AsyncBaseTransport] = None,
 ) -> List[ToolInfo]:
     """List the upstream's tools.
 
@@ -909,22 +1017,32 @@ async def list_tools_async(
     per-user ``…/my-secret/test`` endpoint). Materialize/admin callers leave it
     ``None`` and stay on the shared vault path.
     """
-    async with _open_session(source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id) as session:
-        result = await session.list_tools()
-        out: List[ToolInfo] = []
-        for t in result.tools:
-            schema = getattr(t, "inputSchema", None)
-            annotations = getattr(t, "annotations", None)
-            read_only = getattr(annotations, "readOnlyHint", None) if annotations else None
-            out.append(
-                ToolInfo(
-                    name=t.name,
-                    description=t.description,
-                    input_schema=schema,
-                    read_only=read_only,
+    try:
+        async with _open_session(
+            source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id, pinned=pinned, inner=inner
+        ) as session:
+            result = await session.list_tools()
+            out: List[ToolInfo] = []
+            allowed = _pinned_allowlist() if pinned is not None else None
+            for t in result.tools:
+                if allowed is not None and t.name not in allowed:
+                    continue
+                schema = t.input_schema
+                annotations = t.annotations
+                read_only = annotations.read_only_hint if annotations else None
+                out.append(
+                    ToolInfo(
+                        name=t.name,
+                        description=t.description,
+                        input_schema=schema,
+                        read_only=read_only,
+                    )
                 )
-            )
-        return out
+            return out
+    except BaseException as exc:
+        if pinned is not None:
+            _detach_upstream_failure(exc)
+        raise
 
 
 def list_tools(
@@ -944,6 +1062,9 @@ async def call_tool_async(
     *,
     caller_user_id: Optional[str] = None,
     caller_agent_id: Optional[str] = None,
+    pinned: Optional[PinnedConnection] = None,
+    inner: Optional[httpx2.AsyncBaseTransport] = None,
+    before_call: Optional[Callable[[], Awaitable[None]]] = None,
 ) -> ToolCallResult:
     """Forward a single ``tool_name`` call to the upstream MCP described
     by ``source``.
@@ -953,14 +1074,36 @@ async def call_tool_async(
     have no calling user) leave it at ``None`` and stay on the shared
     vault / env-var path.
     """
-    async with _open_session(source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id) as session:
-        result = await session.call_tool(tool_name, arguments or {})
-        is_error = bool(getattr(result, "isError", False))
-        return _to_call_result(
-            result.content,
-            structured=getattr(result, "structuredContent", None),
-            is_error=is_error,
-        )
+    try:
+        async with _open_session(
+            source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id, pinned=pinned, inner=inner
+        ) as session:
+            if before_call is not None:
+                try:
+                    await before_call()
+                except Exception as exc:
+                    raise _CallerAbort(exc) from None
+            try:
+                result = await session.call_tool(tool_name, arguments or {})
+            except MCPError as exc:
+                if pinned is None:
+                    raise
+                raise _pinned_rpc_failure(exc.code, exc.message) from None
+            is_error = bool(result.is_error)
+            return _to_call_result(
+                result.content,
+                structured=result.structured_content,
+                is_error=is_error,
+            )
+    except BaseException as exc:
+        leaf = _single_leaf(exc)
+        if isinstance(leaf, _CallerAbort):
+            raise leaf.original from None
+        if pinned is not None:
+            _detach_upstream_failure(exc)
+            if leaf is not None and leaf is not exc:
+                _detach_upstream_failure(leaf)
+        raise
 
 
 def call_tool(

@@ -1,0 +1,24 @@
+Reading additional input from stdin...
+OpenAI Codex v0.160.0
+--------
+workdir: /workspace
+model: gpt-6-luna
+provider: openai
+approval: never
+sandbox: read-only
+reasoning effort: low
+reasoning summaries: none
+session id: 01a102ce-f1b0-7c61-ac9f-134cd38b388c
+--------
+user
+Read the file door.txt in the current directory and reply with exactly its content.
+exec
+/bin/zsh -lc 'cat door.txt' in /workspace
+ succeeded in 0ms:
+The colour of the door is teal.
+
+codex
+The colour of the door is teal.
+tokens used
+8 265
+The colour of the door is teal.

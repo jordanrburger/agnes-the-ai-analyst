@@ -54,7 +54,7 @@ are locked:
 
 | Field | Locked by | Notes |
 |---|---|---|
-| `auth.keboola.stack_url`, `auth.keboola.oauth_host`, `data_source.keboola.stack_url`, `data_source.databricks.host`, `support.intake_url` | `AGNES_CONFIG_ENDPOINT_LOCKS` | credential endpoints; see below |
+| `auth.keboola.stack_url`, `auth.keboola.oauth_host`, `data_source.keboola.stack_url`, `data_source.databricks.host`, `support.intake_url`, `observability.otlp.endpoint` | `AGNES_CONFIG_ENDPOINT_LOCKS` | credential endpoints; see below |
 | `support.intake_url`, `support.cutover_at`, `support.retry_interval` | the matching `AGNES_SUPPORT_*` variable, when non-blank | |
 | `extraction.facts.cache_user_turn` | `AGNES_EXTRACTION_FACTS_CACHE_USER_TURN`, when set (blank included) | also overrides a per-connection value |
 | `artifacts.summaries.llm_enabled` (`PUT /api/admin/artifacts/summaries`) | `AGNES_ARTIFACTS_SUMMARIES_LLM_ENABLED`, when set (blank included) | |
@@ -65,7 +65,7 @@ whatever the environment holds.
 
 **Credential-endpoint pins.** `AGNES_CONFIG_ENDPOINT_LOCKS` pins the host a
 server-held credential (Keboola Storage token, OAuth client secret, Databricks
-token, support intake secret) is sent to, so an admin cannot redirect a
+token, support intake secret, OTLP collector headers) is sent to, so an admin cannot redirect a
 credential they never see in clear. It is off by default. Format: a
 comma-separated list of `<dotted.key.path>=<value>`, for example
 `data_source.keboola.stack_url=https://connection.example.com`. A pinned value:
@@ -77,9 +77,13 @@ comma-separated list of `<dotted.key.path>=<value>`, for example
   `source_connections` row written before the pin, and the connection
   registry refuses to store an off-pin row;
 - is refused as a change by `/admin/server-config` and by the `/configure`
-  wizard.
+  wizard;
+- for `observability.otlp.endpoint` only, may be a private network address
+  (RFC 1918 or IPv6 unique-local), and plain `http` to one — the trace
+  collector inside the VPC (`docs/observability.md` → "OpenTelemetry
+  export").
 
-Only the five paths above can be pinned; any other entry is dropped with a
+Only the six paths above can be pinned; any other entry is dropped with a
 warning naming it. An entry given twice with **different** values is
 withdrawn, and the field becomes editable again with a warning — the values
 are compared as written, so `https://connection.example.com` and
@@ -239,7 +243,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Landing route after auth (`/home` vs `/dashboard`) | `AGNES_HOME_ROUTE` | `instance.home_route` | `/dashboard` | `get_home_route()` |
 | Offer the org-verification axis on the store/marketplace (Verify / Request changes / Request verification + the Verified marker). Off means the whole vocabulary is hidden — publisher attribution still carries accountability — and every user-authored item stays at Community with no admin action able to move it. | — | `store.verification_enabled` | `false` | `get_store_verification_enabled()` |
 | Require an MCP source's `url` to be https to a public, resolvable address. Off by default, which is **not** unguarded: link-local/metadata, multicast and reserved addresses, and cleartext http to a public address, are refused either way. What the default permits is a source on an internal address — an organization's own tool server, a developer's localhost — because those are ordinary deployments. Turn on for instances that only ever talk to third-party MCP services; it makes an intranet source unconfigurable. | `AGNES_MCP_SOURCE_URL_STRICT` | `mcp.source_url_strict` | `false` | `get_mcp_source_url_strict()` |
-| Enforce the DNS-free half of the MCP source url policy at the two credentialed forward seams too (#1216), not only when a source is configured. Off by default — an already-enabled legacy source keeps forwarding exactly as it does today. Before turning this on, review the `url_policy_verdict` column on the admin MCP source list for any `would_refuse` row and fix its url first — this switch converts each one into a refused call with no other warning. | `AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE` | `mcp.source_url_runtime_enforce` | `false` | `get_mcp_source_url_runtime_enforce()` |
+| Enforce the DNS-free half of the MCP source url policy every time an http/sse MCP source is dialed with a credential (tool calls, scheduled materialize, admin introspection, an analyst's connection test), not only when a source is configured (#1216). On by default. A source listed as `would_refuse` in the `url_policy_verdict` column of the admin MCP source list fails at call time and is logged as a WARNING at startup; fix its url. Private, loopback and hostname urls are not affected. Turning this off restores the unenforced behaviour. | `AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE` | `mcp.source_url_runtime_enforce` | `true` | `get_mcp_source_url_runtime_enforce()` |
 | Show the "turn on auto-accept mode" install block | `AGNES_HOME_SHOW_AUTOMODE` | `instance.home.show_automode` | `true` | `get_home_automode_visibility()` |
 | Show the homepage status frame (sync/sessions/tokens) | `AGNES_HOME_SHOW_STATUS_FRAME` | `instance.home.show_status_frame` | `true` | `get_home_status_frame_visibility()` |
 | Operator-authored Overview HTML on `/home` | `AGNES_INSTANCE_OVERVIEW` | `instance.overview` | `""` (hidden) | `get_instance_overview()` |
@@ -347,6 +351,8 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | `chat_message_feedback` retention (days, `0` = keep forever) | `retention.chat_feedback_days` | `0` | `get_chat_feedback_retention_days()` |
 | `usage_events` retention (days, `0` = keep forever) — `USAGE_EVENTS_RETENTION_DAYS` env var wins when set; pruned by its own `POST /api/admin/telemetry/prune` job, not the sweep (on the DuckDB app-state backend at most 50,000 rows per run) | `retention.usage_events_days` | `0` | `get_usage_events_retention_days()` |
 | `web_journey_samples` retention (days, `0` = keep forever) — the one trail here defaulting ON, since its rows carry no content and no user id (#2951) | `retention.web_journeys_days` | `90` | `get_web_journey_retention_days()` |
+| Daily state-backup retention (number of dated backups kept, the new one included, at least `1`; unlike the trails above `0` never means forever) — the nightly `agnes-db-backup.sh` job on a VM deployed with the Terraform module; covers the `system.duckdb` copy and the Postgres side-car `pg_dump`. See [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `retention.daily_backups_days` | `8` | read by the host script on every run |
+| Session transcript retention (days since last activity, `0` = keep forever) — uploaded Claude Code sessions and exported chat transcripts, each removed with the rows derived from it; see `docs/observability.md` | `retention.session_transcripts_days` | `0` | `get_session_transcripts_retention_days()` |
 
 ### Conversation corpus export (push sink)
 
@@ -427,6 +433,26 @@ bounds one assign tick's embedding work. See
 [`session-analysis.md`](session-analysis.md#clustering-leaf-topics) for the
 full reference.
 
+### Corporate memory (rebuilt)
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Memory config block (`None` = off) | `corporate_memory_v2.enabled` | `false` | `get_memory_config()` |
+
+Off by default. Setting `enabled: true` has session analysis record what
+users teach, correct or find missing as memory signals, listed at
+`GET /api/memory/signals`. Adds one LLM call per lesson found, not per
+conversation. Needs `session_analysis` on as well. Postgres-only. Live —
+read on every call via the `corporate_memory_v2` switch, so a save needs no
+restart.
+
+Turning it on moves session analysis to facet prompt version 2, which asks
+for `knowledge_signals`, so both corpora (chat and analyst) re-analyze their
+history once — that is how signals are captured from existing conversations.
+Turning it off again returns to version 1 and re-analyzes nothing: rows
+already at version 2 count as current. An instance that never turns it on
+keeps the version 1 prompt and pays for no re-analysis.
+
 ---
 
 ## Annotated `instance.yaml` examples
@@ -438,7 +464,7 @@ The main configuration file lives at `config/instance.yaml`. See
 
 ```yaml
 instance:
-  name: "AI Harness"        # UI title, email subjects (get_instance_name)
+  name: "Acme Analytics"     # UI title, email subjects (get_instance_name)
   subtitle: "Acme Corp"          # Header subtitle (get_instance_subtitle)
   copyright: "Acme Corp"         # Footer credit, "Deployed by …" (get_instance_copyright)
   brand: "Acme Analyst"          # Product brand string (get_instance_brand)
@@ -574,6 +600,8 @@ values. Never commit `.env`.
 | `JIRA_API_TOKEN` | Legacy fallback for the `jira/api_token` vault secret (`agnes admin jira-secret set api_token`) |
 | `JIRA_REFRESH_FIELDS` | Legacy fallback for `jira.refresh_fields` |
 | `JIRA_ORG_DETAIL_FIELDS` | Legacy fallback for `jira.org_detail_fields` |
+| `JIRA_PROJECT` | Legacy fallback for `jira.project` |
+| `JIRA_PARQUET_DIR` | Legacy override of where the SLA poll and the consistency check read and write Jira parquets; unset, they use the served `${DATA_DIR}/extracts/jira/data` |
 | `JIRA_CLOUD_ID` | Legacy fallback for `jira.cloud_id` |
 | `DESKTOP_JWT_SECRET` | HS256 secret the notifications WebSocket (`/api/notifications/ws`) validates client tokens against. Unset = every connection fails auth (fail-closed). No in-repo flow mints these tokens yet — see issue #412. |
 | `CONFIG_DIR` | Override config directory path |

@@ -1,0 +1,33 @@
+[
+ {
+  "result": {
+   "content": [
+    {
+     "type": "text",
+     "text": "{\"datasetId\":\"K0TrSAW4D74wbFrc5\",\"items\":[{\"message\":\"Hello world!\"}],\"itemCount\":1,\"totalItemCount\":1,\"offset\":0,\"limit\":3}"
+    },
+    {
+     "type": "text",
+     "text": "Fetched all 1 items.\nNo more pages. Inspect the returned items directly."
+    }
+   ],
+   "structuredContent": {
+    "datasetId": "K0TrSAW4D74wbFrc5",
+    "items": [
+     {
+      "message": "Hello world!"
+     }
+    ],
+    "itemCount": 1,
+    "totalItemCount": 1,
+    "offset": 0,
+    "limit": 3,
+    "summary": "Fetched all 1 items.",
+    "nextStep": "No more pages. Inspect the returned items directly."
+   },
+   "isError": false
+  },
+  "jsonrpc": "2.0",
+  "id": 5
+ }
+]

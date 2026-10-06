@@ -20,7 +20,7 @@
    `.idx-*` rules live in style-custom.css — structure/spacing/
    backgrounds only, no per-page styling. #}
 {% block layout %}
-<main class="idx">
+<main class="idx" id="main-content" tabindex="-1">
   <div class="idx-head">
     {% block flash %}
     {% with messages = get_flashed_messages(with_categories=true) %}

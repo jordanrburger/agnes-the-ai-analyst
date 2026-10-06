@@ -634,6 +634,21 @@ def test_entity_scoped_authz_quiet_when_require_resource_access_present():
     assert check_entity_scoped_authz(added, {"app/api/things.py": source}) == []
 
 
+def test_entity_scoped_authz_quiet_when_the_decorator_carries_the_dependency():
+    source = textwrap.dedent(
+        """\
+        @router.get(
+            "/{slug}",
+            dependencies=[Depends(require_resource_access(ResourceType.THING, "default"))],
+        )
+        async def get_thing(slug: str, user: dict = Depends(get_current_user)):
+            return {}
+        """
+    )
+    added = {"app/api/things.py": [(1, "@router.get(")]}
+    assert check_entity_scoped_authz(added, {"app/api/things.py": source}) == []
+
+
 def test_entity_scoped_authz_quiet_when_require_admin_present():
     source = _AUTHN_ONLY.replace("Depends(get_current_user)", "Depends(require_admin)")
     added = {"app/api/things.py": [(1, '@router.get("/{slug}")')]}

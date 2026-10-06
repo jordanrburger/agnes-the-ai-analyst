@@ -256,6 +256,18 @@ def unattended_denied_tool(result: Mapping[str, Any], status: str) -> str | None
     return str(tool) if tool and tool != "unknown_tool" else None
 
 
+FAILURE_ATTENTION_REASONS: dict[str, str] = {
+    "run_budget_exhausted": (
+        "this run reached its run budget and the next model call was refused "
+        "- raise the run budget in the agent's execution settings"
+    ),
+}
+
+
+def failure_attention_reason(error_code: str | None) -> str | None:
+    return FAILURE_ATTENTION_REASONS.get(str(error_code or ""))
+
+
 def unattended_denial_outcome(result: Mapping[str, Any], status: str) -> tuple[str, str | None]:
     """Demote a run about to close ``succeeded`` to ``needs_attention`` when
     its turn auto-denied a tool call nobody could approve.

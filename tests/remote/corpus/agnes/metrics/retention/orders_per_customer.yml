@@ -1,0 +1,37 @@
+name: orders_per_customer
+display_name: Orders per Customer
+category: retention
+type: ratio
+unit: orders
+grain: total
+table: orders
+tables:
+  - orders
+  - customers
+expression: "COUNT(o.order_id) / COUNT(DISTINCT c.customer_id)"
+time_column: created_at
+description: "Non-cancelled orders divided by every registered customer, including customers who never ordered."
+dimensions:
+  - segment
+filters:
+  - "o.status <> 'cancelled'"
+synonyms:
+  - order_frequency
+  - purchase_frequency
+notes:
+  - "LEFT JOIN from customers so a customer without orders lowers the average."
+sql: |
+  SELECT ROUND(COUNT(o.order_id) / COUNT(DISTINCT c.customer_id), 4) AS orders_per_customer
+  FROM customers AS c
+  LEFT JOIN orders AS o
+    ON o.customer_id = c.customer_id
+   AND o.status <> 'cancelled'
+sql_by_segment: |
+  SELECT c.segment,
+         ROUND(COUNT(o.order_id) / COUNT(DISTINCT c.customer_id), 4) AS orders_per_customer
+  FROM customers AS c
+  LEFT JOIN orders AS o
+    ON o.customer_id = c.customer_id
+   AND o.status <> 'cancelled'
+  GROUP BY 1
+  ORDER BY 1

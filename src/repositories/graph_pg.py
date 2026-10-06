@@ -463,6 +463,27 @@ class EdgeEndpointMissing(RuntimeError):
         super().__init__(f"edge endpoint missing: {src} -[{type}]-> {dst}")
 
 
+def _latest_date_attribute_conflicts_sql(subject_column: str) -> str:
+    return f"""
+        WITH dated AS (
+            SELECT c.{subject_column} AS subject_id, kv.key, kv.value, c.document_date
+            FROM claims c
+            CROSS JOIN LATERAL jsonb_each(c.attrs) AS kv(key, value)
+            WHERE c.{subject_column} = ANY(:ids) AND c.document_date IS NOT NULL
+        ),
+        latest AS (
+            SELECT subject_id, key, MAX(document_date) AS document_date
+            FROM dated
+            GROUP BY subject_id, key
+        )
+        SELECT d.subject_id, d.key, d.document_date, jsonb_agg(DISTINCT d.value) AS values
+        FROM dated d
+        JOIN latest l ON l.subject_id = d.subject_id AND l.key = d.key AND l.document_date = d.document_date
+        GROUP BY d.subject_id, d.key, d.document_date
+        HAVING COUNT(DISTINCT d.value) > 1
+    """
+
+
 def _decode_jsonb(value: Any) -> Any:
     """PG JSONB columns come back as ``str`` through a raw ``sa.text()``
     query on this driver stack (see ``src/repositories/knowledge_pg.py``);
@@ -535,10 +556,6 @@ def _audience_context(caller, readable: Optional[frozenset]) -> Tuple[List[str],
       leaves untagged claims unrestricted within their collection, matching
       today's pre-audience behavior. Empty under ``should_not`` or for an
       admin (the caller of this function skips it entirely then).
-    - ``audience_pairs`` — ``"{corpus_id}:{class}"`` strings for every
-      audience class ``caller`` holds on every TIERED collection in
-      ``readable`` (:func:`src.audience_classes.audience_classes_for_caller`)
-      — the tagged-claim half of the selector.
 
     ``readable=None`` (admin, per :func:`_readable_ids`) short-circuits to
     ``([], [])`` — the caller of this function must never call it for an
@@ -549,11 +566,19 @@ def _audience_context(caller, readable: Optional[frozenset]) -> Tuple[List[str],
         return [], []
 
     from app.switches import switch_value
-    from src.audience_classes import audience_classes_for_caller, tiered_collection_ids
+    from src.audience_classes import audience_class_map, audience_classes_readable_by_caller, tiered_collection_ids
 
     tiered_hidden = list(tiered_collection_ids()) if switch_value("acl_guarantee_mode") == "must_not" else []
-    per_collection = audience_classes_for_caller(caller, readable)
+    per_collection = audience_classes_readable_by_caller(caller, readable)
+    class_map = audience_class_map()
     audience_pairs = [f"{corpus_id}:{cls}" for corpus_id, classes in per_collection.items() for cls in classes]
+    for corpus_id, classes in per_collection.items():
+        ordered = [name for name, _group_ids in class_map.get(corpus_id, [])]
+        for rank, name in enumerate(ordered):
+            if name not in classes:
+                continue
+            audience_pairs.extend(f"{corpus_id}:{name}>{better}" for better in ordered[:rank] if better in classes)
+        audience_pairs.extend(f"{corpus_id}:>{name}" for name in ordered if name in classes)
     return tiered_hidden, audience_pairs
 
 
@@ -1023,15 +1048,7 @@ class GraphPgRepository:
         audience: Optional[str] = None,
         conn: Optional[Connection] = None,
     ) -> Optional[str]:
-        """Insert a claim; ``ON CONFLICT ... DO NOTHING`` on the (subject,
-        corpus_file_id, quote_hash) functional unique index makes a replay
-        (spec §7.2's union-mode idempotency) a true no-op. Returns the new
-        claim id, or ``None`` when this exact triple already existed — the
-        ingest write path (build order step 4) uses that to count
-        ``claims_written`` accurately across a replayed batch; no other
-        caller (read-path fixtures) inspects the return value.
-
-        ``conn`` — see :meth:`_write_conn`: pass an already-open
+        """``conn`` — see :meth:`_write_conn`: pass an already-open
         transaction to fold this claim into a larger atomic write
         (``ingest_batch``'s per-node/per-edge transaction, alongside the
         fact/edge it evidences); omit it for the pre-existing
@@ -1085,10 +1102,7 @@ class GraphPgRepository:
             params["audience"] = audience
         with self._write_conn(conn) as c:
             result = c.execute(
-                sa.text(
-                    f"INSERT INTO claims ({columns}) VALUES ({placeholders}) "
-                    "ON CONFLICT (COALESCE(fact_id, edge_id), corpus_file_id, quote_hash) DO NOTHING"
-                ),
+                sa.text(f"INSERT INTO claims ({columns}) VALUES ({placeholders}) ON CONFLICT DO NOTHING"),
                 params,
             )
             if result.rowcount:
@@ -1926,6 +1940,19 @@ class GraphPgRepository:
         )
 
     @staticmethod
+    def _best_variant_predicate(alias: str, audience_pairs: Optional[List[str]]) -> str:
+        if not any(">" in pair for pair in audience_pairs or []):
+            return "TRUE"
+        return (
+            "NOT EXISTS (SELECT 1 FROM claims o"
+            f" WHERE o.corpus_file_id = {alias}.corpus_file_id"
+            f" AND COALESCE(o.fact_id, o.edge_id) = COALESCE({alias}.fact_id, {alias}.edge_id)"
+            " AND o.audience IS NOT NULL"
+            f" AND ({alias}.corpus_id || ':' || COALESCE({alias}.audience, '') || '>' || o.audience)"
+            " = ANY(:audience_pairs))"
+        )
+
+    @staticmethod
     def _alias_readable_sql(*, revealed_expr: str, is_admin: bool) -> str:
         """SQL fragment for "this ``node_aliases fa`` row is showable to
         this caller" (security hardening — module docstring's alias-
@@ -2270,6 +2297,7 @@ class GraphPgRepository:
         revealed_flags = [bool(r) for _i, r in ids_with_revealed]
         kind_column = "fact_id" if kind == "fact" else "edge_id"
         vis = self._visibility_predicate("c.corpus_id", is_admin)
+        best_variant = self._best_variant_predicate("c", audience_pairs)
         alias_select = ", COALESCE(al.aliases, '[]'::jsonb) AS aliases" if with_aliases else ""
         alias_join = "LEFT JOIN aliases al ON al.subject_id = t.subject_id" if with_aliases else ""
         sql = sa.text(
@@ -2281,7 +2309,7 @@ class GraphPgRepository:
                 SELECT c.id AS claim_id, c.{kind_column} AS subject_id, c.attrs, c.document_date
                 FROM claims c
                 JOIN target_ids t ON t.subject_id = c.{kind_column}
-                WHERE t.revealed OR ({vis})
+                WHERE t.revealed OR (({vis}) AND {best_variant})
             ),
             {self._projection_cte_sql(with_aliases=with_aliases, is_admin=is_admin)}
             SELECT t.subject_id,
@@ -2335,19 +2363,7 @@ class GraphPgRepository:
         through :meth:`_visibility_predicate`, so a claim whose audience tag
         the caller doesn't hold never enters ``attr_kv`` at all — the S2
         guarantee ("attrs never include an unreadable variant") extends to
-        variants mechanically, no extra code here. Unlike ``claims()``, this
-        method's rows are one-per-SUBJECT (already ``GROUP BY subject_id``
-        through ``_projection_cte_sql``'s CTE chain), never one-per-CLAIM, so
-        there is no ``(fact_id, corpus_file_id, edge_id)`` grouping key left
-        to apply :func:`_pick_most_privileged` to by the time rows reach this
-        method — a caller holding more than one audience class on the SAME
-        tiered collection may see ``attrs`` degrade to ``"conflicted": true``
-        for a key where distinct-privilege claim variants disagree, rather
-        than the most-privileged value alone. Narrower than a leak (no
-        variant outside the caller's classes is ever included); closing it
-        would mean reworking the SQL projection to rank-filter claims BEFORE
-        ``attr_kv``, left as a follow-up should multi-class membership on one
-        tiered collection turn out to be a real shape.
+        variants mechanically, no extra code here.
 
         ``q`` is an OPTIONAL free-text name lookup, matched against
         ``node_aliases.natural_key`` ONLY — never a claim's quote or attrs,
@@ -2428,6 +2444,7 @@ class GraphPgRepository:
         all_evidence = _visibility_mode() == "all_evidence"
         tiered_hidden, audience_pairs = _audience_context(caller, readable)
         vis = self._visibility_predicate("c.corpus_id", is_admin)
+        best_variant = self._best_variant_predicate("c", audience_pairs)
         vis_ec = self._visibility_predicate("ec.corpus_id", is_admin)
         # `q` matching itself must never become an oracle for a restricted
         # name's existence (security hardening): only an alias the caller
@@ -2530,7 +2547,7 @@ class GraphPgRepository:
                 SELECT c.id AS claim_id, c.fact_id AS subject_id, c.attrs, c.document_date
                 FROM claims c
                 JOIN candidates cand ON cand.subject_id = c.fact_id
-                WHERE cand.subject_id IN (SELECT subject_id FROM revealed_ids) OR ({vis})
+                WHERE cand.subject_id IN (SELECT subject_id FROM revealed_ids) OR (({vis}) AND {best_variant})
             ),
             endpoint_claims AS (
                 -- Existence-only: claims of edges incident to a candidate,
@@ -5106,13 +5123,14 @@ class GraphPgRepository:
                 # every claim regardless of grants (quotes suppressed instead,
                 # not the count), everyone else counts only grant-visible ones.
                 claim_vis = self._visibility_predicate("c.corpus_id", is_admin)
+                claim_best_variant = self._best_variant_predicate("c", audience_pairs)
                 revealed_ids = [fid for fid, rev in revealed_by_id.items() if rev]
                 claims_sql = sa.text(
                     f"""
                     SELECT c.fact_id, c.attrs, c.document_date, cf.filename
                     FROM claims c
                     JOIN corpus_files cf ON cf.id = c.corpus_file_id
-                    WHERE c.fact_id = ANY(:ids) AND (c.fact_id = ANY(:revealed_ids) OR ({claim_vis}))
+                    WHERE c.fact_id = ANY(:ids) AND (c.fact_id = ANY(:revealed_ids) OR (({claim_vis}) AND {claim_best_variant}))
                     """
                 )
                 claims_params: Dict[str, Any] = {"ids": page_ids, "revealed_ids": revealed_ids}
@@ -6236,6 +6254,7 @@ class GraphPgRepository:
         review_items: List[Dict[str, Any]] = []
         corrections_active: List[Dict[str, Any]] = []
         touched_fact_ids: set = set()
+        touched_edge_ids: dict[str, tuple[str, str, str]] = {}
         touched_edge_pairs: set = set()
         # Edges skipped because `create_edge` hit `EdgeEndpointMissing` — an
         # endpoint fact resolved fine but was gone by the time the edge
@@ -6260,6 +6279,7 @@ class GraphPgRepository:
             conn: Connection,
             row_attrs: Optional[Dict[str, Any]] = None,
             alias_targets: Optional[List[Tuple[str, str]]] = None,
+            edge_key: tuple[str, str, str] | None = None,
         ) -> None:
             """``alias_targets`` — ``[(type, natural_key), ...]`` — names
             the alias(es) THIS evidence is establishing/reinforcing:
@@ -6422,6 +6442,8 @@ class GraphPgRepository:
                         claims_accepted_via_identity += 1
                     if kind == "fact":
                         touched_fact_ids.add(subject_id)
+                    elif kind == "edge" and edge_key is not None:
+                        touched_edge_ids[subject_id] = edge_key
 
         # ---- nodes: alias resolution + evidence.
         node_fact_ids: Dict[str, str] = {}
@@ -6566,6 +6588,7 @@ class GraphPgRepository:
                         # from here, or it stays permanently admin-only despite
                         # being visible and findable by existence.
                         alias_targets=[(src_res["type"], src_id), (dst_res["type"], dst_id)],
+                        edge_key=(src_id, edge_type, dst_id),
                     )
             except EdgeEndpointMissing:
                 edges_skipped_missing_endpoint += 1
@@ -6647,16 +6670,7 @@ class GraphPgRepository:
             with self._engine.connect() as conn:
                 conflict_rows = (
                     conn.execute(
-                        sa.text(
-                            """
-                            SELECT c.fact_id, kv.key, c.document_date, jsonb_agg(DISTINCT kv.value) AS values
-                            FROM claims c
-                            CROSS JOIN LATERAL jsonb_each(c.attrs) AS kv(key, value)
-                            WHERE c.fact_id = ANY(:ids) AND c.document_date IS NOT NULL
-                            GROUP BY c.fact_id, kv.key, c.document_date
-                            HAVING COUNT(DISTINCT kv.value) > 1
-                            """
-                        ),
+                        sa.text(_latest_date_attribute_conflicts_sql("fact_id")),
                         {"ids": list(touched_fact_ids)},
                     )
                     .mappings()
@@ -6666,7 +6680,32 @@ class GraphPgRepository:
                 review_items.append(
                     {
                         "type": "attribute_conflict",
-                        "subject_id": r["fact_id"],
+                        "subject_id": r["subject_id"],
+                        "key": r["key"],
+                        "document_date": r["document_date"].isoformat(),
+                        "values": _decode_jsonb(r["values"]),
+                    }
+                )
+        if touched_edge_ids:
+            with self._engine.connect() as conn:
+                edge_conflict_rows = (
+                    conn.execute(
+                        sa.text(_latest_date_attribute_conflicts_sql("edge_id")),
+                        {"ids": list(touched_edge_ids)},
+                    )
+                    .mappings()
+                    .all()
+                )
+            for r in edge_conflict_rows:
+                e_src, e_type, e_dst = touched_edge_ids[r["subject_id"]]
+                review_items.append(
+                    {
+                        "type": "attribute_conflict",
+                        "subject_id": r["subject_id"],
+                        "edge_id": r["subject_id"],
+                        "src": e_src,
+                        "edge_type": e_type,
+                        "dst": e_dst,
                         "key": r["key"],
                         "document_date": r["document_date"].isoformat(),
                         "values": _decode_jsonb(r["values"]),
@@ -6751,21 +6790,7 @@ class GraphPgRepository:
         not a type change). Returns a snapshot — ``{canonical_id,
         merged_id, aliases, claim_ids, duplicate_claims}`` — sufficient for
         :meth:`split_node` to reverse it (union of claims, both aliases, per
-        spec EQ7).
-
-        **Shared evidence.** ``uq_claims_subject_file_quote`` is unique on
-        ``(COALESCE(fact_id, edge_id), corpus_file_id, quote_hash)``, so a
-        bare repoint explodes with an IntegrityError whenever the two facts
-        each carry a claim from the same document with the same quote —
-        which is exactly the ordinary entity-resolution case (one sentence
-        evidencing "Acme Corp" and "Acme Corporation"). Those merged-side
-        claims are therefore captured into ``duplicate_claims`` and deleted
-        before the repoint; the canonical's identical claim survives, so no
-        evidence is lost. ``split_node`` re-creates them on the new fact from
-        that snapshot, which keeps the merge reversible — under fresh claim
-        ids, the same way ``split_node`` already mints a new fact id rather
-        than resurrecting ``merged_id`` (ids are opaque and never reused,
-        spec §3)."""
+        spec EQ7)."""
         with self._engine.begin() as conn:
             canonical = (
                 conn.execute(sa.text("SELECT type FROM nodes WHERE id = :id"), {"id": canonical_id}).mappings().first()
@@ -6794,10 +6819,11 @@ class GraphPgRepository:
             dup_rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT id, corpus_file_id, corpus_id, file_sha256, attrs, quote, quote_hash, document_date "
+                        "SELECT id, corpus_file_id, corpus_id, file_sha256, attrs, quote, quote_hash, document_date, audience "
                         "FROM claims m WHERE m.fact_id = :merged AND EXISTS ("
                         "  SELECT 1 FROM claims c WHERE c.fact_id = :canonical "
-                        "    AND c.corpus_file_id = m.corpus_file_id AND c.quote_hash = m.quote_hash)"
+                        "    AND c.corpus_file_id = m.corpus_file_id AND c.quote_hash = m.quote_hash "
+                        "    AND c.audience IS NOT DISTINCT FROM m.audience)"
                     ),
                     {"merged": merged_id, "canonical": canonical_id},
                 )
@@ -6813,6 +6839,7 @@ class GraphPgRepository:
                     "quote": r["quote"],
                     "quote_hash": r["quote_hash"],
                     "document_date": r["document_date"].isoformat() if r["document_date"] else None,
+                    "audience": r["audience"],
                 }
                 for r in dup_rows
             ]
@@ -6921,10 +6948,10 @@ class GraphPgRepository:
                     sa.text(
                         "INSERT INTO claims "
                         "(id, fact_id, edge_id, corpus_file_id, corpus_id, file_sha256, attrs, quote, "
-                        " quote_hash, document_date) "
+                        " quote_hash, document_date, audience) "
                         "VALUES (:id, :fact_id, NULL, :corpus_file_id, :corpus_id, :file_sha256, "
-                        "        CAST(:attrs AS JSONB), :quote, :quote_hash, :document_date) "
-                        "ON CONFLICT (COALESCE(fact_id, edge_id), corpus_file_id, quote_hash) DO NOTHING"
+                        "        CAST(:attrs AS JSONB), :quote, :quote_hash, :document_date, :audience) "
+                        "ON CONFLICT DO NOTHING"
                     ),
                     {
                         "id": "c_" + secrets.token_hex(8),
@@ -6936,6 +6963,7 @@ class GraphPgRepository:
                         "quote": dup["quote"],
                         "quote_hash": dup["quote_hash"],
                         "document_date": _parse_document_date(dup.get("document_date")),
+                        "audience": dup.get("audience"),
                     },
                 )
 

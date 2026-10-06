@@ -251,6 +251,7 @@ _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
         # the resulting state rather than a bare confirmation. A bodyless
         # 204 cannot report that.
         "/api/library/{kind}/{item_id}/membership",
+        "/api/upload/sessions/{filename}",
     }
 )
 

@@ -5,10 +5,10 @@ from collections.abc import Callable
 import httpx
 import pytest
 
+from tests.remote._admin import SERVER_CONFIG_PATH
 from tests.remote._client import RemoteClient, brief, json_or_none
 from tests.remote._seed import CLEANUP_OK_STATUSES, Seeder, SeedError
 
-SERVER_CONFIG_PATH = "/api/admin/server-config"
 ARTIFACTS_FLAG = "artifacts"
 ARTIFACTS_PATH = "/api/artifacts"
 ARTIFACT_TOOL_PREFIXES = ("artifact_", "design_system_", "admin_artifacts_")

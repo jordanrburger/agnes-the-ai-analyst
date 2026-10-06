@@ -1,11 +1,12 @@
-"""Shared constants for the Claude Code marketplace clone.
+"""Where the Claude Code marketplace clone lives and what it is called.
 
 `agnes refresh-marketplace --bootstrap` clones the per-user filtered
-marketplace repo to `~/.agnes/marketplace`, then registers that path with
-Claude Code via `claude plugin marketplace add <path>`. The marketplace is
-named "agnes" inside Claude Code's registry.
+marketplace repo to `~/.agnes/marketplace` (`~/.agnes/profiles/<p>/marketplace`
+for a named CLI profile), then registers that path with Claude Code via
+`claude plugin marketplace add <path>`. The marketplace is named "agnes"
+(`agnes-<p>`) inside Claude Code's registry.
 
-Every consumer of the clone reaches it through the constants below —
+Every consumer of the clone reaches it through the functions below —
 `agnes refresh-marketplace` (bootstrap + incremental pull), `agnes update`
 and `agnes global` (staleness reconcile), and `agnes onboard`, which drives
 the bootstrap during install. Keeping the path and the registry name here,
@@ -24,17 +25,18 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
 
-# Filesystem location of the marketplace clone. Owned end-to-end by
-# `cli/commands/refresh_marketplace.py` — it creates the clone under
-# `--bootstrap` and every later reconcile (`agnes update`, `agnes global`,
-# `agnes onboard`) reads it back through this constant.
-CLONE_DIR: Path = Path.home() / ".agnes" / "marketplace"
 
-# The marketplace name as registered in Claude Code (`claude plugin
-# marketplace list` shows this). Must match
-# `app.marketplace_server.packager.MARKETPLACE_NAME`, which is what the
-# server writes into the served `marketplace.json`.
-MARKETPLACE_NAME: str = "agnes"
+def clone_dir() -> Path:
+    from cli.profile import active_profile, profile_agnes_dir
+
+    return profile_agnes_dir(active_profile()) / "marketplace"
+
+
+def marketplace_name() -> str:
+    from cli.profile import DEFAULT_PROFILE, active_profile
+
+    name = active_profile()
+    return "agnes" if name == DEFAULT_PROFILE else f"agnes-{name}"
 
 
 def configured_marketplace_host() -> Optional[str]:

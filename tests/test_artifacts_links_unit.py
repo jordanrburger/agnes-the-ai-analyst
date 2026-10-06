@@ -44,3 +44,28 @@ def test_candidate_count_is_bounded():
     text = " ".join(f"https://hub.example.com/artifacts/x{i}" for i in range(1000))
     referenced_artifact_ids(repo, text)
     assert repo.lookups <= 200
+
+
+def test_highlight_terms_escapes_before_wrapping_and_ignores_case():
+    from src.artifacts.links import highlight_terms
+
+    out = highlight_terms("Quokka <b>& co</b>", "quo b")
+    assert out == "<mark>Quo</mark>kka &lt;<mark>b</mark>&gt;&amp; co&lt;/<mark>b</mark>&gt;"
+    assert "<b>" not in out
+
+
+def test_highlight_terms_matches_raw_text_not_entities():
+    from src.artifacts.links import highlight_terms
+
+    assert highlight_terms("R&D", "&") == "R<mark>&amp;</mark>D"
+    assert "<mark>" not in highlight_terms("R&D", "amp")
+
+
+def test_highlight_terms_keeps_operator_words_and_whole_query():
+    from src.artifacts.links import highlight_terms
+
+    assert highlight_terms("Handbook", "and") == "H<mark>and</mark>book"
+    assert highlight_terms("a -x b", "-x") == "a <mark>-x</mark> b"
+    assert highlight_terms("big cats", "big cats") == "<mark>big cats</mark>"
+    assert highlight_terms("a <i>", "") == "a &lt;i&gt;"
+    assert highlight_terms("", "x") is None

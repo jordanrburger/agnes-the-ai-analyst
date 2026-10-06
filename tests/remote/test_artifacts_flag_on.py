@@ -26,8 +26,8 @@ LIST_LIMIT = 200
 
 
 @pytest.fixture(scope="module", autouse=True)
-def artifacts_flag_is_on(artifacts_enabled):
-    if not artifacts_enabled:
+def artifacts_flag_is_on(artifacts_on):
+    if not artifacts_on:
         pytest.skip("artifacts feature flag is OFF on this instance; test_artifacts_flag_off.py covers it")
 
 

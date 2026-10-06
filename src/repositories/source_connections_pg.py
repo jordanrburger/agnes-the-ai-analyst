@@ -6,7 +6,7 @@ Mirrors ``src/repositories/source_connections.py``.
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional
+from typing import Callable, Any, Dict, List, Optional
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -184,6 +184,42 @@ class SourceConnectionsPgRepository:
             elif not isinstance(current, dict):
                 current = {}
             merged = {**current, **patch}
+            cx.execute(
+                sa.text("UPDATE source_connections SET config = :c WHERE id = :id"),
+                {"c": json.dumps(merged), "id": connection_id},
+            )
+            updated = (
+                cx.execute(
+                    sa.text("SELECT * FROM source_connections WHERE id = :id"),
+                    {"id": connection_id},
+                )
+                .mappings()
+                .first()
+            )
+        return self._decode(dict(updated) if updated else None)
+
+    def config_transform_key(
+        self, connection_id: str, key: str, transform: Callable[[Any], Any]
+    ) -> Optional[Dict[str, Any]]:
+        with self._engine.begin() as cx:
+            row = cx.execute(
+                sa.text("SELECT config FROM source_connections WHERE id = :id FOR UPDATE"),
+                {"id": connection_id},
+            ).first()
+            if row is None:
+                return None
+            current = row[0]
+            if isinstance(current, str):
+                try:
+                    current = json.loads(current)
+                except (json.JSONDecodeError, TypeError):
+                    current = {}
+            elif not isinstance(current, dict):
+                current = {}
+            replacement = transform(current.get(key))
+            if replacement is None:
+                return None
+            merged = {**current, key: replacement}
             cx.execute(
                 sa.text("UPDATE source_connections SET config = :c WHERE id = :id"),
                 {"c": json.dumps(merged), "id": connection_id},

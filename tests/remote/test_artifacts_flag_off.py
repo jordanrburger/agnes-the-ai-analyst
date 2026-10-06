@@ -22,8 +22,8 @@ REFUSED_APPROVAL_STATUSES = (400, 422)
 
 
 @pytest.fixture(scope="module", autouse=True)
-def artifacts_flag_is_off(artifacts_enabled):
-    if artifacts_enabled:
+def artifacts_flag_is_off(artifacts_on):
+    if artifacts_on:
         pytest.skip("artifacts feature flag is ON on this instance; test_artifacts_flag_on.py covers it")
 
 

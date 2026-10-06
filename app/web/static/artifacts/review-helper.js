@@ -41,6 +41,7 @@
   var CTX = 32;
   var ATTR = "data-pub-tid";
   var SCROLL_THROTTLE_MS = 200;
+  var SELECTION_DEBOUNCE_MS = 350;
 
   var style = document.createElement("style");
   style.textContent =
@@ -81,7 +82,37 @@
     for (var i = 0; i < flat.parts.length; i++) {
       if (flat.parts[i].node === container) { return flat.parts[i].start + offset; }
     }
-    return -1;
+    if (!container || container.nodeType === 3) { return -1; }
+    try {
+      var boundary = document.createRange();
+      boundary.setStart(container, offset);
+      boundary.collapse(true);
+      for (var j = 0; j < flat.parts.length; j++) {
+        if (boundary.comparePoint(flat.parts[j].node, 0) > 0) { return flat.parts[j].start; }
+      }
+      return flat.text.length;
+    } catch (err) {
+      return -1;
+    }
+  }
+
+  function locateLoose(text, needle) {
+    var squashed = "";
+    var map = [];
+    for (var i = 0; i < text.length; i++) {
+      var ch = text.charAt(i);
+      if (/\s/.test(ch)) { continue; }
+      var lowered = ch.toLowerCase();
+      for (var k = 0; k < lowered.length; k++) {
+        squashed += lowered.charAt(k);
+        map.push(i);
+      }
+    }
+    var target = needle.replace(/\s+/g, "").toLowerCase();
+    if (!target) { return null; }
+    var at = squashed.indexOf(target);
+    if (at < 0) { return null; }
+    return { start: map[at], end: map[at + target.length - 1] + 1 };
   }
 
   /* Longest common run of two strings, from the start or from the end. */
@@ -276,42 +307,80 @@
     post({ type: "pub-anchored", tids: done });
   }
 
+  function readQuote() {
+    var selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+      return null;
+    }
+    var range = selection.getRangeAt(0);
+    var flat = flatten();
+    var start = offsetOf(flat, range.startContainer, range.startOffset);
+    var end = offsetOf(flat, range.endContainer, range.endOffset);
+    var exact;
+    if (start >= 0 && end > start) {
+      exact = flat.text.slice(start, end);
+    } else {
+      exact = String(selection.toString());
+      start = flat.text.indexOf(exact);
+      end = start < 0 ? -1 : start + exact.length;
+      if (start < 0) {
+        var loose = locateLoose(flat.text, exact);
+        if (loose) {
+          start = loose.start;
+          end = loose.end;
+          exact = flat.text.slice(start, end);
+        }
+      }
+    }
+    if (start >= 0 && end > start) {
+      var lead = exact.length - exact.replace(/^\s+/, "").length;
+      var trail = exact.length - exact.replace(/\s+$/, "").length;
+      if (lead + trail < exact.length) {
+        start += lead;
+        end -= trail;
+        exact = exact.slice(lead, exact.length - trail);
+      }
+    }
+    if (!exact || !exact.replace(/\s+/g, "")) { return null; }
+    if (exact.length > MAX_EXACT) {
+      exact = exact.slice(0, MAX_EXACT);
+      end = start + exact.length;
+    }
+    var prefix = "";
+    var suffix = "";
+    if (start >= 0) {
+      prefix = flat.text.slice(Math.max(0, start - CTX), start);
+      suffix = flat.text.slice(end, end + CTX);
+    }
+    return { type: "pub-select", exact: exact, prefix: prefix, suffix: suffix };
+  }
+
+  var reported = false;
+
   document.addEventListener("mouseup", function () {
-    /* Let the browser finish updating the selection first. */
     window.setTimeout(function () {
-      var selection = window.getSelection();
-      if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
-        return;
-      }
-      var range = selection.getRangeAt(0);
-      var flat = flatten();
-      var start = offsetOf(flat, range.startContainer, range.startOffset);
-      var end = offsetOf(flat, range.endContainer, range.endOffset);
-      var exact;
-      if (start >= 0 && end > start) {
-        /* Slicing the flattened text guarantees the quote can be found again
-           by the very same code path that anchors it — and, more importantly,
-           that the server's own `exact in text_of_html(version)` check sees
-           the same string. */
-        exact = flat.text.slice(start, end);
-      } else {
-        exact = String(selection.toString());
-        start = flat.text.indexOf(exact);
-        end = start < 0 ? -1 : start + exact.length;
-      }
-      if (!exact || !exact.replace(/\s+/g, "")) { return; }
-      if (exact.length > MAX_EXACT) {
-        exact = exact.slice(0, MAX_EXACT);
-        end = start + exact.length;
-      }
-      var prefix = "";
-      var suffix = "";
-      if (start >= 0) {
-        prefix = flat.text.slice(Math.max(0, start - CTX), start);
-        suffix = flat.text.slice(end, end + CTX);
-      }
-      post({ type: "pub-select", exact: exact, prefix: prefix, suffix: suffix });
+      var quote = readQuote();
+      if (!quote) { return; }
+      reported = true;
+      post(quote);
     }, 0);
+  });
+
+  var selectionTimer = null;
+  document.addEventListener("selectionchange", function () {
+    if (selectionTimer !== null) { window.clearTimeout(selectionTimer); }
+    selectionTimer = window.setTimeout(function () {
+      selectionTimer = null;
+      var quote = readQuote();
+      if (quote) {
+        reported = true;
+        quote.pending = true;
+        post(quote);
+      } else if (reported) {
+        reported = false;
+        post({ type: "pub-select-clear" });
+      }
+    }, SELECTION_DEBOUNCE_MS);
   });
 
   /* Links open in a new tab. A link that navigated this frame would load a

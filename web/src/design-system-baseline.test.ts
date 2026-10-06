@@ -6,7 +6,6 @@ import manifest from '../spa-routes.json'
 
 const WEB = join(__dirname, '..')
 const NATIVE_ELEMENT_CEILING: Record<string, number> = {
-  'src/features/data-package-detail/sections.tsx': 1,
   'src/features/knowledge-digests/EditDigestModal.tsx': 6,
   'src/features/knowledge-digests/columns.tsx': 2,
   'src/features/mcp-sources/columns.tsx': 2,

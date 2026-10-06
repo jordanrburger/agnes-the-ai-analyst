@@ -88,7 +88,7 @@ class TestHostWiring:
         # redrawn alone in place (the daily-limit readout, #3048).
         assert body.index("section('schedules'") < body.index("autonomy +") < body.index("boundariesSection(")
         assert "section('boundaries'" in markup.split("function boundariesSection(no) {", 1)[1][:200]
-        assert "autonomy ? 6 + AgentAutonomy.KEYS.length : 6" in body
+        assert "autonomy ? 6 + AgentAutonomy.KEYS.length + (spendingRendered ? 1 : 0) : 6" in body
 
     def test_the_module_calls_the_real_backend_routes(self, module_src):
         for route in ("/triggers", "/tool-approvals", "/credentials/", "/execution-profile", "/runs"):

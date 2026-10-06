@@ -250,6 +250,18 @@ agnes_gcp_logging_probe() {
 # docker-compose.host-mount.yml (which deliberately does not reference
 # data-migrate at all, precisely so it stays loadable without the
 # postgres overlay) — so it is always last.
+agnes_database_backend() {
+    python3 -c 'import sys, yaml
+try:
+    data = yaml.safe_load(open(sys.argv[1]).read()) or {}
+except yaml.YAMLError:
+    data = {}
+database = data.get("database") if isinstance(data, dict) else None
+backend = database.get("backend") if isinstance(database, dict) else None
+print(backend if isinstance(backend, str) else "")' "$1" 2>/dev/null && return 0
+    awk -v quote="'" '/^[^ \t#]/ { in_database = ($0 ~ /^database:[ \t]*(#.*)?$/); child = -1; next } !in_database || /^[ \t]*(#.*)?$/ { next } { match($0, /^[ \t]*/); if (child < 0) child = RLENGTH; if (RLENGTH != child) next; line = substr($0, RLENGTH + 1); if (line !~ /^backend:/) next; sub(/^backend:[ \t]*/, "", line); sub(/[ \t]+#.*$/, "", line); gsub(/"/, "", line); gsub(quote, "", line); sub(/[ \t]+$/, "", line); print line; exit }' "$1" 2>/dev/null
+}
+
 agnes_resolve_compose_file() {
     _acf_compose_dir=$1
     _acf_state_dir=$2
@@ -261,8 +273,7 @@ agnes_resolve_compose_file() {
         # for an in-progress migration could start (or restart) the app
         # against an empty side-car before the migrator has filled it,
         # which is indistinguishable from a healthy instance.
-        _acf_backend=$(sed -n 's/^[[:space:]]*backend:[[:space:]]*//p' \
-            "$_acf_state_dir/instance.yaml" 2>/dev/null | tr -d '"' | head -1)
+        _acf_backend=$(agnes_database_backend "$_acf_state_dir/instance.yaml")
     fi
 
     _acf_list="docker-compose.yml:docker-compose.prod.yml"

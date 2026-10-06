@@ -1,0 +1,10 @@
+{
+  "name": "kestrel-toolkit",
+  "version": "1.2.0",
+  "description": "Kestrel Analytics toolkit for Northwind Outfitters analysts: an order audit skill and a weekly KPI command.",
+  "author": {
+    "name": "Kestrel Analytics",
+    "email": "analytics@example.com"
+  },
+  "keywords": ["northwind", "kpi", "orders"]
+}

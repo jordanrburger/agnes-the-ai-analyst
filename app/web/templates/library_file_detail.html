@@ -151,6 +151,7 @@
      is to see the file. It opens the same modal a row click opens on the
      collection page (file_preview.js), so the file looks the same either way. #}
   {{ ds.button('Preview', variant='primary', id='lfd-preview-btn') }}
+  {% if file.storage_path %}{{ ds.button('Download', variant='secondary', id='lfd-download-btn', href='/api/collections/' ~ (collection.id | urlencode) ~ '/files/' ~ (file.id | urlencode) ~ '/raw?download=true') }}{% endif %}
   {% if _publishable %}{{ ds.button('Publish', variant='secondary', id='lfd-publish-btn') }}{% endif %}
   {{ detail.ask_agnes('Tell me what is in ' ~ file.filename ~ ' from the ' ~ _collection_name ~ ' collection.') }}
 {% endcall %}

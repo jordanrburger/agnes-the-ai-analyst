@@ -466,10 +466,10 @@ directly. Three older, independent writers remain outside that model and
 write straight to `metric_definitions`:
 
 - `POST /api/admin/metrics` (generic REST create/update)
-- `POST /api/admin/metrics/import` (ad-hoc YAML upload, its own parser)
+- `POST /api/admin/metrics/import` (YAML upload; stamps `web_upload`, or `yaml_import` with `mode=directory`)
 - `agnes admin metrics import docs/metrics/` (the CLI "starter pack",
-  direct repository write — see the "Business Metrics" section of the root
-  `CLAUDE.md`)
+  through the API or, with `--scope local`, a direct repository write — see
+  the "Business Metrics" section of the root `CLAUDE.md`)
 
 These are accepted as permanent, intentional parallel paths, not a
 migration backlog — a decision, not an oversight. A metrics-catalog-as-code
