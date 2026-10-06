@@ -876,7 +876,7 @@ html[data-ui-layout="rail"] .agnes-search-foot kbd {
    rows use between themselves, which is what makes the list read as continuing
    the ladder rather than starting a new block. */
 html[data-ui-layout="rail"] .rail-nav-top {
-    margin-bottom: 3px;
+    margin-bottom: calc(var(--rail-nav-gap, 1px) - 2px);
 }
 
 /* ── Conversations ─────────────────────────────────────────────────────
@@ -3967,6 +3967,9 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
     }
     html[data-ui-layout="rail"] .rail.is-nav-open :is(.rail-chatsec-toggle, .rail-history-all) {
         min-height: 36px;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-nav-top {
+        margin-bottom: calc(var(--rail-nav-gap, 1px) - 2px);
     }
     html[data-ui-layout="rail"] .rail.is-nav-open .rail-account > .rail-bell {
         order: 1;
