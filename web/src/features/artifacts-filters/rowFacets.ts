@@ -1,4 +1,4 @@
-import type { Facet } from '../../patterns/facets'
+import type { Facet, FacetMatch } from '../../patterns/facets'
 import type { ArtifactRowData } from '../artifacts-preview/types'
 import { accessShort, ownerName } from './columns'
 import { YOU, type FacetKey, type Place } from './state'
@@ -26,8 +26,27 @@ export function editedBuckets(iso: string | null | undefined, now: Date): string
 
 export type RowFacet = Facet<ArtifactRowData> & { key: FacetKey }
 
-export function rowFacets(me: string | null, place: Place, now = new Date()): RowFacet[] {
+export interface TagMatch {
+  match: FacetMatch
+  onMatchChange: (match: FacetMatch) => void
+}
+
+export function rowFacets(
+  me: string | null,
+  place: Place,
+  tagMatch?: TagMatch,
+  now = new Date(),
+): RowFacet[] {
   const facets: RowFacet[] = [
+    {
+      key: 'tags',
+      label: 'Tags',
+      values: (row) => row.my_tags ?? [],
+      multi: true,
+      match: tagMatch?.match ?? 'all',
+      onMatchChange: tagMatch?.onMatchChange,
+      matchLabel: 'Show artifacts with',
+    },
     {
       key: 'owner',
       label: 'Owner',

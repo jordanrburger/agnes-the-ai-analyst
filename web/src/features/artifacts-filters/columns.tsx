@@ -15,6 +15,7 @@ import type { Column } from '../../patterns'
 import { Snippet } from '../artifacts-preview/ArtifactRow'
 import { T } from '../artifacts-preview/styles'
 import type { ArtifactRowData } from '../artifacts-preview/types'
+import type { Property } from './Display'
 
 const EXPIRY_WARNING_DAYS = 14
 const DAY_MS = 86_400_000
@@ -29,7 +30,8 @@ export interface FocusRequest {
 
 export interface RowContext {
   me: string | null
-  activeTag?: string
+  activeTags?: readonly string[]
+  show?: (property: Property) => boolean
   selectedId?: string | null
   watchPendingId?: string | null
   checked: ReadonlySet<string>
@@ -136,14 +138,14 @@ export function rowFlags(row: ArtifactRowData, me: string | null, now = new Date
   return flags
 }
 
-export function rowTags(row: ArtifactRowData, active?: string): ReactNode[] {
+export function rowTags(row: ArtifactRowData, active: readonly string[] = []): ReactNode[] {
   const all = row.my_tags ?? []
-  const tags = active && all.includes(active) ? [active, ...all.filter((t) => t !== active)] : all
+  const tags = [...all.filter((t) => active.includes(t)), ...all.filter((t) => !active.includes(t))]
   const out: ReactNode[] = tags.slice(0, 2).map((tag) => (
     <Badge
       key={`tag:${tag}`}
       variant="tag"
-      color={tag === active ? 'blue-inverse' : 'gray-inverse'}
+      color={active.includes(tag) ? 'blue-inverse' : 'gray-inverse'}
     >
       {tag}
     </Badge>
@@ -243,18 +245,23 @@ function SummaryLine({ row }: { row: ArtifactRowData }) {
 }
 
 function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  const tags = rowTags(row, ctx.activeTag)
+  const tags = seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []
+  const summary = seen(ctx, 'summary') && Boolean(row.search_snippet || row.head_summary)
   return (
     <div className="tw:flex tw:w-0 tw:flex-col tw:gap-0.5" style={{ minWidth: '100%' }}>
-      <TitleLine row={row} ctx={ctx} />
-      <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
-        {tags.length > 0 && (
-          <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1.5">{tags}</span>
-        )}
-        <span className="tw:min-w-0">
-          <SummaryLine row={row} />
-        </span>
-      </div>
+      <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
+      {(tags.length > 0 || summary) && (
+        <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
+          {tags.length > 0 && (
+            <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1.5">{tags}</span>
+          )}
+          {summary && (
+            <span className="tw:min-w-0">
+              <SummaryLine row={row} />
+            </span>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -329,8 +336,12 @@ function AccessCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
   )
 }
 
-function EditedCell({ row }: { row: ArtifactRowData }) {
-  const { label, title } = dateText(row.updated_at)
+function seen(ctx: RowContext, property: Property): boolean {
+  return ctx.show ? ctx.show(property) : true
+}
+
+function EditedCell({ row, at = row.updated_at }: { row: ArtifactRowData; at?: string | null }) {
+  const { label, title } = dateText(at)
   return (
     <span
       className="tw:whitespace-nowrap tw:text-sm"
@@ -500,6 +511,12 @@ export function columns(
       col: { width: '136px' },
     },
     {
+      id: 'created',
+      header: 'Created',
+      cell: (row) => <EditedCell row={row} at={row.created_at} />,
+      col: { width: '96px' },
+    },
+    {
       id: 'edited',
       header: 'Edited',
       cell: (row) => <EditedCell row={row} />,
@@ -517,12 +534,28 @@ export function columns(
       col: { width: '84px' },
     },
   ]
-  return compact ? all.filter((c) => c.id !== 'access') : all
+  const optional = new Set<string>(['status', 'made_by', 'access', 'created', 'edited'])
+  const wanted = all.filter((c) => !optional.has(c.id) || seen(ctx, c.id as Property))
+  return compact ? wanted.filter((c) => c.id !== 'access') : wanted
 }
 
 export function ArtifactCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const { label } = dateText(row.updated_at)
+  const created = dateText(row.created_at).label
   const agent = row.created_by_agent_name
+  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me) : []
+  const tags = seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []
+  const meta = [
+    seen(ctx, 'status') ? statusMark(row).label : null,
+    seen(ctx, 'made_by')
+      ? agent
+        ? `${agent}, ${agentOwner(row, ctx.me)}`
+        : ownerName(row, ctx.me)
+      : null,
+    seen(ctx, 'access') ? (accessShort(row) ?? '—') : null,
+    seen(ctx, 'created') ? `Created ${created.toLowerCase()}` : null,
+    seen(ctx, 'edited') ? label : null,
+  ].filter((part): part is string => part !== null)
   return (
     <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-1">
       <TitleLine
@@ -537,29 +570,26 @@ export function ArtifactCard({ row, ctx }: { row: ArtifactRowData; ctx: RowConte
         wrap
         showFlags={false}
       />
-      <SummaryLine row={row} />
-      {[...rowFlags(row, ctx.me), ...rowTags(row, ctx.activeTag)].length > 0 && (
+      {seen(ctx, 'summary') && <SummaryLine row={row} />}
+      {flags.length + tags.length > 0 && (
         <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-          {rowFlags(row, ctx.me)}
-          {rowTags(row, ctx.activeTag)}
+          {flags}
+          {tags}
         </span>
       )}
-      <span
-        className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-1.5 tw:text-xs"
-        style={{ color: T.textMuted }}
-      >
-        <StatusDot status={statusMark(row).status} />
-        {[
-          statusMark(row).label,
-          agent ? `${agent}, ${agentOwner(row, ctx.me)}` : ownerName(row, ctx.me),
-          accessShort(row) ?? '—',
-          label,
-        ].map((part, i) => (
-          <span key={part + i} className="tw:whitespace-nowrap">
-            {i > 0 ? `· ${part}` : part}
-          </span>
-        ))}
-      </span>
+      {meta.length > 0 && (
+        <span
+          className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-1.5 tw:text-xs"
+          style={{ color: T.textMuted }}
+        >
+          {seen(ctx, 'status') && <StatusDot status={statusMark(row).status} />}
+          {meta.map((part, i) => (
+            <span key={part + i} className="tw:whitespace-nowrap">
+              {i > 0 ? `· ${part}` : part}
+            </span>
+          ))}
+        </span>
+      )}
     </div>
   )
 }

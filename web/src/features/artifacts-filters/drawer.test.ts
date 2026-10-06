@@ -14,6 +14,8 @@ import {
 } from './ArtifactSharing'
 import { quoteOf } from './ArtifactDrawer'
 import { isValidTag, normalizeTag, pickerTags } from './TagsField'
+import { groupRows } from './Display'
+import { applyFacets } from '../../patterns/facets'
 
 function row(extra: Partial<ArtifactRowData>): ArtifactRowData {
   return {
@@ -210,5 +212,36 @@ describe('sharing', () => {
   it('takes the quoted passage of a comment from its selector', () => {
     expect(quoteOf({ id: 't1', selector: { exact: '  Q3 pipeline  ' } })).toBe('Q3 pipeline')
     expect(quoteOf({ id: 't2', selector: null })).toBeNull()
+  })
+})
+
+describe('grouping', () => {
+  const rows = [
+    row({ id: 'a', status: 'final', my_tags: ['q3', 'board'] }),
+    row({ id: 'b', status: 'draft', my_tags: [] }),
+    row({ id: 'c', status: 'trashed', my_tags: ['board'] }),
+  ]
+  it('orders status groups draft, final, trash and leaves out empty ones', () => {
+    expect(groupRows(rows, 'status', null)?.map((g) => [g.label, g.rows.length])).toEqual([
+      ['Draft', 1],
+      ['Final', 1],
+      ['In trash', 1],
+    ])
+    expect(groupRows(rows, 'none', null)).toBeUndefined()
+  })
+  it('puts a row under each of its tags, the filtered tags first and untagged last', () => {
+    expect(groupRows(rows, 'tags', null, ['q3'])?.map((g) => g.label)).toEqual([
+      'q3',
+      'board',
+      'No tags',
+    ])
+  })
+  it('matches all of the ticked values when a facet asks for all', () => {
+    const facet = { key: 'tags', label: 'Tags', values: (r: ArtifactRowData) => r.my_tags ?? [] }
+    const sel = { tags: ['board', 'q3'] }
+    expect(applyFacets(rows, [facet], sel).map((r) => r.id)).toEqual(['a', 'c'])
+    expect(applyFacets(rows, [{ ...facet, match: 'all' as const }], sel).map((r) => r.id)).toEqual([
+      'a',
+    ])
   })
 })

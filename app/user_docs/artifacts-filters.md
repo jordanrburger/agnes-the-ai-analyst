@@ -21,8 +21,10 @@ A short list of places beside the artifacts says where you are and how many
 artifacts each holds: **All I can see**, **My work** (what you own), **Sent to
 me** (what was sent to you or one of your groups), **Watching**, and for admins
 **All on instance**. The **Tags** section under them, which you can fold away,
-lists the tags you put on artifacts, most used first, and opens each one as its
-own list; only you see your tags. At the bottom, **Design systems** lists the
+lists the tags you put on artifacts, most used first; selecting one goes to **All I can
+see** with that tag as a **Tags** filter, which you can add more tags to.
+Selecting the tag again, or another place, takes the tag off.
+Only you see your tags. At the bottom, **Design systems** lists the
 design systems your artifacts can use, with a link to each one's style guide;
 **New design system** creates one there, and admins can add the starter set
 that ships with {{ brand }}. **Trash** sits beside it. On a narrow screen the
@@ -44,23 +46,33 @@ documents; the list updates as you type. When a search matches inside a
 document, the matching passage is shown under the title.
 
 **Filter** (or press F) works like the filter on the [Library](/library). It
-lists the things you can filter by: **Owner**, **Agent**, **Keyword** (the
+lists the things you can filter by: **Tags** (your own), **Owner**, **Agent**, **Keyword** (the
 topics {{ brand }} picks out of each artifact), **Access** (private, selected
 people, everyone or a public link), **Edited** (today, the last 7 or 30 days,
 or older) and **Comments**. Pick one to see its values and how many artifacts
 each would show with your other filters; values that would show nothing are
 left out. Tick as many as you like. Several values of one filter show artifacts
 that match any of them; several filters show only artifacts that match all of
-them. Each filter you use appears as a chip under the search box, such as
-"Owner: You, Priya Raman". Select a chip to change its values, its × to remove
-it, or **Clear all**.
+them. **Tags** is the exception: ticking several shows only artifacts that
+carry all of them, and **Any** at the top of the tag list switches it to
+artifacts that carry any of them. Each filter you use appears as a chip under
+the search box, such as "Owner: You, Priya Raman" or "Tags, all of: board,
+q3". Select a chip to change its values, its × to remove it, or **Clear
+all**.
 
 Filters look at up to 200 artifacts in the place you are in, in the current
 order. When a place holds more, the page says so; search to reach the rest.
 
 **Sort** always shows the order in use: last edited, created or title, and
-best match while you search. **New** next to it creates an artifact or a
-design system.
+best match while you search. **Display** next to it groups the list by status,
+owner, agent, tag, access or when it was last edited, each group with a count
+that you can fold away, and chooses what each artifact shows: its status,
+tags, summary, marks (new, live data, open comments, link warnings), who made
+it, who can open it, and when it was created or last edited. An artifact with
+several tags appears under each of them, and tags are ordered as in your
+**Tags** list, most used first. {{ brand }} remembers your display
+choices in this browser, and **Reset to default** brings back the usual view.
+**New** creates an artifact or a design system.
 
 If nothing matches, the page says which filter to remove to get results back.
 
@@ -86,9 +98,9 @@ watch the eye sits on a filled background; select it again to stop.
 
 Select a row to see its details beside the list without leaving it. The bar
 at the top opens the artifact in a new tab, watches it (**Watch** turns into
-**Watching** while you do) and, under **⋯**, copies its link, opens its
-settings page (or its full page, if you cannot change it) or moves it to
-the trash. Below come the title (rename it if
+**Watching** while you do) and, under **⋯**, copies its link or moves it to
+the trash. The expand button beside the close button opens its details page,
+which is also where its settings are if you can change them. Below come the title (rename it if
 you can edit it), the version and when it was last edited, and the summary.
 
 Then one line per property: **Status** (switch between draft and final),
@@ -132,7 +144,7 @@ details slide in over the list.
 The **⋯** menu on a row offers the same actions as the details, plus **Edit tags…**, which
 opens the details with the tag list ready, and **Share…**, which opens them at
 **Access**. **Add tag…** on the bar for ticked rows uses the same
-tag list. In a tag's own list, that tag is shown first on every row.
+tag list. While you filter by tags, those tags are shown first on every row.
 
 ## Working on several at once
 

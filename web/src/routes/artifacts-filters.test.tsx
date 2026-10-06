@@ -37,6 +37,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  window.localStorage.clear()
 })
 
 function artifact(id: string, title: string, status: 'final' | 'draft' | 'trashed', extra = {}) {
@@ -929,6 +930,87 @@ describe('ArtifactsFiltersPage', () => {
     expect(within(bar).getByRole('button', { name: 'Add tag…' })).toBeEnabled()
   })
 
+  it('Display groups the list and hides what you do not want on each row, and remembers it', async () => {
+    const user = userEvent.setup()
+    mount()
+    await screen.findByText('Rough notes')
+    expect(screen.getByText('Rough notes summary')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Display/ }))
+    await user.click(await screen.findByRole('checkbox', { name: 'Summary' }))
+    expect(screen.queryByText('Rough notes summary')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('combobox', { name: 'Grouping' }))
+    await user.click(await screen.findByRole('option', { name: 'Status' }))
+    const drafts = await screen.findByRole('button', { name: /^Draft\s*2$/ })
+    expect(drafts).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: /^Final\s*1$/ })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await user.click(drafts)
+    expect(drafts).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('Rough notes')).not.toBeInTheDocument()
+    expect(
+      JSON.parse(window.localStorage.getItem('agnes.artifacts-filters.display') ?? '{}'),
+    ).toEqual({
+      group: 'status',
+      hidden: ['created', 'summary'],
+    })
+  })
+
+  it('filters by several tags, matching all of them unless switched to any', async () => {
+    const user = userEvent.setup()
+    mount(
+      {
+        'GET /api/artifacts': listHandler([
+          artifact('a1', 'Both tags', 'draft', { my_tags: ['board', 'q3'] }),
+          artifact('a2', 'Board only', 'draft', { my_tags: ['board'] }),
+          artifact('a3', 'Q3 only', 'draft', { my_tags: ['q3'] }),
+        ]),
+      },
+      '/artifacts-filters?tags=board,q3',
+    )
+    await screen.findByText('Both tags')
+    expect(screen.queryByText('Board only')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /Edit filter — Tags, all of: board, q3/ }),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(listRequests().at(-1)?.get('tag')).toBe('board'))
+    await user.click(screen.getByRole('button', { name: /Edit filter — Tags/ }))
+    await user.click(await screen.findByRole('radio', { name: 'Any' }))
+    expect(await screen.findByText('Board only')).toBeInTheDocument()
+    expect(screen.getByText('Q3 only')).toBeInTheDocument()
+    await waitFor(() => expect(listRequests().at(-1)?.get('tag')).toBeNull())
+  })
+
+  it('keeps Any when it is chosen before a tag is ticked, and offers every tag', async () => {
+    const user = userEvent.setup()
+    mount({
+      'GET /api/artifacts': listHandler([
+        artifact('a1', 'Board one', 'draft', { my_tags: ['board'] }),
+        artifact('a2', 'Q3 one', 'draft', { my_tags: ['q3'] }),
+      ]),
+    })
+    await screen.findByText('Board one')
+    await user.keyboard('f')
+    const menu = await screen.findByRole('menu', { name: 'Filter artifacts' })
+    await user.click(within(menu).getByRole('button', { name: /^Tags/ }))
+    await user.click(await within(menu).findByRole('radio', { name: 'Any' }))
+    await waitFor(() => expect(within(menu).getByRole('radio', { name: 'Any' })).toBeChecked())
+    await user.click(within(menu).getByRole('checkbox', { name: /board/ }))
+    await user.click(within(menu).getByRole('checkbox', { name: /q3/ }))
+    expect(await screen.findByText('Q3 one')).toBeInTheDocument()
+    expect(screen.getByText('Board one')).toBeInTheDocument()
+    expect(listRequests().at(-1)?.get('tag')).toBeNull()
+  })
+
+  it('opens the full page from the details with the expand button', async () => {
+    mount(
+      { 'GET /api/artifacts/f1/versions': () => json({ data: [], head_version: 1 }) },
+      '/artifacts-filters?sel=f1',
+    )
+    const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
+    const link = await within(drawer).findByRole('link', { name: 'Open details and settings page' })
+    expect(link.getAttribute('href')).toMatch(/^\/artifacts\/f1\?return=/)
+  })
+
   it('drops a selected row from the count once it leaves the list', async () => {
     const user = userEvent.setup()
     mount({}, '/artifacts-filters')
@@ -1041,9 +1123,12 @@ describe('ArtifactsFiltersPage', () => {
       .find((b) => b.hasAttribute('aria-expanded')) as HTMLElement
     expect(tagsToggle).toHaveAttribute('aria-expanded', 'true')
     await user.click(screen.getAllByRole('link', { name: /^to-read/ })[0] as HTMLElement)
-    await waitFor(() => expect(history.location.search).toContain('tag=to-read'))
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('to-read')
+    await waitFor(() => expect(history.location.search).toContain('tags=to-read'))
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('All I can see')
+    expect(screen.getByText(/Showing the ones you tagged “to-read”/)).toBeInTheDocument()
     await waitFor(() => expect(listRequests().at(-1)?.get('tag')).toBe('to-read'))
+    await user.click(screen.getAllByRole('link', { name: /^All I can see/ })[0] as HTMLElement)
+    await waitFor(() => expect(history.location.search).not.toContain('tags='))
   })
 
   it('shows your private tags on the row', async () => {

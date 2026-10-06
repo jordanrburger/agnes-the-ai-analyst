@@ -4,12 +4,19 @@ import type { ArtifactRowData, ListQuery } from '../artifacts-preview/types'
 export type Scope = 'all' | 'mine' | 'shared' | 'instance'
 export type Status = 'final' | 'draft' | 'trashed'
 export type Sort = 'updated' | 'created' | 'title' | 'opens' | 'relevance'
-export type Place =
-  'all' | 'mine' | 'shared' | 'watching' | 'trash' | 'instance' | 'tag' | 'design-systems'
+export type Place = 'all' | 'mine' | 'shared' | 'watching' | 'trash' | 'instance' | 'design-systems'
 
 export const DESIGN_SYSTEMS_VIEW = 'design-systems'
 
-export const FACET_KEYS = ['owner', 'agent', 'topic', 'access', 'edited', 'comments'] as const
+export const FACET_KEYS = [
+  'tags',
+  'owner',
+  'agent',
+  'topic',
+  'access',
+  'edited',
+  'comments',
+] as const
 export type FacetKey = (typeof FACET_KEYS)[number]
 
 export type FiltersSearch = {
@@ -17,7 +24,7 @@ export type FiltersSearch = {
   status?: Status
   q?: string
   watching?: boolean
-  tag?: string
+  tagmatch?: 'any'
   live?: boolean
   sel?: string
   sort?: Sort
@@ -30,11 +37,10 @@ export const PLACE_TITLES: Record<Place, string> = {
   watching: 'Watching',
   trash: 'Trash',
   instance: 'All on instance',
-  tag: 'Tagged',
   'design-systems': 'Design systems',
 }
 
-export const PLACE_DESCRIPTIONS: Record<Exclude<Place, 'tag'>, string> = {
+export const PLACE_DESCRIPTIONS: Record<Place, string> = {
   all: 'Everything you can open: yours, and what others shared with you or with everyone.',
   mine: 'Artifacts you own, including the ones your agents made for you.',
   shared: 'Artifacts sent to you or to one of your groups.',
@@ -121,12 +127,14 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
   const q = text(raw.q)
   if (q) out.q = q
   for (const key of FACET_KEYS) {
-    const joined = joinValues(splitValues(raw[key]))
+    const values = splitValues(raw[key])
+    const legacy = key === 'tags' ? text(raw.tag) : undefined
+    if (legacy && !values.includes(legacy)) values.push(legacy)
+    const joined = joinValues(values)
     if (joined) out[key] = joined
   }
+  if (raw.tagmatch === 'any') out.tagmatch = 'any'
   if (flag(raw.live) || splitValues(raw.data).includes(LIVE_DATA)) out.live = true
-  const tag = splitValues(raw.tag)[0]
-  if (tag) out.tag = tag
   const sel = text(raw.sel)
   if (sel) out.sel = sel
   if (flag(raw.watching)) out.watching = true
@@ -134,7 +142,6 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
   if (sort && (sort !== 'relevance' || out.q)) out.sort = sort
   if (out.status === 'trashed') delete out.view
   if (out.view || out.status === 'trashed') delete out.watching
-  if (out.view || out.status === 'trashed' || out.watching) delete out.tag
   if (out.view === 'mine') delete out.owner
   return out
 }
@@ -157,7 +164,6 @@ export function placeOf(search: FiltersSearch): Place {
   if (search.status === 'trashed') return 'trash'
   if (scope !== 'all') return scope
   if (search.watching) return 'watching'
-  if (search.tag) return 'tag'
   return 'all'
 }
 
@@ -200,6 +206,7 @@ export function goToPlace(search: FiltersSearch, place: Place): FiltersSearch {
     {
       q: search.q,
       live: search.live,
+      tagmatch: search.tagmatch,
       sort: search.sort,
       status: search.status === 'trashed' || place === 'trash' ? undefined : search.status,
     },
@@ -209,7 +216,15 @@ export function goToPlace(search: FiltersSearch, place: Place): FiltersSearch {
 }
 
 export function goToTag(search: FiltersSearch, tag: string): FiltersSearch {
-  return validateSearch({ ...goToPlace(search, 'all'), tag } as Record<string, unknown>)
+  return validateSearch({
+    ...goToPlace(search, 'all'),
+    tags: joinValues([tag]),
+    tagmatch: undefined,
+  } as Record<string, unknown>)
+}
+
+export function tagsOf(search: FiltersSearch): string[] {
+  return splitValues(search.tags)
 }
 
 export function defaultSort(search: FiltersSearch): Sort {
@@ -232,14 +247,14 @@ export function listQuery(search: FiltersSearch): ListQuery {
   if (trash) query.status = 'trashed'
   if (search.q) query.q = search.q
   if (search.watching) query.watching = true
-  if (search.tag) query.tag = search.tag
+  const tags = tagsOf(search)
+  if (tags.length > 0 && search.tagmatch !== 'any') query.tag = tags[0]
   return query
 }
 
 export function clearFilters(search: FiltersSearch): FiltersSearch {
   return {
     ...placeSearch(placeOf(search)),
-    tag: search.tag,
     sel: search.sel,
     sort: search.sort === 'relevance' ? undefined : search.sort,
   }
@@ -265,7 +280,8 @@ export function currentPageLink(search: FiltersSearch): string {
   if (search.view) params.set('view', search.view)
   if (search.status) params.set('status', search.status)
   if (search.q) params.set('q', search.q)
-  if (search.tag) params.set('tag', search.tag)
+  const tags = tagsOf(search)
+  if (tags.length === 1) params.set('tag', tags[0]!)
   const topic = splitValues(search.topic)
   if (topic.length === 1) params.set('keyword', topic[0]!)
   if (search.watching) params.set('watching', '1')

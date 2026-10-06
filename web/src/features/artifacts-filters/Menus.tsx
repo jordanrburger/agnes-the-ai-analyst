@@ -25,9 +25,11 @@ export function NewMenu({ onDesignSystem }: { onDesignSystem: () => void }) {
 
 export function SortMenu({
   search,
+  compact = false,
   onPatch,
 }: {
   search: FiltersSearch
+  compact?: boolean
   onPatch: (next: Partial<FiltersSearch>) => void
 }) {
   const current = sortOf(search)
@@ -45,7 +47,8 @@ export function SortMenu({
         >
           <ArrowUpDown aria-hidden size={16} />
           <span>
-            Sort: <span className="tw:font-semibold">{SORT_LABELS[current]}</span>
+            {compact ? null : 'Sort: '}
+            <span className="tw:font-semibold">{SORT_LABELS[current]}</span>
           </span>
           <ChevronDown aria-hidden size={16} />
         </Button>

@@ -11,11 +11,13 @@ import { ToggleGroup } from '@keboola/design'
 import {
   applyFacets,
   appliedCount,
+  chipLabel,
   chipValues,
   facetCounts,
   facetOptions,
   type ExclusiveFacet,
   type Facet,
+  type FacetMatch,
   type FacetSelection,
 } from './facets'
 
@@ -151,6 +153,9 @@ const CAT_SEARCH_MIN = 10
 
 interface CatOptionsProps {
   label: string
+  match?: FacetMatch
+  onMatchChange?: (match: FacetMatch) => void
+  matchLabel?: string
   options: string[]
   picked: readonly string[]
   counts?: Map<string, number>
@@ -163,7 +168,17 @@ interface CatOptionsProps {
     more than ten. The field narrows the OPTIONS, never the rows; a miss is
     `fbar-menu__opt--miss`, as in the legacy script. Escape with a query
     clears it rather than closing the menu. */
-function CatOptions({ label, options, picked, counts, onToggle, onFilter }: CatOptionsProps) {
+function CatOptions({
+  label,
+  match,
+  onMatchChange,
+  matchLabel = 'Match',
+  options,
+  picked,
+  counts,
+  onToggle,
+  onFilter,
+}: CatOptionsProps) {
   const [q, setQ] = useState('')
   const needle = q.trim().toLowerCase()
   const searchable = options.length > CAT_SEARCH_MIN
@@ -194,6 +209,28 @@ function CatOptions({ label, options, picked, counts, onToggle, onFilter }: CatO
             }}
           />
         </div>
+      )}
+      {onMatchChange && (
+        <div className="fbar-cat__match">
+          <span className="fbar-cat__match-label">{matchLabel}</span>
+          <ToggleGroup
+            type="single"
+            size="small"
+            aria-label={`${label}: match any or all`}
+            value={match ?? 'any'}
+            onValueChange={(next) => {
+              if (next === 'any' || next === 'all') onMatchChange(next)
+            }}
+          >
+            <ToggleGroup.Item value="any">Any</ToggleGroup.Item>
+            <ToggleGroup.Item value="all">All</ToggleGroup.Item>
+          </ToggleGroup>
+        </div>
+      )}
+      {onMatchChange && match === 'all' && picked.length > 0 && (
+        <p className="fbar-cat__match-hint">
+          Only values found together with the ticked ones. Choose Any to see all.
+        </p>
       )}
       {options.map((v) => (
         <label
@@ -417,7 +454,7 @@ export function FacetFilter<T>({
               ? facetCounts(
                   applyFacets(
                     rows,
-                    facets.filter((other) => other.key !== f.key),
+                    facets.filter((other) => other.key !== f.key || f.match === 'all'),
                     selection,
                   ),
                   f,
@@ -478,6 +515,9 @@ export function FacetFilter<T>({
                   <div className="fbar-cat__pop" ref={popEl}>
                     <CatOptions
                       label={f.label}
+                      match={f.match}
+                      onMatchChange={f.onMatchChange}
+                      matchLabel={f.matchLabel}
                       options={options}
                       picked={picked}
                       counts={optionCounts}
@@ -520,7 +560,8 @@ export function FacetChips<T>({ facets, selection, onChange, onEdit }: FacetChip
     <div className="fbar-chips">
       {applied.map((f) => {
         const vals = selection[f.key] ?? []
-        const full = `${f.label}: ${vals.join(', ')}`
+        const label = chipLabel(f, vals.length)
+        const full = `${label}: ${vals.join(', ')}`
         return (
           <span className="fbar-chip" data-chip={f.key} key={f.key}>
             <button
@@ -530,7 +571,7 @@ export function FacetChips<T>({ facets, selection, onChange, onEdit }: FacetChip
               aria-label={`Edit filter — ${full}`}
               onClick={() => onEdit?.(f.key)}
             >
-              <span className="fbar-chip__label">{f.label}:</span>
+              <span className="fbar-chip__label">{label}:</span>
               <span className="fbar-chip__vals">{chipValues(vals)}</span>
             </button>
             <button

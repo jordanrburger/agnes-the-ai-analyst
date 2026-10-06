@@ -133,7 +133,7 @@ export function PlacesNav({
   const hidden = tags.length - shown.length
   const moreLabel =
     hidden > 0 ? `Show ${hidden} more` : showAll && tags.length > TAGS_SHOWN ? 'Show fewer' : null
-  const activeId = active === 'tag' && activeTag ? `${TAG_PREFIX}${activeTag}` : active
+  const activeId = activeTag ? `${TAG_PREFIX}${activeTag}` : active
 
   const renderItem = ({ targetId, children, itemProps }: SectionNavItemRenderProps) => {
     if (targetId === MORE_TAGS)
@@ -207,9 +207,9 @@ export function PlacesNav({
       />
       {tags.length > 0 && (
         <Collapsible
-          open={tagsOpen || active === 'tag'}
+          open={tagsOpen || activeTag !== undefined}
           onOpenChange={(open) => {
-            if (active === 'tag') return
+            if (activeTag !== undefined) return
             setTagsOpen(open)
             writeTagsOpen(open)
           }}
@@ -218,7 +218,7 @@ export function PlacesNav({
             className="tw:flex tw:w-full tw:items-center tw:gap-1.5 tw:px-3 tw:py-1 tw:text-xs tw:font-semibold tw:tracking-wide tw:uppercase"
             style={{ color: T.textMuted }}
           >
-            {tagsOpen || active === 'tag' ? (
+            {tagsOpen || activeTag !== undefined ? (
               <ChevronDown aria-hidden size={14} />
             ) : (
               <ChevronRight aria-hidden size={14} />

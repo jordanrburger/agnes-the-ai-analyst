@@ -12,7 +12,15 @@ import {
   Tooltip,
   type SelectItem,
 } from '@keboola/design'
-import { EllipsisIcon, ExternalLink, Eye, MessageSquare, Pencil, X } from '@keboola/design/icons'
+import {
+  EllipsisIcon,
+  ExternalLink,
+  Eye,
+  Maximize2,
+  MessageSquare,
+  Pencil,
+  X,
+} from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { plural } from '../artifacts-preview/format'
@@ -20,7 +28,7 @@ import { T } from '../artifacts-preview/styles'
 import type { ArtifactPatch, ArtifactRowData } from '../artifacts-preview/types'
 import { KEYS, type FiltersApi } from './api'
 import { ArtifactSharing, ReaderAccess } from './ArtifactSharing'
-import { agentOwner, dateText, ownerName, settingsLabel, type FocusRequest } from './columns'
+import { agentOwner, dateText, ownerName, type FocusRequest } from './columns'
 import type { TagCount } from './Places'
 import { TagsField } from './TagsField'
 
@@ -511,6 +519,9 @@ export function ArtifactDrawer({
   const canShare = row.capabilities?.share === true
   const trashed = row.status === 'trashed'
   const watching = row.i_watch === true
+  const canCopy = Boolean(row.url) && !trashed
+  const canTrash = canEdit && !trashed
+  const fullPageLabel = canEdit ? 'Open details and settings page' : 'Open details page'
   const agent = row.created_by_agent_name
   const edited = dateText(row.updated_at)
   const created = dateText(row.created_at)
@@ -590,29 +601,31 @@ export function ArtifactDrawer({
               </Toggle>
             </Tooltip>
           )}
-          <DropdownMenu>
-            <DropdownMenu.Trigger asChild>
-              <Button type="button" variant="invisible" size="small" aria-label="More actions">
-                <EllipsisIcon aria-hidden size={16} />
-              </Button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="start">
-              {row.url && !trashed && (
-                <DropdownMenu.Item onSelect={onCopyLink}>Copy link</DropdownMenu.Item>
-              )}
-              <DropdownMenu.Item asChild>
-                <a href={settingsHref}>{settingsLabel(row)}</a>
-              </DropdownMenu.Item>
-              {canEdit && !trashed && (
-                <>
-                  <DropdownMenu.Separator />
+          {canCopy || canTrash ? (
+            <DropdownMenu>
+              <DropdownMenu.Trigger asChild>
+                <Button type="button" variant="invisible" size="small" aria-label="More actions">
+                  <EllipsisIcon aria-hidden size={16} />
+                </Button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content align="start">
+                {canCopy && <DropdownMenu.Item onSelect={onCopyLink}>Copy link</DropdownMenu.Item>}
+                {canCopy && canTrash && <DropdownMenu.Separator />}
+                {canTrash && (
                   <DropdownMenu.Item onSelect={onTrash}>Move to trash</DropdownMenu.Item>
-                </>
-              )}
-            </DropdownMenu.Content>
-          </DropdownMenu>
-          {!inSheet && (
-            <span className="tw:ml-auto">
+                )}
+              </DropdownMenu.Content>
+            </DropdownMenu>
+          ) : null}
+          <span className="tw:ml-auto tw:flex tw:items-center tw:gap-1">
+            <Tooltip tooltip={fullPageLabel} triggerAsChild>
+              <Button asChild variant="invisible" size="small">
+                <a href={settingsHref} aria-label={fullPageLabel}>
+                  <Maximize2 aria-hidden size={16} />
+                </a>
+              </Button>
+            </Tooltip>
+            {!inSheet && (
               <Button
                 type="button"
                 variant="invisible"
@@ -622,8 +635,8 @@ export function ArtifactDrawer({
               >
                 <X aria-hidden size={16} />
               </Button>
-            </span>
-          )}
+            )}
+          </span>
         </div>
         <Title row={row} canEdit={canEdit && !trashed} onRename={onRename} />
         <span className="tw:text-xs" style={{ color: T.textMuted }}>

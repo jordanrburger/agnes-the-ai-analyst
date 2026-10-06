@@ -16,7 +16,12 @@ export interface Facet<T> {
   /** Informational: the row carries a set. Matching is the same either way. */
   multi?: boolean
   order?: readonly string[]
+  match?: FacetMatch
+  onMatchChange?: (match: FacetMatch) => void
+  matchLabel?: string
 }
+
+export type FacetMatch = 'any' | 'all'
 
 export type FacetSelection = Readonly<Record<string, readonly string[]>>
 
@@ -54,13 +59,24 @@ export function applyFacets<T>(rows: T[], facets: Facet<T>[], sel: FacetSelectio
   return rows.filter((row) =>
     active.every((f) => {
       const wanted = sel[f.key]!
-      return f.values(row).some((v) => wanted.includes(v))
+      const have = f.values(row)
+      return f.match === 'all'
+        ? wanted.every((v) => have.includes(v))
+        : have.some((v) => wanted.includes(v))
     }),
   )
 }
 
 export function appliedCount(sel: FacetSelection): number {
   return Object.values(sel).reduce((n, vs) => n + vs.length, 0)
+}
+
+export function chipLabel(
+  facet: Pick<Facet<unknown>, 'label' | 'match' | 'onMatchChange'>,
+  count: number,
+): string {
+  if (!facet.onMatchChange || count < 2) return facet.label
+  return `${facet.label}, ${facet.match === 'all' ? 'all' : 'any'} of`
 }
 
 export function chipValues(values: readonly string[]): string {

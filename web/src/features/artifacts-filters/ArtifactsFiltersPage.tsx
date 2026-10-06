@@ -35,6 +35,7 @@ import {
   matchesDesignSystem,
   type DesignSystemRow,
 } from './DesignSystems'
+import { DisplayMenu, groupRows, shows, useDisplay } from './Display'
 import { NewMenu, SortMenu } from './Menus'
 import { PlacesNav, type PlaceCounts, type TagCount } from './Places'
 import { rowFacets } from './rowFacets'
@@ -49,6 +50,7 @@ import {
   currentPageLink,
   goToPlace,
   goToTag,
+  tagsOf,
   isFiltered,
   isSentToMe,
   listQuery,
@@ -164,11 +166,18 @@ export function ArtifactsFiltersPage({
     placeOf(search) !== 'design-systems'
   const searchRef = useRef<HTMLInputElement | null>(null)
   const place = placeOf(search)
-  const placeTitle = place === 'tag' && search.tag ? search.tag : PLACE_TITLES[place]
-  const placeLede =
-    place === 'tag'
-      ? `Artifacts you tagged “${search.tag ?? ''}”. Only you see your tags.`
-      : PLACE_DESCRIPTIONS[place]
+  const selectedTags = tagsOf(search)
+  const [display, setDisplay] = useDisplay()
+  const tagShortcut = place === 'all' && selectedTags.length === 1 ? selectedTags[0] : undefined
+  const placeTitle = PLACE_TITLES[place]
+  const tagNames = selectedTags.map((t) => `“${t}”`)
+  const tagList =
+    tagNames.length <= 1
+      ? (tagNames[0] ?? '')
+      : `${tagNames.slice(0, -1).join(', ')} ${search.tagmatch === 'any' ? 'or' : 'and'} ${tagNames[tagNames.length - 1]}`
+  const placeLede = tagList
+    ? `${PLACE_DESCRIPTIONS[place]} Showing the ones you tagged ${tagList}.`
+    : PLACE_DESCRIPTIONS[place]
   const sharedPlace = place === 'shared'
   const patch = (next: Partial<FiltersSearch>, options?: { replace?: boolean }) =>
     onSearch({ ...search, ...next }, options)
@@ -266,7 +275,6 @@ export function ArtifactsFiltersPage({
         : sharedPlaceSent
   const tags: TagCount[] = allPlace.data?.my_labels ?? []
   const placeCounts: PlaceCounts = {
-    tag: tags.find((t) => t.tag === search.tag)?.count,
     all: allPlace.data?.total,
     mine: minePlace.data?.total,
     shared: sharedPlaceCount,
@@ -305,7 +313,11 @@ export function ArtifactsFiltersPage({
   const loaded = list.data?.data ?? []
   const baseRows = sharedPlace ? loaded.filter(isSentToMe) : loaded
   const truncated = (list.data?.total ?? 0) > ROW_LIMIT
-  const facets = rowFacets(me, place)
+  const facets = rowFacets(me, place, {
+    match: search.tagmatch ?? 'all',
+    onMatchChange: (match) =>
+      patch({ tagmatch: match === 'any' ? 'any' : undefined }, { replace: true }),
+  })
   const selection = selectionOf(search)
   const byStatus = (from: ArtifactRowData[], status = search.status) =>
     status && status !== 'trashed' ? from.filter((r) => r.status === status) : from
@@ -322,6 +334,7 @@ export function ArtifactsFiltersPage({
   const invalidFilters =
     listError instanceof ApiError && (listError.status === 400 || listError.status === 422)
   const filtered = isFiltered(search)
+  const onlyTagShortcut = tagShortcut !== undefined && !isFiltered({ ...search, tags: undefined })
   const nothingAtAll = settled && !failed && baseRows.length === 0 && !filtered && place === 'all'
 
   const facetRows = applyFacets(byLive(baseRows), facets, selection)
@@ -335,10 +348,12 @@ export function ArtifactsFiltersPage({
         draft: facetRows.filter((r) => r.status === 'draft').length,
       }
 
-  const placeCount = placeCounts[place]
+  const placeCount = onlyTagShortcut
+    ? tags.find((t) => t.tag === tagShortcut)?.count
+    : placeCounts[place]
   const ofTotal = typeof placeCount === 'number' ? placeCount : truncated ? undefined : total
   const headingCount =
-    filtered && ofTotal !== undefined && ofTotal !== total
+    filtered && !onlyTagShortcut && ofTotal !== undefined && ofTotal !== total
       ? `${total} of ${ofTotal}`
       : (ofTotal ?? total)
 
@@ -347,6 +362,7 @@ export function ArtifactsFiltersPage({
   const relaxCandidates: { label: string; next: FiltersSearch; total: number }[] = [
     ...facets
       .filter((f) => (selection[f.key]?.length ?? 0) > 0)
+      .filter((f) => f.key !== 'tags' || listQuery(search).tag === undefined)
       .map((f) => {
         const rest = { ...selection }
         delete rest[f.key]
@@ -692,7 +708,8 @@ export function ArtifactsFiltersPage({
 
   const ctx: RowContext = {
     me,
-    activeTag: search.tag,
+    activeTags: selectedTags,
+    show: (property) => shows(display, property),
     selectedId: search.sel,
     checked,
     onCheck: (row, on) =>
@@ -722,6 +739,15 @@ export function ArtifactsFiltersPage({
   }
 
   const emptyState = (): { message: ReactNode; action?: ReactNode } => {
+    if (onlyTagShortcut)
+      return {
+        message: `Nothing you can open is tagged “${tagShortcut}” right now.`,
+        action: (
+          <Button type="button" variant="outline" size="small" onClick={() => onSearch({})}>
+            See all I can see
+          </Button>
+        ),
+      }
     if (filtered) {
       const what = search.q ? `Nothing matches “${search.q}”` : 'No artifacts match these filters'
       const where = truncated ? `among the first ${ROW_LIMIT} in ${placeTitle}` : `in ${placeTitle}`
@@ -783,15 +809,6 @@ export function ArtifactsFiltersPage({
         ),
       }
     if (place === 'instance') return { message: 'No artifacts on this instance yet.' }
-    if (place === 'tag')
-      return {
-        message: `Nothing you can open is tagged “${search.tag ?? ''}” right now.`,
-        action: (
-          <Button type="button" variant="outline" size="small" onClick={() => onSearch({})}>
-            See all I can see
-          </Button>
-        ),
-      }
     return {
       message:
         'No artifacts yet. An artifact is a document or page you or your assistant publish at a stable link, for others to read, comment on and build on.',
@@ -821,8 +838,9 @@ export function ArtifactsFiltersPage({
 
   const footer = truncated ? (
     <p className="tw:mt-3 tw:text-sm" style={{ color: T.textMuted }}>
-      Filters look at the first {ROW_LIMIT} artifacts here by{' '}
-      {SORT_LABELS[sortOf(search)].toLowerCase()}. Search to reach the rest.
+      {tagsOf(search).length > 0 && search.tagmatch === 'any' ? 'Tags and filters' : 'Filters'} look
+      at the first {ROW_LIMIT} artifacts here by {SORT_LABELS[sortOf(search)].toLowerCase()}. Search
+      to reach the rest.
     </p>
   ) : undefined
 
@@ -857,6 +875,7 @@ export function ArtifactsFiltersPage({
         onRowActivate={(row) => showDetails(row)}
         selectedKey={search.sel}
         footer={footer}
+        groups={groupRows(rows, display.group, me, [...selectedTags, ...tags.map((t) => t.tag)])}
       />
     )
   }
@@ -864,15 +883,19 @@ export function ArtifactsFiltersPage({
   const nav = (
     <PlacesNav
       active={place}
-      activeTag={search.tag}
+      activeTag={tagShortcut}
       isAdmin={isAdmin}
       counts={placeCounts}
       tags={tags}
       compact={!twoColumn}
       hrefFor={(target: Place) => searchHref(placeSearch(target))}
-      tagHref={(tag) => searchHref({ tag })}
-      onPlace={(target: Place) => onSearch(goToPlace(search, target))}
-      onTag={(tag) => onSearch(goToTag(search, tag))}
+      tagHref={(tag) => searchHref(goToTag({}, tag))}
+      onPlace={(target: Place) =>
+        onSearch(goToPlace(tagShortcut ? { ...search, tags: undefined } : search, target))
+      }
+      onTag={(tag) =>
+        onSearch(tag === tagShortcut ? { ...search, tags: undefined } : goToTag(search, tag))
+      }
     />
   )
 
@@ -1211,7 +1234,8 @@ export function ArtifactsFiltersPage({
                     onChange={(pressed) => patch({ live: pressed || undefined })}
                   />
                   <span className="fbar__end tw:flex tw:items-center tw:gap-2">
-                    <SortMenu search={search} onPatch={patch} />
+                    <SortMenu search={search} compact={docked || narrow} onPatch={patch} />
+                    <DisplayMenu prefs={display} compact={docked || narrow} onChange={setDisplay} />
                     {!narrow && (
                       <NewMenu
                         onDesignSystem={() => {

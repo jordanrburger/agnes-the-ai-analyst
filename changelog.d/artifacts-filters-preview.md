@@ -7,12 +7,12 @@
   Drafts tabs with counts, a Uses live data switch, the Library's Filter menu
   (press F) for owner, agent, keyword, access, last edited and open comments,
   with several values per filter and a count on each, and a Sort that always
-  shows the order in use. Your tags have their own section under the places
-  and open as their own list, and Design systems opens inside the page, with
+  shows the order in use. Your tags have their own section under the places,
+  each a shortcut to that tag's filter, and Design systems opens inside the page, with
   a side panel to create one and, for admins, the starter set. Like the
   Library, it sits on a white page. Selecting a row shows its details beside
-  the list: a compact action bar (open, watch, and copy link, settings or
-  trash under ⋯); a list of properties (status as a draft or final switch,
+  the list: a compact action bar (open, watch, copy link or trash under ⋯,
+  and an expand button to its full page); a list of properties (status as a draft or final switch,
   owner, agent, live data, created, and your tags as chips with a searchable
   list that checks the tags already on it and creates a new one only when you
   choose to); access in place for the owner
@@ -33,6 +33,15 @@
   shows only what was sent to you or your groups. The whole view lives in the
   URL. It follows the same `features.artifacts_list_preview` switch and
   collects its own visits and votes under the preview key `artifacts-filters`.
+
+- **Display, tag filters and a way to the full page on `/artifacts-filters`.**
+  A Display menu next to Sort groups the list by status, owner, agent, tag,
+  access or last edited (groups fold away and show a count) and picks what each
+  artifact shows, remembered per browser. Tags are now a filter in the Filter
+  menu too: tick several to see artifacts that carry all of them, or switch to
+  any of them; a tag in the sidebar opens that filter, and old `?tag=` links
+  still work. The details panel's expand button opens the artifact's details page,
+  where its settings are too.
 
 ### Changed
 - The banner on `/artifacts` now offers both new pages as "Design A"

@@ -44,7 +44,7 @@ describe('validateSearch', () => {
   it('keeps values a link wrote as bare numbers, booleans or arrays', () => {
     expect(validateSearch({ q: 2024, tag: true, topic: ['a', 'b', 'a'] })).toEqual({
       q: '2024',
-      tag: 'true',
+      tags: 'true',
       topic: 'a,b',
     })
   })
@@ -67,18 +67,30 @@ describe('validateSearch', () => {
     expect(goToPlace({ view: 'design-systems', q: 'memo' }, 'mine')).toEqual({ view: 'mine' })
   })
 
-  it('treats a tag as a place of its own', () => {
-    expect(placeOf({ tag: 'to-read' })).toBe('tag')
-    expect(validateSearch({ tag: 'a,b' })).toEqual({ tag: 'a' })
-    expect(validateSearch({ tag: 'a', view: 'mine' })).toEqual({ view: 'mine' })
+  it('treats tags as a filter of several values, matching all of them unless asked for any', () => {
+    expect(placeOf({ tags: 'to-read' })).toBe('all')
+    expect(validateSearch({ tag: 'a' })).toEqual({ tags: 'a' })
+    expect(validateSearch({ tags: 'a,b', tag: 'c', tagmatch: 'any' })).toEqual({
+      tags: 'a,b,c',
+      tagmatch: 'any',
+    })
+    expect(validateSearch({ tagmatch: 'any' })).toEqual({ tagmatch: 'any' })
+    expect(validateSearch({ tag: 'a,b' })).toEqual({ tags: 'a\\,b' })
     expect(goToTag({ view: 'mine', topic: 'x', live: true }, 'to-read')).toEqual({
-      tag: 'to-read',
+      tags: 'to-read',
       topic: 'x',
       live: true,
     })
-    expect(goToPlace({ tag: 'to-read', q: 'x' }, 'watching')).toEqual({ watching: true, q: 'x' })
-    expect(listQuery({ tag: 'to-read' }).tag).toBe('to-read')
-    expect(clearFilters({ tag: 'to-read', topic: 'x' })).toEqual({ tag: 'to-read' })
+    expect(goToPlace({ tags: 'to-read', q: 'x' }, 'watching')).toEqual({
+      watching: true,
+      tags: 'to-read',
+      q: 'x',
+    })
+    expect(listQuery({ tags: 'to-read' }).tag).toBe('to-read')
+    expect(listQuery({ tags: 'a,b' }).tag).toBe('a')
+    expect(listQuery({ tags: 'a,b', tagmatch: 'any' }).tag).toBeUndefined()
+    expect(listQuery({ tags: 'a', tagmatch: 'any' }).tag).toBeUndefined()
+    expect(clearFilters({ tags: 'to-read', topic: 'x' })).toEqual({})
   })
 
   it('accepts best match only while searching, and view=trash as the trash', () => {
@@ -202,7 +214,7 @@ describe('links', () => {
     expect(currentPageLink({ view: 'mine', topic: 'pricing', watching: true })).toBe(
       '/artifacts?view=mine&keyword=pricing&watching=1',
     )
-    expect(currentPageLink({ topic: 'a,b', tag: 'x', live: true })).toBe('/artifacts?tag=x&live=1')
+    expect(currentPageLink({ topic: 'a,b', tags: 'x', live: true })).toBe('/artifacts?tag=x&live=1')
     expect(searchHref({ watching: true })).toBe('/artifacts-filters?watching=true')
     expect(searchHref({})).toBe('/artifacts-filters')
   })
