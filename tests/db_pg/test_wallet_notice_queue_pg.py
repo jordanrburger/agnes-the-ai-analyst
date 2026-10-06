@@ -715,3 +715,19 @@ def test_a_stalled_action_lane_keeps_its_cap_and_reports_truncation(env, chain, 
     notices = [a for a in overview["action_items"] if a["source"] == "notice"]
     assert len(notices) == 2
     assert overview["action_truncated"] is True
+
+
+def test_linked_purchase_notices_past_the_cap_do_not_mark_a_stalled_lane_truncated(env, chain, monkeypatch):
+    import app.api.wallet_finance as wallet_finance
+
+    monkeypatch.setattr(wallet_finance, "_ATTENTION_NOTICE_LIMIT", 2)
+    with env["repo"]._engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM wallet_notices"))
+    wid = env["wallet"]["id"]
+    old = datetime.now(UTC) - timedelta(hours=1)
+    unlinked = _notice(env, "u0", "purchase.unresolved", {"purchase_id": "missing"}, created_at=old)
+    for n in range(3):
+        _notice(env, f"l{n}", "purchase.unresolved", {"purchase_id": f"x{n}", "wallet_id": wid})
+    overview = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert [a.get("notice_id") for a in overview["action_items"] if a["source"] == "notice"] == [unlinked]
+    assert overview["action_truncated"] is False

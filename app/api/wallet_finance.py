@@ -851,6 +851,7 @@ def _transition(
 _MAX_NOTE = 1000
 _NOTICE_CONTROL_FIELDS = ("acknowledged_by", "acknowledged_at", "resolved_by", "resolved_at", "resolution_note")
 _ATTENTION_NOTICE_LIMIT = 200
+_FOLDED_SCAN_PAGES = 5
 _ACTIVITY_NOTICE_LIMIT = 50
 
 
@@ -924,22 +925,42 @@ class _NoticeContext:
         ).model_dump()
 
 
+def _unlinked_purchase_notices(repo: Any, wanted: int) -> tuple[list[dict[str, Any]], bool]:
+    found: list[dict[str, Any]] = []
+    cursor: dict[str, Any] | None = None
+    for _ in range(_FOLDED_SCAN_PAGES):
+        page = repo.list_notices(
+            limit=_ATTENTION_NOTICE_LIMIT,
+            status="unresolved",
+            kinds=FOLDED_WHILE_STALLED,
+            before=cursor["created_at"] if cursor else None,
+            before_id=cursor["id"] if cursor else None,
+        )
+        context = _NoticeContext(repo, page)
+        found += [item for item in (context.attention_item(r) for r in page) if not is_folded_while_stalled(item)]
+        if len(found) >= wanted or len(page) < _ATTENTION_NOTICE_LIMIT:
+            return found, True
+        cursor = page[-1]
+    return found, False
+
+
 def _action_lane(repo: Any, conditions: list[LiveCondition]) -> tuple[list[Any], bool]:
     limit = _ATTENTION_NOTICE_LIMIT
     stalled = any(c.kind in STALLED_KINDS for c in conditions)
     kinds = ACTION_NOTICE_KINDS - FOLDED_WHILE_STALLED if stalled else ACTION_NOTICE_KINDS
     rows = repo.list_notices(limit=limit + 1, status="unresolved", kinds=kinds)
-    folded = repo.list_notices(limit=limit + 1, status="unresolved", kinds=FOLDED_WHILE_STALLED) if stalled else []
-    context = _NoticeContext(repo, rows + folded)
-    unlinked = [item for item in (context.attention_item(r) for r in folded) if not is_folded_while_stalled(item)]
-    candidates = [context.attention_item(r) for r in rows] + unlinked
+    context = _NoticeContext(repo, rows)
+    candidates = [context.attention_item(r) for r in rows]
+    complete = True
+    if stalled:
+        unlinked, complete = _unlinked_purchase_notices(repo, limit + 1)
+        candidates += unlinked
     candidates.sort(key=lambda item: item["created_at"], reverse=True)
-    notices = candidates[:limit]
     items = [
         live_condition_view(item) if isinstance(item, LiveCondition) else item
-        for item in attention_queue(conditions, notices)
+        for item in attention_queue(conditions, candidates[:limit])
     ]
-    return items, len(candidates) > limit or (len(folded) > limit and bool(unlinked))
+    return items, len(candidates) > limit or not complete
 
 
 def _activity_lane(repo: Any, since: datetime, muted_kinds: Sequence[str] = ()) -> tuple[list[dict[str, Any]], bool]:
