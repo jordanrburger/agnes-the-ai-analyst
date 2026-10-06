@@ -959,3 +959,95 @@ def test_a_summary_matches_by_file_stem_alone(repo, pg_engine_with_schema):
             )
         )
     assert repo.ingest_status()["duplicate_summaries"] == 1
+
+
+def _rows(engine, table: str, key: str) -> int:
+    with engine.connect() as conn:
+        return conn.execute(sa.text(f"select count(*) from {table} where session_file = :k"), {"k": key}).scalar_one()
+
+
+def test_a_file_replaces_hashed_telemetry_usage_but_not_a_named_one(repo):
+    repo.append(
+        [
+            make_event("claude_code", "s1", "u:h:" + "a" * 32, "usage", T0, model="m", input_tokens=5),
+            make_event("claude_code", "s1", "u:sub1", "usage", T0, model="m", input_tokens=7, agent="general-purpose"),
+        ],
+        source="telemetry",
+        received_at=T0,
+    )
+    [result] = repo.append(
+        [make_event("claude_code", "s1", "u:req9", "usage", T0, model="m", input_tokens=5)],
+        source="file",
+        received_at=T0,
+        drop_hashed_usage=True,
+    )
+    assert result.changed
+    assert sorted(e["event_key"] for e in repo.events(result.session_id)) == ["u:req9", "u:sub1"]
+
+
+def test_hashed_usage_stays_when_the_file_brings_none(repo):
+    repo.append(
+        [make_event("claude_code", "s1", "u:h:" + "b" * 32, "usage", T0, model="m", input_tokens=5)],
+        source="telemetry",
+        received_at=T0,
+    )
+    [result] = repo.append(
+        [make_event("claude_code", "s1", "p:1", "prompt", T0, content="hi")],
+        source="file",
+        received_at=T0,
+        drop_hashed_usage=True,
+    )
+    assert sorted(e["event_key"] for e in repo.events(result.session_id)) == ["p:1", "u:h:" + "b" * 32]
+
+
+def test_a_files_own_hashed_usage_is_never_dropped(repo):
+    key = "u:h:" + "c" * 32
+    usage = [make_event("claude_code", "s1", key, "usage", T0, model="m", input_tokens=5)]
+    repo.append(usage, source="file", received_at=T0)
+    [result] = repo.append(usage, source="file", received_at=T0, drop_hashed_usage=True)
+    assert [e["event_key"] for e in repo.events(result.session_id)] == [key]
+
+
+def test_adopting_a_key_clears_the_old_projection_and_moves_its_annotation(repo, pg_engine_with_schema):
+    repo.append(_turn("a1"), source="telemetry", received_at=T0)
+    sid = repo.find("claude_code", "a1")["id"]
+    repo.reserve_legacy_key(sid, "telemetry/a1.jsonl", "telemetry/x-a1.jsonl")
+    _projected(pg_engine_with_schema, "telemetry/a1.jsonl")
+    with pg_engine_with_schema.begin() as conn:
+        repo.mark_projected_in(conn, sid, 1)
+    assert repo.adopt_legacy_key(sid, "u1/a1.jsonl") == "u1/a1.jsonl"
+    session = repo.get(sid)
+    assert session["legacy_key"] == "u1/a1.jsonl" and session["projected_revision"] is None
+    for table in ("usage_session_summary", "usage_turns", "usage_events"):
+        assert _rows(pg_engine_with_schema, table, "telemetry/a1.jsonl") == 0
+    assert _rows(pg_engine_with_schema, "session_annotations", "u1/a1.jsonl") == 1
+    assert _rows(pg_engine_with_schema, "session_annotations", "telemetry/a1.jsonl") == 0
+
+
+def test_adopting_a_key_on_an_unprojected_session_just_sets_it(repo):
+    repo.append(_turn("a2"), source="telemetry", received_at=T0)
+    sid = repo.find("claude_code", "a2")["id"]
+    assert repo.adopt_legacy_key(sid, "u1/a2.jsonl") == "u1/a2.jsonl"
+    assert repo.get(sid)["legacy_key"] == "u1/a2.jsonl"
+    assert repo.adopt_legacy_key(sid, "u1/a2.jsonl") == "u1/a2.jsonl"
+
+
+def test_an_adopted_upload_key_is_kept_by_a_second_file(repo):
+    repo.append(_turn("a3"), source="telemetry", received_at=T0)
+    sid = repo.find("claude_code", "a3")["id"]
+    repo.adopt_legacy_key(sid, "u1/a3.jsonl")
+    assert repo.adopt_legacy_key(sid, "u2/a3.jsonl") == "u1/a3.jsonl"
+    assert repo.get(sid)["legacy_key"] == "u1/a3.jsonl"
+
+
+def test_adopting_a_taken_key_changes_nothing(repo):
+    repo.append(_turn("a4"), source="telemetry", received_at=T0)
+    repo.append(_turn("a5"), source="telemetry", received_at=T0)
+    one, two = repo.find("claude_code", "a4")["id"], repo.find("claude_code", "a5")["id"]
+    repo.adopt_legacy_key(one, "u1/shared.jsonl")
+    assert repo.adopt_legacy_key(two, "u1/shared.jsonl") is None
+    assert repo.get(two)["legacy_key"] is None
+
+
+def test_adopting_for_an_unknown_session_does_nothing(repo):
+    assert repo.adopt_legacy_key("gone", "u1/x.jsonl") is None

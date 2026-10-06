@@ -2128,6 +2128,31 @@ class UsagePgRepository:
             ).all()
         return [(r[0], r[1]) for r in rows]
 
+    def own_file_summaries(self, client: str, client_session_id: str) -> list[dict]:
+        base = "regexp_replace(session_file, '^.*/', '')"
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT session_file, user_id FROM usage_session_summary "
+                        "WHERE session_id = :sid AND origin IS NULL AND user_id IS NOT NULL AND ("
+                        f"(:client = 'claude_code' AND {base} = :name) OR "
+                        f"(:client = 'codex' AND starts_with({base}, 'rollout-') "
+                        f"AND right({base}, char_length(:suffix)) = :suffix)"
+                        ') ORDER BY session_file COLLATE "C"'
+                    ),
+                    {
+                        "sid": client_session_id,
+                        "client": client,
+                        "name": f"{client_session_id}.jsonl",
+                        "suffix": f"-{client_session_id}.jsonl",
+                    },
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(row) for row in rows]
+
     def session_ids_claimed_by_other_files(self, session_ids: Sequence[str], session_files: Sequence[str]) -> set[str]:
         ids = [i for i in dict.fromkeys(session_ids) if i]
         if not ids:
