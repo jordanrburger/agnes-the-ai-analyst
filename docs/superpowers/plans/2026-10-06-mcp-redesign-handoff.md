@@ -70,6 +70,23 @@ AGNES_GATES_PORT=8881 bash web/gates/serve.sh start   # ...and `stop` when done
 - Real servers worth trying with no credentials: **AWS Knowledge** (connects and returns 5 tools). A wrong token against **Stripe** exercises the retry path (401). Delete what you create afterwards.
 - Web changes need `corepack pnpm --dir web build` again; the Python server serves the built files.
 
+**Demo connections for My connections.** The page is empty on a fresh instance. Open any page of your dev server in the browser (signed in as the dev admin), paste this into the console, then open `/me/connections`. It registers three per-user sources: a token one, an OAuth one, and a token one that already has a stored token (so it shows Connected). Nothing here calls the vendors.
+
+```js
+const call = async (method, path, body) => {
+  const r = await fetch(path, { method, credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  return { status: r.status, json: await r.json().catch(() => null) }
+}
+const make = (name, url, auth_method) =>
+  call('POST', '/api/admin/mcp-sources', { name, transport: 'http', url, enabled: true, scope: 'per_user', auth_method })
+await make('demo_github', 'https://api.githubcopilot.com/mcp/', 'bearer')
+await make('demo_linear', 'https://mcp.linear.app/mcp', 'oauth')
+const stripe = await make('demo_stripe', 'https://mcp.stripe.com', 'bearer')
+await call('PUT', `/api/mcp/sources/${stripe.json.id}/my-secret`, { value: 'demo-token' })
+```
+
+Remove them with `DELETE /api/admin/mcp-sources/<id>` (ids come from `GET /api/admin/mcp-sources`). To see an expired or revoked-access card you have to stage it: let a stored OAuth token lapse (edit its `expires_at` in `mcp_user_oauth_tokens`), or grant a source to a group, store a token as a member of that group, then revoke the grant.
+
 ## 3. What PR #2881 contains
 
 Roughly 100 files, in two stages.
