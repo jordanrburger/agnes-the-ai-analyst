@@ -27,6 +27,9 @@
   screen.
 - The Library's **Artifacts** group is now called **Files**, so it is no
   longer confused with published Artifacts.
+- Your account at the foot of the sidebar no longer carries an **Admin**
+  badge, so your full name fits. The account menu still says you are an
+  admin.
 
 ### Added
 - **Search everything from one place.** The **Search** row in the sidebar, or
