@@ -1974,7 +1974,9 @@ async def reap_once(now: float | None = None) -> None:
                         logger.info("kai-sandbox %s: stopped after %.0f s paused", rec.id, now - rec.paused_at)
                     else:
                         status = await asyncio.to_thread(_inspect, cfg, rec)
-                        if status is not None:
+                        if status == STATE_RUNNING and await asyncio.to_thread(_pause_container, rec):
+                            logger.warning("kai-sandbox %s: stop failed; paused again, retrying next pass", rec.id)
+                        elif status is not None:
                             _adopt_status(rec, status, authoritative=True)
         except Exception:
             logger.warning("kai-sandbox %s: reaper pass failed", rec.id, exc_info=True)

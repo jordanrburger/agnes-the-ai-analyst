@@ -2030,3 +2030,28 @@ def test_capacity_evicts_a_stopped_sandbox_like_a_paused_one(gateway, tmp_path):
     _create(client)
     assert _create(client).status_code == 201
     assert "agnes-kaisbx-" + oldest not in fake.containers.by_name
+
+
+def test_a_failed_stop_pauses_again_and_retries_on_the_next_pass(gateway, tmp_path, monkeypatch):
+    client, fake, _envd, state_dir = gateway
+    _set_stop_after(tmp_path, 60)
+    sid = _create(client, timeout=1).json()["sandboxID"]
+    now = time.time() + 5
+    _run(gw.reap_once(now))
+    container = fake.containers.by_name["agnes-kaisbx-" + sid]
+    paused_at = json.loads((state_dir / f"{sid}.json").read_text())["paused_at"]
+    real_stop = container.stop
+
+    def _stop_once(timeout=None):
+        monkeypatch.setattr(container, "stop", real_stop)
+        raise docker.errors.APIError("stop refused", response=_Resp(500))
+
+    monkeypatch.setattr(container, "stop", _stop_once)
+    _run(gw.reap_once(now + 100))
+    assert container.status == "paused"
+    assert gw._registry[sid].state == "paused"
+    assert gw._registry[sid].paused_at == paused_at
+
+    _run(gw.reap_once(now + 105))
+    assert container.status == "exited"
+    assert json.loads((state_dir / f"{sid}.json").read_text())["state"] == "stopped"

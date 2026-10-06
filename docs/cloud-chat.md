@@ -1363,7 +1363,7 @@ last turn, 20 paused sandboxes at `KAI_SANDBOX_MEM_LIMIT=1g` can still hold
 20 GB, so size it against the host.
 
 `curl -s http://apps-runner:8600/e2b/readyz` carries
-`"sandboxes": {"running", "paused", "max_total"}`, and `agnes doctor` prints
+`"sandboxes": {"running", "paused", "stopped", "spares", "max_total"}`, and `agnes doctor` prints
 the same counts under *Local chat sandboxes* (a warning at the limit).
 
 **Network.** The bridge is not `internal`: the sandbox reaches the LLM broker
