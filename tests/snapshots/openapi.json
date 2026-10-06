@@ -273,6 +273,313 @@
         "title": "AccessList",
         "type": "object"
       },
+      "AccessRequestCreate": {
+        "properties": {
+          "message": {
+            "default": "",
+            "description": "Optional note for the owner, at most 1000 characters.",
+            "title": "Message",
+            "type": "string"
+          },
+          "share_id": {
+            "description": "The share id of the link that could not be opened.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Share Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "share_id"
+        ],
+        "title": "AccessRequestCreate",
+        "type": "object"
+      },
+      "AccessRequestCreated": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "declined",
+              "resolved",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "created_at"
+        ],
+        "title": "AccessRequestCreated",
+        "type": "object"
+      },
+      "AccessRequestDecided": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "granted_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted Level"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "declined",
+              "resolved",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "status",
+          "created_at"
+        ],
+        "title": "AccessRequestDecided",
+        "type": "object"
+      },
+      "AccessRequestDecision": {
+        "properties": {
+          "decision": {
+            "enum": [
+              "approve",
+              "decline"
+            ],
+            "title": "Decision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "AccessRequestDecision",
+        "type": "object"
+      },
+      "AccessRequestItem": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "artifact_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Title"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "requester": {
+            "$ref": "#/components/schemas/AccessRequester"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "declined",
+              "resolved",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "requester",
+          "message",
+          "status",
+          "created_at"
+        ],
+        "title": "AccessRequestItem",
+        "type": "object"
+      },
+      "AccessRequestList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AccessRequestItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AccessRequestList",
+        "type": "object"
+      },
+      "AccessRequestMine": {
+        "properties": {
+          "reader_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Url"
+          },
+          "request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessRequestRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "form",
+              "pending",
+              "declined",
+              "has_access"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "AccessRequestMine",
+        "type": "object"
+      },
+      "AccessRequestRef": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "created_at"
+        ],
+        "title": "AccessRequestRef",
+        "type": "object"
+      },
+      "AccessRequester": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "AccessRequester",
+        "type": "object"
+      },
       "AccessSharing": {
         "properties": {
           "everyone": {
@@ -3603,7 +3910,7 @@
                 "type": "null"
               }
             ],
-            "description": "The content system this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest.",
+            "description": "The content system this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. Must be a document type; a writing style goes in writing_style.",
             "title": "Content System"
           },
           "design_system": {
@@ -3769,6 +4076,18 @@
               }
             ],
             "title": "Visibility"
+          },
+          "writing_style": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The writing style this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. Must be a writing style; a document type goes in content_system.",
+            "title": "Writing Style"
           }
         },
         "title": "ArtifactCreate",
@@ -4716,6 +5035,17 @@
               }
             ],
             "title": "Visibility"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
           }
         },
         "required": [
@@ -5904,6 +6234,17 @@
               }
             ],
             "title": "Webhook Count"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
           }
         },
         "required": [
@@ -6590,6 +6931,17 @@
               }
             ],
             "title": "Visibility"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
           }
         },
         "required": [
@@ -7802,6 +8154,28 @@
               }
             ],
             "title": "Title"
+          },
+          "writing_style_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Digest"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
           }
         },
         "required": [
@@ -8246,6 +8620,28 @@
               }
             ],
             "title": "Versions Url"
+          },
+          "writing_style_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Digest"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
           }
         },
         "required": [
@@ -11030,6 +11426,28 @@
             ],
             "title": "Count"
           },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
           "line": {
             "anyOf": [
               {
@@ -11056,6 +11474,17 @@
             "title": "Message",
             "type": "string"
           },
+          "observed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed"
+          },
           "phrase": {
             "anyOf": [
               {
@@ -11081,6 +11510,17 @@
           "severity": {
             "title": "Severity",
             "type": "string"
+          },
+          "suggestion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestion"
           },
           "words": {
             "anyOf": [
@@ -11120,6 +11560,19 @@
             ],
             "description": "Whether an earlier version of the document exists, when known.",
             "title": "Has Earlier Version"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z]{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ISO 639-1 language of the draft (e.g. 'en'); used by writing-style checks. Not detected automatically.",
+            "title": "Language"
           },
           "markdown": {
             "description": "The Markdown source of the draft.",
@@ -11168,6 +11621,17 @@
             "title": "Draft Sha256",
             "type": "string"
           },
+          "effective_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Language"
+          },
           "findings": {
             "items": {
               "$ref": "#/components/schemas/CheckFinding"
@@ -11182,6 +11646,31 @@
           "notice": {
             "title": "Notice",
             "type": "string"
+          },
+          "segmenter_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segmenter Version"
+          },
+          "skipped_checks": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Checks"
           },
           "source": {
             "title": "Source",
@@ -12288,6 +12777,10 @@
             "title": "Brief",
             "type": "string"
           },
+          "content_kind": {
+            "title": "Content Kind",
+            "type": "string"
+          },
           "digest": {
             "title": "Digest",
             "type": "string"
@@ -12322,6 +12815,7 @@
             "type": "string"
           },
           "sections": {
+            "default": [],
             "items": {
               "$ref": "#/components/schemas/ContentSystemSection"
             },
@@ -12347,12 +12841,12 @@
         "required": [
           "ref",
           "kind",
+          "content_kind",
           "title",
           "purpose",
           "publisher",
           "provenance",
           "digest",
-          "sections",
           "payload",
           "brief",
           "notice"
@@ -12416,6 +12910,48 @@
         "title": "ContentSystemEntry",
         "type": "object"
       },
+      "ContentSystemImportExamplesResponse": {
+        "properties": {
+          "conflicts": {
+            "description": "Example slugs whose artifact has a later version or is trashed or final; left untouched.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Conflicts",
+            "type": "array"
+          },
+          "imported": {
+            "description": "Example slugs published as new artifacts by this call.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Imported",
+            "type": "array"
+          },
+          "skipped": {
+            "description": "Example slugs already imported and unchanged.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "updated": {
+            "description": "Example slugs whose artifact was still the imported version and got the shipped text as a new version.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Updated",
+            "type": "array"
+          }
+        },
+        "required": [
+          "imported",
+          "skipped"
+        ],
+        "title": "ContentSystemImportExamplesResponse",
+        "type": "object"
+      },
       "ContentSystemList": {
         "properties": {
           "content_systems": {
@@ -12457,6 +12993,10 @@
       },
       "ContentSystemSummary": {
         "properties": {
+          "content_kind": {
+            "title": "Content Kind",
+            "type": "string"
+          },
           "digest": {
             "title": "Digest",
             "type": "string"
@@ -12482,6 +13022,7 @@
             "type": "string"
           },
           "sections": {
+            "default": [],
             "items": {
               "$ref": "#/components/schemas/ContentSystemSection"
             },
@@ -12507,12 +13048,12 @@
         "required": [
           "ref",
           "kind",
+          "content_kind",
           "title",
           "purpose",
           "publisher",
           "provenance",
-          "digest",
-          "sections"
+          "digest"
         ],
         "title": "ContentSystemSummary",
         "type": "object"
@@ -30257,6 +30798,17 @@
               }
             ],
             "title": "Visibility"
+          },
+          "writing_style": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style"
           }
         },
         "title": "PublishFileBody",
@@ -30311,6 +30863,17 @@
               }
             ],
             "title": "Visibility"
+          },
+          "writing_style": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style"
           }
         },
         "required": [
@@ -42078,7 +42641,7 @@
                 "type": "null"
               }
             ],
-            "description": "The content system this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's content system (re-verified against its pinned digest); null removes it; a value replaces it.",
+            "description": "The content system this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's content system (re-verified against its pinned digest); null removes it; a value replaces it. Must be a document type.",
             "title": "Content System"
           },
           "design_system": {
@@ -42198,6 +42761,18 @@
               }
             ],
             "title": "Title"
+          },
+          "writing_style": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The writing style this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's writing style (re-verified against its pinned digest); null removes it; a value replaces it. Must be a writing style.",
+            "title": "Writing Style"
           }
         },
         "required": [
@@ -48309,7 +48884,7 @@
     },
     "/agents/schedules": {
       "get": {
-        "description": "Schedules \u2014 what the caller has scheduled, and how it has been going.\n\nThe second tab on /agents. The builder answers \"what should this agent\nbe\"; this answers \"what has been happening\", which is a different question\nasked at a different time, and \u2014 unlike the builder \u2014 one that spans every\nagent at once. Someone arriving in the morning asks \"did anything break\novernight\", not \"how is agent number four\".\n\nSERVER-RENDERED from `app.services.agent_activity.owner_schedules`, the\nsame assembly `GET /api/v1/agent-schedules` serves, so the first paint is\nalready the answer rather than a spinner over a fetch. Run history for one\nschedule loads on demand when a row is opened (`agent_schedules.js`), which\nis the only part that is worth a round trip.",
+        "description": "Schedules \u2014 what the caller has scheduled, and how it has been going.\n\nThe second tab on /agents. The builder answers \"what should this agent\nbe\"; this answers \"what has been happening\", which is a different question\nasked at a different time, and \u2014 unlike the builder \u2014 one that spans every\nagent at once. Someone arriving in the morning asks \"did anything break\novernight\", not \"how is agent number four\".\n\nSERVER-RENDERED from `app.services.agent_activity.owner_schedules`, the\nsame assembly `GET /api/v1/agent-schedules` serves, so the first paint is\nalready the answer rather than a spinner over a fetch. Run history for one\nschedule loads on demand when a row is opened (`agent_schedules.js`), which\nis the only part that is worth a round trip.\n\nA React build exists for this page (`web/src/routes/agents/schedules.tsx`)\nbut its `web/spa-routes.json` entry stays `spa: false`, so this Jinja\nhandler is still what answers `/agents/schedules` in production; the\n`/_legacy` mirror above is the pre-flip parity target every other route in\nthe manifest already carries (`test_spa_role_parity.py` forces every\nmanifest entry to `spa: True` and diffs it against this same handler).\nRedirect is an explicit 302, matching the SPA shell's own guard\n(`GUARDS[\"agent_profiles\"]`, `app/web/spa.py`) rather than\n`RedirectResponse`'s 307 default, so the two twins' status codes agree.",
         "operationId": "agents_activity_page_agents_schedules_get",
         "parameters": [
           {
@@ -51566,6 +52141,65 @@
         "summary": "Configure Instance",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/admin/content-systems/import-examples": {
+      "post": {
+        "description": "Publish the worked examples Agnes ships \u2014 one per document type plus the writing-style showcase.\n\nEach becomes an artifact owned by the calling admin, visible to everyone on the instance. Idempotent:\nan example whose newest version is the imported one is skipped, or updated when the shipped text\nchanged. An artifact that gained any later version is a conflict and is never touched. An interrupted\nearlier import is completed rather than duplicated. A second import running at the same time answers\n409 content_system_import_busy.",
+        "operationId": "import_content_system_examples_api_admin_content_systems_import_examples_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentSystemImportExamplesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "409": {
+            "description": "Another import is running; retry shortly."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Content System Examples",
+        "tags": [
+          "content-systems"
         ]
       }
     },
@@ -78629,6 +79263,326 @@
         ]
       }
     },
+    "/api/artifacts/access-requests": {
+      "get": {
+        "description": "Access requests for artifacts the caller owns; an Admin sees every\nartifact's. Pending requests whose requester already has access, was\ndeactivated, or whose artifact is in the bin are left out.",
+        "operationId": "list_access_requests_api_artifacts_access_requests_get",
+        "parameters": [
+          {
+            "description": "Only requests for this artifact.",
+            "in": "query",
+            "name": "artifact_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only requests for this artifact.",
+              "title": "Artifact Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "pending",
+              "enum": [
+                "pending",
+                "approved",
+                "declined",
+                "resolved",
+                "cancelled"
+              ],
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequestList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Access Requests",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "post": {
+        "description": "Ask the owner of the artifact behind a share link for Reader access.\n\nAnswers `201` for a new request and `200` with the existing one when a\nrequest from the caller is already pending. `404 not_found` when the link\nis not current or the caller may not ask (nothing about the artifact is\nrevealed), `409 request_declined_recently` inside the 7-day cooldown after\na decline, `422 message_too_long` past 1000 characters, `429\nquota_exceeded` past 150 requests a day.",
+        "operationId": "create_access_request_api_artifacts_access_requests_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessRequestCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequestCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Access Request",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/access-requests/mine": {
+      "get": {
+        "description": "The caller's own state for a share link: `form` (may ask), `pending`,\n`declined` (inside the cooldown) or `has_access` (with the `reader_url` to open). `404 not_found` when the\nlink is not current or the caller may not ask.",
+        "operationId": "my_access_request_state_api_artifacts_access_requests_mine_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "share_id",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Share Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequestMine"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "My Access Request State",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/access-requests/{request_id}/decision": {
+      "post": {
+        "description": "Approve or decline the request (owner or Admin).\n\n`approve` grants the requester Reader access: it adds one grant and keeps\nevery other. `decline` tells the requester once, neutrally, with no\nreviewer identity. `404 not_found` for anyone who may not decide, `409\nrequest_closed` when the request was already answered or is no longer\nopen, `409 audience_exceeded` when the artifact's audience rule forbids\nthe grant.",
+        "operationId": "decide_access_request_api_artifacts_access_requests__request_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessRequestDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequestDecided"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Access Request",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/by-share/{share_id}": {
       "get": {
         "description": "``{id, share_id, title, status, head_version, url}`` for the artifact\na reader link points at \u2014 only when the caller may read it.",
@@ -82741,6 +83695,32 @@
         ]
       }
     },
+    "/api/broker/agnes-foundation": {
+      "post": {
+        "description": "Forward the native sandbox's Streamable-HTTP MCP request to Agnes's foundation MCP server.\n\nGated on the ``foundation_mcp`` ticket scope, which no other broker route\naccepts. The request runs as the chat's own identity (a restricted\n``AgentPrincipal`` for a scope-limited agent session) with every\n``require_admin`` route closed to it.",
+        "operationId": "agnes_foundation_api_broker_agnes_foundation_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          }
+        },
+        "summary": "Agnes Foundation",
+        "tags": [
+          "broker"
+        ]
+      }
+    },
     "/api/broker/agnes-mcp": {
       "post": {
         "description": "Replay an MCP-subprocess request under the ticket's resolved identity.",
@@ -82847,7 +83827,7 @@
     },
     "/api/broker/data-apps.git/{slug}/{path}": {
       "get": {
-        "description": "Carry a sandbox's git traffic to a hosted app's repo.\n\nWithout this the authoring flow has no transport at all. The sandbox\nreaches Agnes only through the in-sandbox relay \u2014 `runner.py` rewrites\n`AGNES_SERVER` to it so \"the relay is the only thing that ever holds a\nreal credential\" \u2014 and the relay's `data_apps` ticket is confined by\n`_within_data_apps_prefix` to `/api/data-apps*`. A repo lives at\n`/data-apps.git/<slug>`, a different top-level prefix, so `git clone`\nfrom a sandbox was refused by the broker and (going direct) by the\nsandbox's own egress hook. Watched live: the agent fetched a credential,\nthen failed to clone by name, by hostname and by IP.\n\nUnlike its `{method, path, body}` siblings this is a **proxy**, not an\nenvelope replay: git speaks binary bodies and its own content types, and\nits first call is a GET. It is also the one broker route that attaches a\ncredential rather than an identity JWT \u2014 the git surface authenticates\nonly a `data-app-git:<slug>` PAT in basic auth (see\n`app/api/data_apps_git.py`). That token is minted per request and revoked\nin `finally`, so the sandbox never holds one and nothing outlives the\ncall.\n\nAuthorization is layered, not replaced: this route pins the slug to an app\nthe ticket's owner may reach, and the git surface then applies its own\nowner-or-admin check and its own scope-vs-slug pin. Bodies are buffered\n(an app repo is a scaffold, not a monorepo); a genuinely large push is a\nreason to revisit, not a reason to stream today.",
+        "description": "Carry a sandbox's git traffic to a hosted app's repo.\n\nWithout this the authoring flow has no transport at all. The sandbox\nreaches Agnes only through the in-sandbox relay \u2014 `runner.py` rewrites\n`AGNES_SERVER` to it so \"the relay is the only thing that ever holds a\nreal credential\" \u2014 and the relay's `data_apps` ticket is confined by\n`_within_data_apps_prefix` to `/api/data-apps*`. A repo lives at\n`/data-apps.git/<slug>`, a different top-level prefix, so `git clone`\nfrom a sandbox was refused by the broker and (going direct) by the\nsandbox's own egress hook. Watched live: the agent fetched a credential,\nthen failed to clone by name, by hostname and by IP.\n\nUnlike its `{method, path, body}` siblings this is a **proxy**, not an\nenvelope replay: git speaks binary bodies and its own content types, and\nits first call is a GET. It is also the one broker route that attaches a\ncredential rather than an identity JWT \u2014 the git surface authenticates\nonly a `data-app-git:<slug>` PAT in basic auth (see\n`app/api/data_apps_git.py`). That token is minted per request and revoked\nin `finally`, so the sandbox never holds one and nothing outlives the\ncall.\n\nAuthorization is layered, not replaced: this route pins the slug to an app\nthe session's user owns, admin or not, and the git surface then applies\nits own owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered\n(an app repo is a scaffold, not a monorepo); a genuinely large push is a\nreason to revisit, not a reason to stream today.",
         "operationId": "broker_data_apps_git_get",
         "parameters": [
           {
@@ -82901,7 +83881,7 @@
         ]
       },
       "post": {
-        "description": "Carry a sandbox's git traffic to a hosted app's repo.\n\nWithout this the authoring flow has no transport at all. The sandbox\nreaches Agnes only through the in-sandbox relay \u2014 `runner.py` rewrites\n`AGNES_SERVER` to it so \"the relay is the only thing that ever holds a\nreal credential\" \u2014 and the relay's `data_apps` ticket is confined by\n`_within_data_apps_prefix` to `/api/data-apps*`. A repo lives at\n`/data-apps.git/<slug>`, a different top-level prefix, so `git clone`\nfrom a sandbox was refused by the broker and (going direct) by the\nsandbox's own egress hook. Watched live: the agent fetched a credential,\nthen failed to clone by name, by hostname and by IP.\n\nUnlike its `{method, path, body}` siblings this is a **proxy**, not an\nenvelope replay: git speaks binary bodies and its own content types, and\nits first call is a GET. It is also the one broker route that attaches a\ncredential rather than an identity JWT \u2014 the git surface authenticates\nonly a `data-app-git:<slug>` PAT in basic auth (see\n`app/api/data_apps_git.py`). That token is minted per request and revoked\nin `finally`, so the sandbox never holds one and nothing outlives the\ncall.\n\nAuthorization is layered, not replaced: this route pins the slug to an app\nthe ticket's owner may reach, and the git surface then applies its own\nowner-or-admin check and its own scope-vs-slug pin. Bodies are buffered\n(an app repo is a scaffold, not a monorepo); a genuinely large push is a\nreason to revisit, not a reason to stream today.",
+        "description": "Carry a sandbox's git traffic to a hosted app's repo.\n\nWithout this the authoring flow has no transport at all. The sandbox\nreaches Agnes only through the in-sandbox relay \u2014 `runner.py` rewrites\n`AGNES_SERVER` to it so \"the relay is the only thing that ever holds a\nreal credential\" \u2014 and the relay's `data_apps` ticket is confined by\n`_within_data_apps_prefix` to `/api/data-apps*`. A repo lives at\n`/data-apps.git/<slug>`, a different top-level prefix, so `git clone`\nfrom a sandbox was refused by the broker and (going direct) by the\nsandbox's own egress hook. Watched live: the agent fetched a credential,\nthen failed to clone by name, by hostname and by IP.\n\nUnlike its `{method, path, body}` siblings this is a **proxy**, not an\nenvelope replay: git speaks binary bodies and its own content types, and\nits first call is a GET. It is also the one broker route that attaches a\ncredential rather than an identity JWT \u2014 the git surface authenticates\nonly a `data-app-git:<slug>` PAT in basic auth (see\n`app/api/data_apps_git.py`). That token is minted per request and revoked\nin `finally`, so the sandbox never holds one and nothing outlives the\ncall.\n\nAuthorization is layered, not replaced: this route pins the slug to an app\nthe session's user owns, admin or not, and the git surface then applies\nits own owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered\n(an app repo is a scaffold, not a monorepo); a genuinely large push is a\nreason to revisit, not a reason to stream today.",
         "operationId": "broker_data_apps_git_post",
         "parameters": [
           {
@@ -87498,6 +88478,25 @@
         "operationId": "list_content_systems_api_content_systems_get",
         "parameters": [
           {
+            "description": "Only document types or only styles.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(structure|style)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only document types or only styles.",
+              "title": "Kind"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -87573,7 +88572,7 @@
     },
     "/api/content-systems/check": {
       "post": {
-        "description": "Lint a Markdown draft against a content system's structure.\n\nDeterministic, no model. The result describes the Markdown source, never\nthe published artifact, and nothing about the draft is stored.",
+        "description": "Lint a Markdown draft against a content system: a document type's structure or a writing style's limits.\n\nThe ref's kind picks the check; pass ``language`` for style checks. Deterministic, no model. The result describes the Markdown source, never\nthe published artifact, and nothing about the draft is stored.",
         "operationId": "check_draft_api_content_systems_check_post",
         "parameters": [
           {

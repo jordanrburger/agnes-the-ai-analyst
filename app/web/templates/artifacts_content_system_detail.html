@@ -16,7 +16,7 @@
 
 {% block page %}
 <div class="artifacts-content-system-page">
-  <p class="csg-note csg-use" id="cs-use">Use it: <code>agnes artifact create … --content-system {{ ref }}</code>, or ask your agent to publish with this content system.</p>
+  <p class="csg-note csg-use" id="cs-use">Use it: <code>agnes artifact create … --{% if is_style %}writing-style{% else %}content-system{% endif %} {{ ref }}</code>, or ask your agent to publish with this {% if is_style %}writing style{% else %}document type{% endif %}.</p>
   {% if latest_ref %}
   <p class="csg-note" id="cs-older-version">This is an older version. The worked example belongs to the latest version, <a href="/artifacts/content-systems/{{ latest_link }}">{{ latest_ref }}</a>.</p>
   {% endif %}
@@ -36,6 +36,54 @@
     {% if cs.when_to_use %}<h3>When to use</h3><p>{{ cs.when_to_use }}</p>{% endif %}
     {% if cs.when_not_to_use %}<h3>Not for</h3><p>{{ cs.when_not_to_use }}</p>{% endif %}
 
+    {% if is_style %}
+    {% if cs.languages %}<h3>Languages</h3><p>{{ cs.languages | join(', ') }}</p>{% endif %}
+    <h3>Limits</h3>
+    <ul>
+      {% if cs.sentence.max_words_in_lists %}<li>Sentences in lists: up to {{ cs.sentence.max_words_in_lists }} words.</li>{% endif %}
+      {% if cs.sentence.max_words_in_paragraphs %}<li>Sentences in paragraphs: up to {{ cs.sentence.max_words_in_paragraphs }} words.</li>{% endif %}
+      {% if cs.paragraph and cs.paragraph.max_sentences %}<li>Paragraphs: up to {{ cs.paragraph.max_sentences }} sentences.</li>{% endif %}
+    </ul>
+    {% if cs.advisory %}<p>Advisory checks: {{ cs.advisory | join(', ') }}.</p>{% endif %}
+    <h3>Rules</h3>
+    <ul>{% for r in cs.rules %}<li>{{ r }}</li>{% endfor %}</ul>
+    {% if cs.avoid %}
+    <h3>Avoid</h3>
+    <table class="csg-table">
+      <thead><tr><th>Avoid</th><th>Use</th></tr></thead>
+      <tbody>{% for a in cs.avoid %}<tr><td>{{ a.text }}</td><td>{{ a.use }}</td></tr>{% endfor %}</tbody>
+    </table>
+    {% endif %}
+    {% if cs.examples %}
+    <h3>Before and after</h3>
+    <table class="csg-table">
+      <thead><tr><th>Before</th><th>After</th></tr></thead>
+      <tbody>{% for e in cs.examples %}<tr><td>{{ e.before }}</td><td>{{ e.after }}</td></tr>{% endfor %}</tbody>
+    </table>
+    {% endif %}
+    {% if cs.checklist %}
+    <h3>Checklist</h3>
+    <ul>{% for item in cs.checklist %}<li>{{ item }}</li>{% endfor %}</ul>
+    {% endif %}
+    <h3>How it combines with a document type</h3>
+    <ul id="cs-precedence">{% for rule in precedence_rules %}<li>{{ rule }}</li>{% endfor %}</ul>
+    {% if builtin %}
+    <h3>Showcase</h3>
+    {% if showcase %}
+    {% if showcase_url %}
+    <p class="csg-note" id="cs-showcase-note">This is one article written in this style. <a id="cs-showcase-artifact-link" href="{{ showcase_url }}">Open the showcase artifact on this style</a> to compare every style side by side.</p>
+    {% else %}
+    <p class="csg-note" id="cs-showcase-note">This is one article written in this style. The full switcher showcase, with every style side by side, becomes available as an artifact after an administrator imports the worked examples.</p>
+    {% endif %}
+    <div class="csg-example" id="cs-showcase-doc"></div>
+    <details class="csg-raw">
+      <summary>Show the Markdown</summary>
+      <pre id="cs-showcase-src">{{ showcase }}</pre>
+      {{ ds.button('Copy Markdown', variant='secondary', id='cs-showcase-copy', attrs='data-copy-target="cs-showcase-src"') }}
+    </details>
+    {% endif %}
+    {% endif %}
+    {% else %}
     {% if cs.method %}
     <h3>Method</h3>
     <ol>
@@ -82,12 +130,13 @@
     <h3>Variants</h3>
     <ul>{% for v in cs.variants %}<li><strong>{{ v.title }}.</strong> {{ v.when }}</li>{% endfor %}</ul>
     {% endif %}
+    {% endif %}
 
   </section>
 
   {% if example %}
   <section class="csg-section csg-tabpanel" id="cs-example-section">
-    <p class="csg-note">A worked example: a fictional company written in this content system.</p>
+    <p class="csg-note">A worked example: a fictional company written in this content system.{% if example_url %} <a id="cs-example-artifact-link" href="{{ example_url }}">Open the example artifact</a>.{% endif %}</p>
     <label class="csg-struct"><input type="checkbox" id="cs-struct-toggle" checked> Show structure</label>
     <div class="csg-example" id="cs-example-doc" data-sections="{{ cs.sections | tojson | forceescape }}"></div>
     <details class="csg-raw">

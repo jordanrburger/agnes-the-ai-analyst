@@ -7,7 +7,7 @@ import importlib.util
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -20,6 +20,9 @@ RED = "RED"
 AMBER = "AMBER"
 GREEN = "GREEN"
 TELEMETRY_STATUS = {GREEN: "info", AMBER: "warning", RED: "error"}
+SLACK_EMOJI = {GREEN: "🟢", AMBER: "🟠", RED: "🔴"}
+DIGEST_PREFIX = "sha256:"
+SHORT_HASH = 12
 
 CLASS_REGRESSION = "product regression"
 CLASS_IN_PRODUCTION = "already in production"
@@ -97,6 +100,7 @@ class Candidate:
     digest: str
     commit: str
     run_url: str
+    commit_url: str = ""
 
 
 @dataclass(frozen=True)
@@ -301,22 +305,34 @@ def _slack_text(text: str) -> str:
     return slack.escape(summ.scanner.redact(text))
 
 
+def short_digest(digest: str) -> str:
+    if digest.startswith(DIGEST_PREFIX):
+        return DIGEST_PREFIX + digest[len(DIGEST_PREFIX) :][:SHORT_HASH]
+    return digest[:SHORT_HASH]
+
+
 def render_slack(
-    verdict: Verdict, candidate: Candidate, baseline: Baseline | None, *, max_items: int
+    verdict: Verdict,
+    candidate: Candidate,
+    baseline: Baseline | None,
+    *,
+    max_items: int,
+    colours: Mapping[str, str],
 ) -> dict[str, Any]:
-    headline = f"RC nightly {candidate.night}: {verdict.colour}"
-    sections = [
-        (
-            f"*{_slack_text(headline)}*\n"
-            f"Candidate `{_slack_text(candidate.tag)}` · `{_slack_text(candidate.digest)}` · "
-            f"{slack.link(candidate.run_url, 'night run')}"
-        ),
-        _slack_text(
-            f"Tests {verdict.passed}/{verdict.total} passed · {len(verdict.of(CLASS_REGRESSION))} regressions · "
-            f"{len(verdict.of(CLASS_IN_PRODUCTION))} already in production · "
-            f"{len(verdict.of(CLASS_NOT_COMPARED))} not compared · {len(verdict.known_failing)} known"
-        ),
+    headline = _slack_text(f"{SLACK_EMOJI[verdict.colour]} RC nightly {candidate.night}: {verdict.colour}")
+    fields = [
+        slack.field("Status", f"*{_slack_text(verdict.colour)}*"),
+        slack.field("Night", _slack_text(candidate.night)),
+        slack.field("Candidate", f"`{_slack_text(candidate.tag)}`"),
+        slack.field("Digest", f"`{_slack_text(short_digest(candidate.digest))}`"),
+        slack.field("Commit", slack.link(candidate.commit_url, candidate.commit[:SHORT_HASH])),
+        slack.field("Tests", _slack_text(f"{verdict.passed}/{verdict.total} passed")),
+        slack.field("Regressions", str(len(verdict.of(CLASS_REGRESSION)))),
+        slack.field("In production", str(len(verdict.of(CLASS_IN_PRODUCTION)))),
+        slack.field("Not compared", str(len(verdict.of(CLASS_NOT_COMPARED)))),
+        slack.field("Known", str(len(verdict.known_failing))),
     ]
+    sections: list[str] = []
     if baseline is None or baseline.cases is None:
         sections.append(
             _slack_text(f"No baseline result tonight: no failure was compared with the baseline. {NO_BASELINE_VERDICT}")
@@ -332,7 +348,8 @@ def render_slack(
             sections.append(
                 f"*{_slack_text(cls.capitalize())}*\n" + "\n".join(_capped(items, max_items, "• … and {n} more"))
             )
-    return slack.message(headline, sections)
+    sections.append(slack.link(candidate.run_url, "night run"))
+    return slack.message(headline, sections, colour=colours[verdict.colour], fields=fields)
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:
@@ -427,6 +444,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--candidate-digest", required=True)
     parser.add_argument("--candidate-commit", required=True)
     parser.add_argument("--run-url", required=True)
+    parser.add_argument("--commit-url", required=True, help="link to the candidate commit")
+    parser.add_argument("--slack-green", required=True, type=slack.hex_colour, help="#RRGGBB bar of a GREEN night")
+    parser.add_argument("--slack-amber", required=True, type=slack.hex_colour, help="#RRGGBB bar of an AMBER night")
+    parser.add_argument("--slack-red", required=True, type=slack.hex_colour, help="#RRGGBB bar of a RED night")
     parser.add_argument("--tests-result", required=True, help="needs.tests.result")
     parser.add_argument("--tests-dir", required=True, type=Path, help="the downloaded tests artifact")
     parser.add_argument("--baseline-dir", type=Path, help="the downloaded artifact of tonight's baseline run")
@@ -446,7 +467,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         digest=args.candidate_digest,
         commit=args.candidate_commit,
         run_url=args.run_url,
+        commit_url=args.commit_url,
     )
+    colours = {GREEN: args.slack_green, AMBER: args.slack_amber, RED: args.slack_red}
     try:
         baseline = load_baseline(args.baseline_dir, args.baseline_run_url, args.changed_files)
         verdict = evaluate(candidate, tests_result=args.tests_result, tests_dir=args.tests_dir, baseline=baseline)
@@ -480,7 +503,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         args.summary_out.write_text(summary, encoding="utf-8")
         args.slack_out.write_text(
-            json.dumps(render_slack(verdict, candidate, baseline, max_items=args.max_items)), encoding="utf-8"
+            json.dumps(render_slack(verdict, candidate, baseline, max_items=args.max_items, colours=colours)),
+            encoding="utf-8",
         )
         args.result_out.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
         if last_green is not None:

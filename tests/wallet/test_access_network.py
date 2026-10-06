@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import quote, quote_plus, urlsplit
 
 import httpx
+import httpx2
 import pytest
 
 from app.logging_config import _JSONFormatter, _RequestIdFilter
@@ -45,8 +46,8 @@ def _conn(token: str = TOKEN, max_receive_bytes: int = 4 * 1024 * 1024) -> Pinne
     return PinnedConnection(endpoint=MCP_ENDPOINT, token=token, timeout_s=10.0, max_receive_bytes=max_receive_bytes)
 
 
-def _asgi(fake: FakeApify) -> httpx.ASGITransport:
-    return httpx.ASGITransport(app=fake)
+def _asgi(fake: FakeApify) -> httpx2.ASGITransport:
+    return httpx2.ASGITransport(app=fake)
 
 
 def _public_dns(ip: str = "93.184.216.34"):
@@ -69,7 +70,7 @@ def test_pinned_transport_refuses_cross_origin_and_redirect():
     transport = PinnedOriginTransport("https://mcp.apify.com:443", 1024 * 1024, _asgi(fake))
 
     async def run():
-        async with httpx.AsyncClient(transport=transport, follow_redirects=False) as client:
+        async with httpx2.AsyncClient(transport=transport, follow_redirects=False) as client:
             with pytest.raises(DestinationRefused) as cross:
                 await client.get("https://evil.example/steal", headers={"Authorization": f"Bearer {TOKEN}"})
             assert cross.value.reason == "origin"
@@ -105,14 +106,14 @@ def test_dns_rebinding_to_private_address_refused(monkeypatch):
     def resolver(host, *args, **kwargs):
         return current["fn"](host, *args, **kwargs)
 
-    sent: list[httpx.Request] = []
+    sent: list[httpx2.Request] = []
 
     async def fake_network(self, request):
         sent.append(request)
-        return httpx.Response(200, headers={"content-type": "application/json"}, content=b"{}")
+        return httpx2.Response(200, headers={"content-type": "application/json"}, content=b"{}")
 
     monkeypatch.setattr(socket, "getaddrinfo", resolver)
-    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", fake_network)
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", fake_network)
 
     status, _ = _run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=1024))
     assert status == 200
@@ -150,13 +151,13 @@ def test_allowed_hosts_setting_does_not_relax_pinned_policy(monkeypatch):
 
     monkeypatch.setattr(instance_config, "get_value", permissive)
     monkeypatch.setattr(socket, "getaddrinfo", _public_dns("10.0.0.5"))
-    sent: list[httpx.Request] = []
+    sent: list[httpx2.Request] = []
 
     async def fake_network(self, request):
         sent.append(request)
-        return httpx.Response(200, content=b"{}")
+        return httpx2.Response(200, content=b"{}")
 
-    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", fake_network)
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", fake_network)
     with pytest.raises(DestinationRefused) as refused:
         _run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=1024))
     assert refused.value.reason == "address"
@@ -262,7 +263,7 @@ def test_sdk_logs_are_scrubbed_inside_credential_scope(caplog):
     async def broken():
         await asyncio.wait_for(mcp_client.list_tools_async({}, pinned=_conn(), inner=_asgi(sse_error)), timeout=1)
 
-    with pytest.raises(TimeoutError):
+    with pytest.raises(UpstreamFailure):
         _run(broken())
 
     with credential_scope([TOKEN]):
@@ -286,7 +287,8 @@ def test_sdk_logs_are_scrubbed_inside_credential_scope(caplog):
     assert TOKEN in caplog.text
 
 
-def test_purchase_containment_before_token_known(caplog):
+@pytest.mark.parametrize("client_module", [httpx, httpx2], ids=["httpx", "httpx2"])
+def test_purchase_containment_before_token_known(caplog, client_module):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             body = b'{"ok": true}'
@@ -305,11 +307,11 @@ def test_purchase_containment_before_token_known(caplog):
     thread.start()
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     caplog.set_level(logging.DEBUG)
-    caplog.set_level(logging.DEBUG, logger="httpx")
-    caplog.set_level(logging.DEBUG, logger="httpcore")
+    caplog.set_level(logging.DEBUG, logger=client_module.__name__)
+    caplog.set_level(logging.DEBUG, logger=client_module.__name__.replace("httpx", "httpcore"))
 
     async def fetch():
-        async with httpx.AsyncClient() as client:
+        async with client_module.AsyncClient() as client:
             return await client.get(url)
 
     try:
@@ -503,13 +505,13 @@ def _answer(ip: str):
 @pytest.mark.parametrize("ip", NON_PUBLIC_ADDRESSES)
 def test_every_non_public_address_class_refused(monkeypatch, ip):
     assert is_public_address(ip) is False
-    sent: list[httpx.Request] = []
+    sent: list[httpx2.Request] = []
 
     async def fake_network(self, request):
         sent.append(request)
-        return httpx.Response(200, content=b"{}")
+        return httpx2.Response(200, content=b"{}")
 
-    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", fake_network)
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", fake_network)
     monkeypatch.setattr(socket, "getaddrinfo", _answer(ip))
     with pytest.raises(DestinationRefused) as refused:
         _run(pinned_get(BALANCE_URL, TOKEN, timeout_s=5, max_bytes=1024))
@@ -537,7 +539,7 @@ def test_upstream_failure_carries_no_upstream_text():
     rpc_error = FakeApify(token=TOKEN, raw_sse={"tools/list": error_reply})
     with pytest.raises(UpstreamFailure) as second:
         _run(mcp_client.list_tools_async({}, pinned=_conn(), inner=_asgi(rpc_error)))
-    assert second.value.kind == "McpError"
+    assert second.value.kind == "MCPError"
     assert tail not in str(second.value) and tail not in repr(second.value)
     assert second.value.__context__ is None
 

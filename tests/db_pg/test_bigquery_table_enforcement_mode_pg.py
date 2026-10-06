@@ -459,3 +459,26 @@ def test_a_table_mode_change_queues_the_rebuild(bq, monkeypatch):
     r = _put(bq, "bq_t", {"description": "same mode"})
     assert r.status_code == 200, r.text
     assert calls == []
+
+
+def test_register_rechecks_the_gate_under_the_write_lease(bq, monkeypatch):
+    import contextlib
+
+    from app.api import admin
+    from src.repositories import table_registry_repo
+
+    real_lock = admin._registry_write_lock
+
+    @contextlib.contextmanager
+    def lock_after_a_concurrent_flip(table_id, *, bigquery):
+        _set_connection_mode("passthrough")
+        with real_lock(table_id, bigquery=bigquery):
+            yield
+
+    monkeypatch.setattr(admin, "_registry_write_lock", lock_after_a_concurrent_flip)
+
+    r = _register(bq, query_mode="materialized", source_query="SELECT 1")
+
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["reason"] == "passthrough_blocked_by_materialized"
+    assert table_registry_repo().get("bq_new") is None
