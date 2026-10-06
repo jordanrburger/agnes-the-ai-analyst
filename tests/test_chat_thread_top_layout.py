@@ -39,25 +39,15 @@ def test_chat_js_publishes_the_stacked_row_height():
 
 def test_the_narrow_rail_makes_the_body_the_flex_column_so_the_composer_stays_in_view():
     match = re.search(
-        r"@media \(max-width: 1024px\) \{\s*html\[data-ui-layout=\"rail\"\] body\.chat-page-body \{(.*?)\}\s*"
-        r"html\[data-ui-layout=\"rail\"\] body\.chat-page-body \.container \{(.*?)\}",
+        r"@media \(max-width: 1024px\) \{\s*html\[data-ui-layout=\"rail\"\] body\.chat-page-body \{([^}]*)\}\s*"
+        r"html\[data-ui-layout=\"rail\"\] body\.chat-page-body \.container \{([^}]*)\}",
         CSS,
-        re.DOTALL,
     )
     assert match, "the chat page's narrow-window rule is missing"
     body, container = match.groups()
     assert "display: flex" in body and "flex-direction: column" in body and "height: 100dvh" in body
     assert "flex: 1 1 auto" in container and "min-height: 0" in container and "height: auto" in container
-
-
-def test_the_narrow_rail_container_fills_the_width_instead_of_shrinking_to_its_content():
-    match = re.search(
-        r"@media \(max-width: 1024px\) \{.*?html\[data-ui-layout=\"rail\"\] body\.chat-page-body \.container \{(.*?)\}",
-        CSS,
-        re.DOTALL,
-    )
-    assert match, "the chat page's narrow-window container rule is missing"
-    assert "width: 100%" in match.group(1)
+    assert "width: 100%" in container
 
 
 def test_the_narrow_rail_pins_a_live_thread_shell_to_the_container_height():
