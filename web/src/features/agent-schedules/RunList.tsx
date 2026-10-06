@@ -1,4 +1,5 @@
 import { RowActions, type RowAction } from '../../patterns'
+import { StatusBadge, runStatusTone } from './StatusBadge'
 import type { AgentRun } from './types'
 
 export interface RunListProps {
@@ -88,29 +89,35 @@ function adminNote(run: AgentRun, isAdmin: boolean): string | null {
 
 export function RunList({ runs, isAdmin, onRetry }: RunListProps) {
   return (
-    <div className="act-runs-list">
+    <ul className="tw:flex tw:flex-col tw:gap-3">
       {runs.map((run) => {
+        const note = adminNote(run, isAdmin)
+        const text = runText(run)
+        const metrics = [duration(run.duration_ms), cost(run.cost_usd)].filter(Boolean)
         return (
-          <div key={run.id} className="act-run" data-run-id={run.id}>
-            <span className={'status-pill status-' + run.status}>{run.status}</span>
-            <span className="act-when">
+          <li key={run.id} className="tw:flex tw:flex-col tw:gap-1" data-run-id={run.id}>
+            <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+              <StatusBadge tone={runStatusTone(run.status)}>{run.status}</StatusBadge>
               {run.started_at ? (
                 <time dateTime={run.started_at}>{formatTime(run.started_at)}</time>
               ) : null}
-            </span>
-            <span className="act-run-num">{duration(run.duration_ms)}</span>
-            <span className="act-run-num">{cost(run.cost_usd)}</span>
-            <span className="act-run-sum">{runText(run)}</span>
-            <span className="act-run-tail">
+              {metrics.map((m) => (
+                <span key={m} className="tw:text-muted-foreground">
+                  {m}
+                </span>
+              ))}
+            </div>
+            {text ? <div className="tw:break-words">{text}</div> : null}
+            <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
               {run.cleared_by === 'later_success' && !run.asks_owner ? (
-                <span className="act-run-nolink">Cleared by a later run</span>
+                <span className="tw:text-muted-foreground">Cleared by a later run</span>
               ) : null}
-              {adminNote(run, isAdmin) ? <span>{adminNote(run, isAdmin)}</span> : null}
+              {note ? <span className="tw:text-muted-foreground">{note}</span> : null}
               <RowActions actions={runActions(run, isAdmin, onRetry)} />
-            </span>
-          </div>
+            </div>
+          </li>
         )
       })}
-    </div>
+    </ul>
   )
 }

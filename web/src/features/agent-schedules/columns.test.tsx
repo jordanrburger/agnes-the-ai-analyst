@@ -129,7 +129,7 @@ describe('last run column', () => {
         needs_attention: false,
       },
     })
-    expect(screen.getByText('failed')).toHaveClass('status-pill', 'status-danger')
+    expect(screen.getByText('failed')).toHaveAttribute('data-tone', 'danger')
   })
 })
 

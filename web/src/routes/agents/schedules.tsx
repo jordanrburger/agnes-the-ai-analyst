@@ -300,13 +300,13 @@ function AgentSchedulesRoute() {
         {runs.isError ? <div>Failed to load run history.</div> : null}
         {runs.data && runs.data.older.length > 0 ? (
           <>
-            <div className="act-runs-cap">
+            <div className="tw:text-sm tw:font-medium tw:text-muted-foreground">
               {runs.data.older.length === 1
                 ? 'Still asking for you — older than the runs below'
                 : `${runs.data.older.length} still asking for you — older than the runs below`}
             </div>
             <RunList runs={runs.data.older} isAdmin={bootstrap.user.is_admin} onRetry={retryOpen} />
-            <div className="act-runs-cap">Recent</div>
+            <div className="tw:text-sm tw:font-medium tw:text-muted-foreground">Recent</div>
           </>
         ) : null}
         <RunList

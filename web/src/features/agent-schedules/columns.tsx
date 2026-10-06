@@ -1,4 +1,5 @@
 import { RowActions, type Column, type RowAction } from '../../patterns'
+import { StatusBadge, runStatusTone } from './StatusBadge'
 import type { ScheduleRow } from './types'
 
 export function matchesFilter(s: ScheduleRow, filter: string): boolean {
@@ -68,20 +69,9 @@ function NextRun({ s }: { s: ScheduleRow }) {
       </>
     )
   }
-  if (!s.enabled) return <span className="muted">Paused</span>
-  if (s.agent_is_draft) return <span className="muted">Agent is a draft</span>
-  return <span className="muted">—</span>
-}
-
-const LAST_RUN_TONE: Record<string, string> = {
-  succeeded: 'success',
-  failed: 'danger',
-  running: 'info',
-  queued: 'info',
-  needs_input: 'warn',
-  needs_attention: 'warn',
-  cancelled: 'muted',
-  expired: 'warn',
+  if (!s.enabled) return <span className="tw:text-muted-foreground">Paused</span>
+  if (s.agent_is_draft) return <span className="tw:text-muted-foreground">Agent is a draft</span>
+  return <span className="tw:text-muted-foreground">—</span>
 }
 
 const DISPATCH_LABEL: Record<string, string> = {
@@ -92,10 +82,9 @@ const DISPATCH_LABEL: Record<string, string> = {
 
 function LastRun({ s }: { s: ScheduleRow }) {
   if (s.last_run) {
-    const tone = LAST_RUN_TONE[s.last_run.status] ?? 'muted'
     return (
       <>
-        <span className={'status-pill status-' + tone}>{s.last_run.status}</span>
+        <StatusBadge tone={runStatusTone(s.last_run.status)}>{s.last_run.status}</StatusBadge>
         {s.last_run.started_at ? (
           <time dateTime={s.last_run.started_at}>{formatTime(s.last_run.started_at)}</time>
         ) : null}
@@ -103,14 +92,13 @@ function LastRun({ s }: { s: ScheduleRow }) {
     )
   }
   if (s.last_dispatch_status) {
-    const tone = s.last_dispatch_status === 'failed_enqueue' ? 'danger' : 'muted'
     return (
-      <span className={'status-pill status-' + tone}>
+      <StatusBadge tone={s.last_dispatch_status === 'failed_enqueue' ? 'danger' : 'muted'}>
         {DISPATCH_LABEL[s.last_dispatch_status] ?? s.last_dispatch_status}
-      </span>
+      </StatusBadge>
     )
   }
-  return <span className="muted">Hasn't run yet</span>
+  return <span className="tw:text-muted-foreground">Hasn't run yet</span>
 }
 
 export const SCHEDULE_COLUMNS: Column<ScheduleRow>[] = [
@@ -128,7 +116,7 @@ export const SCHEDULE_COLUMNS: Column<ScheduleRow>[] = [
             {s.agent_name || s.agent_slug}
           </a>
         ) : (
-          <span className="muted">{s.agent_name || s.agent_id}</span>
+          <span className="tw:text-muted-foreground">{s.agent_name || s.agent_id}</span>
         )}
       </>
     ),
