@@ -21,7 +21,7 @@ import json
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 _METHODS = {"POST", "PUT", "PATCH"}
-_PREFIX = "/api/artifacts"
+_PREFIXES = ("/api/artifacts", "/api/mcp")
 _OVERHEAD = 1024 * 1024
 #: Worst common JSON-escaping growth over UTF-8 (a 2-byte char as ``\uXXXX``).
 _ESCAPE_FACTOR = 3
@@ -42,7 +42,7 @@ class ArtifactsBodyLimitMiddleware:
         if (
             scope["type"] != "http"
             or scope.get("method") not in _METHODS
-            or not (path == _PREFIX or path.startswith(_PREFIX + "/"))
+            or not any(path == prefix or path.startswith(prefix + "/") for prefix in _PREFIXES)
         ):
             await self.app(scope, receive, send)
             return

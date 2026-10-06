@@ -14059,8 +14059,8 @@ export interface paths {
          *     call.
          *
          *     Authorization is layered, not replaced: this route pins the slug to an app
-         *     the ticket's owner may reach, and the git surface then applies its own
-         *     owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
+         *     the session's user owns, admin or not, and the git surface then applies
+         *     its own owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
          *     (an app repo is a scaffold, not a monorepo); a genuinely large push is a
          *     reason to revisit, not a reason to stream today.
          */
@@ -14090,8 +14090,8 @@ export interface paths {
          *     call.
          *
          *     Authorization is layered, not replaced: this route pins the slug to an app
-         *     the ticket's owner may reach, and the git surface then applies its own
-         *     owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
+         *     the session's user owns, admin or not, and the git surface then applies
+         *     its own owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
          *     (an app repo is a scaffold, not a monorepo); a genuinely large push is a
          *     reason to revisit, not a reason to stream today.
          */
@@ -23164,7 +23164,11 @@ export interface paths {
         /** List Agent Memories */
         get: operations["list_agent_memories_api_v1_agents__agent_id__memories_get"];
         put?: never;
-        post?: never;
+        /**
+         * Create Agent Memory
+         * @description Add a note to an agent's notebook as its owner. It is active at once.
+         */
+        post: operations["create_agent_memory_api_v1_agents__agent_id__memories_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -37567,6 +37571,11 @@ export interface components {
             /** Content */
             content?: string | null;
         };
+        /** MemoryCreateRequest */
+        MemoryCreateRequest: {
+            /** Content */
+            content: string;
+        };
         /** MemoryDomainDetailResponse */
         MemoryDomainDetailResponse: {
             /** Color */
@@ -37663,6 +37672,18 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** MemoryListResponse */
+        MemoryListResponse: {
+            /** Data */
+            data: components["schemas"]["MemoryRow"][];
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** MemoryOverviewEntry */
         MemoryOverviewEntry: {
             /** Color */
@@ -37701,6 +37722,40 @@ export interface components {
             pending_review_count: number;
             /** Stack Entries */
             stack_entries: components["schemas"]["MemoryOverviewEntry"][];
+        };
+        /** MemoryRow */
+        MemoryRow: {
+            /** Activated At */
+            activated_at?: string | null;
+            /** Agent Id */
+            agent_id: string;
+            /** Archived At */
+            archived_at?: string | null;
+            /** Content */
+            content: string;
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Flags
+             * @default []
+             */
+            flags: {
+                [key: string]: unknown;
+            }[];
+            /** Id */
+            id: string;
+            /** In Budget */
+            in_budget?: boolean | null;
+            /** Origin */
+            origin?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Replaces Id */
+            replaces_id?: string | null;
+            /** Source Session Id */
+            source_session_id?: string | null;
+            /** Status */
+            status: string;
         };
         /** MemorySignalOut */
         MemorySignalOut: {
@@ -87723,7 +87778,58 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MemoryListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_agent_memory_api_v1_agents__agent_id__memories_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryRow"];
                 };
             };
             /** @description Not authenticated */
@@ -87821,7 +87927,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MemoryRow"];
                 };
             };
             /** @description Not authenticated */

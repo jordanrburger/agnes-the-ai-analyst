@@ -51,3 +51,27 @@ def test_mcp_tool_entity_lookup_reads_the_tool_registry(seeded_app):
     assert lookup.exists(tool_id, {}) is True
     assert lookup.exists("missing__tool", {}) is False
     assert lookup.not_found == "mcp_tool_not_found"
+
+
+def test_the_page_shows_existing_grants_from_an_endpoint_that_serves_them(seeded_app):
+    from pathlib import Path
+
+    from src.repositories import tool_registry_repo, user_groups_repo
+
+    tool_id = mk_mcp_tool()
+    group = user_groups_repo().create(name=f"grantees-{uuid.uuid4().hex[:6]}", description="g")
+    tool_registry_repo().add_grant(tool_id, group["id"])
+    client, hdr = seeded_app["client"], _auth(seeded_app["admin_token"])
+
+    listed = client.get(f"/api/admin/mcp-tools/{tool_id}/grants", headers=hdr)
+    assert listed.status_code == 200, listed.text
+    assert group["id"] in {row["group_id"] for row in listed.json()["grants"]}
+    detail = client.get(f"/api/admin/mcp-tools/{tool_id}", headers=hdr)
+    assert detail.status_code == 200, detail.text
+    assert group["id"] in {row["group_id"] for row in detail.json()["grant_rows"]}
+
+    page = Path("app/web/templates/admin_mcp_tool_grants.html").read_text(encoding="utf-8")
+    load = page[page.index("async function loadGroupsAndGrants") : page.index("function renderGroups")]
+    assert "fetch(GRANTS_API" not in load
+    assert "${TOOLS_API}/${encodeURIComponent(TOOL_ID)}" in load
+    assert "grant_rows" in load
