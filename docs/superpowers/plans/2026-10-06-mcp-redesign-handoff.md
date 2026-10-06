@@ -4,9 +4,12 @@ For whoever continues this. Written by Evgeniia Kuzina's Claude Code session on 
 
 ## Start here
 
-**Your job:** build the person-facing half of this redesign, **My connections** ([#3481](https://github.com/keboola/agnes-the-ai-analyst/issues/3481)), on top of the admin half that is already built in draft PR [#2881](https://github.com/keboola/agnes-the-ai-analyst/pull/2881) ([#2828](https://github.com/keboola/agnes-the-ai-analyst/issues/2828)). You can work without Evgeniia: the decisions that look like they need her have a default below. Use it, and write "chose the default for X" in the PR description. Ask her only when a default would be wrong or cannot be applied.
+**Your job has two parts, in this order.**
 
-**First hour**
+1. **Review the admin half with fresh eyes.** It is built in draft PR [#2881](https://github.com/keboola/agnes-the-ai-analyst/pull/2881) ([#2828](https://github.com/keboola/agnes-the-ai-analyst/issues/2828)) and has been through an independent UX pass and an independent regression pass, but Evgeniia is **not sure it is finished**. Use it as an admin and as a skeptic: connect a no-credentials server, try a wrong token, close the panel at every step, look at the list at a narrow width and in the empty state. Write down what feels unfinished, confusing or wrong in a comment on #2881. Fix small things on the branch; for anything bigger, say what you would change and why, and do not start it without agreeing it with Evgeniia. Section 5 lists what is already known and deliberately left, so you do not re-report it.
+2. **Build the person-facing half, My connections** ([#3481](https://github.com/keboola/agnes-the-ai-analyst/issues/3481)), on top of it. You can work without Evgeniia: the decisions that look like they need her have a default below. Use it, and write "chose the default for X" in the PR description. Ask her only when a default would be wrong or cannot be applied.
+
+**First hour** (for part 1; part 2 starts from step 5)
 
 1. Read sections 1, 3 and 7 of this file, then `changelog.d/2828-mcp-sources-catalog.md` (what users see).
 2. Run the app (section 2) and click through `/admin/mcp-sources` and `/me/connections` yourself, with one per-user token source and one per-user OAuth source registered (a dev admin sees every per-user source on My connections).
@@ -35,7 +38,7 @@ For whoever continues this. Written by Evgeniia Kuzina's Claude Code session on 
 |---|---|
 | Issue | [#2828](https://github.com/keboola/agnes-the-ai-analyst/issues/2828) Redesign MCP sources admin page |
 | Draft PR | [#2881](https://github.com/keboola/agnes-the-ai-analyst/pull/2881), branch `feat/mcp-sources-catalog` (do not rename it: renaming a PR head branch closes the PR) |
-| Admin side | **Built and verified, waiting for review.** Catalog, connect flow, list, Detail page, `server.public_url`. |
+| Admin side | **Built and tested, not signed off.** Catalog, connect flow, list, Detail page, `server.public_url`. Evgeniia is unsure it is finished; the first task is a fresh review (see Start here). |
 | My connections (`/me/connections`) | **Not started.** Tracked in [#3481](https://github.com/keboola/agnes-the-ai-analyst/issues/3481); scope and recommendation in section 7. |
 | PR state | Draft. Keep it draft until a human decides it is ready: main is production, and ready means "lands as-is once green". |
 | CI | The 2026-10-05 runs on this PR were **cancelled after exactly 15 minutes with no step started** (runners never picked the jobs up). Other branches ran fine on 10-06. The first push after this handover starts fresh runs; judge CI from those, not from the old ones. |
