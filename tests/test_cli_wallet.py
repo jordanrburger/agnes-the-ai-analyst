@@ -19,7 +19,7 @@ MANDATE = {
     "amount_usd": "5",
     "period": "none",
     "per_purchase_cap_usd": None,
-    "expires_at": "2026-10-09T00:00:00Z",
+    "expires_at": "2099-10-09T00:00:00Z",
     "status": "active",
     "revoked_by": None,
     "created_at": "2026-10-02T00:00:00Z",
@@ -826,6 +826,40 @@ def test_update_conflict_on_expiry_matches_within_an_hour_only():
     assert matched.exit_code == 0 and "Already applied" in matched.output
     missed, _g, _p = _conflict("--expires-in-days", "30", current=dict(MANDATE, revision=5, expires_at=later))
     assert missed.exit_code == 1
+
+
+def test_update_looks_the_mandate_up_by_id_not_by_scanning_the_list():
+    _result, get, _p = _update("--amount", "8")
+    assert get.call_args.kwargs["params"] == {"mandate_id": "m1", "limit": 1}
+
+
+def test_update_lookup_ignores_rows_of_other_mandates():
+    result, _get, patch_ = _update("--amount", "8", current=[dict(MANDATE, id="m2", revision=3)])
+    assert result.exit_code == 1
+    patch_.assert_not_called()
+
+
+def test_update_conflict_uses_the_mandate_the_server_embedded_without_a_lookup():
+    applied = dict(MANDATE, revision=5, amount_usd="8")
+    body = _resp(409, {"detail": {"code": "mandate_revision_conflict", "mandate": applied}})
+    result, get, _p = _update("--expected-revision", "4", "--amount", "8", patched=body)
+    assert result.exit_code == 0, result.output
+    assert "Already applied (revision 5)" in result.output
+    get.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "current",
+    [
+        dict(MANDATE, revision=5, amount_usd="8", status="revoked"),
+        dict(MANDATE, revision=5, amount_usd="8", expires_at="2020-01-01T00:00:00Z"),
+    ],
+)
+def test_update_conflict_on_an_inactive_mandate_is_not_reported_as_applied(current):
+    result, _get, _p = _conflict("--amount", "8", current=current)
+    assert result.exit_code == 1
+    assert "no longer active" in result.output
+    assert "Already applied" not in result.output
 
 
 def test_update_conflict_when_the_mandate_vanished_fails():

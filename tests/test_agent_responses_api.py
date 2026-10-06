@@ -235,7 +235,10 @@ def test_shared_agent_slug_from_list_resolves_for_grantee(env, monkeypatch):
     listed = env["client"].get("/api/v1/agents", headers=_auth(env["other_token"])).json()["data"]
     shared_row = next(a for a in listed if a["id"] == env["agent_id"])
     assert shared_row["mine"] is False
-    assert shared_row["slug"] == env["agent_id"]  # never the owner's private "support-bot"
+    assert shared_row["slug"] == env["agent_id"]
+    assert shared_row["owner_slug"] == "support-bot"
+    own_row = next(a for a in env["client"].get("/api/v1/agents", headers=_auth(env["owner_token"])).json()["data"] if a["id"] == env["agent_id"])
+    assert "owner_slug" not in own_row
 
     r = env["client"].post(
         f"/api/v1/agents/{shared_row['slug']}/responses",

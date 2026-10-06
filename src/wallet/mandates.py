@@ -29,10 +29,11 @@ _PLACEHOLDER_TASKS = frozenset(
 
 
 class MandateRefused(Exception):
-    def __init__(self, code: str, status: int, message: str | None = None):
+    def __init__(self, code: str, status: int, message: str | None = None, mandate: dict | None = None):
         super().__init__(message or code)
         self.code = code
         self.status = status
+        self.mandate = mandate
 
 
 class MandateSpec(BaseModel):
@@ -231,6 +232,18 @@ def _edited_values(current: dict, changes: dict[str, Any], now: datetime) -> dic
     return {k: v for k, v in values.items() if v != current[k]}
 
 
+def _revision_conflict(row: dict) -> MandateRefused:
+    return MandateRefused(
+        "mandate_revision_conflict", 409, f"the mandate is now at revision {row['revision']}; reload it", mandate=row
+    )
+
+
+def _raise_if_revision_moved(repo, mandate_id: str, expected_revision: int) -> None:
+    fresh = repo.get_mandate(mandate_id)
+    if fresh is not None and fresh["revision"] != expected_revision:
+        raise _revision_conflict(fresh)
+
+
 def update_mandate_for(funding_user: dict, mandate_id: str, expected_revision: int, changes: dict[str, Any]) -> dict:
     from src.repositories import wallet_repo
     from src.repositories.wallet_pg import (
@@ -251,16 +264,19 @@ def update_mandate_for(funding_user: dict, mandate_id: str, expected_revision: i
     if current["funding_user_id"] != funding_user["id"]:
         raise MandateRefused("not_mandate_owner", 403)
     if current["revision"] != expected_revision:
-        raise MandateRefused(
-            "mandate_revision_conflict", 409, f"the mandate is now at revision {current['revision']}; reload it"
-        )
+        raise _revision_conflict(current)
     status = effective_status(current)
     if status != "active":
         raise MandateRefused("mandate_not_active", 409, f"the mandate is {status}")
     now = datetime.now(UTC)
-    values = _edited_values(current, changes, now)
-    if not values:
-        raise MandateRefused("no_changes", 422, "nothing in the request differs from the mandate")
+    try:
+        values = _edited_values(current, changes, now)
+        if not values:
+            raise MandateRefused("no_changes", 422, "nothing in the request differs from the mandate")
+    except MandateRefused as exc:
+        if exc.status == 422:
+            _raise_if_revision_moved(repo, mandate_id, expected_revision)
+        raise
     widening = _is_widening(current, values)
     if widening:
         _check_authority(funding_user, current["agent_id"])
@@ -275,9 +291,10 @@ def update_mandate_for(funding_user: dict, mandate_id: str, expected_revision: i
             audit=ControlAudit(funding_user["id"], "wallet.mandate.updated", "mandate_terms", None, f"mandate:{mandate_id}"),
         )
     except MandateRevisionConflict as exc:
-        raise MandateRefused(
-            "mandate_revision_conflict", 409, f"the mandate is now at revision {exc.current_revision}; reload it"
-        ) from None
+        fresh = repo.get_mandate(mandate_id)
+        if fresh is None:
+            raise MandateRefused("mandate_not_found", 404) from None
+        raise _revision_conflict(fresh) from None
     except MandateNotEditable as exc:
         raise MandateRefused("mandate_not_active", 409, f"the mandate is {exc.status}") from None
     except MandatePurchaseInFlight:

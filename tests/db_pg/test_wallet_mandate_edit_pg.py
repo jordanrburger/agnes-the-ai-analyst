@@ -7,6 +7,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
+from src.repositories import wallet_repo
+
 from src.repositories.wallet_pg import (
     AmountBelowUsage,
     MandatePurchaseInFlight,
@@ -488,3 +490,65 @@ def test_monthly_floor_counts_signed_exposure_from_last_month_but_not_settled(re
     with pytest.raises(AmountBelowUsage) as exc:
         _edit(repo, mandate, amount_atomic=3 * USD - 1)
     assert exc.value.floor_atomic == 3 * USD
+
+
+def test_list_filters_to_one_mandate_by_id_and_keeps_owner_scoping(env, enabled):  # noqa: F811
+    first = _create(env)
+    env["client"].post(f"{API}/mandates", headers=env["owner"], json=_body(env, task="Buy another dataset here"))
+    mine = env["client"].get(f"{API}/mandates", headers=env["owner"], params={"mandate_id": first["id"]})
+    assert [row["id"] for row in mine.json()] == [first["id"]]
+    theirs = env["client"].get(f"{API}/mandates", headers=env["other"], params={"mandate_id": first["id"]})
+    assert theirs.status_code == 200 and theirs.json() == []
+
+
+def test_revision_conflict_carries_the_current_mandate_for_the_owner_only(env, enabled):  # noqa: F811
+    m = _create(env)
+    assert _patch(env, m, amount_usd="6").status_code == 200
+    stale = _patch(env, m, amount_usd="9")
+    assert stale.status_code == 409
+    embedded = stale.json()["detail"]["mandate"]
+    assert (embedded["id"], embedded["revision"], embedded["amount_usd"]) == (m["id"], 2, "6")
+    stranger = _patch(env, m, who="other", amount_usd="9")
+    assert stranger.status_code == 403 and "mandate" not in stranger.json()["detail"]
+
+
+def test_stale_read_never_turns_a_revision_conflict_into_a_422(env, enabled, monkeypatch):  # noqa: F811
+    from src.repositories.wallet_pg import WalletPgRepository
+
+    m = _create(env)
+    stale_row = wallet_repo().get_mandate(m["id"])
+    assert _patch(env, m, amount_usd="8").status_code == 200
+    real = WalletPgRepository.get_mandate
+    reads = iter([stale_row])
+    monkeypatch.setattr(
+        WalletPgRepository,
+        "get_mandate",
+        lambda self, mandate_id: next(reads, None) or real(self, mandate_id),
+    )
+    late = _patch(env, m, amount_usd="5")
+    assert late.status_code == 409 and _code(late) == "mandate_revision_conflict"
+
+
+def test_stale_read_cap_above_amount_is_still_a_conflict_not_invalid_amount(env, enabled, monkeypatch):  # noqa: F811
+    from src.repositories.wallet_pg import WalletPgRepository
+
+    m = _create(env, per_purchase_cap_usd="1")
+    stale_row = wallet_repo().get_mandate(m["id"])
+    assert _patch(env, m, amount_usd="8").status_code == 200
+    real = WalletPgRepository.get_mandate
+    reads = iter([stale_row])
+    monkeypatch.setattr(
+        WalletPgRepository,
+        "get_mandate",
+        lambda self, mandate_id: next(reads, None) or real(self, mandate_id),
+    )
+    late = _patch(env, m, per_purchase_cap_usd="7")
+    assert late.status_code == 409 and _code(late) == "mandate_revision_conflict"
+
+
+def test_two_clients_at_the_same_revision_setting_the_same_amount_second_gets_409(env, enabled):  # noqa: F811
+    m = _create(env)
+    first = _patch(env, m, amount_usd="8")
+    second = _patch(env, m, amount_usd="8")
+    assert first.status_code == 200
+    assert second.status_code == 409 and _code(second) == "mandate_revision_conflict"

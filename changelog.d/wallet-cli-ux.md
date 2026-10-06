@@ -8,3 +8,4 @@
 
 ### Fixed
 - Pressing Ctrl-C while `agnes agent ask` or `agnes agent job --wait` polls now prints the job id and says the run keeps going, instead of a traceback; an agent reference with surrounding whitespace is trimmed before it is resolved.
+- `agnes agent ask` and the other agent runtime commands now prefer your own agent when a shared one has the same slug, match shared agents by the slug shown in the web UI (`GET /api/v1/agents` adds `owner_slug` on shared rows), bound each job poll by `--timeout`, print the failed job as JSON with `--json`, print an exact retry command, and refuse references that are not a single name or id.

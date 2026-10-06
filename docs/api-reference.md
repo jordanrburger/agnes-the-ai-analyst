@@ -3117,7 +3117,7 @@ the body holds the `expected_revision` the caller read (every mandate carries a
 among `task`, `amount_usd`, `per_purchase_cap_usd` (`null` removes the cap, an
 omitted field is kept), `expires_at` or `expires_in_days`. The funding person, agent,
 session and period never change. A mandate edited since answers `409
-mandate_revision_conflict`; a purchase being reserved on it `409
+mandate_revision_conflict` whose `detail.mandate` is the current mandate; a purchase being reserved on it `409
 purchase_in_flight` (retry in a moment); a mandate that is not active `409
 mandate_not_active`; an amount below the settled usage (lifetime, or the current
 UTC month for a monthly mandate) plus every unresolved purchase `409
@@ -6939,6 +6939,8 @@ this API (Task C1.1) and deleted the router (Task C1.2). `GET /api/v1/agents`
 and `GET /api/v1/agents/{agent_id}` are grant-aware (owner ∪ shared into one
 of the caller's groups via `/api/sharing/agent/{id}`); a grant conveys *use*
 only — mutations and token issuance stay owner-or-admin.
+
+On a row the caller does not own, `slug` carries the agent's id (the owner's slug is only unique inside the owner's namespace) and the additive `owner_slug` carries the real slug so a client can match what a person sees in the web UI; own rows and the admin-manageable system agents have no `owner_slug`.
 
 Every row returned by `GET`/`POST`/`PUT /api/v1/agents*` (list, detail,
 create, update) carries an additive `card` key — `app.agents_model.
