@@ -1025,6 +1025,63 @@ def memory_archive(
     typer.echo(f"Memory {memory_id} archived (status={body.get('status')})")
 
 
+@memory_app.command("add")
+def memory_add(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    content: str = typer.Argument(..., help="The note text"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Add a note to the agent's notebook. It is active at once."""
+    row = _resolve_agent(slug)
+    resp = api_post(f"/api/v1/agents/{row['id']}/memories", json={"content": content})
+    if resp.status_code != 201:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {body.get('id')} added (status={body.get('status')})")
+
+
+@memory_app.command("edit")
+def memory_edit(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    content: str = typer.Argument(..., help="The new text"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Change the text of an active memory."""
+    row = _resolve_agent(slug)
+    resp = api_patch(
+        f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "edit", "content": content}
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {memory_id} edited")
+
+
+@memory_app.command("restore")
+def memory_restore(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list --status archived`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Bring a removed memory back into use."""
+    row = _resolve_agent(slug)
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "restore"})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {memory_id} restored (status={body.get('status')})")
+
+
 @memory_app.command("delete")
 def memory_delete(
     slug: str = typer.Argument(..., help="Agent slug"),

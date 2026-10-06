@@ -778,6 +778,33 @@ def test_spawn_runner_env_forwards_configured_brand(manager: ChatManager, tmp_pa
     assert env["AGNES_INSTANCE_BRAND_SHORT"] == "Acme IQ"
 
 
+@pytest.mark.parametrize("switch_on", [True, False])
+def test_spawn_runner_env_withholds_the_foundation_server_only_when_the_switch_is_off(
+    manager: ChatManager, tmp_path, monkeypatch, switch_on
+):
+    monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
+    monkeypatch.setattr("app.chat.manager.foundation_mcp_enabled", lambda: switch_on)
+
+    captured = {}
+
+    async def fake_spawn(**kw):
+        captured.update(kw)
+        return FakeHandle()
+
+    manager._provider.spawn = fake_spawn
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        sess = manager._repo.get_session(s.id)
+        await manager._spawn_runner(sess, tmp_path)
+
+    asyncio.run(_run())
+
+    assert ("AGNES_FOUNDATION_MCP" in captured["env"]) is (not switch_on)
+    if not switch_on:
+        assert captured["env"]["AGNES_FOUNDATION_MCP"] == "0"
+
+
 def test_provider_resume_env_forwards_configured_brand(manager: ChatManager, monkeypatch):
     """Same forwarding for the resume env dict — a rebuilt handle must not
     lose the configured brand either."""
