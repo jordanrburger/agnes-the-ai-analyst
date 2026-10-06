@@ -379,3 +379,63 @@ def test_shared_agent_keeps_a_personal_login_source_it_holds_its_own_credential_
     client = seeded_app["client"]
     listed = client.get("/api/mcp/passthrough/tools", headers={"Authorization": f"Bearer {token}"})
     assert personal["tool_id"] in {t["tool_id"] for t in listed.json()}
+
+
+def test_a_shared_agent_forward_never_falls_back_to_the_owners_personal_login(seeded_app, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    from app.api.mcp.tools_generator import _forward_with_gates
+    from connectors.mcp.client import ToolCallResult, resolve_source_credential
+    from src.repositories import per_user_secrets_repo
+
+    seed = _seed(uuid.uuid4().hex[:8])
+    personal = _add_personal_login_tool(seed)
+    agent_id, token = _agent_session(seed)
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode("ascii"))
+    per_user_secrets_repo().upsert(personal["source_id"], seed["owner_id"], "owner-personal-token")
+    binding = {"value": "agent-own-token"}
+    monkeypatch.setattr(
+        "src.agent_credentials.agent_mcp_credential",
+        lambda a, s: binding["value"] if (a, s) == (agent_id, personal["source_id"]) else None,
+    )
+    monkeypatch.setattr(ms, "get_access_token", lambda: _Access(token))
+    principal = ms._current_passthrough_caller()
+    resolved = {}
+
+    async def _forward(source, name, arguments=None, *, caller_user_id=None, caller_agent_id=None, **_):
+        resolved["held"] = resolve_source_credential(
+            source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id
+        )
+        binding["value"] = None
+        resolved["revoked"] = resolve_source_credential(
+            source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id
+        )
+        return ToolCallResult(text="ok", data=None, is_error=False)
+
+    source = mcp_sources_repo().get(personal["source_id"])
+    with patch("app.api.mcp.tools_generator.call_tool_async", new=_forward):
+        asyncio.run(
+            _forward_with_gates(
+                source=source, original_name="read", arguments={}, caller=principal, tool_id=personal["tool_id"]
+            )
+        )
+
+    assert resolved["held"] == ("agent-own-token", "agent")
+    assert resolved["revoked"] == (None, "none")
+
+
+def test_a_personal_login_forward_with_an_unknown_driver_is_refused():
+    from app.api.mcp_policy import CallerAuthority, OwnerLoginNotLent, forwarding_user_id
+
+    unknown = CallerAuthority(user_id="owner", agent_id="a", restricted=True, driven_by_non_owner=True)
+    colleague = CallerAuthority(
+        user_id="owner", agent_id="a", restricted=True, driven_by_non_owner=True, driver_user_id="colleague"
+    )
+    owner = CallerAuthority(user_id="owner", agent_id="a", restricted=True)
+    personal = {"id": "s", "scope": "per_user"}
+
+    with pytest.raises(OwnerLoginNotLent):
+        forwarding_user_id(unknown, personal)
+    assert forwarding_user_id(colleague, personal) == "colleague"
+    assert forwarding_user_id(owner, personal) == "owner"
+    assert forwarding_user_id(colleague, {"id": "s", "scope": "shared"}) == "owner"

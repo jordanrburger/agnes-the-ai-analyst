@@ -147,6 +147,7 @@ class CallerAuthority:
     #: closed everywhere.
     restricted: bool = False
     driven_by_non_owner: bool = False
+    driver_user_id: Optional[str] = None
 
 
 def caller_authority(caller: Any) -> CallerAuthority:
@@ -169,6 +170,7 @@ def caller_authority(caller: Any) -> CallerAuthority:
                 agent_id=caller.agent_id,
                 restricted=True,
                 driven_by_non_owner=not caller.caller_user_id or caller.caller_user_id != caller.owner_user_id,
+                driver_user_id=caller.caller_user_id or None,
             )
         # Co-session: no single owner whose per-user MCP credentials or tool
         # grants could stand in for the session. Fail closed.
@@ -498,6 +500,14 @@ def lends_owner_login(source: Dict[str, Any], agent_id: Optional[str]) -> bool:
     from src.agent_credentials import agent_mcp_credential
 
     return not agent_mcp_credential(agent_id, source.get("id"))
+
+
+def forwarding_user_id(authority: CallerAuthority, source: Dict[str, Any]) -> Optional[str]:
+    if not (authority.driven_by_non_owner and uses_personal_login(source)):
+        return authority.user_id
+    if not authority.driver_user_id:
+        raise OwnerLoginNotLent(source_label=source.get("name") or source["id"], source_id=source["id"])
+    return authority.driver_user_id
 
 
 def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:

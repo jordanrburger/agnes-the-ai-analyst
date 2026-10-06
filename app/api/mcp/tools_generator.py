@@ -105,6 +105,7 @@ async def _forward_with_gates(
             enforce_passthrough_access,
             enforce_per_user_credential,
             enforce_source_url_runtime_policy,
+            forwarding_user_id,
         )
         from src.repositories import mcp_sources_repo, tool_registry_repo
         from src.repositories.tool_registry import PASSTHROUGH
@@ -142,6 +143,7 @@ async def _forward_with_gates(
         # per_user source without the caller's own credential fails closed with
         # an actionable message rather than an opaque upstream auth error.
         try:
+            forward_user_id = forwarding_user_id(authority, source)
             enforce_per_user_credential(
                 source, forward_user_id, agent_id=caller_agent_id, driven_by_non_owner=driven_by_non_owner
             )

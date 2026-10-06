@@ -51,6 +51,7 @@ from app.api.mcp_policy import (
     enforce_passthrough_access,
     enforce_per_user_credential,
     enforce_source_url_runtime_policy,
+    forwarding_user_id,
     lends_owner_login,
     redact_response,
     visible_mcp_source_ids,
@@ -410,8 +411,9 @@ async def invoke_passthrough_tool(
     # stored credential, else the forward would connect anonymously and degrade
     # to an opaque upstream auth error.
     try:
+        forward_user_id = forwarding_user_id(authority, source)
         enforce_per_user_credential(
-            source, authority.user_id, agent_id=agent_id, driven_by_non_owner=authority.driven_by_non_owner
+            source, forward_user_id, agent_id=agent_id, driven_by_non_owner=authority.driven_by_non_owner
         )
     except PerUserCredentialMissing as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -420,13 +422,12 @@ async def invoke_passthrough_tool(
         # Thread the caller's user_id through so sources with
         # ``scope='per_user'`` resolve the analyst's own credential. An agent
         # that holds its OWN credential for this source (``agent_credentials``)
-        # forwards under that one, regardless of scope; otherwise it forwards
-        # under its OWNER's, over a connection the owner authorized above.
+        # forwards under that one, regardless of scope.
         result = await call_tool_async(
             source,
             tool["original_name"],
             arguments=body.arguments,
-            caller_user_id=authority.user_id,
+            caller_user_id=forward_user_id,
             caller_agent_id=agent_id,
         )
     except SourceUrlRefused as exc:
@@ -455,7 +456,7 @@ async def invoke_passthrough_tool(
             "tool_id": tool_id,
             "is_error": result.is_error,
             # Which credential rode — agent|user|shared|env|none, never the value.
-            "credential": credential_origin(source, caller_user_id=authority.user_id, caller_agent_id=agent_id),
+            "credential": credential_origin(source, caller_user_id=forward_user_id, caller_agent_id=agent_id),
             **({"agent_id": agent_id} if agent_id else {}),
         },
     )
