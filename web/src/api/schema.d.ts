@@ -24762,7 +24762,11 @@ export interface paths {
          *     observation time, and how far reconciliation has got (`reconciled_through_block` with `scan_checked_at`).
          *     `unreconciled_difference_usd` (chain minus ledger) is given only while reconciliation is current; otherwise it is
          *     null and `unreconciled_difference_unknown_reason` says why. While purchases are pending or a deposit has not been
-         *     read yet, a non-zero difference is expected and is not money gone missing.
+         *     read yet, a non-zero difference is expected and is not money gone missing. `checked_through` is the time of the
+         *     last block read; `reconciliation_status` is `delayed` when the last check or that block is older than the stale
+         *     threshold. `scan_failure` is a short code for why the last scan failed (`provider_refused_range`,
+         *     `provider_capacity_insufficient`, `provider_unavailable`, `not_configured`, `other`) and `scan_failed_at` the
+         *     first failure of the streak; both are null after a scan succeeds.
          */
         get: operations["wallet_reconciliation_api_v1_wallet_finance_reconciliation_get"];
         put?: never;
@@ -25145,6 +25149,11 @@ export interface paths {
          *     activity never hides an item that needs action. Every notice item carries a plain-text `message` that may quote
          *     untrusted text. A notice that Agnes closed itself once the condition recovered has `resolved_automatically` true
          *     and no `resolved_by`. `can_manage_notices` is true when the caller may acknowledge and resolve notices.
+         *     `reconciliation.checked_through` is the time of the last block reconciliation has read; `status` is `delayed`
+         *     when the last check or that block is older than the stale threshold. `reconciliation.failure` is a short code
+         *     (`provider_refused_range`, `provider_capacity_insufficient`, `provider_unavailable`, `not_configured`, `other`)
+         *     for why the last scan failed, with `failed_at` the first failure of the streak; both are null after a scan
+         *     succeeds, which alone does not mean reconciliation has caught up.
          */
         get: operations["wallet_overview_api_v1_wallet_overview_get"];
         put?: never;
@@ -40005,6 +40014,8 @@ export interface components {
             chain_error: string | null;
             /** Chain Observed At */
             chain_observed_at: string | null;
+            /** Checked Through */
+            checked_through: string | null;
             /** Halted Reason */
             halted_reason: string | null;
             /** Ledger Balance Usd */
@@ -40024,6 +40035,10 @@ export interface components {
             reconciliation_status: "current" | "delayed" | "halted";
             /** Scan Checked At */
             scan_checked_at: string | null;
+            /** Scan Failed At */
+            scan_failed_at: string | null;
+            /** Scan Failure */
+            scan_failure: ("provider_refused_range" | "provider_capacity_insufficient" | "provider_unavailable" | "not_configured" | "other") | null;
             /** Signed Count */
             signed_count: number;
             /** Signed Pending Usd */
@@ -40094,8 +40109,14 @@ export interface components {
         ReconciliationState: {
             /** Checked At */
             checked_at: string | null;
+            /** Checked Through */
+            checked_through: string | null;
             /** Cursor Block */
             cursor_block: number | null;
+            /** Failed At */
+            failed_at: string | null;
+            /** Failure */
+            failure: ("provider_refused_range" | "provider_capacity_insufficient" | "provider_unavailable" | "not_configured" | "other") | null;
             /** Halted Reason */
             halted_reason: string | null;
             /**

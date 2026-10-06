@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0201_bigquery_enforcement_epoch"
-_THIS = "0211_session_projection_cols"
+_PREV = "0211_wallet_scan_failure"
+_THIS = "0212_session_projection_cols"
 
 
 def _cfg(db_url: str):
