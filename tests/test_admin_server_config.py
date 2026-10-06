@@ -744,6 +744,12 @@ class TestPostServerConfigServerSection:
             "data.acme.com",
             "ftp://data.acme.com",
             "javascript:alert(1)",
+            "https://data.acme.com/?tenant=one",
+            "https://data.acme.com/#top",
+            "https://data.acme.com/agnes",
+            "https://user:pw@data.acme.com",
+            "https://data.acme.com:99999",
+            "https://data.acme.com:0",
         ],
     )
     def test_a_malformed_public_url_is_refused_rather_than_stored(self, seeded_app, tmp_path, monkeypatch, bad_url):

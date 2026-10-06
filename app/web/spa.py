@@ -229,6 +229,13 @@ def _store_submission_exists(submission_id: str, user: dict[str, Any]) -> bool:
     return store_submissions_repo().get(submission_id) is not None
 
 
+def _data_app_exists(slug: str, user: dict[str, Any]) -> bool:
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get_by_slug(slug)
+    return row is not None and row.get("state") != "linked_hidden"
+
+
 def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend, wallet_repo
 
@@ -302,6 +309,7 @@ ENTITIES: dict[str, EntityLookup] = {
         not_found="semantic_model_not_found",
         splat_exists=_semantic_object_exists,
     ),
+    "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found"),
 }
 
 

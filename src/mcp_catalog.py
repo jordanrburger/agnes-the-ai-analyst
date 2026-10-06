@@ -22,12 +22,18 @@ def normalize_endpoint(url: str | None) -> str:
         return ""
     if parts.scheme not in ("http", "https") or not parts.netloc:
         return ""
-    host = parts.hostname or ""
-    port = parts.port
+    try:
+        host = (parts.hostname or "").lower()
+        port = parts.port
+    except ValueError:
+        return ""
+    if not host:
+        return ""
     default_port = {"http": 80, "https": 443}[parts.scheme]
-    netloc = host.lower() if port in (None, default_port) else f"{host.lower()}:{port}"
+    netloc = host if port in (None, default_port) else f"{host}:{port}"
     path = parts.path.rstrip("/")
-    return f"{parts.scheme.lower()}://{netloc}{path}"
+    query = f"?{parts.query}" if parts.query else ""
+    return f"{parts.scheme.lower()}://{netloc}{path}{query}"
 
 
 def _validate_entry(entry: dict[str, Any]) -> None:

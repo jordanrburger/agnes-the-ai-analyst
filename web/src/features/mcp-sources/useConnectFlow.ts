@@ -58,6 +58,9 @@ function unfinishedNotice(phase: ConnectPhase): string | null {
   if (phase.kind === 'oauth-done') {
     return `${phase.entry.name} is set up. Each person connects their own account.`
   }
+  if (phase.kind === 'form' || phase.kind === 'oauth-manual') {
+    return `${phase.entry.name} was added but can't connect yet. Open it from the list to finish setting it up, or remove it.`
+  }
   return null
 }
 
@@ -140,10 +143,9 @@ export function useConnectFlow({ client, brand, notify, onChanged, onClose }: Co
   )
 
   const leave = useCallback(
-    async (closePanel: boolean) => {
+    async (closePanel: boolean, discard: boolean) => {
       const id = sourceId.current
       const from = phase
-      const discard = abandonable
       reset()
       if (closePanel) onClose()
       if (id === null) return
@@ -164,7 +166,7 @@ export function useConnectFlow({ client, brand, notify, onChanged, onClose }: Co
       }
       await onChanged()
     },
-    [abandonable, client, notify, onChanged, onClose, phase, reset],
+    [client, notify, onChanged, onClose, phase, reset],
   )
 
   const dismiss = useCallback(async () => {
@@ -173,17 +175,17 @@ export function useConnectFlow({ client, brand, notify, onChanged, onClose }: Co
       setLeaving(true)
       return
     }
-    await leave(true)
+    await leave(true, abandonable)
   }, [abandonable, busy, leave, leaving])
 
   const discard = useCallback(async () => {
     if (busy) return
-    await leave(true)
-  }, [busy, leave])
+    await leave(true, abandonable)
+  }, [abandonable, busy, leave])
 
   const settle = useCallback(async () => {
     if (phase.kind === 'browse' && !hasSource) return
-    await leave(false)
+    await leave(false, false)
   }, [hasSource, leave, phase.kind])
 
   const keepEditing = useCallback(() => setLeaving(false), [])

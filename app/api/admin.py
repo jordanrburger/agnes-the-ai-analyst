@@ -437,13 +437,33 @@ def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:
     value = server.get("public_url")
     if not isinstance(value, str) or not value.strip():
         return
-    parsed = _urlparse(value)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    if not _is_public_origin(value.strip()):
         raise HTTPException(
             status_code=422,
-            detail="server.public_url must be an absolute URL with an http:// or https:// scheme "
-            "(e.g. https://data.acme.com), or empty to unset",
+            detail="server.public_url must be this instance's origin: http:// or https://, a host and an "
+            "optional port, with no path, query, fragment or user info (e.g. https://data.acme.com), "
+            "or empty to unset",
         )
+
+
+def _is_public_origin(value: str) -> bool:
+    try:
+        parsed = _urlparse(value)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme in ("http", "https")
+        and bool(host)
+        and port != 0
+        and parsed.username is None
+        and parsed.password is None
+        and parsed.path in ("", "/")
+        and not parsed.params
+        and not parsed.query
+        and not parsed.fragment
+    )
 
 
 def _refuse_ambiguous_model_regions(before: dict, sections: dict[str, dict[str, Any]]) -> None:

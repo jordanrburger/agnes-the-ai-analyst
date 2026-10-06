@@ -432,6 +432,30 @@ def test_authorize_clamps_admin_origin_for_a_non_admin_caller(seeded_app, monkey
     assert r.headers["location"] == f"/me/connections?connected={source_id}"
 
 
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ({"code": "auth-code-123"}, "/me/connections?connected={sid}"),
+        ({"error": "access_denied"}, "/me/connections?connect_error=as_denied"),
+    ],
+)
+def test_callback_drops_the_admin_return_target_when_admin_is_lost_mid_flow(seeded_app, monkeypatch, params, expected):
+    source_id = _seed_oauth_source(source_id="src_oauth_cb_admin_revoked")
+    hdr = _admin_hdr(seeded_app)
+    state = _authorize_and_extract_state(seeded_app, source_id, hdr, origin="admin")
+    _patch_exchange(monkeypatch)
+    monkeypatch.setattr("app.auth.access.is_admin_session", lambda user: False)
+
+    r = seeded_app["client"].get(
+        "/api/mcp/oauth-client/callback",
+        params={**params, "state": state},
+        headers=hdr,
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    assert r.headers["location"] == expected.format(sid=source_id)
+
+
 def test_authorize_endpoint_rejects_an_unrecognized_origin(seeded_app):
     source_id = _seed_oauth_source(source_id="src_oauth_bad_origin_param")
     hdr = _admin_hdr(seeded_app)

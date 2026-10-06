@@ -47,7 +47,11 @@ def test_validate_entry_rejects_a_docs_url_that_is_not_https(docs_url):
         ("https://API.githubcopilot.com/mcp", "https://api.githubcopilot.com/mcp"),
         ("https://api.githubcopilot.com:443/mcp", "https://api.githubcopilot.com/mcp"),
         ("http://example.com:80/mcp", "http://example.com/mcp"),
-        ("https://example.com/mcp?foo=bar#frag", "https://example.com/mcp"),
+        ("https://example.com/mcp?foo=bar#frag", "https://example.com/mcp?foo=bar"),
+        ("https://example.com/mcp/#frag", "https://example.com/mcp"),
+        ("https://example.com:99999/mcp", ""),
+        ("https://example.com:abc/mcp", ""),
+        ("https://:443/mcp", ""),
         (None, ""),
         ("", ""),
         ("not-a-url", ""),
@@ -62,6 +66,12 @@ def test_match_catalog_entry_ignores_trailing_slash_and_case():
     entry = mcp_catalog.match_catalog_entry("HTTPS://API.githubcopilot.com/mcp")
     assert entry is not None
     assert entry["slug"] == "github"
+
+
+def test_endpoints_that_differ_only_by_query_are_different_servers():
+    assert mcp_catalog.normalize_endpoint("https://mcp.example.com/mcp?tenant=one") != mcp_catalog.normalize_endpoint(
+        "https://mcp.example.com/mcp?tenant=two"
+    )
 
 
 def test_match_catalog_entry_returns_none_for_unrelated_url():
