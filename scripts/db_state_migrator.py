@@ -685,6 +685,7 @@ def copy_pg_to_pg(
     tables_migrated = 0
     all_tables = list(Base.metadata.sorted_tables)
     total_tables = len(all_tables)
+    source_inspector = sa.inspect(source)
     try:
         for i, table in enumerate(all_tables):
             tname = table.name
@@ -693,7 +694,8 @@ def copy_pg_to_pg(
                     writer.update_table_progress(tname, i, total_tables)
                 except Exception:
                     pass
-            cols = [c.name for c in table.columns]
+            source_cols = {c["name"] for c in source_inspector.get_columns(tname)}
+            cols = [c.name for c in table.columns if c.name in source_cols]
             pk_cols = _PK_COLUMNS.get(tname, ["id"])
             array_cols = _array_columns_for(tname)
             default_cols = _not_null_columns_with_default(tname)
