@@ -55,7 +55,10 @@
   and, while any table reads as passthrough, a `bq.<dataset>.<table>` path
   that is not registered (an unregistered view over a passthrough table read
   its rows), `passthrough_path_unsupported` before it opens the analytics
-  database. Through the BigQuery extract's catalog (`bigquery.<name>`) it
+  database. A path counts as registered only when a `remote` BigQuery table
+  reads that table in the data project the `bq` catalog is attached to: a
+  table's `bucket` label, a `materialized` table, or a table in another
+  project no longer lets the path through. Through the BigQuery extract's catalog (`bigquery.<name>`) it
   reads only a table that may be read now, by its catalog name: a service
   `remote` table, or a `materialized` table whose stored result is not
   withheld. A registry id there (`bigquery.<id>`) is refused, by the
@@ -76,10 +79,14 @@
   MCP lookup, the admin access-policy preview and a hybrid statement's main
   SQL read the view under the service identity, and a registered non-BigQuery
   table's name in a comment (`SELECT * FROM svc_view -- loc`) was enough to
-  leave the push-down. Each of them now asks BigQuery (a dry run, remembered
-  per process) which tables a service table reads and answers
+  leave the push-down. Each of them now asks BigQuery (a dry run) which
+  tables a service table reads and answers
   `400 mixed_enforcement_unsupported` when one is passthrough; a comment no
-  longer moves a statement off the push-down.
+  longer moves a statement off the push-down. The answer is remembered per
+  process only for a base table; a view is checked on every read, so a view
+  redefined in BigQuery to read a passthrough table is refused on the next
+  read. A table whose BigQuery name contains a space is checked like any
+  other.
 
 ### Internal
 - A test fails when the installed `sqlglot` is outside the range

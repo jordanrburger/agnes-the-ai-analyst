@@ -506,12 +506,26 @@ def _names_a_readable_extract_view(parts: list[str], views: frozenset[str]) -> b
     return len(parts) == 3 and parts[1] == "main" and parts[2] in views
 
 
-def unregistered_bigquery_paths(
-    sql: str, rows: Iterable[Mapping[str, Any]], *, extract_views: Iterable[str] = ()
-) -> list[str]:
-    registered: set[tuple[str, str]] = set()
+def _attached_project_targets(rows: Iterable[Mapping[str, Any]], default_project: str | None) -> set[tuple[str, str]]:
+    from src.source_access.modes import physical_target
+
+    attached = str(default_project or "").lower() or None
+    found: set[tuple[str, str]] = set()
     for row in rows:
-        registered |= _registry_targets(row)
+        target = physical_target(row, default_project)
+        if target is not None and target[0] == attached:
+            found.add((target[1], target[2]))
+    return found
+
+
+def unregistered_bigquery_paths(
+    sql: str,
+    rows: Iterable[Mapping[str, Any]],
+    *,
+    default_project: str | None,
+    extract_views: Iterable[str] = (),
+) -> list[str]:
+    registered = _attached_project_targets(rows, default_project)
     views = frozenset(str(view).lower() for view in extract_views)
     reading = _duckdb_token_reading(sql, _NESTED_STRING_DEPTH)
     found: list[str] = []

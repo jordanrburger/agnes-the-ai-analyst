@@ -435,9 +435,15 @@ What this means in practice, measured against the sandbox project:
   table, Agnes dry-runs `SELECT 1` from that table's physical path under the
   service identity and refuses (`400 mixed_enforcement_unsupported`, naming
   the tables only to a caller who may read them) when BigQuery reports a
-  passthrough table behind it. The answer is remembered per process for five
-  minutes, and until the set of passthrough tables changes; a failed dry run
-  refuses `passthrough_path_unsupported` and is not remembered.
+  passthrough table behind it. When BigQuery reports the table reading only
+  itself (a base table), the answer is remembered per process for five
+  minutes, and until the set of passthrough tables changes. A view is dry-run
+  on every read, so a view redefined in BigQuery to read a passthrough table
+  is refused on the next read. A failed dry run refuses
+  `passthrough_path_unsupported` and is not remembered. A table name with a
+  space is checked like any other; a path containing a backtick, a backslash
+  or a line break, or a project or dataset containing whitespace, is refused
+  `passthrough_path_unsupported` without a dry run.
 - **A service view over tables nobody registered runs.** The service
   identity needs read access to those base tables for the dry run.
 - **A passthrough view named by its physical path**, in any spelling, next
@@ -687,7 +693,7 @@ whatever mode its neighbours have.
 | A `materialized` BigQuery table that reads as passthrough (only present if the write check was bypassed) | not materialized; every read refused `passthrough_path_unsupported`, including its stored profile (`agnes explore`), re-profiling and the access-policy builder's sample values; a shared artifact over it is refused like one over a remote table |
 | Data apps in owner identity, agent PATs | refused `principal_unresolvable`: a service credential, not a person |
 | `POST /api/mcp/query-table/{id}` | refused `passthrough_path_unsupported`; use `/api/query` or MCP `query` |
-| `POST /api/query/hybrid` with `register_bq` | a sub-query that reads a passthrough table, `INFORMATION_SCHEMA` or a dataset metadata table (`__TABLES__`, `__TABLES_SUMMARY__`) is refused `passthrough_path_unsupported`; service sub-queries run, checked as under [Service statements](#service-statements-while-any-table-reads-as-passthrough). If the modes cannot be read, every `register_bq` is refused. The main `sql` is refused `passthrough_path_unsupported` before the analytics database is opened when it names a passthrough table by catalog name or BigQuery path (read as described under [How a passthrough read runs](#how-a-passthrough-read-runs)), or, while any table reads as passthrough, a BigQuery path (`bq.<dataset>.<table>`) that is not a registered table, such as an unregistered view over a passthrough table; through the BigQuery extract's catalog (`bigquery.<name>`, `bigquery.main.<name>`) only a table that may be read now: a service `remote` table, or a `materialized` table whose stored result is not withheld (see [Stored results computed under the service identity](#stored-results-computed-under-the-service-identity)), each by its catalog name. A registry id (`bigquery.<id>`) and every other `bigquery.` name are refused, and the read guard refuses a passthrough or withheld table's id under `bigquery.` on its own |
+| `POST /api/query/hybrid` with `register_bq` | a sub-query that reads a passthrough table, `INFORMATION_SCHEMA` or a dataset metadata table (`__TABLES__`, `__TABLES_SUMMARY__`) is refused `passthrough_path_unsupported`; service sub-queries run, checked as under [Service statements](#service-statements-while-any-table-reads-as-passthrough). If the modes cannot be read, every `register_bq` is refused. The main `sql` is refused `passthrough_path_unsupported` before the analytics database is opened when it names a passthrough table by catalog name or BigQuery path (read as described under [How a passthrough read runs](#how-a-passthrough-read-runs)), or, while any table reads as passthrough, a BigQuery path (`bq.<dataset>.<table>`) that no `remote` BigQuery table reads in the data project the `bq` catalog is attached to, such as an unregistered view over a passthrough table (a table's `bucket` label, a `materialized` table or a table pinned to another project does not count); through the BigQuery extract's catalog (`bigquery.<name>`, `bigquery.main.<name>`) only a table that may be read now: a service `remote` table, or a `materialized` table whose stored result is not withheld (see [Stored results computed under the service identity](#stored-results-computed-under-the-service-identity)), each by its catalog name. A registry id (`bigquery.<id>`) and every other `bigquery.` name are refused, and the read guard refuses a passthrough or withheld table's id under `bigquery.` on its own |
 | Admin access-policy preview (`/policy/preview`, `/preview-groups`, `/preview-matrix`) | refused; preview runs under the service identity. Run `agnes query` (or ask in chat) as that user |
 | `agnes pull` (and `agnes update`) | removes local copies of BigQuery data; see below |
 | Schema and catalog metadata (`/api/v2/schema`, catalog pages) | still the service identity in Phase 1: metadata, not rows |
