@@ -1729,7 +1729,9 @@ class TestJobPollingBounds:
 def test_poll_job_keeps_its_deadline_during_maintenance():
     import cli.commands.agent as agent_mod
 
-    maintenance = agent_mod.AgnesMaintenanceError.__new__(agent_mod.AgnesMaintenanceError)
+    from cli.client import AgnesMaintenanceError
+
+    maintenance = AgnesMaintenanceError.__new__(AgnesMaintenanceError)
     done = _resp(200, {"status": "completed", "result": {"answer": "ok"}})
     with (
         patch("cli.commands.agent.api_get", side_effect=[maintenance, done]) as get,
@@ -1738,3 +1740,31 @@ def test_poll_job_keeps_its_deadline_during_maintenance():
         job = agent_mod._poll_job("job_1", 30.0)
     assert job["status"] == "completed"
     assert all(c.kwargs.get("on_client") is agent_mod._skip_maintenance_wait for c in get.call_args_list)
+
+
+def test_poll_job_survives_a_connection_failure_during_a_restart():
+    import cli.commands.agent as agent_mod
+    from cli.client import AgnesTransportError
+
+    done = _resp(200, {"status": "completed", "result": {"answer": "ok"}})
+    with (
+        patch("cli.commands.agent.api_get", side_effect=[AgnesTransportError("connection refused"), done]),
+        patch("cli.commands.agent.time.sleep"),
+    ):
+        assert agent_mod._poll_job("job_1", 30.0)["status"] == "completed"
+
+
+def test_poll_job_timeout_names_a_persistent_gateway_failure(capsys):
+    import typer as _typer
+
+    import cli.commands.agent as agent_mod
+    from cli.client import AgnesTransportError
+
+    with (
+        patch("cli.commands.agent.api_get", side_effect=AgnesTransportError("502 Bad Gateway from the proxy")),
+        patch("cli.commands.agent.time.sleep"),
+        pytest.raises(_typer.Exit),
+    ):
+        agent_mod._poll_job("job_1", 6.0)
+    err = capsys.readouterr().err
+    assert "502 Bad Gateway from the proxy" in err and "not cancelled" in err
