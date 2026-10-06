@@ -1,7 +1,14 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
-import { ExclusiveFacetFilter, FacetChips, FacetFilter, useFacetMenu } from './FacetFilter'
+import {
+  ExclusiveFacetFilter,
+  FacetChips,
+  FacetFilter,
+  FacetToggle,
+  FilterTabs,
+  useFacetMenu,
+} from './FacetFilter'
 import { applyFacets, countText, type ExclusiveFacet, type FacetSelection } from './facets'
 import {
   DATASETS,
@@ -91,6 +98,44 @@ function ControlledExclusive({
   )
 }
 
+function ControlledToggle({ onChange }: { onChange: (pressed: boolean) => void }) {
+  const [pressed, setPressed] = useState(false)
+  return (
+    <div className="fbar">
+      <FacetToggle
+        label="Live data"
+        count={4}
+        pressed={pressed}
+        onChange={(next) => {
+          setPressed(next)
+          onChange(next)
+        }}
+      />
+    </div>
+  )
+}
+
+const TABS = [
+  { value: 'all', label: 'All', count: DATASETS.length },
+  { value: 'local', label: 'Local' },
+  { value: 'remote', label: 'Remote' },
+]
+
+function ControlledTabs({ onChange }: { onChange: (value: string) => void }) {
+  const [value, setValue] = useState('all')
+  return (
+    <FilterTabs
+      label="Dataset mode"
+      tabs={TABS}
+      value={value}
+      onChange={(next) => {
+        setValue(next)
+        onChange(next)
+      }}
+    />
+  )
+}
+
 const meta = {
   title: 'Patterns/FacetFilter',
   component: FacetFilter<Dataset>,
@@ -170,4 +215,24 @@ export const ExclusiveCards: Story = {
       onChange={(next) => args.onChange({ [STATUS_FACET.key]: [next] })}
     />
   ),
+}
+
+export const Toggle: Story = {
+  render: (args) => (
+    <ControlledToggle onChange={(pressed) => args.onChange(pressed ? { live: ['1'] } : {})} />
+  ),
+  play: async ({ canvasElement }) => {
+    const toggle = within(canvasElement).getByRole('button', { name: /Live data/ })
+    await userEvent.click(toggle)
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  },
+}
+
+export const Tabs: Story = {
+  render: (args) => <ControlledTabs onChange={(next) => args.onChange({ mode: [next] })} />,
+  play: async ({ canvasElement }) => {
+    const remote = within(canvasElement).getByRole('radio', { name: /Remote/ })
+    await userEvent.click(remote)
+    await expect(remote).toHaveAttribute('aria-checked', 'true')
+  },
 }
