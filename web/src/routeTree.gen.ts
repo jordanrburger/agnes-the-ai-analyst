@@ -22,6 +22,7 @@ import { Route as AdminMcpSourcesRouteImport } from './routes/admin/mcp-sources'
 import { Route as AdminSemanticSourcesRouteImport } from './routes/admin/semantic-sources'
 import { Route as AdminSyncRouteImport } from './routes/admin/sync'
 import { Route as AdminTokensRouteImport } from './routes/admin/tokens'
+import { Route as AgentsSchedulesRouteImport } from './routes/agents/schedules'
 import { Route as ArtifactsDesignSystemsRouteImport } from './routes/artifacts/design-systems'
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
 import { Route as MeIssuesRouteImport } from './routes/me/issues'
@@ -115,6 +116,11 @@ const AdminSyncRoute = AdminSyncRouteImport.update({
 const AdminTokensRoute = AdminTokensRouteImport.update({
   id: '/admin/tokens',
   path: '/admin/tokens',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AgentsSchedulesRoute = AgentsSchedulesRouteImport.update({
+  id: '/agents/schedules',
+  path: '/agents/schedules',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ArtifactsDesignSystemsRoute = ArtifactsDesignSystemsRouteImport.update({
@@ -284,6 +290,7 @@ export interface FileRoutesByFullPath {
   '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
   '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
+  '/agents/schedules': typeof AgentsSchedulesRoute
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/issues': typeof MeIssuesRoute
@@ -328,6 +335,7 @@ export interface FileRoutesByTo {
   '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
   '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
+  '/agents/schedules': typeof AgentsSchedulesRoute
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/issues': typeof MeIssuesRoute
@@ -373,6 +381,7 @@ export interface FileRoutesById {
   '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
   '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
+  '/agents/schedules': typeof AgentsSchedulesRoute
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/issues': typeof MeIssuesRoute
@@ -419,6 +428,7 @@ export interface FileRouteTypes {
     | '/admin/semantic-sources'
     | '/admin/sync'
     | '/admin/tokens'
+    | '/agents/schedules'
     | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/me/issues'
@@ -463,6 +473,7 @@ export interface FileRouteTypes {
     | '/admin/semantic-sources'
     | '/admin/sync'
     | '/admin/tokens'
+    | '/agents/schedules'
     | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/me/issues'
@@ -507,6 +518,7 @@ export interface FileRouteTypes {
     | '/admin/semantic-sources'
     | '/admin/sync'
     | '/admin/tokens'
+    | '/agents/schedules'
     | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/me/issues'
@@ -552,6 +564,7 @@ export interface RootRouteChildren {
   AdminSemanticSourcesRoute: typeof AdminSemanticSourcesRoute
   AdminSyncRoute: typeof AdminSyncRoute
   AdminTokensRoute: typeof AdminTokensRoute
+  AgentsSchedulesRoute: typeof AgentsSchedulesRoute
   ArtifactsDesignSystemsRoute: typeof ArtifactsDesignSystemsRoute
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
   MeIssuesRoute: typeof MeIssuesRoute
@@ -674,6 +687,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/tokens'
       fullPath: '/admin/tokens'
       preLoaderRoute: typeof AdminTokensRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/agents/schedules': {
+      id: '/agents/schedules'
+      path: '/agents/schedules'
+      fullPath: '/agents/schedules'
+      preLoaderRoute: typeof AgentsSchedulesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/artifacts/design-systems': {
@@ -896,6 +916,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminSemanticSourcesRoute: AdminSemanticSourcesRoute,
   AdminSyncRoute: AdminSyncRoute,
   AdminTokensRoute: AdminTokensRoute,
+  AgentsSchedulesRoute: AgentsSchedulesRoute,
   ArtifactsDesignSystemsRoute: ArtifactsDesignSystemsRoute,
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
   MeIssuesRoute: MeIssuesRoute,
