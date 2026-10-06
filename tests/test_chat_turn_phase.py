@@ -1,9 +1,3 @@
-"""The phase label on the chat page's thinking placeholder.
-
-Runs the shipped `turn_phase.js` module under node, like the `chat_errors.js`
-copy tests, so the guard cannot keep passing against a re-extracted copy.
-"""
-
 from __future__ import annotations
 
 import json

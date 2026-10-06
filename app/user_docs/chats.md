@@ -8,8 +8,11 @@ order: 30
 ## Starting a new chat
 
 Open [New chat](/chat) and type your question. Press **Enter** to send and
-**Shift+Enter** for a new line. While {{ brand }} is working you can follow
-each step it takes; press **Stop** to end a turn early.
+**Shift+Enter** for a new line. While {{ brand }} is working, the reply area
+says what is happening: *Getting the agent ready…* while the agent starts up,
+*Preparing query…* (or another tool name) while it writes out a tool call, a
+card for each tool it runs, and plain dots while the model is thinking. Press
+**Stop** to end a turn early.
 
 A few things on the new-chat page are worth knowing:
 
