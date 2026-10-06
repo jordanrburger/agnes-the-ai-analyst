@@ -122,6 +122,11 @@
   Older web chats and Slack direct messages read as their owner.
 
 ### Internal
+- The Google identity token the BigQuery connect callback receives is
+  verified with authlib (RS256 against the keys named by Google's OpenID
+  metadata, cached five minutes and refetched once on an unknown key id,
+  10-second fetch timeout; issuer, audience, expiry and issue time checked)
+  instead of the google-auth SDK.
 - New Alembic revision `0203_chat_session_private_since`:
   `chat_sessions.private_since`, set once by the claim that makes a session
   private before its first delegated read; a concurrent first claim audits

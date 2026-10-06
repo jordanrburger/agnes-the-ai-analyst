@@ -4,9 +4,13 @@ import asyncio
 import concurrent.futures
 import logging
 import os
+import threading
+import time
 from collections.abc import Callable, Coroutine
 from typing import Any, TypeVar
 from urllib.parse import urlencode
+
+from authlib.jose import JsonWebKey, JsonWebToken
 
 from connectors.mcp.oauth_client import (
     TokenSet,
@@ -19,12 +23,22 @@ from src.source_access.refusals import SourceAccessRefusal
 GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
 GOOGLE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke"
+GOOGLE_OIDC_METADATA_URL = "https://accounts.google.com/.well-known/openid-configuration"
+GOOGLE_ID_TOKEN_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
 DATA_SCOPE = "https://www.googleapis.com/auth/cloud-platform.read-only"
 DATA_SCOPES = ("openid", "email", DATA_SCOPE)
 
 logger = logging.getLogger(__name__)
 
 _REVOKE_TIMEOUT_SEC = 10.0
+_JWKS_TIMEOUT_SEC = 10.0
+_JWKS_TTL_SEC = 300.0
+_JWKS_MIN_REFETCH_SEC = 30.0
+
+_id_token_jwt = JsonWebToken(["RS256"])
+_jwks_lock = threading.Lock()
+_jwks_state: dict[str, Any] = {"doc": None, "fetched_at": 0.0}
+_clock = time.monotonic
 
 _T = TypeVar("_T")
 
@@ -120,17 +134,90 @@ def revoke(token: str) -> bool:
     return ok
 
 
+def _fetch_google_jwks() -> dict[str, Any]:
+    async def call() -> dict[str, Any]:
+        async with build_oauth_http_client(timeout=_JWKS_TIMEOUT_SEC) as client:
+            metadata = await client.get(GOOGLE_OIDC_METADATA_URL)
+            metadata.raise_for_status()
+            jwks_uri = metadata.json().get("jwks_uri")
+            if not isinstance(jwks_uri, str) or not jwks_uri.startswith("https://"):
+                raise ValueError("Google's OpenID metadata names no https jwks_uri")
+            resp = await client.get(jwks_uri)
+            resp.raise_for_status()
+            doc = resp.json()
+        if not isinstance(doc, dict) or not isinstance(doc.get("keys"), list) or not doc["keys"]:
+            raise ValueError("Google's JWKS document holds no keys")
+        return doc
+
+    return _run_sync(call)
+
+
+def _refetch_google_jwks() -> dict[str, Any] | None:
+    try:
+        doc = _fetch_google_jwks()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("google jwks fetch failed: %s", type(exc).__name__)
+        return _jwks_state["doc"]
+    _jwks_state["doc"] = doc
+    _jwks_state["fetched_at"] = _clock()
+    return doc
+
+
+def _jwks_kids(doc: dict[str, Any] | None) -> set[str]:
+    if doc is None:
+        return set()
+    return {key["kid"] for key in doc["keys"] if isinstance(key, dict) and isinstance(key.get("kid"), str)}
+
+
+def _google_jwks_for(kid: str) -> dict[str, Any]:
+    with _jwks_lock:
+        doc = _jwks_state["doc"]
+        refetched = False
+        if doc is None or _clock() - _jwks_state["fetched_at"] >= _JWKS_TTL_SEC:
+            doc = _refetch_google_jwks()
+            refetched = True
+        if (
+            kid not in _jwks_kids(doc)
+            and not refetched
+            and _clock() - _jwks_state["fetched_at"] >= _JWKS_MIN_REFETCH_SEC
+        ):
+            doc = _refetch_google_jwks()
+    if kid not in _jwks_kids(doc):
+        raise ValueError("Google's identity token is signed by an unknown key")
+    assert doc is not None
+    return doc
+
+
+def _google_signing_key(header: dict[str, Any], payload: Any) -> Any:
+    kid = header.get("kid")
+    if not isinstance(kid, str) or not kid:
+        raise ValueError("Google's identity token names no signing key")
+    return JsonWebKey.import_key_set(_google_jwks_for(kid)).find_by_kid(kid)
+
+
+def _verified_id_token_claims(id_token: str, client_id: str) -> dict[str, Any]:
+    claims = _id_token_jwt.decode(
+        id_token,
+        _google_signing_key,
+        claims_options={
+            "iss": {"essential": True, "values": list(GOOGLE_ID_TOKEN_ISSUERS)},
+            "aud": {"essential": True, "value": client_id},
+            "exp": {"essential": True},
+            "iat": {"essential": True},
+        },
+    )
+    claims.validate()
+    return dict(claims)
+
+
 def id_token_claims(token_set: TokenSet) -> dict:
     if not token_set.id_token:
         raise SourceAccessRefusal(
             "source_unavailable", hint="Google did not return an identity token. Retry connecting."
         )
     client_id, _ = google_client_credentials()
-    from google.auth.transport.requests import Request
-    from google.oauth2 import id_token as google_id_token
-
     try:
-        claims: dict[str, Any] = google_id_token.verify_oauth2_token(token_set.id_token, Request(), audience=client_id)
+        claims: dict[str, Any] = _verified_id_token_claims(token_set.id_token, client_id)
     except Exception as exc:
         raise SourceAccessRefusal(
             "source_unavailable", hint="Google's identity token could not be verified. Retry connecting."
