@@ -336,3 +336,19 @@ def test_installed_version_ok_exact_match_not_substring(monkeypatch):
     monkeypatch.setattr(h.subprocess, "run",
                         lambda *a, **k: _FakeProc(1, stdout="agnes 0.72.9\n"))
     assert h._installed_version_ok("0.72.9")[0] is False
+
+
+def test_installed_version_ok_accepts_the_wheel_filename_spelling(monkeypatch):
+    monkeypatch.setattr(h.subprocess, "run",
+                        lambda *a, **k: _FakeProc(0, stdout="agnes 1.3.0+2026.09.36912345678\n"))
+    assert h._installed_version_ok("1.3.0+2026.9.36912345678")[0] is True
+    assert h._installed_version_ok("1.3.0+2026.9.36912345679")[0] is False
+    assert h._installed_version_ok("1.3.0")[0] is False
+
+
+def test_installed_version_ok_ignores_trailing_zero_release_parts(monkeypatch):
+    monkeypatch.setattr(h.subprocess, "run",
+                        lambda *a, **k: _FakeProc(0, stdout="agnes 1.3.0.0+2026.9.1\n"))
+    assert h._installed_version_ok("1.3.0+2026.9.1")[0] is True
+    assert h._installed_version_ok("1.3+2026.9.1")[0] is True
+    assert h._installed_version_ok("1.3.1+2026.9.1")[0] is False

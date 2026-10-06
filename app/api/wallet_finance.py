@@ -4,7 +4,7 @@ import csv
 import io
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -928,9 +928,9 @@ def _action_lane(repo: Any, conditions: list[LiveCondition]) -> tuple[list[Any],
     return items, len(rows) > limit
 
 
-def _activity_lane(repo: Any, since: datetime) -> tuple[list[dict[str, Any]], bool]:
+def _activity_lane(repo: Any, since: datetime, muted_kinds: Sequence[str] = ()) -> tuple[list[dict[str, Any]], bool]:
     limit = _ACTIVITY_NOTICE_LIMIT
-    rows = repo.list_notices(limit=limit + 1, exclude_kinds=ACTION_NOTICE_KINDS, since=since)
+    rows = repo.list_notices(limit=limit + 1, exclude_kinds=ACTION_NOTICE_KINDS | set(muted_kinds), since=since)
     shown = rows[:limit]
     context = _NoticeContext(repo, shown)
     return [context.attention_item(r) for r in shown], len(rows) > limit
@@ -954,6 +954,14 @@ def _notice_control(
         "after": context.view(after),
         "after_is_current": _unchanged(repo.get_notice(notice_id), after, _NOTICE_CONTROL_FIELDS),
     }
+
+
+def _muted_kinds(repo: Any, actor: Any) -> list[str]:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(actor, PRINCIPAL_TYPES):
+        return []
+    return repo.get_muted_kinds(actor["id"])
 
 
 def _can_manage_notices(request: Request, actor: dict) -> bool:
@@ -1016,7 +1024,7 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
     )
     deposit = snapshot.last_deposit
     action_items, action_truncated = _action_lane(repo, conditions)
-    activity_items, activity_truncated = _activity_lane(repo, attention_since)
+    activity_items, activity_truncated = _activity_lane(repo, attention_since, _muted_kinds(repo, actor))
     return {
         "address": wallet["address"],
         "network": wallet["network"],

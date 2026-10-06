@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from src.wallet.access_adapters import ADAPTERS
-from src.wallet.attention import URGENT_NOTICE_KINDS
+from src.wallet.attention import MUTABLE_NOTICE_KINDS, URGENT_NOTICE_KINDS
 from src.wallet.units import atomic_to_usd
 
 logger = logging.getLogger(__name__)
@@ -168,6 +168,20 @@ def render(kind: str, payload: dict[str, Any]) -> tuple[str, str]:
     return "Agent Wallet notice", "An Agent Wallet event needs attention."
 
 
+_KIND_LABELS = {
+    "allowance.80": "Spending Allowance 80% used",
+    "allowance.100": "Spending Allowance fully used",
+}
+
+
+def notice_kind_label(kind: str) -> str:
+    return _KIND_LABELS.get(kind) or render(kind, {})[0]
+
+
+def mutable_notice_kinds() -> list[dict[str, str]]:
+    return [{"kind": kind, "label": notice_kind_label(kind)} for kind in MUTABLE_NOTICE_KINDS]
+
+
 def _with_agent_name(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     agent_id = payload.get("agent_id")
     if kind != "merchant.new" or not agent_id or payload.get("agent_name"):
@@ -248,6 +262,20 @@ def _send(repo: Any, notice: dict[str, Any], holders: dict[str, dict[str, Any]])
     for user in _recipients(notice["recipients"], holders).values():
         if repo.notice_is_resolved(notice["id"]):
             return True
+        try:
+            muted = notice["kind"] in repo.get_muted_kinds(user["id"])
+        except Exception:
+            logger.exception("wallet notice %s mute list of user %s could not be read", notice["id"], user["id"])
+            complete = False
+            continue
+        if muted:
+            if user["id"] not in delivered:
+                try:
+                    repo.record_notice_delivery(notice["id"], user["id"])
+                except Exception:
+                    logger.exception("wallet notice %s skip for user %s could not be recorded", notice["id"], user["id"])
+                    complete = False
+            continue
         if user["id"] not in delivered:
             try:
                 publish_notification(user["id"], {"kind": notice["kind"], "title": title, "message": message})

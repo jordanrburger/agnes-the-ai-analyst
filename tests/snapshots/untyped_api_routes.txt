@@ -354,6 +354,7 @@ POST /api/agents/{agent_id}/builder/engine-reply
 POST /api/agents/{agent_id}/builder/turn
 POST /api/auth/keboola/projects
 POST /api/broker/agnes-api
+POST /api/broker/agnes-foundation
 POST /api/broker/agnes-mcp
 POST /api/broker/anthropic
 POST /api/broker/anthropic/{subpath}

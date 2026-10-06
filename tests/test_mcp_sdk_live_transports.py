@@ -76,7 +76,7 @@ async def _sse_handshake(base: str, pat: str) -> tuple[str, set[str], bool]:
 
 
 def test_every_hosted_transport_serves_the_foundation_tools_to_a_current_sdk_client(live_agnes):
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+    from app.api.mcp.foundation_tools import CHAT_SESSION_TOOL_NAMES, FOUNDATION_TOOL_NAMES
 
     base, pat = live_agnes
     outcomes = {
@@ -88,6 +88,7 @@ def test_every_hosted_transport_serves_the_foundation_tools_to_a_current_sdk_cli
         assert {"catalog", "query", "tool_docs"} <= names, label
         assert len(names & set(FOUNDATION_TOOL_NAMES)) > 50, label
         assert is_error is False, label
+        assert not (names & set(CHAT_SESSION_TOOL_NAMES)), label
     assert outcomes["streamable+initialize"][0] == "2025-11-25"
     assert outcomes["sse+initialize"][0] == "2025-11-25"
     assert outcomes["streamable+discover"][0] == "2026-07-28"

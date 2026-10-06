@@ -380,22 +380,22 @@
 
 /* Next / Done */
 .tour-btn-next {
-  background: var(--ds-assistant);
+  background: var(--ds-assistant-ink);
   color: var(--ds-text-inverse);
 }
 
 .tour-btn-next:hover {
-  background: var(--ds-assistant-dark);
+  background: color-mix(in srgb, var(--ds-assistant-ink) 82%, var(--ds-text-primary));
 }
 
 /* Final choice — "Finish the tour" (primary) */
 .tour-btn-finish {
-  background: var(--ds-assistant);
+  background: var(--ds-assistant-ink);
   color: var(--ds-text-inverse);
 }
 
 .tour-btn-finish:hover {
-  background: var(--ds-assistant-dark);
+  background: color-mix(in srgb, var(--ds-assistant-ink) 82%, var(--ds-text-primary));
 }
 
 /* Final choice — "Take Agnes to my tools" (secondary) */

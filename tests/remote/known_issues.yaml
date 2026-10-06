@@ -138,22 +138,6 @@ ui/test_pages.py::test_no_horizontal_scroll[chromium-375-agent_builder]:
   finding: RC1-UI-03
   issue: '#3236'
   note: agent builder scrolls 6px sideways at 375px
-ui/test_pages.py::test_no_serious_axe_violations[chromium-375-admin_users]:
-  finding: RC1-UI-02
-  issue: '#3237'
-  note: admin users page has a region the keyboard cannot scroll at 375px
-ui/test_pages.py::test_no_serious_axe_violations[chromium-375-chat]:
-  finding: RC1-UI-01
-  issue: '#3237'
-  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
-ui/test_pages.py::test_no_serious_axe_violations[chromium-768-chat]:
-  finding: RC1-UI-01
-  issue: '#3237'
-  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
-ui/test_pages.py::test_no_serious_axe_violations[chromium-1440-chat]:
-  finding: RC1-UI-01
-  issue: '#3237'
-  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
 ui/test_pages.py::test_no_horizontal_scroll[firefox-375-admin_activity]:
   finding: W2B-15
   issue: '#3236'
@@ -162,22 +146,6 @@ ui/test_pages.py::test_no_horizontal_scroll[firefox-375-agent_builder]:
   finding: RC1-UI-03
   issue: '#3236'
   note: agent builder scrolls 6px sideways at 375px
-ui/test_pages.py::test_no_serious_axe_violations[firefox-375-admin_users]:
-  finding: RC1-UI-02
-  issue: '#3237'
-  note: admin users page has a region the keyboard cannot scroll at 375px
-ui/test_pages.py::test_no_serious_axe_violations[firefox-375-chat]:
-  finding: RC1-UI-01
-  issue: '#3237'
-  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
-ui/test_pages.py::test_no_serious_axe_violations[firefox-768-chat]:
-  finding: RC1-UI-01
-  issue: '#3237'
-  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
-ui/test_pages.py::test_no_serious_axe_violations[firefox-1440-chat]:
-  finding: RC1-UI-01
-  issue: '#3237'
-  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
 ui/test_pages.py::test_no_horizontal_scroll[webkit-375-admin_activity]:
   finding: W2B-15
   issue: '#3236'
@@ -186,22 +154,6 @@ ui/test_pages.py::test_no_horizontal_scroll[webkit-375-agent_builder]:
   finding: RC1-UI-03
   issue: '#3236'
   note: agent builder scrolls 6px sideways at 375px
-ui/test_pages.py::test_no_serious_axe_violations[webkit-375-admin_users]:
-  finding: RC1-UI-02
-  issue: '#3237'
-  note: admin users page has a region the keyboard cannot scroll at 375px
-ui/test_pages.py::test_no_serious_axe_violations[webkit-375-chat]:
-  finding: RC1-UI-01
-  issue: '#3237'
-  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
-ui/test_pages.py::test_no_serious_axe_violations[webkit-768-chat]:
-  finding: RC1-UI-01
-  issue: '#3237'
-  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
-ui/test_pages.py::test_no_serious_axe_violations[webkit-1440-chat]:
-  finding: RC1-UI-01
-  issue: '#3237'
-  note: onboarding tour popover on /chat fails axe (prohibited aria-label, contrast)
 test_content_store.py::test_put_replaces_docs:
   finding: N07
   issue: ''

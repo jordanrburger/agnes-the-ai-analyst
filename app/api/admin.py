@@ -1825,6 +1825,8 @@ _EXTRACTION_TIMEOUT_MAX = 86400  # 24h
 # checkpoints; longer than 24h defeats the point of the signal).
 _EXTRACTION_STALL_AFTER_MIN = 60
 _EXTRACTION_STALL_AFTER_MAX = 86400  # 24h
+_EXTRACTION_WEBHOOK_MIN_INTERVAL_MIN = 0
+_EXTRACTION_WEBHOOK_MIN_INTERVAL_MAX = 86400
 # `extraction.crawler.concurrency` bounds — the SAME clamp the crawler applies
 # (`connectors.sharepoint.crawler._MAX_CONCURRENCY`), pinned by
 # `tests/test_admin_server_config_extraction_section.py` rather than imported:
@@ -2003,6 +2005,19 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                 detail=(
                     f"extraction.stall_after_s must be between {_EXTRACTION_STALL_AFTER_MIN} and "
                     f"{_EXTRACTION_STALL_AFTER_MAX} (got {stall_after_s})"
+                ),
+            )
+
+    webhook_min_interval_s = patch.get("webhook_min_interval_s")
+    if webhook_min_interval_s is not None:
+        if not isinstance(webhook_min_interval_s, int) or isinstance(webhook_min_interval_s, bool):
+            raise HTTPException(status_code=422, detail="extraction.webhook_min_interval_s must be an integer")
+        if not (_EXTRACTION_WEBHOOK_MIN_INTERVAL_MIN <= webhook_min_interval_s <= _EXTRACTION_WEBHOOK_MIN_INTERVAL_MAX):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"extraction.webhook_min_interval_s must be between {_EXTRACTION_WEBHOOK_MIN_INTERVAL_MIN} and "
+                    f"{_EXTRACTION_WEBHOOK_MIN_INTERVAL_MAX} (got {webhook_min_interval_s})"
                 ),
             )
 
@@ -2862,6 +2877,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "chat.docker_max_total_sandboxes ceiling still applies on top."
             ),
         },
+        "kai_max_total_sandboxes": {
+            "kind": "int",
+            "default": _chat_config_default("kai_max_total_sandboxes"),
+            "hint": (
+                "Instance-wide ceiling on the sandboxes the local sandbox gateway "
+                "(chat.provider kai-agent on the docker sandbox backend) keeps on "
+                "this host, running and paused together; each can hold up to its "
+                "memory limit (1 GB by default) even while paused. Creating one "
+                "past the ceiling removes the least-recently-paused sandbox "
+                "first, and its files with it; a running sandbox is never "
+                "removed, so when all of them are running the new chat is "
+                "refused. Lowering it trims the surplus within seconds. 0 "
+                "disables the ceiling. Read by the apps-runner sidecar on every "
+                "pass, so a save applies without a restart. Has no effect on the "
+                "E2B backend or the docker provider "
+                "(chat.docker_max_total_sandboxes)."
+            ),
+        },
     },
     "studio": {
         "enabled": {
@@ -3677,6 +3710,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "in every other number this dashboard shows. Must be between 60 and 86400 "
                 "(24h). A `stalled` run can be force-cancelled from either surface — see "
                 "POST /api/admin/sharepoint/extraction/runs/{run_id}/cancel."
+            ),
+        },
+        "webhook_min_interval_s": {
+            "kind": "int",
+            "default": 300,
+            "hint": (
+                "Minimum spacing, in seconds, between webhook-triggered crawls of one SharePoint "
+                "connection. A Graph change notification that can touch one of the connection's "
+                "scopes starts a crawl after a short debounce; while the previous webhook-triggered "
+                "crawl is still inside this interval the new one is deferred to the end of it, "
+                "never dropped. 0 keeps only the debounce. Must be between 0 and 86400 (24h). "
+                "The scheduled sweep (extraction.schedule) is unaffected."
             ),
         },
         "crawler": {

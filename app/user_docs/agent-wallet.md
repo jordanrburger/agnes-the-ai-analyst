@@ -236,6 +236,17 @@ could not be provisioned) or for none. Every notice still appears in {{ brand }}
 Email needs SMTP on the instance; where it is not configured the page says so
 and the preference has no effect until an admin sets it up.
 
+Under "Hide from Recent activity and email" you can also hide individual
+informational notice kinds, such as a topped-up wallet, a new Merchant, an
+allowance reaching 80% or all of its ceiling, or a Purchased Access that
+expires or recovers. A hidden kind no longer appears in your Recent activity on
+the Overview and is neither delivered to you in {{ brand }} nor emailed. It
+affects only you, and unhiding it later does not resend what you missed. Urgent
+notices and anything in Needs action cannot be hidden, and the
+[Notices](/wallet/notices) log always keeps every notice. From a terminal,
+`agnes admin wallet notice-settings --mute <kind>` and `--unmute <kind>` do the
+same.
+
 ### Funding the wallet with a QR code
 
 The Overview shows the wallet address, the last deposit with a link to the

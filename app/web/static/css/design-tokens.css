@@ -89,7 +89,7 @@
        hints, captions). */
     --ds-text-primary: #0e1525;
     --ds-text-secondary: #4a5168;
-    --ds-text-muted: #788098;
+    --ds-text-muted: #646a7e;
 
     /* Accent — orange used for terminal `[3]`-style prompts and the
        Cowork surface card warning chip. */
@@ -507,7 +507,6 @@
    Contrast notes (WCAG AA on #ffffff / #f3f6fa):
      --ds-text-primary  #0f172a → 15.5:1 ✓
      --ds-text-secondary #475569 → 7.4:1 ✓
-     --ds-text-muted    #64748b → 4.8:1 ✓
      --ds-primary       #0369a1 → 5.9:1 ✓ (white label on a primary fill;
                                   sky-600 #0284c7 measured 4.1:1 and failed)
      --ds-primary-dark  #075985 → 7.6:1 ✓ (hover, accent text) */
@@ -573,7 +572,7 @@
     /* Text — slate ink hierarchy. */
     --ds-text-primary: #0f172a;
     --ds-text-secondary: #475569;
-    --ds-text-muted: #64748b;
+    --ds-text-muted: #5c6b80;
     --ds-text-disabled: #cbd5e1;
 
     /* Hero — the `--ds-hero-*` family stays DARK under paper: /home's
@@ -615,7 +614,7 @@
     --ds-accent-success-ink: #0f766e;
     --ds-accent-success-line: #b7e3de;
     --ds-accent-danger-bg: #feecec;
-    --ds-accent-danger-ink: #dc2626;
+    --ds-accent-danger-ink: #d12222;
     --ds-accent-danger-line: #fca5a5;
 
     /* Shadows — calm, cool-tinted; cards lift on hover instead of
@@ -772,7 +771,7 @@
 
     /* Brand surface — same hue, lighter for AA contrast on dark fills */
     --ds-primary: #4ec096;
-    --ds-primary-dark: #2ea877;
+    --ds-primary-dark: #38af80;
     --ds-primary-light: rgba(78, 192, 150, 0.16);
     --ds-brand-accent: #76d6ad;
     /* Label on a --ds-primary fill: white is ~2:1 on the lightened green
@@ -801,7 +800,7 @@
     /* Text — pale-ink hierarchy on dark surfaces. */
     --ds-text-primary: #f3f6ff;
     --ds-text-secondary: #b9c1d8;
-    --ds-text-muted: #7d86a3;
+    --ds-text-muted: #939bb6;
     --ds-text-disabled: #4a5168;
     --ds-text-inverse: #0e1525;
 

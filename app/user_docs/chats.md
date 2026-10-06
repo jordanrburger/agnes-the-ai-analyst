@@ -206,6 +206,10 @@ Good to know:
   is listed under `uploads/` in that conversation's **Files** panel. To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
+- A file you attach before sending your first message stays on the message
+  when you start a new chat from that empty conversation, and when you switch
+  agent before sending. It is only left behind if you open a conversation that
+  already exists.
 - A large PDF, Word or PowerPoint file attached to a conversation that is
   already running reaches the assistant as its extracted text rather than the
   original file. Images, charts and layout in the document are not included,

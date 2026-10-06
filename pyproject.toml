@@ -65,7 +65,7 @@ dependencies = [
     # stale-lock detection required). Used by cli/lib/push_lock.py and by
     # src/memory_rules.py, which serializes the corporate-memory rule
     # write+prune against concurrent chat-workspace convergences.
-    "filelock>=3.13,<4",
+    "filelock>=3.13,<5",
     # MCP (Model Context Protocol) server for Claude Desktop Cowork integration.
     # `agnes mcp` starts a stdio subprocess that Claude Desktop connects to;
     # the subprocess has full network access so tools like catalog/query can
@@ -353,10 +353,8 @@ extraction = [
     "pypdfium2>=5.13.0,<6",
 ]
 # Jev (TypeSafe AI) judge stages for the extraction bench only
-# (scripts/bench_extraction/adapters/jev.py). Deliberately its own extra and
-# NOT part of `dev`: the SDK pulls in httpx2, which Starlette's TestClient
-# picks up when present, and that must not silently change how the API suite
-# runs. Pinned exactly -- a judge model's SDK moving is a benchmark change.
+# (scripts/bench_extraction/adapters/jev.py). Pinned exactly -- a judge
+# model's SDK moving is a benchmark change.
 jev = [
     "typesafe-sdk==0.7.1",
 ]
