@@ -55,28 +55,6 @@
   //
   const RAIL_RECENT_LIMIT = 10;
 
-  const navToggle = document.getElementById("rail-collapse-toggle");
-  const railEl = document.querySelector("html[data-ui-layout='rail'] .rail");
-  if (navToggle && railEl) {
-    const setNavOpen = (open) => {
-      railEl.classList.toggle("is-nav-open", open);
-      navToggle.setAttribute("aria-expanded", open ? "true" : "false");
-    };
-    navToggle.addEventListener("click", () => setNavOpen(!railEl.classList.contains("is-nav-open")));
-    railEl.addEventListener("click", (e) => {
-      if (e.target.closest && e.target.closest(".cloud-chat-list-link")) setNavOpen(false);
-    }, true);
-    document.addEventListener("click", (e) => {
-      if (railEl.classList.contains("is-nav-open") && !railEl.contains(e.target)) setNavOpen(false);
-    });
-    document.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape" || !railEl.classList.contains("is-nav-open") || e.defaultPrevented) return;
-      if (document.querySelector("dialog[open]") || railEl.querySelector('[aria-haspopup][aria-expanded="true"]:not(#rail-collapse-toggle)')) return;
-      setNavOpen(false);
-      navToggle.focus();
-    });
-  }
-
   // ---- Onboarding card popover ("Set up Agnes") -----------------------
   // Reveals on hover via CSS, but ALSO opens on click and stays pinned, with
   // outside-click / Escape to close. Wired before the /chat bail so it works
@@ -107,9 +85,6 @@
   // instead of ending in a hard cut through a title. Only the state lives here
   // — the pixels are the stylesheet's.
   //
-  // Wired BEFORE the /chat bail, like the nav collapse and the onboarding
-  // popover above: chat.js owns the ROWS on /chat, but the scroll container is
-  // the same element on every rail page and no other script touches it.
   // Assigned inside the block below and called from the section-collapse
   // handler too: collapsing or opening a section changes what is scrollable, so
   // the fade flags have to be recomputed immediately rather than waiting for the
@@ -177,8 +152,6 @@
   // never flashes open on load.
   railSectionsSync();
 
-  // /chat is chat.js's turf for the LIST — bail so we never double-render or
-  // fight it (the nav collapse + onboarding popover above are wired for both).
   if (document.body.classList.contains("chat-page-body")) return;
 
   // Looked up here, NOT hoisted to the top of the IIFE. It used to be a

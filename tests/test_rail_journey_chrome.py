@@ -227,9 +227,10 @@ def test_collapsible_wrapper_is_transparent_above_the_breakpoint():
 
 
 def test_javascript_toggles_nav_open_state():
-    js = _rail_history_js()
+    js = Path("app/web/static/js/rail_menu.js").read_text(encoding="utf-8")
     assert 'getElementById("rail-collapse-toggle")' in js
     assert 'classList.toggle("is-nav-open"' in js
+    assert "rail-collapse-toggle" not in _rail_history_js(), "the menu must open without the chat-only script"
 
 
 # --- "Start over onboarding" (profile menu) ---------------------------------

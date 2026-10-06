@@ -446,11 +446,61 @@
     });
   }
 
+  function wirePhoneMenu(rail) {
+    var toggle = document.getElementById("rail-collapse-toggle");
+    if (!toggle || !rail) return;
+    var narrow = window.matchMedia("(max-width: 1024px)");
+    function setNavOpen(open) {
+      if (open === rail.classList.contains("is-nav-open")) return;
+      if (open) document.documentElement.style.setProperty("--rail-bar-h", rail.offsetHeight + "px");
+      rail.classList.toggle("is-nav-open", open);
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      toggle.setAttribute("aria-label", open ? "Close menu" : "Menu");
+      if (!open) closeAll();
+    }
+    var onWidthChange = function (e) {
+      if (!e.matches) setNavOpen(false);
+    };
+    if (narrow.addEventListener) narrow.addEventListener("change", onWidthChange);
+    else if (narrow.addListener) narrow.addListener(onWidthChange);
+    toggle.addEventListener("click", function () {
+      setNavOpen(!rail.classList.contains("is-nav-open"));
+    });
+    rail.addEventListener("click", function (e) {
+      if (e.target.closest && e.target.closest(".cloud-chat-list-link")) setNavOpen(false);
+    }, true);
+    document.addEventListener("click", function (e) {
+      if (rail.classList.contains("is-nav-open") && !rail.contains(e.target)) setNavOpen(false);
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Tab" || !rail.classList.contains("is-nav-open") || e.defaultPrevented) return;
+      if (!rail.contains(document.activeElement) || rail.querySelector('[aria-haspopup][aria-expanded="true"]:not(#rail-collapse-toggle)')) return;
+      var stops = focusablesIn(rail);
+      if (!stops.length) return;
+      var first = stops[0];
+      var last = stops[stops.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || !rail.classList.contains("is-nav-open") || e.defaultPrevented) return;
+      if (document.querySelector("dialog[open]") || rail.querySelector('[aria-haspopup][aria-expanded="true"]:not(#rail-collapse-toggle)')) return;
+      setNavOpen(false);
+      toggle.focus();
+    });
+  }
+
   function init() {
     syncShortcutText();
     wireShortcutsDialog();
     document.addEventListener("keydown", startNewChat);
     var rail = document.querySelector("nav.rail");
+    wirePhoneMenu(rail);
     if (rail) {
       syncCollapsedNames(rail);
       new MutationObserver(function () { syncCollapsedNames(rail); })

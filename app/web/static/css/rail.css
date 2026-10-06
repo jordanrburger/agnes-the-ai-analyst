@@ -3652,6 +3652,102 @@ html[data-ui-layout="rail"] .rail-overflow {
 
 
 
+@keyframes rail-drawer-in {
+    from { transform: translateX(-16px); opacity: 0; }
+    to { transform: none; opacity: 1; }
+}
+
+html[data-ui-layout="rail"] .rail-collapse-toggle-close {
+    display: none;
+}
+
+@media (max-width: 1024px) {
+    html[data-ui-layout="rail"] .rail-shortcuts-row--wide {
+        display: none;
+    }
+    html[data-ui-layout="rail"] .rail-collapse-toggle[aria-expanded="true"] .rail-collapse-toggle-open {
+        display: none;
+    }
+    html[data-ui-layout="rail"] .rail-collapse-toggle[aria-expanded="true"] .rail-collapse-toggle-close {
+        display: block;
+    }
+    html[data-ui-layout="rail"] body:has(.rail.is-nav-open) {
+        padding-top: var(--rail-bar-h, 0px);
+        overflow: hidden;
+    }
+    html[data-ui-layout="rail"] body:has(.rail.is-nav-open)::before {
+        content: "";
+        position: fixed;
+        inset: 0;
+        z-index: 59;
+        background: color-mix(in srgb, black 32%, transparent);
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open {
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: min(320px, calc(100vw - 48px));
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        border-bottom: none;
+        border-right: 1px solid var(--ds-border);
+        box-shadow: var(--ds-shadow-lg);
+        overflow: hidden;
+        z-index: var(--rail-z-popover);
+        animation: rail-drawer-in var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease);
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-logo-row {
+        padding-right: 48px;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-collapse-toggle {
+        position: absolute;
+        top: 12px;
+        right: 12px;
+        margin: 0;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-collapsible {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-x: hidden;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-nav {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        overflow: visible;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-i {
+        width: 100%;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-history-body {
+        max-height: none;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-foot {
+        flex: 0 0 auto;
+        margin-top: 8px;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open :is(.rail-help-panel, .rail-getstarted-panel, .rail-user-menu .app-user-menu-panel) {
+        position: fixed;
+        top: auto;
+        bottom: 8px;
+        left: 8px;
+        right: auto;
+        width: calc(min(320px, 100vw - 48px) - 16px);
+        max-width: none;
+        max-height: 70vh;
+        overflow-y: auto;
+    }
+}
+
+@media (max-width: 1024px) and (prefers-reduced-motion: reduce) {
+    html[data-ui-layout="rail"] .rail.is-nav-open {
+        animation: none;
+    }
+}
+
 /* ── The admin setup chain, in the get-started slot ──────────────────────
    The row reuses `.rail-getstarted` wholesale — launcher, ring, hover /
    .is-open panel behaviour, icon-mode label hiding — so only the step list

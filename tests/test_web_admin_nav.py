@@ -1368,7 +1368,6 @@ class TestDataLensFlowStrip:
 ADMIN_HUB_HTML = Path("app/web/templates/admin_hub.html").read_text(encoding="utf-8")
 CHAT_CSS = Path("app/web/static/css/chat.css").read_text(encoding="utf-8")
 RAIL_MENU_SRC = Path("app/web/static/js/rail_menu.js").read_text(encoding="utf-8")
-RAIL_HISTORY_SRC = Path("app/web/static/js/rail_history.js").read_text(encoding="utf-8")
 
 
 def test_an_open_chat_fills_the_screen_on_phones_and_tablets():
@@ -1380,9 +1379,9 @@ def test_an_open_chat_fills_the_screen_on_phones_and_tablets():
 def test_picking_a_chat_closes_the_menu_it_was_picked_from():
     flyout = RAIL_MENU_SRC.split("chatsPanel.addEventListener(\"click\"", 1)[1].split("}, true);", 1)[0]
     assert ".cloud-chat-list-link" in flyout and "flyout.close(false)" in flyout
-    nav = RAIL_HISTORY_SRC.split("const setNavOpen", 1)[1].split("\n  }\n", 1)[0]
+    nav = RAIL_MENU_SRC.split("function wirePhoneMenu(rail) {", 1)[1].split("\n  }\n", 1)[0]
     assert ".cloud-chat-list-link" in nav, "on /chat a picked chat opens in place, so the phone menu stayed over it"
-    assert '"Escape"' in nav and "!railEl.contains(e.target)" in nav, "the phone menu closes on Escape and an outside tap"
+    assert '"Escape"' in nav and "!rail.contains(e.target)" in nav, "the phone menu closes on Escape and an outside tap"
 
 
 def test_the_chats_heading_stays_in_view_while_the_list_scrolls():
@@ -1443,3 +1442,23 @@ def test_rail_chat_rows_only_mark_chats_with_a_named_agent():
     assert "display: none;" in rule.split("}", 1)[0]
 
 
+def test_the_phone_menu_is_a_drawer_over_the_page():
+    after = RAIL_CSS.split("@keyframes rail-drawer-in", 1)[1]
+    scoped = after.split("@media (max-width: 1024px) {", 1)[1].split(
+        "@media (max-width: 1024px) and (prefers-reduced-motion", 1
+    )[0]
+    narrow = re.sub(r"/\*.*?\*/", "", scoped, flags=re.DOTALL)
+    assert 'html[data-ui-layout="rail"] .rail.is-nav-open {' not in after.split("@media (max-width: 1024px) {", 1)[0]
+    body = narrow.split('html[data-ui-layout="rail"] .rail.is-nav-open .rail-collapsible {', 1)[1].split("}", 1)[0]
+    assert "overflow-y: auto;" in body, "only the middle scrolls; the header and the account stay on screen"
+    drawer = narrow.split('html[data-ui-layout="rail"] .rail.is-nav-open {', 1)[1].split("}", 1)[0]
+    assert "position: fixed;" in drawer and "flex-direction: column;" in drawer
+    lock = narrow.split('html[data-ui-layout="rail"] body:has(.rail.is-nav-open) {', 1)[1].split("}", 1)[0]
+    assert "overflow: hidden;" in lock and "padding-top: var(--rail-bar-h" in lock, (
+        "the page jumped up under the drawer"
+    )
+    assert "body:has(.rail.is-nav-open)::before" in narrow, "no scrim to tap"
+    nav = RAIL_MENU_JS.split("function wirePhoneMenu(rail) {", 1)[1].split("\n  }\n", 1)[0]
+    assert '"Close menu"' in nav
+    assert 'e.key !== "Tab"' in nav and "first.focus();" in nav and "last.focus();" in nav, "Tab escaped behind the drawer"
+    assert 'matchMedia("(max-width: 1024px)")' in nav
