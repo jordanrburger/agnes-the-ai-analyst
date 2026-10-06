@@ -142,6 +142,4 @@
 - The Postgres-to-Postgres state copy treats `bigquery_enforcement_epoch` as
   derived state: it is not copied or verified, and the copy ends by giving
   the target a fresh token and a higher epoch so every process reloads its
-  BigQuery modes. The copy also reads only the tables and columns the source
-  has, so a source on an older release no longer fails on schema the target
-  added since.
+  BigQuery modes.
