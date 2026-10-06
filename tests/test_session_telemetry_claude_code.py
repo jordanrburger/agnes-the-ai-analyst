@@ -11,6 +11,12 @@ def _events(name):
     return events_from_logs(logs) + events_from_spans(spans)
 
 
+def _decoded(name):
+    logs = [r for s, b in batches(name) if s == "logs" for r in decode_logs(b)]
+    spans = [x for s, b in batches(name) if s == "traces" for x in decode_traces(b)]
+    return logs, spans
+
+
 def _client(name):
     text = (fixture_dir(name) / "client.json").read_text()
     return json.loads(text[text.index("{") :])
@@ -192,3 +198,23 @@ def test_a_subagents_tool_calls_carry_the_agent():
     assert main and sub and {r["ref"] for r in tools} == main | sub
     assert {r["ref"] for r in tools if r["agent"]} == sub
     assert len([r for r in tools if r["agent"]]) == 2 * len(sub)
+
+
+def test_a_subagent_has_one_agent_value_on_every_row():
+    events = _events("claude_subagent_tool")
+    assert {e.agent for e in events if e.agent} == {"general-purpose"}
+    tools = [e for e in events if e.kind in ("tool_call", "tool_result") and e.agent]
+    assert tools and all(e.attrs.get("agent_id") for e in tools)
+
+
+def test_without_the_model_call_span_the_dispatching_agent_names_the_subagent():
+    _, spans = _decoded("claude_subagent_tool")
+    kept = [s for s in spans if s.name != "claude_code.llm_request"]
+    assert {e.agent for e in events_from_spans(kept) if e.agent} == {"general-purpose"}
+
+
+def test_with_neither_span_the_id_stands_in():
+    _, spans = _decoded("claude_subagent_tool")
+    kept = [s for s in spans if s.name == "claude_code.tool"]
+    names = {e.agent for e in events_from_spans(kept) if e.agent}
+    assert names and "general-purpose" not in names
