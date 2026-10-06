@@ -1003,6 +1003,7 @@ class TestRailChatHistory:
         assert '.rail-history-all:not([aria-current])' in hover and "opacity: 0;" in hover
         assert ".rail-chatsec-hd:has(:focus-visible) .rail-history-all" in hover, "keyboard focus reveals it too"
         assert ".rail-chatsec:hover .rail-chatsec-chev" in hover, "pointing anywhere at the list shows it can fold"
+        assert ".rail-chatsec:hover .rail-history-all" in hover, "and where the rest of the chats are"
         narrow = css[css.index("@media (max-width: 1024px)") :]
         assert ".rail.is-nav-open :is(.rail-chatsec-toggle, .rail-history-all) {\n        min-height: 36px;" in narrow
 

@@ -1124,7 +1124,7 @@ html[data-ui-layout="rail"] .rail-chatsec.is-collapsed .rail-chatsec-toggle[data
     }
     html[data-ui-layout="rail"] .rail-chatsec:hover .rail-chatsec-chev,
     html[data-ui-layout="rail"] .rail-chatsec-hd:has(:focus-visible) .rail-chatsec-chev,
-    html[data-ui-layout="rail"] .rail-chatsec-hd:hover .rail-history-all,
+    html[data-ui-layout="rail"] .rail-chatsec:hover .rail-history-all,
     html[data-ui-layout="rail"] .rail-chatsec-hd:has(:focus-visible) .rail-history-all {
         opacity: 1;
     }
@@ -1139,7 +1139,7 @@ html[data-ui-layout="rail"] .rail-chatsec-hd {
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    margin: 12px 0 2px;
+    margin: 20px 0 2px;
     padding: 0 var(--rail-row-pad-x) 0 var(--rail-content-x);
     font-family: inherit;
     font-size: 11px;
@@ -2905,6 +2905,9 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     }
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-chatsec-chev {
         display: none;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-chatsec-hd {
+        margin-top: 4px;
     }
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-chatsec-toggle[data-attention]::after {
         content: none;
