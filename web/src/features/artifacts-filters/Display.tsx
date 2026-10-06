@@ -5,6 +5,7 @@ import {
   Select,
   Checkbox,
   Separator,
+  Tooltip,
   type SelectItem,
 } from '@keboola/design'
 import { SlidersHorizontal } from '@keboola/design/icons'
@@ -231,28 +232,36 @@ export function DisplayMenu({
         ? prefs.hidden.filter((p) => p !== property)
         : [...prefs.hidden.filter((p) => p !== property), property],
     })
+  const trigger = (
+    <Popover.Trigger asChild>
+      <Button
+        type="button"
+        variant="invisible"
+        size="small"
+        aria-label={compact ? `Display${changed ? ' (changed)' : ''}` : undefined}
+      >
+        <SlidersHorizontal aria-hidden size={16} />
+        {compact ? null : 'Display'}
+        {changed && !compact && <span className="tw:sr-only">(changed)</span>}
+        {changed && (
+          <span
+            aria-hidden
+            className="tw:inline-block tw:size-1.5 tw:rounded-full"
+            style={{ background: T.primary }}
+          />
+        )}
+      </Button>
+    </Popover.Trigger>
+  )
   return (
     <Popover>
-      <Popover.Trigger asChild>
-        <Button
-          type="button"
-          variant="invisible"
-          size="small"
-          aria-label={compact ? `Display${changed ? ' (changed)' : ''}` : undefined}
-          title={compact ? 'Display' : undefined}
-        >
-          <SlidersHorizontal aria-hidden size={16} />
-          {compact ? null : 'Display'}
-          {changed && !compact && <span className="tw:sr-only">(changed)</span>}
-          {changed && (
-            <span
-              aria-hidden
-              className="tw:inline-block tw:size-1.5 tw:rounded-full"
-              style={{ background: T.primary }}
-            />
-          )}
-        </Button>
-      </Popover.Trigger>
+      {compact ? (
+        <Tooltip tooltip={changed ? 'Display (changed)' : 'Display'} triggerAsChild>
+          {trigger}
+        </Tooltip>
+      ) : (
+        trigger
+      )}
       <Popover.Content align="end" collisionPadding={16} className="tw:w-80 tw:p-4">
         <div className="tw:flex tw:flex-col tw:gap-4">
           <div className="tw:flex tw:items-center tw:justify-between tw:gap-3">

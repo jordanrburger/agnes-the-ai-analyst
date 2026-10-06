@@ -539,6 +539,8 @@ export function ViewBar({
   note,
   emptyHint,
   actions,
+  filter,
+  tools,
   narrow,
   onCancel,
   onSubmit,
@@ -551,53 +553,68 @@ export function ViewBar({
   note: string | null
   emptyHint: string
   actions: ReactNode
+  /** The Filter button. While a view is created or edited, the page toolbar
+   *  steps aside and the card's own bottom row carries it, like Linear. */
+  filter: ReactNode
+  /** Sort and Display, shown at the end of that row while editing. */
+  tools: ReactNode
   narrow: boolean
   onCancel: () => void
   onSubmit: (draft: ViewDraft) => void
   onDelete?: () => void
 }) {
   if (!editing && !hasChips && !actions) return null
-  const row = (
+  // The view's conditions: its chips, then "+" to add one, and the view's
+  // own options (sort, display) as icons at the end. One line where it fits,
+  // so the row reads as a definition rather than a second toolbar.
+  const editRow = (
     <div
-      className={
-        narrow
-          ? 'fbar-viewbar tw:flex tw:flex-col tw:items-start tw:gap-2'
-          : 'fbar-viewbar tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2'
-      }
+      className="fbar-viewbar tw:flex tw:items-center tw:gap-3"
       style={{ padding: 'var(--space-2) var(--space-3)', minHeight: 44 }}
     >
-      <div className="tw:min-w-0 tw:flex-1">
-        {hasChips ? (
-          chips
-        ) : (
-          <span className="tw:text-sm" style={{ color: T.textMuted }}>
-            {!editing && note ? note : emptyHint}
-          </span>
-        )}
+      <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-wrap tw:items-center tw:gap-2">
+        {hasChips && chips}
+        {filter}
       </div>
-      {editing
-        ? note && (
-            <span className="tw:text-xs" style={{ color: T.textMuted }}>
-              {note}
-            </span>
-          )
-        : actions}
+      <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-1">{tools}</div>
     </div>
   )
   const surface = {
     border: `1px solid ${T.border}`,
     background: editing ? T.surface : T.surfaceDim,
   }
-  if (!editing)
+  if (!editing) {
+    const row = (
+      <div
+        className={
+          narrow
+            ? 'fbar-viewbar tw:flex tw:flex-col tw:items-start tw:gap-2'
+            : 'fbar-viewbar tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2'
+        }
+        style={{ padding: 'var(--space-2) var(--space-3)', minHeight: 44 }}
+      >
+        <div className="tw:min-w-0 tw:flex-1">
+          {hasChips ? (
+            chips
+          ) : (
+            <span className="tw:text-sm" style={{ color: T.textMuted }}>
+              {note ?? emptyHint}
+            </span>
+          )}
+        </div>
+        {actions}
+      </div>
+    )
     return (
       <div className="tw:mb-4 tw:overflow-hidden tw:rounded-lg" style={surface}>
         {row}
       </div>
     )
+  }
   return (
     <section
       aria-label={editing.mode === 'create' ? 'New view' : 'Edit view'}
-      className="tw:mb-4 tw:overflow-hidden tw:rounded-lg"
+      className="tw:mb-4 tw:rounded-lg"
       style={surface}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || !event.currentTarget.contains(event.target as Node)) return
@@ -611,12 +628,25 @@ export function ViewBar({
         editing={editing}
         takenNames={takenNames}
         narrow={narrow}
+        note={note}
         onCancel={onCancel}
         onSubmit={onSubmit}
         onDelete={onDelete}
       />
 
-      <div style={{ borderTop: `1px solid ${T.border}`, background: T.surfaceDim }}>{row}</div>
+      {/* No overflow clipping on the card: the Filter menu opens out of this
+          row, and a clipping card would cut it off and scroll its header away
+          when the menu takes focus. The row rounds its own corners instead. */}
+      <div
+        style={{
+          borderTop: `1px solid ${T.border}`,
+          background: T.surfaceDim,
+          borderBottomLeftRadius: 'inherit',
+          borderBottomRightRadius: 'inherit',
+        }}
+      >
+        {editRow}
+      </div>
     </section>
   )
 }
@@ -625,6 +655,7 @@ function ViewHeader({
   editing,
   takenNames,
   narrow,
+  note,
   onCancel,
   onSubmit,
   onDelete,
@@ -632,6 +663,9 @@ function ViewHeader({
   editing: ViewEditing
   takenNames: readonly string[]
   narrow: boolean
+  /** What the view starts from and keeps besides its filters ("Starts from
+   *  All I can see · Sorted by title"), under the fields that name it. */
+  note: string | null
   onCancel: () => void
   onSubmit: (draft: ViewDraft) => void
   onDelete?: () => void
@@ -686,6 +720,11 @@ function ViewHeader({
           value={description}
           onValueChange={setDescription}
         />
+        {note && (
+          <span className="tw:text-xs" style={{ color: T.textMuted }}>
+            {note}
+          </span>
+        )}
         {taken && (
           <FormGroup>
             <FormGroup.Error role="alert">

@@ -270,12 +270,11 @@ export function ArtifactsFiltersPage({
         closeDrawer.current()
         return
       }
-      if (!searchRef.current) return
-      if (event.key === '/') {
+      if (event.key === '/' && searchRef.current) {
         event.preventDefault()
         searchRef.current.focus()
       }
-      if (event.key === 'f' || event.key === 'F') {
+      if ((event.key === 'f' || event.key === 'F') && document.querySelector('.fbar-filter')) {
         event.preventDefault()
         openMenu.current(true)
       }
@@ -364,8 +363,11 @@ export function ArtifactsFiltersPage({
     onSearch(withSelection(search, next))
     if (!cleared) return
     window.setTimeout(() => {
-      document.querySelector<HTMLElement>('.fbar-filter__btn')?.focus()
+      document.querySelector<HTMLElement>('.fbar-filter__btn, .fbar-filter__add')?.focus()
     }, 0)
+    // In the view editor the last chip's × is all it took: no Clear all, so
+    // nothing to announce or undo beyond what the row already shows.
+    if (editor) return
     toast.success('Cleared all filters', {
       id: 'filters-cleared',
       action: { label: 'Undo', onClick: () => onSearch(before) },
@@ -904,7 +906,7 @@ export function ArtifactsFiltersPage({
             'field',
           ) + ' hidden'
         : null,
-      search.q ? 'Search is not saved' : null,
+      search.q ? (editor ? `Search “${search.q}” is not saved` : 'Search is not saved') : null,
     ]
       .filter(Boolean)
       .join(' · ') || null
@@ -964,6 +966,24 @@ export function ArtifactsFiltersPage({
       narrow={narrow}
       onEdit={(view) => setEditor({ mode: 'edit', view })}
     />
+  )
+  const filterButton = (trigger: 'filter' | 'add' = 'filter') => (
+    <FacetFilter
+      label="Filter artifacts"
+      facets={facets}
+      rows={baseRows}
+      selection={selection}
+      onChange={setSelection}
+      menu={menu}
+      counts
+      trigger={trigger}
+    />
+  )
+  const sortAndDisplay = (compact: boolean, iconOnly = false) => (
+    <>
+      <SortMenu search={search} compact={compact} iconOnly={iconOnly} onPatch={patch} />
+      <DisplayMenu prefs={display} compact={compact} onChange={setDisplay} />
+    </>
   )
   const viewActions =
     !isDesignSystems && place !== 'trash' && viewChanged && !editor ? (
@@ -1275,49 +1295,42 @@ export function ArtifactsFiltersPage({
             )}
             {!isDesignSystems && !nothingAtAll && (
               <>
-                <div
-                  className="fbar fbar--ranked"
-                  role="group"
-                  aria-label="Find artifacts"
-                  style={docked ? { flexWrap: 'wrap' } : undefined}
-                >
-                  <div className="fbar__search" role="search">
-                    <SearchInput
-                      ref={searchRef}
-                      className="fbar__search-input"
-                      role="searchbox"
-                      aria-label="Search artifacts"
-                      placeholder={narrow ? 'Search' : 'Search titles and text'}
-                      aria-keyshortcuts="/"
-                      autoComplete="off"
-                      value={draft}
-                      disableDebounce
-                      allowClear
-                      onValueChange={setDraft}
-                    />
-                  </div>
-                  <FacetFilter
-                    label="Filter artifacts"
-                    facets={facets}
-                    rows={baseRows}
-                    selection={selection}
-                    onChange={setSelection}
-                    menu={menu}
-                    counts
-                  />
-                  <span className="fbar__end tw:flex tw:items-center tw:gap-2">
-                    <SortMenu search={search} compact={docked || narrow} onPatch={patch} />
-                    <DisplayMenu prefs={display} compact={docked || narrow} onChange={setDisplay} />
-                    {!narrow && (
-                      <NewMenu
-                        onDesignSystem={() => {
-                          onSearch(placeSearch('design-systems'))
-                          openNewDesignSystem()
-                        }}
+                {!editor && (
+                  <div
+                    className="fbar fbar--ranked"
+                    role="group"
+                    aria-label="Find artifacts"
+                    style={docked ? { flexWrap: 'wrap' } : undefined}
+                  >
+                    <div className="fbar__search" role="search">
+                      <SearchInput
+                        ref={searchRef}
+                        className="fbar__search-input"
+                        role="searchbox"
+                        aria-label="Search artifacts"
+                        placeholder={narrow ? 'Search' : 'Search titles and text'}
+                        aria-keyshortcuts="/"
+                        autoComplete="off"
+                        value={draft}
+                        disableDebounce
+                        allowClear
+                        onValueChange={setDraft}
                       />
-                    )}
-                  </span>
-                </div>
+                    </div>
+                    {filterButton()}
+                    <span className="fbar__end tw:flex tw:items-center tw:gap-2">
+                      {sortAndDisplay(docked || narrow)}
+                      {!narrow && (
+                        <NewMenu
+                          onDesignSystem={() => {
+                            onSearch(placeSearch('design-systems'))
+                            openNewDesignSystem()
+                          }}
+                        />
+                      )}
+                    </span>
+                  </div>
+                )}
                 {unknownView && (
                   <p className="tw:mb-2 tw:text-sm" style={{ color: T.textSecondary }}>
                     This link comes from a saved view that is not in this browser, so you see its
@@ -1334,15 +1347,14 @@ export function ArtifactsFiltersPage({
                       selection={selection}
                       onChange={setSelection}
                       onEdit={menu.openAt}
+                      clearAll={!editor}
                     />
                   }
                   note={viewNote}
-                  emptyHint={
-                    editor
-                      ? `Shows everything in ${PLACE_TITLES[place]}. Use Filter to narrow it.`
-                      : 'No filters yet. Use Filter to add some.'
-                  }
+                  emptyHint="No filters yet. Use Filter to add some."
                   actions={viewActions}
+                  filter={filterButton('add')}
+                  tools={sortAndDisplay(true, true)}
                   narrow={narrow}
                   onCancel={() => {
                     setEditor(null)
