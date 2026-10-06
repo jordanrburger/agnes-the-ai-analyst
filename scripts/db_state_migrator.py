@@ -827,6 +827,12 @@ def verify_pg_row_counts(source_url: str, target_url: str) -> list[dict]:
         for table in Base.metadata.sorted_tables:
             tname = table.name
             if not source_inspector.has_table(tname) and target_inspector.has_table(tname):
+                with target.connect() as c:
+                    stale_rows = c.execute(sa.text(f"SELECT COUNT(*) FROM {quote_ident(tname)}")).scalar()
+                if stale_rows:
+                    diffs.append(
+                        {"table": tname, "kind": "row_count", "source_rows": 0, "target_rows": int(stale_rows)}
+                    )
                 continue
             try:
                 with source.connect() as c:

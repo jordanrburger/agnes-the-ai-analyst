@@ -61,6 +61,18 @@ def test_a_source_without_payload_filter_copies_and_verifies(pg_engine):
                 sa.text("SELECT event_filter, payload_filter, prompt_template FROM agent_triggers WHERE id = 't1'")
             ).one()
         assert row == ('["Issue.update"]', "[]", "Do {{ data.id }}")
+
+        with pg_engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agent_connection_sign_ins (agent_id, source_id, mode, set_by) "
+                    "VALUES ('a1', 's1', 'owner', 'u1')"
+                )
+            )
+        stale = [d for d in verify_pg_row_counts(source_str, target_url) if d["table"] == "agent_connection_sign_ins"]
+        assert stale == [
+            {"table": "agent_connection_sign_ins", "kind": "row_count", "source_rows": 0, "target_rows": 1}
+        ]
     finally:
         source.dispose()
         with admin.connect() as conn:
