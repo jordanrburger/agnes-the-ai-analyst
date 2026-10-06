@@ -487,6 +487,18 @@ def test_a_foreign_http_table_is_left_unless_forced(codex_env):
     assert _config(home)["mcp_servers"]["agnes_server"]["url"].endswith("/api/mcp/http")
 
 
+def test_the_connector_from_the_connect_page_is_taken_over_by_the_full_setup(codex_env):
+    home, _state, _clone = codex_env
+    _converge()
+    url = _config(home)["mcp_servers"]["agnes_server"]["url"]
+    (home / ".codex/config.toml").write_text(f'[mcp_servers.agnes_server]\nurl = "{url}"\n')
+    rep = _converge()
+    assert next(r for r in rep.rows if r.capability == "mcp_server").state == "ok"
+    entry = _config(home)["mcp_servers"]["agnes_server"]
+    assert entry["url"] == url and entry["http_headers_helper"].endswith(" mcp headers")
+    assert "agnes" in _config(home)["mcp_servers"]
+
+
 def test_editing_enabled_tools_is_drift_and_converge_restores_it(codex_env):
     home, _state, _clone = codex_env
     from cli import clients

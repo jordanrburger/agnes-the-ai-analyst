@@ -69,6 +69,7 @@ _CLIENT_TILE_FIELDS: dict[str, dict] = {
     "codex": {
         "hint": "Codex runs the steps in your terminal session.",
         "icon": None,
+        "connect_guide": _guide_if_exists("codex"),
     },
 }
 

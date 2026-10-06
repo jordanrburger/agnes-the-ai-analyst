@@ -253,7 +253,11 @@ call. To remove a mapping, send `null` for it through the API.
 
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,
-but a paused sandbox still holds its memory. **chat →
+but a paused sandbox still holds its memory. After **chat →
+kai_stop_paused_after_s** seconds paused (3600 by default, `0` to keep it
+paused), it is stopped instead: that releases its memory and keeps its files,
+and the chat's next message starts it again, which takes a second or so longer
+than resuming a paused one. **chat →
 kai_max_total_sandboxes** limits how many sandboxes one host keeps, running
 and paused together (20 by default, `0` for no limit). When a new chat needs
 one past the limit, the sandbox paused longest is removed first, together

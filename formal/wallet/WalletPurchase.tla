@@ -3,7 +3,7 @@ EXTENDS Naturals, FiniteSets
 
 CONSTANTS MandateLimit1, MandateLimit2, AllowanceDaily, AllowanceMonthly,
           MerchantBudget, PurchaseCap, InstanceCeiling, Amount1, Amount2,
-          MaxSend, MaxWallets, MaxAdmin, AdminOps, FixedResend
+          MaxSend, MaxWallets, MaxAdmin, AdminOps, FixedResend, FencedEdit
 
 Reqs == {1, 2, 3}
 Keys == {1, 2}
@@ -13,6 +13,7 @@ KeyOf(r) == IF r = 3 THEN 2 ELSE 1
 MandateOf(k) == k
 Amount(k) == IF k = 1 THEN Amount1 ELSE Amount2
 MandateLimit(m) == IF m = 1 THEN MandateLimit1 ELSE MandateLimit2
+EditLimits == 1..4
 
 None == 0
 LW(w) == <<"W", w>>
@@ -24,11 +25,12 @@ ADM == 9
 Procs == Reqs \cup {ADM}
 
 NoRow == [state |-> "none", owner |-> 0, w |-> 0, mand |-> 0, amt |-> 0,
-          nonce |-> 0, delivered |-> FALSE, sig |-> 0]
+          nonce |-> 0, delivered |-> FALSE, sig |-> 0, atRev |-> 0, intentRev |-> 0]
 Counted == {"reserved", "signed", "settled"}
 InFlightStates == {"reserved", "signed"}
 
 VARIABLES wallet, live, vaultAddr, userFrozen, mandState, merchBlocked, walletOn,
+          mandLimit, mandRev, seenRev,
           lock, row, pc, seenW, sigAddr, attempts, replaying, snap,
           decidedHalted, merchantHas, chainPending, chainFinal, expired,
           pastExpiry, scannedUses, scannedPast, settleCount, sentByKey,
@@ -36,6 +38,7 @@ VARIABLES wallet, live, vaultAddr, userFrozen, mandState, merchBlocked, walletOn
           adminSteps, admPc
 
 vars == <<wallet, live, vaultAddr, userFrozen, mandState, merchBlocked, walletOn,
+          mandLimit, mandRev, seenRev,
           lock, row, pc, seenW, sigAddr, attempts, replaying, snap,
           decidedHalted, merchantHas, chainPending, chainFinal, expired,
           pastExpiry, scannedUses, scannedPast, settleCount, sentByKey,
@@ -44,8 +47,9 @@ vars == <<wallet, live, vaultAddr, userFrozen, mandState, merchBlocked, walletOn
 
 chainVars == <<merchantHas, chainPending, chainFinal, expired, pastExpiry,
                scannedUses, scannedPast>>
-authVars == <<wallet, live, vaultAddr, userFrozen, mandState, merchBlocked, walletOn>>
-localVars == <<seenW, sigAddr, attempts, replaying, snap, decidedHalted>>
+authVars == <<wallet, live, vaultAddr, userFrozen, mandState, merchBlocked, walletOn,
+              mandLimit, mandRev>>
+localVars == <<seenW, seenRev, sigAddr, attempts, replaying, snap, decidedHalted>>
 ghostVars == <<settleCount, sentByKey, badResend, badResendStrict, badSwitch,
                signedOnRetired>>
 
@@ -69,7 +73,7 @@ Authorized(w, m) ==
 LimitsOk(k) ==
   LET a == Amount(k)
       m == MandateOf(k)
-  IN /\ MandUse(m) + a <= MandateLimit(m)
+  IN /\ MandUse(m) + a <= mandLimit[m]
      /\ UserUse + a <= AllowanceDaily
      /\ UserUse + a <= AllowanceMonthly
      /\ MerchUse + a <= MerchantBudget
@@ -99,6 +103,9 @@ Init ==
   /\ vaultAddr = 1
   /\ userFrozen = FALSE
   /\ mandState = [m \in Mandates |-> "active"]
+  /\ mandLimit = [m \in Mandates |-> MandateLimit(m)]
+  /\ mandRev = [m \in Mandates |-> 1]
+  /\ seenRev = [r \in Reqs |-> 0]
   /\ merchBlocked = FALSE
   /\ walletOn = TRUE
   /\ lock = [l \in LockIds |-> None]
@@ -134,10 +141,13 @@ Start(r) ==
   LET k == KeyOf(r) IN
   /\ pc[r] = "start"
   /\ IF row[k].state # "none"
-       THEN ToReplay(r) /\ UNCHANGED seenW
+       THEN ToReplay(r) /\ UNCHANGED <<seenW, seenRev>>
      ELSE IF walletOn /\ live # 0 /\ wallet[live].status = "active" /\ mandState[MandateOf(k)] = "active"
-       THEN Goto(r, "res_pre") /\ seenW' = [seenW EXCEPT ![r] = live] /\ UNCHANGED snap
-     ELSE Goto(r, "done") /\ UNCHANGED <<seenW, snap>>
+       THEN /\ Goto(r, "res_pre")
+            /\ seenW' = [seenW EXCEPT ![r] = live]
+            /\ seenRev' = [seenRev EXCEPT ![r] = mandRev[MandateOf(k)]]
+            /\ UNCHANGED snap
+     ELSE Goto(r, "done") /\ UNCHANGED <<seenW, seenRev, snap>>
   /\ UNCHANGED <<authVars, lock, row, sigAddr, attempts, replaying, decidedHalted,
                  chainVars, ghostVars, adminSteps, admPc>>
 
@@ -145,7 +155,7 @@ ResPre(r) ==
   /\ pc[r] = "res_pre"
   /\ IF row[KeyOf(r)].state # "none" THEN ToReplay(r)
      ELSE Goto(r, "res_lw") /\ UNCHANGED snap
-  /\ UNCHANGED <<authVars, lock, row, seenW, sigAddr, attempts, replaying,
+  /\ UNCHANGED <<authVars, lock, row, seenW, seenRev, sigAddr, attempts, replaying,
                  decidedHalted, chainVars, ghostVars, adminSteps, admPc>>
 
 Lock(r) ==
@@ -163,13 +173,15 @@ ResBody(r) ==
   /\ ReleaseAll(r)
   /\ IF row[k].state # "none"
        THEN ToReplay(r) /\ UNCHANGED row
-     ELSE IF Authorized(seenW[r], m) /\ ~InFlight(m) /\ LimitsOk(k)
+     ELSE IF Authorized(seenW[r], m) /\ (FencedEdit => mandRev[m] = seenRev[r])
+             /\ ~InFlight(m) /\ LimitsOk(k)
        THEN /\ row' = [row EXCEPT ![k] = [NoRow EXCEPT !.state = "reserved", !.owner = r,
-                                          !.w = seenW[r], !.mand = m, !.amt = Amount(k)]]
+                                          !.w = seenW[r], !.mand = m, !.amt = Amount(k),
+                                          !.atRev = mandRev[m], !.intentRev = seenRev[r]]]
             /\ Goto(r, "sign")
             /\ UNCHANGED snap
      ELSE Goto(r, "done") /\ UNCHANGED <<row, snap>>
-  /\ UNCHANGED <<authVars, seenW, sigAddr, attempts, replaying, decidedHalted,
+  /\ UNCHANGED <<authVars, seenW, seenRev, sigAddr, attempts, replaying, decidedHalted,
                  chainVars, ghostVars, adminSteps, admPc>>
 
 Sign(r) ==
@@ -181,7 +193,7 @@ Sign(r) ==
      \/ /\ IF row[k].state = "reserved" THEN SetState(k, "released") ELSE UNCHANGED row
         /\ Goto(r, "done")
         /\ UNCHANGED sigAddr
-  /\ UNCHANGED <<authVars, lock, seenW, attempts, replaying, snap, decidedHalted,
+  /\ UNCHANGED <<authVars, lock, seenW, seenRev, attempts, replaying, snap, decidedHalted,
                  chainVars, ghostVars, adminSteps, admPc>>
 
 MsRead(r) ==
@@ -190,7 +202,7 @@ MsRead(r) ==
   /\ IF row[k].state = "reserved"
        THEN Goto(r, "ms_lw") /\ seenW' = [seenW EXCEPT ![r] = row[k].w]
      ELSE Goto(r, "ms_fail") /\ UNCHANGED seenW
-  /\ UNCHANGED <<authVars, lock, row, sigAddr, attempts, replaying, snap,
+  /\ UNCHANGED <<authVars, lock, row, seenRev, sigAddr, attempts, replaying, snap,
                  decidedHalted, chainVars, ghostVars, adminSteps, admPc>>
 
 MsBody(r) ==
@@ -210,7 +222,7 @@ MsBody(r) ==
      ELSE /\ SetState(k, "released")
           /\ Goto(r, "ms_fail")
           /\ UNCHANGED <<attempts, replaying, signedOnRetired>>
-  /\ UNCHANGED <<authVars, seenW, sigAddr, snap, decidedHalted, chainVars,
+  /\ UNCHANGED <<authVars, seenW, seenRev, sigAddr, snap, decidedHalted, chainVars,
                  settleCount, sentByKey, badResend, badResendStrict, badSwitch,
                  adminSteps, admPc>>
 
@@ -218,7 +230,7 @@ MsFail(r) ==
   /\ pc[r] = "ms_fail"
   /\ IF row[KeyOf(r)].state = "signed" THEN ToReplay(r)
      ELSE Goto(r, "done") /\ UNCHANGED snap
-  /\ UNCHANGED <<authVars, lock, row, seenW, sigAddr, attempts, replaying,
+  /\ UNCHANGED <<authVars, lock, row, seenW, seenRev, sigAddr, attempts, replaying,
                  decidedHalted, chainVars, ghostVars, adminSteps, admPc>>
 
 SendHttp(r) ==
@@ -234,7 +246,7 @@ SendHttp(r) ==
   /\ attempts' = [attempts EXCEPT ![r] = @ + 1]
   /\ \/ row' = [row EXCEPT ![k].delivered = TRUE] /\ Goto(r, "done")
      \/ Goto(r, "send_next") /\ UNCHANGED row
-  /\ UNCHANGED <<authVars, lock, seenW, sigAddr, replaying, snap, decidedHalted,
+  /\ UNCHANGED <<authVars, lock, seenW, seenRev, sigAddr, replaying, snap, decidedHalted,
                  chainPending, chainFinal, expired, pastExpiry, scannedUses,
                  scannedPast, settleCount, badSwitch, signedOnRetired,
                  adminSteps, admPc>>
@@ -248,7 +260,7 @@ SendNext(r) ==
             ELSE /\ decidedHalted' = [decidedHalted EXCEPT ![r] = Halted(row[k].w)]
                  /\ Goto(r, "send_http")
      ELSE Goto(r, "done") /\ UNCHANGED decidedHalted
-  /\ UNCHANGED <<authVars, lock, row, seenW, sigAddr, attempts, replaying, snap,
+  /\ UNCHANGED <<authVars, lock, row, seenW, seenRev, sigAddr, attempts, replaying, snap,
                  chainVars, ghostVars, adminSteps, admPc>>
 
 SendCheck(r) ==
@@ -256,7 +268,7 @@ SendCheck(r) ==
   /\ pc[r] = "send_check"
   /\ decidedHalted' = [decidedHalted EXCEPT ![r] = Halted(w)]
   /\ IF Halted(w) THEN Goto(r, "done") ELSE Goto(r, "send_http")
-  /\ UNCHANGED <<authVars, lock, row, seenW, sigAddr, attempts, replaying, snap,
+  /\ UNCHANGED <<authVars, lock, row, seenW, seenRev, sigAddr, attempts, replaying, snap,
                  chainVars, ghostVars, adminSteps, admPc>>
 
 Replay(r) ==
@@ -275,7 +287,7 @@ RpCheck(r) ==
      ELSE /\ Goto(r, "send_http")
           /\ attempts' = [attempts EXCEPT ![r] = 0]
           /\ replaying' = [replaying EXCEPT ![r] = TRUE]
-  /\ UNCHANGED <<authVars, lock, row, seenW, sigAddr, snap, chainVars, ghostVars,
+  /\ UNCHANGED <<authVars, lock, row, seenW, seenRev, sigAddr, snap, chainVars, ghostVars,
                  adminSteps, admPc>>
 
 Submit(n) ==
@@ -344,33 +356,46 @@ Freeze ==
   /\ AdminStep("freeze")
   /\ live # 0 /\ wallet[live].status = "active" /\ Free(LW(live))
   /\ wallet' = [wallet EXCEPT ![live].status = "frozen"]
-  /\ UNCHANGED <<live, vaultAddr, userFrozen, mandState, merchBlocked, walletOn, lock, row, pc,
+  /\ UNCHANGED <<live, vaultAddr, userFrozen, mandState, merchBlocked, walletOn, mandLimit, mandRev, lock, row, pc,
                  localVars, chainVars, ghostVars, admPc>>
 
 Unfreeze ==
   /\ AdminStep("freeze")
   /\ live # 0 /\ wallet[live].status = "frozen" /\ Free(LW(live))
   /\ wallet' = [wallet EXCEPT ![live].status = "active"]
-  /\ UNCHANGED <<live, vaultAddr, userFrozen, mandState, merchBlocked, walletOn, lock, row, pc,
+  /\ UNCHANGED <<live, vaultAddr, userFrozen, mandState, merchBlocked, walletOn, mandLimit, mandRev, lock, row, pc,
                  localVars, chainVars, ghostVars, admPc>>
 
 UserFreeze ==
   /\ AdminStep("userfreeze")
   /\ Free(LA)
   /\ userFrozen' = ~userFrozen
-  /\ UNCHANGED <<wallet, live, vaultAddr, mandState, merchBlocked, walletOn, lock, row, pc,
+  /\ UNCHANGED <<wallet, live, vaultAddr, mandState, merchBlocked, walletOn, mandLimit, mandRev, lock, row, pc,
                  localVars, chainVars, ghostVars, admPc>>
 
 Revoke(m) ==
   /\ AdminStep("revoke")
   /\ Free(LM(m)) /\ mandState[m] = "active"
   /\ mandState' = [mandState EXCEPT ![m] = "revoked"]
-  /\ UNCHANGED <<wallet, live, vaultAddr, userFrozen, merchBlocked, walletOn, lock, row, pc,
+  /\ UNCHANGED <<wallet, live, vaultAddr, userFrozen, merchBlocked, walletOn, mandLimit, mandRev, lock, row, pc,
                  localVars, chainVars, ghostVars, admPc>>
 
 FlagToggle ==
   /\ AdminStep("flag")
   /\ walletOn' = ~walletOn
+  /\ UNCHANGED <<wallet, live, vaultAddr, userFrozen, mandState, merchBlocked, walletOn, mandLimit, mandRev, lock, row, pc,
+                 localVars, chainVars, ghostVars, admPc>>
+
+Edit(m) ==
+  /\ AdminStep("edit")
+  /\ mandState[m] = "active"
+  /\ live # 0 /\ Free(LW(live)) /\ Free(LA) /\ Free(LM(m))
+  /\ ~InFlight(m)
+  /\ \E l \in EditLimits :
+       /\ l # mandLimit[m]
+       /\ l >= MandUse(m)
+       /\ mandLimit' = [mandLimit EXCEPT ![m] = l]
+  /\ mandRev' = [mandRev EXCEPT ![m] = @ + 1]
   /\ UNCHANGED <<wallet, live, vaultAddr, userFrozen, mandState, merchBlocked, walletOn, lock, row, pc,
                  localVars, chainVars, ghostVars, admPc>>
 
@@ -388,8 +413,8 @@ Block2 ==
   /\ merchBlocked' = TRUE
   /\ ReleaseAll(ADM)
   /\ admPc' = "idle"
-  /\ UNCHANGED <<wallet, live, vaultAddr, userFrozen, mandState, walletOn, row, pc, localVars,
-                 chainVars, ghostVars, adminSteps>>
+  /\ UNCHANGED <<wallet, live, vaultAddr, userFrozen, mandState, walletOn, mandLimit, mandRev, row, pc,
+                 localVars, chainVars, ghostVars, adminSteps>>
 
 NewWallet(net) ==
   LET nw == live + 1 IN
@@ -407,7 +432,7 @@ Rotate ==
   /\ AdminStep("rotate")
   /\ live # 0 /\ live < MaxWallets /\ RotationLocksFree
   /\ NewWallet(wallet[live].net)
-  /\ UNCHANGED <<userFrozen, merchBlocked, walletOn, lock, row, pc, localVars, chainVars,
+  /\ UNCHANGED <<userFrozen, merchBlocked, walletOn, mandLimit, mandRev, lock, row, pc, localVars, chainVars,
                  ghostVars, admPc>>
 
 Switch ==
@@ -416,7 +441,7 @@ Switch ==
   /\ ~\E k \in Keys : row[k].w = live /\ row[k].state \in InFlightStates
   /\ badSwitch' = (badSwitch \/ \E k \in Keys : row[k].w = live /\ row[k].state \in InFlightStates)
   /\ NewWallet(3 - wallet[live].net)
-  /\ UNCHANGED <<userFrozen, merchBlocked, walletOn, lock, row, pc, localVars, chainVars,
+  /\ UNCHANGED <<userFrozen, merchBlocked, walletOn, mandLimit, mandRev, lock, row, pc, localVars, chainVars,
                  settleCount, sentByKey, badResend, badResendStrict, signedOnRetired,
                  admPc>>
 
@@ -436,6 +461,7 @@ RcStep ==
 
 AdminAct ==
   \/ Freeze \/ Unfreeze \/ UserFreeze \/ (\E m \in Mandates : Revoke(m))
+  \/ (\E m \in Mandates : Edit(m))
   \/ Block1 \/ Block2 \/ Rotate \/ Switch \/ FlagToggle
 
 Next ==
@@ -459,9 +485,11 @@ TypeOK ==
   /\ live \in Wallets
   /\ \A k \in Keys : row[k].state \in {"none", "reserved", "signed", "settled", "released", "refused"}
   /\ \A l \in LockIds : lock[l] \in Procs \cup {None}
+  /\ \A m \in Mandates : mandLimit[m] \in EditLimits \cup {MandateLimit1, MandateLimit2}
+  /\ \A m \in Mandates : mandRev[m] \in Nat
 
 WithinLimits ==
-  /\ \A m \in Mandates : MandUse(m) <= MandateLimit(m)
+  /\ \A m \in Mandates : MandUse(m) <= mandLimit[m]
   /\ UserUse <= AllowanceDaily
   /\ UserUse <= AllowanceMonthly
   /\ MerchUse <= MerchantBudget
@@ -475,6 +503,11 @@ SettledMeansUsed == \A k \in Keys : row[k].state = "settled" => row[k].nonce \in
 NoUnaccountedSpend ==
   /\ \A n \in OnChain : \E k \in Keys : row[k].nonce = n
   /\ \A k \in Keys : row[k].state = "released" => row[k].nonce \notin OnChain
+
+NoStaleIntent == \A k \in Keys : row[k].state # "none" => row[k].atRev = row[k].intentRev
+
+NoEditWhileReserved ==
+  \A k \in Keys : row[k].state = "reserved" => mandRev[row[k].mand] = row[k].atRev
 
 NoResendAfterFreeze == ~badResend
 NoResendAfterFreezeStrict == ~badResendStrict
