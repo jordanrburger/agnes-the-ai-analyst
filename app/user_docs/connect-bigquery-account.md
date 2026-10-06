@@ -30,7 +30,7 @@ going and can connect later.
 If you skipped that step, or need to reconnect:
 
 1. Open [My connections](/me/connections).
-2. On the **BigQuery** card, click **Connect Google account**.
+2. On the **Google (BigQuery)** card, click **Connect Google account**.
 3. Sign in with the Google account that matches your {{ brand }} sign-in, and
    allow access. Keep the BigQuery box ticked: if Google does not grant
    BigQuery access, nothing is stored and the page asks you to connect again.

@@ -2009,8 +2009,7 @@ async def me_connections_page(
 
     caller_is_admin = is_user_admin(user["id"], conn)
     sources = connection_statuses(user, is_admin=caller_is_admin)
-    from app.api.mcp_oauth_connect import CONNECT_ERROR_MESSAGES
-    from app.api.source_credentials import SOURCE_CONNECT_ERROR_MESSAGES, connection_cards
+    from app.api.source_credentials import apply_source_banner, connection_cards
 
     source_cards = connection_cards(user)
     connected_param = request.query_params.get("connected") or ""
@@ -2023,12 +2022,7 @@ async def me_connections_page(
         connect_error=error_code,
         retry=request.query_params.get("retry") or "",
     )
-    source_card = next((c for c in source_cards if c["connection"] == connected_param), None)
-    if source_card is not None and source_card["connected"]:
-        banner["connected_source"] = connected_param
-        banner["connected_name"] = source_card["label"]
-    if error_code in SOURCE_CONNECT_ERROR_MESSAGES and error_code not in CONNECT_ERROR_MESSAGES:
-        banner["connect_error"] = SOURCE_CONNECT_ERROR_MESSAGES[error_code]
+    apply_source_banner(banner, source_cards, connected=connected_param, connect_error=error_code)
     ctx = _build_context(
         request,
         user=user,

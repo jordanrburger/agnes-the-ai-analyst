@@ -47,7 +47,8 @@
   `agnes sources connect|status|disconnect bigquery`, or by following the
   `connect_url` a refusal carries. MCP `source_credentials_status` reports the
   state. The catalog's Preview data dialog shows that link as Connect, on
-  the React page as on the legacy one. The REST routes are
+  the React page as on the legacy one. `GET /api/me/connections` carries the
+  card as `source_credentials` and maps its connect banner. The REST routes are
   `/api/source-credentials`. The flow reuses the
   instance's Google sign-in client. Operators add
   `https://<your-host>/api/source-credentials/callback` as a redirect URI and

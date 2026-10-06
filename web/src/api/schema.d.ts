@@ -19167,7 +19167,8 @@ export interface paths {
          *     banner a finished OAuth connect redirect carries (``connected``,
          *     ``connect_error``, ``retry``). ``connect_error`` is a short code mapped to
          *     fixed text; ``connected`` is honoured only when the caller holds an OAuth
-         *     connection for that source.
+         *     connection for that source. ``source_credentials`` lists the caller's own
+         *     data-source accounts (BigQuery) with their connection state.
          */
         get: operations["get_my_connections_api_me_connections_get"];
         put?: never;
@@ -38515,6 +38516,8 @@ export interface components {
             banner: components["schemas"]["MyConnectBanner"];
             /** Is Admin */
             is_admin: boolean;
+            /** Source Credentials */
+            source_credentials: components["schemas"]["MySourceCredential"][];
             /** Sources */
             sources: components["schemas"]["MyConnectionSource"][];
         };
@@ -38548,6 +38551,25 @@ export interface components {
         MySecretBody: {
             /** Value */
             value: string;
+        };
+        /** MySourceCredential */
+        MySourceCredential: {
+            /** Connected */
+            connected: boolean;
+            /** Connection */
+            connection: string;
+            /** Display Key */
+            display_key?: string | null;
+            /** Label */
+            label: string;
+            /** Required */
+            required: boolean;
+            /** Status */
+            status: string;
+            /** Stored */
+            stored: boolean;
+            /** Updated At */
+            updated_at?: string | null;
         };
         /** MyStackResponse */
         MyStackResponse: {

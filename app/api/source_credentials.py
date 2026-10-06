@@ -330,6 +330,20 @@ def connection_cards(user: dict) -> list[dict[str, Any]]:
     return cards
 
 
+def apply_source_banner(
+    banner: dict[str, str], cards: list[dict[str, Any]], *, connected: str, connect_error: str
+) -> dict[str, str]:
+    from app.api.mcp_oauth_connect import CONNECT_ERROR_MESSAGES
+
+    card = next((c for c in cards if c["connection"] == connected), None)
+    if card is not None and card["connected"]:
+        banner["connected_source"] = connected
+        banner["connected_name"] = card["label"]
+    if connect_error in SOURCE_CONNECT_ERROR_MESSAGES and connect_error not in CONNECT_ERROR_MESSAGES:
+        banner["connect_error"] = SOURCE_CONNECT_ERROR_MESSAGES[connect_error]
+    return banner
+
+
 CONNECT_OFFERED_KEY = "source_connect_offered_at"
 _CONNECT_OFFER_QUIET_S = 600
 

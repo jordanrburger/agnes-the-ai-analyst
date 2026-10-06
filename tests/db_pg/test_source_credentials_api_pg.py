@@ -597,9 +597,62 @@ def test_duckdb_backend_fails_with_typed_501(env, state_backend):
 
 
 def _page(e, query=""):
-    r = e["client"].get(f"/me/connections{query}", headers=_analyst(e))
+    r = e["client"].get(f"/_legacy/me/connections{query}", headers=_analyst(e))
     assert r.status_code == 200, r.text[:500]
     return r.text
+
+
+def _page_api(e, query=""):
+    r = e["client"].get(f"/api/me/connections{query}", headers=_analyst(e))
+    assert r.status_code == 200, r.text[:500]
+    return r.json()
+
+
+def test_page_api_lists_the_required_card_when_passthrough_requires_it(pg):
+    set_bigquery_connection_mode("passthrough")
+    (card,) = _page_api(pg)["source_credentials"]
+    assert card["connection"] == "bigquery"
+    assert card["label"] == "Google (BigQuery)"
+    assert card["required"] is True
+    assert card["connected"] is False and card["stored"] is False
+
+
+def test_page_api_hides_the_card_in_service_mode_without_a_credential(pg):
+    assert _page_api(pg)["source_credentials"] == []
+
+
+def test_page_api_shows_connected_card_and_banner(pg):
+    _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
+    body = _page_api(pg, "?connected=bigquery")
+    (card,) = body["source_credentials"]
+    assert card["connected"] is True and card["stored"] is True
+    assert card["display_key"] == "analyst@test.com"
+    assert body["banner"]["connected_source"] == "bigquery"
+    assert body["banner"]["connected_name"] == "Google (BigQuery)"
+    assert "at-secret-1" not in str(body) and "rt-secret-1" not in str(body)
+
+
+def test_page_api_connected_banner_needs_a_stored_credential(pg):
+    assert _page_api(pg, "?connected=bigquery")["banner"]["connected_source"] == ""
+
+
+def test_page_api_maps_error_code_to_fixed_message(pg):
+    from app.api.source_credentials import SOURCE_CONNECT_ERROR_MESSAGES
+
+    banner = _page_api(pg, "?connect_error=identity_mismatch")["banner"]
+    assert banner["connect_error"] == SOURCE_CONNECT_ERROR_MESSAGES["identity_mismatch"]
+    banner = _page_api(pg, "?connect_error=%3Cscript%3Ealert(1)%3C%2Fscript%3E")["banner"]
+    assert "<script>" not in banner["connect_error"]
+
+
+def test_page_api_reports_an_expired_card(pg):
+    _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
+    from src.repositories import source_user_credentials_repo
+
+    source_user_credentials_repo().mark_expired(CONN, "analyst1")
+    (card,) = _page_api(pg)["source_credentials"]
+    assert card["status"] == "expired"
+    assert card["connected"] is False and card["stored"] is True
 
 
 def test_page_shows_connect_card_when_passthrough_requires_it(pg, monkeypatch):
@@ -643,6 +696,7 @@ def test_page_on_duckdb_renders_without_the_card(env, state_backend, monkeypatch
 
     set_bigquery_connection_mode("passthrough")
     assert 'id="source-cred-bigquery"' not in _page(env)
+    assert _page_api(env)["source_credentials"] == []
 
 
 _NON_PERSON_USERS = {
