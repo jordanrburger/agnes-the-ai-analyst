@@ -681,6 +681,106 @@ class TestPostServerConfigDailyBackupRetention:
         assert not (tmp_path / "state" / "instance.yaml").exists()
 
 
+class TestPostServerConfigServerSection:
+    def test_post_server_section_without_confirmation_rejected(self, seeded_app):
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"server": {"public_url": "https://data.acme.com"}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 400
+        assert "confirm_danger" in resp.json()["detail"]
+
+    def test_admin_can_set_public_url(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={
+                "sections": {"server": {"public_url": "https://data.acme.com"}},
+                "confirm_danger": True,
+            },
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+
+        saved = yaml.safe_load((tmp_path / "state" / "instance.yaml").read_text())
+        assert saved["server"]["public_url"] == "https://data.acme.com"
+
+        import app.instance_config as ic
+
+        ic.reset_cache()
+        try:
+            assert ic.get_public_url() == "https://data.acme.com"
+        finally:
+            ic.reset_cache()
+
+    def test_clearing_public_url_is_accepted(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = tmp_path / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "instance.yaml").write_text(yaml.dump({"server": {"public_url": "https://old.example.com"}}))
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"server": {"public_url": ""}}, "confirm_danger": True},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        saved = yaml.safe_load((state / "instance.yaml").read_text())
+        assert saved["server"]["public_url"] == ""
+
+    @pytest.mark.parametrize(
+        "bad_url",
+        [
+            "not-a-url",
+            "data.acme.com",
+            "ftp://data.acme.com",
+            "javascript:alert(1)",
+            "https://data.acme.com/?tenant=one",
+            "https://data.acme.com/#top",
+            "https://data.acme.com/agnes",
+            "https://user:pw@data.acme.com",
+            "https://data.acme.com:99999",
+            "https://data.acme.com:0",
+        ],
+    )
+    def test_a_malformed_public_url_is_refused_rather_than_stored(self, seeded_app, tmp_path, monkeypatch, bad_url):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"server": {"public_url": bad_url}}, "confirm_danger": True},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 422, resp.text
+        assert "server.public_url" in resp.json()["detail"]
+        assert not (tmp_path / "state" / "instance.yaml").exists()
+
+    def test_a_private_host_public_url_is_accepted(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"server": {"public_url": "http://10.0.0.5:8000"}}, "confirm_danger": True},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+
+
 class TestPostServerConfigAuditLog:
     def test_save_writes_audit_entry_with_sanitized_diff(self, seeded_app, tmp_path, monkeypatch):
         """Each save = one audit_log row tagged instance_config.update with

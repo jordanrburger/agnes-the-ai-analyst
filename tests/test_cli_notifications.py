@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+
+import cli.commands.notifications as mod
+from cli.main import app
+from tests._cli import CliRunner
+
+runner = CliRunner()
+
+_ITEM = {
+    "id": "n1",
+    "kind": "artifact_mention",
+    "title": "Jana mentioned you in “Q3 plan”",
+    "body": None,
+    "url": "/artifacts/a1",
+    "reason": "You were mentioned",
+    "target_type": "artifact",
+    "target_id": "a1",
+    "created_at": "2026-10-06T10:00:00+00:00",
+    "read_at": None,
+}
+
+
+def _resp(status: int, body: dict) -> httpx.Response:
+    return httpx.Response(status, json=body, request=httpx.Request("GET", "http://x"))
+
+
+@pytest.fixture
+def calls(monkeypatch):
+    seen: list[tuple[str, str, dict]] = []
+
+    def fake_get(path, **kw):
+        seen.append(("GET", path, kw.get("params") or {}))
+        return _resp(200, {"items": [_ITEM], "next_cursor": None})
+
+    def fake_post(path, **kw):
+        seen.append(("POST", path, {}))
+        if path.endswith("/missing/read"):
+            return _resp(404, {"detail": "notification_not_found"})
+        if path.endswith("read-all"):
+            return _resp(200, {"marked": 3})
+        return _resp(200, {"id": "n1", "read": True})
+
+    monkeypatch.setattr(mod, "api_get", fake_get)
+    monkeypatch.setattr(mod, "api_post", fake_post)
+    return seen
+
+
+def test_list_prints_title_reason_link_and_origin(calls):
+    result = runner.invoke(app, ["notifications", "list", "--unread", "--limit", "5"])
+    assert result.exit_code == 0, result.output
+    assert calls == [("GET", "/api/notifications", {"limit": 5, "unread": "true"})]
+    assert "Jana mentioned you" in result.output
+    assert "You were mentioned" in result.output
+    assert "/artifacts/a1" in result.output
+    assert result.output.rstrip().endswith("source: server")
+
+
+def test_list_json_labels_the_origin(calls):
+    result = runner.invoke(app, ["notifications", "list", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert data["source"] == "server" and data["items"][0]["id"] == "n1"
+
+
+def test_read_one_and_all(calls):
+    assert runner.invoke(app, ["notifications", "read", "n1"]).exit_code == 0
+    result = runner.invoke(app, ["notifications", "read", "--all"])
+    assert result.exit_code == 0 and "Marked 3" in result.output
+    assert [c[1] for c in calls] == ["/api/notifications/n1/read", "/api/notifications/read-all"]
+
+
+def test_read_needs_exactly_one_target(calls):
+    assert runner.invoke(app, ["notifications", "read"]).exit_code == 2
+    assert runner.invoke(app, ["notifications", "read", "n1", "--all"]).exit_code == 2
+    assert calls == []
+
+
+def test_read_unknown_id_hints_the_next_step(calls):
+    result = runner.invoke(app, ["notifications", "read", "missing"])
+    assert result.exit_code == 1
+    assert "agnes notifications list" in result.output
+
+
+def test_a_duckdb_server_is_explained(monkeypatch):
+    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _resp(501, {"error": "requires_postgres_backend"}))
+    result = runner.invoke(app, ["notifications", "list"])
+    assert result.exit_code == 1
+    assert "Postgres" in result.output
+
+
+def test_list_pages_with_before_and_prints_the_next_cursor(monkeypatch):
+    seen: list[dict] = []
+
+    def fake_get(path, **kw):
+        seen.append(kw.get("params") or {})
+        return _resp(200, {"items": [_ITEM], "next_cursor": "CUR2"})
+
+    monkeypatch.setattr(mod, "api_get", fake_get)
+    result = runner.invoke(app, ["notifications", "list", "--before", "CUR1"])
+    assert result.exit_code == 0, result.output
+    assert seen == [{"limit": 50, "before": "CUR1"}]
+    assert "agnes notifications list --before CUR2" in result.output
+    as_json = runner.invoke(app, ["notifications", "list", "--json"])
+    assert json.loads(as_json.output)["next_cursor"] == "CUR2"

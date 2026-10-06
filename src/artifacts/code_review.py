@@ -1057,16 +1057,21 @@ def _record(artifact: dict, number: int, *, state: str, findings: list[dict], re
     try:
         from app.notifications import publish_notification
 
+        name = " ".join(str(artifact.get("title") or "Untitled").split())
         publish_notification(
             str(owner),
             {
                 "kind": "artifact_code_review",
                 "artifact_id": artifact.get("id"),
-                "title": artifact.get("title"),
+                "title": f"Live data held on “{name}” version {number}",
                 "version": number,
                 "state": state,
                 "summary": HOLDS[state][1],
+                "body": HOLDS[state][1],
                 "url": f"/artifacts/{artifact.get('id')}#pd-data",
+                "event_key": f"code_review:{artifact.get('id')}:{number}:{state}",
+                "target_type": "artifact",
+                "target_id": artifact.get("id"),
             },
         )
     except Exception:
