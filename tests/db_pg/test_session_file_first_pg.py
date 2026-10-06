@@ -198,3 +198,49 @@ def test_a_merged_session_holds_no_prompt_or_response_twice(pg_factories, tmp_pa
     signatures = [(r["kind"], r["content"]) for r in rows]
     assert len(signatures) == len(set(signatures))
     assert not [r for r in rows if ":h:" in r["event_key"]]
+
+
+SERVICE = {"id": "svc1", "email": "svc@test.com", "kind": "service"}
+
+
+def _unassigned_session(engine, fixture):
+    from src.repositories import users_repo
+
+    if users_repo().get_by_id("svc1") is None:
+        users_repo().create_service_account("svc1", "svc@test.com", "Svc")
+    return _ingest(engine, fixture, SERVICE)
+
+
+def test_an_unassigned_session_adopts_a_single_upload(pg_factories, tmp_path):
+    from src.repositories import client_sessions_repo
+    from src.session_telemetry.projection import project_session
+
+    _process(_upload(tmp_path, "u-anna", f"{CLAUDE_RICH}.jsonl", "claude_rich"), "u-anna")
+    sid = _unassigned_session(pg_factories, "claude_rich")
+    project_session(sid)
+    assert client_sessions_repo().get(sid)["legacy_key"] == f"u-anna/{CLAUDE_RICH}.jsonl"
+    assert _duplicates() == 0
+
+
+def test_an_unassigned_session_with_two_uploads_adopts_neither(pg_factories, tmp_path):
+    from src.repositories import client_sessions_repo
+    from src.session_telemetry.projection import project_session
+
+    _process(_upload(tmp_path, "u-anna", f"{CLAUDE_RICH}.jsonl", "claude_rich"), "u-anna")
+    _process(_upload(tmp_path, "u-bob", f"{CLAUDE_RICH}.jsonl", "claude_rich"), "u-bob", "bob@example.com")
+    sid = _unassigned_session(pg_factories, "claude_rich")
+    project_session(sid)
+    session = client_sessions_repo().get(sid)
+    assert (session["legacy_key"], session["has_file"]) == (f"telemetry/{CLAUDE_RICH}.jsonl", False)
+    assert _all(pg_factories, "select count(*) from usage_session_summary") == [(3,)]
+
+
+def test_a_verified_owner_adopts_only_their_own_upload(pg_factories, tmp_path):
+    from src.repositories import client_sessions_repo
+    from src.session_telemetry.projection import project_session
+
+    _process(_upload(tmp_path, "u-bob", f"{CLAUDE_RICH}.jsonl", "claude_rich"), "u-bob", "bob@example.com")
+    _process(_upload(tmp_path, "u-anna", f"{CLAUDE_RICH}.jsonl", "claude_rich"), "u-anna")
+    sid = _ingest(pg_factories, "claude_rich")
+    project_session(sid)
+    assert client_sessions_repo().get(sid)["legacy_key"] == f"u-anna/{CLAUDE_RICH}.jsonl"

@@ -114,15 +114,15 @@ def adopt_uploaded_file(session: Mapping[str, Any]) -> bool:
         owner_source = session.get("owner_source")
         verified_owner = session.get("owner_user_id") if owner_source in VERIFIED_SOURCES else None
         candidates = repositories.usage_repo().own_file_summaries(session["client"], session["client_session_id"])
-        for row in candidates:
-            if verified_owner and verified_owner != row["user_id"]:
-                continue
-            path = uploaded_file_path(row["session_file"])
-            if path is None:
-                continue
-            merged = merge_file_into_store(row["session_file"], path.name, row["user_id"], parse_jsonl(path))
-            if merged is not None:
-                return True
+        eligible = [row for row in candidates if not verified_owner or verified_owner == row["user_id"]]
+        if len(eligible) != 1:
+            return False
+        row = eligible[0]
+        path = uploaded_file_path(row["session_file"])
+        if path is None:
+            return False
+        merged = merge_file_into_store(row["session_file"], path.name, row["user_id"], parse_jsonl(path))
+        return merged is not None
     except Exception:
         logger.warning("session merge: could not adopt an uploaded file for %s", session.get("id"), exc_info=True)
     return False
