@@ -42,6 +42,10 @@ class _AuthedClient:
         kw["headers"] = self._headers(kw.get("headers"))
         return self._client.get(url, **kw)
 
+    def post(self, url, **kw):
+        kw["headers"] = self._headers(kw.get("headers"))
+        return self._client.post(url, **kw)
+
     def patch(self, url, **kw):
         kw["headers"] = self._headers(kw.get("headers"))
         return self._client.patch(url, **kw)
@@ -548,3 +552,44 @@ def test_list_memories_flags_a_note_with_contact_details(owner_client, env):
 
     row = next(r for r in resp.json()["data"] if r["id"] == flagged)
     assert [flag["kind"] for flag in row["flags"]] == ["contact_details"]
+
+
+def test_owner_adds_a_note_that_is_active_at_once(owner_client, env):
+    r = owner_client.post(f"/api/v1/agents/{env['agent_id']}/memories", json={"content": "Report volumes in hectolitres"})
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert (body["status"], body["content"]) == ("active", "Report volumes in hectolitres")
+    assert body["origin"] in ("stated", None)
+    assert body["flags"] == []
+
+
+def test_adding_a_note_keeps_the_size_limit_and_the_flags(owner_client, env):
+    base = f"/api/v1/agents/{env['agent_id']}/memories"
+    assert owner_client.post(base, json={"content": "   "}).status_code == 400
+    assert owner_client.post(base, json={"content": "x" * 100_000}).status_code == 413
+    flagged = owner_client.post(base, json={"content": "Call me on +420 777 123 456"}).json()
+    assert [f["kind"] for f in flagged["flags"]] == ["contact_details"]
+
+
+def test_edit_changes_an_active_note_and_refuses_anything_else(owner_client, env):
+    active = _create_memory(env["agent_id"], content="old", status="active")
+    pending = _create_memory(env["agent_id"], content="p", status="pending")
+    url = f"/api/v1/agents/{env['agent_id']}/memories"
+
+    r = owner_client.patch(f"{url}/{active}", json={"action": "edit", "content": "new"})
+    assert r.status_code == 200 and r.json()["content"] == "new"
+    assert owner_client.patch(f"{url}/{pending}", json={"action": "edit", "content": "z"}).status_code == 409
+    assert owner_client.patch(f"{url}/{active}", json={"action": "edit"}).status_code == 400
+    assert owner_client.patch(f"{url}/{active}", json={"action": "edit", "content": " "}).status_code == 400
+    stored = {row["id"]: row["content"] for row in owner_client.get(url).json()["data"]}
+    assert stored[active] == "new"
+    assert stored[pending] == "p"
+
+
+def test_restore_brings_back_a_removed_note(owner_client, env):
+    note = _create_memory(env["agent_id"], content="x", status="archived")
+    url = f"/api/v1/agents/{env['agent_id']}/memories/{note}"
+
+    r = owner_client.patch(url, json={"action": "restore"})
+    assert r.status_code == 200 and r.json()["status"] == "active"
+    assert owner_client.patch(url, json={"action": "restore"}).status_code == 409

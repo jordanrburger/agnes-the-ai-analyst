@@ -5379,6 +5379,7 @@ KNOWN_UNTESTED = {
     # tests/test_agent_memory_admin_api.py; not duplicated in this PG smoke
     # sweep.
     "GET /api/v1/agents/{agent_id}/memories",
+    "POST /api/v1/agents/{agent_id}/memories",
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}",
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}",
     # Agent execution profile (2026-09-23 autonomous-coding-agents design
