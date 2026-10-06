@@ -164,6 +164,7 @@ class TestRegistration:
             "knowledge-packaging",
             "conversation-export",
             "session-facets",
+            "client-session-projection",
             "analytics-rebuild",
             "collections-purge",
             "corpus-extraction",
