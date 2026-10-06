@@ -95,3 +95,15 @@ def test_an_unknown_domain_is_refused(repos):
     with pytest.raises(ValueError, match="unknown_domain"):
         _create(repos, domains=("md_missing",))
     assert repos.get("mem_1") is None
+
+
+def test_locking_items_reports_the_status_of_those_that_exist(repos):
+    _create(repos, "mem_1")
+    _create(repos, "mem_2")
+    repos.retire("mem_2")
+    with repos.transaction() as conn:
+        assert repos.lock_items(["mem_2", "mem_1", "mem_9", "mem_1"], conn=conn) == {
+            "mem_1": "active",
+            "mem_2": "retired",
+        }
+        assert repos.lock_items([], conn=conn) == {}

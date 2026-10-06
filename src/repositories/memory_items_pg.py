@@ -160,6 +160,18 @@ class MemoryItemsPgRepository:
             )
             return bool(result.rowcount)
 
+    def lock_items(self, item_ids: Sequence[str], *, conn: Connection) -> dict[str, str]:
+        wanted = sorted(set(item_ids))
+        if not wanted:
+            return {}
+        rows = conn.execute(
+            sa.select(self._items.c.id, self._items.c.status)
+            .where(self._items.c.id.in_(wanted))
+            .order_by(self._items.c.id)
+            .with_for_update()
+        )
+        return {row.id: row.status for row in rows}
+
     def _select_current(self) -> sa.Select:
         items, revisions = self._items, self._revisions
         return sa.select(

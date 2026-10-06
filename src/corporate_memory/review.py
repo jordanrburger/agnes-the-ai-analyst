@@ -1,15 +1,21 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+from sqlalchemy.engine import Connection
 
 from app.instance_config import get_memory_config
 from src.corporate_memory.policy import policy_decision as decide_policy
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_items_repo
 from src.repositories.improvement_proposals_pg import STATUS_APPLIED, STATUS_REJECTED
-from src.repositories.memory_items_pg import new_item_id
+from src.repositories.memory_items_pg import ITEM_ACTIVE, new_item_id
+
+logger = logging.getLogger(__name__)
 
 ALLOWED_AUDIENCE_PREFIX = "group:"
+POLICY_DECISIONS = frozenset({"review", "auto"})
 _EDITABLE = ("title", "statement", "entities", "audience", "domain_ids")
 
 
@@ -35,7 +41,9 @@ def _merged_payload(payload: dict[str, Any], edits: dict[str, Any] | None) -> di
 
 
 def _validate(action: str, payload: dict[str, Any]) -> None:
-    if action != "retire" and not payload["statement"]:
+    if action == "retire":
+        return
+    if not payload["statement"]:
         raise ReviewError("empty_statement", 422)
     audience = payload["audience"]
     if audience != "all" and not (
@@ -44,7 +52,9 @@ def _validate(action: str, payload: dict[str, Any]) -> None:
         raise ReviewError("invalid_audience", 422)
 
 
-def _apply(conn, action: str, proposal: dict[str, Any], payload: dict[str, Any], actor_id: str | None) -> dict | None:
+def _apply(
+    conn: Connection, action: str, proposal: dict[str, Any], payload: dict[str, Any], actor_id: str | None
+) -> dict | None:
     items = memory_items_repo()
     fields = {
         "title": payload["title"] or proposal["subject"],
@@ -65,11 +75,19 @@ def _apply(conn, action: str, proposal: dict[str, Any], payload: dict[str, Any],
             if not items.retire(target, conn=conn):
                 raise ReviewError("target_not_active", 409)
             return items.get(target, conn=conn)
+        losers = (
+            list(dict.fromkeys(i for i in payload["conflict_item_ids"] if i != target))
+            if action == "resolve_conflict"
+            else []
+        )
+        statuses = items.lock_items([target, *losers], conn=conn)
+        if statuses.get(target) != ITEM_ACTIVE:
+            raise ReviewError("target_not_active", 409)
+        if any(loser not in statuses for loser in losers):
+            raise ReviewError("unknown_conflict_item", 422)
         item = items.add_revision(target, conn=conn, **fields)
-        if action == "resolve_conflict":
-            for loser in payload["conflict_item_ids"]:
-                if loser != target:
-                    items.retire(loser, conn=conn)
+        for loser in losers:
+            items.retire(loser, conn=conn)
         return item
     except LookupError as exc:
         raise ReviewError("target_not_active", 409) from exc
@@ -90,6 +108,8 @@ def decide(
 ) -> dict:
     if decision not in ("approve", "reject"):
         raise ReviewError("invalid_decision", 422)
+    if policy_decision not in POLICY_DECISIONS:
+        raise ReviewError("invalid_policy_decision", 422)
     proposals = improvement_proposals_repo()
     items = memory_items_repo()
     if not proposals.exists(proposal_id):
@@ -98,8 +118,13 @@ def decide(
         proposal = proposals.lock_open(proposal_id, conn=conn)
         if proposal is None:
             raise ReviewError("proposal_not_open", 409)
-        payload = _merged_payload(proposal["payload"] or {}, edits)
-        findings = [f.to_dict() for f in scan_for_agent_directives(payload["statement"])]
+        original = proposal["payload"] or {}
+        payload = _merged_payload(original, edits) if decision == "approve" else original
+        findings = [f.to_dict() for f in scan_for_agent_directives(str(payload.get("statement") or ""))]
+        if policy_decision == "auto":
+            rechecked = {**proposal, "payload": payload, "directive_findings": findings}
+            if decide_policy(rechecked, get_memory_config()) != "auto":
+                raise ReviewError("policy_declined", 409)
         item = None
         if decision == "approve":
             _validate(proposal["action"], payload)
@@ -119,11 +144,16 @@ def decide(
 
 def auto_apply_if_allowed(proposal_id: str) -> dict | None:
     proposal = improvement_proposals_repo().get(proposal_id)
-    if proposal is None or decide_policy(proposal, get_memory_config()) != "auto":
+    if proposal is None:
+        logger.info("memory auto-apply declined for %s: proposal_not_found", proposal_id)
+        return None
+    if decide_policy(proposal, get_memory_config()) != "auto":
+        logger.info("memory auto-apply declined for %s: policy_review", proposal_id)
         return None
     try:
         return decide(proposal_id, decision="approve", actor_id=None, policy_decision="auto")
-    except ReviewError:
+    except ReviewError as exc:
+        logger.info("memory auto-apply declined for %s: %s", proposal_id, exc.code)
         return None
 
 
