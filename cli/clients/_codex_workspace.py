@@ -125,23 +125,30 @@ def regenerate_agents_md(workspace: Path) -> bool:
     return True
 
 
-def refresh_default_split(workspace: Path, content: str) -> str:
-    from cli.commands.update import _mask_volatile_dates
+def refresh_default_split(workspace: Path, content: str) -> tuple[str, str]:
+    from cli.commands.update import _mask_volatile_dates, _utc_stamp
+    from src.initial_workspace import _prune_backups, _unique_bak_path
 
     body, stub = split_instructions(content)
     agents, claude = workspace / "AGENTS.md", workspace / "CLAUDE.md"
     on_disk = _read(agents)
     if on_disk is not None and not owns_split(workspace):
-        return "unowned"
+        return "unowned", ""
     _mark_split(workspace)
     changed = False
+    backup = ""
     if on_disk is None or (on_disk != body and _mask_volatile_dates(on_disk) != _mask_volatile_dates(body)):
+        if on_disk is not None:
+            bak = _unique_bak_path(agents.with_name(f"AGENTS.md.bak.{_utc_stamp()}"))
+            bak.write_text(on_disk, encoding="utf-8")
+            backup = bak.name
+            _prune_backups(agents)
         _write(agents, body)
         changed = True
     if _read(claude) != stub:
         _write(claude, stub)
         changed = True
-    return "refreshed" if changed else "ok"
+    return ("refreshed" if changed else "ok"), backup
 
 
 def restore_claude_md(workspace: Path) -> list[str]:

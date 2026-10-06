@@ -184,7 +184,10 @@ warns (`instruction-budget`) when the root `AGENTS.md` leaves less than 8 KiB.
 
 `agnes push` uploads the transcripts of the workspace's clients
 (`--client <id>` narrows it; `--transcript <path>` uploads one file, which is how
-`agnes hook session-end` avoids a scan).
+`agnes hook session-end` avoids a scan). The workspace is the one `agnes init` set
+up last, unless `--workspace <folder>` names a folder inside another workspace: the
+Codex SessionEnd hook passes the folder the session ran in, so a session uploads to
+its own workspace even after a second workspace was set up or this one was moved.
 
 Codex sessions are the rollout files under `$CODEX_HOME/sessions/**/rollout-*.jsonl`
 and `$CODEX_HOME/archived_sessions/*.jsonl`. The rules:

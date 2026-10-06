@@ -243,16 +243,31 @@ def test_a_split_the_user_made_is_left_alone_on_removal(tmp_path):
 def test_default_refresh_does_not_overwrite_an_agents_md_agnes_did_not_write(tmp_path):
     (tmp_path / "AGENTS.md").write_text("mine\n")
     (tmp_path / "CLAUDE.md").write_text("@AGENTS.md\n")
-    assert W.refresh_default_split(tmp_path, "# A\n@i.md\n") == "unowned"
+    assert W.refresh_default_split(tmp_path, "# A\n@i.md\n") == ("unowned", "")
     assert (tmp_path / "AGENTS.md").read_text() == "mine\n"
     assert (tmp_path / "CLAUDE.md").read_text() == "@AGENTS.md\n"
 
 
 def test_default_refresh_keeps_the_split(tmp_path):
-    assert W.refresh_default_split(tmp_path, "# A\n@i.md\n") == "refreshed"
-    assert W.refresh_default_split(tmp_path, "# A\n@i.md\n") == "ok"
+    assert W.refresh_default_split(tmp_path, "# A\n@i.md\n") == ("refreshed", "")
+    assert W.refresh_default_split(tmp_path, "# A\n@i.md\n") == ("ok", "")
     assert (tmp_path / "CLAUDE.md").read_text() == "@AGENTS.md\n@i.md\n"
     assert (tmp_path / "AGENTS.md").read_text() == "# A\n"
+
+
+def test_default_refresh_keeps_a_personal_edit_to_agents_md_in_a_backup(tmp_path):
+    W.refresh_default_split(tmp_path, "# A\n@i.md\n")
+    (tmp_path / "AGENTS.md").write_text("# A\nmy own note\n")
+    outcome, backup = W.refresh_default_split(tmp_path, "# B\n@i.md\n")
+    assert outcome == "refreshed" and backup.startswith("AGENTS.md.bak.")
+    assert (tmp_path / backup).read_text() == "# A\nmy own note\n"
+    assert (tmp_path / "AGENTS.md").read_text() == "# B\n"
+
+
+def test_default_refresh_makes_no_backup_when_nothing_changes(tmp_path):
+    W.refresh_default_split(tmp_path, "# A\n@i.md\n")
+    assert W.refresh_default_split(tmp_path, "# A\n@i.md\n") == ("ok", "")
+    assert not list(tmp_path.glob("AGENTS.md.bak.*"))
 
 
 def test_status_reports_hazard_and_budget(tmp_path, monkeypatch):

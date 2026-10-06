@@ -495,15 +495,12 @@ def _refresh_default_claude_md(workspace: Path, *, server_url: str, token: str, 
     if _has_codex(workspace):
         from cli.clients import _codex_workspace
 
-        outcome = _codex_workspace.refresh_default_split(workspace, content)
+        outcome, backup = _codex_workspace.refresh_default_split(workspace, content)
         if outcome != "unowned":
-            report.append(
-                {
-                    "stage": "workspace",
-                    "status": outcome,
-                    "detail": "codex instructions already current" if outcome == "ok" else "codex instructions updated",
-                }
-            )
+            detail = "codex instructions already current" if outcome == "ok" else "codex instructions updated"
+            if backup:
+                detail += f" (backup {backup})"
+            report.append({"stage": "workspace", "status": outcome, "detail": detail})
             return
     from cli.profile import active_profile, strip_workspace_claude_md_block, sync_workspace_claude_md_block
 
