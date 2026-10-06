@@ -659,6 +659,11 @@ class Codex:
             if access.state == "error":
                 errors.append(f"cli_access: {access.detail}")
 
+        marker = _codex_workspace.remove_root_marker(_config_path())
+        rows.append(marker)
+        if marker.state == "error":
+            errors.append(f"project-root-markers: {marker.detail}")
+
         rows.extend(self._remove_plugins(errors))
         return Report(rows=rows, errors=errors)
 

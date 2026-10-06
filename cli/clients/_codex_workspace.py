@@ -68,10 +68,10 @@ def owns_split(workspace: Path) -> bool:
     return (workspace / SPLIT_MARKER).is_file()
 
 
-def _mark_split(workspace: Path) -> None:
+def _mark_split(workspace: Path, original: str) -> None:
     marker = workspace / SPLIT_MARKER
     marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text("", encoding="utf-8")
+    marker.write_text(original, encoding="utf-8")
 
 
 def _unmark_split(workspace: Path) -> None:
@@ -105,7 +105,7 @@ def _converge_instructions(workspace: Path) -> ArtifactState:
         body, stub = split_instructions(claude_text)
         _write(agents, body)
         _write(claude, stub)
-        _mark_split(workspace)
+        _mark_split(workspace, claude_text)
         return ArtifactState("codex", "instructions", "ok", "AGENTS.md written; CLAUDE.md now imports it")
     generated = generate_agents_md_from_template(claude_text)
     if agents_text != generated:
@@ -133,7 +133,7 @@ def refresh_default_split(workspace: Path, content: str) -> str:
     on_disk = _read(agents)
     if on_disk is not None and not owns_split(workspace):
         return "unowned"
-    _mark_split(workspace)
+    _mark_split(workspace, content)
     changed = False
     if on_disk is None or (on_disk != body and _mask_volatile_dates(on_disk) != _mask_volatile_dates(body)):
         _write(agents, body)
@@ -150,8 +150,12 @@ def restore_claude_md(workspace: Path) -> list[str]:
     claude_text, agents_text = _read(claude), _read(agents)
     if claude_text is not None and is_split(claude_text) and agents_text is not None:
         if owns_split(workspace):
-            rest = claude_text.split("\n", 1)[1] if "\n" in claude_text else ""
-            _write(claude, agents_text + rest)
+            original = _read(workspace / SPLIT_MARKER)
+            if original and split_instructions(original) == (agents_text, claude_text):
+                _write(claude, original)
+            else:
+                rest = claude_text.split("\n", 1)[1] if "\n" in claude_text else ""
+                _write(claude, agents_text + rest)
             agents.unlink()
             changed += ["CLAUDE.md", "AGENTS.md"]
     elif agents_text is not None and is_generated(agents_text):
@@ -315,6 +319,18 @@ def converge_cli_access(workspace: Path, server_url: str) -> ArtifactState:
 
 def ensure_root_marker(user_config: Path) -> None:
     _toml.ensure_top_level_list_values(user_config, "project_root_markers", [ROOT_MARKER], default=[".git"])
+
+
+def remove_root_marker(user_config: Path) -> ArtifactState:
+    try:
+        removed = _toml.remove_top_level_list_values(
+            user_config, "project_root_markers", [ROOT_MARKER], drop_if=[".git"]
+        )
+    except _toml.TomlEditError as exc:
+        return ArtifactState("codex", "project-root-markers", "error", f"{exc} — left untouched")
+    if removed:
+        return ArtifactState("codex", "project-root-markers", "removed", f"{ROOT_MARKER} in {user_config}")
+    return ArtifactState("codex", "project-root-markers", "ok", "nothing set")
 
 
 def root_marker_state(user_config: Path) -> ArtifactState:

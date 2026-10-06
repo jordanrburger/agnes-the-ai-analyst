@@ -167,6 +167,21 @@ def test_remove_global_reverts_exactly(codex_env):
     assert ["plugin", "marketplace", "remove", "agnes"] not in _args(state)
 
 
+def test_remove_global_takes_back_the_workspace_root_marker(codex_env):
+    home, _state, _clone = codex_env
+    from cli import clients
+    from cli.clients import _codex_workspace
+
+    config = home / ".codex/config.toml"
+    config.write_text('model = "mine"\n')
+    _codex_workspace.ensure_root_marker(config)
+    rep = clients.get("codex").remove_global()
+    assert not rep.errors
+    assert any(r.capability == "project-root-markers" and r.state == "removed" for r in rep.rows)
+    assert "project_root_markers" not in tomllib.loads(config.read_text())
+    assert tomllib.loads(config.read_text())["model"] == "mine"
+
+
 def test_status_reports_ok_after_converge_and_drift_after_edit(codex_env):
     home, _state, _clone = codex_env
     _converge()

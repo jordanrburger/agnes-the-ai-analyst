@@ -95,6 +95,40 @@ def test_root_marker_created_above_existing_tables(tmp_path):
     assert p.read_text().endswith('[mcp_servers.x]\ncommand = "/x"\n')
 
 
+def test_removing_the_root_marker_restores_the_config_byte_for_byte(tmp_path):
+    p = tmp_path / "config.toml"
+    original = 'model = "mine"\n'
+    p.write_text(original)
+    W.ensure_root_marker(p)
+    assert W.remove_root_marker(p).state == "removed"
+    assert p.read_text() == original
+    assert W.remove_root_marker(p).state == "ok"
+
+
+def test_removing_the_root_marker_keeps_markers_the_user_added(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text('project_root_markers = [".git", ".hg"]\n\n[other]\nk = 1\n')
+    W.ensure_root_marker(p)
+    W.remove_root_marker(p)
+    assert p.read_text() == 'project_root_markers = [".git", ".hg"]\n\n[other]\nk = 1\n'
+
+
+def test_removing_the_root_marker_above_tables_restores_the_config(tmp_path):
+    p = tmp_path / "config.toml"
+    original = '# mine\n[mcp_servers.x]\ncommand = "/x"\n'
+    p.write_text(original)
+    W.ensure_root_marker(p)
+    W.remove_root_marker(p)
+    assert p.read_text() == original
+
+
+def test_a_malformed_config_is_left_alone_when_removing_the_root_marker(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text("[broken\n")
+    assert W.remove_root_marker(p).state == "error"
+    assert p.read_text() == "[broken\n"
+
+
 def test_marker_hazard_finds_home_marker(tmp_path, monkeypatch):
     home = tmp_path / "home"
     ws = home / "Work/ws"
@@ -228,6 +262,37 @@ def test_update_leaves_a_user_owned_agents_md_alone(tmp_path):
     (tmp_path / "AGENTS.md").write_text("mine\n")
     _step_codex_workspace(tmp_path, report=[])
     assert (tmp_path / "AGENTS.md").read_text() == "mine\n"
+
+
+@pytest.mark.parametrize(
+    "original",
+    [
+        "@.claude/CLAUDE.local.md\n# A\n\nbody\n",
+        "# A\n@one.md\nmiddle\n@two.md\ntail",
+        "# A\n\nno trailing newline",
+    ],
+)
+def test_restore_returns_claude_md_byte_for_byte_whatever_the_import_order(tmp_path, original):
+    (tmp_path / "CLAUDE.md").write_text(original)
+    W._converge_instructions(tmp_path)
+    assert W.is_split((tmp_path / "CLAUDE.md").read_text())
+    W.restore_claude_md(tmp_path)
+    assert (tmp_path / "CLAUDE.md").read_text() == original
+    assert not (tmp_path / "AGENTS.md").exists() and not (tmp_path / ".agnes").exists()
+
+
+def test_restore_keeps_edits_made_to_agents_md_after_the_split(tmp_path):
+    (tmp_path / "CLAUDE.md").write_text("@.claude/CLAUDE.local.md\n# A\n")
+    W._converge_instructions(tmp_path)
+    (tmp_path / "AGENTS.md").write_text("# A\nedited\n")
+    W.restore_claude_md(tmp_path)
+    assert (tmp_path / "CLAUDE.md").read_text() == "# A\nedited\n@.claude/CLAUDE.local.md\n"
+
+
+def test_restore_after_a_template_refresh_returns_the_refreshed_template(tmp_path):
+    W.refresh_default_split(tmp_path, "@i.md\n# New\n")
+    W.restore_claude_md(tmp_path)
+    assert (tmp_path / "CLAUDE.md").read_text() == "@i.md\n# New\n"
 
 
 def test_a_split_the_user_made_is_left_alone_on_removal(tmp_path):
