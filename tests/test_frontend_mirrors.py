@@ -106,6 +106,7 @@ def test_mirror_metadata_is_well_formed() -> None:
 
 
 _PAGE_SCRIPT = re.compile(r"static_url\(\s*['\"](js/[^'\"]+\.js)['\"]")
+_PAGE_STYLESHEET = re.compile(r"static_url\(\s*['\"](css/[^'\"]+\.css)['\"]")
 
 
 def test_every_page_script_the_jinja_head_loads_is_registered() -> None:
@@ -117,6 +118,18 @@ def test_every_page_script_the_jinja_head_loads_is_registered() -> None:
         assert not missing, (
             f"{m['route']}: the Jinja head loads {missing}, which mirrors.json does not list; "
             "add a page-only script to heads.jinja, or to shared with a note when the React head also relies on it"
+        )
+
+
+def test_every_stylesheet_the_jinja_head_links_is_registered() -> None:
+    for m in _entries():
+        template = (REPO_ROOT / m["heads"]["jinja"][0]).read_text()
+        linked = {f"app/web/static/{s}" for s in _PAGE_STYLESHEET.findall(template)}
+        registered = {*m["heads"]["jinja"], *(s["path"] for s in m["shared"])}
+        missing = sorted(linked - registered)
+        assert not missing, (
+            f"{m['route']}: the Jinja head links {missing}, which mirrors.json does not list; "
+            "add a Jinja-only stylesheet to heads.jinja, or to shared with a note when the React head also relies on it"
         )
 
 

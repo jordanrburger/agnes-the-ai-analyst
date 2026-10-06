@@ -117,10 +117,11 @@ PR rather than letting it land ungated.
    under `staged`: the flip moves it to `mirrors` and adds `legacy_route` and
    `flipped`. A PR that builds a React head and leaves the page `spa: false`
    adds the `staged` entry itself.
-   `heads.jinja` lists the template first, then every page script only the
-   Jinja head loads (`filter_toolbar.js`, a page's own `admin_x.js`), so editing
-   one of those hands you the notice too. `tests/test_frontend_mirrors.py` fails
-   the PR if the entry is missing or a script the template loads is unlisted. A new
+   `heads.jinja` lists the template first, then every page script and
+   stylesheet only the Jinja head loads (`filter_toolbar.js`, a page's own
+   `admin_x.js` or `admin_x.css`), so editing one of those hands you the notice
+   too. `tests/test_frontend_mirrors.py` fails the PR if the entry is missing or
+   a script or stylesheet the template loads is unlisted. A new
    page with no Jinja twin skips this and declares `"legacy": false` instead.
 
 ## `IndexPage`: sections and facets

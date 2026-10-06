@@ -87,7 +87,7 @@
       "legacy_route": "/_legacy/admin/mcp-sources",
       "flipped": "2026-09-29",
       "heads": {
-        "jinja": ["app/web/templates/admin_mcp_sources.html"],
+        "jinja": ["app/web/templates/admin_mcp_sources.html", "app/web/static/css/ds_dropdown.css"],
         "react": ["web/src/routes/admin/mcp-sources.tsx", "web/src/features/mcp-sources/"]
       },
       "shared": [
@@ -143,7 +143,11 @@
     {
       "route": "/admin/agents",
       "heads": {
-        "jinja": ["app/web/templates/admin_agents.html", "app/web/static/js/filter_toolbar.js"],
+        "jinja": [
+          "app/web/templates/admin_agents.html",
+          "app/web/static/js/filter_toolbar.js",
+          "app/web/static/css/filter_toolbar.css"
+        ],
         "react": ["web/src/routes/admin/agents.tsx", "web/src/features/admin-agents/"]
       },
       "shared": []
@@ -186,7 +190,8 @@
           "app/web/templates/admin_issues.html",
           "app/web/static/js/issue_editor.js",
           "app/web/static/js/issue_markdown.js",
-          "app/web/static/js/issue_pages.js"
+          "app/web/static/js/issue_pages.js",
+          "app/web/static/css/drawer.css"
         ],
         "react": ["web/src/routes/admin/issues.tsx", "web/src/features/issues/"]
       },
@@ -212,7 +217,10 @@
     {
       "route": "/admin/store/submissions",
       "heads": {
-        "jinja": ["app/web/templates/admin_store_submissions.html"],
+        "jinja": [
+          "app/web/templates/admin_store_submissions.html",
+          "app/web/static/css/ds_dropdown.css"
+        ],
         "react": [
           "web/src/routes/admin/store/submissions/index.tsx",
           "web/src/features/store-submissions/"
@@ -239,7 +247,11 @@
     {
       "route": "/admin/tokens",
       "heads": {
-        "jinja": ["app/web/templates/admin_tokens.html"],
+        "jinja": [
+          "app/web/templates/admin_tokens.html",
+          "app/web/static/css/ds_dropdown.css",
+          "app/web/static/css/filter_toolbar.css"
+        ],
         "react": ["web/src/routes/admin/tokens.tsx", "web/src/features/tokens/"]
       },
       "shared": [
@@ -255,7 +267,11 @@
         "jinja": [
           "app/web/templates/agents_schedules.html",
           "app/web/static/js/agent_schedules.js",
-          "app/web/static/js/filter_toolbar.js"
+          "app/web/static/js/filter_toolbar.js",
+          "app/web/static/css/agent_schedules.css",
+          "app/web/static/css/catalog_card.css",
+          "app/web/static/css/ds_dropdown.css",
+          "app/web/static/css/filter_toolbar.css"
         ],
         "react": ["web/src/routes/agents/schedules.tsx", "web/src/features/agent-schedules/"]
       },
@@ -279,7 +295,7 @@
     {
       "route": "/admin/sync",
       "heads": {
-        "jinja": ["app/web/templates/admin_sync.html"],
+        "jinja": ["app/web/templates/admin_sync.html", "app/web/static/css/filter_toolbar.css"],
         "react": ["web/src/routes/admin/sync.tsx", "web/src/features/sync/"]
       },
       "shared": []
@@ -287,7 +303,7 @@
     {
       "route": "/admin/marketplaces",
       "heads": {
-        "jinja": ["app/web/templates/admin_marketplaces.html"],
+        "jinja": ["app/web/templates/admin_marketplaces.html", "app/web/static/css/icon_btn.css"],
         "react": ["web/src/routes/admin/marketplaces.tsx", "web/src/features/marketplaces/"]
       },
       "shared": []
@@ -295,7 +311,7 @@
     {
       "route": "/documentation",
       "heads": {
-        "jinja": ["app/web/templates/documentation.html"],
+        "jinja": ["app/web/templates/documentation.html", "app/web/static/css/documentation.css"],
         "react": ["web/src/routes/documentation.tsx", "web/src/features/documentation/"]
       },
       "shared": []
@@ -331,7 +347,10 @@
           "app/web/templates/me_issues.html",
           "app/web/static/js/issue_editor.js",
           "app/web/static/js/issue_markdown.js",
-          "app/web/static/js/issue_pages.js"
+          "app/web/static/js/issue_pages.js",
+          "app/web/static/css/drawer.css",
+          "app/web/static/css/filter_toolbar.css",
+          "app/web/static/css/issue_pages.css"
         ],
         "react": ["web/src/routes/me/issues.tsx", "web/src/features/issues/"]
       },
@@ -351,11 +370,12 @@
     {
       "route": "/admin/semantic-sources",
       "heads": {
-        "jinja": ["app/web/templates/admin_semantic_sources.html"],
-        "react": [
-          "web/src/routes/admin/semantic-sources.tsx",
-          "web/src/features/semantic-sources/"
-        ]
+        "jinja": [
+          "app/web/templates/admin_semantic_sources.html",
+          "app/web/static/css/ds_dropdown.css",
+          "app/web/static/css/icon_btn.css"
+        ],
+        "react": ["web/src/routes/admin/semantic-sources.tsx", "web/src/features/semantic-sources/"]
       },
       "shared": []
     },
@@ -374,10 +394,7 @@
       "route": "/catalog/p/{slug}",
       "heads": {
         "jinja": ["app/web/templates/catalog_package_detail.html"],
-        "react": [
-          "web/src/routes/catalog/p/$slug.tsx",
-          "web/src/features/catalog-package-detail/"
-        ]
+        "react": ["web/src/routes/catalog/p/$slug.tsx", "web/src/features/catalog-package-detail/"]
       },
       "shared": []
     },
@@ -392,7 +409,10 @@
     {
       "route": "/semantic-layer/{slug}/$",
       "heads": {
-        "jinja": ["app/web/templates/semantic_layer_object.html"],
+        "jinja": [
+          "app/web/templates/semantic_layer_object.html",
+          "app/web/static/css/semantic_layer_object.css"
+        ],
         "react": [
           "web/src/routes/semantic-layer/$slug/$.tsx",
           "web/src/features/semantic-object-detail/"
