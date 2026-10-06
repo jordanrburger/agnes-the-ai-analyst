@@ -1956,6 +1956,7 @@ READ_POSTURE: dict[str, str] = {
     # The second tab on /agents — an HTML page reading the caller's own
     # schedules and their outcomes. Same posture as the builder beside it.
     "GET /agents/schedules": "exempt:ui_support",
+    "GET /_legacy/agents/schedules": "exempt:ui_support",
     "GET /apps": "exempt:ui_support",
     "GET /_legacy/apps": "exempt:ui_support",
     "GET /apps/detail/{slug}": "exempt:ui_support",

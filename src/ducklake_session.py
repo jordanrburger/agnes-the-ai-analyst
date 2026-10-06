@@ -21,8 +21,7 @@ the singleton pattern ``get_system_db`` / ``get_analytics_db()`` use in ``src/db
   reader only queries them. At session (re)open the reader ATTACHes (only)
   the extract sources ``table_registry`` marks remote-mode plus their
   external extensions (:func:`_attach_remote_read_sources`) so those
-  wrappers bind; per request it does nothing but a session-scoped BigQuery
-  secret refresh (:func:`_refresh_bq_secrets`), which commits no snapshot.
+  wrappers bind.
   Deliberately scoped to remote-only sources: attaching every extract
   source persistently collides with a connector that rewrites its
   extract.duckdb *in place* rather than via temp-file swap (Jira) — see
@@ -110,11 +109,15 @@ import duckdb
 from src.access_policy_udf import register_policy_udfs
 from src.analytics_backend import ducklake_catalog_dsn, ducklake_data_path, is_postgres_dsn
 from src.db import (
+    _SAFE_IDENTIFIER,
     _apply_memory_caps,
     _get_data_dir,
     _maybe_instrument,
     _reattach_remote_extensions,
-    _SAFE_IDENTIFIER,
+    _ResolvedBigQueryProject,
+    _withhold_service_bigquery,
+    cached_bigquery_attach_url,
+    invalidate_bigquery_attach_url_cache,
 )
 from src.duckdb_conn import _open_duckdb
 from src.orchestrator_security import escape_sql_string_literal
@@ -140,10 +143,13 @@ _DUCKLAKE_READ_MEMORY_LIMIT = "1GB"
 _read_lock = threading.Lock()
 _read_conn: duckdb.DuckDBPyConnection | None = None
 _read_key: tuple[str, str] | None = None
+_read_bigquery_extract: tuple[int, int] | None = None
+_read_bigquery_quarantine: str | None = None
 
 _write_lock = threading.Lock()
 _write_conn: duckdb.DuckDBPyConnection | None = None
 _write_key: tuple[str, str] | None = None
+_write_bigquery_extract: tuple[int, int] | None = None
 
 # The single physical connection shared by reader + writer when the
 # resolved catalog is a DuckDB-file target — see the module docstring's
@@ -411,7 +417,12 @@ def _ensure_remote_extract_attach(conn: duckdb.DuckDBPyConnection, remote_by_sou
             logger.debug("Could not attach remote-mode extract source %s: %s", source_name, e)
 
 
-def _attach_remote_read_sources(conn: duckdb.DuckDBPyConnection) -> None:
+def _attach_remote_read_sources(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    without_bigquery: bool = False,
+    bigquery_project: _ResolvedBigQueryProject | None = None,
+) -> bool:
     """ONE-TIME (per reader session open) attach of the remote-mode extract
     sources + their external extensions, so the writer-created
     ``lake.main`` wrapper views bind at query time.
@@ -433,13 +444,19 @@ def _attach_remote_read_sources(conn: duckdb.DuckDBPyConnection) -> None:
     no per-request registry scan and commits no per-request catalog write.
     """
     remote_by_source = _remote_registry_rows_by_source()
+    if without_bigquery:
+        remote_by_source.pop(_BIGQUERY_EXTRACT_SOURCE, None)
     if not remote_by_source:
-        return
+        return False
     _ensure_remote_extract_attach(conn, remote_by_source)
-    _reattach_remote_extensions(conn, _extracts_dir())
+    return _reattach_remote_extensions(conn, _extracts_dir(), bigquery_project=bigquery_project)
 
 
-def _refresh_bq_secrets(conn: duckdb.DuckDBPyConnection) -> None:
+def _refresh_bq_secrets(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    bigquery_project: _ResolvedBigQueryProject | None = None,
+) -> bool:
     """Per-request refresh of short-lived BigQuery ACCESS_TOKEN secrets on
     the long-lived reader connection.
 
@@ -454,7 +471,150 @@ def _refresh_bq_secrets(conn: duckdb.DuckDBPyConnection) -> None:
     working past the ~1h token TTL without amplifying catalog writes from
     the read plane.
     """
-    _reattach_remote_extensions(conn, _extracts_dir())
+    return _reattach_remote_extensions(conn, _extracts_dir(), bigquery_project=bigquery_project)
+
+
+_BIGQUERY_EXTRACT_SOURCE = "bigquery"
+
+
+def _bigquery_extract_identity() -> tuple[int, int] | None:
+    try:
+        st = (_extracts_dir() / _BIGQUERY_EXTRACT_SOURCE / "extract.duckdb").stat()
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns)
+
+
+def _detach_bigquery_extract(conn: duckdb.DuckDBPyConnection) -> bool:
+    try:
+        attached = dict(conn.execute("SELECT database_name, type FROM duckdb_databases()").fetchall())
+    except Exception:
+        return False
+    for alias, kind in attached.items():
+        if kind == "bigquery":
+            _withhold_service_bigquery(conn, alias, already_attached=True)
+    if _BIGQUERY_EXTRACT_SOURCE in attached:
+        try:
+            conn.execute(f"DETACH {_BIGQUERY_EXTRACT_SOURCE}")
+        except duckdb.Error as e:
+            logger.error("Could not DETACH the BigQuery extract: %s", e)
+            return False
+    return True
+
+
+def _reattach_bigquery_extract(conn: duckdb.DuckDBPyConnection, *, bigquery_project: _ResolvedBigQueryProject) -> bool:
+    if not _detach_bigquery_extract(conn):
+        return True
+    return _attach_remote_read_sources(conn, bigquery_project=bigquery_project)
+
+
+_BIGQUERY_EXTRACT_PROBE = "bigquery_extract_probe"
+
+
+def _bigquery_extract_urls(conn: duckdb.DuckDBPyConnection) -> list[str] | None:
+    db_file = _extracts_dir() / _BIGQUERY_EXTRACT_SOURCE / "extract.duckdb"
+    if not db_file.exists():
+        return []
+    try:
+        attached = {r[0] for r in conn.execute("SELECT database_name FROM duckdb_databases()").fetchall()}
+        source = _BIGQUERY_EXTRACT_SOURCE
+        if source not in attached:
+            source = _BIGQUERY_EXTRACT_PROBE
+            conn.execute(f"DETACH DATABASE IF EXISTS {source}")
+            conn.execute(f"ATTACH '{escape_sql_string_literal(str(db_file))}' AS {source} (READ_ONLY)")
+    except duckdb.Error as e:
+        logger.warning("Could not read the BigQuery extract's attach target: %s", e)
+        return None
+    try:
+        rows = conn.execute(f"SELECT url FROM {source}._remote_attach WHERE extension = 'bigquery'").fetchall()
+    except duckdb.CatalogException:
+        rows = []
+    except duckdb.Error as e:
+        logger.warning("Could not read the BigQuery extract's attach target: %s", e)
+        return None
+    finally:
+        if source == _BIGQUERY_EXTRACT_PROBE:
+            try:
+                conn.execute(f"DETACH {source}")
+            except duckdb.Error as e:
+                logger.debug("Could not DETACH the BigQuery extract probe: %s", e)
+    return [str(r[0] or "") for r in rows]
+
+
+def withhold_stale_bigquery_extract(conn: duckdb.DuckDBPyConnection, remote_by_source: dict[str, list[dict]]) -> bool:
+    if _BIGQUERY_EXTRACT_SOURCE not in remote_by_source:
+        return False
+    resolved = _ResolvedBigQueryProject()
+    urls = _bigquery_extract_urls(conn)
+    if urls is None:
+        logger.warning(
+            "BigQuery extract's attach target is unreadable; the DuckLake writer leaves the BigQuery views "
+            "alone until the extract is rebuilt"
+        )
+        _detach_bigquery_extract(conn)
+        return True
+    stale = [url for url in urls if not resolved.matches_url(url)]
+    if not stale:
+        return False
+    logger.warning(
+        "BigQuery extract targets %r but the resolved BigQuery projects are %r; the DuckLake writer leaves "
+        "the BigQuery views alone until the extract is rebuilt",
+        stale[0],
+        resolved.value,
+    )
+    _detach_bigquery_extract(conn)
+    return True
+
+
+def _bigquery_extension_loaded(conn: duckdb.DuckDBPyConnection) -> bool:
+    try:
+        row = conn.execute("SELECT loaded FROM duckdb_extensions() WHERE extension_name = 'bigquery'").fetchone()
+    except duckdb.Error:
+        return True
+    return bool(row and row[0])
+
+
+def _open_read_conn(catalog_dsn: str, data_path: str) -> duckdb.DuckDBPyConnection:
+    if _is_postgres_dsn(catalog_dsn):
+        conn = _open_duckdb(":memory:")
+        _apply_memory_caps(conn, _DUCKLAKE_READ_MEMORY_LIMIT, label="get_ducklake_read")
+        _attach_ducklake(conn, catalog_dsn=catalog_dsn, data_path=data_path)
+        return conn
+    return _get_shared_file_catalog_conn(catalog_dsn, data_path)
+
+
+def _replace_read_conn(conn: duckdb.DuckDBPyConnection) -> None:
+    global _read_conn
+    old = _read_conn
+    _read_conn = conn
+    if old is not None and old is not conn and old is not _shared_file_conn:
+        try:
+            old.close()
+        except duckdb.Error as e:
+            logger.debug("Could not close the replaced DuckLake reader: %s", e)
+
+
+def _quarantine_read_bigquery(catalog_dsn: str, data_path: str) -> None:
+    if _is_postgres_dsn(catalog_dsn) and _bigquery_extension_loaded(_read_conn):
+        logger.warning(
+            "BigQuery extract does not match the resolved BigQuery projects; reopening the DuckLake reader "
+            "without BigQuery until the extract is rebuilt"
+        )
+        conn = _open_read_conn(catalog_dsn, data_path)
+        _attach_remote_read_sources(conn, without_bigquery=True)
+        register_policy_udfs(conn)
+        _replace_read_conn(conn)
+        return
+    _detach_bigquery_extract(_read_conn)
+
+
+def follow_bigquery_extract(conn: duckdb.DuckDBPyConnection) -> None:
+    global _write_bigquery_extract
+    bigquery_extract = _bigquery_extract_identity()
+    if bigquery_extract == _write_bigquery_extract:
+        return
+    if _detach_bigquery_extract(conn):
+        _write_bigquery_extract = bigquery_extract
 
 
 def get_ducklake_read() -> duckdb.DuckDBPyConnection:
@@ -478,15 +638,7 @@ def get_ducklake_read() -> duckdb.DuckDBPyConnection:
     calls → +5 snapshots), so doing it on every reader request would be
     unbounded catalog write-amplification onto the shared PG catalog from
     the api plane, defeating read/write separation. The reader therefore
-    issues NO ``CREATE VIEW`` / lake DDL and commits NO snapshot. Its only
-    per-request work is:
-
-    - ``USE lake`` on the returned cursor (no snapshot);
-    - a BigQuery ACCESS_TOKEN secret refresh via :func:`_refresh_bq_secrets`
-      — ``CREATE OR REPLACE SECRET`` is session-scoped and commits no
-      DuckLake snapshot (verified), needed because the GCE metadata token
-      backing the BQ ATTACH expires (~1h) while this reader's physical
-      connection lives for the whole process.
+    issues NO ``CREATE VIEW`` / lake DDL and commits NO snapshot.
 
     The one-time work at session (re)open attaches the remote-mode extract
     sources + their external extensions (:func:`_attach_remote_read_sources`)
@@ -509,39 +661,50 @@ def get_ducklake_read() -> duckdb.DuckDBPyConnection:
     module docstring) — closing *this* cursor never affects that shared
     connection; only :func:`close_ducklake_sessions` tears it down.
     """
-    global _read_conn, _read_key
+    global _read_conn, _read_key, _read_bigquery_extract, _read_bigquery_quarantine
     catalog_dsn = ducklake_catalog_dsn()
     data_path = ducklake_data_path()
     key = (catalog_dsn, data_path)
+    bigquery_extract = _bigquery_extract_identity()
+    opening = _read_conn is None or _read_key != key
+    if opening:
+        invalidate_bigquery_attach_url_cache()
+    bigquery_project = _ResolvedBigQueryProject(cached_bigquery_attach_url())
 
     with _read_lock:
+        stale_bigquery = False
         if _read_conn is None or _read_key != key:
-            old = _read_conn
-            if old is not None and old is not _shared_file_conn:
+            if not opening:
+                bigquery_project = _ResolvedBigQueryProject()
+            if _read_conn is not None and _read_conn is not _shared_file_conn:
                 try:
-                    old.close()
+                    _read_conn.close()
                 except Exception:
                     pass
-            if _is_postgres_dsn(catalog_dsn):
-                conn = _open_duckdb(":memory:")
-                _apply_memory_caps(conn, _DUCKLAKE_READ_MEMORY_LIMIT, label="get_ducklake_read")
-                _attach_ducklake(conn, catalog_dsn=catalog_dsn, data_path=data_path)
-            else:
-                conn = _get_shared_file_catalog_conn(catalog_dsn, data_path)
-            _read_conn = conn
+            _read_conn = _open_read_conn(catalog_dsn, data_path)
             _read_key = key
+            _read_bigquery_extract = bigquery_extract
+            _read_bigquery_quarantine = None
             # ONE-TIME (per session open, not per request): ATTACH the
             # remote-mode extract sources + their external extensions so
             # the writer-created ``lake.main`` wrapper views bind at query
             # time. A registry scan is fine here (once per open); it must
             # NOT happen per-request (see below).
-            _attach_remote_read_sources(_read_conn)
+            stale_bigquery = _attach_remote_read_sources(_read_conn, bigquery_project=bigquery_project)
             # ONE-TIME as well: the access-policy scalar UDFs (``agnes_hmac``)
             # are catalog-scoped on this shared physical connection, so they
             # are registered here, under ``_read_lock`` at session open --
             # never per request, where two concurrent first callers could
             # race the same ``CREATE FUNCTION`` on one catalog.
             register_policy_udfs(_read_conn)
+        elif bigquery_extract != _read_bigquery_extract or (
+            _read_bigquery_quarantine is not None and bigquery_project.value != _read_bigquery_quarantine
+        ):
+            bigquery_project = _ResolvedBigQueryProject()
+            if bigquery_extract != _read_bigquery_extract or bigquery_project.value != _read_bigquery_quarantine:
+                _read_bigquery_extract = bigquery_extract
+                _read_bigquery_quarantine = None
+                stale_bigquery = _reattach_bigquery_extract(_read_conn, bigquery_project=bigquery_project)
         # Per-request: refresh ONLY the BQ ACCESS_TOKEN secret. The reader
         # issues NO ``CREATE VIEW`` / lake DDL and commits NO catalog
         # snapshot — the writer owns the wrapper views now. ``CREATE OR
@@ -549,7 +712,9 @@ def get_ducklake_read() -> duckdb.DuckDBPyConnection:
         # snapshot (verified vs DuckDB 1.5.2), so this cannot amplify
         # catalog writes from the read plane. Kept under ``_read_lock``
         # because it mutates the shared physical connection.
-        _refresh_bq_secrets(_read_conn)
+        if _refresh_bq_secrets(_read_conn, bigquery_project=bigquery_project) or stale_bigquery:
+            _quarantine_read_bigquery(catalog_dsn, data_path)
+            _read_bigquery_quarantine = bigquery_project.value
         cursor = _read_conn.cursor()
         cursor.execute(f"USE {_LAKE_ALIAS}")
         return _maybe_instrument(cursor, "ducklake_read")
@@ -571,7 +736,7 @@ def get_ducklake_write() -> duckdb.DuckDBPyConnection:
     underlying physical connection with :func:`get_ducklake_read` — see
     the module docstring's "same-process file-catalog constraint".
     """
-    global _write_conn, _write_key
+    global _write_conn, _write_key, _write_bigquery_extract
     catalog_dsn = ducklake_catalog_dsn()
     data_path = ducklake_data_path()
     key = (catalog_dsn, data_path)
@@ -592,6 +757,7 @@ def get_ducklake_write() -> duckdb.DuckDBPyConnection:
                 conn = _get_shared_file_catalog_conn(catalog_dsn, data_path)
             _write_conn = conn
             _write_key = key
+            _write_bigquery_extract = None
         return _maybe_instrument(_write_conn.cursor(), "ducklake_write")
 
 
@@ -618,7 +784,8 @@ def close_ducklake_sessions() -> None:
     physical connection object — collected by identity into a dict first
     so that connection is closed exactly once instead of twice.
     """
-    global _read_conn, _read_key, _write_conn, _write_key, _shared_file_conn, _shared_file_key
+    global _read_conn, _read_key, _read_bigquery_extract, _read_bigquery_quarantine
+    global _write_conn, _write_key, _write_bigquery_extract, _shared_file_conn, _shared_file_key
     to_close: dict[int, duckdb.DuckDBPyConnection] = {}
 
     with _read_lock:
@@ -626,11 +793,14 @@ def close_ducklake_sessions() -> None:
             to_close[id(_read_conn)] = _read_conn
         _read_conn = None
         _read_key = None
+        _read_bigquery_extract = None
+        _read_bigquery_quarantine = None
     with _write_lock:
         if _write_conn is not None:
             to_close[id(_write_conn)] = _write_conn
         _write_conn = None
         _write_key = None
+        _write_bigquery_extract = None
     with _shared_file_lock:
         if _shared_file_conn is not None:
             to_close[id(_shared_file_conn)] = _shared_file_conn

@@ -1188,6 +1188,16 @@ def _assert_too_large(r):
     assert r.json()["detail"]["error"] == "too_large"
 
 
+@pytest.mark.parametrize("path", ["/api/mcp/http", "/api/mcp/http/", "/api/mcp/messages/"])
+def test_an_mcp_body_over_the_cap_is_413(_small_limits, client: TestClient, auth_headers, path):
+    r = client.post(
+        path,
+        content=b"x" * (_BODY_CAP + 1),
+        headers={**auth_headers, "Content-Type": "application/json"},
+    )
+    _assert_too_large(r)
+
+
 def test_content_length_over_cap_is_413(_small_limits, client: TestClient, auth_headers):
     r = client.post(
         "/api/artifacts",

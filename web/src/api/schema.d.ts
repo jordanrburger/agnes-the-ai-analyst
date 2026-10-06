@@ -1973,6 +1973,16 @@ export interface paths {
          *     already the answer rather than a spinner over a fetch. Run history for one
          *     schedule loads on demand when a row is opened (`agent_schedules.js`), which
          *     is the only part that is worth a round trip.
+         *
+         *     A React build exists for this page (`web/src/routes/agents/schedules.tsx`)
+         *     but its `web/spa-routes.json` entry stays `spa: false`, so this Jinja
+         *     handler is still what answers `/agents/schedules` in production; the
+         *     `/_legacy` mirror above is the pre-flip parity target every other route in
+         *     the manifest already carries (`test_spa_role_parity.py` forces every
+         *     manifest entry to `spa: True` and diffs it against this same handler).
+         *     Redirect is an explicit 302, matching the SPA shell's own guard
+         *     (`GUARDS["agent_profiles"]`, `app/web/spa.py`) rather than
+         *     `RedirectResponse`'s 307 default, so the two twins' status codes agree.
          */
         get: operations["agents_activity_page_agents_schedules_get"];
         put?: never;
@@ -14025,8 +14035,8 @@ export interface paths {
          *     call.
          *
          *     Authorization is layered, not replaced: this route pins the slug to an app
-         *     the ticket's owner may reach, and the git surface then applies its own
-         *     owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
+         *     the session's user owns, admin or not, and the git surface then applies
+         *     its own owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
          *     (an app repo is a scaffold, not a monorepo); a genuinely large push is a
          *     reason to revisit, not a reason to stream today.
          */
@@ -14056,8 +14066,8 @@ export interface paths {
          *     call.
          *
          *     Authorization is layered, not replaced: this route pins the slug to an app
-         *     the ticket's owner may reach, and the git surface then applies its own
-         *     owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
+         *     the session's user owns, admin or not, and the git surface then applies
+         *     its own owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
          *     (an app repo is a scaffold, not a monorepo); a genuinely large push is a
          *     reason to revisit, not a reason to stream today.
          */

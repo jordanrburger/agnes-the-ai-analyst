@@ -6035,6 +6035,10 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
     border-color var(--ds-motion-fast, 120ms);
 }
 .cloud-chat-memory-toggle[hidden] { display: none; }
+.cloud-chat-memory-toggle .ds-icon {
+  width: 14px;
+  height: 14px;
+}
 .cloud-chat-memory-toggle:hover {
   background: var(--ds-surface-dim);
   border-color: var(--ds-primary);
@@ -6058,7 +6062,7 @@ html[data-ui-layout="rail"] .cloud-chat-memory-toggle.is-off {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 18px;
+  width: 14px;
   height: 1.5px;
   background: currentColor;
   transform: translate(-50%, -50%) rotate(45deg);

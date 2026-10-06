@@ -123,6 +123,14 @@
       "stylesheets": ["css/admin_tokens.css"]
     },
     {
+      "path": "/agents/schedules",
+      "spa": false,
+      "title": "Schedules",
+      "chrome": "app",
+      "guard": "agent_profiles",
+      "admin": false
+    },
+    {
       "path": "/artifacts/design-systems",
       "spa": false,
       "title": "Design systems",

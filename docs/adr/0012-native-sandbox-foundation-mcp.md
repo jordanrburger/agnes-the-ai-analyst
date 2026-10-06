@@ -72,6 +72,11 @@ token's subject only, the same way a read-only view-as narrows them.
 - A docker agent sees most tools twice, as `mcp__agnes__<tool>` and
   `mcp__agnes-foundation__<tool>`. The stdio copy is the older and stays; the
   duplication is not removed here.
+- The `agnes-api`, `agnes-mcp` and data-apps replays mint the same closed
+  token for a solo session's own user, so the CLI path cannot reach the admin
+  checks the foundation path closes. The one opening is a read-only admin
+  route that `chat.broker_admin_reads` lets through: its replay token stays
+  open, and the route's own `require_admin` decides as before.
 - An admin's docker chat agent acts as a non-admin: `admin_*` tools answer
   `403 Admin access required`, `whoami` reports no admin, and resources reach
   it only through the admin's other groups' grants. An admin acts through the

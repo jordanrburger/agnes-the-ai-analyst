@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app.auth.access import can_access, require_chat_access
-from app.auth.dependencies import _get_db
+from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat.artifact_chat import is_artifact_bound
 from app.chat.session_principal_guard import deny_principal
 from app.resource_types import ResourceType
@@ -196,6 +196,7 @@ async def join_ticket(
     participant membership (SR-9), and calls add_sink.
     """
     deny_principal(user)
+    refuse_driving_another_session(request, user, session_id)
     repo = _get_repo(request)
     parts = repo.get_session_participants(session_id)
     if not any(p.user_email == user["email"] and p.left_at is None for p in parts):
