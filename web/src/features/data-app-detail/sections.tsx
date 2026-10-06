@@ -209,7 +209,7 @@ function IdentityForm({ api, app }: { api: ApiClient; app: DataAppDetail }) {
           patch.mutate({ identity: value, confirmBroadShare: false })
         }}
       >
-        <div className="tw:flex tw:min-w-72 tw:flex-col tw:gap-1">
+        <div className="tw:flex tw:min-w-64 tw:flex-col tw:gap-1">
           <Label htmlFor="dda-identity">Data identity</Label>
           <Select
             id="dda-identity"
@@ -340,7 +340,7 @@ function DescriptionOverrideSection({ api, app }: { api: ApiClient; app: DataApp
           value={value}
           placeholder="Custom description…"
           onValueChange={setValue}
-          className="tw:min-w-72 tw:flex-1"
+          className="tw:min-w-64 tw:flex-1"
         />
         <Button type="submit" variant="primary" disabled={patch.isPending}>
           Save
