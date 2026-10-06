@@ -37,7 +37,8 @@ body{margin:0;padding:0 16px}
 <div class="scroller"><table class="wide-ok"><tr><td>scrolls inside its wrapper</td></tr></table></div>
 <div class="clip"><div class="clipped">clipped</div></div>
 <div class="drawer">off-canvas drawer</div>
-<section class="outer" style="width:450px"><div class="narrow"><p class="inner">nested</p></div></section>
+<section class="outer" style="width:600px"><div class="narrow"><p class="inner">nested</p></div></section>
+<article class="host" style="position:relative;width:420px"><div><span class="far" style="position:absolute;left:0;width:1100px">far</span></div></article>
 </body></html>"""
 
 UI_ENV = ("AGNES_RC_UI_HSCROLL_TOLERANCE_PX", "AGNES_RC_UI_HSCROLL_OFFENDERS")
@@ -135,5 +136,8 @@ def test_the_browser_probe_reports_only_outermost_unclipped_offenders(chromium) 
     assert [(r["tag"], r["id"], r["classes"], r["text"]) for r in records] == [
         ("table", "lib", ["data-table", "lib-table"], "Name Rows"),
         ("section", "", ["outer"], "nested"),
+        ("article", "", ["host"], "far"),
+        ("span", "", ["far"], "far"),
     ]
-    assert [(round(r["right"]), round(r["width"])) for r in records] == [(949, 933), (466, 450)]
+    geometry = [(round(r["right"]), round(r["width"])) for r in records]
+    assert geometry == [(949, 933), (616, 600), (436, 420), (1116, 1100)]

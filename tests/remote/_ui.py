@@ -89,17 +89,16 @@ HSCROLL_OFFENDERS_JS = """(args) => {
     contained.set(el, result);
     return result;
   };
-  const covered = new Set();
+  const reach = new Map();
   const records = [];
   for (const el of document.body ? document.body.querySelectorAll('*') : []) {
-    if (covered.has(el.parentElement)) {
-      covered.add(el);
-      continue;
-    }
+    const bound = reach.get(el.parentElement);
+    if (bound !== undefined) reach.set(el, bound);
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.right <= edge || isContained(el.parentElement)) continue;
     if (getComputedStyle(el).position === 'fixed') continue;
-    covered.add(el);
+    if (bound !== undefined && rect.right <= bound) continue;
+    reach.set(el, rect.right);
     records.push({
       tag: el.tagName.toLowerCase(),
       id: el.id || '',
