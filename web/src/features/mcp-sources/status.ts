@@ -20,7 +20,8 @@ export function sourceStatus(source: MCPSource): SourceStatus {
   if (!source.enabled) return STATUSES.disabled
   if (source.url_policy_verdict?.verdict === 'would_refuse') return STATUSES.error
   const auth = (source.auth_method ?? '').toLowerCase()
-  if (auth === 'bearer' && !source.has_vault_secret && !source.has_env_secret) return STATUSES['needs-auth']
+  if (auth === 'bearer' && !source.has_vault_secret && !source.has_env_secret)
+    return STATUSES['needs-auth']
   if (source.tool_count > 0) return STATUSES.connected
   if (auth === 'oauth') return STATUSES['needs-auth']
   return STATUSES['needs-setup']
