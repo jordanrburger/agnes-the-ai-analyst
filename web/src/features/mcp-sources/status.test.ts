@@ -11,6 +11,7 @@ function source(patch: Partial<MCPSource>): MCPSource {
     tool_count: 0,
     auth_method: 'none',
     has_vault_secret: false,
+    has_env_secret: false,
     url_policy_verdict: null,
     ...patch,
   } as unknown as MCPSource
@@ -23,6 +24,11 @@ describe('sourceStatus', () => {
 
   it('says a token source with tools and a token is connected', () => {
     const s = source({ auth_method: 'bearer', tool_count: 3, has_vault_secret: true })
+    expect(sourceStatus(s).kind).toBe('connected')
+  })
+
+  it('says a token source whose token comes from the server environment is connected', () => {
+    const s = source({ auth_method: 'bearer', tool_count: 3, has_env_secret: true })
     expect(sourceStatus(s).kind).toBe('connected')
   })
 

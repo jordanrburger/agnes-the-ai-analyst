@@ -197,7 +197,7 @@ function sourceStatus(s, enabled, toolCount) {
   if (!enabled) return { label: "Disabled", tone: "disabled" };
   if (s.url_policy_verdict && s.url_policy_verdict.verdict === "would_refuse") return { label: "Error", tone: "error" };
   const auth = (s.auth_method || "").toLowerCase();
-  if (auth === "bearer" && !s.has_vault_secret) return { label: "Needs auth", tone: "warning" };
+  if (auth === "bearer" && !s.has_vault_secret && !s.has_env_secret) return { label: "Needs auth", tone: "warning" };
   if (toolCount > 0) return { label: "Connected", tone: "enabled" };
   if (auth === "oauth") return { label: "Needs auth", tone: "warning" };
   return { label: "Needs setup", tone: "info" };
