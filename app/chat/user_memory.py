@@ -20,6 +20,21 @@ def chat_user_memory_available() -> bool:
         return False
 
 
+def user_memory_page_visible(user: dict[str, Any] | None, *, resync: bool = True) -> bool:
+    if not user or not chat_user_memory_available():
+        return False
+    try:
+        from app.auth import access
+        from app.resource_types import ResourceType
+
+        if resync:
+            return bool(access.has_resource_access(user, ResourceType.CHAT, "chat"))
+        return bool(access.can_access(user["id"], ResourceType.CHAT.value, "chat"))
+    except Exception:
+        logger.warning("user memory page visibility check failed", exc_info=True)
+        return False
+
+
 def _token_claims(authorization: str) -> dict[str, Any]:
     from app.auth.jwt import verify_token
     from app.auth.pat_resolver import resolve_token_to_user
