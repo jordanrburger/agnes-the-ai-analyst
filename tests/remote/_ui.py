@@ -41,8 +41,8 @@ LOGIN_VIEWPORT = {"width": 1440, "height": 900}
 
 AXE_TAGS = ("wcag2a", "wcag2aa", "wcag21a", "wcag21aa")
 BLOCKING_IMPACTS = ("serious", "critical")
-HSCROLL_TOLERANCE_PX = 2
 MESSAGE_LIMIT = 160
+OFFENDER_TEXT_LIMIT = 40
 
 ANON = "anon"
 ANALYST = "analyst_a"
@@ -76,6 +76,37 @@ AXE_RUN_JS = """async (args) => {
 HSCROLL_JS = """() => {
   const de = document.documentElement, b = document.body;
   return Math.max(de.scrollWidth, b ? b.scrollWidth : 0) - de.clientWidth;
+}"""
+
+HSCROLL_OFFENDERS_JS = """(args) => {
+  const edge = document.documentElement.clientWidth;
+  const contained = new Map();
+  const isContained = (el) => {
+    if (!el || el === document.body || el === document.documentElement) return false;
+    if (contained.has(el)) return contained.get(el);
+    const style = getComputedStyle(el);
+    const result = style.position === 'fixed' || style.overflowX !== 'visible' || isContained(el.parentElement);
+    contained.set(el, result);
+    return result;
+  };
+  const offenders = new Set();
+  const records = [];
+  for (const el of document.body ? document.body.querySelectorAll('*') : []) {
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.right <= edge || isContained(el.parentElement)) continue;
+    if (getComputedStyle(el).position === 'fixed') continue;
+    offenders.add(el);
+    if (offenders.has(el.parentElement)) continue;
+    records.push({
+      tag: el.tagName.toLowerCase(),
+      id: el.id || '',
+      classes: Array.from(el.classList),
+      text: (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, args.textLimit),
+      right: rect.right,
+      width: rect.width,
+    });
+  }
+  return records;
 }"""
 
 _SECRET_QUERY = re.compile(r"(token|code|jwt|session|sig|key|password)=[^&\s\"']+", re.IGNORECASE)
@@ -172,6 +203,27 @@ def load_axe_source(cache_dir: Path) -> str:
     return source
 
 
+def widest_offenders(records: list[dict[str, Any]], count: int) -> list[dict[str, Any]]:
+    return sorted(records, key=lambda r: (-r["width"], -r["right"]))[:count]
+
+
+def describe_offender(record: dict[str, Any]) -> str:
+    selector = record["tag"] + (f"#{record['id']}" if record["id"] else "")
+    selector += "".join(f".{name}" for name in record["classes"])
+    text = f" {record['text']!r}" if record["text"] else ""
+    return f"{selector}{text} right={round(record['right'])} width={round(record['width'])}"
+
+
+def hscroll_message(audit: PageAudit, count: int) -> str:
+    message = f"UI: the page scrolls {audit.hscroll}px sideways"
+    if audit.hscroll_offenders_error:
+        return f"{message}; offenders not collected: {audit.hscroll_offenders_error}"
+    if not audit.hscroll_offenders:
+        return f"{message}; no element extends past the viewport's right edge"
+    offenders = widest_offenders(audit.hscroll_offenders, count)
+    return f"{message}; widest offenders: " + "; ".join(describe_offender(r) for r in offenders)
+
+
 def scrub(text: str, base_url: str) -> str:
     cleaned = _SECRET_QUERY.sub(lambda m: m.group(1) + "=REDACTED", text or "")
     return cleaned.replace(base_url, "")[:MESSAGE_LIMIT]
@@ -245,6 +297,8 @@ class PageAudit:
     page_errors: list[str] = field(default_factory=list)
     failed_requests: list[str] = field(default_factory=list)
     hscroll: int | None = None
+    hscroll_offenders: list[dict[str, Any]] = field(default_factory=list)
+    hscroll_offenders_error: str | None = None
     axe: list[dict[str, Any]] | None = None
     axe_error: str | None = None
 
@@ -255,6 +309,7 @@ class UiRunner:
 
         assert cfg.base_url
         self.base_url = cfg.base_url
+        self.hscroll_tolerance_px = cfg.ui_hscroll_tolerance_px
         self.axe_source = axe_source
         self.axe_unavailable = axe_unavailable
         self._pw_cm = sync_playwright()
@@ -357,6 +412,12 @@ class UiRunner:
             except PlaywrightError as exc:
                 result.error = f"{type(exc).__name__}: {scrub(str(exc).splitlines()[0], base)}"
                 return result
+            if result.hscroll > self.hscroll_tolerance_px:
+                try:
+                    records = page.evaluate(HSCROLL_OFFENDERS_JS, {"textLimit": OFFENDER_TEXT_LIMIT})
+                    result.hscroll_offenders = [{**r, "text": scrub(r["text"], base)} for r in records]
+                except PlaywrightError as exc:
+                    result.hscroll_offenders_error = f"{type(exc).__name__}: {scrub(str(exc).splitlines()[0], base)}"
             if self.axe_source is not None:
                 try:
                     page.add_script_tag(content=self.axe_source)

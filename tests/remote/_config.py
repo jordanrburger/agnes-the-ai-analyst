@@ -40,6 +40,8 @@ NUMERIC_DEFAULTS: dict[str, float] = {
     "AGNES_RC_VISION_RETRIES": 3,
     "AGNES_RC_VISION_BACKOFF_S": 30.0,
     "AGNES_RC_VISION_BACKOFF_MAX_S": 120.0,
+    "AGNES_RC_UI_HSCROLL_TOLERANCE_PX": 2,
+    "AGNES_RC_UI_HSCROLL_OFFENDERS": 3,
 }
 
 MISSING_ENV_REASON = f"remote regression suite needs {ENV_URL} and {ENV_TOKEN} (admin PAT); not set, skipping"
@@ -78,6 +80,8 @@ class RemoteConfig:
     vision_retries: int
     vision_backoff_s: float
     vision_backoff_max_s: float
+    ui_hscroll_tolerance_px: int
+    ui_hscroll_offenders: int
 
     @property
     def configured(self) -> bool:
@@ -168,6 +172,8 @@ def load_config() -> RemoteConfig:
         vision_retries=_count("AGNES_RC_VISION_RETRIES"),
         vision_backoff_s=_number("AGNES_RC_VISION_BACKOFF_S"),
         vision_backoff_max_s=_number("AGNES_RC_VISION_BACKOFF_MAX_S"),
+        ui_hscroll_tolerance_px=_count("AGNES_RC_UI_HSCROLL_TOLERANCE_PX"),
+        ui_hscroll_offenders=_count("AGNES_RC_UI_HSCROLL_OFFENDERS"),
     )
 
 
