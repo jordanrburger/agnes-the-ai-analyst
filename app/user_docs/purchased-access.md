@@ -143,7 +143,7 @@ A refusal names its reason. The codes from the wallet in general are on the
 |---|---|
 | `access_adapter_unknown`, `access_not_offered` | {{ brand }} has no reviewed way to buy from that service, or it is not offered right now. |
 | `access_network_unavailable` | The wallet is on a network the service does not accept. |
-| `use_buy_access` | `paid_fetch` was pointed at a service sold as access; buy it with `wallet_buy_access`. |
+| `use_buy_access` | `wallet_paid_fetch` (`paid_fetch` on the native runner) was pointed at a service sold as access; buy it with `wallet_buy_access`. |
 | `invalid_access_amount` | The amount is not a whole number of dollars of at least 1. |
 | `access_provisioning_failed` | The purchase did not produce a usable access. |
 | `renewal_in_flight` | The access is already being provisioned or renewed. |

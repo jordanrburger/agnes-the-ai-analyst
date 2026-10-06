@@ -498,6 +498,14 @@ budget belongs to one agent and one task.
   `agnes wallet mandate revoke <id>` stops future spending at once. Finance
   managers revoke other people's mandates, with a reason, on the Mandates page
   of [Wallet](/wallet).
+- **Which token the CLI needs.** Creating a budget is reserved for a person.
+  The token `agnes auth login` stores is a stack-surface token and is refused
+  with `stack_surface_credential`. Create a full-surface token on
+  [your profile](/me/profile) and load it with `agnes auth import-token --server
+  {{ server_url }}`. That makes this CLI login able to control spending, so keep
+  it on your own machine and never put it in a sandbox or chat. An agent token
+  is refused too (`agent_pat_not_allowed`): the person who owns the agent makes
+  the budget in the web UI.
 - **Changing a budget.** You can edit your own active budget instead of
   revoking it and setting a new one: the Edit button in the Spending section, or
   `agnes wallet mandate update <id> --task "..." --amount 8 --cap 2 --expires-in-days 30`
@@ -540,15 +548,21 @@ Inside a run, an agent has three tools. On the default `kai-agent` engine
 they are `wallet_paid_fetch`, `wallet_status` and `wallet_discover`; on the
 native runner the purchase tool is called `paid_fetch`. Both behave the same,
 and neither asks for approval: the Spending Mandate is the approval. The steps
-below say `paid_fetch` for either name.
+below say `wallet_paid_fetch` for either name.
+
+The sandbox cannot reach merchants any other way: `curl` or any plain HTTP
+request from the sandbox to a merchant is blocked, so only the wallet tool can
+fetch and pay for a service.
 
 1. Check `wallet_status`: the task, what remains and what is outstanding.
    If you do not know a service yet, search with `wallet_discover` (see
    [Find services](#find-services)).
-2. Ask for a quote with `paid_fetch` and `quote_only`. The merchant's price,
-   payee and network come back and nothing is paid. If the merchant offers a free
-   preview, try it first.
-3. Buy: call `paid_fetch` again without `quote_only`, with `max_amount_usd` set
+2. Ask for a quote with `wallet_paid_fetch` and `quote_only`. The merchant's price,
+   payee and network come back and nothing is paid. A quote does not reserve any
+   money and does not promise the later purchase will go through: the purchase is
+   checked again against the budget and the task when you buy. If the merchant
+   offers a free preview, try it first.
+3. Buy: call `wallet_paid_fetch` again without `quote_only`, with `max_amount_usd` set
    to the most the answer is worth, a purpose and what you expect to receive.
    Read the mandate's task with `wallet_status` first; the purpose is an honest
    explanation of how this purchase contributes to it, not a copy of its wording.
