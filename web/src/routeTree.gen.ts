@@ -38,6 +38,7 @@ import { Route as AdminStudioIndexRouteImport } from './routes/admin/studio/inde
 import { Route as AdminStudioSuggestionsRouteImport } from './routes/admin/studio/suggestions'
 import { Route as CatalogPSlugRouteImport } from './routes/catalog/p/$slug'
 import { Route as CatalogTTable_idRouteImport } from './routes/catalog/t/$table_id'
+import { Route as SemanticLayerSlugSplatRouteImport } from './routes/semantic-layer/$slug/$'
 import { Route as WalletAllowancesIndexRouteImport } from './routes/wallet/allowances/index'
 import { Route as WalletAllowancesUser_idRouteImport } from './routes/wallet/allowances/$user_id'
 import { Route as WalletMandatesIndexRouteImport } from './routes/wallet/mandates/index'
@@ -196,6 +197,11 @@ const CatalogTTable_idRoute = CatalogTTable_idRouteImport.update({
   path: '/catalog/t/$table_id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SemanticLayerSlugSplatRoute = SemanticLayerSlugSplatRouteImport.update({
+  id: '/semantic-layer/$slug/$',
+  path: '/semantic-layer/$slug/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WalletAllowancesIndexRoute = WalletAllowancesIndexRouteImport.update({
   id: '/wallet/allowances/',
   path: '/wallet/allowances/',
@@ -285,6 +291,7 @@ export interface FileRoutesByFullPath {
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
   '/wallet/allowances/$user_id': typeof WalletAllowancesUser_idRoute
   '/wallet/mandates/$mandate_id': typeof WalletMandatesMandate_idRoute
   '/wallet/merchants/$merchant_id': typeof WalletMerchantsMerchant_idRoute
@@ -327,6 +334,7 @@ export interface FileRoutesByTo {
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
   '/wallet/allowances/$user_id': typeof WalletAllowancesUser_idRoute
   '/wallet/mandates/$mandate_id': typeof WalletMandatesMandate_idRoute
   '/wallet/merchants/$merchant_id': typeof WalletMerchantsMerchant_idRoute
@@ -370,6 +378,7 @@ export interface FileRoutesById {
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
   '/wallet/allowances/$user_id': typeof WalletAllowancesUser_idRoute
   '/wallet/mandates/$mandate_id': typeof WalletMandatesMandate_idRoute
   '/wallet/merchants/$merchant_id': typeof WalletMerchantsMerchant_idRoute
@@ -414,6 +423,7 @@ export interface FileRouteTypes {
     | '/admin/studio/suggestions'
     | '/catalog/p/$slug'
     | '/catalog/t/$table_id'
+    | '/semantic-layer/$slug/$'
     | '/wallet/allowances/$user_id'
     | '/wallet/mandates/$mandate_id'
     | '/wallet/merchants/$merchant_id'
@@ -456,6 +466,7 @@ export interface FileRouteTypes {
     | '/admin/studio/suggestions'
     | '/catalog/p/$slug'
     | '/catalog/t/$table_id'
+    | '/semantic-layer/$slug/$'
     | '/wallet/allowances/$user_id'
     | '/wallet/mandates/$mandate_id'
     | '/wallet/merchants/$merchant_id'
@@ -498,6 +509,7 @@ export interface FileRouteTypes {
     | '/admin/studio/suggestions'
     | '/catalog/p/$slug'
     | '/catalog/t/$table_id'
+    | '/semantic-layer/$slug/$'
     | '/wallet/allowances/$user_id'
     | '/wallet/mandates/$mandate_id'
     | '/wallet/merchants/$merchant_id'
@@ -541,6 +553,7 @@ export interface RootRouteChildren {
   AdminStudioSuggestionsRoute: typeof AdminStudioSuggestionsRoute
   CatalogPSlugRoute: typeof CatalogPSlugRoute
   CatalogTTable_idRoute: typeof CatalogTTable_idRoute
+  SemanticLayerSlugSplatRoute: typeof SemanticLayerSlugSplatRoute
   WalletAllowancesUser_idRoute: typeof WalletAllowancesUser_idRoute
   WalletMandatesMandate_idRoute: typeof WalletMandatesMandate_idRoute
   WalletMerchantsMerchant_idRoute: typeof WalletMerchantsMerchant_idRoute
@@ -762,6 +775,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CatalogTTable_idRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/semantic-layer/$slug/$': {
+      id: '/semantic-layer/$slug/$'
+      path: '/semantic-layer/$slug/$'
+      fullPath: '/semantic-layer/$slug/$'
+      preLoaderRoute: typeof SemanticLayerSlugSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/wallet/allowances/': {
       id: '/wallet/allowances/'
       path: '/wallet/allowances'
@@ -869,6 +889,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminStudioSuggestionsRoute: AdminStudioSuggestionsRoute,
   CatalogPSlugRoute: CatalogPSlugRoute,
   CatalogTTable_idRoute: CatalogTTable_idRoute,
+  SemanticLayerSlugSplatRoute: SemanticLayerSlugSplatRoute,
   WalletAllowancesUser_idRoute: WalletAllowancesUser_idRoute,
   WalletMandatesMandate_idRoute: WalletMandatesMandate_idRoute,
   WalletMerchantsMerchant_idRoute: WalletMerchantsMerchant_idRoute,

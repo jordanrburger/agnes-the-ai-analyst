@@ -152,6 +152,16 @@ _ROUTE_KEYS: Final = frozenset(
 # declares here is the exact string web/src/routePattern.ts translates to
 # TanStack's `$name`.
 _PARAM_RE: Final = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
+_SPLAT: Final = "/$"
+_SPLAT_PARAM: Final = "_splat"
+
+
+def is_splat(path: str) -> bool:
+    return path.endswith(_SPLAT)
+
+
+def server_path(path: str) -> str:
+    return f"{path[: -len(_SPLAT)]}/{{{_SPLAT_PARAM}:path}}" if is_splat(path) else path
 
 
 @dataclass(frozen=True)
@@ -162,6 +172,7 @@ class EntityLookup:
 
     exists: Callable[[str, dict[str, Any]], bool]
     not_found: str
+    splat_exists: Callable[[str, str, dict[str, Any], Mapping[str, str]], bool] | None = None
 
 
 def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
@@ -236,6 +247,26 @@ def _wallet_mandate_exists(mandate_id: str, user: dict[str, Any]) -> bool:
         return False
 
 
+def _semantic_model_exists(slug: str, user: dict[str, Any]) -> bool:
+    from src.repositories import semantic_model_repo
+
+    return semantic_model_repo().get_by_slug(slug) is not None
+
+
+def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
+    from contextlib import contextmanager
+
+    from app.auth.dependencies import _get_db
+    from app.services.semantic_object_detail import SemanticObjectNotFound, build_semantic_object_detail
+
+    with contextmanager(_get_db)() as conn:
+        try:
+            build_semantic_object_detail(slug, object_id, model_id=query.get("model_id", ""), user=user, conn=conn)
+        except SemanticObjectNotFound:
+            return False
+    return True
+
+
 # name in spa-routes.json "entity" -> lookup; a parameterized route must name one
 ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
@@ -248,6 +279,11 @@ ENTITIES: dict[str, EntityLookup] = {
     "wallet_person": EntityLookup(exists=_wallet_person_exists, not_found="user_not_found"),
     "wallet_merchant": EntityLookup(exists=_wallet_merchant_exists, not_found="merchant_not_found"),
     "wallet_mandate": EntityLookup(exists=_wallet_mandate_exists, not_found="mandate_not_found"),
+    "semantic_model": EntityLookup(
+        exists=_semantic_model_exists,
+        not_found="semantic_model_not_found",
+        splat_exists=_semantic_object_exists,
+    ),
 }
 
 
@@ -342,6 +378,11 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
                 )
         elif route.entity is not None:
             raise ValueError(f"spa-routes.json: {where}: 'entity' is only for a parameterized path, got {route.path!r}")
+        if is_splat(route.path) and (not params or ENTITIES[route.entity or ""].splat_exists is None):
+            raise ValueError(
+                f"spa-routes.json: {where}: a trailing '/$' needs a path parameter and an entity "
+                f"with a splat lookup: {route.path!r}"
+            )
         if route.path in seen:
             raise ValueError(f"spa-routes.json: duplicate path {route.path!r}")
         seen.add(route.path)
@@ -572,7 +613,7 @@ def literal_siblings(app_routes: Iterable[Any], template: str) -> list[str]:
     router has no view of the server's other routes, so the bootstrap carries
     this list for it to honour the same precedence on a client-side transition.
     """
-    regex = compile_path(template)[0]
+    regex = compile_path(server_path(template))[0]
     return sorted(
         {
             path
@@ -696,6 +737,7 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
     dependency = require_admin if route.admin else get_current_user
     params = _PARAM_RE.findall(route.path)
     param = params[0] if params else None
+    splat = is_splat(route.path)
 
     async def handler(request: Request, user: dict = Depends(dependency)) -> Response:
         if route.guard and not GUARDS[route.guard]():
@@ -708,7 +750,12 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             # existence can only be answered per-request anyway.
             value = request.path_params[param]
             lookup = ENTITIES[route.entity]
-            if not lookup.exists(value, user):
+            found = (
+                lookup.splat_exists(value, request.path_params[_SPLAT_PARAM], user, request.query_params)
+                if splat and lookup.splat_exists is not None
+                else lookup.exists(value, user)
+            )
+            if not found:
                 raise HTTPException(status_code=404, detail=lookup.not_found)
         return render_shell(request, user, route, routes)
 
@@ -741,7 +788,7 @@ def anchor_param_routes(app: FastAPI) -> None:
             (
                 i
                 for i, r in enumerate(routes)
-                if getattr(r, "path", None) == route.path and not (getattr(r, "name", "") or "").startswith("spa:")
+                if _path_shape(r) == _path_shape(route) and not (getattr(r, "name", "") or "").startswith("spa:")
             ),
             None,
         )
@@ -750,6 +797,11 @@ def anchor_param_routes(app: FastAPI) -> None:
             len(routes),
         )
         routes.insert(catch_all if twin is None else min(twin, catch_all), route)
+
+
+def _path_shape(route: Any) -> str | None:
+    regex = getattr(route, "path_regex", None)
+    return re.sub(r"\?P<\w+>", "", regex.pattern) if regex is not None else None
 
 
 def _is_spa_route(route: Any) -> bool:
@@ -775,7 +827,7 @@ def build_spa_router(routes: list[SpaRoute]) -> APIRouter:
         if not route.spa:
             continue
         router.add_api_route(
-            route.path,
+            server_path(route.path),
             _make_handler(route, routes),
             methods=["GET"],
             response_class=HTMLResponse,

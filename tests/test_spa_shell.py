@@ -263,6 +263,78 @@ def test_param_route_without_twin_stays_ahead_of_the_catch_all() -> None:
     assert _first_full_match(app, "/unknown").name == "_catch_all_404"
 
 
+def test_splat_route_needs_a_splat_lookup(tmp_path: Path) -> None:
+    p = tmp_path / "routes.json"
+    p.write_text(json.dumps({"routes": [{"path": "/a/{x}/$", "spa": True, "entity": "data_package"}]}))
+    with pytest.raises(ValueError, match="splat lookup"):
+        load_spa_routes(p)
+
+
+def test_splat_route_without_a_parameter_is_rejected(tmp_path: Path) -> None:
+    p = tmp_path / "routes.json"
+    p.write_text(json.dumps({"routes": [{"path": "/a/$", "spa": True}]}))
+    with pytest.raises(ValueError, match="splat lookup"):
+        load_spa_routes(p)
+
+
+def test_splat_route_registers_a_path_parameter() -> None:
+    route = SpaRoute(path="/semantic-layer/{slug}/$", spa=True, entity="semantic_model")
+    (api_route,) = build_spa_router([route]).routes
+    assert api_route.path == "/semantic-layer/{slug}/{_splat:path}"
+    assert api_route.name == "spa:/semantic-layer/{slug}/$"
+    assert api_route.endpoint.__name__.isidentifier()
+
+
+def test_anchor_puts_splat_route_before_its_differently_named_twin() -> None:
+    from fastapi.responses import PlainTextResponse
+
+    web = APIRouter()
+
+    @web.get("/semantic-layer/{slug}", response_class=PlainTextResponse)
+    def model(slug: str):
+        return "model"
+
+    @web.get("/semantic-layer/{slug}/{object_id:path}", response_class=PlainTextResponse)
+    def semantic_object(slug: str, object_id: str):
+        return "jinja"
+
+    route = SpaRoute(path="/semantic-layer/{slug}/$", spa=True, entity="semantic_model")
+    app = FastAPI()
+    app.include_router(web)
+    app.include_router(build_spa_router([route]))
+    anchor_param_routes(app)
+    names = [getattr(r, "name", None) for r in app.router.routes]
+    assert names.index("spa:/semantic-layer/{slug}/$") == names.index("semantic_object") - 1
+    assert _first_full_match(app, "/semantic-layer/acme").name == "model"
+    assert _first_full_match(app, "/semantic-layer/acme/glossary:ARR/MRR").name.startswith("spa:")
+
+
+def _splat_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seen: list) -> TestClient:
+    def splat_exists(slug, rest, user, query):
+        seen.append((slug, rest, dict(query)))
+        return rest == "dataset:orders"
+
+    monkeypatch.setitem(
+        ENTITIES, "objects", EntityLookup(lambda _slug, _user: True, "object_not_found", splat_exists=splat_exists)
+    )
+    route = SpaRoute(path="/models/{slug}/$", spa=True, title="Object", chrome="app", admin=False, entity="objects")
+    return _shell_client(tmp_path, monkeypatch, [route])
+
+
+def test_splat_lookup_receives_the_rest_of_the_path_and_query(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list = []
+    client = _splat_client(tmp_path, monkeypatch, seen)
+    assert client.get("/models/acme/dataset:orders?model_id=m1").status_code == 200
+    assert seen == [("acme", "dataset:orders", {"model_id": "m1"})]
+
+
+def test_missing_splat_object_answers_404(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _splat_client(tmp_path, monkeypatch, [])
+    r = client.get("/models/acme/glossary:ARR/MRR")
+    assert r.status_code == 404
+    assert r.json()["detail"] == "object_not_found"
+
+
 @pytest.mark.parametrize(
     "path",
     [
