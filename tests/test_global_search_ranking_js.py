@@ -296,3 +296,58 @@ def test_the_typed_question_sits_above_the_results():
     src = SEARCH_JS.read_text(encoding="utf-8")
     assert "groups[0].typed && !groups[0].lead && rows.length > 1 ? 1 : 0" in src
     assert "agnes-search-pinned" not in src
+
+
+def _eval_search(expr: str):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    script = "global.window = global;\n" + SEARCH_JS.read_text(encoding="utf-8") + "\nconsole.log(JSON.stringify(" + expr + "));"
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+def test_a_result_path_cannot_leave_the_site():
+    paths = ["/library/x", "//evil.example", "/\\evil.example/p", "/a\\b", "/a\nb", "https://evil.example", "/ok?q=1#x"]
+    got = _eval_search("" + json.dumps(paths) + ".map((p) => window.AgnesSearch.localPath(p))")
+    assert got == ["/library/x", None, None, None, None, None, "/ok?q=1#x"]
+
+
+def test_library_matches_rank_across_sections_and_keep_plugins_from_knowledge():
+    data = {
+        "tabs": [
+            {"key": "knowledge", "sections": [{"key": "data_package", "label": "Data packages", "rows": [
+                {"key": f"data_package:p{i}", "name": f"Sales pack {i}", "detail_path": f"/catalog/p/p{i}"} for i in range(6)
+            ]}]},
+            {"key": "capabilities", "sections": [{"key": "plugin", "label": "Plugins", "rows": [
+                {"key": "plugin:m/revenue", "name": "revenue", "detail_path": "/marketplace/curated/m/revenue"},
+                {"key": "plugin:m/bad", "name": "bad", "detail_path": "//evil.example"},
+            ]}]},
+        ]
+    }
+    knowledge = [
+        {"type": "plugin", "id": "m/revenue", "name": "revenue", "marketplace_id": "m"},
+        {"type": "plugin", "id": "m/forecast", "name": "forecast", "marketplace_id": "m"},
+    ]
+    got = _eval_search(
+        "window.AgnesSearch.libraryMatches(" + json.dumps(data) + ", " + json.dumps(knowledge) + ", \"revenue\").map((m) => [m.row.name, m.row.detail_path, m.section])"
+    )
+    assert got[0] == ["revenue", "/marketplace/curated/m/revenue", "Plugins"], "a title match in a later section leads"
+    assert len(got) == 6
+    assert ["bad", "//evil.example", "Plugins"] not in got
+    assert [g[0] for g in got].count("revenue") == 1, "a plugin both searches found is listed once"
+    names = [g[0] for g in _eval_search(
+        "window.AgnesSearch.libraryMatches(" + json.dumps(data) + ", " + json.dumps(knowledge) + ", \"forecast\").map((m) => [m.row.name])"
+    )]
+    assert names[0] == "forecast" and names.count("forecast") == 1, "a plugin only knowledge search found is added once"
+
+
+def test_an_older_search_cannot_write_into_a_newer_one():
+    src = SEARCH_JS.read_text(encoding="utf-8")
+    run = src.split("function runServerSearch(query) {", 1)[1].split("\n  }\n", 1)[0]
+    callbacks = run.split("const got =", 1)[1].split("Promise.allSettled", 1)[0]
+    assert "server." not in callbacks, "a late response mutated the shared result of the next query"
+    settled = run.split("Promise.allSettled", 1)[1]
+    assert settled.index("if (mine !== generation) return;") < settled.index("server = {")
+    assert "&limit=30" in run, "the first Library page held only five rows across every section"

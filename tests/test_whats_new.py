@@ -194,9 +194,8 @@ def test_page_renders_for_any_user(client, monkeypatch):
 
 def test_entry_points_link_the_page(client):
     body = client.get("/whats-new").text
-    # User menu row and command-palette entry.
     assert 'role="menuitem" href="/whats-new"' in body
-    assert "href: '/whats-new'" in body
+    assert '"href": "/whats-new"' in body.split('id="agnes-search-pages">', 1)[1].split("</script>", 1)[0]
     # Footer build slot is a link to the page.
     footer = Path("app/web/templates/_footer.html").read_text()
     assert '<a class="site-footer__build" href="/whats-new"' in footer

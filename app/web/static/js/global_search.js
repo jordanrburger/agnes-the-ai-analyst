@@ -49,7 +49,7 @@
   }
 
   function localPath(path) {
-    return typeof path === "string" && path.charAt(0) === "/" && path.charAt(1) !== "/" ? path : null;
+    return typeof path === "string" && /^\/(?![/\\])/.test(path) && !/[\\\u0000-\u001f]/.test(path) ? path : null;
   }
 
   function knowledgeHref(hit) {
@@ -107,7 +107,7 @@
   const SECTION_KEYWORDS = {
     data_package: "tables datasets",
     memory_domain: "knowledge facts",
-    recipe: "queries analyses",
+    recipe: "queries analysis",
     mcp_source: "mcp tools servers",
     files: "documents uploads",
   };
@@ -128,6 +128,42 @@
       });
     });
     return out;
+  }
+
+  function libraryMatches(data, knowledge, query) {
+    const found = [];
+    const seen = {};
+    let pluginLabel = "Plugins";
+    ((data && data.tabs) || []).forEach((tab) => {
+      (tab.sections || []).forEach((section) => {
+        if (section.key === "plugin" && section.label) pluginLabel = section.label;
+        (section.rows || []).forEach((row) => {
+          if (!row || !row.name || !localPath(row.detail_path)) return;
+          seen[row.key] = true;
+          found.push({ row: row, section: section.label || "" });
+        });
+      });
+    });
+    (knowledge || []).forEach((hit) => {
+      if (!hit || hit.type !== "plugin" || !hit.id || !hit.name || !hit.marketplace_id) return;
+      const key = "plugin:" + hit.id;
+      if (seen[key]) return;
+      seen[key] = true;
+      found.push({
+        row: {
+          key: key,
+          name: hit.name,
+          description: hit.description || "",
+          detail_path: "/marketplace/curated/" + encodeURIComponent(hit.marketplace_id) + "/" + encodeURIComponent(hit.name),
+        },
+        section: pluginLabel,
+      });
+    });
+    return found
+      .map((item, i) => ({ item: item, i: i, r: titleRank({ title: item.row.name }, query) }))
+      .sort((a, b) => a.r - b.r || a.i - b.i)
+      .slice(0, 6)
+      .map((x) => x.item);
   }
 
   function areaFor(path, admin) {
@@ -234,7 +270,7 @@
     return ranked;
   }
 
-  window.AgnesSearch = { buildGroups: buildGroups, fold: fold, looksLikeQuestion: looksLikeQuestion, knowledgeHref: knowledgeHref, areaFor: areaFor, pickAsks: pickAsks, librarySectionPages: librarySectionPages };
+  window.AgnesSearch = { buildGroups: buildGroups, fold: fold, looksLikeQuestion: looksLikeQuestion, knowledgeHref: knowledgeHref, areaFor: areaFor, pickAsks: pickAsks, librarySectionPages: librarySectionPages, libraryMatches: libraryMatches, localPath: localPath };
 
   if (typeof document === "undefined") return;
   const dialog = document.getElementById("agnes-search");
@@ -347,33 +383,32 @@
     server = emptyServer();
     server.query = query;
     server.pending = true;
+    const got = { knowledge: [], library: null, artifacts: [] };
     const tasks = [
       getJSON("/api/knowledge/search?q=" + q + "&k=8", signal).then((data) => {
-        server.knowledge = ((data && data.results) || []).filter((hit) => KNOWLEDGE_LABELS[hit.type] && knowledgeHref(hit));
+        got.knowledge = (data && data.results) || [];
       }),
-      getJSON("/api/library?query=" + q + "&limit=5", signal).then((data) => {
-        const found = [];
-        ((data && data.tabs) || []).forEach((tab) => {
-          (tab.sections || []).forEach((section) => {
-            (section.rows || []).forEach((row) => {
-              if (row && row.name && localPath(row.detail_path)) found.push({ row: row, section: section.label || "" });
-            });
-          });
-        });
-        server.library = found.slice(0, 6);
+      getJSON("/api/library?query=" + q + "&limit=30", signal).then((data) => {
+        got.library = data;
       }),
     ];
     if (canArtifacts) {
       tasks.push(
         getJSON("/api/artifacts?q=" + q + "&limit=5&include_trashed=false", signal).then((data) => {
-          server.artifacts = ((data && data.data) || []).filter((a) => a && a.id);
+          got.artifacts = ((data && data.data) || []).filter((a) => a && a.id);
         })
       );
     }
     Promise.allSettled(tasks).then((results) => {
       if (mine !== generation) return;
-      server.pending = false;
-      server.failed = results.every((r) => r.status === "rejected");
+      server = {
+        query: query,
+        pending: false,
+        failed: results.every((r) => r.status === "rejected"),
+        knowledge: got.knowledge.filter((hit) => KNOWLEDGE_LABELS[hit.type] && knowledgeHref(hit)),
+        library: libraryMatches(got.library, got.knowledge, query),
+        artifacts: got.artifacts,
+      };
       render();
     });
   }

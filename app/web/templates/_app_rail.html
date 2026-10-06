@@ -432,11 +432,6 @@
         {% if named_browse_destinations and can_agent_profiles %}{{ _agents_row }}{% endif %}
     </div>
     <div class="rail-nav rail-nav-browse">
-        {# Artifacts — self-contained HTML/Markdown documents published at a
-           stable link on a dedicated host (plan 2026-09-15). Off by default
-           (`artifacts.enabled`); the three `/artifacts*` page routes
-           redirect to `/` on the same condition, so the row simply follows
-           that switch the same way `can_agent_profiles` gates Agents below. #}
         {% if can_artifacts %}
         <a class="rail-i {% if _on_artifacts %}on{% endif %}" href="/artifacts" id="nav-artifacts"{% if _on_artifacts %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M8 9h8M8 13h8M8 17h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
@@ -458,12 +453,6 @@
             <span class="rail-i-label">Memory</span>
         </a>
         {% endif %}
-        {# Library — the umbrella for the things the caller has and creates:
-           their private collections of files (moved off My Stack), skills and
-           agents today and, soon, their data apps. #}
-        {# id="nav-artefacts" is the tour step-2 anchor (private uploads live
-           here now) — the id stays put so tour.js keeps resolving it across
-           the /artefacts → /library rename. #}
         <a class="rail-i {% if _on_library %}on{% endif %}" href="/library" id="nav-artefacts"{% if _on_library %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3h8l4 4v14H6z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M13 3v5h5" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
             <span class="rail-i-label">Library</span>
@@ -489,11 +478,6 @@
         </a>
         {% endif %}
         {% if named_browse_destinations %}
-        {# A divider ahead of Activity center: the rows above are PLACES to
-           browse, this one is a report about you — a different kind of
-           destination, the same distinction the Admin divider draws below.
-           Inside the zone (not a zone of its own), so the topbar's structural
-           coverage is untouched; rail.css hides it in the bar. #}
         <div class="rail-divider" aria-hidden="true"></div>
         <a class="rail-i {% if _on_activity %}on{% endif %}" href="/me/activity" id="nav-activity"{% if _on_activity %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 12h4l2.5 6L14 6l2 6h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>

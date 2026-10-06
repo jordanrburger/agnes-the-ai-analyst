@@ -340,26 +340,6 @@
     return !/^(checkbox|radio|button|submit|reset|file|range|color)$/i.test(el.type || "text");
   }
 
-  /* ── Accessible names for the 56px strip ────────────────────────────────
-   * The collapsed rail hides every label with `visibility: hidden` — which is
-   * load-bearing for the choreography and, as a side effect, removes
-   * those labels from the accessibility tree along with the pixels. A row
-   * whose only content is then an `aria-hidden` glyph has NO accessible name:
-   * a screen reader reading the collapsed rail hears "link", "link", "link".
-   *
-   * The obvious fix — write `aria-label` on every row in the template — is the
-   * one this rail has already argued against for the label chip: two sources
-   * for one string is how a renamed row ends up named twice. So the label is
-   * still authored once, in the row, and MIRRORED here: copied to `aria-label`
-   * while the rail is collapsed, removed again when it expands and the real
-   * text comes back. Derived, never authored, so it cannot drift.
-   *
-   * Rows that already carry their own `aria-label` (the onboarding launchers,
-   * whose name is a whole sentence about progress that chat_onboarding.js
-   * keeps current, and the `?`) are left alone — they have a name in both
-   * states already, and overwriting it would replace a better one with a
-   * worse one.
-   */
   function syncCollapsedNames(rail) {
     var collapsed = rail.classList.contains("rail-icon-mode");
     var rows = rail.querySelectorAll(".rail-i, .rail-user, .rail-help-btn");
