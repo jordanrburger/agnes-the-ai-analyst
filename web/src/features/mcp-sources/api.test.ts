@@ -28,6 +28,85 @@ describe('create', () => {
   })
 })
 
+describe('adoptExistingTool', () => {
+  const TOOL = { name: 'list_issues', description: null, inputSchema: null, readOnly: true }
+
+  function stubTool(existing: Record<string, unknown>) {
+    const calls: { method: string; url: string; body: unknown }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: Request) => {
+        const body = input.method === 'PUT' ? await input.json() : null
+        calls.push({ method: input.method, url: input.url, body })
+        return new Response(JSON.stringify(existing), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }),
+    )
+    return calls
+  }
+
+  it('turns a disabled tool of the same source back on', async () => {
+    const calls = stubTool({
+      tool_id: 'src__list_issues',
+      source_id: 'src',
+      original_name: 'list_issues',
+      mode: 'passthrough',
+      enabled: false,
+    })
+    await mcpSourcesApi(createApiClient('t', 'http://localhost')).adoptExistingTool('src', TOOL)
+    expect(calls.map((c) => c.method)).toEqual(['GET', 'PUT'])
+    expect(calls[1]?.body).toEqual({ enabled: true })
+  })
+
+  it('leaves an enabled tool of the same source alone', async () => {
+    const calls = stubTool({
+      tool_id: 'src__list_issues',
+      source_id: 'src',
+      original_name: 'list_issues',
+      mode: 'passthrough',
+      enabled: true,
+    })
+    await mcpSourcesApi(createApiClient('t', 'http://localhost')).adoptExistingTool('src', TOOL)
+    expect(calls.map((c) => c.method)).toEqual(['GET'])
+  })
+
+  it('refuses a tool that belongs to another source', async () => {
+    stubTool({ tool_id: 'src__list_issues', source_id: 'other', enabled: true })
+    await expect(
+      mcpSourcesApi(createApiClient('t', 'http://localhost')).adoptExistingTool('src', TOOL),
+    ).rejects.toThrow('already registered on another source')
+  })
+
+  it('refuses a disabled tool of the same source that wraps a different upstream tool', async () => {
+    const calls = stubTool({
+      tool_id: 'src__list_issues',
+      source_id: 'src',
+      original_name: 'list_issues_v1',
+      enabled: false,
+    })
+    await expect(
+      mcpSourcesApi(createApiClient('t', 'http://localhost')).adoptExistingTool('src', TOOL),
+    ).rejects.toThrow('different upstream tool')
+    expect(calls.map((c) => c.method)).toEqual(['GET'])
+  })
+
+  it('refuses a disabled materialization tool instead of turning it on', async () => {
+    const calls = stubTool({
+      tool_id: 'src__list_issues',
+      source_id: 'src',
+      original_name: 'list_issues',
+      mode: 'materialize',
+      enabled: false,
+    })
+    await expect(
+      mcpSourcesApi(createApiClient('t', 'http://localhost')).adoptExistingTool('src', TOOL),
+    ).rejects.toThrow('already registered as a materialize tool')
+    expect(calls.map((c) => c.method)).toEqual(['GET'])
+  })
+})
+
 describe('connectionReason', () => {
   it.each([
     [

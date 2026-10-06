@@ -244,6 +244,8 @@ export async function registerTools(fx: ConnectEffects, state: ConnectState) {
       } catch (e) {
         if (stale()) return
         if (e instanceof ApiError && e.status === 409 && e.detail === 'tool_id_exists') {
+          await fx.client.adoptExistingTool(id, tool)
+          if (stale()) return
           attempted += 1
           continue
         }

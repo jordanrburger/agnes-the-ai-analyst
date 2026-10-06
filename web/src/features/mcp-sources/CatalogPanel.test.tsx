@@ -102,6 +102,7 @@ function fakeClient(patch: Partial<McpSourcesApi> = {}): Client {
     setSecret: vi.fn(async () => undefined),
     introspect: vi.fn(async () => [READ_TOOL, WRITE_TOOL]),
     registerTool: vi.fn(async () => undefined),
+    adoptExistingTool: vi.fn(async () => undefined),
     groups: vi.fn(async () => GROUPS),
     grant: vi.fn(async () => ({ granted: 1, alreadyGranted: 0, total: 1, adminOnly: 1 })),
     registerOAuthClient: vi.fn(async () => undefined),
@@ -470,13 +471,15 @@ describe('connecting a server that needs no credentials', () => {
     expect(registerTool).toHaveBeenCalledTimes(5)
   })
 
-  it('treats a tool that is already registered as fine, and reports a reserved name', async () => {
+  it('adopts a tool that is already registered, and reports a reserved name', async () => {
     const registerTool = vi
       .fn()
       .mockRejectedValueOnce(new ApiError('tool_id_exists', 409, [], 'tool_id_exists'))
       .mockRejectedValueOnce(new ApiError('tool_name_reserved', 409, [], 'tool_name_reserved'))
       .mockResolvedValue(undefined)
+    const adoptExistingTool = vi.fn(async () => undefined)
     const client = fakeClient({
+      adoptExistingTool,
       introspect: vi.fn(async () => [
         READ_TOOL,
         { ...READ_TOOL, name: 'query' },
@@ -491,10 +494,32 @@ describe('connecting a server that needs no credentials', () => {
     await click('Continue')
     await screen.findByText('Fetch: who can use it?')
     expect(screen.getByText(/2 tools registered/)).toBeInTheDocument()
+    expect(adoptExistingTool).toHaveBeenCalledWith('new-id', READ_TOOL)
     await userEvent.click(await screen.findByRole('checkbox', { name: 'Everyone' }))
     await click('Grant access')
     expect(
       await screen.findByText(/query was not registered because Acme reserves/),
+    ).toBeInTheDocument()
+  })
+
+  it('stops when an already registered tool belongs to another source', async () => {
+    const registerTool = vi
+      .fn()
+      .mockRejectedValue(new ApiError('tool_id_exists', 409, [], 'tool_id_exists'))
+    const adoptExistingTool = vi.fn(async () => {
+      throw new Error('list_issues is already registered on another source')
+    })
+    mount(
+      fakeClient({ introspect: vi.fn(async () => [READ_TOOL]), registerTool, adoptExistingTool }),
+    )
+    await openForm('Fetch')
+    await click('Connect')
+    await screen.findByText('Fetch: choose tools')
+    await click('Continue')
+    expect(
+      await screen.findByText(
+        /Registered 0 of 1 tools, then it failed: list_issues is already registered on another source/,
+      ),
     ).toBeInTheDocument()
   })
 

@@ -169,15 +169,17 @@ function renderSources() {
       : (s.url ? esc(s.url) : "<span style='color:var(--ds-text-muted)'>—</span>");
     const enabled = s.enabled !== false;
     const toolCount = (typeof s.tool_count === "number") ? s.tool_count : 0;
+    const status = sourceStatus(s);
     tr.innerHTML = `
       <td>
         <a class="mcp-name" href="/admin/mcp-sources/${encodeURIComponent(s.id)}">${esc(s.name || s.id)}</a>
+        ${s.possible_duplicate ? `<span class="duplicate-pill" title="Another source points at the same endpoint">Possible duplicate</span>` : ""}
       </td>
       <td><span class="transport-pill transport-${esc(s.transport || "stdio")}">${esc(s.transport || "stdio")}</span></td>
       <td><span class="mcp-endpoint" title="${esc(s.url || s.command || "")}">${endpoint}</span></td>
       <td>${toolCount > 0 ? `<span class="tool-count">${toolCount}</span>` : `<span style="color:var(--ds-text-muted)">0</span>`}</td>
       <td>
-        <span class="status-pill ${enabled ? "status-enabled" : "status-disabled"}">${enabled ? "Enabled" : "Disabled"}</span>
+        <span class="status-pill status-${status.kind}">${status.label}</span>
         ${s.has_vault_secret ? `<span class="secret-pill" title="A vault-stored secret is set for this source">vault</span>` : ""}
       </td>
       <td>
@@ -190,6 +192,17 @@ function renderSources() {
     `;
     tbody.appendChild(tr);
   }
+}
+
+function sourceStatus(s) {
+  if (s.enabled === false) return { kind: "disabled", label: "Disabled" };
+  if (s.url_policy_verdict && s.url_policy_verdict.verdict === "would_refuse") return { kind: "error", label: "Error" };
+  if (s.scope === "per_user" && (s.enabled_tool_count || 0) > 0) return { kind: "per-user", label: "Per user" };
+  const auth = (s.auth_method || "").toLowerCase();
+  if (auth === "bearer" && !s.has_credential) return { kind: "needs-auth", label: "Needs auth" };
+  if ((s.enabled_tool_count || 0) > 0) return { kind: "connected", label: "Connected" };
+  if (auth === "oauth") return { kind: "needs-auth", label: "Needs auth" };
+  return { kind: "needs-setup", label: "Needs setup" };
 }
 
 document.getElementById("mcp-search").addEventListener("input", (e) => {

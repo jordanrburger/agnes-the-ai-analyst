@@ -23,7 +23,8 @@ export function monogram(name: string): string {
 }
 
 const BOX = {
-  display: 'grid',
+  display: 'inline-grid',
+  verticalAlign: 'middle',
   placeItems: 'center',
   flexShrink: 0,
   overflow: 'hidden',
