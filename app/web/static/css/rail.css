@@ -1014,43 +1014,6 @@ html[data-ui-layout="rail"] .rail-history-panel {
     flex: 1 1 auto;
 }
 
-/* New chat, INSIDE the flyout — `display: none` everywhere else, which is
-   every state but one. The expanded rail has `#new-chat` two rows above and no
-   flyout to put this in; the collapsed strip has the same `+` as a glyph.
-   It appears only where neither of those is on screen: in the panel, where a
-   list of conversations with no way to start another would send you back to
-   the strip to hunt for a plus. */
-html[data-ui-layout="rail"] .rail-history-new {
-    display: none;
-    align-items: center;
-    gap: 9px;
-    min-height: var(--rail-row-h);
-    margin-bottom: 4px;
-    padding: 6px 11px;
-    border-radius: 9px;
-    color: var(--ds-text-secondary);
-    font-size: 13px;
-    font-weight: 500;
-    line-height: 1.2;
-    text-decoration: none;
-}
-
-html[data-ui-layout="rail"] .rail-history-new svg {
-    width: 16px;
-    height: 16px;
-    flex-shrink: 0;
-}
-
-html[data-ui-layout="rail"] .rail-history-new:hover {
-    background: var(--rail-hover-bg);
-    color: var(--ds-text-primary);
-}
-
-html[data-ui-layout="rail"] .rail-history-new:focus-visible {
-    outline: var(--ds-focus-outline);
-    outline-offset: var(--ds-focus-outline-offset);
-}
-
 html[data-ui-layout="rail"] .rail-history-foot {
     display: none;
     align-items: center;
@@ -1198,9 +1161,16 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list-link {
     text-decoration: none;
 }
 
-html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] + li[data-id],
-html[data-ui-layout="rail"] .rail-history #pinned-chat-list:has(li[data-id]) + #chat-list > li[data-id]:first-child {
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] + li[data-id] {
     margin-top: 2px;
+}
+
+html[data-ui-layout="rail"] .rail-history #pinned-chat-list:has(li[data-id]) + #chat-list:has(li[data-id])::before {
+    content: "";
+    display: block;
+    height: 1px;
+    margin: 6px var(--rail-row-pad-x) 6px calc(var(--rail-content-x) - 1px);
+    background: var(--ds-border);
 }
 
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id]:hover {
@@ -2664,10 +2634,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     }
 
     /* ── The chat flyout ────────────────────────────────────────────────────
-       The collapsed rail's whole answer to "where are my conversations". The
-       strip shows a bubble; clicking it brings the region out beside the strip
-       — New chat, the pinned rows and the feed.
-
        `position: fixed`, not absolute: `.rail-history` is `overflow: hidden`
        (it is a scroll clip), and an absolutely-positioned child would be cut
        off at the strip's edge. A fixed child escapes that clip — the rail sets
@@ -2704,8 +2670,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         visibility: visible;
     }
 
-    /* The New chat row appears with the panel and only with it. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open .rail-history-new,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open .rail-history-foot {
         display: flex;
     }
@@ -2723,7 +2687,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
        rows, shrink (and scroll) only once the panel's own max-height is hit. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open .rail-history-body {
         flex: 0 1 auto;
-        max-height: calc(min(560px, 100vh - 32px) - 108px);
+        max-height: calc(min(560px, 100vh - 32px) - 70px);
     }
 
     /* `.rail-history` clips its own overflow so the body scrolls inside it

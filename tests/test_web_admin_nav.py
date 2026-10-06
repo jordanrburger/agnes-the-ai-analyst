@@ -1400,3 +1400,15 @@ def test_a_name_label_waits_until_it_knows_where_its_row_is():
 
 def test_the_admin_overview_does_not_point_at_a_column():
     assert "column on the left" not in ADMIN_HUB_HTML, "on a phone or tablet there is no column on the left"
+
+
+def test_pinned_and_recent_chats_are_split_by_a_rule():
+    assert "#pinned-chat-list:has(li[data-id]) + #chat-list:has(li[data-id])::before" in RAIL_CSS
+
+
+def test_rail_chat_rows_only_mark_chats_with_a_named_agent():
+    css = Path("app/web/static/css/agent_mark.css").read_text(encoding="utf-8")
+    rule = css.split(".rail-history .cloud-chat-list-link > :is(.agent-mark--default, .agent-mark--none) {", 1)[1]
+    assert "display: none;" in rule.split("}", 1)[0]
+
+

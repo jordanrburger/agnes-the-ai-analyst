@@ -1608,8 +1608,8 @@ class TestRailHelpMenuAndAccountMenu:
         admin page — where the hover peek is deliberately off, so the column
         never widens — that navigation was the only thing the collapsed rail
         could offer. "Show me my recent chats" meant leaving the page you were
-        on. It now opens the region as a flyout beside the strip: New chat, the
-        rows, and "View all chats" at its foot.
+        on. It now opens the region as a flyout beside the strip: the rows, and
+        "View all chats" at its foot.
 
         Still an <a href="/chats">, deliberately: without JS, on a middle-click
         or on a Cmd/Ctrl-click it is the plain navigation it always was."""
@@ -1617,7 +1617,7 @@ class TestRailHelpMenuAndAccountMenu:
         rail = self._rail(web_client, admin_cookie)
         assert 'id="nav-chats" href="/chats" data-chats-flyout-trigger' in rail
         assert 'id="rail-history-panel"' in rail
-        assert 'class="rail-history-new"' in rail
+        assert "data-chats-flyout-new" not in rail, "the strip's own + is the one New chat"
         assert 'class="rail-history-all" href="/chats"' in rail
 
         css = web_client.get("/static/css/rail.css").text
@@ -1710,17 +1710,19 @@ class TestRailHelpMenuAndAccountMenu:
         # on `[role="dialog"]:not([hidden])` blocked the shortcut on every page
         # with issue reporting (Devin Review on #2523). The guard has to read
         # whether a dialog is actually rendered, native `<dialog open>` included.
-    def test_new_chat_behaves_the_same_from_the_strip_and_the_flyout(self):
-        """Two elements, one action. `#new-chat` resets the conversation in
-        place on /chat (chat.js owns it); the flyout's row is a plain link
-        because two elements cannot share that id. Left alone, the flyout copy
-        reloaded the page you were already on and took the composer's contents
-        with it, one row away from a `+` that did not."""
+        assert "modalOpen()" in shortcut
+        guard = js.split("function modalOpen() {", 1)[1].split("\n  }\n", 1)[0]
+        assert '[role="dialog"], dialog' in guard
+        assert "dlg.open" in guard and "offsetWidth > 0" in guard
+        assert ':not([hidden])' not in guard, "an attribute-only guard is the bug"
+
+    def test_the_flyout_opens_on_the_conversations(self):
         js = Path("app/web/static/js/rail_menu.js").read_text()
-        assert "[data-chats-flyout-new]" in js
-        block = js.split('var flyoutNew = chatsPanel.querySelector("[data-chats-flyout-new]")', 1)[1].split("}\n", 1)[0]
-        assert 'window.location.pathname === "/chat"' in block
-        assert "inPlaceNew.click()" in block
+        css = Path("app/web/static/css/rail.css").read_text()
+        assert "data-chats-flyout-new" not in js
+        assert "rail-history-new" not in css
+        on_open = js.split("onOpen: function () {", 1)[1].split("},", 1)[0]
+        assert ".cloud-chat-list-link" in on_open and "[data-chats-flyout-all]" in on_open
 
 
 class TestRailBrandMark:

@@ -510,7 +510,7 @@
         // the core already toggles for every surface.
         usesHidden: false,
         onOpen: function () {
-          var first = chatsPanel.querySelector("[data-chats-flyout-new]");
+          var first = chatsPanel.querySelector(".cloud-chat-list-link, [data-chats-flyout-all]");
           if (first) first.focus();
         },
         onToggle: function (open) {
@@ -540,30 +540,6 @@
       chatsTrigger.setAttribute("aria-expanded", "false");
       chatsTrigger.setAttribute("aria-controls", "rail-history-panel");
 
-      /* One "New chat", two elements, and they must not behave differently.
-       *
-       * The strip's `+` is `#new-chat`, which chat.js binds on /chat to reset
-       * the conversation IN PLACE. The flyout's row is a plain <a href="/chat">,
-       * because two elements cannot share that id. On every other page the two
-       * are identical — the href navigates to a clean /chat. On /chat itself
-       * they were not: the flyout's copy reloaded the page you were already on
-       * and took anything in the composer with it, while the `+` one row away
-       * did not.
-       *
-       * So on /chat the flyout row defers to the element that owns the
-       * behaviour. Guarded on the binding actually being there (chat.js is only
-       * loaded on the chat page); anywhere else the href is correct and is left
-       * alone. */
-      var flyoutNew = chatsPanel.querySelector("[data-chats-flyout-new]");
-      var inPlaceNew = document.getElementById("new-chat");
-      if (flyoutNew && inPlaceNew && window.location.pathname === "/chat") {
-        flyoutNew.addEventListener("click", function (e) {
-          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-          e.preventDefault();
-          if (flyout) flyout.close(false);
-          inPlaceNew.click();
-        });
-      }
       if (flyout && chatsPanel.hasAttribute("hidden")) chatsPanel.removeAttribute("hidden");
     }
 

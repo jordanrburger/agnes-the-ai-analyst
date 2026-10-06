@@ -510,25 +510,6 @@
            everywhere else), the scroll-fade observer and the row menus are
            untouched by this. #}
         <div class="rail-history-panel" id="rail-history-panel">
-            {# New chat, inside the flyout ─────────────────────────────────
-               Only ever visible in the collapsed flyout (rail.css keeps it
-               `display: none` otherwise), because the expanded rail already has
-               `#new-chat` two rows above and the flyout does not exist there.
-
-               It is a duplicate on purpose, and a narrow one: the flyout is the
-               collapsed rail's whole answer to "my conversations", and a panel
-               that lists what you have without offering to start another sends
-               you back to the strip to find a `+`. The strip's own `+` stays —
-               it is the fast path — so at 56px there are two doors to one
-               action, which is the standard bargain for a shortcut beside a
-               menu. A plain link, not a copy of `#new-chat`'s id: chat.js binds
-               that id to reset the conversation in place, and two elements
-               cannot share it. Navigating to /chat lands the same clean empty
-               state, one page load later. #}
-            <a class="rail-history-new" href="/chat" data-chats-flyout-new>
-                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
-                <span>New chat</span>
-            </a>
             <div class="rail-history-body" id="rail-history-body">
                 <section class="rail-chatsec" id="rail-chats">
                     <div class="rail-chatsec-hd"><h2 class="rail-chatsec-title">Chats</h2><a class="rail-history-all" href="/chats"{% if _path.startswith('/chats') %} aria-current="page"{% endif %}>View all</a></div>
