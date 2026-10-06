@@ -13,7 +13,7 @@ import {
   type NewDesignSystemValues,
 } from '../../features/artifacts-design-systems/NewDesignSystemPanel'
 import {
-  DesignSystemsToolbar,
+  DesignSystemsTabs,
   StarterSystemsCallout,
 } from '../../features/artifacts-design-systems/Toolbar'
 import { ApiError } from '../../api/errors'
@@ -99,11 +99,7 @@ function DesignSystemsRoute() {
         subtitle: 'Versioned token and component bundles an Artifact can render against.',
       }}
       tabs={
-        <DesignSystemsToolbar
-          count={rows.length}
-          contentSystemsCount={contentSystems.data ?? null}
-          onNew={openPanel}
-        />
+        <DesignSystemsTabs count={rows.length} contentSystemsCount={contentSystems.data ?? null} />
       }
       notice={
         showStarterCallout ? (
@@ -120,6 +116,7 @@ function DesignSystemsRoute() {
         isError: list.isError,
         error: list.error,
       }}
+      primaryAction={{ label: 'New design system', onClick: openPanel }}
       cards={{
         card: (row) => <DesignSystemCard row={row} hostConfigured={hostConfigured} />,
         storageKey: 'artifacts-design-systems',

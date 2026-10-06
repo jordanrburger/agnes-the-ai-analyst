@@ -1,4 +1,4 @@
-import { Button, TextInput, Textarea } from '@keboola/design'
+import { Alert, Button, TextInput, Textarea } from '@keboola/design'
 import { useId, useState } from 'react'
 import { copyText } from '../wallet/ui/copy'
 import { SidePanel } from '../../patterns'
@@ -93,14 +93,14 @@ export function NewDesignSystemPanel({
       >
         Copy prompt
       </Button>
-      <h4 className="csg-or">Or create an empty one</h4>
+      <h4>Or create an empty one</h4>
       <p className="sub">
         Creates an empty design system. Push a bundle version onto it afterwards.
       </p>
       {error && (
-        <p className="pub-dialog__err" role="alert">
+        <Alert variant="error" role="alert">
           {error}
-        </p>
+        </Alert>
       )}
       <div className="ds-drawer__field">
         <label htmlFor={slugId}>Slug</label>
