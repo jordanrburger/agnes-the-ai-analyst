@@ -173,7 +173,8 @@ with may get answers from.
 The same goes for **Capabilities**: when someone chats with an agent you
 shared, its connections reach the tools you may use there — except a
 connection that signs in with your personal login. Those stay yours: the
-people you share the agent with neither see nor use them.
+people you share the agent with neither see nor use them, unless you gave the
+agent a login of its own for that system under **Credentials**.
 
 ## Agent memory
 

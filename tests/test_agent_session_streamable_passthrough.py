@@ -350,3 +350,32 @@ def test_personal_login_sources_are_per_user_or_oauth():
     assert uses_personal_login({"auth_method": "oauth"})
     assert not uses_personal_login({"scope": "shared", "auth_method": "bearer"})
     assert not uses_personal_login({})
+
+
+def test_shared_agent_keeps_a_personal_login_source_it_holds_its_own_credential_for(seeded_app, monkeypatch):
+    from app.api.mcp.tools_generator import _allowed_passthrough_names, _forward_with_gates
+
+    seed = _seed(uuid.uuid4().hex[:8])
+    personal = _add_personal_login_tool(seed)
+    agent_id, token = _agent_session(seed)
+    monkeypatch.setattr(
+        "src.agent_credentials.agent_mcp_credential",
+        lambda a, s: "agent-own-token" if (a, s) == (agent_id, personal["source_id"]) else None,
+    )
+    monkeypatch.setattr(ms, "get_access_token", lambda: _Access(token))
+    principal = ms._current_passthrough_caller()
+
+    assert personal["exposed"] in _allowed_passthrough_names(principal)
+    source = mcp_sources_repo().get(personal["source_id"])
+    with _upstream() as upstream:
+        result = asyncio.run(
+            _forward_with_gates(
+                source=source, original_name="read", arguments={}, caller=principal, tool_id=personal["tool_id"]
+            )
+        )
+    assert result == "ok"
+    assert upstream.await_args.kwargs["caller_agent_id"] == agent_id
+
+    client = seeded_app["client"]
+    listed = client.get("/api/mcp/passthrough/tools", headers={"Authorization": f"Bearer {token}"})
+    assert personal["tool_id"] in {t["tool_id"] for t in listed.json()}

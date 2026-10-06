@@ -51,13 +51,14 @@ from app.api.mcp_policy import (
     enforce_passthrough_access,
     enforce_per_user_credential,
     enforce_source_url_runtime_policy,
+    lends_owner_login,
     redact_response,
-    uses_personal_login,
     visible_mcp_source_ids,
 )
 from app.auth.access import _user_group_ids
 from app.auth.dependencies import get_current_user
 from connectors.mcp.client import call_tool_async, credential_origin
+from src.agent_credentials import AgentCredentialUnavailable
 from src.audit_helpers import log_safe
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
@@ -131,6 +132,13 @@ def _to_dto(tool: dict[str, Any], source_name: str) -> PassthroughToolDTO:
     )
 
 
+def _lends_owner_login(source: dict[str, Any], agent_id: str | None) -> bool:
+    try:
+        return lends_owner_login(source, agent_id)
+    except AgentCredentialUnavailable:
+        return True
+
+
 def _visible_passthrough_tools(user: Any) -> list[dict[str, Any]]:
     """List of passthrough tool rows the caller is allowed to see.
 
@@ -174,8 +182,8 @@ def _visible_passthrough_tools(user: Any) -> list[dict[str, Any]]:
         visible_sources = visible_mcp_source_ids(authority.user_id, {t.get("source_id") for t in rows})
         rows = [t for t in rows if t.get("source_id") in visible_sources]
     if authority.driven_by_non_owner:
-        personal = {s["id"] for s in mcp_sources_repo().list_all() if uses_personal_login(s)}
-        rows = [t for t in rows if t.get("source_id") not in personal]
+        sources = {s["id"]: s for s in mcp_sources_repo().list_all()}
+        rows = [t for t in rows if not _lends_owner_login(sources.get(t.get("source_id")) or {}, authority.agent_id)]
     allowed_sources = connection_scope_ids(authority)
     if allowed_sources is None:
         return rows

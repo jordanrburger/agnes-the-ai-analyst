@@ -19,5 +19,6 @@
 - **A shared agent no longer lends its owner's personal logins.** Someone
   chatting with an agent shared with them sees none of the tools of an MCP
   server that signs in with each person's own login (`per_user` or OAuth),
-  and a call to one is refused. The owner keeps those tools in their own
-  chats with the agent; servers with a shared login are unaffected.
+  and a call to one is refused, unless the agent holds a credential of its
+  own for that server. The owner keeps those tools in their own chats with
+  the agent; servers with a shared login are unaffected.

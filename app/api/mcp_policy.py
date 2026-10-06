@@ -490,6 +490,16 @@ def uses_personal_login(source: Dict[str, Any]) -> bool:
     ).lower() == "oauth"
 
 
+def lends_owner_login(source: Dict[str, Any], agent_id: Optional[str]) -> bool:
+    if not uses_personal_login(source):
+        return False
+    if not agent_id or (source.get("auth_method") or "").lower() == "oauth":
+        return True
+    from src.agent_credentials import agent_mcp_credential
+
+    return not agent_mcp_credential(agent_id, source.get("id"))
+
+
 def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
     """True iff the caller's ``mcp_user_oauth_tokens`` row is absent, OR
     present but expired with no refresh token to renew it at call time
@@ -569,7 +579,7 @@ def enforce_per_user_credential(
     client resolves those only through the caller's OAuth token, so an agent
     credential there would pass the gate and then not be sent.
     """
-    if driven_by_non_owner and uses_personal_login(source):
+    if driven_by_non_owner and lends_owner_login(source, agent_id):
         raise OwnerLoginNotLent(source_label=source.get("name") or source["id"], source_id=source["id"])
     if (source.get("scope") or "shared").lower() != "per_user":
         return
