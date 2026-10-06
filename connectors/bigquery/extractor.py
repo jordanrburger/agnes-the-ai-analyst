@@ -1044,25 +1044,30 @@ def materialize_query(
             billing_project = bq.projects.billing
             wrapped_sql = _wrap_admin_sql_for_jobs_api(billing_project, sql)
 
-            if max_bytes is not None and max_bytes > 0:
-                try:
-                    from app.api.v2_scan import _bq_dry_run_bytes  # reuse main's impl
+            from src.source_access import bq_references
 
-                    estimated = _bq_dry_run_bytes(bq, sql)  # NB: pass inner SQL (BQ-native)
-                except Exception as e:
-                    logger.warning(
-                        "BQ dry-run failed for materialize cost guardrail (fail-open): %s. "
-                        "Proceeding with COPY against `bigquery_query()` wrapping.",
-                        e,
-                    )
-                    estimated = 0
-                if estimated > max_bytes:
-                    raise MaterializeBudgetError(
-                        f"dry-run estimate {estimated:,} bytes exceeds cap {max_bytes:,} for table {table_id!r}",
-                        table_id=table_id,
-                        current=estimated,
-                        limit=max_bytes,
-                    )
+            with bq_references.statement_scope():
+                if max_bytes is not None and max_bytes > 0:
+                    try:
+                        from app.api.v2_scan import _bq_dry_run_bytes
+
+                        estimated = _bq_dry_run_bytes(bq, sql)
+                    except Exception as e:
+                        logger.warning(
+                            "BQ dry-run failed for materialize cost guardrail (fail-open): %s. "
+                            "Proceeding with COPY against `bigquery_query()` wrapping.",
+                            e,
+                        )
+                        estimated = 0
+                    if estimated > max_bytes:
+                        raise MaterializeBudgetError(
+                            f"dry-run estimate {estimated:,} bytes exceeds cap {max_bytes:,} for table {table_id!r}",
+                            table_id=table_id,
+                            current=estimated,
+                            limit=max_bytes,
+                        )
+
+                bq_references.assert_service_statement(None, bq, sql, refuse_information_schema=True)
 
             # COPY through a BqAccess-managed session. The session has the BQ
             # extension loaded with a SECRET token; bigquery_query() reuses that

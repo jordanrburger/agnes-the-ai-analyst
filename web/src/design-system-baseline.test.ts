@@ -69,6 +69,34 @@ describe('design-system baseline', () => {
     ])
   })
 
+  it('refuses a grey badge only where gray can become its colour', async () => {
+    const eslint = new ESLint({ cwd: WEB })
+    const cases = [
+      ['<Badge color="gray" />', 1],
+      ["<Badge color={'gray'} />", 1],
+      ['<Badge color={`gray`} />', 1],
+      ["<Badge color={on ? 'gray' : 'green'} />", 1],
+      ["<Badge color={on ? 'green' : off ? 'blue' : 'gray'} />", 1],
+      ["<Badge color={tone || 'gray'} />", 1],
+      ["<Badge color={enabled ? tone || 'gray' : 'blue'} />", 1],
+      ["<Badge color={(tone ?? (on ? 'green' : 'gray')) as string} />", 1],
+      ['<Badge color="gray-inverse" />', 0],
+      ['<Badge color={tone} />', 0],
+      ["<Badge color={tone === 'gray' ? 'gray-inverse' : 'blue-inverse'} />", 0],
+      ["<Badge color={toneOf('gray')} />", 0],
+    ] as const
+    const found = await Promise.all(
+      cases.map(async ([jsx]) => {
+        const [result] = await eslint.lintText(
+          `import { Badge } from '@keboola/design'\nexport const P = ({ on, off, enabled, tone, toneOf }: any) => ${jsx}\n`,
+          { filePath: join(WEB, 'src/features/probe/Probe.tsx') },
+        )
+        return result?.messages.filter((m) => m.ruleId === 'agnes/no-low-contrast-badge').length
+      }),
+    )
+    expect(found).toEqual(cases.map(([, count]) => count))
+  })
+
   it('refuses a page stylesheet the baseline does not already hold', () => {
     const frozen = baseline.stylesheets as Record<string, string[]>
     const added = manifest.routes.flatMap((route) =>
