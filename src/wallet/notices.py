@@ -278,7 +278,19 @@ def _send(repo: Any, notice: dict[str, Any], holders: dict[str, dict[str, Any]])
             continue
         if user["id"] not in delivered:
             try:
-                publish_notification(user["id"], {"kind": notice["kind"], "title": title, "message": message})
+                publish_notification(
+                    user["id"],
+                    {
+                        "kind": notice["kind"],
+                        "title": title,
+                        "message": message,
+                        "body": message,
+                        "url": "/wallet",
+                        "event_key": f"wallet_notice:{notice['id']}",
+                        "target_type": "wallet_notice",
+                        "target_id": notice["id"],
+                    },
+                )
             except Exception:
                 logger.exception("wallet notice %s could not reach user %s", notice["id"], user["id"])
                 complete = False

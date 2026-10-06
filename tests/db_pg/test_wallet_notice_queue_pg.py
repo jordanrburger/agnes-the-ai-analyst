@@ -578,3 +578,15 @@ def test_delivery_skips_a_muted_recipient_and_does_not_retry(env, mail, settings
     _mute(settings_client, reader, [])
     assert _deliver(env) == (1, 0)
     assert "reader1" in {u for u, k in mail["sent"] if k == "wallet.topup"}
+
+
+def test_a_delivered_notice_lands_in_each_recipients_inbox(env, monkeypatch):
+    from src.repositories import notifications_inbox_repo
+
+    monkeypatch.setattr("app.auth._common.smtp_configured", lambda: False)
+    nid = _notice(env, "inbox1", "wallet.low_balance", {"balance_atomic": USD, "threshold_atomic": 2 * USD})
+    _deliver(env)
+    [item] = notifications_inbox_repo().list_for_user("fin1")
+    assert item["kind"] == "wallet.low_balance" and item["url"] == "/wallet"
+    assert item["target_type"] == "wallet_notice" and item["target_id"] == nid
+    assert item["title"] and item["event_key"] == f"wallet_notice:{nid}"

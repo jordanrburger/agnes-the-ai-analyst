@@ -157,8 +157,30 @@ def _notify_one(user_id: str, level: str, *, artifact: dict, sharer: dict, url: 
     sharer_name = _sharer_name(sharer)
     text = _plain_text(sharer_name, title, role, url)
 
+    _publish(user_id, artifact, level=level, line=f"{sharer_name} shared “{title}” with you as {role}", url=url)
     _send_email(user, sharer_name=sharer_name, title=title, role=role, url=url)
     _send_chat(user_id, text)
+
+
+def _publish(user_id: str, artifact: dict, *, level: str, line: str, url: str | None) -> None:
+    from datetime import UTC, datetime
+
+    from app.notifications import publish_notification
+
+    try:
+        publish_notification(
+            user_id,
+            {
+                "kind": "artifact_share",
+                "title": line,
+                "url": url or f"/artifacts/{artifact['id']}",
+                "event_key": f"artifact_share:{artifact['id']}:{level}:{datetime.now(UTC):%Y-%m-%d}",
+                "target_type": "artifact",
+                "target_id": artifact["id"],
+            },
+        )
+    except Exception:
+        logger.warning("share-notify: inbox notice failed for %s on %s", user_id, artifact.get("id"), exc_info=True)
 
 
 def notify_new_grantees(artifact: dict, diff: GrantDiff | None, *, sharer: dict) -> None:

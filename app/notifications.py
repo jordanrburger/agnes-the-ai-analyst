@@ -137,7 +137,7 @@ def inbox_envelope(payload: dict) -> dict[str, Any] | None:
     }
 
 
-def _persist(user: str, payload: dict) -> None:
+def record_in_inbox(user: str, payload: dict) -> None:
     envelope = inbox_envelope(payload)
     if envelope is None:
         return
@@ -171,7 +171,7 @@ def publish_notification(user: str, payload: dict, *, inbox: bool = True) -> Non
     into the producer.
     """
     if inbox:
-        _persist(user, payload)
+        record_in_inbox(user, payload)
     try:
         message = json.dumps(payload)
         coordination().publish(notify_channel(user), message)
