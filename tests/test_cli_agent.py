@@ -1363,6 +1363,23 @@ class TestSlugResolution:
         assert result.exit_code == 0
         assert m_post.call_args.args[0] == f"/api/v1/agents/{_SHARED_ID}/responses"
 
+    def test_shared_agent_resolves_by_the_owners_slug(self):
+        shared = {
+            "id": _SHARED_ID,
+            "slug": _SHARED_ID,
+            "owner_slug": "senga-buyer",
+            "name": "Buyer",
+            "mine": False,
+            "owner_name": "Eve",
+        }
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._rows(shared)),
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
+        ):
+            result = runner.invoke(app, ["agent", "ask", "senga-buyer", "q"])
+        assert result.exit_code == 0
+        assert m_post.call_args.args[0] == f"/api/v1/agents/{_SHARED_ID}/responses"
+
     def test_own_agent_keeps_slug(self):
         own = {"id": "ag_1", "slug": "research", "name": "Research", "mine": True}
         with (
@@ -1372,17 +1389,29 @@ class TestSlugResolution:
             runner.invoke(app, ["agent", "ask", "research", "q"])
         assert m_post.call_args.args[0] == "/api/v1/agents/research/responses"
 
-    def test_ambiguous_slug_lists_owner_name_and_id(self):
+    def test_owned_slug_wins_over_a_shared_collision_with_a_note(self):
         own = {"id": "ag_1", "slug": "reporter", "name": "Reporter", "mine": True}
         shared = {"id": _SHARED_ID, "slug": "reporter", "name": "Reporter 2", "mine": False, "owner_name": "Eve"}
         with (
             patch("cli.commands.agent.api_get", return_value=self._rows(own, shared)),
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
+        ):
+            result = runner.invoke(app, ["agent", "ask", "reporter", "q"])
+        assert result.exit_code == 0
+        assert m_post.call_args.args[0] == "/api/v1/agents/reporter/responses"
+        assert _SHARED_ID in result.output
+
+    def test_several_shared_matches_without_an_owned_one_are_ambiguous(self):
+        one = {"id": _SHARED_ID, "slug": "reporter", "name": "Reporter 2", "mine": False, "owner_name": "Eve"}
+        two = {"id": "ag_other", "slug": "reporter", "name": "Reporter 3", "mine": False, "owner_name": "Bob"}
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._rows(one, two)),
             patch("cli.commands.agent.api_post") as m_post,
         ):
             result = runner.invoke(app, ["agent", "ask", "reporter", "q"])
         assert result.exit_code == 2
         m_post.assert_not_called()
-        assert _SHARED_ID in result.output and "ag_1" in result.output and "Eve" in result.output
+        assert _SHARED_ID in result.output and "ag_other" in result.output and "Eve" in result.output
 
     def test_refused_listing_falls_back_to_raw_argument(self):
         with (
@@ -1619,14 +1648,79 @@ class TestSlugInputHygiene:
             runner.invoke(app, ["agent", "ask", " reporter ", "q"])
         assert m_post.call_args.args[0] == f"/api/v1/agents/{_SHARED_ID}/responses"
 
-    def test_slug_equal_to_another_agents_id_is_ambiguous_not_guessed(self):
+    def test_slug_equal_to_another_agents_id_prefers_the_owned_agent(self):
         mine = {"id": "ag_mine", "slug": "ag_theirs", "name": "Mine", "mine": True}
         theirs = {"id": "ag_theirs", "slug": "other", "name": "Theirs", "mine": False, "owner_name": "Eve"}
         with (
             patch("cli.commands.agent.api_get", return_value=self._rows(mine, theirs)),
-            patch("cli.commands.agent.api_post") as m_post,
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
         ):
             result = runner.invoke(app, ["agent", "ask", "ag_theirs", "q"])
+        assert result.exit_code == 0
+        assert m_post.call_args.args[0] == "/api/v1/agents/ag_theirs/responses"
+
+
+class TestPathSegmentSafety:
+    @pytest.mark.parametrize("ref", ["../x", "..", ".", "a/b", "x/../../admin"])
+    def test_hostile_agent_reference_makes_no_request(self, ref):
+        with (
+            patch("cli.commands.agent._list_accessible_agents", return_value=None),
+            patch("cli.commands.agent.api_post") as m_post,
+            patch("cli.commands.agent.api_get") as m_get,
+        ):
+            result = runner.invoke(app, ["agent", "ask", ref, "q"])
+            runner.invoke(app, ["agent", "runs", ref])
+            runner.invoke(app, ["agent", "run", "show", "research", ref])
+            runner.invoke(app, ["agent", "job", ref])
         assert result.exit_code == 2
         m_post.assert_not_called()
-        assert "ag_mine" in result.output and "ag_theirs" in result.output
+        m_get.assert_not_called()
+
+    def test_reserved_characters_are_encoded(self):
+        with (
+            patch("cli.commands.agent._list_accessible_agents", return_value=None),
+            patch("cli.commands.agent.api_get", return_value=_resp(200, {"id": "r", "status": "running"})) as m_get,
+        ):
+            runner.invoke(app, ["agent", "run", "show", "research", "r?x=1#f"])
+        assert m_get.call_args.args[0] == "/api/v1/agents/research/runs/r%3Fx%3D1%23f"
+
+
+class TestJobPollingBounds:
+    def test_each_poll_get_is_bounded_by_the_remaining_budget(self):
+        from cli.commands import agent as agent_mod
+
+        running = {"id": "job_1", "status": "running"}
+        with (
+            patch.object(agent_mod, "api_get", return_value=_resp(200, running)) as m_get,
+            patch.object(agent_mod, "time") as m_time,
+        ):
+            m_time.monotonic.side_effect = [0.0, 0.0, 100.0, 100.0]
+            with pytest.raises(typer.Exit):
+                agent_mod._poll_job("job_1", 5.0)
+        assert m_get.call_args.kwargs["timeout"] == 5.0
+
+    def test_poll_get_timeout_never_exceeds_the_client_default(self):
+        from cli.commands import agent as agent_mod
+
+        done = {"id": "job_1", "status": "completed", "result": {}}
+        with patch.object(agent_mod, "api_get", return_value=_resp(200, done)) as m_get:
+            agent_mod._poll_job("job_1", 600.0)
+        assert m_get.call_args.kwargs["timeout"] == 30.0
+
+    def test_failed_job_json_goes_to_stdout_with_nonzero_exit(self):
+        job = {"id": "job_1", "status": "failed", "error": {"code": "boom", "message": "bad"}}
+        with patch("cli.commands.agent.api_get", return_value=_resp(200, job)):
+            result = runner.invoke(app, ["agent", "job", "job_1", "--json"])
+        assert result.exit_code == 1
+        out = result.stdout if hasattr(result, "stdout") else result.output
+        assert json.loads(out[out.index("{") :])["error"]["code"] == "boom"
+
+    def test_retry_hint_names_every_body_affecting_option(self):
+        with (
+            patch("cli.commands.agent._list_accessible_agents", return_value=None),
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})),
+        ):
+            result = runner.invoke(
+                app, ["agent", "ask", "research", "hello world", "--timeout", "90", "--background", "--idempotency-key", "k-7"]
+            )
+        assert "agnes agent ask research 'hello world' --idempotency-key k-7 --timeout 90 --background" in result.output

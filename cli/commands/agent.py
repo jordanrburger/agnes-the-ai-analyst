@@ -49,8 +49,10 @@ renders a 401/403 the same way as any other error.
 from __future__ import annotations
 
 import json
+import shlex
 import time
 import uuid
+from urllib.parse import quote
 from pathlib import Path
 from typing import Optional
 
@@ -129,7 +131,7 @@ def _fail(resp) -> None:
         body = resp.json()
     except Exception:
         body = resp.text
-    typer.echo(render_error(resp.status_code, body), err=True)
+    typer.echo(render_error(resp.status_code, body, web_path="/agents"), err=True)
     raise typer.Exit(1)
 
 
@@ -176,16 +178,36 @@ def _list_accessible_agents() -> list[dict] | None:
     return rows
 
 
+def _segment(value: str, what: str) -> str:
+    value = value.strip()
+    if not value or value in (".", "..") or "/" in value or "\\" in value:
+        typer.echo(f"Invalid {what}: {value!r}. It must be a single name or id, not a path.", err=True)
+        raise typer.Exit(2)
+    return quote(value, safe="")
+
+
 def _resolve_runtime_ref(ref: str) -> str:
     ref = ref.strip()
+    segment = _segment(ref, "agent reference")
     if _is_uuid(ref):
-        return ref
+        return segment
     rows = _list_accessible_agents()
     if rows is None:
-        return ref
-    matches = [r for r in rows if r.get("slug") == ref or r.get("id") == ref]
+        return segment
+    matches = [r for r in rows if ref in (r.get("id"), r.get("slug"), r.get("owner_slug"))]
     if not matches:
-        return ref
+        return segment
+    owned = [r for r in matches if r.get("mine")]
+    others = [r for r in matches if not r.get("mine")]
+    if len(owned) == 1:
+        if others:
+            ids = ", ".join(str(r.get("id")) for r in others)
+            typer.echo(
+                f"Note: using your own agent '{ref}'. An agent shared with you has the same slug (id: {ids}); "
+                "pass that id to use it instead.",
+                err=True,
+            )
+        return segment
     if len(matches) > 1:
         typer.echo(f"'{ref}' matches {len(matches)} agents you can use. Pass the id of the one you mean:", err=True)
         for r in matches:
@@ -193,9 +215,9 @@ def _resolve_runtime_ref(ref: str) -> str:
             typer.echo(f"  {r.get('id')}  {r.get('name')}  (owner: {owner})", err=True)
         raise typer.Exit(2)
     match = matches[0]
-    if match.get("mine") or not match.get("id"):
-        return ref
-    return match["id"]
+    if not match.get("id"):
+        return segment
+    return quote(str(match["id"]), safe="")
 
 
 def _print_agent(row: dict) -> None:
@@ -527,7 +549,7 @@ def agent_usage(
     params: dict = {}
     if period is not None:
         params["period"] = period
-    resp = api_get(f"/api/v1/agents/{slug}/usage", params=params)
+    resp = api_get(f"/api/v1/agents/{_segment(slug, 'agent reference')}/usage", params=params)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -702,7 +724,7 @@ def agent_run_show(
 
     Maps to `GET /api/v1/agents/{slug}/runs/{run_id}`.
     """
-    resp = api_get(f"/api/v1/agents/{_resolve_runtime_ref(slug)}/runs/{run_id}")
+    resp = api_get(f"/api/v1/agents/{_resolve_runtime_ref(slug)}/runs/{_segment(run_id, 'run id')}")
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -774,7 +796,7 @@ def agent_run_outcome(
         payload["url"] = url
     if note:
         payload["note"] = note
-    resp = api_post(f"/api/v1/agents/{slug}/runs/{run_id}/outcome", json=payload)
+    resp = api_post(f"/api/v1/agents/{_segment(slug, 'agent reference')}/runs/{_segment(run_id, 'run id')}/outcome", json=payload)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -798,6 +820,9 @@ def _render_ask_answer(body: dict, as_json: bool) -> None:
 
 def _render_job_result(job: dict, as_json: bool) -> None:
     if job.get("status") == "failed":
+        if as_json:
+            typer.echo(json.dumps(job, indent=2))
+            raise typer.Exit(1)
         err = job.get("error")
         if isinstance(err, dict):
             typer.echo(f"Job failed: {err.get('code', 'error')}: {err.get('message', '')}", err=True)
@@ -826,8 +851,9 @@ def _poll_job(job_id: str, timeout_s: float) -> dict:
     max_attempts = max(1, int(timeout_s // _POLL_INTERVAL_S) + 1)
     job: dict = {}
     for attempt in range(max_attempts):
+        get_timeout = max(1.0, min(30.0, deadline - time.monotonic()))
         try:
-            resp = api_get(f"/api/v1/jobs/{job_id}")
+            resp = api_get(f"/api/v1/jobs/{_segment(job_id, 'job id')}", timeout=get_timeout)
         except KeyboardInterrupt:
             typer.echo(
                 f"Stopped waiting for job {job_id}. The run keeps going server-side and is not cancelled. "
@@ -904,11 +930,12 @@ def ask(
     payload: dict = {"input": prompt, "timeout_s": server_timeout}
     if background:
         payload["background"] = True
-    typer.echo(
-        f"idempotency key: {key} (if the connection drops, rerun with --idempotency-key {key} "
-        "and the same prompt to avoid starting another run)",
-        err=True,
-    )
+    retry = f"agnes agent ask {shlex.quote(slug)} {shlex.quote(prompt)} --idempotency-key {key}"
+    if timeout is not None:
+        retry += f" --timeout {timeout}"
+    if background:
+        retry += " --background"
+    typer.echo(f"idempotency key: {key}. If the connection drops, rerun exactly: {retry}", err=True)
     resp = api_post(
         f"/api/v1/agents/{target}/responses",
         json=payload,
@@ -953,7 +980,7 @@ def agent_job(
     if wait:
         job = _poll_job(job_id, max(1, timeout))
     else:
-        resp = api_get(f"/api/v1/jobs/{job_id}")
+        resp = api_get(f"/api/v1/jobs/{_segment(job_id, 'job id')}")
         if resp.status_code != 200:
             _fail(resp)
         job = resp.json()

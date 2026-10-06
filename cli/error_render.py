@@ -98,7 +98,7 @@ def _with_access_policy_hint(detail: dict) -> dict:
     return {**detail, "hint": _ACCESS_POLICY_HINTS[reason]}
 
 
-def render_error(status_code: int, body: Any) -> str:
+def render_error(status_code: int, body: Any, web_path: str | None = None) -> str:
     """Format an HTTP error body for stderr.
 
     Recognized shapes (pretty-printed):
@@ -112,7 +112,7 @@ def render_error(status_code: int, body: Any) -> str:
     Anything else: fallback ``f"HTTP {status_code}: {str(body)[:500]}"``.
     """
     detail = _detail_dict(body)
-    refusal = credential_refusal_text(detail)
+    refusal = credential_refusal_text(detail, web_path)
     if refusal is not None:
         return f"HTTP {status_code}: {refusal}"
     if detail is not None and detail.get("code") == "validation_failed":
@@ -176,7 +176,7 @@ CREDENTIAL_REFUSAL_CODES = frozenset(
 )
 
 
-def credential_refusal_text(detail: Any) -> str | None:
+def credential_refusal_text(detail: Any, web_path: str | None = None) -> str | None:
     if not isinstance(detail, dict) or detail.get("code") not in CREDENTIAL_REFUSAL_CODES:
         return None
     code = detail["code"]
@@ -190,9 +190,9 @@ def credential_refusal_text(detail: Any) -> str | None:
     if code == "stack_surface_credential":
         lines.append(f"  Create the token at {base}/me/profile, then run: agnes auth import-token --server {base}")
     elif code == "agent_pat_not_allowed":
-        lines.append(f"  The owner can do this at {base}/agents")
+        lines.append(f"  The owner can do this at {base}{web_path or ''}")
     elif code == "interactive_session_required":
-        lines.append(f"  Do this in the web UI: {base}/agents")
+        lines.append(f"  Do this in the web UI at {base}{web_path or ''}")
     return "\n".join(lines)
 
 
