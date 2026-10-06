@@ -45,6 +45,16 @@ class TestOrdering:
         assert not Version(v) < Version(v)
 
 
+class TestCanonicalForm:
+    def test_the_stamp_is_spelled_the_way_the_wheel_filename_spells_it(self):
+        v = stamped_version("1.3.0", "2026.09.36912345678")
+        assert v == "1.3.0+2026.9.36912345678"
+        assert v == str(Version(v))
+
+    def test_a_two_digit_month_is_unchanged(self):
+        assert stamped_version("1.4.0", "2026.10.37387623537") == "1.4.0+2026.10.37387623537"
+
+
 class TestRefusals:
     def test_a_malformed_build_id_is_refused_rather_than_stamped(self):
         # A stamp that builds but orders wrongly is worse than a failed build:
@@ -67,8 +77,8 @@ class TestPyprojectRewrite:
 
     def test_it_rewrites_the_project_version_in_place(self, tmp_path):
         p = self._write(tmp_path, '[project]\nname = "agnes"\nversion = "0.101.0"\n')
-        assert stamp_pyproject(p, "2026.09.123") == "0.101.0+2026.09.123"
-        assert 'version = "0.101.0+2026.09.123"' in p.read_text(encoding="utf-8")
+        assert stamp_pyproject(p, "2026.09.123") == "0.101.0+2026.9.123"
+        assert 'version = "0.101.0+2026.9.123"' in p.read_text(encoding="utf-8")
 
     def test_it_touches_only_the_first_version_key(self, tmp_path):
         # A dependency pin or a tool table further down must survive untouched.
@@ -78,7 +88,7 @@ class TestPyprojectRewrite:
         )
         stamp_pyproject(p, "2026.09.123")
         text = p.read_text(encoding="utf-8")
-        assert 'version = "0.101.0+2026.09.123"' in text
+        assert 'version = "0.101.0+2026.9.123"' in text
         assert 'version = "1.2.3"' in text
 
     def test_a_file_without_a_version_key_is_refused(self, tmp_path):
@@ -94,7 +104,7 @@ class TestCli:
         untouched = tmp_path / "pyproject.toml"
         untouched.write_text('[project]\nversion = "0.101.0"\n', encoding="utf-8")
         assert main(["--build-id", "2026.09.123", "--base", "0.9.0", "--pyproject", str(untouched)]) == 0
-        assert capsys.readouterr().out.strip() == "0.9.0+2026.09.123"
+        assert capsys.readouterr().out.strip() == "0.9.0+2026.9.123"
         # CI labels the image from this; it must never rewrite the tree it reads.
         assert 'version = "0.101.0"' in untouched.read_text(encoding="utf-8")
 
@@ -132,7 +142,7 @@ class TestItRefusesToStampTheWrongKey:
 
         p = tmp_path / "pyproject.toml"
         shutil.copy("pyproject.toml", p)
-        assert stamp_pyproject(p, "2026.09.123").endswith("+2026.09.123")
+        assert stamp_pyproject(p, "2026.09.123").endswith("+2026.9.123")
 
 
 class TestOrderingAcrossChannels:

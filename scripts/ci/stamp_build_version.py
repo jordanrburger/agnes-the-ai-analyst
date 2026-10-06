@@ -17,7 +17,7 @@ push to `main`, without a PR in the path. `release.yml` already claims a unique,
 monotonic CalVer build id (`YYYY.MM.N`) before it builds; this script appends
 that id to the package version as a PEP 440 **local version segment**:
 
-    0.101.0  +  2026.09.124   ->   0.101.0+2026.09.124
+    0.101.0  +  2026.09.124   ->   0.101.0+2026.9.124
 
 Local segments are exactly the right tool: they order the way we need without
 touching the public version's meaning.
@@ -77,7 +77,11 @@ def stamped_version(base: str, build_id: str) -> str:
         raise StampError(f"build id must look like YYYY.MM.N (as release.yml claims it), got {build_id!r}")
     if "+" in base:
         raise StampError(f"base version {base!r} already carries a local segment — refusing to stamp twice")
-    return f"{base}+{build_id}"
+    return f"{base}+{_canonical_local(build_id)}"
+
+
+def _canonical_local(build_id: str) -> str:
+    return ".".join(str(int(part)) for part in build_id.split("."))
 
 
 def stamp_pyproject(path: Path, build_id: str) -> str:
