@@ -219,3 +219,5 @@ tests/e2e/_videos/
 
 # Data-app scaffold ships a server/ dir; the broad `server/` rule above must not eat it
 !app/initial_workspace_default/scaffolds/nodejs-dashboard/server/
+
+web/storybook-static/
