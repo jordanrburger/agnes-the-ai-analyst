@@ -81,6 +81,7 @@ from app.auth.access import mint_agent_session_jwt, mint_co_session_jwt, require
 from app.auth.dependencies import require_session_token
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+from app.chat.config import foundation_mcp_enabled
 from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
 from app.chat.turn_usage import add_turn_timing, add_turn_usage
 from src.net import ssrf_safe_client
@@ -890,6 +891,8 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
     ``require_admin`` route closed to it.
     """
     _require_scope(row, "foundation_mcp")
+    if not foundation_mcp_enabled():
+        raise HTTPException(status_code=404, detail="foundation_mcp_disabled")
     from app.api import kai as kai_host
 
     token = await asyncio.to_thread(kai_host._mint_mcp_access_token, row["session_id"], native_sandbox=True)

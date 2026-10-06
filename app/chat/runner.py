@@ -2164,7 +2164,7 @@ def _agnes_mcp_servers() -> dict:
         }
     }
     foundation_url = server.replace("/agnes-api", "/agnes-foundation")
-    if foundation_url != server:
+    if foundation_url != server and os.environ.get("AGNES_FOUNDATION_MCP", "").strip() != "0":
         servers[_FOUNDATION_MCP_SERVER_NAME] = {"type": "http", "url": foundation_url}
     return servers
 

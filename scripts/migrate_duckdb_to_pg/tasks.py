@@ -21,6 +21,8 @@ ensures no model goes uncovered.
 
 from __future__ import annotations
 
+import re
+
 import hashlib
 import logging
 from dataclasses import dataclass, field
@@ -164,6 +166,9 @@ def _not_null_columns_with_default(table_name: str) -> dict[str, Any]:
     return out
 
 
+_STRING_LITERAL_DEFAULT = re.compile(r"'((?:[^']|'')*)'(?:::[A-Za-z ]+)?")
+
+
 def _substitute_default(value: Any, default: Any, *, column_name: str = "") -> Any:
     """Materialise a server_default ONLY when the row's value is None.
 
@@ -187,14 +192,15 @@ def _substitute_default(value: Any, default: Any, *, column_name: str = "") -> A
 
     from sqlalchemy.schema import DefaultClause
 
-    if isinstance(default, DefaultClause):
-        sql = str(default.arg).upper()
-    else:
-        sql = str(default).upper()
+    raw = str(default.arg) if isinstance(default, DefaultClause) else str(default)
+    sql = raw.upper()
     if "CURRENT_TIMESTAMP" in sql or "NOW()" in sql:
         return datetime.now(timezone.utc)
     if "CURRENT_DATE" in sql:
         return date.today()
+    literal = _STRING_LITERAL_DEFAULT.fullmatch(raw.strip())
+    if literal:
+        return literal.group(1).replace("''", "'")
     return value
 
 
