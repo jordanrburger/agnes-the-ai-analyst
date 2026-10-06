@@ -51,7 +51,13 @@ def test_claude_values_endpoint_and_helper():
     env, helper = ts.claude_values(SERVER)
     assert env["OTEL_EXPORTER_OTLP_ENDPOINT"] == "https://a.example.com/api/otlp"
     assert env["OTEL_LOG_TOOL_CONTENT"] == "1"
-    assert helper.endswith(" telemetry headers")
+    assert helper.endswith(" --profile default telemetry headers")
+
+
+def test_claude_helper_names_a_non_default_profile(monkeypatch):
+    monkeypatch.setenv("AGNES_PROFILE", "work")
+    _, helper = ts.claude_values(SERVER)
+    assert helper.endswith(" --profile work telemetry headers")
 
 
 def test_codex_tables_shape():
@@ -158,3 +164,118 @@ def test_codex_not_installed(home, monkeypatch):
     monkeypatch.setattr(codex, "_codex_cmd", lambda: None)
     assert ts.apply_codex(SERVER, "t0k", force=False)["status"] == "not_installed"
     assert not codex_config(home).exists()
+
+
+def test_claude_rotation_with_previous_needs_no_force(home):
+    first = ts.apply_claude(SERVER, force=False)
+    second = ts.apply_claude("https://b.example.com", force=False, previous=first["grant"])
+    assert second["status"] == "installed"
+    assert (
+        json.loads(settings(home).read_text())["env"]["OTEL_EXPORTER_OTLP_ENDPOINT"] == "https://b.example.com/api/otlp"
+    )
+    assert ts.apply_claude("https://c.example.com", force=False)["status"] == "changed_by_you"
+
+
+def test_claude_unchanged_returns_the_previous_grant(home):
+    first = ts.apply_claude(SERVER, force=False)
+    again = ts.apply_claude(SERVER, force=False, previous=first["grant"])
+    assert again["status"] == "unchanged"
+    assert again["grant"] == first["grant"]
+
+
+def test_claude_preexisting_identical_key_is_not_ours(home):
+    before = write_settings(home, {"env": {"OTEL_METRICS_EXPORTER": "none", "FOO": "bar"}})
+    row = ts.apply_claude(SERVER, force=False)
+    assert "OTEL_METRICS_EXPORTER" not in row["grant"]["env"]
+    ts.remove_claude(row["grant"])
+    assert settings(home).read_text() == before
+
+
+def test_claude_remove_keeps_preexisting_empty_env_and_file(home):
+    before = write_settings(home, {"env": {}})
+    row = ts.apply_claude(SERVER, force=False)
+    ts.remove_claude(row["grant"])
+    assert settings(home).read_text() == before
+
+
+def test_claude_remove_deletes_a_file_it_created(home):
+    row = ts.apply_claude(SERVER, force=False)
+    assert row["grant"]["file_created"] is True
+    ts.remove_claude(row["grant"])
+    assert not settings(home).exists()
+
+
+def test_claude_keeps_the_settings_file_mode(home):
+    write_settings(home, {"theme": "dark"})
+    settings(home).chmod(0o644)
+    row = ts.apply_claude(SERVER, force=False)
+    assert stat.S_IMODE(settings(home).stat().st_mode) == 0o644
+    ts.remove_claude(row["grant"])
+    assert stat.S_IMODE(settings(home).stat().st_mode) == 0o644
+
+
+def test_claude_env_that_is_not_an_object_says_so(home):
+    write_settings(home, {"env": "nope"})
+    row = ts.apply_claude(SERVER, force=True)
+    assert row["status"] == "skipped_malformed"
+    assert "env" in row["detail"] and "JSON" not in row["detail"]
+
+
+def test_codex_token_file_is_never_more_permissive_than_0600(home, monkeypatch):
+    codex_config(home).write_text(CODEX_TOML, encoding="utf-8")
+    codex_config(home).chmod(0o644)
+    real = ts._toml.replace_table
+    modes = []
+
+    def spy(path, header, body):
+        modes.append(stat.S_IMODE(path.stat().st_mode))
+        real(path, header, body)
+        modes.append(stat.S_IMODE(path.stat().st_mode))
+        if header == ts.OTEL_HEADER:
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(ts._toml, "replace_table", spy)
+    with pytest.raises(RuntimeError):
+        ts.apply_codex(SERVER, "t0k", force=False)
+    assert modes and all(m == 0o600 for m in modes)
+    assert stat.S_IMODE(codex_config(home).stat().st_mode) == 0o600
+
+
+def test_codex_rotation_and_reapply_keep_the_original_mode(home):
+    codex_config(home).write_text(CODEX_TOML, encoding="utf-8")
+    codex_config(home).chmod(0o644)
+    first = ts.apply_codex(SERVER, "old", force=False)
+    second = ts.apply_codex(SERVER, "new", force=False, previous=first["grant"])
+    assert second["status"] == "installed"
+    assert second["grant"]["mode_before"] == 0o644
+    assert "Bearer new" in codex_config(home).read_text()
+    ts.remove_codex(second["grant"])
+    assert codex_config(home).read_text() == CODEX_TOML
+    assert stat.S_IMODE(codex_config(home).stat().st_mode) == 0o644
+
+
+def test_codex_unchanged_returns_the_previous_grant(home):
+    first = ts.apply_codex(SERVER, "t0k", force=False)
+    again = ts.apply_codex(SERVER, "t0k", force=False, previous=first["grant"])
+    assert again["status"] == "unchanged"
+    assert again["grant"] == first["grant"]
+
+
+def test_codex_another_exporter_is_a_clash(home):
+    original = CODEX_TOML + '\n[otel.exporter.otlp-grpc]\nendpoint = "https://o.example.com"\n'
+    codex_config(home).write_text(original, encoding="utf-8")
+    row = ts.apply_codex(SERVER, "t0k", force=False)
+    assert row["status"] == "changed_by_you"
+    assert "otlp-grpc" in row["detail"]
+    assert codex_config(home).read_text() == original
+
+
+def test_state_codex(home):
+    assert ts.state_codex(None)["status"] == "absent"
+    row = ts.apply_codex(SERVER, "t0k", force=False)
+    assert ts.state_codex(row["grant"])["status"] == "installed"
+    text = codex_config(home).read_text().replace("Bearer t0k", "Bearer zzz")
+    codex_config(home).write_text(text, encoding="utf-8")
+    assert ts.state_codex(row["grant"])["status"] == "changed_by_you"
+    ts.remove_codex(row["grant"])
+    assert ts.state_codex(row["grant"])["status"] == "changed_by_you"

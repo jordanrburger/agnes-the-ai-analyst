@@ -43,9 +43,7 @@ def claude_values(server_url: str) -> tuple[dict[str, str], str]:
     from cli.profile import active_profile
 
     env = {**CLAUDE_ENV, "OTEL_EXPORTER_OTLP_ENDPOINT": f"{server_url.rstrip('/')}/api/otlp"}
-    profile = active_profile()
-    flag = "" if profile == "default" else f" --profile {shlex.quote(profile)}"
-    return env, f"{shlex.quote(_agnes_binary())}{flag} telemetry headers"
+    return env, f"{shlex.quote(_agnes_binary())} --profile {shlex.quote(active_profile())} telemetry headers"
 
 
 def _exporter_body(server_url: str, token: str) -> str:
@@ -62,22 +60,46 @@ def codex_tables(server_url: str, token: str) -> dict[str, str]:
     return {OTEL_HEADER: OTEL_BODY, EXPORTER_HEADER: _exporter_body(server_url, token)}
 
 
-def apply_claude(server_url: str, *, force: bool) -> Row:
-    from cli.lib.user_scope import _load_user_settings, _write_user_settings
+def _claude_state() -> tuple[dict | None, str]:
+    from cli.lib.user_scope import _load_user_settings
+
+    cfg = _load_user_settings()
+    if cfg is None:
+        return None, "settings.json is not valid JSON; left untouched"
+    if not isinstance(cfg.get("env", {}), dict):
+        return None, "settings.json has an env that is not an object; left untouched"
+    return cfg, ""
+
+
+def apply_claude(server_url: str, *, force: bool, previous: dict | None = None) -> Row:
+    from cli.lib.session_paths import user_settings_path
+    from cli.lib.user_scope import _write_user_settings
 
     env_want, helper_want = claude_values(server_url)
-    grant = {"env": env_want, "otelHeadersHelper": helper_want}
-    cfg = _load_user_settings()
-    if cfg is None or not isinstance(cfg.get("env", {}), dict):
-        return _row("claude-code", "skipped_malformed", "settings.json is not valid JSON; left untouched")
+    cfg, problem = _claude_state()
+    if cfg is None:
+        return _row("claude-code", "skipped_malformed", problem)
+    prev_env = (previous or {}).get("env", {})
+    prev_helper = (previous or {}).get("otelHeadersHelper")
     env = cfg.get("env", {})
-    clashes = [k for k, v in env_want.items() if k in env and env[k] != v]
-    if "otelHeadersHelper" in cfg and cfg["otelHeadersHelper"] != helper_want:
+    clashes = [
+        k for k, v in env_want.items() if k in env and env[k] != v and not (k in prev_env and env[k] == prev_env[k])
+    ]
+    current_helper = cfg.get("otelHeadersHelper")
+    if current_helper is not None and current_helper != helper_want and current_helper != prev_helper:
         clashes.append("otelHeadersHelper")
     if clashes and not force:
         return _row("claude-code", "changed_by_you", "already set to something else: " + ", ".join(clashes))
-    if not clashes and all(k in env for k in env_want) and cfg.get("otelHeadersHelper") == helper_want:
-        return _row("claude-code", "unchanged", "", grant)
+    ours_env = {k: v for k, v in env_want.items() if k not in env or env[k] != v or k in prev_env}
+    ours_helper = helper_want if current_helper != helper_want or prev_helper is not None else None
+    grant = {
+        "env": ours_env,
+        "otelHeadersHelper": ours_helper,
+        "env_created": previous["env_created"] if previous else "env" not in cfg,
+        "file_created": previous["file_created"] if previous else not user_settings_path().exists(),
+    }
+    if all(k in env and env[k] == v for k, v in env_want.items()) and current_helper == helper_want:
+        return _row("claude-code", "unchanged", "", previous or grant)
     cfg.setdefault("env", env).update(env_want)
     cfg["otelHeadersHelper"] = helper_want
     _write_user_settings(cfg)
@@ -86,13 +108,13 @@ def apply_claude(server_url: str, *, force: bool) -> Row:
 
 def remove_claude(grant: dict | None) -> Row:
     from cli.lib.session_paths import user_settings_path
-    from cli.lib.user_scope import _load_user_settings, _write_user_settings
+    from cli.lib.user_scope import _write_user_settings
 
     if not grant:
         return _row("claude-code", "absent", "nothing was written by agnes")
-    cfg = _load_user_settings()
-    if cfg is None or not isinstance(cfg.get("env", {}), dict):
-        return _row("claude-code", "skipped_malformed", "settings.json is not valid JSON; left untouched")
+    cfg, problem = _claude_state()
+    if cfg is None:
+        return _row("claude-code", "skipped_malformed", problem)
     env = cfg.get("env", {})
     leftovers = []
     removed = 0
@@ -105,42 +127,41 @@ def remove_claude(grant: dict | None) -> Row:
         else:
             leftovers.append(key)
     helper = grant.get("otelHeadersHelper")
-    if "otelHeadersHelper" in cfg:
+    if helper is not None and "otelHeadersHelper" in cfg:
         if cfg["otelHeadersHelper"] == helper:
             del cfg["otelHeadersHelper"]
             removed += 1
         else:
             leftovers.append("otelHeadersHelper")
-    if "env" in cfg and not env:
+    if "env" in cfg and not env and grant.get("env_created"):
         del cfg["env"]
     if not removed and not leftovers:
         return _row("claude-code", "absent", "")
-    if cfg:
-        _write_user_settings(cfg)
-    else:
+    if not cfg and grant.get("file_created"):
         user_settings_path().unlink(missing_ok=True)
+    else:
+        _write_user_settings(cfg)
     if leftovers:
         return _row("claude-code", "changed_by_you", "left in place, you changed them: " + ", ".join(leftovers))
     return _row("claude-code", "removed")
 
 
 def state_claude(grant: dict | None) -> Row:
-    from cli.lib.user_scope import _load_user_settings
-
     if not grant:
         return _row("claude-code", "not_installed")
-    cfg = _load_user_settings()
-    if cfg is None or not isinstance(cfg.get("env", {}), dict):
-        return _row("claude-code", "skipped_malformed", "settings.json is not valid JSON")
+    cfg, problem = _claude_state()
+    if cfg is None:
+        return _row("claude-code", "skipped_malformed", problem)
     env = cfg.get("env", {})
-    missing = [k for k in grant.get("env", {}) if k not in env]
-    if len(missing) == len(grant.get("env", {})) and "otelHeadersHelper" not in cfg:
+    want_env = grant.get("env", {})
+    helper = grant.get("otelHeadersHelper")
+    missing = [k for k in want_env if k not in env]
+    helper_missing = helper is not None and "otelHeadersHelper" not in cfg
+    if (want_env or helper is not None) and len(missing) == len(want_env) and (helper is None or helper_missing):
         return _row("claude-code", "not_installed")
-    changed = [k for k, v in grant.get("env", {}).items() if k in env and env[k] != v]
-    if cfg.get("otelHeadersHelper") != grant.get("otelHeadersHelper"):
+    changed = [k for k, v in want_env.items() if k in env and env[k] != v] + missing
+    if helper is not None and (helper_missing or cfg["otelHeadersHelper"] != helper):
         changed.append("otelHeadersHelper")
-    if missing:
-        changed.extend(missing)
     if changed:
         return _row("claude-code", "changed_by_you", ", ".join(changed))
     return _row("claude-code", "installed", "", grant)
@@ -156,16 +177,19 @@ def _parsed(body: str) -> dict:
     return tomllib.loads(body)
 
 
-def _existing(path: Path) -> tuple[dict | None, dict | None]:
+def _existing(path: Path) -> tuple[dict | None, dict | None, list[str]]:
     otel = _toml.table(path, OTEL_HEADER)
-    exporter = _toml.table(path, EXPORTER_HEADER)
     flat = None
+    foreign: list[str] = []
     if otel is not None:
         flat = {k: v for k, v in otel.items() if not (k == "exporter" and isinstance(v, dict))}
-    return flat, exporter
+        exporters = otel.get("exporter")
+        if isinstance(exporters, dict):
+            foreign = [f"[otel.exporter.{k}]" for k in exporters if k != "otlp-http"]
+    return flat, _toml.table(path, EXPORTER_HEADER), foreign
 
 
-def apply_codex(server_url: str, token: str, *, force: bool) -> Row:
+def apply_codex(server_url: str, token: str, *, force: bool, previous: dict | None = None) -> Row:
     from cli.clients import get
 
     if get("codex").detect() is None:
@@ -173,24 +197,32 @@ def apply_codex(server_url: str, token: str, *, force: bool) -> Row:
     path = _codex_path()
     tables = codex_tables(server_url, token)
     try:
-        otel, exporter = _existing(path)
+        otel, exporter, foreign = _existing(path)
         want_otel, want_exporter = _parsed(tables[OTEL_HEADER]), _parsed(tables[EXPORTER_HEADER])
-        clashes = []
-        if otel and otel != want_otel:
+        prev_tables = (previous or {}).get("tables", {})
+        prev_otel = _parsed(prev_tables[OTEL_HEADER]) if OTEL_HEADER in prev_tables else None
+        prev_exporter = _parsed(prev_tables[EXPORTER_HEADER]) if EXPORTER_HEADER in prev_tables else None
+        clashes = list(foreign)
+        if otel and otel != want_otel and otel != prev_otel:
             clashes.append(f"[{OTEL_HEADER}]")
-        if exporter and exporter != want_exporter:
+        if exporter and exporter != want_exporter and exporter != prev_exporter:
             clashes.append(f"[{EXPORTER_HEADER}]")
         if clashes and not force:
             return _row("codex", "changed_by_you", "already set to something else: " + ", ".join(clashes))
-        if otel == want_otel and exporter == want_exporter:
-            return _row("codex", "unchanged")
-        mode_before = path.stat().st_mode & 0o777 if path.exists() else 0o600
+        existed = path.exists()
+        current_mode = path.stat().st_mode & 0o777 if existed else 0o600
+        mode_before = previous["mode_before"] if previous else current_mode
+        grant = {"tables": tables, "mode_before": mode_before}
+        if otel == want_otel and exporter == want_exporter and not foreign:
+            return _row("codex", "unchanged", "", previous or grant)
+        if existed:
+            os.chmod(path, 0o600)
         _toml.replace_table(path, OTEL_HEADER, tables[OTEL_HEADER])
         _toml.replace_table(path, EXPORTER_HEADER, tables[EXPORTER_HEADER])
     except _toml.TomlEditError as exc:
         return _row("codex", "skipped_malformed", str(exc))
     os.chmod(path, 0o600)
-    return _row("codex", "installed", "", {"tables": tables, "mode_before": mode_before})
+    return _row("codex", "installed", "", grant)
 
 
 def remove_codex(grant: dict | None) -> Row:
@@ -201,7 +233,7 @@ def remove_codex(grant: dict | None) -> Row:
         return _row("codex", "absent")
     tables = grant.get("tables", {})
     try:
-        _, exporter = _existing(path)
+        _, exporter, _ = _existing(path)
         leftovers = []
         removed = False
         if exporter is not None:
@@ -239,7 +271,7 @@ def state_codex(grant: dict | None) -> Row:
     if not grant:
         return _row("codex", "absent")
     try:
-        otel, exporter = _existing(_codex_path())
+        otel, exporter, _ = _existing(_codex_path())
     except _toml.TomlEditError as exc:
         return _row("codex", "skipped_malformed", str(exc))
     if otel is None and exporter is None:
