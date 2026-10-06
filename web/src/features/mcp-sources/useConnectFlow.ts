@@ -22,7 +22,15 @@ export type ConnectPhase =
   | { kind: 'grant'; entry: CatalogEntry; registered: number; skipped: string[] }
   | { kind: 'oauth-done'; entry: CatalogEntry }
   | { kind: 'oauth-manual'; entry: CatalogEntry; detail: OAuthDiscoveryDetail }
-  | { kind: 'result'; entry: CatalogEntry; sourceId: string; title: string; lines: string[] }
+  | {
+      kind: 'result'
+      entry: CatalogEntry
+      sourceId: string
+      title: string
+      lines: string[]
+      toolsRegistered: boolean
+      accessGranted: boolean
+    }
 
 export interface ErrorLink {
   label: string
@@ -134,9 +142,15 @@ export function useConnectFlow({ client, brand, notify, onChanged, onClose }: Co
   )
 
   const showResult = useCallback(
-    async (entry: CatalogEntry, id: string, title: string, lines: string[]) => {
+    async (
+      entry: CatalogEntry,
+      id: string,
+      title: string,
+      lines: string[],
+      reached: { toolsRegistered: boolean; accessGranted: boolean },
+    ) => {
       clearError()
-      setPhase({ kind: 'result', entry, sourceId: id, title, lines })
+      setPhase({ kind: 'result', entry, sourceId: id, title, lines, ...reached })
       await onChanged()
     },
     [clearError, onChanged],
@@ -286,10 +300,16 @@ export function useConnectFlow({ client, brand, notify, onChanged, onClose }: Co
         }
         if (stale()) return
         if (tools.length === 0) {
-          await showResult(entry, id, `${entry.name} connected`, [
-            "It didn't report any tools, so there is nothing to turn on yet.",
-            'The source is kept. Open it later if the server starts offering tools.',
-          ])
+          await showResult(
+            entry,
+            id,
+            `${entry.name} connected`,
+            [
+              "It didn't report any tools, so there is nothing to turn on yet.",
+              'The source is kept. Open it later if the server starts offering tools.',
+            ],
+            { toolsRegistered: false, accessGranted: false },
+          )
           return
         }
         setSelectedTools(new Set(tools.filter((t) => t.readOnly).map((t) => t.name)))
@@ -316,10 +336,16 @@ export function useConnectFlow({ client, brand, notify, onChanged, onClose }: Co
     let attempted = 0
     try {
       if (selected.length === 0) {
-        await showResult(entry, id, `${entry.name} connected`, [
-          'No tools are turned on yet, so nobody can use it.',
-          'Open the source to turn tools on whenever you are ready.',
-        ])
+        await showResult(
+          entry,
+          id,
+          `${entry.name} connected`,
+          [
+            'No tools are turned on yet, so nobody can use it.',
+            'Open the source to turn tools on whenever you are ready.',
+          ],
+          { toolsRegistered: false, accessGranted: false },
+        )
         return
       }
       for (const tool of selected) {
@@ -396,7 +422,10 @@ export function useConnectFlow({ client, brand, notify, onChanged, onClose }: Co
           `${phase.skipped.join(', ')} ${phase.skipped.length === 1 ? 'was' : 'were'} not registered because ${brand} reserves ${phase.skipped.length === 1 ? 'that name' : 'those names'}.`,
         )
       }
-      await showResult(entry, id, `${entry.name} connected`, lines)
+      await showResult(entry, id, `${entry.name} connected`, lines, {
+        toolsRegistered: true,
+        accessGranted: true,
+      })
     } catch (e) {
       if (!stale()) showError(errorMessage(e, 'Could not grant access.'))
     } finally {
@@ -407,10 +436,16 @@ export function useConnectFlow({ client, brand, notify, onChanged, onClose }: Co
   const skipGrant = useCallback(async () => {
     const id = sourceId.current
     if (busy || phase.kind !== 'grant' || id === null) return
-    await showResult(phase.entry, id, `${phase.entry.name} connected`, [
-      `${plural(phase.registered, 'tool')} registered, but no group can use ${phase.entry.name} yet.`,
-      "Open the source to give a group access when you're ready.",
-    ])
+    await showResult(
+      phase.entry,
+      id,
+      `${phase.entry.name} connected`,
+      [
+        `${plural(phase.registered, 'tool')} registered, but no group can use ${phase.entry.name} yet.`,
+        "Open the source to give a group access when you're ready.",
+      ],
+      { toolsRegistered: true, accessGranted: false },
+    )
   }, [busy, phase, showResult])
 
   const saveManualClient = useCallback(

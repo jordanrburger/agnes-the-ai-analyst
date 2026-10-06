@@ -180,8 +180,12 @@ available to the API as `POST /api/admin/metrics/import` with
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
   tools to people. **+ Connect an MCP server** opens a catalog of popular
   servers; pick one, connect it, choose which of its tools to turn on and
-  grant it to groups in one pass. A server that is not listed is added by its
-  URL from the catalog's footer. A service that signs each person in through
+  grant it to groups in one pass. A list at the top of the panel shows where
+  you are: **Connect**, **Choose tools**, **Who can use it** and **Done**, or
+  **Connect**, **Client details** and **Sign-in ready** for a service that
+  signs people in through OAuth. A step you skip, such as granting access
+  later, stays unticked on the last screen. A server that is not listed is
+  added by its URL from the catalog's footer. A service that signs each person in through
   OAuth needs the instance's public URL first: set `public_url` under
   **Server** in [Server config](/admin/server-config).
 - [Prompts](/admin/prompts): the managed prompts, and the template

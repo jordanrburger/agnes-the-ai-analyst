@@ -282,6 +282,12 @@ describe('connecting a server that needs no credentials', () => {
     await click('Grant access')
     await screen.findByText(/1 tool registered and shared with 1 group/)
     expect(client.grant).toHaveBeenCalledWith('new-id', 'g-eng')
+    expect(setupProgress()).toEqual([
+      ['Connect', 'complete', false],
+      ['Choose tools', 'complete', false],
+      ['Who can use it', 'complete', false],
+      ['Done', 'active', true],
+    ])
     expect(
       screen.getByText(
         "1 write tool stays admin-only until you allow it one by one from the source's page.",
@@ -382,6 +388,12 @@ describe('connecting a server that needs no credentials', () => {
     expect(client.grant).not.toHaveBeenCalled()
     await click('Skip for now')
     expect(await screen.findByText(/no group can use Fetch yet/)).toBeInTheDocument()
+    expect(setupProgress()).toEqual([
+      ['Connect', 'complete', false],
+      ['Choose tools', 'complete', false],
+      ['Who can use it', 'upcoming', false],
+      ['Done', 'active', true],
+    ])
   })
 
   it('points at the Access page when no groups exist yet', async () => {
@@ -423,6 +435,12 @@ describe('connecting a server that needs no credentials', () => {
     await openForm('Fetch')
     await click('Connect')
     expect(await screen.findByText(/It didn't report any tools/)).toBeInTheDocument()
+    expect(setupProgress()).toEqual([
+      ['Connect', 'complete', false],
+      ['Choose tools', 'upcoming', false],
+      ['Who can use it', 'upcoming', false],
+      ['Done', 'active', true],
+    ])
   })
 
   it('reports a registration failure with how many tools made it, and resumes', async () => {
@@ -932,3 +950,19 @@ describe('closing the panel', () => {
     expect(await screen.findByRole('button', { name: 'Connect Linear' })).toBeInTheDocument()
   })
 })
+
+function setupProgress() {
+  return within(screen.getByRole('list', { name: 'Setup progress' }))
+    .getAllByRole('listitem')
+    .map((item) => {
+      const step = item.matches('[data-status]') ? item : item.querySelector('[data-status]')
+      return [
+        ['Connect', 'Choose tools', 'Who can use it', 'Done'].find((label) =>
+          item.textContent?.includes(label),
+        ),
+        step?.getAttribute('data-status'),
+        item.matches('[aria-current="step"]') ||
+          item.querySelector('[aria-current="step"]') !== null,
+      ]
+    })
+}

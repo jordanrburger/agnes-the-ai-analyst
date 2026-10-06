@@ -25,11 +25,24 @@ describe('PanelSteps', () => {
     expect(current[0]).toHaveTextContent('Who can use it')
   })
 
-  it('has no current step once every step is complete', () => {
+  it('keeps the final step current on the last screen', () => {
     const { container } = render(
-      <PanelSteps label="Setup progress" steps={STEPS} current={STEPS.length} />,
+      <PanelSteps label="Setup progress" steps={STEPS} current={STEPS.length - 1} />,
     )
-    expect(container.querySelector('[aria-current="step"]')).toBeNull()
+    const current = container.querySelectorAll('[aria-current="step"]')
+    expect(current).toHaveLength(1)
+    expect(current[0]).toHaveTextContent('Done')
+  })
+
+  it('leaves a skipped step unmarked rather than complete', () => {
+    const { container } = render(
+      <PanelSteps label="Setup progress" steps={STEPS} current={3} skipped={[1, 2]} />,
+    )
+    expect(
+      Array.from(container.querySelectorAll('[data-status]')).map((step) =>
+        step.getAttribute('data-status'),
+      ),
+    ).toEqual(['complete', 'upcoming', 'upcoming', 'active'])
   })
 
   it('renders static steps, never buttons', () => {

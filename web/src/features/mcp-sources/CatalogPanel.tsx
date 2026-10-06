@@ -37,7 +37,13 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 const SERVER_STEPS = ['Connect', 'Choose tools', 'Who can use it', 'Done'] as const
 const OAUTH_STEPS = ['Connect', 'Client details', 'Sign-in ready'] as const
 
-function progressOf(phase: ConnectPhase): { steps: readonly string[]; current: number } | null {
+interface Progress {
+  steps: readonly string[]
+  current: number
+  skipped?: number[]
+}
+
+function progressOf(phase: ConnectPhase): Progress | null {
   switch (phase.kind) {
     case 'browse':
       return null
@@ -48,11 +54,15 @@ function progressOf(phase: ConnectPhase): { steps: readonly string[]; current: n
     case 'grant':
       return { steps: SERVER_STEPS, current: 2 }
     case 'result':
-      return { steps: SERVER_STEPS, current: SERVER_STEPS.length }
+      return {
+        steps: SERVER_STEPS,
+        current: SERVER_STEPS.length - 1,
+        skipped: [...(phase.toolsRegistered ? [] : [1]), ...(phase.accessGranted ? [] : [2])],
+      }
     case 'oauth-manual':
       return { steps: OAUTH_STEPS, current: 1 }
     case 'oauth-done':
-      return { steps: OAUTH_STEPS, current: OAUTH_STEPS.length }
+      return { steps: OAUTH_STEPS, current: OAUTH_STEPS.length - 1 }
   }
 }
 
@@ -282,7 +292,12 @@ export function CatalogPanel({
     content: (
       <div ref={bodyRef} tabIndex={-1} className="tw:flex tw:flex-col tw:gap-3 tw:pb-4">
         {progress && (
-          <PanelSteps label="Setup progress" steps={progress.steps} current={progress.current} />
+          <PanelSteps
+            label="Setup progress"
+            steps={progress.steps}
+            current={progress.current}
+            skipped={progress.skipped}
+          />
         )}
         {flow.leaving && flow.abandonable && phase.kind !== 'browse' && (
           <LeavingNotice name={phase.entry.name} />

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CopyValue } from './CopyValue'
@@ -27,6 +27,29 @@ describe('CopyValue', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Copy' }))
     expect(writeText).toHaveBeenCalledWith('https://example.com/cb')
     expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
+  })
+
+  it('drops the confirmation once the value changes', async () => {
+    stubClipboard(vi.fn().mockResolvedValue(undefined))
+    const { rerender } = render(
+      <CopyValue id="cv" label="Redirect URL" value="https://a.example/cb" />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Copy' }))
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
+    rerender(<CopyValue id="cv" label="Redirect URL" value="https://b.example/cb" />)
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument()
+  })
+
+  it('does not let a late copy of an older value confirm a newer one', async () => {
+    const pending: Array<() => void> = []
+    stubClipboard(() => new Promise<void>((resolve) => pending.push(resolve)))
+    const { rerender } = render(
+      <CopyValue id="cv" label="Redirect URL" value="https://a.example/cb" />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Copy' }))
+    rerender(<CopyValue id="cv" label="Redirect URL" value="https://b.example/cb" />)
+    await act(async () => pending[0]?.())
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument()
   })
 
   it('says so when the browser refuses to copy', async () => {
