@@ -19,12 +19,28 @@
   instead. The Chats icon shows a dot when a conversation is waiting for you,
   and the counts on Agents and the setup row say what they count ("2
   schedules need you", "2 steps left"). The shortcut (`Ctrl+\`, `Cmd+\` on a
-  Mac) works while you are typing in a chat.
+  Mac) works while you are typing in a chat. The names shown for Search, New
+  chat and the expand button include their keyboard shortcuts, and the Chats
+  menu opens straight onto your conversations instead of repeating New chat.
+- **Conversation rows are plain titles.** The generic agent icon is gone from
+  every row, so titles have room to be read; a chat with a named agent still
+  shows that agent's initials. A thin line separates pinned chats from recent
+  ones.
 
 - **On phones and tablets the navigation bar is one slim row.** It shows
   New chat, Search, Admin (for admins) and the menu button. Help, the setup checklist and your
   account moved into the menu, so the bar no longer takes a fifth of a phone
-  screen.
+  screen. The menu opens as a panel over the page, one destination per line,
+  and closes with its X, Escape or a tap outside it.
+- **Logout is the last item in the account menu**, below the theme switcher,
+  so changing the theme is no longer one row away from signing out.
+- **Search results only label their kind where the group does not.** Rows
+  under Chats, Agents, Artifacts, Recent chats and Go to no longer repeat
+  "Chat", "Agent" or "Page" on every line.
+- **The admin overview no longer repeats its setup checklist in the
+  navigation.** "Finish setup" is left out on the overview, where the full
+  checklist is the page itself, and Help's "Show setup steps" opens that
+  checklist there.
 - The Library's **Artifacts** group is now called **Files**, so it is no
   longer confused with published Artifacts.
 - Your account at the foot of the sidebar no longer carries an **Admin**
@@ -32,6 +48,14 @@
   admin.
 
 ### Added
+- **Start a new chat from the keyboard.** `Ctrl+Shift+O` (`Shift+Cmd+O` on a
+  Mac) starts a new chat from any page, including while you are typing.
+- **Keyboard shortcuts in the Help menu** lists the shortcuts for Search, a
+  new chat, collapsing the navigation and opening Help.
+- **Admin pages show what is waiting for a decision.** In admin mode, a page
+  with items waiting for an admin, such as Submissions or Corporate memory,
+  shows how many, and a closed section shows the total of its pages. The
+  numbers are the same "Needs you" counts as the admin overview.
 - **Search everything from one place.** The **Search** row in the sidebar, or
   Ctrl+K (Cmd+K on a Mac) on any page, finds pages, conversations, artifacts,
   agents, Library items, and tables, metrics and documents, and admins also
@@ -44,6 +68,8 @@
   chat page.
 
 ### Fixed
+- The menu button on phones and tablets now opens for people without chat
+  access; it did nothing for them, and Help and the account were inside it.
 - An open chat no longer shows as a blank page on phones and tablets.
 - **Publish apps** shows in the admin menu again when hosted data apps are
   enabled; the row's visibility flag was never passed to the menu.

@@ -105,9 +105,17 @@ its address.
 
 You can shrink the navigation to a column of icons with the **Collapse
 navigation** button, or `Ctrl+\` (`Cmd+\` on a Mac), and bring it back the same
-way. Collapsed, it stays narrow, and pointing at an icon shows its name. On a
-phone or tablet the navigation is a bar with New chat, Search, Admin (for
-admins) and a menu button; Help and your account are inside the menu.
+way. Collapsed, it stays narrow, and pointing at an icon shows its name and its
+keyboard shortcut. On a phone or tablet the navigation is a bar with New chat,
+Search, Admin (for admins) and a menu button; the menu opens over the page and
+holds everything else, Help and your account included.
+
+Your conversations are listed in the navigation too, pinned ones first, with a
+thin line between them and the most recent ones.
+
+Press `Ctrl+Shift+O` (`Shift+Cmd+O` on a Mac) on any page to start a new chat,
+even while you are typing. **Keyboard shortcuts** in the Help menu lists every
+shortcut.
 
 ### Search
 
@@ -132,7 +140,10 @@ people, data, access and the rest of the instance settings. **API docs**
 opens the API guide and reference in a new tab. **Exit admin** at the top
 returns you to the page you came from. On a computer the admin navigation
 always stays at full width so every section and page keeps its name; if you
-collapsed the navigation, it is collapsed again when you exit admin.
+collapsed the navigation, it is collapsed again when you exit admin. A number
+beside an admin page, such as Submissions or Corporate memory, counts the items
+waiting for an admin's decision there, and a closed section shows the total of
+its pages.
 
 ### The Help menu
 
@@ -148,6 +159,8 @@ are typing):
 - **Take {{ brand }} to your tools** — the steps for connecting an AI tool
   you already use, in [How {{ brand }} works](/how-it-works#connect).
 - **What's new**, and **News** if your instance has news turned on.
+- **Keyboard shortcuts** — the shortcuts for Search, a new chat, collapsing
+  the navigation and opening Help.
 - **Start over onboarding** — or, for an admin whose instance is not set up
   yet, **Show setup steps**.
 
