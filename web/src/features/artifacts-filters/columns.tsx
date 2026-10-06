@@ -13,7 +13,6 @@ import {
 import { useRef, type MouseEvent, type ReactNode } from 'react'
 import type { Column } from '../../patterns'
 import { Snippet } from '../artifacts-preview/ArtifactRow'
-import { accessCopy } from '../artifacts-preview/format'
 import { T } from '../artifacts-preview/styles'
 import type { ArtifactRowData } from '../artifacts-preview/types'
 
@@ -211,7 +210,7 @@ function TitleLine({
           event.preventDefault()
           ctx.onShowDetails(row)
         }}
-        className={`${wrap ? 'tw:line-clamp-2' : 'tw:max-w-full tw:shrink-0 tw:truncate'} tw:text-sm tw:font-semibold`}
+        className={`${wrap ? 'tw:line-clamp-2' : 'tw:max-w-full tw:shrink-0 tw:truncate'} tw:rounded tw:text-sm tw:font-semibold tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50`}
         style={{ color: T.text, textDecoration: 'none' }}
         title={row.title || undefined}
       >
@@ -264,6 +263,10 @@ export function ownerName(row: ArtifactRowData, me: string | null): string {
   return isMine(row, me) ? 'You' : row.owner_name || row.owner_email || 'Someone'
 }
 
+export function agentOwner(row: ArtifactRowData, me: string | null): string {
+  return isMine(row, me) ? 'your agent' : `${ownerName(row, me)}’s agent`
+}
+
 function MadeByCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
   const owner = ownerName(row, me)
   if (!row.created_by_agent_name) return <span className="tw:truncate tw:text-sm">{owner}</span>
@@ -294,14 +297,24 @@ const ACCESS_SHORT = {
   public: 'Public link',
 } as const
 
+export function accessHint(row: ArtifactRowData, me: string | null): string {
+  if (row.access_label === 'only_owner')
+    return isMine(row, me) ? 'Only you can open it' : 'Only the owner can open it'
+  if (row.access_label === 'selected')
+    return 'Only the people and groups it is shared with can open it'
+  if (row.access_label === 'everyone') return 'Everyone signed in can open it'
+  if (row.access_label === 'public') return 'Anyone with the link can open it'
+  return 'Who can open it is not known'
+}
+
 export function accessShort(row: Pick<ArtifactRowData, 'access_label'>): string | undefined {
   return row.access_label ? ACCESS_SHORT[row.access_label] : undefined
 }
 
 function AccessCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
-  const label = accessCopy(row.access_label, isMine(row, me))
+  const label = accessHint(row, me)
   const Icon = row.access_label ? ACCESS_ICON[row.access_label] : undefined
-  const short = accessShort(row) ?? label
+  const short = accessShort(row) ?? '—'
   const isPublic = row.access_label === 'public'
   return (
     <Tooltip tooltip={label} triggerAsChild>
@@ -327,6 +340,10 @@ function EditedCell({ row }: { row: ArtifactRowData }) {
       {label}
     </span>
   )
+}
+
+export function settingsLabel(row: Pick<ArtifactRowData, 'capabilities'>): string {
+  return row.capabilities?.edit === true ? 'Open settings' : 'Open full page'
 }
 
 export function WatchButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
@@ -381,11 +398,6 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
           <DropdownMenu.Item onSelect={() => ctx.onCopyLink(row)}>Copy link</DropdownMenu.Item>
         )}
         {!trashed && (
-          <DropdownMenu.Item onSelect={() => ctx.onWatch(row)}>
-            {row.i_watch ? 'Stop watching' : 'Watch'}
-          </DropdownMenu.Item>
-        )}
-        {!trashed && (
           <DropdownMenu.Item
             onSelect={() => {
               keepFocus.current = true
@@ -416,7 +428,7 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
           </>
         )}
         <DropdownMenu.Item asChild>
-          <a href={ctx.settingsHref(row)}>Open full settings</a>
+          <a href={ctx.settingsHref(row)}>{settingsLabel(row)}</a>
         </DropdownMenu.Item>
         {canEdit && !trashed && (
           <DropdownMenu.Item onSelect={() => ctx.onTrash(row)}>Move to trash</DropdownMenu.Item>
@@ -485,7 +497,7 @@ export function columns(
       id: 'access',
       header: 'Access',
       cell: (row) => <AccessCell row={row} me={ctx.me} />,
-      col: { width: '112px' },
+      col: { width: '136px' },
     },
     {
       id: 'edited',
@@ -533,16 +545,20 @@ export function ArtifactCard({ row, ctx }: { row: ArtifactRowData; ctx: RowConte
         </span>
       )}
       <span
-        className="tw:flex tw:items-center tw:gap-1.5 tw:text-xs"
+        className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-1.5 tw:text-xs"
         style={{ color: T.textMuted }}
       >
         <StatusDot status={statusMark(row).status} />
         {[
           statusMark(row).label,
-          agent ? `${agent} (agent)` : ownerName(row, ctx.me),
-          accessCopy(row.access_label, isMine(row, ctx.me)),
+          agent ? `${agent}, ${agentOwner(row, ctx.me)}` : ownerName(row, ctx.me),
+          accessShort(row) ?? '—',
           label,
-        ].join(' · ')}
+        ].map((part, i) => (
+          <span key={part + i} className="tw:whitespace-nowrap">
+            {i > 0 ? `· ${part}` : part}
+          </span>
+        ))}
       </span>
     </div>
   )

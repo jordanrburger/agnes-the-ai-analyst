@@ -71,7 +71,17 @@ const DOCK_MIN = 1100
 const DRAWER_WIDTH = 400
 const SHARING_QUERIES = new Set(['shares', 'share-groups', 'people'])
 
-type BulkAction = 'final' | 'draft' | 'watch' | 'tag' | 'trash'
+type BulkAction = 'final' | 'draft' | 'watch' | 'tag' | 'trash' | 'restore'
+
+export function bulkEligible(action: BulkAction, row: ArtifactRowData): boolean {
+  const trashed = row.status === 'trashed'
+  const canEdit = row.capabilities?.edit === true
+  if (action === 'watch') return !row.i_watch && !trashed
+  if (action === 'tag') return !trashed
+  if (action === 'restore') return canEdit && trashed
+  if (action === 'final' || action === 'draft') return canEdit && !trashed && row.status !== action
+  return canEdit && !trashed
+}
 
 function readableError(error: unknown): string {
   const message = error instanceof Error ? error.message : ''
@@ -426,7 +436,11 @@ export function ArtifactsFiltersPage({
     },
     onSuccess: (_d, row) => {
       setNeedsChannel(false)
-      if (row.i_watch) toast.success('Stopped watching', { id: `watch-${row.id}` })
+      if (row.i_watch)
+        toast.success('Stopped watching', {
+          id: `unwatch-${row.id}`,
+          action: { label: 'Watch again', onClick: () => watch.mutate({ ...row, i_watch: false }) },
+        })
       else
         toast.success('Watching', {
           id: `watch-${row.id}`,
@@ -471,8 +485,9 @@ export function ArtifactsFiltersPage({
   })
   const restore = useMutation({
     mutationFn: (row: ArtifactRowData) => api.restore(row.id),
-    onSuccess: () => {
+    onSuccess: (_d, row) => {
       toast.success('Restored as a draft')
+      if (place === 'trash' && search.sel === row.id) patch({ sel: undefined })
       return refresh()
     },
     onError: fail,
@@ -589,19 +604,12 @@ export function ArtifactsFiltersPage({
       targets: ArtifactRowData[]
       tag?: string
     }) => {
-      const eligible = targets.filter((row) => {
-        if (action === 'watch') return !row.i_watch && row.status !== 'trashed'
-        if (action === 'tag') return row.status !== 'trashed'
-        if (action === 'final' || action === 'draft')
-          return (
-            row.capabilities?.edit === true && row.status !== 'trashed' && row.status !== action
-          )
-        return row.capabilities?.edit === true && row.status !== 'trashed'
-      })
+      const eligible = targets.filter((row) => bulkEligible(action, row))
       const run = (row: ArtifactRowData): Promise<unknown> => {
         if (action === 'final' || action === 'draft') return api.patch(row.id, { status: action })
         if (action === 'watch') return api.watch(row.id)
         if (action === 'tag') return api.setTags(row.id, { add: [tag ?? ''] })
+        if (action === 'restore') return api.restore(row.id)
         return api.trash(row.id)
       }
       const results = await Promise.allSettled(eligible.map(run))
@@ -619,6 +627,7 @@ export function ArtifactsFiltersPage({
         watch: 'Watching',
         tag: `Tagged “${tag ?? ''}”`,
         trash: 'Moved to trash',
+        restore: done.length === 1 ? 'Restored as a draft' : 'Restored as drafts',
       }[action]
       const notes = [
         skipped > 0
@@ -626,6 +635,8 @@ export function ArtifactsFiltersPage({
           : '',
         failed > 0 ? `${plural(failed, 'artifact')} failed` : '',
       ].filter(Boolean)
+      if (action === 'trash' && done.length > 0)
+        notes.push('Restoring them later makes them drafts again')
       toast.success(`${what}: ${plural(done.length, 'artifact')}`, {
         description: notes.join('. ') || undefined,
         action:
@@ -633,13 +644,32 @@ export function ArtifactsFiltersPage({
             ? {
                 label: 'Undo',
                 onClick: () => {
-                  Promise.allSettled(done.map((row) => api.restore(row.id))).then(refresh)
+                  Promise.allSettled(done.map((row) => api.restore(row.id)))
+                    .then((results) => {
+                      const back = results.filter((r) => r.status === 'fulfilled').length
+                      const lost = results.length - back
+                      if (back > 0)
+                        toast.success(
+                          `${back === 1 ? 'Restored as a draft' : 'Restored as drafts'}: ${plural(back, 'artifact')}`,
+                          {
+                            description:
+                              lost > 0
+                                ? `${plural(lost, 'artifact')} could not be restored`
+                                : undefined,
+                          },
+                        )
+                      else toast.error('Nothing could be restored. Try again from the trash.')
+                    })
+                    .then(refresh)
                 },
               }
             : undefined,
       })
       const doneIds = new Set(done.map((row) => row.id))
-      setChecked((prev) => new Set([...prev].filter((id) => !doneIds.has(id) && failed > 0)))
+      const leaves = action === 'restore' || (action === 'trash' && place !== 'trash')
+      if (leaves && search.sel && doneIds.has(search.sel)) patch({ sel: undefined })
+      if (done.length > 0)
+        setChecked((prev) => new Set([...prev].filter((id) => !doneIds.has(id) && failed > 0)))
       return refresh()
     },
     onError: fail,
@@ -653,6 +683,8 @@ export function ArtifactsFiltersPage({
       return next.length === prev.size ? prev : new Set(next)
     })
   }, [visibleKey])
+  const canBulk = (action: BulkAction) => checkedRows.some((row) => bulkEligible(action, row))
+  const anyEditable = checkedRows.some((row) => row.capabilities?.edit === true)
   const runBulk = (action: BulkAction, tag?: string) => {
     if (!bulk.isPending && checkedRows.length > 0)
       bulk.mutate({ action, targets: checkedRows, tag })
@@ -728,7 +760,7 @@ export function ArtifactsFiltersPage({
     if (place === 'watching')
       return {
         message:
-          'You are not watching anything yet. Choose Watch in an artifact’s ⋯ menu to hear about new versions and comments.',
+          'You are not watching anything yet. Select the eye on an artifact to hear about its new versions and comments.',
       }
     if (place === 'shared')
       return {
@@ -863,7 +895,14 @@ export function ArtifactsFiltersPage({
         onWatch={() => watch.mutate(selectedRow)}
         onCopyLink={() => copyLink(selectedRow)}
         onRename={(title) => rename.mutate({ row: selectedRow, title })}
-        onSetStatus={(status) => setStatus.mutate({ row: selectedRow, status })}
+        statusPending={
+          setStatus.isPending && setStatus.variables?.row.id === selectedRow.id
+            ? setStatus.variables.status
+            : undefined
+        }
+        onSetStatus={(status) => {
+          if (!setStatus.isPending) setStatus.mutate({ row: selectedRow, status })
+        }}
         onSetTags={({ add, remove }) => editTags.mutateAsync({ row: selectedRow, add, remove })}
         onSharingChanged={refreshAfterSharing}
         onTrash={() => trash.mutate(selectedRow)}
@@ -902,24 +941,28 @@ export function ArtifactsFiltersPage({
         <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-1">
           {place !== 'trash' && (
             <>
-              <Button
-                type="button"
-                variant="outline"
-                size="small"
-                disabled={bulk.isPending}
-                onClick={() => runBulk('final')}
-              >
-                Mark final
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="small"
-                disabled={bulk.isPending}
-                onClick={() => runBulk('draft')}
-              >
-                Mark draft
-              </Button>
+              {anyEditable && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="small"
+                  disabled={bulk.isPending || !canBulk('final')}
+                  onClick={() => runBulk('final')}
+                >
+                  Mark as final
+                </Button>
+              )}
+              {anyEditable && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="small"
+                  disabled={bulk.isPending || !canBulk('draft')}
+                  onClick={() => runBulk('draft')}
+                >
+                  Reopen as draft
+                </Button>
+              )}
               <TagPicker
                 tagCounts={tags}
                 selected={[]}
@@ -935,21 +978,34 @@ export function ArtifactsFiltersPage({
                 type="button"
                 variant="outline"
                 size="small"
-                disabled={bulk.isPending}
+                disabled={bulk.isPending || !canBulk('watch')}
                 onClick={() => runBulk('watch')}
               >
                 Watch
               </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="small"
-                disabled={bulk.isPending}
-                onClick={() => runBulk('trash')}
-              >
-                Move to trash
-              </Button>
+              {anyEditable && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="small"
+                  disabled={bulk.isPending || !canBulk('trash')}
+                  onClick={() => runBulk('trash')}
+                >
+                  Move to trash
+                </Button>
+              )}
             </>
+          )}
+          {place === 'trash' && anyEditable && (
+            <Button
+              type="button"
+              variant="outline"
+              size="small"
+              disabled={bulk.isPending || !canBulk('restore')}
+              onClick={() => runBulk('restore')}
+            >
+              Restore
+            </Button>
           )}
           <Button
             type="button"

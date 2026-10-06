@@ -12,18 +12,7 @@ import {
   Tooltip,
   type SelectItem,
 } from '@keboola/design'
-import {
-  EllipsisIcon,
-  ExternalLink,
-  Eye,
-  Globe,
-  Lock,
-  MessageSquare,
-  Pencil,
-  Settings as SettingsIcon,
-  Users,
-  X,
-} from '@keboola/design/icons'
+import { EllipsisIcon, ExternalLink, Eye, MessageSquare, Pencil, X } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { plural } from '../artifacts-preview/format'
@@ -31,7 +20,7 @@ import { T } from '../artifacts-preview/styles'
 import type { ArtifactPatch, ArtifactRowData } from '../artifacts-preview/types'
 import { KEYS, type FiltersApi } from './api'
 import { ArtifactSharing, ReaderAccess } from './ArtifactSharing'
-import { dateText, isMine, ownerName, type FocusRequest } from './columns'
+import { agentOwner, dateText, ownerName, settingsLabel, type FocusRequest } from './columns'
 import type { TagCount } from './Places'
 import { TagsField } from './TagsField'
 
@@ -52,6 +41,7 @@ export interface ArtifactDrawerProps {
   settingsHref: string
   busy: boolean
   patching: boolean
+  statusPending?: 'final' | 'draft'
   inSheet?: boolean
   onClose: () => void
   onWatch: () => void
@@ -77,30 +67,11 @@ const PROPERTY_GRID = {
   margin: 0,
 } as const
 
-export function accessSummary(
-  row: ArtifactRowData,
-  me: string | null,
-): { label: string; icon: ReactNode } {
-  if (row.visibility === 'public')
-    return {
-      label: row.has_password ? 'Public link with password' : 'Public link',
-      icon: <Globe aria-hidden size={14} />,
-    }
-  if (row.instance_audience === 'everyone' || row.access_label === 'everyone')
-    return { label: 'Everyone signed in', icon: <Users aria-hidden size={14} /> }
-  if (row.access_label === 'only_owner')
-    return {
-      label: isMine(row, me) ? 'Only you' : 'Only the owner',
-      icon: <Lock aria-hidden size={14} />,
-    }
-  return { label: 'Selected people', icon: <Lock aria-hidden size={14} /> }
-}
-
 export function readersText(row: ArtifactRowData): string {
-  if (row.readership_enabled !== true) return 'Not counted'
-  if (row.opens_total == null) return 'Counting opens'
+  const what = 'Shows how often it is opened and by how many people.'
+  if (row.readership_enabled !== true || row.opens_total == null) return what
   const people = row.opens_unique ?? 0
-  return `${plural(row.opens_total, 'open')} by ${people} ${people === 1 ? 'person' : 'people'}`
+  return `${what} So far ${plural(row.opens_total, 'open')} by ${people} ${people === 1 ? 'person' : 'people'}.`
 }
 
 function dataText(row: ArtifactRowData): string {
@@ -178,6 +149,17 @@ function Title({
         <Button type="submit" variant="primary" size="small">
           Save
         </Button>
+        <Button
+          type="button"
+          variant="invisible"
+          size="small"
+          onClick={() => {
+            setEditing(false)
+            setDraft(row.title ?? '')
+          }}
+        >
+          Cancel
+        </Button>
       </form>
     )
   return (
@@ -207,10 +189,12 @@ function Title({
 function StatusValue({
   row,
   canEdit,
+  pending,
   onSetStatus,
 }: {
   row: ArtifactRowData
   canEdit: boolean
+  pending?: 'final' | 'draft'
   onSetStatus: (status: 'final' | 'draft') => void
 }) {
   const trashed = row.status === 'trashed'
@@ -220,7 +204,7 @@ function StatusValue({
         type="single"
         size="small"
         aria-label="Status"
-        value={row.status === 'final' ? 'final' : 'draft'}
+        value={pending ?? (row.status === 'final' ? 'final' : 'draft')}
         onValueChange={(next) => {
           if (next === 'final' || next === 'draft') onSetStatus(next)
         }}
@@ -381,15 +365,15 @@ function Comments({
               sizing="small"
               items={COMMENT_RULES}
               value={row.comments_open !== false ? 'open' : 'roles'}
-              disabled={patching}
+              disabled={patching || final}
               onValueChange={(next) => onPatch({ comments_open: next === 'open' })}
             />
             <span className="tw:text-xs" style={{ color: T.textMuted }}>
               {final
-                ? 'Final artifacts take no new comments. Reopen it as a draft to collect feedback.'
+                ? 'Comments are closed while it is final. The choice above applies again if you reopen it as a draft.'
                 : row.comments_open !== false
                   ? 'Anyone who can open it may leave comments.'
-                  : 'Readers can only read. Give people the Commenter role under Sharing to let them comment.'}
+                  : 'Readers can only read. Give people the Commenter role under Access to let them comment.'}
             </span>
           </div>
           <Switch
@@ -510,6 +494,7 @@ export function ArtifactDrawer({
   settingsHref,
   busy,
   patching,
+  statusPending,
   inSheet = false,
   onClose,
   onWatch,
@@ -580,6 +565,11 @@ export function ArtifactDrawer({
               </a>
             </Button>
           )}
+          {trashed && canEdit && (
+            <Button type="button" variant="primary" size="small" onClick={onRestore}>
+              Restore
+            </Button>
+          )}
           {!trashed && (
             <Tooltip
               tooltip={
@@ -590,23 +580,16 @@ export function ArtifactDrawer({
               <Toggle
                 size="small"
                 variant="ghost"
-                aria-label="Watch"
+
                 pressed={watching}
                 disabled={busy}
                 onPressedChange={onWatch}
                 icon={<Eye aria-hidden size={16} />}
               >
-                {watching ? 'Watching' : null}
+                {watching ? 'Watching' : 'Watch'}
               </Toggle>
             </Tooltip>
           )}
-          <Tooltip tooltip="Full settings" triggerAsChild>
-            <Button asChild variant="invisible" size="small">
-              <a href={settingsHref} aria-label="Full settings">
-                <SettingsIcon aria-hidden size={16} />
-              </a>
-            </Button>
-          </Tooltip>
           <DropdownMenu>
             <DropdownMenu.Trigger asChild>
               <Button type="button" variant="invisible" size="small" aria-label="More actions">
@@ -618,11 +601,8 @@ export function ArtifactDrawer({
                 <DropdownMenu.Item onSelect={onCopyLink}>Copy link</DropdownMenu.Item>
               )}
               <DropdownMenu.Item asChild>
-                <a href={settingsHref}>Open full settings</a>
+                <a href={settingsHref}>{settingsLabel(row)}</a>
               </DropdownMenu.Item>
-              {canEdit && trashed && (
-                <DropdownMenu.Item onSelect={onRestore}>Restore</DropdownMenu.Item>
-              )}
               {canEdit && !trashed && (
                 <>
                   <DropdownMenu.Separator />
@@ -663,21 +643,24 @@ export function ArtifactDrawer({
 
       <dl aria-label="Properties" style={PROPERTY_GRID}>
         <Property label="Status">
-          <StatusValue row={row} canEdit={canEdit} onSetStatus={onSetStatus} />
+          <StatusValue
+            row={row}
+            canEdit={canEdit}
+            pending={statusPending}
+            onSetStatus={onSetStatus}
+          />
         </Property>
         <Property label="Owner">{ownerName(row, me)}</Property>
         {agent && (
           <Property label="Made by">
             {agent}
-            <span style={{ color: T.textMuted }}>
-              {isMine(row, me) ? ', your agent' : `, ${ownerName(row, me)}’s agent`}
-            </span>
+            <span style={{ color: T.textMuted }}>, {agentOwner(row, me)}</span>
           </Property>
         )}
         <Property label="Data">
           <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-x-2">
             {dataText(row)}
-            {canEdit && row.data_mode && row.data_mode !== 'none' && (
+            {canEdit && !trashed && row.data_mode && row.data_mode !== 'none' && (
               <ButtonInline asChild>
                 <a href={`${settingsHref}#pd-data`}>Settings</a>
               </ButtonInline>
@@ -693,7 +676,12 @@ export function ArtifactDrawer({
               Your tags
             </dt>
             <dd ref={tagsRef} className="tw:min-w-0" style={{ margin: 0 }}>
-              <TagsField value={row.my_tags ?? []} tagCounts={tagCounts} onChange={onSetTags} />
+              <TagsField
+                key={row.id}
+                value={row.my_tags ?? []}
+                tagCounts={tagCounts}
+                onChange={onSetTags}
+              />
             </dd>
           </>
         )}
@@ -712,9 +700,13 @@ export function ArtifactDrawer({
           className="tw:text-sm tw:font-semibold"
           style={{ color: T.text, margin: 0 }}
         >
-          {canShare ? 'Sharing' : 'Who has access'}
+          Access
         </h3>
-        {canShare ? (
+        {trashed ? (
+          <span className="tw:text-sm" style={{ color: T.textMuted }}>
+            It is in the trash. Restore it to change who can open it.
+          </span>
+        ) : canShare ? (
           <ArtifactSharing key={row.id} api={api} row={row} me={me} onChanged={onSharingChanged} />
         ) : (
           <ReaderAccess row={row} me={me} groups={groups.data ?? []} />

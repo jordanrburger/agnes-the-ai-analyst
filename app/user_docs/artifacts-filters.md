@@ -85,22 +85,27 @@ watch the eye sits on a filled background; select it again to stop.
 ## Details beside the list
 
 Select a row to see its details beside the list without leaving it. The bar
-at the top opens the artifact in a new tab, watches it (the eye stays filled
-while you watch), opens its full settings page (the gear) and, under **⋯**,
-copies its link or moves it to the trash. Below come the title (rename it if
+at the top opens the artifact in a new tab, watches it (**Watch** turns into
+**Watching** while you do) and, under **⋯**, copies its link, opens its
+settings page (or its full page, if you cannot change it) or moves it to
+the trash. Below come the title (rename it if
 you can edit it), the version and when it was last edited, and the summary.
 
 Then one line per property: **Status** (switch between draft and final),
 **Owner**, the agent that made it, **Data** (static or live, and for live data
 whether each reader sees their own), when it was created, and **Your tags**.
-Remove a tag with its ×, and **Undo** brings it back; the **+** opens a list of
-the tags you use, most used first, where you tick tags on or off, type to find
-one, or create a new one. Only you see your tags.
+Remove a tag with its ×, and **Undo** brings it back; **Add tag** opens a list
+of the tags you use, most used first, with a check beside the ones on this
+artifact. Select a tag to put it on or take it off. Typing narrows the list to
+tags not on it yet, so Enter adds the first match, and **Create tag** at the
+end of the list makes a new one. Only you see your tags.
 
-**Sharing** is where the owner, or an admin, decides who can open the
+**Access** is where the owner, or an admin, decides who can open the
 artifact. **Who can open it** chooses between only the people and groups
 listed, everyone signed in to {{ brand }}, or anyone with the link; making it
-public asks you first, and a public link can ask for a password. Under
+public asks you first, and a public link can ask for a password. Changing who
+can open it, or the people and groups below, says what it did and can be
+undone. Under
 **People and groups**, add a person or one of your groups and give each one a
 role: **Reader** opens it, **Commenter** also comments, **Editor** also changes
 it and its settings. While everyone who can open it may comment, a Reader can
@@ -113,6 +118,8 @@ the owner, you see how you got access and who can change it.
 about, a link to reply, and a link to review mode for the rest. If you can
 edit the artifact, you choose there who can comment (everyone who can open
 it, or only Commenters and Editors) and whether everyone sees all comments.
+A final artifact takes no new comments, so the choice is locked until you
+reopen it as a draft.
 **For readers** counts how many people open it and lets readers ask
 {{ brand }} about it where your instance offers that. **Versions** lists the
 latest versions. Presentation, reminders, webhooks and the details of live
@@ -122,17 +129,20 @@ the same list with the details still open.
 Press Escape or the close button to hide the details. On a narrow screen the
 details slide in over the list.
 
-The **⋯** menu on a row offers the same actions, plus **Edit tags…**, which
+The **⋯** menu on a row offers the same actions as the details, plus **Edit tags…**, which
 opens the details with the tag list ready, and **Share…**, which opens them at
-the sharing controls. **Add tag…** on the bar for ticked rows uses the same
+**Access**. **Add tag…** on the bar for ticked rows uses the same
 tag list. In a tag's own list, that tag is shown first on every row.
 
 ## Working on several at once
 
 Tick the boxes at the start of the rows, or the box in the header to tick
-every row shown. A bar above the list then marks them final or draft, adds a
-tag, watches them or moves them to the trash. Artifacts you are not allowed to
-change are skipped, and the message afterwards says how many.
+every row shown. A bar above the list then marks them final or reopens them as
+drafts, adds a tag, watches them or moves them to the trash; in **Trash** it
+restores them. Actions that need edit rights appear only when you can edit at
+least one of the ticked artifacts, and an action that cannot apply to any of
+them is greyed out. Artifacts you are not allowed to change are skipped, and
+the message afterwards says how many.
 
 ## Keyboard
 

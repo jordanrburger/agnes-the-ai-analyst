@@ -114,8 +114,28 @@ describe('sharing', () => {
           409,
         ),
       ),
-    ).toBe('Live data account too narrow. Remove that group.')
+    ).toMatch(/^The account that fetches its live data/)
+    expect(
+      shareErrorText(
+        new ApiError(
+          JSON.stringify({ error: 'something_new', message: 'not allowed', hint: 'Try later.' }),
+          409,
+        ),
+      ),
+    ).toBe('Not allowed. Try later.')
     expect(shareErrorText(new ApiError('boom', 500))).toBe('Sharing could not be saved. Try again.')
+    expect(
+      shareErrorText(
+        new ApiError(
+          JSON.stringify({
+            error: 'audience_exceeded',
+            uncovered_groups: [{ group_id: 'g1', name: 'Partners' }],
+            uncovered_people_count: 2,
+          }),
+          409,
+        ),
+      ),
+    ).toMatch(/cannot serve Partners and 2 people shared with directly\./)
   })
 
   it('changes who can open the link in the same order as the settings page', () => {
@@ -181,7 +201,9 @@ describe('sharing', () => {
     expect(rolesNote('public', false)).toBe(
       'Anyone with the link can already open it. Add someone here to let them comment or edit.',
     )
-    expect(levelItems(true)[1]?.hint).toBe('Same as Reader while everyone may comment')
+    expect(levelItems(true)[1]?.hint).toBe('Same as Reader while everyone can comment')
+    expect(levelItems(true, true)[0]?.hint).toBe('Opens it')
+    expect(rolesNote('everyone', true, true)).not.toMatch(/and comment/)
     expect(levelItems(false)[0]?.hint).toBe('Opens it')
   })
 

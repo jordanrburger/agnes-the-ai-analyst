@@ -34,13 +34,19 @@ export const LEVEL_LABELS: Record<ShareLevel, string> = {
   manage: 'Editor',
 }
 
-export function levelItems(commentsOpen: boolean): SelectItem[] {
+export function levelItems(commentsOpen: boolean, final = false): SelectItem[] {
+  if (final)
+    return [
+      { value: 'read', label: 'Reader', hint: 'Opens it' },
+      { value: 'contribute', label: 'Commenter', hint: 'Also comments once it is a draft' },
+      { value: 'manage', label: 'Editor', hint: 'Also changes it and its settings' },
+    ]
   return [
     { value: 'read', label: 'Reader', hint: commentsOpen ? 'Opens and comments' : 'Opens it' },
     {
       value: 'contribute',
       label: 'Commenter',
-      hint: commentsOpen ? 'Same as Reader while everyone may comment' : 'Opens and comments',
+      hint: commentsOpen ? 'Same as Reader while everyone can comment' : 'Opens and comments',
     },
     { value: 'manage', label: 'Editor', hint: 'Also changes it and its settings' },
   ]
@@ -58,9 +64,17 @@ const REACH_HELP: Record<Reach, string> = {
   public: 'Anyone with the link can open it without signing in.',
 }
 
-export function rolesNote(reach: Reach, commentsOpen: boolean): string | null {
+const REACH_DONE: Record<Reach, string> = {
+  shared: 'Only the people and groups below can open it now',
+  everyone: 'Everyone signed in can open it now',
+  public: 'Anyone with the link can open it now',
+}
+
+export function rolesNote(reach: Reach, commentsOpen: boolean, final = false): string | null {
   if (reach === 'shared') return null
   const who = reach === 'public' ? 'Anyone with the link' : 'Everyone signed in'
+  if (final)
+    return `${who} can already open it. Add someone here to make them an editor, or a commenter for when it is a draft again.`
   return commentsOpen
     ? `${who} can already open it and comment. Add someone here only to make them an editor.`
     : `${who} can already open it. Add someone here to let them comment or edit.`
@@ -184,6 +198,25 @@ const SHARE_ERRORS: Record<string, string> = {
     'The account that fetches its live data cannot serve everyone you chose. Remove some of them, or switch live data to each reader’s own access on the full settings page.',
 }
 
+function names(list: unknown): string[] {
+  if (!Array.isArray(list)) return []
+  return list
+    .map((item) =>
+      item && typeof item === 'object' ? (item as Record<string, unknown>).name : undefined,
+    )
+    .filter((name): name is string => typeof name === 'string' && name.trim() !== '')
+}
+
+export function audienceGap(detail: Record<string, unknown>): string {
+  const who = [...names(detail.uncovered_groups), ...names(detail.uncovered_people)]
+  const count = Number(detail.uncovered_people_count ?? 0)
+  if (!names(detail.uncovered_people).length && count > 0)
+    who.push(count === 1 ? '1 person shared with directly' : `${count} people shared with directly`)
+  if (detail.owner_uncovered === true) who.push('the owner')
+  if (who.length <= 1) return who.join('')
+  return `${who.slice(0, -1).join(', ')} and ${who[who.length - 1]}`
+}
+
 export function shareErrorText(error: unknown): string {
   const message = error instanceof Error ? error.message : ''
   let detail: Record<string, unknown> | string = message
@@ -200,6 +233,12 @@ export function shareErrorText(error: unknown): string {
     const email = typeof detail === 'object' && typeof detail.email === 'string' ? detail.email : ''
     return email ? `There is no account for ${email}.` : 'There is no account for that person.'
   }
+  if (code === 'audience_exceeded' && typeof detail === 'object') {
+    const who = audienceGap(detail)
+    if (who)
+      return `The account that fetches its live data cannot serve ${who}. Remove them here, or switch live data to each reader’s own access on the full settings page.`
+  }
+  if (SHARE_ERRORS[code]) return SHARE_ERRORS[code]
   if (typeof detail === 'object') {
     const text = [detail.message, detail.hint]
       .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
@@ -207,7 +246,6 @@ export function shareErrorText(error: unknown): string {
       .join(' ')
     if (text) return text
   }
-  if (SHARE_ERRORS[code]) return SHARE_ERRORS[code]
   if (error instanceof ApiError && error.status >= 500)
     return 'Sharing could not be saved. Try again.'
   return 'Sharing could not be saved.'
@@ -547,7 +585,7 @@ export function ArtifactSharing({
       action,
     }: {
       artifactId: string
-      action: { from: Reach; to: Reach } | { password: string | null }
+      action: { from: Reach; to: Reach; undo?: boolean } | { password: string | null }
     }) => {
       if ('password' in action) {
         if (action.password === null) await api.clearPassword(artifactId)
@@ -561,6 +599,26 @@ export function ArtifactSharing({
     },
     onMutate: () => setError(null),
     onError: (e) => setError(shareErrorText(e)),
+    onSuccess: (_d, { artifactId, action }) => {
+      if (!('from' in action)) return
+      if (action.undo) {
+        toast.success('Change undone', { id: `reach-undo-${artifactId}` })
+        return
+      }
+      toast.success(REACH_DONE[action.to], {
+        id: `reach-${artifactId}`,
+        action: {
+          label: 'Undo',
+          onClick: () =>
+            action.from === 'public'
+              ? setConfirmPublic(true)
+              : link.mutate({
+                  artifactId,
+                  action: { from: action.to, to: action.from, undo: true },
+                }),
+        },
+      })
+    },
     onSettled: () => onChanged(),
   })
 
@@ -577,8 +635,9 @@ export function ArtifactSharing({
   const busy = save.isPending || link.isPending || trashed
   const reach = reachOf(row)
   const commentsOpen = row.comments_open !== false
-  const roles = levelItems(commentsOpen)
-  const note = rolesNote(reach, commentsOpen)
+  const final = row.status === 'final'
+  const roles = levelItems(commentsOpen, final)
+  const note = rolesNote(reach, commentsOpen, final)
   const change = (c: ShareChange, done: string, undo?: ShareChange) =>
     save.mutate({ artifactId: row.id, change: c, done, undo })
 
@@ -680,7 +739,7 @@ export function ArtifactSharing({
             <Combobox<Candidate, CandidateGroup>
               key={pickerKey}
               sizing="small"
-              placeholder="Add a person or group"
+              placeholder="Search people or groups to add"
               disabled={busy}
               items={pickerItems}
               value={null}
@@ -848,8 +907,7 @@ export function ArtifactSharing({
         busy={save.isPending}
         onCancel={() => setConfirmRemove(null)}
         onConfirm={() => {
-          if (confirmRemove)
-            change({ kind: 'remove-group', id: confirmRemove.id }, `Removed ${confirmRemove.name}`)
+          if (confirmRemove) change({ kind: 'remove-group', id: confirmRemove.id }, 'Group removed')
           setConfirmRemove(null)
         }}
       />
