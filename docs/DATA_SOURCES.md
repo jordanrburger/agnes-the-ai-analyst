@@ -300,8 +300,10 @@ Every BigQuery path resolves the data project the same way:
 the billing project (the connection's `billing_project`, else
 `data_source.bigquery.billing_project`, else the data project). A write that
 changes either (a default BigQuery connection created, edited, promoted or
-deleted, or a settings or setup-wizard save while no default connection
-exists) queues a rebuild of the BigQuery extract. Until it lands, every read
+deleted, or a settings or setup-wizard save that changes a value the
+resolution reads, including `data_source.bigquery.billing_project` under a
+default connection that names no `billing_project` of its own) queues a
+rebuild of the BigQuery extract. Until it lands, every read
 connection, the long-lived DuckLake reader included, compares the project the
 extract attaches with the resolved data project on each read and withholds the
 service BigQuery source while they differ: a query on a BigQuery service view

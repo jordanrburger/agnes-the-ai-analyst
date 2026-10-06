@@ -67,6 +67,11 @@
   table or appears in the answer. A policy that fails on a table the caller
   is not granted answers like any table they cannot read
   (`403 bq_path_access_denied` for a BigQuery path).
+- **A direct BigQuery path to a table that any registered row puts under an
+  access policy is refused for a non-admin** (`403 bq_path_policied`), even
+  when the policied row is one the caller is not granted and they hold a
+  grant on an unpolicied row over the same table. The refusal names only a
+  row the caller is granted; query that registered name instead.
 
 ### Internal
 - No Alembic revision. The chat-session binding helpers live in
