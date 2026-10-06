@@ -191,12 +191,12 @@
       const asks = st.canChat ? st.asks || [] : [];
       if (asks.length) groups.push({ label: st.askLabel, rows: asks.map((a) => askRow(a.text, a.label, st.askLabel)) });
       const recent = chats.filter((s) => !s.unattended).slice(0, 5).map(chatRow);
-      if (recent.length) groups.push({ label: "Recent chats", rows: recent });
+      if (recent.length) groups.push({ label: "Recent chats", rows: recent, tagless: true });
       const home = st.admin ? "Admin" : "Page";
       const primary = (st.pages || [])
         .filter((p) => p.where === home && !p.offnav && p.label.indexOf("›") === -1)
         .map(pageRow);
-      if (primary.length) groups.push({ label: "Go to", rows: primary });
+      if (primary.length) groups.push({ label: "Go to", rows: primary, tagless: true });
       return groups;
     }
     const pageHits = titleFirst(
@@ -208,7 +208,7 @@
     ).slice(0, 6);
     if (pageHits.length) groups.push({ label: "Pages", rows: pageHits });
     const chatHits = titleFirst(chats.filter((s) => matches(s.title, terms)).map(chatRow), query).slice(0, 5);
-    if (chatHits.length) groups.push({ label: "Chats", rows: chatHits });
+    if (chatHits.length) groups.push({ label: "Chats", rows: chatHits, tagless: true });
     const agentHits = titleFirst(
       (st.agents || [])
         .filter((a) => matches((a.name || "") + " " + (a.description || ""), terms))
@@ -222,7 +222,7 @@
         })),
       query
     ).slice(0, 5);
-    if (agentHits.length) groups.push({ label: "Agents", rows: agentHits });
+    if (agentHits.length) groups.push({ label: "Agents", rows: agentHits, tagless: true });
     const server = st.server || {};
     if (server.query === query) {
       const artifactRows = titleFirst(
@@ -236,7 +236,7 @@
         })),
         query
       );
-      if (artifactRows.length) groups.push({ label: "Artifacts", rows: artifactRows });
+      if (artifactRows.length) groups.push({ label: "Artifacts", rows: artifactRows, tagless: true });
       const libraryRows = titleFirst(
         (server.library || []).map((item) => ({
           key: "library:" + item.row.key,
@@ -491,7 +491,7 @@
           main.appendChild(sub);
         }
         el.appendChild(main);
-        if (row.where) {
+        if (row.where && !group.tagless) {
           const where = document.createElement("span");
           where.className = "agnes-search-row-where";
           where.textContent = row.where;

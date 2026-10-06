@@ -32,7 +32,7 @@ def _groups(query: str, **state) -> list[dict]:
         + json.dumps(query)
         + ", "
         + json.dumps(st)
-        + ");\nconsole.log(JSON.stringify(out.map((g) => ({label: g.label, typed: !!g.typed, lead: !!g.lead, rows: g.rows.map((r) => ({title: r.title, href: r.href, ask: !!r.ask}))}))));"
+        + ");\nconsole.log(JSON.stringify(out.map((g) => ({label: g.label, typed: !!g.typed, lead: !!g.lead, tagless: !!g.tagless, rows: g.rows.map((r) => ({title: r.title, href: r.href, ask: !!r.ask}))}))));"
     )
     out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
@@ -351,3 +351,11 @@ def test_an_older_search_cannot_write_into_a_newer_one():
     settled = run.split("Promise.allSettled", 1)[1]
     assert settled.index("if (mine !== generation) return;") < settled.index("server = {")
     assert "&limit=30" in run, "the first Library page held only five rows across every section"
+
+
+def test_a_group_whose_heading_names_the_kind_drops_the_per_row_tag():
+    chats = [{"id": "c1", "title": "Library cleanup", "message_count": 2}]
+    groups = {g["label"]: g for g in _groups("library", chats=chats)}
+    assert groups["Chats"]["tagless"] is True
+    assert groups["Pages"]["tagless"] is False, "pages mix Page, Help, Account and Admin"
+    assert "if (row.where && !group.tagless)" in SEARCH_JS.read_text(encoding="utf-8")
