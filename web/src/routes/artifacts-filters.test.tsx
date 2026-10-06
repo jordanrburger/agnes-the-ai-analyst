@@ -1167,6 +1167,71 @@ describe('ArtifactsFiltersPage', () => {
     })
   })
 
+  it('keeps unsaved changes to a view across tabs and marks the tab', async () => {
+    const user = userEvent.setup()
+    window.localStorage.setItem(
+      'agnes.artifacts-filters.views.u-me',
+      JSON.stringify([
+        {
+          id: 'v1',
+          name: 'Pricing',
+          search: { topic: 'pricing' },
+          display: { group: 'none', hidden: ['created'] },
+        },
+      ]),
+    )
+    const { history } = mount({}, '/artifacts-filters?v=v1&topic=pricing&state=Draft')
+    await screen.findByText('Rough notes')
+    const tabs = screen.getByRole('navigation', { name: 'Views' })
+    expect(
+      within(tabs).getByRole('img', { name: 'Pricing has unsaved changes' }),
+    ).toBeInTheDocument()
+    await user.click(within(tabs).getByRole('link', { name: 'My work' }))
+    await waitFor(() => expect(history.location.search).toBe('?view=mine'))
+    expect(
+      within(tabs).getByRole('img', { name: 'Pricing has unsaved changes' }),
+    ).toBeInTheDocument()
+    await user.click(within(tabs).getByRole('link', { name: /Pricing/ }))
+    await waitFor(() => expect(history.location.search).toContain('state=Draft'))
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await waitFor(() => expect(history.location.search).not.toContain('state=Draft'))
+    expect(within(tabs).queryByRole('img', { name: 'Pricing has unsaved changes' })).toBeNull()
+  })
+
+  it('brings a deleted view back with Undo, and explains a link to a view this browser lacks', async () => {
+    const user = userEvent.setup()
+    window.localStorage.setItem(
+      'agnes.artifacts-filters.views.u-me',
+      JSON.stringify([
+        {
+          id: 'v1',
+          name: 'Pricing',
+          search: { topic: 'pricing' },
+          display: { group: 'none', hidden: ['created'] },
+        },
+      ]),
+    )
+    mount({}, '/artifacts-filters?v=v1&topic=pricing')
+    await screen.findByText('Rough notes')
+    const tabs = screen.getByRole('navigation', { name: 'Views' })
+    await user.click(within(tabs).getByRole('button', { name: 'Edit view Pricing' }))
+    const card = screen.getByRole('region', { name: 'Edit view' })
+    await user.click(within(card).getAllByRole('button', { name: 'Delete view' })[0] as HTMLElement)
+    const dialog = await screen.findByRole('dialog', { name: 'Delete this view?' })
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement))
+    await user.click(within(dialog).getByRole('button', { name: 'Delete view' }))
+    await waitFor(() => expect(within(tabs).queryByRole('link', { name: /Pricing/ })).toBeNull())
+    const note = await screen.findByText('Deleted the view “Pricing”')
+    await user.click(
+      within(note.closest('li') as HTMLElement).getByRole('button', { name: 'Undo' }),
+    )
+    expect(await within(tabs).findByRole('link', { name: /Pricing/ })).toBeInTheDocument()
+    cleanup()
+    window.localStorage.clear()
+    mount({}, '/artifacts-filters?v=gone&topic=pricing')
+    expect(await screen.findByText(/saved view that is not in this browser/)).toBeInTheDocument()
+  })
+
   it('saves the current filters as a view, reopens it, notices changes and deletes it', async () => {
     const user = userEvent.setup()
     const { history } = mount({}, '/artifacts-filters?view=mine&topic=pricing')
@@ -1175,7 +1240,7 @@ describe('ArtifactsFiltersPage', () => {
     const form = screen.getByRole('region', { name: 'New view' })
     const card = screen.getByRole('region', { name: 'New view' })
     expect(
-      within(card).getByRole('button', { name: 'Edit filter — Keyword: pricing' }),
+      within(card).getByRole('button', { name: 'Edit filter — Topic: pricing' }),
     ).toBeInTheDocument()
     await user.type(within(form).getByRole('textbox', { name: 'View name' }), 'Pricing work')
     await user.click(within(form).getByRole('button', { name: 'Create view' }))
@@ -1197,7 +1262,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(within(second).getByRole('alert')).toHaveTextContent('You already have a view called')
     expect(within(second).getByRole('button', { name: 'Create view' })).toBeDisabled()
     await user.click(within(second).getByRole('button', { name: 'Cancel' }))
-    await user.click(screen.getByRole('button', { name: 'Clear Keyword filter' }))
+    await user.click(screen.getByRole('button', { name: 'Clear Topic filter' }))
     expect(await screen.findByRole('button', { name: 'Save view' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => expect(history.location.search).toContain('topic=pricing'))

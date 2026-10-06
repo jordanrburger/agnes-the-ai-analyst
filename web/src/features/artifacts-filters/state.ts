@@ -26,6 +26,7 @@ export type FiltersSearch = {
   q?: string
   watching?: boolean
   tagmatch?: 'any'
+  topicmatch?: 'all'
   v?: string
   sel?: string
   sort?: Sort
@@ -142,6 +143,7 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
     if (joined) out[key] = joined
   }
   if (raw.tagmatch === 'any') out.tagmatch = 'any'
+  if (raw.topicmatch === 'all') out.topicmatch = 'all'
   const v = text(raw.v)
   if (v) out.v = v
   const sel = text(raw.sel)

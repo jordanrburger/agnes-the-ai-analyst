@@ -29,6 +29,8 @@ export type RowFacet = Facet<ArtifactRowData> & { key: FacetKey }
 export interface TagMatch {
   match: FacetMatch
   onMatchChange: (match: FacetMatch) => void
+  topicMatch?: FacetMatch
+  onTopicMatchChange?: (match: FacetMatch) => void
 }
 
 export function rowFacets(
@@ -70,7 +72,15 @@ export function rowFacets(
       label: 'Agent',
       values: (row) => (row.created_by_agent_name ? [row.created_by_agent_name] : []),
     },
-    { key: 'topic', label: 'Keyword', values: (row) => row.all_topics ?? [], multi: true },
+    {
+      key: 'topic',
+      label: 'Topic',
+      values: (row) => row.all_topics ?? [],
+      multi: true,
+      match: tagMatch?.topicMatch ?? 'any',
+      onMatchChange: tagMatch?.onTopicMatchChange,
+      matchLabel: 'Show artifacts with',
+    },
     {
       key: 'access',
       label: 'Access',

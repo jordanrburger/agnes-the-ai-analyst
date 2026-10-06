@@ -49,6 +49,7 @@ import {
   hasViewChanges,
   sameDisplay,
   sameSearch,
+  viewSearch,
   useSavedViews,
   type SavedView,
 } from './Views'
@@ -175,35 +176,47 @@ export function ArtifactsFiltersPage({
   const searchRef = useRef<HTMLInputElement | null>(null)
   const place = placeOf(search)
   const selectedTags = tagsOf(search)
-  const [baseDisplay, setBaseDisplay] = useDisplay()
+  const [baseDisplay, setBaseDisplay] = useDisplay(place)
   const savedViews = useSavedViews(me)
   const activeView = search.v ? savedViews.views.find((v) => v.id === search.v) : undefined
   const unknownView = Boolean(search.v) && !activeView
-  const [viewDisplay, setViewDisplay] = useState<{ id: string; prefs: DisplayPrefs } | null>(null)
-  const display = activeView
-    ? viewDisplay?.id === activeView.id
-      ? viewDisplay.prefs
-      : activeView.display
-    : baseDisplay
+  const [drafts, setDrafts] = useState<
+    Record<string, { search?: FiltersSearch; display?: DisplayPrefs }>
+  >({})
+  const display = activeView ? (drafts[activeView.id]?.display ?? activeView.display) : baseDisplay
   const setDisplay = (next: DisplayPrefs) =>
-    activeView ? setViewDisplay({ id: activeView.id, prefs: next }) : setBaseDisplay(next)
+    activeView
+      ? setDrafts((d) => ({ ...d, [activeView.id]: { ...d[activeView.id], display: next } }))
+      : setBaseDisplay(next)
+  const clearDraft = (id: string | undefined) =>
+    id &&
+    setDrafts((d) => {
+      if (!(id in d)) return d
+      const next = { ...d }
+      delete next[id]
+      return next
+    })
   const viewChanged = activeView
     ? !sameSearch(search, activeView.search) || !sameDisplay(display, activeView.display)
     : hasViewChanges(search)
+  const changedIds = new Set([
+    ...Object.keys(drafts).filter((id) => id !== activeView?.id),
+    ...(activeView && viewChanged ? [activeView.id] : []),
+  ])
+  const leaveView = () => {
+    if (activeView && viewChanged)
+      setDrafts((d) => ({
+        ...d,
+        [activeView.id]: { search: viewSearch(search), display },
+      }))
+  }
   const [editor, setEditor] = useState<
     { mode: 'create' } | { mode: 'edit'; view: SavedView } | null
   >(null)
   const placeTitle = activeView?.name ?? PLACE_TITLES[place]
-  const tagNames = selectedTags.map((t) => `“${t}”`)
-  const tagList =
-    tagNames.length <= 1
-      ? (tagNames[0] ?? '')
-      : `${tagNames.slice(0, -1).join(', ')} ${search.tagmatch === 'any' ? 'or' : 'and'} ${tagNames[tagNames.length - 1]}`
   const placeLede = activeView
     ? (activeView.description ?? `A view you saved, starting from ${PLACE_TITLES[place]}.`)
-    : tagList
-      ? `${PLACE_DESCRIPTIONS[place]} Showing the ones you tagged ${tagList}.`
-      : PLACE_DESCRIPTIONS[place]
+    : PLACE_DESCRIPTIONS[place]
   const sharedPlace = place === 'shared'
   const patch = (next: Partial<FiltersSearch>, options?: { replace?: boolean }) =>
     onSearch({ ...search, ...(unknownView ? { v: undefined } : {}), ...next }, options)
@@ -318,6 +331,9 @@ export function ArtifactsFiltersPage({
     match: search.tagmatch ?? 'all',
     onMatchChange: (match) =>
       patch({ tagmatch: match === 'any' ? 'any' : undefined }, { replace: true }),
+    topicMatch: search.topicmatch ?? 'any',
+    onTopicMatchChange: (match) =>
+      patch({ topicmatch: match === 'all' ? 'all' : undefined }, { replace: true }),
   })
   const selection = selectionOf(search)
   const rows = applyFacets(baseRows, facets, selection)
@@ -342,7 +358,19 @@ export function ArtifactsFiltersPage({
         ? `${total}+`
         : (ofTotal ?? total)
 
-  const setSelection = (next: FacetSelection) => onSearch(withSelection(search, next))
+  const setSelection = (next: FacetSelection) => {
+    const before = search
+    const cleared = appliedCount(next) === 0 && appliedCount(selectionOf(search)) > 0
+    onSearch(withSelection(search, next))
+    if (!cleared) return
+    window.setTimeout(() => {
+      document.querySelector<HTMLElement>('.fbar-filter__btn')?.focus()
+    }, 0)
+    toast.success('Cleared all filters', {
+      id: 'filters-cleared',
+      action: { label: 'Undo', onClick: () => onSearch(before) },
+    })
+  }
 
   const relaxCandidates: { label: string; next: FiltersSearch; total: number }[] = [
     ...facets
@@ -725,18 +753,26 @@ export function ArtifactsFiltersPage({
                 Remove {bestRelax.label}
               </Button>
             )}
-            <Button
-              type="button"
-              variant="outline"
-              size="small"
-              onClick={() =>
-                searchOnly
-                  ? onSearch({ ...search, q: undefined, sort: undefined })
-                  : onSearch(clearFilters(search))
-              }
-            >
-              {searchOnly ? 'Clear search' : 'Clear all filters'}
-            </Button>
+            {search.q && (
+              <Button
+                type="button"
+                variant="outline"
+                size="small"
+                onClick={() => onSearch({ ...search, q: undefined, sort: undefined })}
+              >
+                Clear search
+              </Button>
+            )}
+            {!searchOnly && (
+              <Button
+                type="button"
+                variant="outline"
+                size="small"
+                onClick={() => onSearch(clearFilters(search))}
+              >
+                Clear all filters
+              </Button>
+            )}
           </span>
         ),
       }
@@ -851,8 +887,8 @@ export function ArtifactsFiltersPage({
   ]
   const openView = (view: SavedView) => {
     setEditor(null)
-    setViewDisplay(null)
-    onSearch({ ...view.search, v: view.id })
+    leaveView()
+    onSearch({ ...(drafts[view.id]?.search ?? view.search), v: view.id })
   }
   const viewNote =
     [
@@ -879,7 +915,7 @@ export function ArtifactsFiltersPage({
   const createView = (draft: { name: string; description?: string }) => {
     const { view, stored } = savedViews.create(draft, search, display)
     setEditor(null)
-    setViewDisplay(null)
+    leaveView()
     onSearch({ ...view.search, v: view.id, q: search.q, sel: search.sel })
     focusActiveTab()
     if (stored)
@@ -894,13 +930,13 @@ export function ArtifactsFiltersPage({
   const saveActiveView = () => {
     if (!activeView) return
     savedViews.update(activeView.id, { search, display })
-    setViewDisplay(null)
+    clearDraft(activeView.id)
     onSearch({ ...search, v: activeView.id })
     toast.success(`Updated the view “${activeView.name}”`)
   }
   const resetActiveView = () => {
     if (!activeView) return
-    setViewDisplay(null)
+    clearDraft(activeView.id)
     onSearch({ ...activeView.search, v: activeView.id, q: search.q, sel: search.sel })
   }
   const viewTabs = (
@@ -914,6 +950,7 @@ export function ArtifactsFiltersPage({
       viewHref={(view) => searchHref({ ...view.search, v: view.id })}
       onPlace={(target) => {
         setEditor(null)
+        leaveView()
         onSearch(placeSearch(target))
       }}
       onView={openView}
@@ -922,9 +959,9 @@ export function ArtifactsFiltersPage({
           ? undefined
           : () => setEditor({ mode: 'create' })
       }
-      inlineLimit={narrow || docked ? 0 : width !== null && width >= 1300 ? 2 : 1}
+      changedIds={changedIds}
       compact={docked}
-      alwaysShowEdit={narrow}
+      narrow={narrow}
       onEdit={(view) => setEditor({ mode: 'edit', view })}
     />
   )
@@ -1281,6 +1318,12 @@ export function ArtifactsFiltersPage({
                     )}
                   </span>
                 </div>
+                {unknownView && (
+                  <p className="tw:mb-2 tw:text-sm" style={{ color: T.textSecondary }}>
+                    This link comes from a saved view that is not in this browser, so you see its
+                    filters only. Save it as a view to keep it.
+                  </p>
+                )}
                 <ViewBar
                   editing={editor}
                   takenNames={savedViews.views.map((v) => v.name)}
@@ -1314,7 +1357,7 @@ export function ArtifactsFiltersPage({
                       display,
                     })
                     setEditor(null)
-                    setViewDisplay(null)
+                    clearDraft(editor.view.id)
                     onSearch({ ...search, v: editor.view.id })
                     toast.success(`Saved the view “${draft.name}”`)
                     focusActiveTab()
@@ -1322,12 +1365,21 @@ export function ArtifactsFiltersPage({
                   onDelete={
                     editor?.mode === 'edit'
                       ? () => {
-                          const name = editor.view.name
-                          savedViews.remove(editor.view.id)
+                          const removed = editor.view
+                          const index = savedViews.views.findIndex((v) => v.id === removed.id)
+                          savedViews.remove(removed.id)
                           setEditor(null)
-                          setViewDisplay(null)
-                          onSearch(placeSearch(placeOf(editor.view.search)))
-                          toast.success(`Deleted the view “${name}”`)
+                          clearDraft(removed.id)
+                          onSearch(placeSearch(placeOf(removed.search)))
+                          toast.success(`Deleted the view “${removed.name}”`, {
+                            action: {
+                              label: 'Undo',
+                              onClick: () => {
+                                savedViews.restore(removed, index)
+                                onSearch({ ...removed.search, v: removed.id })
+                              },
+                            },
+                          })
                           focusActiveTab()
                         }
                       : undefined

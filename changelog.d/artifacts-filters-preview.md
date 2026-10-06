@@ -4,7 +4,7 @@
   Watching, All on instance for admins, then Design systems and Trash) sit
   above one list of artifacts. Above the list: a search box that filters as
   you type, the Library's Filter menu (press F) for tags, status, live data,
-  owner, agent, keyword, access, last edited and open comments, with several
+  owner, agent, topic, access, last edited and open comments, with several
   values per filter and a count on each, and a Sort that always shows the
   order in use. Design systems opens inside the page, with
   a side panel to create one and, for admins, the starter set. Like the
@@ -45,7 +45,11 @@
   Reset, Save as new view and Save view in the filter bar, and creating or
   editing a view turns that bar into the view itself, with its name and
   description above the filters it keeps. A small pencil on the open view's
-  tab, shown on hover, edits or deletes it.
+  tab, shown on hover, edits or deletes it, with Undo after a delete. Changes
+  to a view survive switching tabs and mark the tab with a dot, each built-in
+  tab keeps its own display choices, the tab strip measures what fits and pins
+  its menu and utilities, and on a phone one menu holds every view. The
+  Keyword filter is now called Topic and, like Tags, can match any or all.
   Saved views stay in the browser for this preview.
 
 ### Changed

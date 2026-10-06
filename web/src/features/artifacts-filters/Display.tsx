@@ -80,30 +80,35 @@ export function parseDisplay(value: unknown): DisplayPrefs {
   return { group, hidden }
 }
 
-export function readDisplay(): DisplayPrefs {
+function storageKey(place: string): string {
+  return place === 'all' ? STORAGE_KEY : `${STORAGE_KEY}.${place}`
+}
+
+export function readDisplay(place = 'all'): DisplayPrefs {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
+    const raw = window.localStorage.getItem(storageKey(place))
     return raw ? parseDisplay(JSON.parse(raw)) : DEFAULT_DISPLAY
   } catch {
     return DEFAULT_DISPLAY
   }
 }
 
-function writeDisplay(prefs: DisplayPrefs) {
+function writeDisplay(place: string, prefs: DisplayPrefs) {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs))
+    window.localStorage.setItem(storageKey(place), JSON.stringify(prefs))
   } catch {
     return
   }
 }
 
-export function useDisplay(): [DisplayPrefs, (next: DisplayPrefs) => void] {
-  const [prefs, setPrefs] = useState<DisplayPrefs>(readDisplay)
+export function useDisplay(place: string): [DisplayPrefs, (next: DisplayPrefs) => void] {
+  const [state, setState] = useState(() => ({ place, prefs: readDisplay(place) }))
+  const prefs = state.place === place ? state.prefs : readDisplay(place)
   return [
     prefs,
     (next) => {
-      setPrefs(next)
-      writeDisplay(next)
+      setState({ place, prefs: next })
+      writeDisplay(place, next)
     },
   ]
 }

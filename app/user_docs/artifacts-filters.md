@@ -43,9 +43,18 @@ cannot be saved as views.
 
 Change a saved view's filters, sort or display and **Reset**, **Save as new
 view** and **Save view** appear in the filter bar: put it back as it was, keep
-the changes as a second view, or update this one. Point at the open view's tab
+the changes as a second view, or update this one. If you move to another tab
+first, the changes wait for you, and a dot on the view's tab marks it as
+changed until you save or reset it. Point at the open view's tab
 and a small pencil appears: it opens the same bar to rename the view, change
-its description or filters and **Save view**, or **Delete view**. Saved views
+its description or filters and **Save view**, or **Delete view**; **Undo** in
+the message brings a deleted view back. When tabs do not fit,
+the rest wait in the **more** menu after them, built-in tabs included; when
+the open view is in there, the menu is highlighted and offers to edit it.
+On a phone, one menu holds every view, Design systems and Trash.
+Display choices on the built-in tabs belong to each tab, so grouping My work
+does not regroup All I can see. A link to a saved view opened in a browser
+that does not have it shows its filters and says so. Saved views
 are yours alone and, for now, stay in the browser you made them in.
 
 ## Search, filters and sort
@@ -56,16 +65,19 @@ document, the matching passage is shown under the title.
 
 **Filter** (or press F) works like the filter on the [Library](/library). It
 lists the things you can filter by: **Tags** (your own), **Status** (draft
-or final), **Data** (live or static), **Owner**, **Agent**, **Keyword** (the
-topics {{ brand }} picks out of each artifact), **Access** (private, selected
+or final), **Data** (live or static), **Owner**, **Agent**, **Topic** (the
+topics {{ brand }} picks out of each artifact, shared by everyone, unlike your
+tags), **Access** (private, selected
 people, everyone or a public link), **Edited** (today, the last 7 or 30 days,
 or older) and **Comments**. Pick one to see its values and how many artifacts
 each would show with your other filters; values that would show nothing are
 left out. Tick as many as you like. Several values of one filter show artifacts
 that match any of them; several filters show only artifacts that match all of
-them. **Tags** is the exception: ticking several shows only artifacts that
-carry all of them, and **Any** at the top of the tag list switches it to
-artifacts that carry any of them. Each filter you use appears as a chip under
+them. **Tags** and **Topic** can also ask for all of the ticked values: a
+switch at the top of their list chooses between **Any** and **All**. Tags start
+on **All**, topics on **Any**, and the chip says which, such as "Tags, all of:
+board, q3". **Clear all** removes every filter at once, and **Undo** in the
+message that follows brings them back. Each filter you use appears as a chip under
 the search box, such as "Owner: You, Priya Raman" or "Tags, all of: board,
 q3". Select a chip to change its values, its × to remove it, or **Clear
 all**.
