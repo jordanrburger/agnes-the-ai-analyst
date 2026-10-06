@@ -195,6 +195,14 @@
     return p;
   }
 
+  function signsInPerUser() {
+    return draft.auth_method === 'oauth';
+  }
+
+  function sourceScope() {
+    return signsInPerUser() ? 'per_user' : draft.scope;
+  }
+
   /* A stable host, so a landed turn or a keystroke can repaint the progress
      line alone — re-rendering the panel would rebuild the form under whatever
      field has focus. */
@@ -222,7 +230,7 @@
       { key: 'endpoint', label: 'where it lives', known: endpoint },
       { key: 'auth', label: 'how it authenticates', known: auth },
       { key: 'name', label: 'a name', known: !!(draft.name || '').trim() },
-      { key: 'tools', label: 'which tools to expose', known: !!draft.introspected },
+      { key: 'tools', label: 'which tools to expose', known: !!draft.introspected || signsInPerUser() },
     ];
   }
 
@@ -612,7 +620,7 @@
     (draft.tools || []).forEach(function (t) { shownNames[t.name] = true; });
 
     postJson(SOURCES_API + '/' + encodeURIComponent(id), {
-      name: draft.name.trim(), scope: draft.scope,
+      name: draft.name.trim(), scope: sourceScope(),
       transport: draft.transport,
       url: draft.transport === 'stdio' ? null : draft.url.trim(),
       command: draft.transport === 'stdio' ? draft.command.trim() : null,
@@ -710,7 +718,7 @@
     if (editing) return saveEdit();
     saving = true; saveErr = null;
     render();
-    var body = Object.assign({ name: draft.name.trim(), enabled: true, scope: draft.scope },
+    var body = Object.assign({ name: draft.name.trim(), enabled: true, scope: sourceScope() },
                              connectionPayload());
     var step = savedId
       ? Promise.resolve({ id: savedId })
@@ -744,6 +752,7 @@
       })
       .then(function () {
         if (!draft.groups.length) return null;
+        if (signsInPerUser() && !enabledTools().length) return null;
         return Promise.all(draft.groups.map(function (g) {
           return grantGroup(savedId, g);
         })).catch(function (e) {
@@ -821,6 +830,7 @@
 
   function canSave() {
     if (!nameOk(draft.name)) return false;
+    if (signsInPerUser()) return draft.transport !== 'stdio' && !!draft.url.trim();
     if (!draft.introspected) return false;   // a source with no tools exposes nothing
     return draft.transport === 'stdio' ? !!draft.command.trim() : !!draft.url.trim();
   }
@@ -834,6 +844,9 @@
       return 'The name becomes a database identifier: letters, digits and underscores only, ' +
         'starting with a letter. Try "' + (toIdentifier(draft.name) || 'acme_crm') + '".';
     }
+    if (signsInPerUser() && draft.transport === 'stdio') {
+      return 'OAuth sign-in needs an HTTP or SSE endpoint — a stdio server cannot redirect a browser.';
+    }
     if (draft.transport === 'stdio') {
       if (!draft.command.trim()) return 'Add the command to run first.';
     } else if (!draft.url.trim()) {
@@ -841,7 +854,7 @@
     }
     /* Registering before checking produced a source with no tools: enabled,
        granted, and unable to answer anything. */
-    if (!draft.introspected) {
+    if (!draft.introspected && !signsInPerUser()) {
       return 'Check the connection first — until Agnes has read the tool list there is nothing to register.';
     }
     return '';
@@ -1044,6 +1057,14 @@
   }
 
   function toolsBody() {
+    if (signsInPerUser() && !draft.introspected) {
+      return '<div class="ag-slot">' +
+          '<p class="ag-slot-head">Listed after the first sign-in.</p>' +
+          '<p class="ag-slot-body">This server answers only to a signed-in account, so Agnes cannot read ' +
+          'its tools before it exists. Register it, set up sign-in on the source page, connect your own ' +
+          'account there and its tools are listed for you to switch on.</p>' +
+        '</div>';
+    }
     var check = '<button type="button" class="ag-addrow" data-mcp-check' +
       (checking ? ' disabled' : '') + '>' +
       (checking ? 'Connecting…' : (draft.introspected ? 'Check again' : '+ Check connection')) + '</button>';
@@ -1106,6 +1127,13 @@
   }
 
   function accessBody() {
+    if (signsInPerUser() && !draft.introspected) {
+      return '<div class="ag-slot">' +
+          '<p class="ag-slot-head">Granted once its tools are listed.</p>' +
+          '<p class="ag-slot-body">A grant gives a group this source\'s tools, and there are none to give ' +
+          'until someone has signed in. Grant groups on the source page after that.</p>' +
+        '</div>';
+    }
     var rows = draft.groups.length
       ? '<div class="ag-rows">' + draft.groups.map(function (g) {
           return '<div class="ag-row">' +
@@ -1124,7 +1152,7 @@
   }
 
   function toolSummary() {
-    if (!draft.introspected) return 'not checked';
+    if (!draft.introspected) return signsInPerUser() ? 'after sign-in' : 'not checked';
     return enabledTools().length + ' of ' + draft.tools.length;
   }
 
