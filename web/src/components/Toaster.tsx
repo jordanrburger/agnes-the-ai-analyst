@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-export type ToastKind = 'success' | 'error' | ''
+export type ToastKind = 'success' | 'warning' | 'error' | ''
 interface Toast {
   id: number
   kind: ToastKind

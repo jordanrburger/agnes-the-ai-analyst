@@ -2036,7 +2036,11 @@ def register_foundation_tools(
         (a subset of pending, not an addition); `chain`: `balance_usd`, `error`
         and `observed_at` (a separate live read, null when unknown);
         `reconciliation`: `status`, `checked_at`, `cursor_block`,
-        `halted_reason`; `settled_today_usd`/`settled_month_usd` by
+        `halted_reason`, `checked_through` (time of the last block read),
+        `failure` (why the last scan failed: `provider_refused_range`,
+        `provider_capacity_insufficient`, `provider_unavailable`,
+        `not_configured` or `other`; null after a successful scan) and
+        `failed_at`; `settled_today_usd`/`settled_month_usd` by
         reservation date (`period_basis`), `timezone` UTC; `last_deposit`;
         `low_balance_threshold_usd`; `action_items` (live conditions, then
         every unresolved notice of a condition or an investigation, any age)
@@ -2149,7 +2153,10 @@ def register_foundation_tools(
         `reconciled_through` reaches its end; until then its figures are "to
         date"); `recorded_basis_entries` counts entries dated only by when
         they were recorded. `current` is the position now with its own
-        `as_of`, the reconciliation lag and the last reconciled block.
+        `as_of`, the reconciliation lag and the last reconciled block, with
+        `checked_through` (time of that block), `scan_failure` (why the last
+        scan failed, a short code, null after a successful scan) and
+        `scan_failed_at`.
         `unreconciled_difference_usd` (chain minus ledger) is null unless
         reconciliation is current, with the reason in
         `unreconciled_difference_unknown_reason`; pending purchases and

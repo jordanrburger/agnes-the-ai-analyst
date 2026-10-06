@@ -32960,6 +32960,18 @@
             ],
             "title": "Chain Observed At"
           },
+          "checked_through": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked Through"
+          },
           "halted_reason": {
             "anyOf": [
               {
@@ -33034,6 +33046,36 @@
             ],
             "title": "Scan Checked At"
           },
+          "scan_failed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Failed At"
+          },
+          "scan_failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "provider_refused_range",
+                  "provider_capacity_insufficient",
+                  "provider_unavailable",
+                  "not_configured",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Failure"
+          },
           "signed_count": {
             "title": "Signed Count",
             "type": "integer"
@@ -33087,7 +33129,10 @@
           "reconciled_through_block",
           "scan_checked_at",
           "reconciliation_status",
-          "halted_reason"
+          "halted_reason",
+          "checked_through",
+          "scan_failure",
+          "scan_failed_at"
         ],
         "title": "ReconciliationCurrent",
         "type": "object"
@@ -33256,6 +33301,18 @@
             ],
             "title": "Checked At"
           },
+          "checked_through": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked Through"
+          },
           "cursor_block": {
             "anyOf": [
               {
@@ -33266,6 +33323,36 @@
               }
             ],
             "title": "Cursor Block"
+          },
+          "failed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed At"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "provider_refused_range",
+                  "provider_capacity_insufficient",
+                  "provider_unavailable",
+                  "not_configured",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
           },
           "halted_reason": {
             "anyOf": [
@@ -33292,7 +33379,10 @@
           "status",
           "checked_at",
           "cursor_block",
-          "halted_reason"
+          "halted_reason",
+          "checked_through",
+          "failure",
+          "failed_at"
         ],
         "title": "ReconciliationState",
         "type": "object"
@@ -116966,7 +117056,7 @@
     },
     "/api/v1/wallet/finance/reconciliation": {
       "get": {
-        "description": "Reconcile the Agent Wallet for a period by chain date, next to its current position.\n\n`period` is history: opening + deposits \u2212 settled outflows \u2212 unexplained outflows + adjustments = closing,\ndated by the block that moved the cash; `recorded_basis_entries` counts entries dated only by when they were\nrecorded. A figure without data is null, never zero. `period` never contains current pending:\n`period.as_of` is when it was read. `complete` is true only once the period has ended and reconciliation has\nread the chain through its end (`reconciled_through`, the time of the last block read, is at or after `until`);\nuntil then the period is \"to date\", and `bridge.reserved_in_settled_after_usd` and\n`bridge.reserved_in_still_pending_usd` change with time and are as of `period.as_of`. All bounds are returned\nin UTC. `current` is always now: the ledger position from one snapshot, the live chain balance with its own\nobservation time, and how far reconciliation has got (`reconciled_through_block` with `scan_checked_at`).\n`unreconciled_difference_usd` (chain minus ledger) is given only while reconciliation is current; otherwise it is\nnull and `unreconciled_difference_unknown_reason` says why. While purchases are pending or a deposit has not been\nread yet, a non-zero difference is expected and is not money gone missing.",
+        "description": "Reconcile the Agent Wallet for a period by chain date, next to its current position.\n\n`period` is history: opening + deposits \u2212 settled outflows \u2212 unexplained outflows + adjustments = closing,\ndated by the block that moved the cash; `recorded_basis_entries` counts entries dated only by when they were\nrecorded. A figure without data is null, never zero. `period` never contains current pending:\n`period.as_of` is when it was read. `complete` is true only once the period has ended and reconciliation has\nread the chain through its end (`reconciled_through`, the time of the last block read, is at or after `until`);\nuntil then the period is \"to date\", and `bridge.reserved_in_settled_after_usd` and\n`bridge.reserved_in_still_pending_usd` change with time and are as of `period.as_of`. All bounds are returned\nin UTC. `current` is always now: the ledger position from one snapshot, the live chain balance with its own\nobservation time, and how far reconciliation has got (`reconciled_through_block` with `scan_checked_at`).\n`unreconciled_difference_usd` (chain minus ledger) is given only while reconciliation is current; otherwise it is\nnull and `unreconciled_difference_unknown_reason` says why. While purchases are pending or a deposit has not been\nread yet, a non-zero difference is expected and is not money gone missing. `checked_through` is the time of the\nlast block read; `reconciliation_status` is `delayed` when the last check or that block is older than the stale\nthreshold. `scan_failure` is a short code for why the last scan failed (`provider_refused_range`,\n`provider_capacity_insufficient`, `provider_unavailable`, `not_configured`, `other`) and `scan_failed_at` the\nfirst failure of the streak; both are null after a scan succeeds.",
         "operationId": "wallet_reconciliation_api_v1_wallet_finance_reconciliation_get",
         "parameters": [
           {
@@ -118464,7 +118554,7 @@
     },
     "/api/v1/wallet/overview": {
       "get": {
-        "description": "The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs action.\n\n`current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is\nnull when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and\nthis month are dated by reservation date in UTC. `action_items` lists live conditions first, then every unresolved\nnotice of a condition or an investigation, newest first, whatever its age, up to a cap; `action_truncated` is true\nwhen older ones were left out, and `GET /api/v1/wallet/notices?status=unresolved` lists them. `activity_items`\nlists notices that only inform (a new Merchant, a top-up, an allowance threshold, an expiry), resolved or not,\nfrom the attention window, newest first, up to its own cap with its own `activity_truncated`; a long run of\nactivity never hides an item that needs action. Every notice item carries a plain-text `message` that may quote\nuntrusted text. A notice that Agnes closed itself once the condition recovered has `resolved_automatically` true\nand no `resolved_by`. `can_manage_notices` is true when the caller may acknowledge and resolve notices.",
+        "description": "The Agent Wallet's status, current figures from one snapshot, the live chain balance and what needs action.\n\n`current` is read in one database snapshot (`as_of`); `available_usd` is the ledger balance minus pending and is\nnull when the ledger has no entries. `chain` is a separate live read with its own `observed_at`. Settled today and\nthis month are dated by reservation date in UTC. `action_items` lists live conditions first, then every unresolved\nnotice of a condition or an investigation, newest first, whatever its age, up to a cap; `action_truncated` is true\nwhen older ones were left out, and `GET /api/v1/wallet/notices?status=unresolved` lists them. `activity_items`\nlists notices that only inform (a new Merchant, a top-up, an allowance threshold, an expiry), resolved or not,\nfrom the attention window, newest first, up to its own cap with its own `activity_truncated`; a long run of\nactivity never hides an item that needs action. Every notice item carries a plain-text `message` that may quote\nuntrusted text. A notice that Agnes closed itself once the condition recovered has `resolved_automatically` true\nand no `resolved_by`. `can_manage_notices` is true when the caller may acknowledge and resolve notices.\n`reconciliation.checked_through` is the time of the last block reconciliation has read; `status` is `delayed`\nwhen the last check or that block is older than the stale threshold. `reconciliation.failure` is a short code\n(`provider_refused_range`, `provider_capacity_insufficient`, `provider_unavailable`, `not_configured`, `other`)\nfor why the last scan failed, with `failed_at` the first failure of the streak; both are null after a scan\nsucceeds, which alone does not mean reconciliation has caught up.",
         "operationId": "wallet_overview_api_v1_wallet_overview_get",
         "parameters": [
           {
