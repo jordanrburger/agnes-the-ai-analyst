@@ -13,7 +13,7 @@ import { useState } from 'react'
 import { T } from '../artifacts-preview/styles'
 import type { ArtifactRowData } from '../artifacts-preview/types'
 import { accessShort, ownerName } from './columns'
-import { YOU } from './state'
+import { SORT_LABELS, YOU, defaultSort, sortOf, type FiltersSearch, type Sort } from './state'
 
 export type Grouping = 'none' | 'status' | 'owner' | 'agent' | 'access' | 'edited' | 'tags'
 
@@ -215,16 +215,34 @@ export function groupRows(
     }))
 }
 
+/** Orders offered under Display. Best match exists only while searching,
+ *  where it is also the default. */
+function sortsFor(search: FiltersSearch): Sort[] {
+  return search.q ? ['relevance', 'updated', 'created', 'title'] : ['updated', 'created', 'title']
+}
+
 export function DisplayMenu({
   prefs,
+  search,
   compact = false,
   onChange,
+  onPatch,
 }: {
   prefs: DisplayPrefs
+  /** Ordering lives here with Grouping (as in Linear); the order itself is
+   *  part of the URL, so it is read from and written to the search. */
+  search: FiltersSearch
   compact?: boolean
   onChange: (next: DisplayPrefs) => void
+  onPatch: (next: Partial<FiltersSearch>) => void
 }) {
-  const changed = !isDefaultDisplay(prefs)
+  const sort = sortOf(search)
+  const sortChanged = sort !== defaultSort(search)
+  const changed = !isDefaultDisplay(prefs) || sortChanged
+  const sortItems: SelectItem[] = sortsFor(search).map((value) => ({
+    value,
+    label: SORT_LABELS[value],
+  }))
   const toggle = (property: Property, on: boolean) =>
     onChange({
       ...prefs,
@@ -265,6 +283,23 @@ export function DisplayMenu({
       <Popover.Content align="end" collisionPadding={16} className="tw:w-80 tw:p-4">
         <div className="tw:flex tw:flex-col tw:gap-4">
           <div className="tw:flex tw:items-center tw:justify-between tw:gap-3">
+            <span id="display-ordering" className="tw:text-sm" style={{ color: T.textSecondary }}>
+              Ordering
+            </span>
+            <span className="tw:w-40">
+              <Select
+                aria-labelledby="display-ordering"
+                sizing="small"
+                items={sortItems}
+                value={sort}
+                onValueChange={(next) => {
+                  const picked = sortsFor(search).find((value) => value === next)
+                  if (picked) onPatch({ sort: picked })
+                }}
+              />
+            </span>
+          </div>
+          <div className="tw:flex tw:items-center tw:justify-between tw:gap-3">
             <span id="display-grouping" className="tw:text-sm" style={{ color: T.textSecondary }}>
               Grouping
             </span>
@@ -304,7 +339,13 @@ export function DisplayMenu({
             </div>
           </div>
           <span>
-            <ButtonInline disabled={!changed} onClick={() => onChange(DEFAULT_DISPLAY)}>
+            <ButtonInline
+              disabled={!changed}
+              onClick={() => {
+                onChange(DEFAULT_DISPLAY)
+                if (sortChanged) onPatch({ sort: undefined })
+              }}
+            >
               Reset to default
             </ButtonInline>
           </span>

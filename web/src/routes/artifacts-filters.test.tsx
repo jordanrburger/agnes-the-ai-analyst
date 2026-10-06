@@ -175,14 +175,20 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.getByText('Quarterly review')).toBeInTheDocument()
   })
 
-  it('Sort says what is applied and changes it', async () => {
+  it('Display sets the order, marks a changed one, and Reset puts it back', async () => {
     const user = userEvent.setup()
     const { history } = mount()
     await screen.findByText('Rough notes')
-    await user.click(screen.getByRole('button', { name: 'Sort by Last edited' }))
-    await user.click(await screen.findByRole('menuitemradio', { name: 'Title' }))
+    expect(screen.queryByRole('button', { name: /^Sort by/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Display/ }))
+    expect(screen.getByRole('combobox', { name: 'Ordering' })).toHaveTextContent('Last edited')
+    await user.click(screen.getByRole('combobox', { name: 'Ordering' }))
+    await user.click(await screen.findByRole('option', { name: 'Title' }))
     await waitFor(() => expect(history.location.search).toContain('sort=title'))
-    expect(await screen.findByRole('button', { name: 'Sort by Title' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Ordering' })).toHaveTextContent('Title')
+    expect(screen.getByText('Sorted by title')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Reset to default' }))
+    await waitFor(() => expect(history.location.search).not.toContain('sort='))
   })
 
   it('F opens the Library-style Filter menu; several values apply at once and become editable chips', async () => {

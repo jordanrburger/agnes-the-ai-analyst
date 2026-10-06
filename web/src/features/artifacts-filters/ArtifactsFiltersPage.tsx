@@ -41,7 +41,7 @@ import {
   useDisplay,
   type DisplayPrefs,
 } from './Display'
-import { NewMenu, SortMenu } from './Menus'
+import { NewMenu } from './Menus'
 import type { TagCount } from './TagsField'
 import {
   ViewBar,
@@ -979,11 +979,14 @@ export function ArtifactsFiltersPage({
       trigger={trigger}
     />
   )
-  const sortAndDisplay = (compact: boolean, iconOnly = false) => (
-    <>
-      <SortMenu search={search} compact={compact} iconOnly={iconOnly} onPatch={patch} />
-      <DisplayMenu prefs={display} compact={compact} onChange={setDisplay} />
-    </>
+  const displayMenu = (compact: boolean) => (
+    <DisplayMenu
+      prefs={display}
+      search={search}
+      compact={compact}
+      onChange={setDisplay}
+      onPatch={patch}
+    />
   )
   const viewActions =
     !isDesignSystems && place !== 'trash' && viewChanged && !editor ? (
@@ -1319,7 +1322,7 @@ export function ArtifactsFiltersPage({
                     </div>
                     {filterButton()}
                     <span className="fbar__end tw:flex tw:items-center tw:gap-2">
-                      {sortAndDisplay(docked || narrow)}
+                      {displayMenu(docked || narrow)}
                       {!narrow && (
                         <NewMenu
                           onDesignSystem={() => {
@@ -1354,7 +1357,7 @@ export function ArtifactsFiltersPage({
                   emptyHint="No filters yet. Use Filter to add some."
                   actions={viewActions}
                   filter={filterButton('add')}
-                  tools={sortAndDisplay(true, true)}
+                  tools={displayMenu(true)}
                   narrow={narrow}
                   onCancel={() => {
                     setEditor(null)
