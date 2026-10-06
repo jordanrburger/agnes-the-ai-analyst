@@ -185,3 +185,53 @@ def test_deleting_the_user_removes_their_notifications(repo, pg_engine):
     with pg_engine.begin() as conn:
         conn.execute(sa.text("DELETE FROM users WHERE id = 'u1'"))
         assert conn.execute(sa.text("SELECT count(*) FROM notifications")).scalar() == 0
+
+
+def test_resolve_marks_the_event_handled_for_every_recipient(repo):
+    _add(repo, user_id="u1", key="access_request:r1:created")
+    _add(repo, user_id="u2", key="access_request:r1:created")
+    _add(repo, user_id="u1", key="other")
+    assert repo.resolve("access_request:r1:created") == 2
+    for uid in ("u1", "u2"):
+        handled = [r for r in repo.list_for_user(uid) if r["resolved_at"] is not None]
+        assert [r["title"] for r in handled] == ["T"]
+    assert repo.unread_count("u1") == 1
+    assert repo.unread_count("u2") == 0
+
+
+def test_a_handled_item_is_left_out_of_the_unread_list_but_kept_in_the_full_list(repo):
+    _add(repo, key="handled")
+    _add(repo, key="open")
+    repo.resolve("handled")
+    assert [r["read_at"] for r in repo.list_for_user("u1", unread_only=True)] == [None]
+    assert len(repo.list_for_user("u1", unread_only=True)) == 1
+    assert len(repo.list_for_user("u1")) == 2
+
+
+def test_resolve_twice_keeps_the_first_time_and_reports_nothing_new(repo):
+    _add(repo, key="k")
+    assert repo.resolve("k") == 1
+    [first] = repo.list_for_user("u1")
+    assert repo.resolve("k") == 0
+    [again] = repo.list_for_user("u1")
+    assert again["resolved_at"] == first["resolved_at"]
+
+
+def test_resolve_does_not_mark_the_item_read(repo):
+    _add(repo, key="k")
+    repo.resolve("k")
+    [row] = repo.list_for_user("u1")
+    assert row["read_at"] is None and row["resolved_at"] is not None
+
+
+def test_resolving_an_unknown_event_changes_nothing(repo):
+    _add(repo, key="k")
+    assert repo.resolve("missing") == 0
+    assert repo.unread_count("u1") == 1
+
+
+def test_mark_all_read_counts_only_items_that_were_still_unread(repo):
+    _add(repo, key="open")
+    _add(repo, key="handled")
+    repo.resolve("handled")
+    assert repo.mark_all_read("u1") == 1

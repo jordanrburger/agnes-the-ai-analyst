@@ -487,6 +487,10 @@ _Avoid_: Alert, message, inbox item
 A person's own list of Notifications, newest first, with what they have not read yet. Only that person sees it, an agent acting for them cannot, and it keeps Notifications for a limited time; the page where the work lives stays the record.
 _Avoid_: Activity feed, notification center, notification backlog
 
+**Handled notification**:
+A Notification whose work is already done, by its recipient or by someone else, such as an access request another admin decided. It stays in the Notification inbox for the record but no longer counts as unread. Handling comes from the work being done, never from reading the Notification.
+_Avoid_: Resolved notification, dismissed notification, closed notification
+
 ## Access
 
 Who may reach what in Agnes, and where the groups that decide it come from.

@@ -7,7 +7,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-_COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, created_at, read_at"
+_COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, created_at, read_at, resolved_at"
 
 
 class NotificationsInboxPgRepository:
@@ -65,7 +65,7 @@ class NotificationsInboxPgRepository:
         clauses = ["user_id = :uid"]
         params: dict[str, Any] = {"uid": user_id, "limit": limit}
         if unread_only:
-            clauses.append("read_at IS NULL")
+            clauses.append("read_at IS NULL AND resolved_at IS NULL")
         if before is not None:
             clauses.append("(created_at, id) < (:before_at, :before_id)")
             params["before_at"], params["before_id"] = before
@@ -80,7 +80,10 @@ class NotificationsInboxPgRepository:
         with self._engine.connect() as conn:
             return int(
                 conn.execute(
-                    sa.text("SELECT count(*) FROM notifications WHERE user_id = :uid AND read_at IS NULL"),
+                    sa.text(
+                        "SELECT count(*) FROM notifications "
+                        "WHERE user_id = :uid AND read_at IS NULL AND resolved_at IS NULL"
+                    ),
                     {"uid": user_id},
                 ).scalar()
                 or 0
@@ -102,9 +105,17 @@ class NotificationsInboxPgRepository:
             result = conn.execute(
                 sa.text(
                     "UPDATE notifications SET read_at = now() "
-                    "WHERE user_id = :uid AND read_at IS NULL AND created_at <= now()"
+                    "WHERE user_id = :uid AND read_at IS NULL AND resolved_at IS NULL AND created_at <= now()"
                 ),
                 {"uid": user_id},
+            )
+            return int(result.rowcount or 0)
+
+    def resolve(self, event_key: str) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("UPDATE notifications SET resolved_at = now() WHERE event_key = :ek AND resolved_at IS NULL"),
+                {"ek": event_key},
             )
             return int(result.rowcount or 0)
 

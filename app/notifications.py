@@ -163,6 +163,19 @@ def record_in_inbox(user: str, payload: dict) -> None:
         record_notification_inbox_failure(envelope["kind"])
 
 
+def resolve_notifications(event_key: str) -> None:
+    try:
+        from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+        try:
+            repo = notifications_inbox_repo()
+        except RequiresPostgresBackend:
+            return
+        repo.resolve(event_key)
+    except Exception:
+        logger.warning("notification resolve failed for %s", event_key, exc_info=True)
+
+
 def publish_notification(user: str, payload: dict, *, inbox: bool = True) -> None:
     """Publish a desktop/browser notification for ``user`` and keep it in their inbox.
 

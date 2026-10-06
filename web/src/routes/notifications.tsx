@@ -8,7 +8,7 @@ import {
   type NotificationItem,
   type NotificationPage,
 } from '../features/notifications/api'
-import { notificationColumns } from '../features/notifications/columns'
+import { isHandled, isUnread, notificationColumns } from '../features/notifications/columns'
 import { LoadMore } from '../features/notifications/LoadMore'
 import { syncRailBadge } from '../features/notifications/railBadge'
 import { failureText } from '../features/user-memory/format'
@@ -119,8 +119,15 @@ function NotificationsRoute() {
 
   const actionsFor = (item: NotificationItem): RowAction[] => {
     if (item.url)
-      return [{ label: 'Open', tone: 'primary', disabled: busy, onClick: () => open.mutate(item) }]
-    if (!item.read_at)
+      return [
+        {
+          label: 'Open',
+          tone: isHandled(item) ? undefined : 'primary',
+          disabled: busy,
+          onClick: () => open.mutate(item),
+        },
+      ]
+    if (isUnread(item))
       return [{ label: 'Mark as read', disabled: busy, onClick: () => markRead.mutate(item) }]
     return []
   }

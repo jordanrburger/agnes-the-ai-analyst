@@ -25,6 +25,12 @@ A notification describes the event only. It never repeats the text of a comment,
 
 Reading a notification does not approve, decline or resolve anything. Pending work, such as an access request, is still decided on its own page.
 
+## When the work is already handled
+
+Some notifications ask you to do something, such as deciding an access request. Once that work is done, by you or by someone else (an admin can also decide an access request), the notification is marked **Handled**. A handled notification stays in the list so you can see it was taken care of, but it no longer counts as unread and has nothing left for you to do. Open it to see the outcome on the page where the work lives.
+
+An access request that closes on its own, because the artifact was moved to the bin, the requester's account was deactivated or the requester got access another way, is not marked handled yet. It drops out of the artifact's access requests, so mark its notification as read yourself.
+
 ## What you get, and for how long
 
 Notifications are kept for 90 days. You see only your own; nobody else, including admins, can read your notifications. Sync completions are not kept here.
