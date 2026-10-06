@@ -289,6 +289,27 @@ Sessions follow the transcript retention window
 [Server config](/admin/server-config)), counted from the last data
 received for a session; raw received batches are kept for 7 days.
 
+### Where telemetry sessions appear
+
+Telemetry sessions appear in [Sessions](/admin/sessions) about half a
+minute after the client sends them. The **Source** column tells where a
+session came from: Web chat, Uploaded or Telemetry (Codex sessions are
+marked). A badge shows whether the session is verified, claimed, assigned
+or unassigned.
+
+- An unassigned session is listed, and counted as a session there, but it
+  counts toward no user and is not in the adoption figures or the digest's
+  session count until its identity is assigned. Assigning it moves it to
+  the account within a minute.
+- Totals of telemetry sessions include the model calls of subagents; the
+  Tokens tooltip shows their share. An uploaded Claude Code session does not
+  include them, so the two are not directly comparable.
+- The **Source** filter, and `agnes admin sessions list --source upload` or
+  `--source telemetry`, narrow the page to one origin.
+- Deleting a telemetry session, through retention or by deleting the
+  account, removes it from these overviews together with its tags, note
+  and review state.
+
 ### From the CLI (technical)
 
 - `agnes admin telemetry ingest-status`: when the last batch arrived,

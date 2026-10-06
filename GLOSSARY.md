@@ -431,6 +431,14 @@ _Avoid_: verified owner, assumed owner
 A token that only the session telemetry endpoint accepts. The only token that may never expire.
 _Avoid_: OTEL key, ingest key
 
+**Session Source**:
+Where a session in the overviews came from: a web chat, an uploaded transcript, or telemetry received over OpenTelemetry.
+_Avoid_: surface, channel
+
+**Unassigned Session**:
+A telemetry session sent with a shared token whose client identity has no account yet. Admins see it; it counts toward no user until the identity is assigned.
+_Avoid_: anonymous session, orphan session
+
 ## Access
 
 Who may reach what in Agnes, and where the groups that decide it come from.
