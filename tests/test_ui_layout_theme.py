@@ -3582,3 +3582,18 @@ class TestSidebarShortcutsMenusAndCounts:
         assert panel.index('id="themeToggle"') < panel.index(">Logout<")
         assert "app-user-menu-item" not in panel.split(">Logout<", 1)[1]
 
+    def test_the_overview_does_not_repeat_its_own_checklist(self, web_client, admin_cookie, monkeypatch):
+        import app.web.router as _router
+
+        monkeypatch.setitem(
+            _router.templates.env.globals,
+            "admin_setup_rail",
+            lambda: {"done": 2, "total": 6, "remaining": 4, "complete": False, "steps": []},
+        )
+        assert 'id="railSetupChain"' in self._rail(self._page(web_client, admin_cookie, "/admin/users"))
+        overview = self._page(web_client, admin_cookie, "/admin")
+        rail = self._rail(overview)
+        assert 'id="railSetupChain"' not in rail
+        assert 'id="rail-show-setup" aria-controls="admin-setup"' in rail
+        assert 'id="admin-setup"' in overview
+

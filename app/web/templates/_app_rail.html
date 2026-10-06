@@ -224,6 +224,7 @@
    paint a ring that was never rendered). Three copies of an expression is
    how two of them drift. #}
 {% set _setup_pending = _setup_chain and _setup_chain.remaining %}
+{% set _setup_card = _setup_pending and _path != '/admin' %}
 
     {% set _home = home_route or '/dashboard' %}
     {# The semantic layer counts as Library here: under the rail the Library's
@@ -817,7 +818,7 @@
                chat_onboarding.js the second. #}
             {% if _setup_pending %}
             <button type="button" class="rail-help-item" role="menuitem"
-                    id="rail-show-setup" aria-controls="rail-setupchain-panel">Show setup steps</button>
+                    id="rail-show-setup" aria-controls="{{ 'rail-setupchain-panel' if _setup_card else 'admin-setup' }}">Show setup steps</button>
             {% elif can_chat and not _admin_page and onboarding_enabled() %}
             <button type="button" class="rail-help-item" role="menuitem"
                     id="rail-restart-onboarding">Start over onboarding</button>
@@ -930,7 +931,7 @@
        panel geometry, the strip fly-out and the topbar placement are one set
        of rules; its own ids and `rail-setupchain` so chat_onboarding.js never
        writes analyst numbers over it. rail_setupchain.js wires the popover. #}
-{% if _setup_pending %}
+{% if _setup_card %}
     {# Pre-paint: synchronous and inline immediately before the card. The
        `defer`red rail_setupchain.js would hide it only AFTER first paint, and
        this card sits in the foot, whose height positions every row above it —

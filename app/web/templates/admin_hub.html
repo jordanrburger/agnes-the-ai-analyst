@@ -524,7 +524,7 @@
 {% if journey.setup %}
 {% set _sx = journey.setup %}
 {% set _pct = (100 * _sx.done_count / _sx.total) | round | int %}
-<details class="dsec aov-setup{% if _sx.complete %} is-complete{% endif %}"
+<details class="dsec aov-setup{% if _sx.complete %} is-complete{% endif %}" id="admin-setup"
          {% if not _sx.complete %}open{% endif %} aria-label="Setup checklist">
   <summary>
     <div class="dsec-head">
