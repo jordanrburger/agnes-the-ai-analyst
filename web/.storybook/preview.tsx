@@ -6,16 +6,39 @@ import {
   createRouter,
   RouterContextProvider,
 } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
+import blueBrand from '../../app/brand_assets/agnes-blue.json'
+import navyBrand from '../../app/brand_assets/agnes-navy.json'
+import paperBrand from '../../app/brand_assets/agnes-paper.json'
+import { spaThemeTokensCss, type SpaTheme } from '../src/theme/spa-theme-tokens'
 import './legacy-styles'
 import '../src/styles.css'
 import '../src/patterns/patterns.css'
 
 const THEMES = ['paper', 'blue', 'navy', 'dark'] as const
 
+const SPA_THEMES: Record<(typeof THEMES)[number], SpaTheme> = {
+  paper: paperBrand.theme,
+  blue: blueBrand.theme,
+  navy: navyBrand.theme,
+  dark: { ...blueBrand.theme, colorsDark: navyBrand.theme.colorsDark },
+}
+
+function applySpaTokens(theme: (typeof THEMES)[number]): void {
+  let style = document.getElementById('agnes-spa-tokens')
+  if (!style) {
+    style = document.createElement('style')
+    style.id = 'agnes-spa-tokens'
+    document.head.append(style)
+  }
+  style.textContent = spaThemeTokensCss(SPA_THEMES[theme])
+}
+
 const WithShell: Decorator = (Story, context) => {
-  const theme = String(context.globals.theme ?? 'paper')
-  useEffect(() => {
+  const requested = String(context.globals.theme ?? 'paper')
+  const theme = THEMES.find((t) => t === requested) ?? 'paper'
+  useLayoutEffect(() => {
+    applySpaTokens(theme)
     document.documentElement.dataset.theme = theme
     document.documentElement.dataset.uiLayout = 'rail'
   }, [theme])
@@ -30,7 +53,7 @@ const WithShell: Decorator = (Story, context) => {
   )
   return (
     <QueryClientProvider client={queryClient}>
-      <div className="container">
+      <div className="container container--full">
         <main id="main-content">
           <div id="agnes-spa">
             <RouterContextProvider router={router}>
