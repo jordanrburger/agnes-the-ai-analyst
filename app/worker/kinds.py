@@ -283,6 +283,7 @@ import logging
 import os
 import time
 from datetime import UTC
+from typing import Any
 
 from app.worker.registry import EXTRACTION_LANE, HEAVY_LANE, JOB_KINDS, LIGHT_LANE, JobKind, register_kind
 from src.anonymization_key import ANONYMIZATION_HMAC_KEY_ENV_DEFAULT
@@ -982,16 +983,19 @@ def _run_distribution_mirror(payload: dict) -> None:
     from src.distribution import write_mirror_index
     from src.object_store import hash_file_md5
     from src.repositories import sync_state_repo, table_registry_repo
+    from src.source_access.stored_results import distribution_withheld_ids
     from src.sync_state_key import is_orphan_sync_state_row, registry_row_for_sync_state_row
 
     all_tables = table_registry_repo().list_all()
     registry_by_id = {t["id"]: t for t in all_tables}
     registry_by_name = {t["name"]: t for t in all_tables}
+    withheld_ids = distribution_withheld_ids(all_tables)
 
     uploaded = 0
     skipped = 0
     raced = 0
     failed = 0
+    withdrawn = 0
     mirrored: dict[str, str] = {}
 
     for state in sync_state_repo().get_all_states():
@@ -1027,6 +1031,12 @@ def _run_distribution_mirror(payload: dict) -> None:
         if query_mode not in ("local", "materialized"):
             continue
         if reg.get("server_only"):
+            continue
+        if (reg.get("source_type") or "") == "bigquery" and (
+            withheld_ids is None or str(reg.get("id")) in withheld_ids
+        ):
+            if withheld_ids is not None and _withdraw_mirrored_parquet(store, f"{stem}.parquet"):
+                withdrawn += 1
             continue
         current_md5 = state.get("hash") or ""
         if not current_md5:
@@ -1110,13 +1120,25 @@ def _run_distribution_mirror(payload: dict) -> None:
     write_mirror_index(store, mirrored)
 
     logger.info(
-        "distribution mirror: uploaded=%d skipped=%d raced=%d failed=%d mirrored_total=%d",
+        "distribution mirror: uploaded=%d skipped=%d raced=%d failed=%d withdrawn=%d mirrored_total=%d",
         uploaded,
         skipped,
         raced,
         failed,
+        withdrawn,
         len(mirrored),
     )
+
+
+def _withdraw_mirrored_parquet(store: Any, key: str) -> bool:
+    try:
+        if store.head_md5(key) is None:
+            return False
+        store.delete_object(key)
+    except Exception:
+        logger.exception("distribution mirror: could not withdraw %s", key)
+        return False
+    return True
 
 
 _DEFAULT_AGENT_RESPONSE_JOB_TIMEOUT_S = 1800

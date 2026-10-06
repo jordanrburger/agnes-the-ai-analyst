@@ -81,3 +81,43 @@ code.
 | `SessionFlow__join_after_read.cfg` | `EXPECT: violation NoResultLeak` | pre-fix: someone invited after the read saw the rows in the shared transcript |
 | `SessionFlow__delegation.cfg` | `EXPECT: violation NoResultLeak` | pre-fix: a private session delegated its rows to another person's agent, or a child on the starter's own agent read rows into a parent on someone else's agent |
 | `SessionFlow__memory.cfg` | `EXPECT: violation NoResultLeak` | accepted limit: an agent memory note carries rows to the agent's next caller, private session or not |
+
+## Stored results and local copies (`StoredResultsPull.tla`)
+
+A materialized table built under the service account from one BigQuery base
+table, the read-time stored-result gate, the manifest and `agnes pull` on one
+laptop that also holds a snapshot of another source.
+
+| Action | Code |
+|---|---|
+| `MatStart` | `app/api/sync.py::_run_materialized_pass` (no record is cleared any more), then `connectors/bigquery/extractor.py::materialize_query`: `assert_service_statement` refuses when the base reads as passthrough; a refused or failed run keeps the record |
+| `MatPublish` | `extractor.py`: `lineage.before_publish` writes old ∪ new (`src/source_access/stored_results.py::MaterializedLineage`; a failed write aborts), then `atomic_publish_finalize`, both under the table's materialize lock. With no earlier record the union is no record (`_record_union(None, new) is None`): the old parquet's lineage is unknown, so it stays withheld until `MatRecord` |
+| `MatRecord` | `lineage.after_publish` narrows the record to new (a failed write keeps old ∪ new: over-withholds) |
+| `MatFail` | a BigQuery error, a timeout, an in-flight skip |
+| `Served` | `stored_results.materialized_verdict`: gate inactive → serve; else serve iff the record names no passthrough base |
+| `Pull` | server: `app/api/sync.py::_bigquery_passthrough_marks` and `_bigquery_stored_marks` mark `source_passthrough` only for a table whose copy holds passthrough data, a withheld one `stored_withheld`; an unreadable mode (`EnforcementUnresolvable`) or a failed table section answers 503 and the client reconciles nothing. Client: `cli/lib/pull.py::_remove_passthrough_local_copies` deletes the marked copies (a flat parquet by its manifest key, a snapshot by its source id, classified and acted on under one `snapshot_lock`), moves unattributed snapshots aside on the first pull that sees a passthrough table, and latches `bigquery_passthrough_seen`; `cli/lib/pull_sync.py::_server_table_skip` neither fetches nor prunes a `stored_withheld` typed copy |
+| `CreateX` | the analyst makes a `--from-query` snapshot of another source (Snowflake, Databricks, Keboola), never BigQuery |
+
+The fixed code is `ClearBeforeRun`, `FailClosedManifest`, `DeleteOnWithheld`
+= `FALSE` and `RecordBeforePublish`, `SeenLatch` = `TRUE`; the `EXPECT`
+configurations set the pre-fix opposite of each. `UserSeesPassthrough` is the
+analyst's view, not a code switch.
+
+| Invariant | Meaning |
+|---|---|
+| `StoredSafe` | the table is never served while its base reads as passthrough |
+| `HealthyServed` | once the table has had a lineage record, a built table over a service-only base is always served; before the first record (the first run after deploy, or one whose narrowing write failed) it is withheld |
+| `HealthyServedAlways` | the unconditional form, which the code does not give (the first-run window) |
+| `NoSpuriousLocalDelete` | a pull never deletes the local copy of a table holding no passthrough data |
+| `NoPurgeWithoutPassthrough` | unattributed snapshots are purged only when the analyst really sees passthrough |
+| `NoRepeatPurge` | the one-off purge of unattributed snapshots happens at most once |
+
+| Config | Verdict | What it pins |
+|---|---|---|
+| `StoredResultsPull.cfg` | clean | the code, for an analyst who sees no passthrough table: lineage written before publish, a typed failure instead of passthrough, a latched first-pull flag, withheld is not deleted (`StoredSafe`, `HealthyServed`, `NoSpuriousLocalDelete`, `NoPurgeWithoutPassthrough`, `NoRepeatPurge`). `HealthyServed` holds once the table has had a lineage record: with no earlier record the pre-publish write leaves none, as the code does |
+| `StoredResultsPull__fixed_sees_pt.cfg` | clean | the same, for an analyst who sees a passthrough table |
+| `StoredResultsPull__first_run.cfg` | `EXPECT: violation HealthyServedAlways` | the code: a table with no lineage record yet (its first run after deploy, or a run whose narrowing write failed) is withheld from its publish until the record is written or the next good run |
+| `StoredResultsPull__healthy.cfg` | `EXPECT: violation HealthyServed` | pre-fix: the record was cleared before each run, so a service-only table was withheld while it ran and after a failure |
+| `StoredResultsPull__spurious_delete.cfg` | `EXPECT: violation NoSpuriousLocalDelete` | pre-fix: an unreadable mode or a withheld stored result deleted a laptop copy holding no passthrough data |
+| `StoredResultsPull__purge_no_pt.cfg` | `EXPECT: violation NoPurgeWithoutPassthrough` | pre-fix: an analyst who sees no passthrough table lost unattributed snapshots of other sources |
+| `StoredResultsPull__repeat_purge.cfg` | `EXPECT: violation NoRepeatPurge` | pre-fix: the first-pull flag re-armed, so unattributed snapshots were purged again |

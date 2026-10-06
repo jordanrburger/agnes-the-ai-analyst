@@ -241,6 +241,7 @@ __all__ = [
     "source_oauth_flows_repo",
     "group_sync_state_repo",
     "source_enforcement_snapshot_repo",
+    "materialized_result_bases_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_tables_repo",
@@ -923,6 +924,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "source_enforcement_snapshot": {
         PG: ("src.repositories.source_enforcement_snapshot_pg", "SourceEnforcementSnapshotPgRepository"),
+    },
+    "materialized_result_bases": {
+        PG: ("src.repositories.materialized_result_bases_pg", "MaterializedResultBasesPgRepository"),
     },
     # App-owned tables for hosted data apps (write-back declarations,
     # migration 0120_data_app_tables) — POSTGRES-ONLY, A3 ratchet: brand-new
@@ -1653,6 +1657,10 @@ def group_sync_state_repo() -> Any:
 
 def source_enforcement_snapshot_repo() -> Any:
     return _build("source_enforcement_snapshot")
+
+
+def materialized_result_bases_repo() -> Any:
+    return _build("materialized_result_bases")
 
 
 # App-owned tables for hosted data apps (write-back declarations) —

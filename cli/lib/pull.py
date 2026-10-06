@@ -32,6 +32,7 @@ import hashlib
 import logging
 import os
 import re
+import secrets
 import shutil
 import time
 from collections.abc import Iterator
@@ -39,6 +40,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 import httpx
@@ -161,6 +163,9 @@ class PullResult:
     # must not claim a `snapshot create` fetch is "policy-applied" for a
     # table with no policy to apply (Devin review, PR #2519).
     server_only_policied: list[str] = field(default_factory=list)
+    passthrough_removed: list[str] = field(default_factory=list)
+    passthrough_unattributed: list[str] = field(default_factory=list)
+    passthrough_quarantine: str | None = None
     # #2536 (follow-up to #1979) — table ids `agnes pull` auto-fetched into
     # `user/snapshots/<table_id>.parquet` this run because they carry an
     # access policy, have no existing local copy, and their estimated scan
@@ -988,6 +993,8 @@ def run_pull(
         # download at all — record the error and bail out empty-handed.
         try:
             resp = api_get("/api/sync/manifest")
+            if resp.status_code == 503:
+                raise ManifestUnavailable(resp)
             resp.raise_for_status()
             manifest = resp.json()
         except Exception as exc:
@@ -1156,6 +1163,8 @@ def run_pull(
                     materialized_skipped += 1
                 continue
             non_remote_total += 1
+            if info.get("stored_withheld"):
+                continue
             # #607 — server_only tables are kept fresh server-side and stay
             # queryable via `agnes query --remote`, but their parquet is NOT
             # distributed to laptops. Count them as listed (they're part of
@@ -1212,6 +1221,7 @@ def run_pull(
                     access_policy_auto_snapshot_max_bytes > 0
                     and tid in policied_names
                     and info.get("registry_server_only")
+                    and not info.get("source_passthrough")
                 ):
                     resolved_id = policied_name_to_id.get(tid, tid)
                     if not _has_recoverable_local_snapshot(snap_dir, tid, expected_registry_id=resolved_id):
@@ -1555,6 +1565,12 @@ def run_pull(
                     # keep the per-route breakdown summing to tables_updated.
                     result.tables_via_app += 1
 
+        (
+            result.passthrough_removed,
+            result.passthrough_unattributed,
+            result.passthrough_quarantine,
+        ) = _remove_passthrough_local_copies(manifest, server_tables, parquet_dir, snap_dir, local_tables, local_state)
+
         # 4a-policy (#2536, follow-up to #1979) — auto-snapshot for
         # access-policied `server_only` tables. Candidates were queued in
         # the main per-table loop above (server_only + access_policy + no
@@ -1619,7 +1635,9 @@ def run_pull(
         # its parquet must leave the laptop, otherwise a copy downloaded
         # before the admin flipped the flag keeps a local view alive and the
         # table stays locally queryable despite server-only distribution.
-        server_only_names = {tid for tid, info in server_tables.items() if info.get("server_only")}
+        server_only_names = {
+            tid for tid, info in server_tables.items() if info.get("server_only") and not info.get("stored_withheld")
+        }
         # `server_only` alone doesn't mean a policy is attached (a registry
         # table can be globally server_only with no policy at all) -- kept
         # separate so the pull hint below doesn't call an unpolicied
@@ -2289,6 +2307,130 @@ def _local_snapshot_identity(snap_dir: Path, table_id: str) -> str | None:
     if not _is_valid_parquet(snap_dir / f"{table_id}.parquet"):
         return None
     return meta.table_id
+
+
+PASSTHROUGH_QUARANTINE_DIR = ".passthrough-quarantine"
+
+
+class ManifestUnavailable(Exception):
+    def __init__(self, resp: Any) -> None:
+        retry_after = (getattr(resp, "headers", None) or {}).get("Retry-After") or "a few"
+        try:
+            detail = (resp.json() or {}).get("detail") or {}
+        except (ValueError, AttributeError):
+            detail = {}
+        reason = detail.get("error") if isinstance(detail, dict) else None
+        super().__init__(
+            f"the server could not decide what this workspace may hold (HTTP 503{', ' + reason if reason else ''}); "
+            f"nothing was changed locally. Retry `agnes pull` in {retry_after} seconds."
+        )
+
+
+def _quarantine_snapshots(snap_dir: Path, names: list[str]) -> tuple[list[str], str | None]:
+    if not names:
+        return [], None
+    with snapshot_lock(snap_dir):
+        return _move_to_quarantine(snap_dir, names)
+
+
+def _move_to_quarantine(snap_dir: Path, names: list[str]) -> tuple[list[str], str | None]:
+    target: Path | None = None
+    moved: list[str] = []
+    for name in names:
+        files = [p for p in (snap_dir / f"{name}.parquet", snap_dir / f"{name}.meta.json") if p.exists()]
+        if not files:
+            continue
+        if target is None:
+            target = _new_quarantine_dir(snap_dir / PASSTHROUGH_QUARANTINE_DIR)
+        for path in files:
+            shutil.move(str(path), str(target / path.name))
+        moved.append(name)
+    if target is None:
+        return [], None
+    return moved, str(target.relative_to(snap_dir.parent.parent))
+
+
+def _new_quarantine_dir(base: Path) -> Path:
+    base.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    while True:
+        target = base / f"{stamp}-{secrets.token_hex(4)}"
+        try:
+            target.mkdir()
+        except FileExistsError:
+            continue
+        return target
+
+
+def _remove_passthrough_local_copies(
+    manifest: dict,
+    server_tables: dict,
+    parquet_dir: Path,
+    snap_dir: Path,
+    local_tables: dict,
+    local_state: dict,
+) -> tuple[list[str], list[str], str | None]:
+    passthrough = manifest.get("source_passthrough")
+    keys = set((passthrough or {}).get("bigquery") or []) if isinstance(passthrough, dict) else set()
+    seen_before = bool(local_state.get("bigquery_passthrough_seen"))
+    first_passthrough_pull = bool(keys) and not seen_before
+    local_state["bigquery_passthrough_seen"] = seen_before or bool(keys)
+    if not keys:
+        return [], [], None
+    stems = {tid for tid, info in server_tables.items() if info.get("source_passthrough")}
+    passthrough_ids, other_ids = _manifest_passthrough_split(manifest)
+    other_ids.update(tid for tid in server_tables if tid not in stems)
+    snapshot_keys = (keys | stems | passthrough_ids) - other_ids
+    removed: set[str] = set()
+    if parquet_dir.exists():
+        for path in list(parquet_dir.iterdir()):
+            stem = path.stem if path.is_file() and path.suffix == ".parquet" else path.name
+            if stem not in stems or stem.startswith(".staging-"):
+                continue
+            if path.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+            local_tables.pop(stem, None)
+            removed.add(stem)
+    if not snap_dir.exists():
+        return sorted(removed), [], None
+    known = set(server_tables) | _manifest_table_keys(manifest)
+    from cli.snapshot_meta import delete_snapshot
+
+    with snapshot_lock(snap_dir):
+        untraceable: list[str] = []
+        for meta in list_snapshots(snap_dir):
+            if meta.table_id in snapshot_keys or meta.policy_table_id in snapshot_keys:
+                if delete_snapshot(snap_dir, meta.name):
+                    removed.add(meta.name)
+            elif first_passthrough_pull and meta.table_id not in known:
+                untraceable.append(meta.name)
+        moved, quarantine = _move_to_quarantine(snap_dir, sorted(untraceable))
+    removed.update(moved)
+    return sorted(removed), sorted(moved), quarantine
+
+
+def _manifest_passthrough_split(manifest: dict) -> tuple[set[str], set[str]]:
+    passthrough: set[str] = set()
+    other: set[str] = set()
+    entries = list(manifest.get("direct_tables") or [])
+    for pkg in manifest.get("data_packages") or []:
+        entries.extend(pkg.get("tables") or [])
+    for entry in entries:
+        keys = {str(entry[k]) for k in ("id", "name") if entry.get(k)}
+        (passthrough if entry.get("source_passthrough") else other).update(keys)
+    return passthrough, other
+
+
+def _manifest_table_keys(manifest: dict) -> set[str]:
+    keys: set[str] = set()
+    entries = list(manifest.get("direct_tables") or [])
+    for pkg in manifest.get("data_packages") or []:
+        entries.extend(pkg.get("tables") or [])
+    for entry in entries:
+        keys.update(str(entry[k]) for k in ("id", "name") if entry.get(k))
+    return keys
 
 
 def _has_recoverable_local_snapshot(snap_dir: Path, table_id: str, *, expected_registry_id: str | None = None) -> bool:

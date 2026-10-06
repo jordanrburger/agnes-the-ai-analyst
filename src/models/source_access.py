@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -15,6 +16,7 @@ from sqlalchemy import (
     Text,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -64,3 +66,13 @@ class BigQueryEnforcementEpoch(Base):
     id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
     token: Mapped[str] = mapped_column(String, nullable=False)
     epoch: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+
+
+class MaterializedResultBases(Base):
+    __tablename__ = "materialized_result_bases"
+
+    table_id: Mapped[str] = mapped_column(String, ForeignKey("table_registry.id", ondelete="CASCADE"), primary_key=True)
+    source_bases: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
