@@ -47,6 +47,8 @@ from src.repositories.wallet_finance_pg import InvalidFinanceQuery, PurchaseFilt
 from src.repositories.wallet_pg import NOTICE_STATUS_SQL
 from src.wallet.attention import (
     ACTION_NOTICE_KINDS,
+    FOLDED_WHILE_STALLED,
+    STALLED_KINDS,
     AttentionSettings,
     LiveCondition,
     ScanFailure,
@@ -923,7 +925,12 @@ class _NoticeContext:
 
 def _action_lane(repo: Any, conditions: list[LiveCondition]) -> tuple[list[Any], bool]:
     limit = _ATTENTION_NOTICE_LIMIT
-    rows = repo.list_notices(limit=limit + 1, status="unresolved", kinds=ACTION_NOTICE_KINDS)
+    kinds = (
+        ACTION_NOTICE_KINDS - FOLDED_WHILE_STALLED
+        if any(c.kind in STALLED_KINDS for c in conditions)
+        else ACTION_NOTICE_KINDS
+    )
+    rows = repo.list_notices(limit=limit + 1, status="unresolved", kinds=kinds)
     shown = rows[:limit]
     context = _NoticeContext(repo, shown)
     notices = [context.attention_item(r) for r in shown]

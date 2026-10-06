@@ -175,7 +175,8 @@ _FAILURE_CAUSES = {
     "not_configured": "No blockchain data provider is configured for this network.",
     "other": "The reconciliation job failed with an internal error.",
 }
-_STALLED_KINDS = frozenset({"reconciliation_stale", "reconciliation_halted"})
+STALLED_KINDS = frozenset({"reconciliation_stale", "reconciliation_halted"})
+FOLDED_WHILE_STALLED = frozenset({"purchase.unresolved"})
 _OVERDUE_INCIDENT_PREFIX = "overdue_settlement:"
 _SIGNED_HREF = "/wallet/purchases?state=signed&sort=reserved_at&order=asc"
 
@@ -383,7 +384,7 @@ def attention_queue(
     live: Sequence[LiveCondition], notices: Sequence[dict[str, Any]], *, since: datetime | None = None
 ) -> list[AttentionItem]:
     groups: dict[str, list[AttentionItem]] = {}
-    stalled = any(c.kind in _STALLED_KINDS for c in live)
+    stalled = any(c.kind in STALLED_KINDS for c in live)
     for condition in live:
         groups.setdefault(condition.incident_key, [condition])
     for notice in notices:

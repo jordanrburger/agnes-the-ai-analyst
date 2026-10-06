@@ -667,3 +667,23 @@ def test_a_stalled_reconciliation_folds_existing_unresolved_purchase_notices():
 
     assert "notice:p" not in queue(now - timedelta(hours=2))
     assert queue(now) == ["notice:p"]
+
+
+def test_folded_purchase_notices_do_not_crowd_other_actions_out_of_a_stalled_overview(env, chain, monkeypatch):
+    import app.api.wallet_finance as wallet_finance
+
+    monkeypatch.setattr(wallet_finance, "_ATTENTION_NOTICE_LIMIT", 2)
+    wid = env["wallet"]["id"]
+    older = _notice(
+        env,
+        "o1",
+        "wallet.outflow_unexplained",
+        {"wallet_id": wid, "amount_atomic": 1, "tx_hash": "0x1"},
+        created_at=datetime.now(UTC) - timedelta(hours=1),
+    )
+    for n in range(3):
+        _notice(env, f"p{n}", "purchase.unresolved", {"purchase_id": f"missing-{n}", "wallet_id": wid})
+    overview = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    ids = [a.get("notice_id") for a in overview["action_items"]]
+    assert older in ids
+    assert overview["action_truncated"] is False
