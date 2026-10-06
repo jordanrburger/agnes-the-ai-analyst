@@ -105,3 +105,41 @@ def test_chat_scoped_jwt_forbidden(env):
     assert r.status_code == 403
     assert r.json()["detail"]["code"] == "sandbox_credential_not_allowed"
     assert "import-token" not in r.json()["detail"]["message"]
+
+
+def test_no_agent_or_sandbox_refusal_tells_the_caller_to_get_a_stronger_token(env):
+    principal = AgentPrincipal.__new__(AgentPrincipal)
+    cases = {
+        "agent_pat_not_allowed": _headers(_pat("all", typ="agent_pat", agent_id=env["agent_id"])),
+        "sandbox_credential_not_allowed": _headers(
+            create_access_token(
+                user_id="owner1",
+                email="owner@test.com",
+                extra_claims={"scope": "chat", "chat_session_id": "sess-1"},
+            )
+        ),
+    }
+    for code, headers in cases.items():
+        r = env["client"].get("/api/v1/agents/probe", headers=headers)
+        assert r.status_code == 403
+        detail = r.json()["detail"]
+        assert detail["code"] == code
+        assert "import-token" not in detail["message"]
+        assert "full-surface" not in detail["message"]
+
+    env["app"].dependency_overrides[get_current_user] = lambda: principal
+    r = env["client"].get("/probe")
+    detail = r.json()["detail"]
+    assert detail["code"] == "restricted_principal_not_allowed"
+    assert "import-token" not in detail["message"]
+    assert "full-surface" not in detail["message"]
+
+
+def test_mcp_connector_token_gets_the_sandbox_code(env):
+    token = create_access_token(user_id="owner1", email="owner@test.com", extra_claims={"scope": "mcp-oauth"})
+    r = env["client"].get("/probe", headers=_headers(token))
+    assert r.status_code == 403
+    detail = r.json()["detail"]
+    assert detail["code"] == "sandbox_credential_not_allowed"
+    assert "import-token" not in detail["message"]
+    assert "full-surface" not in detail["message"]

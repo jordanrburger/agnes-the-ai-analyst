@@ -1471,3 +1471,130 @@ class TestAskBackgroundAndJob:
             result = runner.invoke(app, ["agent", "job", "job_9", "--wait", "--timeout", "1"])
         assert result.exit_code == 1
         assert "not cancelled" in result.output
+
+
+class TestRetryAndCancelSafety:
+    @pytest.fixture(autouse=True)
+    def _no_discovery(self):
+        with patch("cli.commands.agent._list_accessible_agents", return_value=None):
+            yield
+
+    def test_retry_after_lost_response_sends_identical_body_and_key(self):
+        import httpx
+
+        sent = []
+
+        def post(path, **kwargs):
+            sent.append((path, kwargs["json"], kwargs["headers"]["Idempotency-Key"]))
+            if len(sent) == 1:
+                raise httpx.ReadTimeout("lost response")
+            return _resp(200, {"answer": "ok"})
+
+        with patch("cli.commands.agent.api_post", side_effect=post):
+            first = runner.invoke(app, ["agent", "ask", "research", "q", "--idempotency-key", "k-7", "--timeout", "30"])
+            second = runner.invoke(
+                app, ["agent", "ask", "research", "q", "--idempotency-key", "k-7", "--timeout", "30"]
+            )
+        assert first.exit_code != 0
+        assert second.exit_code == 0
+        assert len(sent) == 2
+        assert sent[0] == sent[1]
+        assert sent[0][2] == "k-7"
+
+    def test_job_wait_timeout_makes_no_cancel_call(self):
+        job = {"id": "job_9", "status": "running"}
+        with (
+            patch("cli.commands.agent.api_get", return_value=_resp(200, job)),
+            patch("cli.commands.agent.api_post") as m_post,
+            patch("cli.commands.agent.api_delete") as m_delete,
+            patch("cli.commands.agent.time.sleep"),
+        ):
+            result = runner.invoke(app, ["agent", "job", "job_9", "--wait", "--timeout", "1"])
+        assert result.exit_code == 1
+        assert "not cancelled" in result.output
+        m_post.assert_not_called()
+        m_delete.assert_not_called()
+
+    def test_ctrl_c_while_polling_makes_no_cancel_call_and_names_the_job(self):
+        with (
+            patch("cli.commands.agent.api_get", side_effect=KeyboardInterrupt),
+            patch("cli.commands.agent.api_post") as m_post,
+            patch("cli.commands.agent.api_delete") as m_delete,
+        ):
+            result = runner.invoke(app, ["agent", "job", "job_9", "--wait", "--timeout", "30"])
+        assert result.exit_code != 0
+        assert "job_9" in result.output
+        assert "not cancelled" in result.output
+        m_post.assert_not_called()
+        m_delete.assert_not_called()
+
+    def test_ctrl_c_during_ask_poll_names_the_job_and_does_not_cancel(self):
+        with (
+            patch("cli.commands.agent.api_post", return_value=_resp(202, {"job_id": "job_9", "run_id": "run_9"})),
+            patch("cli.commands.agent.api_get", side_effect=KeyboardInterrupt),
+            patch("cli.commands.agent.api_delete") as m_delete,
+        ):
+            result = runner.invoke(app, ["agent", "ask", "research", "q"])
+        assert result.exit_code != 0
+        assert "job_9" in result.output
+        assert "not cancelled" in result.output
+        m_delete.assert_not_called()
+
+
+    def test_ctrl_c_during_the_poll_sleep_names_the_job_and_does_not_cancel(self):
+        job = {"id": "job_9", "status": "running"}
+        with (
+            patch("cli.commands.agent.api_get", return_value=_resp(200, job)),
+            patch("cli.commands.agent.api_delete") as m_delete,
+            patch("cli.commands.agent.time.sleep", side_effect=KeyboardInterrupt),
+        ):
+            result = runner.invoke(app, ["agent", "job", "job_9", "--wait", "--timeout", "30"])
+        assert result.exit_code != 0
+        assert "job_9" in result.output
+        assert "not cancelled" in result.output
+        m_delete.assert_not_called()
+
+
+class TestSlugInputHygiene:
+    def _rows(self, *rows):
+        return _resp(200, {"data": list(rows), "has_more": False, "next_cursor": None})
+
+    def test_uppercase_uuid_bypasses_discovery(self):
+        upper = _SHARED_ID.replace("-", "-").upper()
+        with (
+            patch("cli.commands.agent.api_get") as m_get,
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
+        ):
+            runner.invoke(app, ["agent", "ask", upper, "q"])
+        m_get.assert_not_called()
+        assert m_post.call_args.args[0] == f"/api/v1/agents/{upper}/responses"
+
+    def test_uuid_with_whitespace_is_stripped_and_bypasses_discovery(self):
+        with (
+            patch("cli.commands.agent.api_get") as m_get,
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
+        ):
+            runner.invoke(app, ["agent", "ask", f"  {_SHARED_ID}\n", "q"])
+        m_get.assert_not_called()
+        assert m_post.call_args.args[0] == f"/api/v1/agents/{_SHARED_ID}/responses"
+
+    def test_slug_with_whitespace_matches_the_agent(self):
+        shared = {"id": _SHARED_ID, "slug": "reporter", "name": "Reporter", "mine": False, "owner_name": "Eve"}
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._rows(shared)),
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
+        ):
+            runner.invoke(app, ["agent", "ask", " reporter ", "q"])
+        assert m_post.call_args.args[0] == f"/api/v1/agents/{_SHARED_ID}/responses"
+
+    def test_slug_equal_to_another_agents_id_is_ambiguous_not_guessed(self):
+        mine = {"id": "ag_mine", "slug": "ag_theirs", "name": "Mine", "mine": True}
+        theirs = {"id": "ag_theirs", "slug": "other", "name": "Theirs", "mine": False, "owner_name": "Eve"}
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._rows(mine, theirs)),
+            patch("cli.commands.agent.api_post") as m_post,
+        ):
+            result = runner.invoke(app, ["agent", "ask", "ag_theirs", "q"])
+        assert result.exit_code == 2
+        m_post.assert_not_called()
+        assert "ag_mine" in result.output and "ag_theirs" in result.output

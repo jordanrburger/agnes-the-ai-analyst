@@ -177,6 +177,7 @@ def _list_accessible_agents() -> list[dict] | None:
 
 
 def _resolve_runtime_ref(ref: str) -> str:
+    ref = ref.strip()
     if _is_uuid(ref):
         return ref
     rows = _list_accessible_agents()
@@ -781,7 +782,15 @@ def _poll_job(job_id: str, timeout_s: float) -> dict:
     max_attempts = max(1, int(timeout_s // _POLL_INTERVAL_S) + 1)
     job: dict = {}
     for attempt in range(max_attempts):
-        resp = api_get(f"/api/v1/jobs/{job_id}")
+        try:
+            resp = api_get(f"/api/v1/jobs/{job_id}")
+        except KeyboardInterrupt:
+            typer.echo(
+                f"Stopped waiting for job {job_id}. The run keeps going server-side and is not cancelled. "
+                f"Check it later with: agnes agent job {job_id} --wait",
+                err=True,
+            )
+            raise typer.Exit(130)
         if resp.status_code != 200:
             _fail(resp)
         job = resp.json()
@@ -790,7 +799,15 @@ def _poll_job(job_id: str, timeout_s: float) -> dict:
         if time.monotonic() >= deadline:
             break
         if attempt < max_attempts - 1:
-            time.sleep(_POLL_INTERVAL_S)
+            try:
+                time.sleep(_POLL_INTERVAL_S)
+            except KeyboardInterrupt:
+                typer.echo(
+                    f"Stopped waiting for job {job_id}. The run keeps going server-side and is not cancelled. "
+                    f"Check it later with: agnes agent job {job_id} --wait",
+                    err=True,
+                )
+                raise typer.Exit(130)
     typer.echo(
         f"Timed out after {timeout_s:.0f}s waiting for job {job_id} "
         f"(status={job.get('status')}). The run keeps going server-side — "

@@ -69,3 +69,24 @@ def test_a_token_login_is_told_where_to_make_the_change(monkeypatch):
     assert result.exit_code == 1
     assert "needs a browser sign-in" in result.output
     assert "https://agnes.example.com/agents/schedules" in result.output
+
+
+def test_a_structured_session_refusal_is_told_where_to_make_the_change(monkeypatch):
+    monkeypatch.setenv("AGNES_SERVER", "https://agnes.example.com/")
+    refused = _resp(
+        403,
+        {
+            "detail": {
+                "code": "interactive_session_required",
+                "message": "This endpoint requires an interactive session, not a personal access token. "
+                "A different token will not help; do this in the web UI.",
+            }
+        },
+    )
+    with (
+        patch("cli.commands.agent.api_get", return_value=_resp(200, _LIST)),
+        patch("cli.commands.agent.api_post", return_value=refused),
+    ):
+        result = runner.invoke(app, ["agent", "schedule", "run", "bot", "Morning briefing"])
+    assert result.exit_code == 1
+    assert "needs a browser sign-in" in result.output
