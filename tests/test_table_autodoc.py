@@ -209,3 +209,33 @@ def test_cli_skips_a_materialized_bigquery_table_in_passthrough(seeded, monkeypa
     assert r.exit_code == 0, r.output
     assert (_reg().get("mat")["description"] == "From service rows.") is described
     assert ("skip mat: BigQuery reads as each person" in r.output) is passthrough
+
+
+def test_an_unresolvable_bigquery_mode_skips_only_the_bigquery_target(seeded, monkeypatch):
+    import cli.commands.admin_autodoc as m
+    from src.source_access import modes
+    from src.source_access.refusals import EnforcementUnresolvable
+
+    from src.db import get_system_db
+    from src.repositories.profiles import ProfileRepository
+    from src.repositories.table_registry import TableRegistryRepository
+
+    _register_materialized_bigquery()
+    conn = get_system_db()
+    TableRegistryRepository(conn).register(id="kb_orders", name="KB Orders", source_type="keboola")
+    ProfileRepository(conn).save("kb_orders", {"columns": [{"name": "id"}], "sample_rows": [{"id": "1"}]})
+
+    def _unavailable(*_a, **_k):
+        raise EnforcementUnresolvable("registry_unreadable")
+
+    monkeypatch.setattr(modes, "current_snapshot", _unavailable)
+    monkeypatch.setattr(m, "_build_extractor", lambda: _FakeExtractor("Described."))
+
+    local = CliRunner().invoke(_cli_app(), ["autodoc-tables", "--table", "kb_orders"])
+    bigquery = CliRunner().invoke(_cli_app(), ["autodoc-tables", "--table", "mat"])
+
+    assert local.exit_code == 0, local.output
+    assert _reg().get("kb_orders")["description"] == "Described."
+    assert bigquery.exit_code == 0, bigquery.output
+    assert "skip mat: BigQuery read mode is unresolvable (registry_unreadable)" in bigquery.output
+    assert (_reg().get("mat")["description"] or "") == ""

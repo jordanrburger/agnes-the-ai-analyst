@@ -87,19 +87,27 @@ def autodoc_tables(
     described = 0
     skipped = 0
     from src.source_access import modes
-    from src.source_access.refusals import is_materialized_bigquery
+    from src.source_access.refusals import EnforcementUnresolvable, is_materialized_bigquery
 
-    resolver = modes.ModeResolver()
+    resolver: modes.ModeResolver | None = None
     for r in targets:
         tid = r["id"]
-        if is_materialized_bigquery(r) and resolver.is_passthrough(r):
-            typer.echo(
-                f"  skip {tid}: BigQuery reads as each person (passthrough); "
-                "its stored profile was read under the service account",
-                err=True,
-            )
-            skipped += 1
-            continue
+        if is_materialized_bigquery(r):
+            try:
+                resolver = resolver or modes.ModeResolver()
+                passthrough = resolver.is_passthrough(r)
+            except EnforcementUnresolvable as exc:
+                typer.echo(f"  skip {tid}: BigQuery read mode is unresolvable ({exc.cause})", err=True)
+                skipped += 1
+                continue
+            if passthrough:
+                typer.echo(
+                    f"  skip {tid}: BigQuery reads as each person (passthrough); "
+                    "its stored profile was read under the service account",
+                    err=True,
+                )
+                skipped += 1
+                continue
         profile = profiles.get(tid)
         if not profile or not (profile.get("sample_rows") or profile.get("columns")):
             typer.echo(
