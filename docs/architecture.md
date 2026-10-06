@@ -1148,7 +1148,7 @@ PDF - through `PUT/GET/DELETE /api/data-apps/{slug}/files[/{path}]` (CLI
 `src/object_store.py::S3ObjectStore`, at
 `<prefix>data-apps/<app_id>/files/<path>`; metadata (`path`, `content_type`,
 `size_bytes`, `sha256`, `uploaded_by`, timestamps) lives in the Postgres-only
-`data_app_files` table (migration `0193_data_app_files_deployments`,
+`data_app_files` table (migration `0206_data_app_files_deployments`,
 `src/repositories/data_app_files_pg.py`, no DuckDB sibling - A3 ratchet), keyed
 `(app_id, path)`. Keys use the app's id, not its slug, so a reused slug never
 inherits a deleted app's files.
@@ -1207,7 +1207,7 @@ which deliberately survive an app delete because other people may query them.
 
 Before this, only the current `deployed_sha` was known. Every deploy now writes
 a row to the Postgres-only `data_app_deployments` table (migration
-`0193_data_app_files_deployments`, `src/repositories/data_app_deployments_pg.py`, no
+`0206_data_app_files_deployments`, `src/repositories/data_app_deployments_pg.py`, no
 DuckDB sibling - A3 ratchet; routes answer the typed `501` on a DuckDB
 instance): sha, mode (`prod`/`dev`), ref, trigger (`manual`, `rollback`,
 `wake-redeploy`), who, start/finish, state (`deploying` -> `succeeded` |

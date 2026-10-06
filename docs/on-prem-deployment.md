@@ -1494,6 +1494,7 @@ cannot work for them. Templates are in
 | cdnjs (CodeMirror) | browser, `/admin/prompts` only | No. That editor does not work offline. |
 | npm + package index | sandbox image build only | Build elsewhere, ship the image. |
 | Directory / OAuth endpoints | only for the providers you enable | Use `password`. |
+| Your Okta org (`https://<your-okta-domain>`) | only when the Okta group source is turned on; about one token request an hour; one or more API calls per active user every 15 minutes | Leave the group source off. |
 | Your SMTP relay | only if `email` is enabled | Internal relay; invite links print regardless. |
 | OTLP collector, log/metric vendors | only when configured | All off by default. |
 | Your S3-compatible bucket | hosted data app files, only when `data_apps.object_store.bucket` is set | Point it at an in-network store (MinIO, SeaweedFS); off by default. |

@@ -189,6 +189,15 @@ def _current_caller_agent_id() -> str | None:
     return credential_agent_id(str(sub), chat_session_id=str(session_id))
 
 
+def _caller_may_remember() -> bool:
+    access = get_access_token()
+    if access is None or not access.token:
+        return False
+    from app.chat import user_memory
+
+    return user_memory.caller_may_remember(f"Bearer {access.token}")
+
+
 def _oauth_client_registration_options() -> ClientRegistrationOptions:
     return ClientRegistrationOptions(enabled=True, valid_scopes=["read"], default_scopes=["read"])
 
@@ -719,7 +728,11 @@ def _register_dynamic_tools(mcp: FastMCP) -> None:
     # time and a runtime grant-resolution error fails closed (see the helper).
     try:
         install_grant_filtered_list_tools(
-            mcp, caller_id_fn=_current_caller_id, passthrough_names=names, caller_agent_fn=_current_caller_agent_id
+            mcp,
+            caller_id_fn=_current_caller_id,
+            passthrough_names=names,
+            caller_agent_fn=_current_caller_agent_id,
+            caller_may_remember_fn=_caller_may_remember,
         )
     except Exception:
         logger.exception("Streamable MCP: grant-filtered tools/list install failed")

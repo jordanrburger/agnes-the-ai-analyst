@@ -243,7 +243,7 @@ def test_idempotency_key_with_different_request_conflicts(repo, wallet, merchant
 def test_mark_signed_after_revoke_or_retire_releases(repo, wallet, merchant):
     mandate = _setup(repo, wallet)
     purchase = _reserve(repo, wallet, mandate, merchant)
-    assert repo.revoke_mandate(mandate["id"], "u1") is True
+    assert repo.revoke_mandate(mandate["id"], "u1") is not None
     assert _sign(repo, purchase) is False
     assert tuple(_state(repo, purchase["id"])) == ("released", Refusal.no_active_mandate.value)
 

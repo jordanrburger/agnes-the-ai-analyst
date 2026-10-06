@@ -441,6 +441,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         r'src/artifacts/tokens\.py:\d+:.*f\'"\{name\}"\'',
         "artifacts tokens: a CSS font-family value quoted when it contains spaces (CSS grammar), not a SQL identifier",
     ),
+    (
+        r"profile\.login eq",
+        "Okta management API filter value, not a SQL identifier; find_by_login refuses quote and backslash",
+    ),
     (r"require_resource_access\(", 'FastAPI path-template argument, e.g. "{collection_id}"'),
     (
         r"require_collection_access\(",

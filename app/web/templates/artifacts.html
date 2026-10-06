@@ -371,6 +371,7 @@
     {{ ds.tabs(items=[
          {'label': 'Artifacts', 'href': '/artifacts', 'active': True},
          {'label': 'Design systems (' ~ design_systems_count ~ ')', 'href': '/artifacts/design-systems', 'active': False},
+         {'label': 'Content systems (' ~ ((content_systems | length) + (writing_styles | length)) ~ ')', 'href': '/artifacts/content-systems', 'active': False},
        ], aria_label='Artifacts sections') }}
   </div>
   {{ ds.button('New artifact', variant='primary', id='pub-new-btn') }}
@@ -740,6 +741,18 @@
          {'value': 'instance', 'label': 'Instance — everyone signed in (per sharing)'},
          {'value': 'public', 'label': 'Public — anyone with the link'},
        ]) }}
+    {% set _cs_options = [{'value': '', 'label': 'None'}] %}
+    {% for c in content_systems %}
+      {% set _ = _cs_options.append({'value': c.ref, 'label': c.title ~ ' · ' ~ c.ref}) %}
+    {% endfor %}
+    {{ ds.drawer_select(id='pub-new-content-system', label='Document type', selected='', options=_cs_options,
+                         hint='The structure of the document: which sections it has and in what order. It does not change what you paste.') }}
+    {% set _ws_options = [{'value': '', 'label': 'None'}] %}
+    {% for c in writing_styles %}
+      {% set _ = _ws_options.append({'value': c.ref, 'label': c.title ~ ' · ' ~ c.ref}) %}
+    {% endfor %}
+    {{ ds.drawer_select(id='pub-new-writing-style', label='Writing style', selected='', options=_ws_options,
+                         hint='How the text is written: sentence length and word choice. It does not change what you paste.') }}
     {# Design system: the id@head reference the API stores, so an artifact
        pins the version it was created against rather than drifting when the
        system gets a new one. A system with no version yet has nothing to
@@ -752,12 +765,6 @@
     {% endfor %}
     {{ ds.drawer_select(id='pub-new-design-system', label='Design system', selected='', options=_ds_options,
                          hint='Manage them under <a href="/artifacts/design-systems">Design systems</a>.') }}
-    {% set _cs_options = [{'value': '', 'label': 'None'}] %}
-    {% for c in content_systems %}
-      {% set _ = _cs_options.append({'value': c.ref, 'label': c.title ~ ' · ' ~ c.ref}) %}
-    {% endfor %}
-    {{ ds.drawer_select(id='pub-new-content-system', label='Content system', selected='', options=_cs_options,
-                         hint='Records how the document is composed and written. It does not change what you paste.') }}
 
     <div class="modal-actions">
       {{ ds.button('Cancel', variant='secondary', id='pub-new-cancel') }}

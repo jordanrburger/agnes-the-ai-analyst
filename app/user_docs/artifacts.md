@@ -46,27 +46,67 @@ components. Browse the available ones at
 system of the version it was based on; change it, or remove it, only when
 you publish the version that should differ.
 
-A **content system** says how the document is composed and written: which
-sections it has and in what order, the question each answers, how long each
-may be, the voice to use and a checklist. Five come with {{ brand }} — a
-design proposal, a data report, a findings report, a strategy brief and a
-living register — and colleagues can publish their own to the
-[Library](/library). Ask for one by name in a chat ("write this as a findings
-report") or pick it under **Content system** when you choose **New artifact**.
-The artifact records which one it follows; a new version keeps it unless you
-change or remove it. A content system only shapes the writing — it never
-lets {{ brand }} do anything else, such as share or publish on its own.
+A document has three independent axes: a **document type** says how it is
+composed (sections, their order, the question each answers, how long each may
+be, a checklist), a **writing style** says how its sentences are written
+(length limits, rules, words to avoid), and a **design system** says how it
+looks. Document types and writing styles are the two kinds of **content
+system**. Several document types come with {{ brand }} (a design proposal, a
+data report, a findings report, a strategy brief, a living register, a
+runbook, a company strategy, a product feature, an end-to-end test plan and
+more), and so do several writing styles (plain language, simple technical
+English, concise executive and others). Colleagues can publish their own to
+the [Library](/library).
 
-Before publishing, {{ brand }} can check a draft against its content system:
-missing or empty sections, sections out of order, sections over their length
-and phrases the content system bans. From the command line:
+Ask for one by name in a chat ("write this as a findings report, in plain
+language") or pick it under **Document type** and **Writing style** when you
+choose **New artifact**. The artifact records which ones it follows; a new
+version keeps them unless you change or remove them. Choose a writing style by
+the reader and the language: a style lists the languages it covers, and its
+limits are meant for that reader. A document type and a writing style only
+shape the writing; neither lets {{ brand }} do anything else, such as share or
+publish on its own. Where they disagree on wording, the writing style wins, but
+a style never removes a section, relaxes a length budget or changes a fact.
+
+Before publishing, {{ brand }} can check a draft. Against a document type it
+reports missing or empty sections, sections out of order, sections over their
+length and banned phrases. Against a writing style it reports sentences over
+the limit, paragraphs with too many sentences and words from the style's avoid
+list, each with the line, the number observed and a suggested replacement.
+Passive voice and similar advisory checks run only for a language the style
+covers; pass the document's language, or they are skipped and the result says
+so. A clean check means the limits hold, not that the writing is good. From the
+command line:
 
 ```bash
-agnes content-system list                        # what you can use
-agnes content-system show agnes/data-report@1    # read its outline and rules
-agnes content-system check agnes/data-report@1 --markdown report.md
-agnes artifact create --markdown report.md --content-system agnes/data-report@1
+agnes content-system list --kind style           # what you can use
+agnes content-system show agnes/plain-language@1 # read its rules
+agnes content-system check agnes/plain-language@1 --markdown report.md --language en
+agnes artifact create --markdown report.md --content-system agnes/data-report@2 --writing-style agnes/plain-language@1
 ```
+
+Browse them all at [Content systems](/artifacts/content-systems), in two
+groups: **Document types** and **Writing styles**. A document type's card shows
+what it is for, when to use it and when not to, and its outline, with optional
+sections marked; **Open guide and example** shows the full guide and a worked
+example, a fictional company written in that document type, which you can also
+copy as Markdown. A writing style's card shows what it is for, its languages and
+its limits; **Open guide** shows its rules, the words to avoid and what to use
+instead, before-and-after examples and its checklist, and for a built-in style
+the same article written in that style. When an administrator has imported the
+worked examples, a document type's card and page also link **Open the example
+artifact**, and a style's page links the showcase article opened on that style.
+Administrators see an **Import worked examples** button on this page until all
+of them are imported; importing never overwrites an example someone changed.
+
+To add your own, choose **Add content system**. A content system is best
+written with an AI agent (Claude Code, Codex or the {{ brand }} chat): describe
+whether you want a document type or a writing style and who reads the result, and the agent drafts it following the
+`artifact-content-systems` skill, checks it, and publishes it to the Store. The
+dialog has a ready prompt to copy. Likewise, **New design system** on
+[Design systems](/artifacts/design-systems) leads with a prompt for building one
+with an agent, and still offers an empty design system if you prefer to start
+from scratch.
 
 ## Sharing
 
@@ -94,6 +134,27 @@ Only the owner can share, make the link public, set a password or
 **rotate the link** (issue a new address and retire the old one). People you
 add directly can be notified — by email, or in their linked Slack or
 Telegram — when your instance has those set up.
+
+### Requesting access
+
+If you open an artifact's link and {{ brand }} tells you that you do not have
+access, you can ask the owner for it. Sign in, then use the request page at
+[/artifacts-access](/artifacts-access) that the link sends you to, add a short
+message if you like (up to 1000 characters) and send it. The owner is told
+by their usual channels, and you see on the same page when the request is
+decided. Access is granted as **Reader**. A declined request cannot be sent
+again for seven days. You can only ask while you are signed in and hold the
+current link; a link that was rotated no longer works for this.
+
+### Answering access requests
+
+As the owner you see pending requests in the **Access requests** section of the
+artifact's page, which opens directly from the notification. Each row shows who
+asked, their message and when. **Approve as Reader** gives them Reader access;
+**Decline** closes the request. If you change the artifact's sharing so the
+person can already open it, the request closes by itself. Admins see and can
+answer the requests of artifacts whose owner has been deactivated.
+From a terminal, use `agnes artifact access-requests`.
 
 Two more switches control comments: whether anyone who can open the
 artifact may comment, and whether everyone sees all comments or each person
@@ -128,13 +189,15 @@ section of the same document still scroll to it.
 The side panel lists comments newest first, so a comment you just posted
 appears right below the box you wrote it in.
 
-The side panel opens on the comments that are still **open**. Comments already
-addressed in a version, and dismissed ones, are hidden along with their
-highlights in the document, and the thread count reads "3 of 12 threads" while
-any are hidden. The **Filter and sort threads** button, marked with a dot
-while it hides something, opens a small menu: choose **All statuses**,
-**Addressed** or **Dismissed** under *Status*, or use **Clear filters**, to
-see the rest. The highlights in the document always match the threads the
+The side panel shows comments of every status until you pick one. The
+**Filter and sort threads** button, marked with a dot while it hides
+something, opens a small menu: choose **Open**, **Addressed** or
+**Dismissed** under *Status* to see only those. While a status is chosen, the
+others are hidden along with their highlights in the document, the thread
+count reads "3 of 12 threads", and a **Status: …** label under the button
+names the choice; its × or **Clear filters** shows everything again. Your
+choice is remembered in this browser. A comment you post is always shown, even
+when the chosen status would hide it. The highlights in the document always match the threads the
 list shows. Under *Order*, switch to **Oldest first** to read the comments in
 the order they were written; a comment you post then lands at the end of the
 list and the panel scrolls to it. A link to one comment always shows that

@@ -88,6 +88,21 @@ def test_revoke_calls_delete():
     delete.assert_called_once_with(f"{_API}/mandates/m1")
 
 
+def test_revoke_sends_reason():
+    with patch("cli.commands.wallet.api_delete", return_value=_resp(204)) as delete:
+        result = runner.invoke(app, ["wallet", "mandate", "revoke", "m1", "--reason", "done early"])
+    assert result.exit_code == 0, result.output
+    delete.assert_called_once_with(f"{_API}/mandates/m1", params={"reason": "done early"})
+
+
+def test_revoke_of_someone_elses_mandate_points_at_the_finance_command():
+    refused = _resp(403, {"detail": {"code": "finance_revocation_required", "message": "PUT ..."}})
+    with patch("cli.commands.wallet.api_delete", return_value=refused):
+        result = runner.invoke(app, ["wallet", "mandate", "revoke", "m1"])
+    assert result.exit_code == 1
+    assert "agnes admin wallet mandate revoke m1 --reason" in result.output
+
+
 OUTCOME = {
     "paid": True,
     "purchase_id": "p1",

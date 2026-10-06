@@ -228,6 +228,43 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_data_overview",
+        config_keys=("features", "chat_data_overview"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Chat on the kai-agent provider starts each conversation with a data overview "
+            "in its workspace (.claude/rules/agnes_data.md): the caller's tables ordered by "
+            "their own query history, columns for the ones they use, and metric SQL, plus "
+            "the semantic-model files under semantic/<slug>/. The agent is then told to plan "
+            "from that overview and to call catalog/schema only for what it does not show. "
+            "Off: the workspace and the instructions are exactly as before. No effect on the "
+            "docker provider or on a laptop workspace."
+        ),
+    ),
+    Switch(
+        name="chat_user_memory",
+        config_keys=("features", "chat_user_memory"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Web chat on the kai-agent provider remembers its user between conversations: "
+            "the agent can propose a note (a standing preference, what the person works on), "
+            "nothing is saved until the user approves it, and approved notes are loaded into "
+            "every later conversation. Each user can turn it off for themselves or start a "
+            "single conversation without it. Requires a Postgres-backed instance and agent "
+            "profiles; on DuckDB the switch does nothing. Off: saved notes are kept and unused."
+        ),
+    ),
+    Switch(
         name="onboarding",
         config_keys=("features", "onboarding_enabled"),
         env_var="AGNES_ONBOARDING_ENABLED",
@@ -444,6 +481,22 @@ SWITCHES: tuple[Switch, ...] = (
             "/admin/session-analysis). Requires the `agnes[embeddings]` extra — the "
             "`-rich` image — for the embedding model and scikit-learn; it makes no LLM "
             "calls of its own. Needs `session_analysis` on as well."
+        ),
+    ),
+    Switch(
+        name="corporate_memory_v2",
+        config_keys=("corporate_memory_v2", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The rebuilt corporate memory. Session analysis records what users teach, "
+            "correct or find missing as memory signals (GET /api/memory/signals). Adds one "
+            "LLM call per lesson found, not per conversation. Needs `session_analysis` on. "
+            "Postgres-only."
         ),
     ),
     Switch(

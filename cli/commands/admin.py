@@ -18,6 +18,7 @@ from cli.commands.admin_data_package import admin_data_package_app
 from cli.commands.admin_digest import admin_digest_app
 from cli.commands.admin_doctor import doctor_app as admin_doctor_app
 from cli.commands.admin_graph import admin_graph_app
+from cli.commands.admin_group_source import admin_group_source_app
 from cli.commands.admin_issue import admin_issue_app
 from cli.commands.admin_ui_preview import admin_ui_preview_app
 from cli.commands.admin_jira import admin_jira_secret_app
@@ -71,6 +72,7 @@ knowledge_app.add_typer(
 admin_app.add_typer(knowledge_app, name="knowledge")
 admin_app.add_typer(admin_db_app, name="db", help="Manage app-state DB backend (DuckDB / Postgres)")
 admin_app.add_typer(admin_sso_app, name="sso", help="External SSO login (Entra ID OIDC) runtime config")
+admin_app.add_typer(admin_group_source_app, name="group-source", help="Group sources that mirror a directory's groups")
 admin_app.add_typer(
     admin_jira_secret_app,
     name="jira-secret",

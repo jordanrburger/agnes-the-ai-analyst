@@ -498,6 +498,10 @@ class TestToolRegistration:
             # Triple-surface with GET /api/admin/semantic-coverage +
             # `agnes admin semantic coverage tables`.
             "admin_semantic_coverage",
+            "admin_telemetry_ingest_status",
+            "admin_telemetry_identities",
+            "admin_telemetry_identity_assign",
+            "admin_telemetry_identity_unassign",
             # What each connected source still lacks across all six domains
             # (F4.1), and the tags the report cannot derive. Triple-surface
             # with /api/admin/semantic-model/coverage* + `agnes admin semantic
@@ -664,6 +668,17 @@ class TestToolRegistration:
             "agent_run_report_outcome",
             "wallet_overview",
             "wallet_purchases",
+            "wallet_purchase",
+            "wallet_reconciliation",
+            "wallet_ledger",
+            "wallet_exposure",
+            "wallet_mandates",
+            "wallet_funding_users",
+            "wallet_spend_trend",
+            "wallet_top_spend",
+            "wallet_agents",
+            "wallet_mandate",
+            "wallet_notice",
             "wallet_access_overview",
             "wallet_paid_fetch",
             "wallet_status",
@@ -783,7 +798,10 @@ class TestToolRegistration:
             "content_system_list",
             "content_system_get",
             "content_system_check",
+            "content_system_import_examples",
             "admin_artifacts_gc",
+            "artifact_access_requests",
+            "artifact_access_request_decide",
             "admin_artifacts_audience",
             "artifact_code_review",
             "admin_artifacts_code_review",
@@ -826,6 +844,7 @@ class TestToolRegistration:
             "artifact_watch_add",
             "artifact_watch_list",
             "artifact_watch_remove",
+            "remember",
         }
 
     def test_no_client_only_tools(self):
@@ -2392,4 +2411,3 @@ class TestCollectionGetBudget:
         }
         out = self._get(mod, detail, files_page)
         assert out["files_next_offset"] is None
-

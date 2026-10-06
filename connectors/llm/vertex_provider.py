@@ -67,9 +67,13 @@ def invalid_vertex_setting(project_id: str, region: str) -> str | None:
     """
     if not _PROJECT_ID_RE.match((project_id or "").strip()):
         return "project_id"
-    if not _REGION_RE.match((region or "").strip().lower()):
+    if not is_valid_vertex_region(region):
         return "region"
     return None
+
+
+def is_valid_vertex_region(region: str) -> bool:
+    return bool(_REGION_RE.match((region or "").strip().lower()))
 
 
 # The multi-regions are served neither by the global host nor by the regional
@@ -109,6 +113,37 @@ def to_vertex_model_id(model: str) -> str:
     if dated:
         return f"{dated.group(1)}@{dated.group(2)}"
     return m
+
+
+def base_model_id(model: str) -> str:
+    m = (model or "").strip().lower().split("@", 1)[0]
+    dated = _DATED_ID.match(m)
+    return dated.group(1) if dated else m
+
+
+def _configured_model_regions() -> dict:
+    try:
+        from app.instance_config import get_value
+
+        regions = get_value("ai", "vertex", "model_regions", default=None)
+    except Exception:  # noqa: BLE001
+        return {}
+    return regions if isinstance(regions, dict) else {}
+
+
+def vertex_region_for_model(model: str, region: str) -> str:
+    wanted = base_model_id(model)
+    for configured_model, configured_region in _configured_model_regions().items():
+        if base_model_id(str(configured_model)) != wanted:
+            continue
+        mapped = str(configured_region or "").strip().lower()
+        if not is_valid_vertex_region(mapped):
+            raise ValueError(
+                f"ai.vertex.model_regions[{configured_model!r}] is malformed — the region becomes part of the "
+                "Vertex API hostname, so it is held to lowercase letters, digits and dash"
+            )
+        return mapped
+    return region
 
 
 def resolve_vertex_settings(vertex_cfg: dict | None) -> tuple[str, str]:
@@ -187,7 +222,7 @@ class VertexExtractor(AnthropicExtractor):
 
     def __init__(self, project_id: str, region: str, model: str) -> None:
         # Deliberately does NOT call super().__init__ — there is no API key.
-        self._client = create_vertex_client(project_id=project_id, region=region)
+        self._client = create_vertex_client(project_id=project_id, region=vertex_region_for_model(model, region))
         self._model = to_vertex_model_id(model)
 
     def _attempt_extraction(self, *args: Any, **kwargs: Any) -> dict:

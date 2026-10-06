@@ -41,7 +41,7 @@ from markupsafe import Markup, escape
 from starlette.routing import compile_path
 
 from app.api.ui_previews import preview_enabled
-from app.auth.access import require_admin, wallet_page_visible
+from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
 from app.auth.dependencies import get_current_user, is_local_dev_mode
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
@@ -92,6 +92,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
 }
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,
+    "wallet_settings": wallet_settings_visible,
 }
 CHROMES: Final = frozenset({"admin", "app"})
 
@@ -126,6 +127,7 @@ class SpaRoute:
     section_tabs: bool = False
     detail_back: str | None = None
     legacy: bool = True
+    private: bool = False
 
 
 _ROUTE_KEYS: Final = frozenset(
@@ -142,6 +144,7 @@ _ROUTE_KEYS: Final = frozenset(
         "section_tabs",
         "detail_back",
         "legacy",
+        "private",
     }
 )
 
@@ -197,6 +200,42 @@ def _store_submission_exists(submission_id: str, user: dict[str, Any]) -> bool:
     return store_submissions_repo().get(submission_id) is not None
 
 
+def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+
+    try:
+        return wallet_repo().get_purchase(purchase_id) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
+def _wallet_person_exists(user_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+
+    try:
+        return wallet_repo().wallet_person(user_id) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
+def _wallet_merchant_exists(merchant_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+
+    try:
+        return any(row["id"] == merchant_id for row in wallet_repo().list_merchants())
+    except RequiresPostgresBackend:
+        return False
+
+
+def _wallet_mandate_exists(mandate_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+
+    try:
+        return wallet_repo().get_mandate(mandate_id) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
 # name in spa-routes.json "entity" -> lookup; a parameterized route must name one
 ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
@@ -205,6 +244,10 @@ ENTITIES: dict[str, EntityLookup] = {
     "table": EntityLookup(exists=_table_exists, not_found="table_not_found"),
     "data_package_by_slug": EntityLookup(exists=_data_package_slug_exists, not_found="data_package_not_found"),
     "store_submission": EntityLookup(exists=_store_submission_exists, not_found="submission_not_found"),
+    "wallet_purchase": EntityLookup(exists=_wallet_purchase_exists, not_found="purchase_not_found"),
+    "wallet_person": EntityLookup(exists=_wallet_person_exists, not_found="user_not_found"),
+    "wallet_merchant": EntityLookup(exists=_wallet_merchant_exists, not_found="merchant_not_found"),
+    "wallet_mandate": EntityLookup(exists=_wallet_mandate_exists, not_found="mandate_not_found"),
 }
 
 
@@ -275,6 +318,7 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             section_tabs=_typed(raw, "section_tabs", bool, False, where),
             detail_back=detail_back,
             legacy=_typed(raw, "legacy", bool, True, where),
+            private=_typed(raw, "private", bool, False, where),
         )
         if not route.path.startswith("/"):
             raise ValueError(f"spa-routes.json: path must start with '/': {route.path!r}")
@@ -642,6 +686,9 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
     template = "spa_shell_admin.html" if route.chrome == "admin" else "spa_shell.html"
     response = templates.TemplateResponse(request, template, ctx)
     _set_web_csrf_cookie(response, request, token)
+    if route.private:
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -698,7 +745,11 @@ def anchor_param_routes(app: FastAPI) -> None:
             ),
             None,
         )
-        routes.insert(twin if twin is not None else len(routes), route)
+        catch_all = next(
+            (i for i, r in enumerate(routes) if getattr(r, "name", None) == "_catch_all_404"),
+            len(routes),
+        )
+        routes.insert(catch_all if twin is None else min(twin, catch_all), route)
 
 
 def _is_spa_route(route: Any) -> bool:

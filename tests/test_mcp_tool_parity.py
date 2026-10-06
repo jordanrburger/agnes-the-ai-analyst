@@ -542,6 +542,8 @@ _TITLE_VERBS = {
     "download",
     "stop",
     "buy",
+    "approve",
+    "decline",
 }
 
 

@@ -317,8 +317,10 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/wallet/key": "wallet.key.delete",
     "PUT /api/admin/wallet/rpc-url": "wallet.rpc.set",
     "PUT /api/v1/wallet/allowances/{user_id}": "wallet.allowance.set",
+    "PUT /api/v1/wallet/allowances/{user_id}/freeze": "wallet.allowance.freeze",
     "POST /api/v1/wallet/mandates": "wallet.mandate.create",
     "DELETE /api/v1/wallet/mandates/{mandate_id}": "wallet.mandate.revoke",
+    "PUT /api/v1/wallet/finance/mandates/{mandate_id}/revocation": "wallet.mandate.revoke",
     "POST /api/v1/wallet/purchases": "wallet.purchase",
     "POST /api/v1/wallet/access": "wallet.access.buy",
     "PUT /api/v1/wallet/access/{access_id}/sharing": "wallet.access.share",
@@ -332,6 +334,9 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/wallet/freeze": "wallet.freeze",
     "POST /api/v1/wallet/unfreeze": "wallet.unfreeze",
     "POST /api/v1/wallet/resume-scan": "wallet.scan.resume",
+    "PUT /api/v1/wallet/notices/{notice_id}/acknowledgement": "wallet.notice.acknowledge",
+    "PUT /api/v1/wallet/notices/{notice_id}/resolution": "wallet.notice.resolve",
+    "PUT /api/v1/wallet/notice-settings": "wallet.notice_settings.update",
     # -- app.api.admin_jira_secrets --------------------------------------------
     "DELETE /api/admin/jira-secrets/{name}": "jira.secret.clear",
     "PUT /api/admin/jira-secrets/{name}": "jira.secret.set",
@@ -354,6 +359,11 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/sso/test-config": "sso.test_config",
     "PUT /api/admin/sso/client-secret": "sso.client_secret_set",
     "PUT /api/admin/sso/config": "sso.config_update",
+    "DELETE /api/admin/group-sources/okta/bindings/{user_id}": "group_source.binding_unlink",
+    "PUT /api/admin/group-sources/okta/state": "group_source.state_change",
+    "POST /api/admin/group-sources/okta/key": "group_source.key_rotate",
+    "POST /api/admin/group-sources/okta/test": "group_source.test",
+    "PUT /api/admin/group-sources/okta/config": "group_source.config_update",
     # -- app.api.admin_usage ---------------------------------------------------
     "POST /api/admin/telemetry/ask": "usage.ask",
     "POST /api/admin/telemetry/prune": "usage.prune",
@@ -812,6 +822,7 @@ POSTURE: dict[str, str] = {
     "DELETE /auth/tokens/{token_id}": "token.revoke",
     "POST /auth/tokens": "token.create",
     # -- app.api.upload --------------------------------------------------------
+    "DELETE /api/upload/sessions/{filename}": "session.retract",
     "POST /api/upload/artifacts": "artifact.upload",
     "POST /api/upload/audit-events": "audit_events.upload",
     "POST /api/upload/local-md": "local_md.upload",
@@ -847,6 +858,9 @@ POSTURE: dict[str, str] = {
     # of numbers per sample; there's nothing an admin needs to see PER
     # request beyond what the aggregate read below already answers.
     "POST /api/telemetry/web-journeys": "exempt:noise",
+    "POST /api/otlp/v1/{signal}": "exempt:noise",
+    "PUT /api/admin/telemetry/identities/{identity_id}": "telemetry.identity.assign",
+    "DELETE /api/admin/telemetry/identities/{identity_id}": "telemetry.identity.unassign",
     # -- app.auth.mcp_oauth ----------------------------------------------------
     "POST /api/mcp/oauth/consent": "mcp_oauth.consent_decision",
     # -- app.auth.providers.email ----------------------------------------------
@@ -954,6 +968,8 @@ POSTURE: dict[str, str] = {
     # text is the author's content and never enters params.
     "PATCH /api/artifacts/{artifact_id}/versions/{number}/summary": "artifact.version.summary.update",
     "POST /api/artifacts/{artifact_id}/versions/{number}/summary/suggest": "artifact.version.summary.suggest",
+    "POST /api/artifacts/access-requests": "artifact.access_request.create",
+    "POST /api/artifacts/access-requests/{request_id}/decision": "artifact.access_request.decide",
     "POST /api/artifacts/{artifact_id}/decisions": "artifact.decision.create",
     "PATCH /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.update",
     "DELETE /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.delete",
@@ -964,6 +980,7 @@ POSTURE: dict[str, str] = {
     "POST /api/design-systems/{ref}/versions": "design_system.version",
     "POST /api/design-systems/{ref}/fork": "design_system.fork",
     "POST /api/content-systems/check": "exempt:ui_support",
+    "POST /api/admin/content-systems/import-examples": "content_system.import_examples",
     # One bundle version of a design system, not the whole row -- no
     # separate cataloged action exists for that narrower scope, so it
     # shares "design_system.delete" with the whole-row DELETE above.
@@ -1276,14 +1293,40 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/wallet/services": "wallet.discover.read",
     "GET /api/v1/wallet/overview": "wallet.overview.read",
     "GET /api/v1/wallet/finance/purchases": "wallet.purchases.read",
+    "GET /api/v1/wallet/finance/purchases/{purchase_id}": "wallet.purchase.read",
+    "GET /api/v1/wallet/finance/reconciliation": "wallet.reconciliation.read",
+    "GET /api/v1/wallet/finance/ledger": "wallet.ledger.read",
+    "GET /api/v1/wallet/finance/exposure": "wallet.exposure.read",
+    "GET /api/v1/wallet/finance/mandates": "wallet.mandates.finance.read",
+    "GET /api/v1/wallet/finance/funding-users": "wallet.funding_users.read",
+    "GET /api/v1/wallet/people": "wallet.people.read",
+    "GET /api/v1/wallet/finance/people/{user_id}": "wallet.person.read",
     "GET /api/v1/wallet/merchants": "wallet.merchant.read",
     "GET /api/v1/wallet/notices": "wallet.notices.read",
+    "GET /api/v1/wallet/notices/{notice_id}": "wallet.notice.read",
+    "GET /api/v1/wallet/notice-settings": "wallet.notice_settings.read",
+    "GET /api/v1/wallet/finance/trend": "wallet.trend.read",
+    "GET /api/v1/wallet/finance/top": "wallet.top.read",
+    "GET /api/v1/wallet/finance/agents": "wallet.agents.read",
+    "GET /api/v1/wallet/finance/mandates/{mandate_id}": "wallet.mandate.read",
     "GET /api/v1/wallet/access": "wallet.access.read",
     "GET /api/v1/wallet/access/{access_id}": "wallet.access.read",
     "GET /api/v1/wallet/access/{access_id}/usage": "wallet.access.usage.read",
     "GET /api/v1/wallet/finance/access": "wallet.access.finance.read",
     "GET /api/v1/wallet/finance/access/usage": "wallet.access.finance.read",
     "GET /wallet": "exempt:ui_support",
+    "GET /wallet/purchases": "exempt:ui_support",
+    "GET /wallet/purchases/{purchase_id}": "exempt:ui_support",
+    "GET /wallet/reconciliation": "exempt:ui_support",
+    "GET /wallet/mandates": "exempt:ui_support",
+    "GET /wallet/mandates/{mandate_id}": "exempt:ui_support",
+    "GET /wallet/merchants": "exempt:ui_support",
+    "GET /wallet/merchants/{merchant_id}": "exempt:ui_support",
+    "GET /wallet/allowances": "exempt:ui_support",
+    "GET /wallet/allowances/{user_id}": "exempt:ui_support",
+    "GET /wallet/access": "exempt:ui_support",
+    "GET /wallet/notices": "exempt:ui_support",
+    "GET /wallet/settings": "exempt:ui_support",
     # -- app.api.admin_jira_secrets --
     "GET /api/admin/jira-secrets": "jira.secret.read",
     # -- app.api.admin_support_secrets --
@@ -1297,6 +1340,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_sso --
     "GET /api/admin/sso/config": "sso.config_read",
     "GET /api/admin/sso/identities": "sso.identities_list",
+    "GET /api/admin/group-sources/okta": "group_source.read",
+    "GET /api/admin/group-sources/okta/bindings": "group_source.bindings_read",
     # -- app.api.admin_upgrade_freeze --
     "GET /api/admin/upgrade-freeze": "exempt:ui_support",
     # -- app.api.admin_usage --
@@ -1663,6 +1708,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/stats": "exempt:ui_support",
     "GET /api/memory/tree": "exempt:ui_support",
     "GET /api/memory/{item_id}/provenance": "exempt:ui_support",
+    "GET /api/memory/signals": "memory.signals_browse",
     # -- app.api.memory_domain_suggestions --
     "GET /api/admin/memory-domain-suggestions": "exempt:ui_support",
     "GET /api/admin/memory-domain-suggestions/count-pending": "exempt:ui_support",
@@ -1855,6 +1901,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_legacy/admin/data-packages/{package_id}": "exempt:ui_support",
     "GET /admin/data-sources": "exempt:ui_support",
     "GET /admin/database": "exempt:ui_support",
+    "GET /_legacy/admin/database": "exempt:ui_support",
     "GET /admin/datasource-credentials": "exempt:ui_support",
     # The SharePoint extraction fleet dashboard shell (2026-09-02) — the
     # table itself is fetched client-side from the already-exempt
@@ -1902,6 +1949,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_legacy/admin/store/submissions": "exempt:ui_support",
     "GET /admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /admin/studio": "exempt:ui_support",
+    "GET /_legacy/admin/studio": "exempt:ui_support",
     "GET /admin/studio/suggestions": "exempt:ui_support",
     "GET /_legacy/admin/studio/suggestions": "exempt:ui_support",
     "GET /admin/studio/{domain}": "exempt:ui_support",
@@ -2008,6 +2056,7 @@ READ_POSTURE: dict[str, str] = {
     # the ALREADY-declared /api/issues* routes above, which carry their own
     # posture (GET /api/issues/mine, GET /api/issues/{issue_id}, …).
     "GET /me/issues": "exempt:ui_support",
+    "GET /_legacy/me/issues": "exempt:ui_support",
     "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memory-mining": "exempt:ui_support",
@@ -2057,6 +2106,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/comments": "artifact.read",
     "GET /api/artifacts/{artifact_id}/comments/mentionable": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.read",
+    "GET /api/artifacts/access-requests": "artifact.access_request.list",
+    "GET /api/artifacts/access-requests/mine": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/decisions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.read",
     # Turning a reader link's share id into the API id (same read gate).
@@ -2175,7 +2226,10 @@ READ_POSTURE: dict[str, str] = {
     # reasoning as every other page-backing list/lookup read above).
     "GET /artifacts": "exempt:ui_support",
     "GET /artifacts-preview": "exempt:ui_support",
+    "GET /artifacts-access": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
+    "GET /artifacts/content-systems": "exempt:ui_support",
+    "GET /artifacts/content-systems/{ref:path}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}/ask": "exempt:ui_support",
     "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
@@ -2187,6 +2241,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_otlp_headers --
     "GET /api/admin/observability/otlp-headers": "observability.otlp_headers.read",
     "GET /api/admin/observability/otlp-status": "observability.otlp_status.read",
+    "GET /api/admin/telemetry/ingest": "telemetry.ingest_status.read",
+    "GET /api/admin/telemetry/identities": "telemetry.identities.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 
@@ -2217,6 +2273,8 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/sessions/{username}/{session_file}/download",
         "GET /api/admin/sessions/{username}/{session_file}/transcript",
         "GET /api/admin/telemetry/export",
+        "GET /api/admin/telemetry/identities",
+        "GET /api/admin/telemetry/ingest",
         "GET /api/admin/telemetry/summary",
         "GET /api/admin/users/{user_id}/activity",
         "GET /api/admin/users/{user_id}/sessions/download-all",
@@ -2500,6 +2558,17 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "metric_get": "exempt:ui_support",
     "wallet_overview": "wallet.overview.read",
     "wallet_purchases": "wallet.purchases.read",
+    "wallet_purchase": "wallet.purchase.read",
+    "wallet_reconciliation": "wallet.reconciliation.read",
+    "wallet_ledger": "wallet.ledger.read",
+    "wallet_exposure": "wallet.exposure.read",
+    "wallet_mandates": "wallet.mandates.finance.read",
+    "wallet_funding_users": "wallet.funding_users.read",
+    "wallet_spend_trend": "wallet.trend.read",
+    "wallet_top_spend": "wallet.top.read",
+    "wallet_agents": "wallet.agents.read",
+    "wallet_mandate": "wallet.mandate.read",
+    "wallet_notice": "wallet.notice.read",
     "wallet_access_overview": "wallet.access.finance.read",
     "wallet_paid_fetch": "wallet.purchase",
     "wallet_status": "wallet.status.read",
@@ -2592,6 +2661,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "marketplace_remove": "marketplace.curated.uninstall",
     "store_update": "store.entity.update",
     "store_delete": "store.entity.archive",
+    "admin_telemetry_ingest_status": "telemetry.ingest_status.read",
+    "admin_telemetry_identities": "telemetry.identities.read",
+    "admin_telemetry_identity_assign": "telemetry.identity.assign",
+    "admin_telemetry_identity_unassign": "telemetry.identity.unassign",
     "admin_store_lint_findings": "exempt:ui_support",
     "admin_store_lint_audit": "run_store_lint_audit",
     "admin_store_lint_dismiss": "dismiss_store_lint_finding",
@@ -2746,6 +2819,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "content_system_list": "exempt:ui_support",
     "content_system_get": "exempt:ui_support",
     "content_system_check": "exempt:ui_support",
+    "content_system_import_examples": "content_system.import_examples",
     "admin_artifacts_gc": "artifact.gc",
     # wave 2: live data, readership, webhooks, audience
     "artifact_data": "artifact.read",
@@ -2767,6 +2841,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_link_remove": "artifact.related.remove",
     "artifact_set_summary": "artifact.version.summary.update",
     "artifact_suggest_summary": "artifact.version.summary.suggest",
+    "artifact_access_requests": "artifact.access_request.list",
+    "artifact_access_request_decide": "artifact.access_request.decide",
     "artifact_decisions": "artifact.read",
     "artifact_decision_add": "artifact.decision.create",
     "artifact_decision_update": "artifact.decision.update",
@@ -2813,6 +2889,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_watch_list": "exempt:self",
     "artifact_watch_remove": "artifact.watch.delete",
     "issue_unlink_external": "issue.external_unlinked",
+    "remember": "agent.memory.write",
 }
 
 # Slack (`/agnes`, `/agnes-new`, `/agnes-status`) and Telegram (`/start`,

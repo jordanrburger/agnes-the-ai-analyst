@@ -20,6 +20,7 @@ import pytest
 
 import cli.commands.admin_artifacts as admin_artifacts_mod
 import cli.commands.artifact as artifact_mod
+import cli.commands.content_system as content_system_mod
 import cli.commands.design_system as design_system_mod
 from cli.main import app
 from tests._cli import CliRunner
@@ -63,7 +64,7 @@ class FakeAPI:
 @pytest.fixture
 def api(monkeypatch) -> FakeAPI:
     fake = FakeAPI()
-    for mod in (artifact_mod, design_system_mod, admin_artifacts_mod):
+    for mod in (artifact_mod, design_system_mod, admin_artifacts_mod, content_system_mod):
         monkeypatch.setattr(mod, "api_get", fake.get, raising=False)
         monkeypatch.setattr(mod, "api_post", fake.post, raising=False)
         monkeypatch.setattr(mod, "api_put", fake.put, raising=False)
@@ -606,6 +607,32 @@ def test_update_keeps_sets_or_clears_the_design_system(runner, api, tmp_path):
     posts = sum(1 for call in api.calls if call[0] == "POST")
     both = runner.invoke(app, [*base, "--design-system", "house@2", "--no-design-system"])
     assert both.exit_code == 2 and sum(1 for call in api.calls if call[0] == "POST") == posts
+
+
+def test_update_keeps_sets_or_clears_the_writing_style(runner, api, tmp_path):
+    html = tmp_path / "r.html"
+    html.write_text("<h1>hi</h1>")
+    api.route("POST", "/api/artifacts/p1/versions", httpx.Response(201, json={"number": 2, "state": "live"}))
+    base = ["artifact", "update", "p1", "--html", str(html), "--base-version", "1"]
+    assert runner.invoke(app, base).exit_code == 0
+    assert "writing_style" not in api.calls[-1][2]["json"]
+    assert runner.invoke(app, [*base, "--writing-style", "agnes/plain@1"]).exit_code == 0
+    assert api.calls[-1][2]["json"]["writing_style"] == "agnes/plain@1"
+    assert runner.invoke(app, [*base, "--no-writing-style"]).exit_code == 0
+    posted = api.calls[-1][2]["json"]
+    assert "writing_style" in posted and posted["writing_style"] is None
+    posts = sum(1 for call in api.calls if call[0] == "POST")
+    both = runner.invoke(app, [*base, "--writing-style", "agnes/plain@1", "--no-writing-style"])
+    assert both.exit_code == 2 and sum(1 for call in api.calls if call[0] == "POST") == posts
+
+
+def test_create_sends_the_writing_style(runner, api, tmp_path):
+    html = tmp_path / "r.html"
+    html.write_text("<h1>hi</h1>")
+    api.route("POST", "/api/artifacts", httpx.Response(201, json={"id": "p1", "url": "https://x/y"}))
+    result = runner.invoke(app, ["artifact", "create", "--html", str(html), "--writing-style", "agnes/plain@1"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"]["writing_style"] == "agnes/plain@1"
 
 
 def test_data_shows_manifest(runner, api):
@@ -1529,6 +1556,23 @@ def test_design_system_import_examples(runner, api):
     assert "executive-report" in result.output and "tech-docs" in result.output
     assert "upgraded (new version added): board-deck" in result.output
     assert "conflicts (changed since shipped, untouched): data-dashboard" in result.output
+
+
+def test_content_system_import_examples(runner, api):
+    api.route(
+        "POST",
+        "/api/admin/content-systems/import-examples",
+        httpx.Response(
+            200,
+            json={"imported": ["runbook"], "updated": ["data-report"], "skipped": ["showcase"], "conflicts": ["findings-report"]},
+        ),
+    )
+    result = runner.invoke(app, ["content-system", "import-examples"])
+    assert result.exit_code == 0, result.output
+    assert "imported: runbook" in result.output
+    assert "updated (new version added): data-report" in result.output
+    assert "skipped (already current): showcase" in result.output
+    assert "conflicts (changed since imported, untouched): findings-report" in result.output
 
 
 def test_admin_audience_without_flags_reads(runner, api):

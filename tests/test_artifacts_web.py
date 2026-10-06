@@ -39,6 +39,39 @@ class FakeDecisionsRepo:
         return []
 
 
+class FakeExampleImportsRepo:
+    def __init__(self) -> None:
+        self.rows: dict[str, dict] = {}
+
+    def get(self, example_slug):
+        return self.rows.get(example_slug)
+
+    def list(self):
+        return [self.rows[slug] for slug in sorted(self.rows)]
+
+    def upsert(self, example_slug, artifact_id, version_number, content_digest, imported_by):
+        self.rows[example_slug] = {
+            "example_slug": example_slug,
+            "artifact_id": artifact_id,
+            "imported_version_number": version_number,
+            "content_digest": content_digest,
+            "imported_by": imported_by,
+        }
+
+
+def _fake_effective_level(user, artifact):
+    if artifact["owner_user_id"] == human_id(user):
+        return "owner"
+    if artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone":
+        return "read"
+    return None
+
+
+@pytest.fixture
+def fake_imports(web_client) -> FakeExampleImportsRepo:
+    return web_client.example_imports
+
+
 @pytest.fixture
 def fake_repo() -> FakeArtifactsRepo:
     return FakeArtifactsRepo()
@@ -64,9 +97,8 @@ def fake_config() -> dict:
 @pytest.fixture
 def fake_service(fake_repo, fake_comments_repo, fake_config):
     from app.instance_config import artifacts_limits
-    from src.artifacts.service import ArtifactsService
-
     from src.artifacts.decisions import Decisions
+    from src.artifacts.service import ArtifactsService
 
     service = ArtifactsService(
         repo=fake_repo,
@@ -89,6 +121,9 @@ def web_client(seeded_app, fake_service, fake_repo, fake_config, monkeypatch):
 
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: fake_config)
     monkeypatch.setattr(artifacts, "_service", lambda: fake_service)
+    example_imports = FakeExampleImportsRepo()
+    monkeypatch.setattr("app.api.content_system_examples._repo", lambda: example_imports)
+    monkeypatch.setattr("app.api.content_system_examples.effective_level", _fake_effective_level)
     monkeypatch.setattr(artifacts, "_require_read", _fake_require_level(fake_repo, "read"))
 
     app.dependency_overrides[artifacts._service] = lambda: fake_service
@@ -96,6 +131,7 @@ def web_client(seeded_app, fake_service, fake_repo, fake_config, monkeypatch):
     app.dependency_overrides[artifacts._require_manage] = _fake_require_level(fake_repo, "manage")
     app.dependency_overrides[artifacts._require_owner] = _fake_require_level(fake_repo, "owner")
 
+    monkeypatch.setattr(seeded_app["client"], "example_imports", example_imports, raising=False)
     yield seeded_app["client"]
 
     app.dependency_overrides.pop(artifacts._service, None)
@@ -1901,7 +1937,9 @@ def test_sticky_bar_repeats_the_title_and_header_actions(web_client, owner_heade
     assert "data-pd-restore" not in bar  # only on a trashed artifact
 
 
-def test_sticky_bar_sits_above_the_header_so_it_pins_as_soon_as_the_title_leaves(web_client, owner_headers, fake_service):
+def test_sticky_bar_sits_above_the_header_so_it_pins_as_soon_as_the_title_leaves(
+    web_client, owner_headers, fake_service
+):
     pub = _make_pub(fake_service, "Pinned early")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert text.index('id="pd-stickybar"') < text.index('class="detail-hero')
@@ -1973,7 +2011,7 @@ def test_detail_page_has_people_section(web_client, owner_headers, viewer_header
     owner_text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="pd-people-add-input"' in owner_text
     assert 'id="pd-people-list"' in owner_text
-    add_box = owner_text[owner_text.index('id="pd-people-add-input"'):]
+    add_box = owner_text[owner_text.index('id="pd-people-add-input"') :]
     assert add_box.index('id="pd-people-err"') < add_box.index('id="pd-access-err"')
     assert "Viewer One" in owner_text and "viewer@example.com" in owner_text
 
@@ -2433,7 +2471,292 @@ def test_banner_link_carries_label_topic_owner_and_watching(web_client, owner_he
         headers=owner_headers,
     ).text
     assert (
-        'href="/artifacts-preview?status=draft&amp;view=watching&amp;label=to-read'
-        '&amp;topic=pricing&amp;owner=u-1"'
+        'href="/artifacts-preview?status=draft&amp;view=watching&amp;label=to-read&amp;topic=pricing&amp;owner=u-1"'
     ) in text
     assert "live=1" not in text.split('id="preview-banner"', 1)[1].split("</", 1)[0]
+
+
+def test_detail_panel_only_for_owner_and_admin(web_client, owner_headers, viewer_headers, fake_service):
+    pub = _make_pub(fake_service)
+    owner = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers)
+    assert owner.status_code == 200
+    assert 'id="access-requests"' in owner.text
+    assert "Access requests" in owner.text
+    assert "Approve as Reader" in owner.text
+
+    reader = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers)
+    if reader.status_code == 200:
+        assert 'id="access-requests"' not in reader.text
+        assert "Approve as Reader" not in reader.text
+
+
+def test_content_systems_tab_is_on_every_artifacts_page(web_client, owner_headers):
+    for path in ("/artifacts", "/artifacts/design-systems", "/artifacts/content-systems"):
+        text = web_client.get(path, headers=owner_headers).text
+        assert 'href="/artifacts/content-systems"' in text, path
+        assert "Content systems (" in text, path
+
+
+def test_content_systems_gallery_lists_the_built_ins(web_client, owner_headers):
+    r = web_client.get("/artifacts/content-systems", headers=owner_headers)
+    assert r.status_code == 200
+    assert 'id="content-systems-grid"' in r.text
+    assert "agnes/data-report@" in r.text
+    assert "Built in" in r.text
+    assert "Open guide and example" in r.text
+    assert "/artifacts/content-systems/data-report" in r.text
+
+
+def test_the_new_artifact_dialog_offers_document_type_writing_style_and_design_system(
+    web_client, owner_headers, monkeypatch
+):
+    from src.content_systems import resolve
+
+    real = resolve.list_available
+
+    def fake(viewer, *, content_kind=None, **kwargs):
+        if content_kind == "style":
+            return [{"ref": "agnes/plain@1", "title": "Plain English"}]
+        return [item for item in real(viewer, content_kind="structure", **kwargs)]
+
+    monkeypatch.setattr(resolve, "list_available", fake)
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert 'id="pub-new-writing-style"' in text
+    assert "Plain English · agnes/plain@1" in text
+    structure = text.index('id="pub-new-content-system"')
+    style = text.index('id="pub-new-writing-style"')
+    design = text.index('id="pub-new-design-system"')
+    assert structure < style < design
+    for label in ("Document type", "Writing style", "Design system"):
+        assert label in text
+    assert "agnes/plain@1" not in text[structure:style]
+
+
+def test_content_systems_gallery_redirects_when_disabled(web_client, owner_headers, fake_config):
+    fake_config["enabled"] = False
+    r = web_client.get("/artifacts/content-systems", headers=owner_headers, follow_redirects=False)
+    assert r.status_code == 302
+
+
+def test_content_systems_add_modal_markup(web_client, owner_headers):
+    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
+    for needle in (
+        'id="cs-add-btn"',
+        'id="cs-add-modal"',
+        'id="cs-add-prompt"',
+        'id="cs-add-copy"',
+        "artifact-content-systems",
+    ):
+        assert needle in text, needle
+
+
+def test_content_system_detail_renders_guide(web_client, owner_headers):
+    r = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers)
+    assert r.status_code == 200
+    assert "Guide" in r.text and "Sections" in r.text and "Checklist" in r.text
+    assert "--content-system agnes/data-report@" in r.text
+
+
+def test_content_system_detail_by_ref(web_client, owner_headers):
+    r = web_client.get("/artifacts/content-systems/agnes/data-report@1", headers=owner_headers)
+    assert r.status_code == 200
+
+
+def test_content_system_detail_shows_example_when_present(web_client, owner_headers, monkeypatch):
+    monkeypatch.setattr("src.content_systems.starters.example_markdown", lambda slug: "# Acme Q3\n\nText.")
+    text = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers).text
+    assert 'id="cs-example-doc"' in text and 'id="cs-example-src"' in text
+    assert "A worked example: a fictional company" in text
+    assert 'id="cs-example-copy"' in text
+
+
+def test_content_system_detail_without_example_shows_guide_only(web_client, owner_headers, monkeypatch):
+    monkeypatch.setattr("src.content_systems.starters.example_markdown", lambda slug: None)
+    r = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers)
+    assert r.status_code == 200
+    assert 'id="cs-example-doc"' not in r.text
+
+
+def test_content_system_detail_unknown_is_404(web_client, owner_headers):
+    assert web_client.get("/artifacts/content-systems/no-such-thing", headers=owner_headers).status_code == 404
+
+
+def test_design_system_modal_leads_with_ai_guidance_and_keeps_the_form(web_client, owner_headers):
+    text = web_client.get("/artifacts/design-systems", headers=owner_headers).text
+    for needle in (
+        'id="ds-new-ai-prompt"',
+        'id="ds-new-ai-copy"',
+        "agnes design-system version",
+        'id="ds-new-slug"',
+        'id="ds-new-name"',
+        'id="ds-new-submit"',
+        "Or create an empty one",
+    ):
+        assert needle in text, needle
+
+
+def test_content_system_detail_has_example_and_guide_tabs_and_structure_toggle(web_client, owner_headers, monkeypatch):
+    monkeypatch.setattr(
+        "src.content_systems.starters.example_markdown",
+        lambda slug: "# Acme\n\n<!-- cs:headline -->\n## Headline\n\nText.",
+    )
+    text = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers).text
+    assert 'data-tab="example"' in text and 'data-tab="guide"' in text
+    assert 'id="cs-struct-toggle"' in text
+    assert 'id="cs-use"' in text
+
+
+def test_content_system_detail_without_example_has_no_tabs(web_client, owner_headers, monkeypatch):
+    monkeypatch.setattr("src.content_systems.starters.example_markdown", lambda slug: None)
+    text = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers).text
+    assert 'data-tab="example"' not in text
+    assert 'id="cs-guide"' in text and "hidden>" not in text.split('id="cs-guide"')[1][:40]
+
+
+def test_older_built_in_version_has_no_example_and_links_to_latest(web_client, owner_headers, monkeypatch):
+    from src.content_systems import starters
+
+    latest = next(s for s in starters.latest_versions() if s.slug == "data-report")
+    assert latest.version > 1
+    monkeypatch.setattr("src.content_systems.starters.example_markdown", lambda slug: "# Acme\n\nText.")
+    text = web_client.get("/artifacts/content-systems/agnes/data-report@1", headers=owner_headers).text
+    assert 'id="cs-example-doc"' not in text
+    assert 'id="cs-older-version"' in text and latest.ref in text
+    current = web_client.get(f"/artifacts/content-systems/{latest.ref}", headers=owner_headers).text
+    assert 'id="cs-example-doc"' in current
+
+
+def test_content_system_gallery_and_tab_count_are_not_truncated(web_client, owner_headers, monkeypatch):
+    from src.content_systems import resolve, starters
+
+    ref = starters.latest_versions()[0].ref
+    summaries = [{"ref": ref} for _ in range(250)]
+    monkeypatch.setattr(
+        resolve, "list_available", lambda viewer, *, limit=50, offset=0: summaries[offset : offset + limit]
+    )
+    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
+    assert "Content systems (250)" in text
+    assert text.count('class="csg-card"') == 250
+
+
+def test_gallery_card_shows_example_title(web_client, owner_headers, monkeypatch):
+    monkeypatch.setattr("src.content_systems.starters.example_markdown", lambda slug: "# Zebra Quarterly\n\nbody")
+    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
+    assert "Example:" in text and "Zebra Quarterly" in text
+
+
+def test_content_systems_gallery_groups_document_types_and_writing_styles(web_client, owner_headers):
+    from src.content_systems import starters
+    from src.content_systems.schema import content_kind
+
+    latest = starters.latest_versions()
+    types = [s for s in latest if content_kind(s.payload) == "structure"]
+    styles = [s for s in latest if content_kind(s.payload) == "style"]
+    assert styles and types
+    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
+    assert f"Document types ({len(types)})" in text
+    assert f"Writing styles ({len(styles)})" in text
+    assert text.count('class="csg-card"') == len(latest)
+    types_part, styles_part = text.split('id="content-systems-writing-styles"')
+    assert "agnes/data-report@" in types_part and "agnes/plain-language@" not in types_part
+    assert "agnes/plain-language@" in styles_part
+    assert "Languages." in styles_part and "Limits." in styles_part
+
+
+def test_writing_style_detail_shows_limits_avoid_list_and_examples(web_client, owner_headers):
+    import html
+
+    from src.content_systems import render, starters
+
+    payload = starters.get("concise-executive", 1).payload
+    r = web_client.get("/artifacts/content-systems/concise-executive", headers=owner_headers)
+    assert r.status_code == 200
+    text = r.text
+    assert "--writing-style agnes/concise-executive@1" in text
+    assert str(payload["sentence"]["max_words_in_paragraphs"]) in text
+    assert payload["avoid"][0]["text"] in text and payload["avoid"][0]["use"] in text
+    assert payload["examples"][0]["before"] in text
+    assert payload["checklist"][0] in text
+    for rule in render.PRECEDENCE_RULES:
+        assert rule in html.unescape(text)
+    assert 'id="cs-showcase-doc"' in text and 'id="cs-showcase-src"' in text
+    assert "after an administrator imports the worked examples" in text
+    assert "<h3>Sections</h3>" not in text
+    assert 'id="cs-older-version"' not in text
+
+
+def test_add_content_system_prompt_asks_for_type_or_style(web_client, owner_headers):
+    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
+    prompt = text.split('id="cs-add-prompt"')[1].split("</textarea>")[0]
+    assert "document type" in prompt and "writing style" in prompt
+
+
+def _import_example(fake_service, fake_imports, slug, *, owner="admin1", visibility="instance", audience="everyone"):
+    pub = fake_service.create(
+        actor={"id": owner},
+        title=f"Example {slug}",
+        content={"markdown": f"# Example {slug}"},
+        visibility=visibility,
+        instance_audience=audience,
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+    )
+    fake_imports.upsert(slug, pub["id"], 1, "digest", owner)
+    return pub
+
+
+def test_gallery_card_links_the_example_artifact_when_imported(web_client, owner_headers, fake_service, fake_imports):
+    pub = _import_example(fake_service, fake_imports, "runbook")
+    r = web_client.get("/artifacts/content-systems", headers=owner_headers)
+    assert r.status_code == 200, r.text[:800]
+    text = r.text
+    card = text.split('data-content-system="agnes/runbook@')[1].split("</article>")[0]
+    assert "Open the example artifact" in card
+    assert pub["share_id"] in card or pub["id"] in card
+    other = text.split('data-content-system="agnes/data-report@')[1].split("</article>")[0]
+    assert "Open the example artifact" not in other
+
+
+def test_gallery_hides_the_example_link_from_a_viewer_who_may_not_open_it(
+    web_client, owner_headers, fake_service, fake_imports
+):
+    _import_example(fake_service, fake_imports, "runbook", audience="shared")
+    text = web_client.get("/artifacts/content-systems", headers=owner_headers).text
+    card = text.split('data-content-system="agnes/runbook@')[1].split("</article>")[0]
+    assert "Open the example artifact" not in card
+
+
+def test_type_detail_links_the_example_artifact(web_client, owner_headers, fake_service, fake_imports):
+    pub = _import_example(fake_service, fake_imports, "runbook")
+    text = web_client.get("/artifacts/content-systems/runbook", headers=owner_headers).text
+    assert 'id="cs-example-artifact-link"' in text
+    assert pub["share_id"] in text or pub["id"] in text
+    plain = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers).text
+    assert 'id="cs-example-artifact-link"' not in plain
+
+
+def test_style_detail_links_the_showcase_at_its_style_once_imported(
+    web_client, owner_headers, fake_service, fake_imports
+):
+    before = web_client.get("/artifacts/content-systems/concise-executive", headers=owner_headers).text
+    assert "after an administrator imports the worked examples" in before
+    assert 'id="cs-showcase-artifact-link"' not in before
+    _import_example(fake_service, fake_imports, "showcase")
+    after = web_client.get("/artifacts/content-systems/concise-executive", headers=owner_headers).text
+    assert 'id="cs-showcase-artifact-link"' in after
+    assert "#style=concise-executive" in after
+    assert "after an administrator imports the worked examples" not in after
+
+
+def test_import_button_is_admin_only_and_only_while_examples_are_missing(
+    web_client, seeded_app, owner_headers, fake_service, fake_imports
+):
+    from src.content_systems.examples import shipped_examples
+
+    admin = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    assert 'id="cs-import-examples"' in web_client.get("/artifacts/content-systems", headers=admin).text
+    assert 'id="cs-import-examples"' not in web_client.get("/artifacts/content-systems", headers=owner_headers).text
+    for example in shipped_examples():
+        _import_example(fake_service, fake_imports, example.slug)
+    assert 'id="cs-import-examples"' not in web_client.get("/artifacts/content-systems", headers=admin).text
