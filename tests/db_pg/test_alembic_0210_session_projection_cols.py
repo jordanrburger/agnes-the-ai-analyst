@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0206_grant_requirement_default"
-_THIS = "0207_session_projection_cols"
+_PREV = "0209_wallet_mandate_revision"
+_THIS = "0210_session_projection_cols"
 
 
 def _cfg(db_url: str):

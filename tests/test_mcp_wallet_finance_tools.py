@@ -209,6 +209,7 @@ def test_no_finance_control_tool_exists(mcp):
     assert wallet_tools == set(FINANCE_READ_TOOLS) | {
         "wallet_paid_fetch",
         "wallet_status",
+        "wallet_my_purchases",
         "wallet_discover",
         "wallet_access_overview",
         "wallet_buy_access",

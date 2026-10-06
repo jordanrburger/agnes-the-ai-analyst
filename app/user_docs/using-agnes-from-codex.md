@@ -43,6 +43,19 @@ command from that folder. It adds the Codex files and leaves Claude's alone.
 To keep both, add `--client claude-code --client codex`. `agnes onboard` is
 safe to run again.
 
+### Server tools only
+
+If you only want {{ brand }}'s server tools in Codex — no data on your laptop,
+no skills, no session sync — connect the server and sign in through your
+browser:
+
+```bash
+codex mcp add agnes_server --url {{ server_url }}/api/mcp/http
+```
+
+`codex mcp login agnes_server` signs you in again. Running the guided setup
+later takes this entry over; you do not need to remove it first.
+
 ## Review the hooks once
 
 After onboarding, restart Codex in the workspace folder, then run `/hooks`

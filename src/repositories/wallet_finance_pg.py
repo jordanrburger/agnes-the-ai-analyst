@@ -78,6 +78,17 @@ class PurchasePage:
     as_of: datetime
 
 
+@dataclass(frozen=True)
+class PurchaseHistory:
+    rows: list[dict[str, Any]]
+    next_after: tuple[Any, str] | None
+    total: int
+    settled_atomic: int
+    outstanding_atomic: int
+    outstanding_count: int
+    as_of: datetime
+
+
 def _check_limit(limit: int) -> None:
     if limit < 1 or limit > MAX_PAGE:
         raise InvalidFinanceQuery(f"limit must be between 1 and {MAX_PAGE}")
@@ -555,6 +566,49 @@ class WalletFinancePgRepository:
             last = rows[-1]
             next_after = (last[_SORT_KEYS[sort]], last["id"])
         return PurchasePage(rows=rows, next_after=next_after, total=int(total), as_of=as_of)
+
+    def purchase_history(self, f: PurchaseFilter, *, after: tuple[Any, str] | None, limit: int) -> PurchaseHistory:
+        _check_limit(limit)
+        clauses, params = _purchase_where(f)
+        page_clauses, page_params = _keyset("p.reserved_at", "p.id", "desc", after, "time")
+        with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
+            as_of = _as_of(conn)
+            totals = conn.execute(
+                _bind(
+                    "SELECT COUNT(*) AS total,"
+                    " COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state = 'settled'), 0) AS settled,"
+                    f" COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state IN {_PENDING_STATES}), 0) AS outstanding,"
+                    f" COUNT(*) FILTER (WHERE p.state IN {_PENDING_STATES}) AS outstanding_count"
+                    f" FROM wallet_purchases p{_where_sql(clauses)}",
+                    params,
+                ),
+                params,
+            ).one()
+            query_params = {**params, **page_params, "limit": limit + 1}
+            rows = [
+                dict(r._mapping)
+                for r in conn.execute(
+                    _bind(
+                        f"SELECT {_PURCHASE_COLUMNS}{_PURCHASE_FROM}{_where_sql(clauses + page_clauses)}"
+                        f"{_order_sql('p.reserved_at', 'p.id', 'desc')} LIMIT :limit",
+                        query_params,
+                    ),
+                    query_params,
+                ).all()
+            ]
+        next_after = None
+        if len(rows) > limit:
+            rows = rows[:limit]
+            next_after = (rows[-1]["reserved_at"], rows[-1]["id"])
+        return PurchaseHistory(
+            rows=rows,
+            next_after=next_after,
+            total=int(totals.total),
+            settled_atomic=int(totals.settled),
+            outstanding_atomic=int(totals.outstanding),
+            outstanding_count=int(totals.outstanding_count),
+            as_of=as_of,
+        )
 
     @contextmanager
     def export_purchases(

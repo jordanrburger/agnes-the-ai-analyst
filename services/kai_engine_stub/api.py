@@ -349,6 +349,20 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("\n\n400 rows, capped in the preview."),
         {"type": "finish"},
     ],
+    "notconnected": [
+        _text("Let me look in Linear.\n\n"),
+        _tool_call("call_nc", "linear_search_issues", {"query": "hackathon"}),
+        _tool_error(
+            "call_nc",
+            "You are not connected to 'Linear'. Open http://localhost:9031/me/connections?source=linear "
+            "and add your token, then try again.",
+        ),
+        _text(
+            "\n\nI can't search Linear for you yet: this agent uses **your own Linear account**, and it isn't "
+            "connected. [Connect Linear](http://localhost:9031/me/connections?source=linear), then ask me again."
+        ),
+        {"type": "finish"},
+    ],
     "fail": [
         _text("Trying the query.\n\n"),
         _tool_call("call_bad", "Bash", {"command": 'agnes query "SELECT * FROM nope"'}),
@@ -943,9 +957,7 @@ async def chat(request: Request, authorization: str | None = Header(default=None
         )
 
     async def _stream() -> AsyncIterator[bytes]:
-        # `start` then the scripted body: the provider ignores both `start`
-        # and `finish`, and emitting them anyway keeps the stub honest about
-        # what the real stream contains.
+        await asyncio.sleep(_STEP_DELAY_SECONDS)
         yield _record({"type": "start"})
         announced: set[str] = set()
         for event in events:

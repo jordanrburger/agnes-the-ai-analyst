@@ -55,6 +55,7 @@ DYNAMIC_ASSET_ALLOWLIST: dict[str, str] = {
     "templates/_connect/claude-ai.html": _CONNECT_GUIDE_SITE,
     "templates/_connect/claude-code.html": _CONNECT_GUIDE_SITE,
     "templates/_connect/claude-desktop.html": _CONNECT_GUIDE_SITE,
+    "templates/_connect/codex.html": _CONNECT_GUIDE_SITE,
     "templates/_connect/cursor.html": _CONNECT_GUIDE_SITE,
     "templates/_connect/vscode-copilot.html": _CONNECT_GUIDE_SITE,
 }
