@@ -414,6 +414,7 @@ def test_a_provider_range_refusal_is_chain_range_refused(status, body):
         (200, _rpc_error(-32602, "invalid params")),
         (200, _rpc_error(-32000, "boom")),
         (401, _rpc_error(-32600, "unauthorized: block range access denied")),
+        (200, _rpc_error(-32602, "fromBlock is out of range")),
         (403, {}),
     ],
 )

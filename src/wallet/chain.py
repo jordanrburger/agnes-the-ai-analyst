@@ -91,7 +91,8 @@ def _text(value: Any) -> str:
 _RANGE_PHRASES = (
     "block range",
     "limited to a",
-    "range",
+    "range too large",
+    "range is too large",
     "query returned more than",
     "more than 10000 results",
     "exceed max results",
