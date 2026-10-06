@@ -279,3 +279,13 @@ def test_state_codex(home):
     assert ts.state_codex(row["grant"])["status"] == "changed_by_you"
     ts.remove_codex(row["grant"])
     assert ts.state_codex(row["grant"])["status"] == "changed_by_you"
+
+
+def test_state_reports_absent_before_enable_and_missing_after_the_settings_are_gone(home):
+    assert ts.state_claude(None)["status"] == "absent"
+    claude = ts.apply_claude(SERVER, force=False)
+    codex = ts.apply_codex(SERVER, "t0k", force=False)
+    settings(home).write_text("{}", encoding="utf-8")
+    codex_config(home).write_text(CODEX_TOML, encoding="utf-8")
+    assert ts.state_claude(claude["grant"])["status"] == "missing"
+    assert ts.state_codex(codex["grant"])["status"] == "missing"

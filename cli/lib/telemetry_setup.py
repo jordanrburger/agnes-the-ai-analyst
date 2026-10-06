@@ -148,7 +148,7 @@ def remove_claude(grant: dict | None) -> Row:
 
 def state_claude(grant: dict | None) -> Row:
     if not grant:
-        return _row("claude-code", "not_installed")
+        return _row("claude-code", "absent")
     cfg, problem = _claude_state()
     if cfg is None:
         return _row("claude-code", "skipped_malformed", problem)
@@ -158,7 +158,7 @@ def state_claude(grant: dict | None) -> Row:
     missing = [k for k in want_env if k not in env]
     helper_missing = helper is not None and "otelHeadersHelper" not in cfg
     if (want_env or helper is not None) and len(missing) == len(want_env) and (helper is None or helper_missing):
-        return _row("claude-code", "not_installed")
+        return _row("claude-code", "missing")
     changed = [k for k, v in want_env.items() if k in env and env[k] != v] + missing
     if helper is not None and (helper_missing or cfg["otelHeadersHelper"] != helper):
         changed.append("otelHeadersHelper")
@@ -275,7 +275,7 @@ def state_codex(grant: dict | None) -> Row:
     except _toml.TomlEditError as exc:
         return _row("codex", "skipped_malformed", str(exc))
     if otel is None and exporter is None:
-        return _row("codex", "absent")
+        return _row("codex", "missing")
     tables = grant.get("tables", {})
     if otel == _parsed(tables[OTEL_HEADER]) and exporter == _parsed(tables[EXPORTER_HEADER]):
         return _row("codex", "installed", "", grant)
