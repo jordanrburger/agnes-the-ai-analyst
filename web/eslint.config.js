@@ -15,12 +15,21 @@ const innerHtml = {
   message: 'Render JSX; untrusted HTML goes through the server-side sanitiser, never innerHTML.',
 }
 
-const lowContrastBadge = {
-  selector:
-    "JSXOpeningElement[name.name='Badge'] > JSXAttribute[name.name='color'] :matches(Literal[value='gray'], TemplateElement[value.cooked='gray'])",
+const badgeColor = "JSXOpeningElement[name.name='Badge'] > JSXAttribute[name.name='color']"
+const grayValue =
+  ":matches(Literal[value='gray'], TemplateLiteral[expressions.length=0][quasis.0.value.cooked='gray'])"
+const branch = ':matches(.consequent, .alternate)'
+const lowContrastBadges = [
+  `${badgeColor} > ${grayValue}`,
+  `${badgeColor} > JSXExpressionContainer > ${grayValue}`,
+  `${badgeColor} > JSXExpressionContainer > ConditionalExpression > ${grayValue}${branch}`,
+  `${badgeColor} > JSXExpressionContainer > ConditionalExpression > ConditionalExpression${branch} > ${grayValue}${branch}`,
+  `${badgeColor} > JSXExpressionContainer > LogicalExpression > ${grayValue}.right`,
+].map((selector) => ({
+  selector,
   message:
     'Badge color="gray" puts white text on #7c8594 (3.7:1, below WCAG AA 4.5:1); use "gray-inverse" for a neutral label, or "gray-darker" for a solid one.',
-}
+}))
 
 const designSystemInstead = {
   select: 'field.SelectField or MultiComboboxField',
@@ -86,17 +95,23 @@ export default defineConfig([
   },
   {
     files: ['src/routes/**/*.tsx', 'src/patterns/**/*.tsx', 'src/features/**/*.tsx'],
-    rules: { 'no-restricted-syntax': ['error', innerHtml, lowContrastBadge] },
+    rules: { 'no-restricted-syntax': ['error', innerHtml, ...lowContrastBadges] },
   },
   {
     files: ['src/routes/**/*.{ts,tsx}', 'src/features/**/*.{ts,tsx}'],
     ignores: ['**/*.test.{ts,tsx}', ...nativeElementFiles],
     rules: {
-      'no-restricted-syntax': ['error', innerHtml, lowContrastBadge, ...nativeElements, ...pageCss],
+      'no-restricted-syntax': [
+        'error',
+        innerHtml,
+        ...lowContrastBadges,
+        ...nativeElements,
+        ...pageCss,
+      ],
     },
   },
   {
     files: nativeElementFiles,
-    rules: { 'no-restricted-syntax': ['error', innerHtml, lowContrastBadge, ...pageCss] },
+    rules: { 'no-restricted-syntax': ['error', innerHtml, ...lowContrastBadges, ...pageCss] },
   },
 ])
