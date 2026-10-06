@@ -119,6 +119,7 @@ from src.models.misc import (
     TableProfile,
     TelegramLink,
 )
+from src.models.notifications import Notification
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
@@ -310,6 +311,7 @@ __all__ = [
     "MemorySignalCapture",
     "MetricDefinition",
     "NewsTemplate",
+    "Notification",
     "OAuthAccessToken",
     "OAuthAuthCode",
     "OAuthClient",

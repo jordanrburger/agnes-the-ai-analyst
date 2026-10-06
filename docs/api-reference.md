@@ -6557,6 +6557,48 @@ Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
 - /api/my-stack
 - /api/my-stack/curated/{marketplace_id}/{plugin_name}
 
+### `/api/notifications` — Notification inbox (user-facing)
+
+- /api/notifications
+- /api/notifications/unread-count
+- /api/notifications/{notification_id}/read
+- /api/notifications/read-all
+
+  The caller's own notification inbox: what happened, why they got it, and
+  where to act. Only the caller's rows; no admin view of anyone else's inbox.
+  Auth: an interactive session or the caller's own PAT (full or `stack`
+  surface, so `agnes` and the MCP connector work); an agent profile's
+  principal or PAT, a scheduler token and a Storage API token are refused
+  (`403`), because an inbox reaches beyond any agent's scope. Postgres-only:
+  typed `501 requires_postgres_backend` on the DuckDB app-state backend.
+
+  `GET /api/notifications?unread=true&limit=50&before=<cursor>` — `200
+  {items: [{id, kind, title, body, url, reason, target_type, target_id,
+  created_at, read_at}], next_cursor}`, newest first (`created_at desc, id
+  desc`). `limit` is 1-200; pass the previous page's `next_cursor` as
+  `before` (null on the last page; a malformed cursor is `400
+  invalid_cursor`). `reason` is derived from `kind` ("You own this
+  artifact", "You were mentioned", …). `url` is an in-app path or an
+  `https://` link on this instance's own host or its artifacts reader host;
+  any other link is dropped when the item is stored. `target_type`/`target_id`
+  name the record the item is about (e.g. `artifact_access_request`) so an
+  agent can act through that domain's own tools. Reading an item resolves
+  nothing.
+
+  `GET /api/notifications/unread-count` — `200 {count}`.
+
+  `POST /api/notifications/{notification_id}/read` — `200 {id, read: true}`;
+  idempotent; `404 notification_not_found` for an id that is not the
+  caller's. Audited as `notification.read`.
+
+  `POST /api/notifications/read-all` — `200 {marked}`: marks the caller's
+  unread items created up to the moment of the request; items arriving
+  meanwhile stay unread. Audited as `notification.read_all`.
+
+  Items are kept 90 days. CLI: `agnes notifications list [--unread]
+  [--limit N] [--before CURSOR] [--json]`, `agnes notifications read <id>|--all`. MCP:
+  `notifications_list` (with `before` for older pages), `notification_mark_read`.
+
 ### `/api/query` — Data queries
 
 A non-admin statement is refused `503 catalog_gate_unavailable` when Agnes

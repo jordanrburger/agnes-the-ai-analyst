@@ -697,3 +697,33 @@ def test_no_template_applies_a_jinja_default_to_the_unverified_trust_flag():
         "omits the variable. Call the show_unverified_trust_enabled() global "
         "instead:\n" + "\n".join(offenders)
     )
+
+
+def test_a_verdict_tells_the_author_with_an_inbox_envelope(fresh_db, monkeypatch):
+    from src.db import close_system_db, get_system_db
+
+    monkeypatch.setattr("app.instance_config.get_store_verification_enabled", lambda: True, raising=False)
+    calls: list[tuple[str, dict]] = []
+    monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload: calls.append((user, payload)))
+    conn = get_system_db()
+    try:
+        uid, _sess = _make_user(conn, "anna@example.com")
+        _admin_id, admin_sess = _make_user(conn, "boss@example.com", admin=True)
+        _make_entity(conn, entity_id="e-note", owner_id=uid, owner_username="anna", name="note-1")
+    finally:
+        conn.close()
+        close_system_db()
+
+    r = _client().put(
+        "/api/store/entities/e-note/verification",
+        json={"verification_state": "changes_requested", "note": "private reviewer remark"},
+        cookies={"access_token": admin_sess},
+    )
+    assert r.status_code == 200, r.text
+    [(user, payload)] = calls
+    assert user == uid
+    assert payload["title"] == "Changes were requested on “Note 1”"
+    assert payload["url"] == "/marketplace/flea/e-note"
+    assert payload["event_key"].startswith("store_verification:e-note:changes_requested:")
+    assert payload["target_type"] == "store_entity" and payload["target_id"] == "e-note"
+    assert "private reviewer remark" not in payload["title"]
