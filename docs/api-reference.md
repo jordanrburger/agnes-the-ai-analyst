@@ -6537,8 +6537,8 @@ cannot be checked.
 admins too, a statement that calls any BigQuery extension function
 (`bigquery_query`, `bigquery_scan`, `bigquery_execute`, `bigquery_jobs`, or
 any other `bigquery_*` function) with `400`: such a call runs under the
-service identity, outside the registry and the passthrough checks. Name the
-registered table instead.
+service identity, outside the registry and RBAC. Name the registered table
+instead.
 
 A read of a BigQuery table whose enforcement mode Agnes cannot work out (the
 registry, the connections or the project settings unreadable, a stored mode

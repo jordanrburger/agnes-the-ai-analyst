@@ -2792,6 +2792,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read live per request by the broker; no restart needed."
             ),
         },
+        "foundation_mcp_enabled": {
+            "kind": "bool",
+            "default": _flag_default("chat", "foundation_mcp_enabled", True),
+            "hint": (
+                "ON by default: the docker chat sandbox reaches the HTTP foundation "
+                "MCP tools as server `agnes-foundation`. Turning it OFF stops new "
+                "sessions from getting the server or its ticket and makes the "
+                "broker route answer 404 for running ones. Read live; no restart "
+                "needed."
+            ),
+        },
         # The three per-sender limits `enforce_sender_limits`
         # (app/chat/manager.py) applies before a message is accepted. They
         # were the section's documented "configurable in /admin/server-config"
