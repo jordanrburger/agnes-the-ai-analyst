@@ -114,6 +114,7 @@ class TestRegisterAllKinds:
         "artifacts-refresh",
         "session-facets",
         "next-action-mining",
+        "corporate-memory-import",
         "support-sync",
         "session-topics-assign",
         "session-topics-fit",
