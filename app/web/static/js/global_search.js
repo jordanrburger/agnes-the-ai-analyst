@@ -107,7 +107,7 @@
   const SECTION_KEYWORDS = {
     data_package: "tables datasets",
     memory_domain: "knowledge facts",
-    recipe: "queries analysis",
+    recipe: "queries analysis analyses",
     mcp_source: "mcp tools servers",
     files: "documents uploads",
   };
