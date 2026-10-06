@@ -55,7 +55,7 @@
         "selector": "#rail-chats .rail-chatsec-title"
       }
     },
-    "rail.view_all_chats": {
+    "rail.view_all": {
       "text": "View all",
       "vars": [],
       "web": {
@@ -63,7 +63,7 @@
         "selector": ".rail-history-all"
       }
     },
-    "rail.view_all_chats_flyout": {
+    "rail.view_all_chats": {
       "text": "View all chats",
       "vars": [],
       "web": {
@@ -95,7 +95,7 @@
         "selector": "#cloud-chat-failed-state"
       }
     },
-    "rail.search_placeholder": {
+    "search.placeholder": {
       "text": "Search or ask {brand}\u2026",
       "vars": ["brand"],
       "web": {
@@ -734,7 +734,7 @@
         "js": true
       }
     },
-    "search.failed": {
+    "search.partial_failure": {
       "text": "Some results could not be loaded. Try again.",
       "vars": [],
       "web": {
@@ -1247,6 +1247,46 @@
       "text": "Loading\u2026",
       "vars": [],
       "rationale": "Generic in-flight state for a native list."
+    },
+    "rail.search_placeholder": {
+      "text": "Search data, knowledge, documents\u2026",
+      "vars": [],
+      "rationale": "The desktop's rail search field searches tables, knowledge and documents only; the web's search (search.placeholder) also finds pages and chats and offers to ask."
+    },
+    "search.failed": {
+      "text": "Search failed. Try again.",
+      "vars": [],
+      "rationale": "The desktop's search popover has one source, so a failure is the whole search; the web's search keeps page and chat matches when only its server part fails (search.partial_failure)."
+    },
+    "search.group_table": {
+      "text": "Tables",
+      "vars": [],
+      "rationale": "The desktop's search popover groups knowledge results by kind; the web's search puts them under one Data and knowledge group (search.group_data)."
+    },
+    "search.group_metric": {
+      "text": "Metrics",
+      "vars": [],
+      "rationale": "The desktop's search popover groups knowledge results by kind; the web's search puts them under one Data and knowledge group (search.group_data)."
+    },
+    "search.group_glossary": {
+      "text": "Glossary",
+      "vars": [],
+      "rationale": "The desktop's search popover groups knowledge results by kind; the web's search puts them under one Data and knowledge group (search.group_data)."
+    },
+    "search.group_plugin": {
+      "text": "Plugins",
+      "vars": [],
+      "rationale": "The desktop's search popover groups knowledge results by kind; the web's search puts them under one Data and knowledge group (search.group_data)."
+    },
+    "search.group_knowledge": {
+      "text": "Knowledge",
+      "vars": [],
+      "rationale": "The desktop's search popover groups knowledge results by kind; the web's search puts them under one Data and knowledge group (search.group_data)."
+    },
+    "search.group_chunk": {
+      "text": "Documents",
+      "vars": [],
+      "rationale": "The desktop's search popover groups knowledge results by kind; the web's search puts them under one Data and knowledge group (search.group_data)."
     },
     "rail.pinned": {
       "text": "Pinned",
