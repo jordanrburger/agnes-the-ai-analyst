@@ -1,0 +1,55 @@
+from __future__ import annotations
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_the_rail_shows_the_bell_with_a_capped_badge_only_on_postgres(seeded_app, monkeypatch):
+    import app.web.router as router_mod
+
+    client = seeded_app["client"]
+    headers = _auth(seeded_app["analyst_token"])
+
+    monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
+    monkeypatch.setattr(router_mod, "_notifications_unread_count", lambda user: 12)
+    on = client.get("/dashboard", headers=headers)
+    assert on.status_code == 200
+    assert 'id="nav-notifications"' in on.text and 'href="/notifications"' in on.text
+    assert 'aria-label="Notifications — 12 unread"' in on.text
+    assert '<span class="rail-i-attn" aria-hidden="true">9+</span>' in on.text
+
+    monkeypatch.setattr(router_mod, "_notifications_unread_count", lambda user: 0)
+    quiet = client.get("/dashboard", headers=headers)
+    assert 'id="nav-notifications"' in quiet.text
+    assert 'aria-label="Notifications"' in quiet.text
+
+    monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: False)
+    off = client.get("/dashboard", headers=headers)
+    assert 'id="nav-notifications"' not in off.text
+
+
+def test_the_duckdb_backend_hides_the_bell(seeded_app, duckdb_backend_pinned):
+    resp = seeded_app["client"].get("/dashboard", headers=_auth(seeded_app["analyst_token"]))
+    assert resp.status_code == 200
+    assert 'id="nav-notifications"' not in resp.text
+
+
+def test_the_unread_count_is_zero_when_the_read_fails(monkeypatch):
+    import app.web.router as router_mod
+
+    class _Boom:
+        def unread_count(self, user_id):
+            raise RuntimeError("pool exhausted")
+
+    monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
+    monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: _Boom())
+    assert router_mod._notifications_unread_count({"id": "u1"}) == 0
+    assert router_mod._notifications_unread_count(None) == 0
+
+
+def test_the_page_redirects_home_on_the_duckdb_backend(seeded_app, duckdb_backend_pinned):
+    resp = seeded_app["client"].get(
+        "/notifications", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False
+    )
+    assert resp.status_code in (302, 303, 307)

@@ -901,6 +901,17 @@
            topbar's overflow script moves `#nav-agents` by id and must find
            exactly one. #}
         {% if can_agent_profiles and not named_browse_destinations %}{{ _agents_row }}{% endif %}
+        {% if can_notifications %}
+        {% set _on_notifications = _path == '/notifications' %}
+        <a class="rail-i {% if _on_notifications %}on{% endif %}" href="/notifications" id="nav-notifications"{% if _on_notifications %} aria-current="page"{% endif %}
+           aria-label="Notifications{% if notifications_unread_count %} — {{ notifications_unread_count }} unread{% endif %}">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2H4.5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M10 20.5a2 2 0 0 0 4 0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            <span class="rail-i-label">Notifications</span>
+            {% if notifications_unread_count %}
+            <span class="rail-i-attn" aria-hidden="true">{{ notifications_unread_count if notifications_unread_count < 10 else '9+' }}</span>
+            {% endif %}
+        </a>
+        {% endif %}
         {# Activity center — the promoted `/me/activity` page (design doc
            §3.6). It existed before this switch, reachable only from the
            profile menu; this is its first rail entry, so it is gated on

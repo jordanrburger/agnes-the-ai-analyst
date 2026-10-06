@@ -523,6 +523,12 @@
       "masks": []
     },
     {
+      "path": "/notifications",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Postgres-only page: the notification inbox is a Postgres-only table (A3 PG-first ratchet), so on this DuckDB-backed gate server the page's guard redirects home. Covered by web/src/routes/notifications.test.tsx."
+    },
+    {
       "path": "/privacy",
       "maxDiffRatio": 0.001,
       "masks": []

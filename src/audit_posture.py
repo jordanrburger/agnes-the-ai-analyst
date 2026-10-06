@@ -2057,6 +2057,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/memory-mining": "exempt:ui_support",
     "GET /_legacy/me/memory-mining": "exempt:ui_support",
     "GET /me/memories": "exempt:ui_support",
+    "GET /notifications": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
     "GET /me/stats": "exempt:ui_support",
     # Memory — its own named destination when `named_browse_destinations` is
