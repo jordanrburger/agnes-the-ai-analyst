@@ -207,7 +207,6 @@
       "legacy": false,
       "title": "Notifications",
       "chrome": "app",
-      "guard": "notifications",
       "admin": false,
       "private": true
     },

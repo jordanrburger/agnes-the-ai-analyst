@@ -48,11 +48,13 @@ def test_the_unread_count_is_zero_when_the_read_fails(monkeypatch):
     assert router_mod._notifications_unread_count(None) == 0
 
 
-def test_the_page_redirects_home_on_the_duckdb_backend(seeded_app, duckdb_backend_pinned):
-    resp = seeded_app["client"].get(
-        "/notifications", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False
-    )
-    assert resp.status_code in (302, 303, 307)
+def test_the_page_renders_on_the_duckdb_backend_and_its_api_fails_clean(seeded_app, duckdb_backend_pinned):
+    headers = _auth(seeded_app["analyst_token"])
+    page = seeded_app["client"].get("/notifications", headers=headers, follow_redirects=False)
+    assert page.status_code == 200
+    api = seeded_app["client"].get("/api/notifications", headers=headers)
+    assert api.status_code == 501
+    assert api.json()["error"] == "requires_postgres_backend"
 
 
 def test_the_spa_shell_reads_the_unread_count_off_the_event_loop(seeded_app, monkeypatch):

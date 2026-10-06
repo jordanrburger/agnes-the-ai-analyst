@@ -96,12 +96,6 @@ def _chat_user_memory_available() -> bool:
     return chat_user_memory_available()
 
 
-def _notifications_available() -> bool:
-    from src.repositories import use_pg
-
-    return use_pg()
-
-
 # name in spa-routes.json -> feature gate; a gated-off route redirects to "/"
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
@@ -112,7 +106,6 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "store_moderation": get_store_moderation_enabled,
     "artifacts_list_preview": lambda: preview_enabled("artifacts-list"),
     "chat_user_memory": _chat_user_memory_available,
-    "notifications": _notifications_available,
 }
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,
