@@ -123,6 +123,14 @@
       "stylesheets": ["css/admin_tokens.css"]
     },
     {
+      "path": "/artifacts/design-systems",
+      "spa": false,
+      "title": "Design systems",
+      "chrome": "app",
+      "guard": "artifacts",
+      "admin": false
+    },
+    {
       "path": "/admin/sync",
       "spa": false,
       "title": "Sync",
