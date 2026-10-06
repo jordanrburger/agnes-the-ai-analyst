@@ -343,10 +343,10 @@ def _server_table_skip(t: dict, *, skip_materialize: bool = False) -> Optional[s
     mode = (t.get("query_mode") or "").lower()
     if mode == "remote":
         return "remote"
-    if t.get("server_only"):
-        return "server_only"
     if t.get("stored_withheld"):
         return "stored_withheld"
+    if t.get("server_only"):
+        return "server_only"
     if skip_materialize and mode == "materialized":
         return "materialized"
     if t.get("parts"):
