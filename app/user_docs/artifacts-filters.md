@@ -101,7 +101,9 @@ order. When a place holds more, the page says so; search to reach the rest.
 where each artifact is a card that opens with a small preview of how it
 looks now. A preview loads once its card comes near the screen. It is read
 only: live data and the reader menu load only when you open the artifact
-itself. Select a card to see its details, as with a row. A card shows a plain
+itself. Select a card to see its details, as with a row. Each card has a checkbox
+in the corner of its preview, shown on hover and on every card once you have
+ticked one, for the same actions on several artifacts as in the list. A card shows a plain
 placeholder when there is nothing to preview, for example in the trash.
 
 Display then sets the order under **Ordering**: last edited, created or title,

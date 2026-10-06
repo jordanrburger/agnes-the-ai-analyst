@@ -1039,6 +1039,19 @@ describe('ArtifactsFiltersPage', () => {
     expect(document.querySelectorAll('[data-preview="unavailable"]')).toHaveLength(1)
   })
 
+  it('ticks cards in the grid for bulk actions without opening the details', async () => {
+    window.localStorage.setItem(
+      'agnes.artifacts-filters.display',
+      JSON.stringify({ group: 'none', hidden: ['created'], layout: 'grid' }),
+    )
+    const user = userEvent.setup()
+    const { history } = mount()
+    await screen.findByText('Rough notes')
+    await user.click(screen.getByRole('checkbox', { name: 'Select Rough notes' }))
+    expect(await screen.findByRole('region', { name: 'Selected artifacts' })).toBeInTheDocument()
+    expect(history.location.search).not.toContain('sel=')
+  })
+
   it('Display groups the list and hides what you do not want on each row, and remembers it', async () => {
     const user = userEvent.setup()
     mount()

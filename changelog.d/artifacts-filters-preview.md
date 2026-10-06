@@ -79,8 +79,9 @@
   Layout: List or Grid. In the grid each artifact is a card that opens with a
   read-only preview of its current version, loaded only as cards come near
   the screen. It uses the same one-time embed as the version compare view, so
-  live data and the reader menu stay off. The layout is kept per tab and in
-  saved views.
+  live data and the reader menu stay off. A checkbox in the corner of each
+  preview ticks cards for the same bulk actions as the list. The layout is
+  kept per tab and in saved views.
 
 ### Changed
 - The banner on `/artifacts` now offers both new pages as "Design A"

@@ -10,7 +10,7 @@ import {
   MessageSquare,
   Users,
 } from '@keboola/design/icons'
-import { useRef, type MouseEvent, type ReactNode } from 'react'
+import { useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import type { Column } from '../../patterns'
 import { Snippet } from '../artifacts-preview/ArtifactRow'
 import { T } from '../artifacts-preview/styles'
@@ -466,6 +466,56 @@ function SelectCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   )
 }
 
+const NO_HOVER =
+  typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches === true
+
+/**
+ * The grid card's preview with its selection checkbox in the corner, as in
+ * Drive or Figma: shown on hover or keyboard focus, and on every card once
+ * anything is selected (or always, on a touch screen), so picking several
+ * stays one click each. The checkbox sits beside the preview, not in it,
+ * because the preview is inert.
+ */
+function GridPreview({
+  row,
+  ctx,
+  preview,
+}: {
+  row: ArtifactRowData
+  ctx: RowContext
+  preview: ReactNode
+}) {
+  const [near, setNear] = useState(false)
+  const shown = NO_HOVER || near || ctx.checked.size > 0
+  return (
+    <div
+      className="tw:relative tw:mb-2"
+      onMouseEnter={() => setNear(true)}
+      onMouseLeave={() => setNear(false)}
+      onFocus={() => setNear(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setNear(false)
+      }}
+    >
+      {preview}
+      <span
+        className="tw:absolute tw:rounded-md"
+        style={{
+          top: 'var(--space-2)',
+          left: 'var(--space-2)',
+          padding: 4,
+          background: T.surface,
+          boxShadow: `0 0 0 1px ${T.border}`,
+          opacity: shown ? 1 : 0,
+          transition: 'opacity 120ms',
+        }}
+      >
+        <SelectCell row={row} ctx={ctx} />
+      </span>
+    </div>
+  )
+}
+
 export interface SelectAll {
   checked: boolean | 'indeterminate'
   onChange: (checked: boolean) => void
@@ -569,7 +619,7 @@ export function ArtifactCard({
   ].filter((part): part is string => part !== null)
   return (
     <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-1">
-      {preview && <div className="tw:mb-2">{preview}</div>}
+      {preview && <GridPreview row={row} ctx={ctx} preview={preview} />}
       <TitleLine
         row={row}
         ctx={ctx}
