@@ -7,7 +7,7 @@ import sqlalchemy as sa
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _PREV = "0206_grant_requirement_default"
-_THIS = "0207_wallet_mandate_revision"
+_THIS = "0207_agent_connection_sign_ins"
 
 
 def _cfg(db_url: str):
@@ -19,19 +19,15 @@ def _cfg(db_url: str):
     return cfg
 
 
-def _columns(engine) -> dict[str, dict]:
-    return {c["name"]: c for c in sa.inspect(engine).get_columns("spending_mandates")}
-
-
-def test_upgrade_adds_revision_with_default_one_and_downgrade_drops_it(pg_engine):
+def test_upgrade_creates_the_table_and_downgrade_drops_it(pg_engine):
     from alembic import command
 
     cfg = _cfg(str(pg_engine.url))
-    command.upgrade(cfg, _PREV)
-    assert "revision" not in _columns(pg_engine)
     command.upgrade(cfg, _THIS)
-    column = _columns(pg_engine)["revision"]
-    assert column["nullable"] is False
+    columns = {c["name"] for c in sa.inspect(pg_engine).get_columns("agent_connection_sign_ins")}
+    assert columns == {"agent_id", "source_id", "mode", "set_at", "set_by"}
+    pk = sa.inspect(pg_engine).get_pk_constraint("agent_connection_sign_ins")
+    assert pk["constrained_columns"] == ["agent_id", "source_id"]
     command.downgrade(cfg, _PREV)
-    assert "revision" not in _columns(pg_engine)
+    assert "agent_connection_sign_ins" not in sa.inspect(pg_engine).get_table_names()
     command.upgrade(cfg, _THIS)

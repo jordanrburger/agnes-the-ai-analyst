@@ -13233,6 +13233,20 @@
             ],
             "title": "Role"
           },
+          "sign_in_modes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sign In Modes"
+          },
           "slug": {
             "anyOf": [
               {
@@ -29587,6 +29601,16 @@
             "title": "Mutating",
             "type": "boolean"
           },
+          "sign_in": {
+            "default": "shared",
+            "enum": [
+              "shared",
+              "personal",
+              "personal_oauth"
+            ],
+            "title": "Sign In",
+            "type": "string"
+          },
           "source_id": {
             "title": "Source Id",
             "type": "string"
@@ -40847,6 +40871,20 @@
               }
             ],
             "title": "Role"
+          },
+          "sign_in_modes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sign In Modes"
           },
           "slug": {
             "anyOf": [

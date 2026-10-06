@@ -1109,9 +1109,10 @@ the agent loop, the conversation transcript (its own Postgres) and the remote
 execution sandbox, so Agnes spawns nothing per session: the provider
 (`app/chat/kai_engine_provider.py`) translates the engine's SSE turn stream
 into the same runner frame protocol the native provider speaks, and the web
-client renders it over the existing WebSocket with no frontend changes —
-history, mid-turn reconnect replay, message-rate limits and the per-user
-concurrency cap all behave as with the native provider. (Token-derived caps
+client renders it over the existing WebSocket — history, mid-turn reconnect
+replay, message-rate limits and the per-user concurrency cap all behave as
+with the native provider. The one frame only this provider sends is `activity`,
+described under *Which engine events reach the client* below. (Token-derived caps
 apply too, metered from broker-observed usage — see the limitations below.)
 
 ```yaml
@@ -1252,6 +1253,63 @@ docstring):
   deliverables to the workspace root or an `outputs/` directory to make
   them downloadable.
 
+### Which engine events reach the client
+
+The provider translates each engine SSE event into at most one runner frame.
+
+| engine event | runner frame |
+|---|---|
+| (turn accepted, before the `POST /api/chat`) | `activity`, `kind: "starting"` |
+| `start` | `activity`, `kind: "thinking"` |
+| `text-delta` | `token` |
+| `tool-input-start` | `activity`, `kind: "tool_input"`, `tool`, `tool_use_id`; nothing when the event names no tool |
+| `tool-input-available` | `tool_call` |
+| `tool-approval-request` | `approval_request`, or `question_request` for `AskUserQuestion` |
+| `tool-output-available`, `tool-output-error` | `tool_result` |
+| `error` | `error` |
+
+Dropped on purpose:
+
+| engine event | why |
+|---|---|
+| `data-status` | it only ever carries `requesting`, which the thinking dots already say |
+| `data-usage` | usage is metered from the broker, see the limitations above |
+| `data-chat` | engine-side session bookkeeping |
+| `step-start`, `start-step`, `finish-step` | step boundaries; the frames already follow them |
+| `text-start`, `text-end` | text segments are derived from the deltas' part ids |
+| `reasoning-*` | folded into `thinking`; the reasoning text is not shown |
+| `tool-input-delta` | the arguments arrive whole on `tool_call` |
+| `finish` | the stream ending already ends the turn |
+
+**The `activity` frame** says which phase the agent is in during a turn. Its
+`kind` is a closed vocabulary, declared once as `ACTIVITY_KINDS` in
+`app/chat/kai_engine_provider.py` and pinned against both web surfaces by
+`tests/test_activity_frame_vocabulary.py`:
+
+| kind | means | `/chat` label | preview pane label |
+|---|---|---|---|
+| `starting` | the turn is handed to the engine, the agent is not running it yet (a cold session's sandbox boot, or the engine's turn preparation) | "Getting the agent ready…" | "Getting the agent ready…" |
+| `thinking` | the agent or the model is working | "Thinking…" | "Thinking…" |
+| `tool_input` | the model is writing a tool call's arguments; `tool` names the tool | the tool card's generic headline, such as "Running a command…"; "Thinking…" for a call that never becomes a card (`AskUserQuestion`, the data-app preview tools) | "Running *tool*…" |
+
+On `/chat` the label sits beside the waiting dots and fades in only when the
+wait outlasts about a second. A `tool_input` frame also seals a streaming text
+bubble, so the dots and the label show under the finished text.
+
+A phase lasts until the next `activity` frame or until a frame that ends the
+wait: `token`, `tool_call`, `tool_result`, `assistant_message`, `done`,
+`error`, `cancelled`, `approval_request`, `question_request` or
+`confirmation_required`. There is no "clear" frame. The manager holds the
+live turn's latest `activity` frame beside its turn buffer and replays it,
+after the buffered frames, to a client that attaches mid-turn; the same frames
+retire it. The AG-UI stream and the Slack sink drop it.
+
+This provider sends no `runner_ready`: there is no Agnes-side runner to boot,
+and the frame used to fire before the engine's sandbox existed. The `/chat`
+page ends its socket-open "starting" state on the manager's `ready` frame,
+which every provider sends; the builder preview pane ends it on the turn's
+`activity` frame instead.
+
 ### Sandbox backend: E2B or local Docker
 
 The engine runs every chat in a sandbox, and since keboola/ui#8516 it lets the
@@ -1317,8 +1375,21 @@ per-sandbox ceilings come from `KAI_SANDBOX_MEM_LIMIT` (1g), `KAI_SANDBOX_CPUS`
 grace) and re-arms the full TTL when a turn starts; at the deadline the
 gateway runs `docker pause`, and the next `connect` unpauses — the container
 and its `/home/kai` stay on disk, so there is no snapshot/restore step and no
-object storage. A paused sandbox older than `KAI_SANDBOX_PAUSED_MAX_AGE_S`
-(14 days) is removed; a container whose envd exited is removed on sight. Both
+object storage. A paused container keeps its memory, so after
+`chat.kai_stop_paused_after_s` seconds (default 3600, `0` keeps it paused,
+read from the admin overlay like the cap below) the reaper unpauses and stops
+it (`docker stop`, 10 s grace): a stopped container holds no memory, keeps
+its filesystem, id and env, and the next `connect` runs `docker start` and
+answers `201` like a resume. The engine's access token is an HMAC over the
+sandbox id and the container id, so it stays valid. `/tmp` is a tmpfs and
+does not survive the stop. The record says `stopped`, and the API reports the
+sandbox as `paused`, since the engine knows no other parked state. The same
+rule keeps a paused sandbox that a Docker daemon restart or a host reboot left
+`exited`: it is no longer removed, and it is started on its next `connect`
+(design §8 of `docs/superpowers/specs/2026-09-12-kai-sandbox-home-survival-design.md`).
+A start that fails removes the container and answers `404`. A paused or
+stopped sandbox older than `KAI_SANDBOX_PAUSED_MAX_AGE_S` (14 days) is
+removed, and so is a running sandbox whose envd exited. Both
 answer the engine's next `connect` with 404, the one signal its gateway
 backend accepts as "build a fresh sandbox" (the conversation's files are gone;
 the transcript, in the engine's Postgres, is not). State survives sidecar
@@ -1326,11 +1397,11 @@ restarts: one JSON per sandbox under `KAI_SANDBOX_STATE_DIR`
 (`/data/kai-sandbox`) plus the container labels; credentials live only in the
 container.
 
-**Instance-wide cap.** A paused container keeps its memory, so the gateway
-bounds how many it keeps: `chat.kai_max_total_sandboxes` (default 20, running
-and paused together, `0` disables) in `/admin/server-config`. A create past
-the limit removes the least-recently-paused sandbox first, oldest `paused_at`
-first, and logs `kai-sandbox <id>: evicted to stay within <N> sandboxes`; a
+**Instance-wide cap.** The gateway bounds how many sandboxes it keeps:
+`chat.kai_max_total_sandboxes` (default 20, running, paused and stopped
+together, `0` disables) in `/admin/server-config`. A create past
+the limit removes the least-recently-paused sandbox first, paused or stopped,
+oldest `paused_at` first, and logs `kai-sandbox <id>: evicted to stay within <N> sandboxes`; a
 running sandbox is never removed, so when all of them are running the create
 answers `503` naming the limit and nothing is evicted. The reaper also trims
 the surplus after the limit is lowered, one pass every few seconds. The
@@ -1344,12 +1415,13 @@ transcript lives in the engine and the files the agent put in `outputs/` were
 already harvested into the Files panel, but neither is copied back into the
 fresh sandbox the next turn builds from the workspace template. This is why
 `KAI_SANDBOX_PAUSED_MAX_AGE_S` stays at 14 days: shortening it would lose the
-same files with no memory pressure to justify it. The cap is not a memory
-budget: 20 sandboxes at `KAI_SANDBOX_MEM_LIMIT=1g` can still hold 20 GB, so
-size it against the host.
+same files with no memory pressure to justify it, and the stop above already
+releases the memory. The cap is not a memory budget: up to an hour after their
+last turn, 20 paused sandboxes at `KAI_SANDBOX_MEM_LIMIT=1g` can still hold
+20 GB, so size it against the host.
 
 `curl -s http://apps-runner:8600/e2b/readyz` carries
-`"sandboxes": {"running", "paused", "max_total"}`, and `agnes doctor` prints
+`"sandboxes": {"running", "paused", "stopped", "spares", "max_total"}`, and `agnes doctor` prints
 the same counts under *Local chat sandboxes* (a warning at the limit).
 
 **Network.** The bridge is not `internal`: the sandbox reaches the LLM broker

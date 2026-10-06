@@ -9,4 +9,4 @@
 - `agnes wallet mandate update` retried after a lost response reports `Already applied (revision N)` and exits 0 when the mandate already holds the requested values; otherwise it prints the current values and asks to re-run.
 
 ### Internal
-- Alembic `0207_wallet_mandate_revision` adds `spending_mandates.revision`; an opt-in real-model evaluation of the intent check lives in `tests/wallet/test_intent_eval.py` (`AGNES_INTENT_EVAL=1`).
+- Alembic `0208_wallet_mandate_revision` adds `spending_mandates.revision`; an opt-in real-model evaluation of the intent check lives in `tests/wallet/test_intent_eval.py` (`AGNES_INTENT_EVAL=1`).

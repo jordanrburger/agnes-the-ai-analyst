@@ -81,6 +81,18 @@ class FakeContainer:
             raise docker.errors.APIError("not paused", response=_Resp(409))
         self.status = "running"
 
+    def stop(self, timeout=None):
+        if self.status == "paused":
+            raise docker.errors.APIError("cannot stop a paused container", response=_Resp(409))
+        self.status = "exited"
+        self.attrs["NetworkSettings"]["Networks"][self.kwargs.get("network") or ""]["IPAddress"] = ""
+
+    def start(self):
+        if self.status == "running":
+            return
+        self.status = "running"
+        self.attrs["NetworkSettings"]["Networks"][self.kwargs.get("network") or ""]["IPAddress"] = "127.0.0.1"
+
     def remove(self, force=False):
         self.removed = True
         self.daemon.containers.by_name.pop(self.name, None)
@@ -89,6 +101,8 @@ class FakeContainer:
 class _Resp:
     def __init__(self, status_code):
         self.status_code = status_code
+        self.url = "http+docker://localhost/fake"
+        self.reason = "fake"
 
 
 class _Net:
@@ -1087,7 +1101,13 @@ def test_readyz_names_what_a_create_needs(gateway, monkeypatch):
     assert r.status_code == 200 and r.json() == {
         "ready": True,
         "checks": {"api_key": True, "image": True, "network": True},
-        "sandboxes": {"running": 0, "paused": 0, "spares": 0, "max_total": gw.DEFAULT_MAX_TOTAL_SANDBOXES},
+        "sandboxes": {
+            "running": 0,
+            "paused": 0,
+            "stopped": 0,
+            "spares": 0,
+            "max_total": gw.DEFAULT_MAX_TOTAL_SANDBOXES,
+        },
     }
     fake.networks.names.clear()
     monkeypatch.setenv("KAI_SANDBOX_IMAGE", "")
@@ -1832,7 +1852,13 @@ def test_readyz_reports_parked_and_running_counts_against_the_cap(gateway, tmp_p
     _set_cap(tmp_path, 9)
     _create_paused(client, fake, time.time() + 10)
     _create(client)
-    assert client.get("/e2b/readyz").json()["sandboxes"] == {"running": 1, "paused": 1, "spares": 0, "max_total": 9}
+    assert client.get("/e2b/readyz").json()["sandboxes"] == {
+        "running": 1,
+        "paused": 1,
+        "stopped": 0,
+        "spares": 0,
+        "max_total": 9,
+    }
 
 
 def _spares(fake):
@@ -1881,3 +1907,153 @@ def test_readiness_counts_a_spare_the_pool_just_started(gateway, monkeypatch):
     _run(gw.maintain_pool())
     assert len(_spares(fake)) == 1
     assert client.get("/e2b/readyz").json()["sandboxes"]["spares"] == 1
+
+
+def _set_stop_after(tmp_path, value):
+    state = tmp_path / "app-state"
+    state.mkdir(exist_ok=True)
+    (state / "instance.yaml").write_text(f"chat:\n  kai_stop_paused_after_s: {value}\n")
+
+
+def test_default_stop_delay_matches_the_chat_config_default():
+    from app.chat.config import ChatConfig
+
+    assert gw.DEFAULT_STOP_PAUSED_AFTER_S == ChatConfig().kai_stop_paused_after_s
+
+
+def test_a_paused_sandbox_is_stopped_after_the_delay_and_connect_starts_it(gateway, tmp_path):
+    client, fake, _envd, state_dir = gateway
+    _set_stop_after(tmp_path, 600)
+    sb = _create(client, timeout=1).json()
+    sid = sb["sandboxID"]
+    container = fake.containers.by_name["agnes-kaisbx-" + sid]
+    container_id = container.id
+    now = time.time() + 5
+    _run(gw.reap_once(now))
+    assert container.status == "paused"
+
+    _run(gw.reap_once(now + 300))
+    assert container.status == "paused"
+
+    _run(gw.reap_once(now + 700))
+    assert container.status == "exited"
+    assert json.loads((state_dir / f"{sid}.json").read_text())["state"] == "stopped"
+    assert client.get(f"/e2b/sandboxes/{sid}", headers=AUTH).json()["state"] == "paused"
+    assert client.get("/e2b/health", headers=_data_headers(sb)).status_code == 502
+    assert client.get("/e2b/readyz").json()["sandboxes"]["stopped"] == 1
+
+    r = client.post(f"/e2b/sandboxes/{sid}/connect", json={"timeout": 3600}, headers=AUTH)
+    assert r.status_code == 201, r.text
+    assert r.json()["state"] == "running"
+    assert r.json()["envdAccessToken"] == sb["envdAccessToken"]
+    assert container.status == "running" and container.id == container_id
+    assert client.get("/e2b/health", headers=_data_headers(sb)).status_code == 204
+
+
+def test_zero_keeps_a_paused_sandbox_paused(gateway, tmp_path):
+    client, fake, _envd, _state_dir = gateway
+    _set_stop_after(tmp_path, 0)
+    sid = _create(client, timeout=1).json()["sandboxID"]
+    now = time.time() + 5
+    _run(gw.reap_once(now))
+    _run(gw.reap_once(now + 86400))
+    assert fake.containers.by_name["agnes-kaisbx-" + sid].status == "paused"
+
+
+def test_a_stopped_sandbox_is_still_removed_at_the_paused_max_age(gateway, tmp_path, monkeypatch):
+    client, fake, _envd, state_dir = gateway
+    _set_stop_after(tmp_path, 60)
+    monkeypatch.setenv("KAI_SANDBOX_PAUSED_MAX_AGE_S", "1000")
+    sid = _create(client, timeout=1).json()["sandboxID"]
+    now = time.time() + 5
+    _run(gw.reap_once(now))
+    _run(gw.reap_once(now + 100))
+    assert fake.containers.by_name["agnes-kaisbx-" + sid].status == "exited"
+    _run(gw.reap_once(now + 2000))
+    assert "agnes-kaisbx-" + sid not in fake.containers.by_name
+    assert not (state_dir / f"{sid}.json").exists()
+
+
+def test_a_paused_sandbox_a_daemon_restart_left_exited_is_kept_and_started_on_connect(gateway):
+    client, fake, _envd, state_dir = gateway
+    sb = _create(client, timeout=1).json()
+    sid = sb["sandboxID"]
+    _run(gw.reap_once(time.time() + 5))
+    container = fake.containers.by_name["agnes-kaisbx-" + sid]
+    container.status = "exited"
+    gw.reset_state()
+
+    assert _run(gw.reconcile()) is True
+    assert "agnes-kaisbx-" + sid in fake.containers.by_name
+    assert container.status == "exited"
+
+    r = client.post(f"/e2b/sandboxes/{sid}/connect", json={"timeout": 3600}, headers=AUTH)
+    assert r.status_code == 201, r.text
+    assert container.status == "running"
+    assert client.get("/e2b/health", headers=_data_headers(sb)).status_code == 204
+
+
+def test_a_running_sandbox_whose_container_exited_is_still_removed(gateway):
+    client, fake, _envd, state_dir = gateway
+    sid = _create(client).json()["sandboxID"]
+    fake.containers.by_name["agnes-kaisbx-" + sid].status = "exited"
+    assert client.post(f"/e2b/sandboxes/{sid}/connect", headers=AUTH).status_code == 404
+    assert "agnes-kaisbx-" + sid not in fake.containers.by_name
+
+
+def test_a_stopped_sandbox_that_will_not_start_is_removed_and_answers_404(gateway, tmp_path, monkeypatch):
+    client, fake, _envd, state_dir = gateway
+    _set_stop_after(tmp_path, 60)
+    sid = _create(client, timeout=1).json()["sandboxID"]
+    now = time.time() + 5
+    _run(gw.reap_once(now))
+    _run(gw.reap_once(now + 100))
+    container = fake.containers.by_name["agnes-kaisbx-" + sid]
+
+    def _broken_start():
+        raise docker.errors.APIError("cannot start", response=_Resp(500))
+
+    monkeypatch.setattr(container, "start", _broken_start)
+    assert client.post(f"/e2b/sandboxes/{sid}/connect", headers=AUTH).status_code == 404
+    assert "agnes-kaisbx-" + sid not in fake.containers.by_name
+    assert not (state_dir / f"{sid}.json").exists()
+
+
+def test_capacity_evicts_a_stopped_sandbox_like_a_paused_one(gateway, tmp_path):
+    client, fake, _envd, _state_dir = gateway
+    (tmp_path / "app-state").mkdir(exist_ok=True)
+    (tmp_path / "app-state" / "instance.yaml").write_text(
+        "chat:\n  kai_max_total_sandboxes: 2\n  kai_stop_paused_after_s: 60\n"
+    )
+    now = time.time() + 5
+    oldest = _create_paused(client, fake, now)
+    _run(gw.reap_once(now + 100))
+    assert fake.containers.by_name["agnes-kaisbx-" + oldest].status == "exited"
+    _create(client)
+    assert _create(client).status_code == 201
+    assert "agnes-kaisbx-" + oldest not in fake.containers.by_name
+
+
+def test_a_failed_stop_pauses_again_and_retries_on_the_next_pass(gateway, tmp_path, monkeypatch):
+    client, fake, _envd, state_dir = gateway
+    _set_stop_after(tmp_path, 60)
+    sid = _create(client, timeout=1).json()["sandboxID"]
+    now = time.time() + 5
+    _run(gw.reap_once(now))
+    container = fake.containers.by_name["agnes-kaisbx-" + sid]
+    paused_at = json.loads((state_dir / f"{sid}.json").read_text())["paused_at"]
+    real_stop = container.stop
+
+    def _stop_once(timeout=None):
+        monkeypatch.setattr(container, "stop", real_stop)
+        raise docker.errors.APIError("stop refused", response=_Resp(500))
+
+    monkeypatch.setattr(container, "stop", _stop_once)
+    _run(gw.reap_once(now + 100))
+    assert container.status == "paused"
+    assert gw._registry[sid].state == "paused"
+    assert gw._registry[sid].paused_at == paused_at
+
+    _run(gw.reap_once(now + 105))
+    assert container.status == "exited"
+    assert json.loads((state_dir / f"{sid}.json").read_text())["state"] == "stopped"
