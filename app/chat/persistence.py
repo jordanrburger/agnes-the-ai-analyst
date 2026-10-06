@@ -31,6 +31,7 @@ from app.chat.types import (
     SessionParticipant,
     Surface,
     UserWorkdir,
+    validate_chat_session_id,
 )
 
 
@@ -185,6 +186,7 @@ class ChatRepository:
         profile_subject_id: Optional[str] = None,
         delegation_depth: int = 0,
         profile_context: Optional[dict] = None,
+        memory_off: bool = False,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id instead of taking a
         generated ``chat_<hex>`` one. Needed when an external turn engine
@@ -209,7 +211,12 @@ class ChatRepository:
                 profile_subject_id=profile_subject_id,
                 delegation_depth=delegation_depth,
                 profile_context=profile_context,
+                memory_off=memory_off,
             )
+        if memory_off:
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("a conversation without memory (chat_sessions.memory_off)")
         if profile_context is not None:
             # A3: no `profile_context` column here and none coming. Unlike
             # the 0145 marker below, this one cannot be dropped: a companion
@@ -227,7 +234,7 @@ class ChatRepository:
         # agent-API session it did not create — ChatManager._delegation_depth_of). Everything it drives — the rail's exclusion, the builder
         # finding its conversation again — then reads as "not a builder
         # session", which is this backend's behaviour before 0145.
-        chat_id = session_id or _gen_id("chat")
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         self._conn.execute(
             "INSERT INTO chat_sessions "
@@ -1319,7 +1326,7 @@ class ChatRepository:
                 seed_summary=seed_summary,
                 session_id=session_id,
             )
-        chat_id = session_id or _gen_id("chat")
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         self._conn.execute(
             "INSERT INTO chat_sessions "
@@ -1372,7 +1379,7 @@ class ChatRepository:
                 owner_email=owner_email,
                 session_id=session_id,
             )
-        chat_id = session_id or _gen_id("chat")
+        chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
         self._conn.execute(
             "INSERT INTO chat_sessions "

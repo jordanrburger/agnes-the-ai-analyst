@@ -375,7 +375,8 @@ def pending_share_group_ids(resource_type: str, resource_id: str) -> set[str]:
         rows = share_requests_repo().list_pending_for_resource(resource_type, resource_id)
     except Exception:
         return set()
-    return {r["requested_group_id"] for r in rows}
+    carrier = carrier_group_id()
+    return {EVERYONE_TARGET_ID if r["requested_group_id"] == carrier else r["requested_group_id"] for r in rows}
 
 
 def set_shares(
@@ -472,22 +473,25 @@ def set_shares(
     if conn is not None and gate_approval:
         raise ValueError("approval_queue_not_transactional")
 
+    carrier = carrier_group_id()
     queued: set[str] = set()
     if gate_approval and to_add:
         for gid in sorted(to_add):
+            requested_group_id = carrier if gid == EVERYONE_TARGET_ID else gid
+            if requested_group_id is None:
+                continue
             sr_repo.create(
                 resource_type=resource_type,
                 resource_id=resource_id,
-                requested_group_id=gid,
+                requested_group_id=requested_group_id,
                 requested_by=actor_id,
             )
-        queued = set(to_add)
+            queued.add(gid)
         to_add = set()  # nothing granted yet — queued for admin decision
 
     # Only forwarded when set: a connection-less call keeps the exact
     # repository call it always made.
     tx: dict[str, Any] = {"conn": conn} if conn is not None else {}
-    carrier = carrier_group_id()
     written: set[str] = set()
     for gid in sorted(to_add):
         if gid == EVERYONE_TARGET_ID:

@@ -32,6 +32,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
+from app.web.spa import load_spa_routes
 from app.web.admin_nav import (
     ADMIN_NAV_HOME,
     ADMIN_NAV_OFFNAV,
@@ -216,6 +217,7 @@ class TestAdminNavInventoryCoverage:
         routes = {p for p, _ in _admin_get_routes()}
         route_literals = {_route_literal_prefix(p) for p in routes}
         route_literals |= _external_admin_route_literals()
+        route_literals |= {r.path for r in load_spa_routes() if r.spa}
         dead = []
         hrefs = []
         for section in ADMIN_NAV_SECTIONS:

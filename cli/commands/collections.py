@@ -16,13 +16,17 @@ from __future__ import annotations
 
 import json as json_lib
 from pathlib import Path
+from typing import NoReturn
 
 import typer
 
+from cli.api_paths import encode_segment
+from cli.query_hints import collection_file_not_found_hint
 from cli.v2_client import (
     V2ClientError,
     api_delete,
     api_get_json,
+    api_get_stream,
     api_patch_json,
     api_post_json,
     api_post_multipart,
@@ -495,6 +499,56 @@ def cat_file(
                 f"`agnes collections search <term> --collection {collection_id}` to reach the rest."
             )
         typer.echo(f"\n[truncated] Printed {printed} characters from offset {offset}. {hint}", err=True)
+
+
+@collections_app.command("download")
+def download_file(
+    collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
+    file_id: str = typer.Argument(..., help="File id (cf_...) from `collections show`"),
+    out: Path | None = typer.Option(
+        None,
+        "--out",
+        help="Where to save: a file path, or a directory (default: the file's own name in the current directory)",
+    ),
+    force: bool = typer.Option(False, "--force", help="Overwrite an existing local file"),
+    as_json: bool = typer.Option(False, "--json", help="Emit the saved path and size as JSON"),
+):
+    """Save one file's original bytes to disk (requires access to the collection).
+
+    `cat` prints the text Agnes extracted; this writes the file exactly as it
+    was uploaded — a docx, xlsx, pptx, csv, zip, eml or any other format —
+    streaming to disk without holding it in memory.
+    """
+    base = f"/api/collections/{encode_segment(collection_id)}/files/{encode_segment(file_id)}"
+
+    def _fail(exc: V2ClientError) -> NoReturn:
+        typer.echo(str(exc), err=True)
+        if exc.status_code == 404:
+            typer.echo(collection_file_not_found_hint(collection_id), err=True)
+        raise typer.Exit(1)
+
+    dest = out
+    if dest is None or dest.is_dir():
+        try:
+            filename = api_get_json(f"{base}/preview", limit=1).get("filename") or file_id
+        except V2ClientError as exc:
+            _fail(exc)
+        name = Path(str(filename).replace("\\", "/")).name or file_id
+        dest = (dest or Path()) / name
+    if dest.exists() and not force:
+        typer.echo(f"'{dest}' already exists. Use --force to overwrite or --out to pick another path.", err=True)
+        raise typer.Exit(1)
+    try:
+        written = api_get_stream(f"{base}/raw", str(dest), overwrite=force)
+    except FileExistsError:
+        typer.echo(f"'{dest}' already exists. Use --force to overwrite or --out to pick another path.", err=True)
+        raise typer.Exit(1) from None
+    except V2ClientError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json_lib.dumps({"path": str(dest), "size_bytes": written}, indent=2))
+    else:
+        typer.echo(f"Downloaded {written:,} bytes to {dest}")
 
 
 @collections_app.command("reingest")

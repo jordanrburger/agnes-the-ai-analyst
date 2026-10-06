@@ -55,6 +55,10 @@ class SuggestRequest(BaseModel):
     rationale: Optional[str] = None
 
 
+class SuggestionCreatedResponse(BaseModel):
+    id: str
+
+
 class ResolveRequest(BaseModel):
     # For approve: optional slug / metadata override; defaults derive from
     # the suggestion's ``name``. For reject: optional note shown to the
@@ -86,7 +90,7 @@ def _serialize(r: Dict[str, Any]) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-@public_router.post("", status_code=201)
+@public_router.post("", status_code=201, response_model=SuggestionCreatedResponse)
 async def suggest_domain(
     payload: SuggestRequest,
     user: dict = Depends(get_current_user),

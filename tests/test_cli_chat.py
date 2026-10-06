@@ -3311,6 +3311,46 @@ class TestUploadContentTypeParity:
                 )
 
 
+class TestUploadAsTableOutcome:
+    def _run(self, monkeypatch, tmp_path, body: dict, *args: str):
+        from types import SimpleNamespace
+
+        from tests._cli import CliRunner
+
+        sample = tmp_path / "sales.csv"
+        sample.write_text("a\n1\n")
+        monkeypatch.setattr(
+            chat_mod, "api_post", lambda path, **kw: SimpleNamespace(status_code=200, json=lambda: body)
+        )
+        return CliRunner().invoke(app, ["chat", "upload", str(sample), "--chat-id", "c1", "--as-table", "sales", *args])
+
+    def test_a_registered_table_exits_zero(self, monkeypatch, tmp_path):
+        body = {"filename": "sales.csv", "size_bytes": 4, "workspace_path": "uploads/sales.csv", "table_name": "sales"}
+        result = self._run(monkeypatch, tmp_path, body)
+        assert result.exit_code == 0, result.output
+        assert "Registered as table: sales" in result.output
+
+    def test_an_upload_whose_table_was_not_registered_exits_non_zero(self, monkeypatch, tmp_path):
+        body = {
+            "filename": "sales.csv",
+            "size_bytes": 4,
+            "workspace_path": "uploads/sales.csv",
+            "table_name": None,
+            "registration_error": "The spreadsheet could not be read.",
+            "hint": "File 'sales.csv' was uploaded to your workspace, but registering it as a table failed.",
+        }
+        result = self._run(monkeypatch, tmp_path, body)
+        assert result.exit_code == 1, result.output
+        assert "Uploaded: sales.csv" in result.output
+        assert "table 'sales' was not registered: The spreadsheet could not be read." in result.output
+
+    def test_json_output_still_exits_non_zero_without_the_table(self, monkeypatch, tmp_path):
+        body = {"filename": "sales.csv", "size_bytes": 4, "workspace_path": "uploads/sales.csv", "table_name": None}
+        result = self._run(monkeypatch, tmp_path, body, "--json")
+        assert result.exit_code == 1, result.output
+        assert json.loads(result.output.split("\nThe file was uploaded", 1)[0])["table_name"] is None
+
+
 class TestPlanApprovalPrompt:
     """`agnes chat`'s side of the plan card (#2693).
 

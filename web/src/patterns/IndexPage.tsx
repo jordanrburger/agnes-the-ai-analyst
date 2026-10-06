@@ -46,6 +46,7 @@ export interface IndexCards<T> {
   /** The view shown until the viewer picks one — `'cards'` for a page whose
       legacy twin was a card grid. Defaults to `'table'`. */
   defaultView?: IndexView
+  switchable?: boolean
 }
 
 export interface IndexPageSingle<T> {
@@ -177,7 +178,11 @@ function ViewSwitch({ view, onChange }: { view: IndexView; onChange: (v: IndexVi
 
 function SingleList<T>({ query, search, filter, primaryAction, cards, body }: IndexPageSingle<T>) {
   const [view, setView] = useState<IndexView>(() =>
-    cards ? readView(cards.storageKey, cards.defaultView ?? 'table') : 'table',
+    cards
+      ? cards.switchable === false
+        ? (cards.defaultView ?? 'table')
+        : readView(cards.storageKey, cards.defaultView ?? 'table')
+      : 'table',
   )
   const all = query.data ?? []
   const term = search?.value ?? ''
@@ -189,7 +194,7 @@ function SingleList<T>({ query, search, filter, primaryAction, cards, body }: In
   }
   return (
     <>
-      {(search || filter || primaryAction || cards) && (
+      {(search || filter || primaryAction || (cards && cards.switchable !== false)) && (
         <div className="index-toolbar">
           {search && (
             <SearchInput
@@ -209,9 +214,11 @@ function SingleList<T>({ query, search, filter, primaryAction, cards, body }: In
               index toolbar lays it out (`justify-content: space-between` in
               `.mcp-toolbar`, `.kd-toolbar`; `margin-left: auto` on the
               studio page's button). */}
-          {(cards || primaryAction) && (
+          {((cards && cards.switchable !== false) || primaryAction) && (
             <div className="index-toolbar__end">
-              {cards && <ViewSwitch view={view} onChange={chooseView} />}
+              {cards && cards.switchable !== false && (
+                <ViewSwitch view={view} onChange={chooseView} />
+              )}
               {primaryAction && <PrimaryActionButton action={primaryAction} />}
             </div>
           )}

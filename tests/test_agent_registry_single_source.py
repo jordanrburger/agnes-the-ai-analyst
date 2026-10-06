@@ -78,3 +78,13 @@ def test_how_it_works_honours_the_tool_query_parameter(seeded_app):
         .text
     )
     assert "URLSearchParams(window.location.search).get('tool')" in body
+
+
+def test_local_adapter_tiles_come_from_src_clients():
+    from src.clients import CLIENTS
+
+    tiles = {a.id: a for a in AGENTS}
+    for c in CLIENTS:
+        assert c.id in tiles, c.id
+        assert tiles[c.id].label == c.label
+        assert tiles[c.id].capability == "commands"

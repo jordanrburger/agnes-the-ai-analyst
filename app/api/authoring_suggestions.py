@@ -36,7 +36,7 @@ from pydantic import BaseModel
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
 from app.instance_config import get_studio_enabled
-from app.web.studio import get_domain
+from app.web.studio import STUDIO_DOMAINS, get_domain
 
 
 def _require_studio_enabled() -> None:
@@ -309,6 +309,22 @@ class ResolveResult(BaseModel):
     id: str
     status: str
     created_resource_id: Optional[str] = None
+
+
+class StudioDomainSummary(BaseModel):
+    slug: str
+    title: str
+    subtitle: str
+
+
+@public_router.get("/domains", response_model=list[StudioDomainSummary])
+async def list_studio_domains(
+    user: dict = Depends(get_current_user),
+):
+    _require_studio_enabled()
+    return [
+        StudioDomainSummary(slug=d.slug, title=d.title, subtitle=d.subtitle) for d in STUDIO_DOMAINS.values()
+    ]
 
 
 @public_router.post("/suggestions", status_code=201)

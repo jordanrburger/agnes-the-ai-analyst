@@ -614,6 +614,45 @@ class TestPostServerConfigChatSection:
         assert resp.status_code == 422, resp.text
 
 
+class TestPostServerConfigDailyBackupRetention:
+    def test_admin_can_set_the_daily_backup_retention(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"retention": {"daily_backups_days": 3}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        saved = yaml.safe_load((tmp_path / "state" / "instance.yaml").read_text())
+        assert saved["retention"]["daily_backups_days"] == 3
+
+    def test_the_field_is_declared_with_the_historical_default(self):
+        from app.api.admin import _KNOWN_FIELDS
+
+        spec = _KNOWN_FIELDS["retention"]["daily_backups_days"]
+        assert spec["kind"] == "int"
+        assert spec["default"] == 8
+
+    @pytest.mark.parametrize("bad", [0, -1, 100000, "lots", True])
+    def test_a_value_the_backup_job_would_ignore_is_refused(self, seeded_app, tmp_path, monkeypatch, bad):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"retention": {"daily_backups_days": bad}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 422, resp.text
+        assert not (tmp_path / "state" / "instance.yaml").exists()
+
+
 class TestPostServerConfigAuditLog:
     def test_save_writes_audit_entry_with_sanitized_diff(self, seeded_app, tmp_path, monkeypatch):
         """Each save = one audit_log row tagged instance_config.update with

@@ -1715,3 +1715,46 @@ class TestSystemIdentitySessionsAreNotAnalystSessions:
         note = resp.json()["freshness"]
         assert note["verified"] is False
         assert note["reason"] == "chat_transcript_system_identity"
+
+
+class TestAnUnsafePersistedSessionIdIsNeverAPath:
+    _BAD_ID = "a/../../../escape"
+
+    def _seed_unsafe_row(self, tmp_path):
+        from src.db import get_system_db
+        from src.repositories import chat_message_repo
+
+        conn = get_system_db()
+        conn.execute(
+            "INSERT INTO chat_sessions (id, user_email, surface, started_at, message_count, archived) "
+            "VALUES (?, 'analyst@test.com', 'web', ?, 0, FALSE)",
+            [self._BAD_ID, datetime.now(UTC)],
+        )
+        conn.close()
+        chat_message_repo().append_message(session_id=self._BAD_ID, role="user", content="hi")
+        chat_message_repo().append_message(session_id=self._BAD_ID, role="assistant", content="hello")
+        session_dir = tmp_path / "user_sessions"
+        (session_dir / "analyst1" / "chat-a").mkdir(parents=True)
+        return session_dir
+
+    def test_export_writes_nothing(self, seeded_app, tmp_path, monkeypatch):
+        session_dir = self._seed_unsafe_row(tmp_path)
+        monkeypatch.setenv("SESSION_DATA_DIR", str(session_dir))
+        assert export_chat_session_jsonl(self._BAD_ID) is None
+        assert not list(tmp_path.glob("escape.jsonl*"))
+
+    def test_on_demand_freshness_writes_nothing(self, seeded_app, tmp_path, monkeypatch):
+        from app.chat.session_export import ensure_chat_transcript_current
+
+        session_dir = self._seed_unsafe_row(tmp_path)
+        monkeypatch.setenv("SESSION_DATA_DIR", str(session_dir))
+        assert ensure_chat_transcript_current(self._BAD_ID).path is None
+        assert not list(tmp_path.glob("escape.jsonl*"))
+
+    def test_the_sweep_skips_it(self, seeded_app, tmp_path, monkeypatch):
+        from services.session_pipeline.runner import _sweep_chat_session_exports
+
+        session_dir = self._seed_unsafe_row(tmp_path)
+        monkeypatch.setenv("SESSION_DATA_DIR", str(session_dir))
+        assert _sweep_chat_session_exports(session_dir) == 0
+        assert not list(tmp_path.glob("escape.jsonl*"))

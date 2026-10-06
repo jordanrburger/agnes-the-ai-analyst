@@ -26,6 +26,7 @@ from src.models.agents import (
     IdempotencyKey,
     LlmUsage,
 )
+from src.models.artifact_access_requests import ArtifactAccessRequest
 from src.models.artifacts import (
     Artifact,
     ArtifactBlobDeletion,
@@ -53,12 +54,14 @@ from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
 from src.models.chat_broker_tickets import ChatBrokerTicket
 from src.models.chat_uploads import ChatUpload
+from src.models.client_sessions import ClientIdentity, ClientSession, ClientSessionEvent, TelemetryBatch
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_tables import DataAppTable
 from src.models.data_apps import DataApp
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
+from src.models.content_system_example_imports import ContentSystemExampleImport
 from src.models.design_systems import DesignSystem, DesignSystemVersion
 from src.models.export_watermarks import ExportWatermark
 from src.models.extraction import ExtractionRun
@@ -72,6 +75,7 @@ from src.models.graph_collection_stats import (
 from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasSource, IngestRun
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_group_sync_state import GoogleGroupSyncState
+from src.models.group_sync_state import GroupSyncState
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.jobs import Job
 from src.models.knowledge import (
@@ -106,6 +110,7 @@ from src.models.mcp import (
     ToolRegistry,
 )
 from src.models.memory_detection_runs import MemoryDetectionRun
+from src.models.memory_signals import MemorySignal, MemorySignalCapture
 from src.models.misc import (
     NewsTemplate,
     PendingCode,
@@ -166,9 +171,33 @@ from src.models.telemetry import (
 )
 from src.models.user_journey import UserJourneyState
 from src.models.vault import SystemSecret
+from src.models.wallet import (
+    Merchant,
+    SpendingMandate,
+    Wallet,
+    WalletAllowance,
+    WalletChainEvent,
+    WalletJournalEntry,
+    WalletNotice,
+    WalletPurchase,
+)
+from src.models.wallet_access import AccessCredential, AccessUsage, PurchasedAccess, PurchasedAccessGroup
 from src.models.web_journeys import WebJourneySample
+from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "AccessCredential",
+    "AccessUsage",
+    "PurchasedAccess",
+    "PurchasedAccessGroup",
+    "Merchant",
+    "SpendingMandate",
+    "Wallet",
+    "WalletAllowance",
+    "WalletChainEvent",
+    "WalletJournalEntry",
+    "WalletNotice",
+    "WalletPurchase",
     "AccessPolicyRevision",
     "Agent",
     "AgentArtifact",
@@ -185,6 +214,7 @@ __all__ = [
     "AgentWebhook",
     "Artifact",
     "ArtifactBlobDeletion",
+    "ArtifactAccessRequest",
     "ArtifactCommentMention",
     "ArtifactCommentReply",
     "ArtifactCommentThread",
@@ -212,6 +242,9 @@ __all__ = [
     "ChatSession",
     "ChatUpload",
     "Claim",
+    "ClientIdentity",
+    "ClientSession",
+    "ClientSessionEvent",
     "ColumnMetadata",
     "ConnectionSecret",
     "CorpusChunk",
@@ -225,6 +258,7 @@ __all__ = [
     "DataPackageSemanticModel",
     "DataPackageTable",
     "DataPackageTool",
+    "ContentSystemExampleImport",
     "DesignSystem",
     "DesignSystemVersion",
     "Edge",
@@ -242,6 +276,7 @@ __all__ = [
     "FileCorpus",
     "GlossaryTerm",
     "GoogleGroupSyncState",
+    "GroupSyncState",
     "IdempotencyKey",
     "IngestRun",
     "InstanceTemplate",
@@ -270,6 +305,8 @@ __all__ = [
     "MemoryDetectionRun",
     "MemoryDomain",
     "MemoryDomainSuggestion",
+    "MemorySignal",
+    "MemorySignalCapture",
     "MetricDefinition",
     "NewsTemplate",
     "OAuthAccessToken",
@@ -293,6 +330,7 @@ __all__ = [
     "SessionFacetEmbedding",
     "SessionProcessorState",
     "SessionSavedView",
+    "UiPreviewFeedback",
     "SessionTopic",
     "SessionTopicAssignment",
     "SessionTopicRun",
@@ -315,6 +353,7 @@ __all__ = [
     "TableProfile",
     "TableRegistry",
     "TelegramLink",
+    "TelemetryBatch",
     "ToolGrant",
     "ToolRegistry",
     "UsageEvent",

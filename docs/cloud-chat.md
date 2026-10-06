@@ -429,6 +429,114 @@ intersection-gated `knowledge_search`. Before #2293 neither provider delivered
 these files at all — `agnes pull` was the only writer, and the sandbox is told
 never to run it, so "required" was inert on the surface most users are on.
 
+### Data overview
+
+Off by default (`features.chat_data_overview`, `/admin/server-config`), and
+`kai-agent` only. With the switch on, a plain solo session's archive also
+carries `.claude/rules/agnes_data.md` and `semantic/<slug>/…`, so the agent
+opens a conversation already holding the caller's data instead of spending
+its first calls on `catalog`, `schema` and `metrics_list`.
+
+The overview is rendered for the caller as of the session's `started_at`: up
+to eight tables in detail with their columns (ordered by the caller's own
+successful `query.*` audit rows of the previous 90 days, topped up from the
+instance when the caller has fewer than three), the rest as one line each,
+and the metrics with their SQL. `app/chat/data_overview_source.py` gathers it
+through `get_accessible_tables`, `build_schema` and the metrics gate, so it
+can show only what the tools would; `app/chat/data_overview.py` renders it
+within 24 000 characters and flattens every description to one line, since
+that text comes from whoever registered the table. Columns are read only for
+tables whose schema is a file on this server; a `remote` table is listed
+with "call `schema`".
+
+`semantic/<slug>/…` is the cache `agnes pull` writes on a laptop
+(`src/semantic/cache_render.py`), for the models the caller may read, stamped
+with the session's start instead of the pull time. Its gate is the one
+`get_semantic_context` and `agnes pull` apply — may the caller read the model
+— so, exactly as through those, a readable model can name a dataset or field
+over a table the caller cannot query; the files add nothing the tool would
+not return.
+
+Two things to know when operating it. The order of a caller's tables can be
+shaped by other people's queries: someone with little history of their own
+sees the instance's most-used tables first, among those they can access; no
+counts, users or times are shown. And the files are a snapshot: the archive
+is rebuilt with live access on every refetch, but a grant removed in the
+middle of a conversation leaves the files already in that sandbox until its
+next respawn, while every tool call is refused live — the same lag the
+memory rules have.
+
+A co-session, an agent that narrows its caller and a profiled session get
+neither. The prompt's rule text switches from "always re-discover" to "plan
+from the overview" only when the file is in the archive
+(`data_overview.shipped` in the render context); with the switch off the
+archive and the prompt are byte-for-byte what they were.
+
+### User memory
+
+Off by default (`features.chat_user_memory`, `/admin/server-config`);
+`kai-agent` only; needs a Postgres-backed instance and agent profiles.
+
+The note store is the notebook of the user's default agent
+(`agent_memories`). With the feature available, a plain solo session of that
+agent gets `.claude/rules/agnes_memory.md` in its archive: the user's active
+notes, one per line with its id and with `&`, `<` and `>` written as entities,
+inside a fence the header names as saved data, and the recipe for
+proposing a new one
+(`app/chat/user_memory_rules.py`). The notebook file the agent overlay
+writes, `.claude/agent-memory.md`, is withheld for that session — nothing
+loads it, and it would otherwise carry the notes of a conversation started
+without memory.
+
+The agent proposes a note with the `remember` MCP tool. The tool takes no
+session argument: the session comes from the `chat_session_id` claim of the
+token `/api/kai/mcp` forwards. The token must resolve to an active user who
+is its subject, the session must be a plain solo one (no co-session, no
+authoring profile) of that user's own default agent, the user must still
+hold the chat grant, and the conversation must not have been started
+without memory. The write then goes through the function the REST route
+uses (`app/api/agent_memory.py::write_memory`) — same mode, caps and audit
+row. The tool is listed only to a caller for whom all of that holds and
+whose agent is not in mode `off`; while the feature is unavailable it is
+also absent from the tools an agent's owner can pre-approve.
+A note carries `origin` (`stated` or `observed`), a `reason` for an observed
+one, and optionally the active note it `replaces`; approving it
+(`PATCH /api/v1/agents/{id}/memories/{mid}`) retires that note in the same
+transaction, and the memories API returns `origin`, `reason` and
+`replaces_id` so the owner sees what an approval will retire. In mode
+`auto` the note is saved, and the note it replaces retired, without an
+approval.
+
+The engine asks the host for approval before it calls a tool that is not
+read-only. For the tool named exactly `mcp__host__remember` the provider
+(`app/chat/kai_engine_provider.py`) answers that request itself, so no generic
+approval card appears and the call is not denied when chat approvals are off;
+the server-side tool keeps every check. The gate for a proposal is the line
+under the answer (`app/web/static/js/chat.js`): Save is
+`PATCH /api/v1/agents/{id}/memories/{mid}` with `{"action": "approve"}`
+(optionally with `content`, the edited text), Undo is `{"action": "revert"}`,
+and Dismiss is a `DELETE` deferred by a few seconds so Undo can cancel it. In
+mode `auto` nothing asks; the line reads "Remembered" with a Remove
+(`{"action": "archive"}`). The composer's notebook button sets `memory_off`
+when the first message creates the session.
+
+The tool and the REST route also take `scope`: `personal` (the default) saves the note for the user, and `organization` is reserved for suggesting it to everyone and is refused with `organization_scope_unavailable` until that ships.
+
+Two ways to be without it: the user's default agent in
+`memory_write_mode: off` (nothing proposed, nothing loaded; notes are kept),
+and a conversation created with `memory_off: true` (the same, for that
+conversation only). The tool refuses at once. The notes a conversation sees
+are pinned to its start: a note activated later is loaded only by a
+conversation started after that, and a removal takes effect the next time a
+sandbox starts. A note retired by a replacement goes the same way: approved
+mid-conversation, the replacement is too new for that conversation and the
+retired note is gone at its next sandbox start, so until a new conversation it
+sees neither.
+
+Everything else is unchanged: a configured agent, a scoped agent, a
+co-session and a profiled session keep their overlay, and with the switch
+off the archive and the tool listing are what they were.
+
 ### Chat uploads
 
 `POST /api/chat/uploads` writes what the user attaches — the composer's
@@ -436,6 +544,18 @@ paperclip, a drag-and-drop, a pasted screenshot — into `uploads/` in their
 per-user workspace, and the composer then names the file in the message it
 sends (*"[Attached file: uploads/<name> …]"*). Making that path true inside
 the sandbox is the provider's job.
+
+On disk an upload is keyed by its id, not its name:
+`uploads/.objects/<id>/<name>` (`storage = 'by_id'` in `chat_uploads`; rows
+that predate it are `flat`, `uploads/<name>`). The `(owner, owning chat, name)`
+triple is unique, so the same name uploaded into another chat is a separate
+file and never touches the first chat's bytes or visibility row, while
+uploading it into the same chat again replaces that chat's file. Every
+delivery path resolves what a chat may see through
+`sandbox_uploads.visible_upload_paths` (display name to storage path), so the
+sandbox path stays `uploads/<name>` whatever the layout. Two visible uploads of
+one name in a chat (an attached file and the chat's own) resolve to the newest;
+attaching into a chat that already has the name is refused with `409`.
 
 | Provider | How |
 |---|---|
@@ -448,8 +568,13 @@ newest-first), a turn by the engine's 1 MiB API body limit after base64
 inflation — so roughly a pasted screenshot or a small CSV, not a 20 MiB deck.
 A large file attached to a RUNNING conversation therefore reaches the sandbox
 only when the engine next starts a fresh agent process; rather than let the
-agent be asked for a path it does not have, that turn carries a line naming
-the file as undelivered, so it can say so and point at a new conversation.
+agent be asked for a path it does not have, a PDF, Word or PowerPoint file
+is passed as extracted text (`uploads/<name>.txt`, built from
+`src/ingest/text_extract.py` within what is left of the turn's budget, with a
+line telling the agent that images and charts are missing and whether the text
+was cut). Any other file, or a document with no readable text, instead makes
+that turn carry a line naming the file as undelivered, so the agent can say so
+and point at a new conversation.
 That line needs evidence, not a guess — the engine alone decides whether a
 turn materializes a payload or reconnects to a process that already read one,
 and a pre-warm can do it before Agnes holds a handle for the chat at all — so
@@ -1340,7 +1465,7 @@ clamps saved profiles at the next run. How each field lands per provider:
 
 | Field | docker provider | kai-agent provider |
 |---|---|---|
-| `run_budget_usd` | broker: `429 run_budget_exhausted` once the chat session's priced spend reaches it | same — the engine's LLM calls go through the same broker |
+| `run_budget_usd` | broker: `429 run_budget_exhausted` once the chat session's priced spend reaches it | same — the engine's LLM calls go through the same broker; the turn's error frame is `run_budget_exhausted` |
 | `max_turns` | runner env `AGNES_MAX_TURNS` → SDK `max_turns` | JWT claim `sandbox_profile.max_turns` |
 | `tool_timeout_s` | runner env `AGNES_PER_TOOL_CALL_SECONDS` (overrides `chat.per_tool_call_seconds`) | `sandbox_profile.tool_timeout_ms` |
 | `sandbox_template` | image from `chat.docker_images` (unmapped → `chat.docker_image`) | `sandbox_profile.template` → `KAI_SANDBOX_IMAGES` on the local gateway, or an E2B template |
@@ -1354,6 +1479,18 @@ claim is `{template?, allow_out, max_turns?, tool_timeout_ms?, turn_budget_usd?}
 no profile, so an engine that predates it sees the token it always did. The
 profile table is Postgres-only; on the DuckDB app-state backend the routes
 answer `501` and every enforcement point runs with the instance defaults.
+
+### Refused turns — named frames
+
+A refusal the engine answers on `POST /api/chat` is passed to the chat by name where its cause is known, and every other refusal stays an `error` frame of kind `engine_error`:
+
+| Engine answer | Frame |
+|---|---|
+| `429` with `type: rate_limit` (the per-person burst limit) | `{kind: "rate_limited", message, retry_after_seconds}` — the delay is the `Retry-After` header, else the largest number of seconds the body's top-level `message` names (a range such as "18-20 seconds" counts as its upper bound); the field is absent when the engine gave none. The web chat renders it as a wait ("Wait 18 seconds and try again"), not a failure |
+| `429` naming `run_budget_exhausted` | `{kind: "run_budget_exhausted", message}` |
+| anything else | `{kind: "engine_error", message}` |
+
+A turn the engine accepted and later fails with a generic stream `error` event is `engine_error`, unless the LLM broker refused a completion of that chat session for its run budget in the preceding five minutes, in which case the frame is `run_budget_exhausted`. The broker records that refusal in the coordination backend (`agent-run-budget-refused:<session id>`) and the engine provider consumes it when the turn's error arrives, so the marker works across replicas and never leaves the instance. Every turn clears any marker left from before it started (a refused turn that was cancelled, or ended without an error event), so a stale marker can never name a later turn's unrelated failure.
 
 ### Pre-warm — engine wire contract
 

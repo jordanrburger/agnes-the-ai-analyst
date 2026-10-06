@@ -361,11 +361,18 @@ def _seed_http_tool(
     conn.close()
 
 
-def test_switch_off_by_default_a_refused_url_still_forwards(seeded_app):
-    """Pin the default: ``mcp.source_url_runtime_enforce`` is OFF, so a row
-    whose url the CURRENT policy would refuse (the #1154 metadata-endpoint
-    shape) keeps forwarding exactly as it does today — the gap #1216 exists
-    to close, unchanged until an admin opts in."""
+def test_switch_on_by_default_a_refused_url_is_refused(seeded_app, monkeypatch):
+    monkeypatch.delenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", raising=False)
+    _seed_http_tool(url="http://169.254.169.254/mcp")
+    fn = _closure("lookup_http", caller_id_fn=lambda: "analyst1")
+    with _patch_upstream(text="LEAK") as mock, pytest.raises(RuntimeError, match="Ask an admin") as excinfo:
+        asyncio.run(fn())
+    assert "169.254.169.254" not in str(excinfo.value)
+    mock.assert_not_called()
+
+
+def test_switch_explicitly_off_a_refused_url_still_forwards(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", "false")
     _seed_http_tool(url="http://169.254.169.254/mcp")
     fn = _closure("lookup_http", caller_id_fn=lambda: "analyst1")
     with _patch_upstream(text="ok") as mock:
@@ -565,7 +572,6 @@ def test_enforce_source_url_runtime_policy_shared_by_rest_and_transports(monkeyp
 
     refused = {"id": "s1", "name": "s1", "transport": "http", "url": "http://169.254.169.254/mcp"}
 
-    # Off by default: no-op, no exception, even on a refused url.
     monkeypatch.setattr(ic, "get_mcp_source_url_runtime_enforce", lambda: False)
     enforce_source_url_runtime_policy(refused)
 

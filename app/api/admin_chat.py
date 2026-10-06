@@ -5,16 +5,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
-from pathlib import Path
-from typing import Optional
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
-from src.audit_helpers import log_safe
-from src.repositories import audit_repo
 from app.chat.readiness import (
     ENV_ANTHROPIC,
     get_llm_runtime_diagnostic,
@@ -24,8 +21,11 @@ from app.chat.readiness import (
     test_vertex_credentials,
     test_wif_credentials,
 )
+from app.chat.workdir import session_dir_for
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
+from src.audit_helpers import log_safe
+from src.repositories import audit_repo
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin/chat", tags=["admin-chat"])
@@ -48,11 +48,36 @@ def _issue_admin_ticket(user_id: str) -> str:
     return ticket
 
 
-def _consume_admin_ticket(ticket: str) -> Optional[str]:
+def _consume_admin_ticket(ticket: str) -> str | None:
     return coordination().kv_delete(f"{_ADMIN_TICKET_KEY_PREFIX}{ticket}")
 
 
-@router.get("")
+class AdminChatSession(BaseModel):
+    id: str
+    user_email: str
+    state: str
+    pid: int | None
+    started_at: str
+    last_activity: str
+    crash_count: int
+
+
+class AdminChatSessionList(BaseModel):
+    sessions: list[AdminChatSession]
+    warning: Literal["chat_disabled"] | None = None
+
+
+class AdminChatTailTicket(BaseModel):
+    ticket: str
+    ws_url: str
+
+
+@router.get(
+    "",
+    response_model=AdminChatSessionList,
+    response_model_exclude_unset=True,
+    responses={200: {"content": {"text/html": {"schema": {"type": "string"}}}}},
+)
 async def list_active(request: Request, admin: dict = Depends(require_admin)):
     """List active chat sessions (or render the dashboard shell).
 
@@ -71,27 +96,28 @@ async def list_active(request: Request, admin: dict = Depends(require_admin)):
     # route in app/web/router.py — it would never match because this prefix wins.
     accept = request.headers.get("accept", "")
     if "text/html" in accept and "application/json" not in accept:
-        from app.web.router import templates as _templates, _build_context as _build_ctx
+        from app.web.router import _build_context as _build_ctx
+        from app.web.router import templates as _templates
 
         ctx = _build_ctx(request, user=admin)
         return _templates.TemplateResponse(request, "admin_chat.html", ctx)
     mgr = getattr(request.app.state, "chat_manager", None)
     if mgr is None:
-        return {"sessions": [], "warning": "chat_disabled"}
-    sessions = []
-    for live in mgr.list_live():
-        sessions.append(
-            {
-                "id": live.chat_id,
-                "user_email": live.user_email,
-                "state": live.state.value,
-                "pid": live.handle.pid if live.handle else None,
-                "started_at": live.started_at.isoformat(),
-                "last_activity": live.last_activity.isoformat(),
-                "crash_count": live.crash_count,
-            }
-        )
-    return {"sessions": sessions}
+        return AdminChatSessionList(sessions=[], warning="chat_disabled")
+    return AdminChatSessionList(
+        sessions=[
+            AdminChatSession(
+                id=live.chat_id,
+                user_email=live.user_email,
+                state=live.state.value,
+                pid=live.handle.pid if live.handle else None,
+                started_at=live.started_at.isoformat(),
+                last_activity=live.last_activity.isoformat(),
+                crash_count=live.crash_count,
+            )
+            for live in mgr.list_live()
+        ]
+    )
 
 
 # --------------------------------------------------------------------------
@@ -108,7 +134,7 @@ async def list_active(request: Request, admin: dict = Depends(require_admin)):
 
 
 class ChatSecretsBody(BaseModel):
-    anthropic_api_key: Optional[str] = None
+    anthropic_api_key: str | None = None
 
 
 @router.get("/readiness")
@@ -263,7 +289,7 @@ async def tail_ticket(
     chat_id: str,
     request: Request,
     admin: dict = Depends(require_admin),
-) -> dict:
+) -> AdminChatTailTicket:
     """Issue a short-TTL one-shot ticket for the tail WebSocket.
 
     The WebSocket itself can't carry the admin's session cookie/Authorization
@@ -289,10 +315,7 @@ async def tail_ticket(
     if repo.get_session(chat_id) is None:
         raise HTTPException(status_code=404, detail="session_not_found")
     ticket = _issue_admin_ticket(admin["id"])
-    return {
-        "ticket": ticket,
-        "ws_url": f"/admin/chat/{chat_id}/tail?ticket={ticket}",
-    }
+    return AdminChatTailTicket(ticket=ticket, ws_url=f"/admin/chat/{chat_id}/tail?ticket={ticket}")
 
 
 @router.websocket("/{chat_id}/tail")
@@ -343,7 +366,12 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
         await ws.send_json({"type": "no_log", "reason": "chat_data_dir_not_configured"})
         await ws.close()
         return
-    log_path = Path(chat_data_dir) / "users" / s.user_email / "sessions" / chat_id / "run.log"
+    try:
+        log_path = session_dir_for(s.user_email, chat_id) / "run.log"
+    except ValueError:
+        await ws.send_json({"type": "no_log"})
+        await ws.close()
+        return
     if not log_path.exists():
         await ws.send_json({"type": "no_log"})
         await ws.close()

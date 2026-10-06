@@ -377,6 +377,20 @@ class TestMaterializePluginComponents:
 
         assert _AGNES_MCP_SERVER_NAME in RESERVED_MCP_SERVER_NAMES
 
+    def test_the_wallet_server_name_is_reserved_too(self):
+        from app.chat import runner
+        from app.chat.marketplace_payload import RESERVED_MCP_SERVER_NAMES
+
+        assert runner._WALLET_MCP_SERVER_NAME in RESERVED_MCP_SERVER_NAMES
+        assert runner._WALLET_SERVER_PREFIX == f"mcp__{runner._WALLET_MCP_SERVER_NAME}__"
+
+    def test_every_server_name_an_approval_key_trusts_is_reserved(self):
+        from app.chat import runner
+        from app.chat.marketplace_payload import RESERVED_MCP_SERVER_NAMES
+        from app.chat.tool_approvals import KAI_HOST_MCP_SERVER
+
+        assert runner._reserved_mcp_server_names() | {KAI_HOST_MCP_SERVER} <= RESERVED_MCP_SERVER_NAMES
+
 
 PLUGIN_ROOT = ".claude/agnes-marketplace/plugins/mkt-kbl"
 

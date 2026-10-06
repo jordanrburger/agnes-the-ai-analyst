@@ -7,6 +7,12 @@ import type { Page } from '@playwright/test'
  *  footer that live outside it. */
 export const CONTENT_ROOT = '.admin-main'
 
+export const APP_CONTENT_ROOT = '.container'
+
+export function contentRootFor(chrome: 'admin' | 'app'): string {
+  return chrome === 'app' ? APP_CONTENT_ROOT : CONTENT_ROOT
+}
+
 /** `field` is a visible form control (a search box, a select): losing one takes a capability away
  *  just as surely as losing a button, and neither the records nor the link/button inventory see it. */
 export interface Action {

@@ -1,0 +1,102 @@
+import { Button, Modal } from '@keboola/design'
+import { useEffect, useState } from 'react'
+import { IndexBody, StateView, type Column } from '../../patterns'
+
+export interface SamplePreviewModalProps {
+  tableId: string
+  tableName: string
+  open: boolean
+  onClose: () => void
+}
+
+type SampleRow = Record<string, unknown>
+
+type PreviewState =
+  { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'rows'; rows: SampleRow[] }
+
+function errorText(body: unknown, fallback: string): string {
+  const detail = (body as { detail?: unknown } | null)?.detail
+  if (typeof detail === 'string' && detail) return detail
+  if (detail && typeof detail === 'object') {
+    const { message, reason } = detail as { message?: unknown; reason?: unknown }
+    if (typeof message === 'string' && message) return message
+    if (typeof reason === 'string' && reason) return reason
+  }
+  return fallback
+}
+
+function sampleColumns(rows: SampleRow[]): Column<SampleRow>[] {
+  return Object.keys(rows[0] ?? {}).map((name) => ({
+    id: name,
+    header: name,
+    cell: (row) => (row[name] == null ? '' : String(row[name])),
+  }))
+}
+
+function PreviewBody({ state }: { state: PreviewState }) {
+  if (state.kind === 'loading') return <StateView state="loading" message="Loading…" />
+  if (state.kind === 'error') return <StateView state="failed" message={state.message} />
+  const rows = state.rows
+  return (
+    <IndexBody<SampleRow>
+      columns={sampleColumns(rows)}
+      rows={rows}
+      rowKey={(row) => String(rows.indexOf(row))}
+      state={rows.length === 0 ? 'empty' : 'ready'}
+      tableClassName="ds-table"
+      messages={{ loading: null, empty: 'No rows returned.' }}
+    />
+  )
+}
+
+export function SamplePreviewModal({ tableId, tableName, open, onClose }: SamplePreviewModalProps) {
+  const [state, setState] = useState<PreviewState>({ kind: 'loading' })
+
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    setState({ kind: 'loading' })
+    fetch(`/api/v2/sample/${encodeURIComponent(tableId)}?n=10`, { credentials: 'same-origin' })
+      .then(async (res) => {
+        if (!res.ok) {
+          let message = res.statusText || `HTTP ${res.status}`
+          try {
+            message = errorText(await res.json(), message)
+          } catch {
+            void 0
+          }
+          if (!cancelled) setState({ kind: 'error', message })
+          return
+        }
+        const data = await res.json()
+        if (!cancelled) setState({ kind: 'rows', rows: data.rows ?? [] })
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) {
+          setState({
+            kind: 'error',
+            message: `Network error: ${e instanceof Error ? e.message : String(e)}`,
+          })
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, tableId])
+
+  return (
+    <Modal open={open} onOpenChange={(next) => !next && onClose()}>
+      <Modal.Content size={state.kind === 'rows' && state.rows.length > 0 ? 'large' : 'medium'}>
+        <Modal.Header>Sample data — {tableName}</Modal.Header>
+        <Modal.Body>
+          <PreviewBody state={state} />
+        </Modal.Body>
+        <Modal.Footer>
+          <Button type="button" variant="outline" onClick={onClose}>
+            Close
+          </Button>
+        </Modal.Footer>
+      </Modal.Content>
+    </Modal>
+  )
+}

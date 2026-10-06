@@ -71,11 +71,22 @@ def test_a_workspace_without_skills_is_not_an_error(tmp_path, monkeypatch):
 def test_every_gated_skill_is_actually_bundled():
     """A typo in the registry key would silently gate nothing at all — the
     prune would look like it ran and the skill would ship anyway."""
-    bundled = Path("app/initial_workspace_default/.claude/skills")
+    bundled_roots = [Path("app/initial_workspace_default/.claude/skills")]
+    bundled_roots.extend(sorted(Path("src/_builtin_marketplace/plugins").glob("*/skills")))
     for skill_name in _FEATURE_GATED_SKILLS:
-        assert (bundled / skill_name).is_dir(), (
+        assert any((root / skill_name).is_dir() for root in bundled_roots), (
             f"{skill_name} is registered as feature-gated but is not a bundled skill — the gate would be a no-op"
         )
+
+
+def test_the_artifact_skills_are_gated_on_the_artifacts_switch(monkeypatch):
+    from app.chat.workdir import skill_disabled_on_this_instance
+
+    artifact_skills = ("artifact-collaboration", "artifact-live-data", "artifact-publisher")
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
+    assert all(skill_disabled_on_this_instance(name) for name in artifact_skills)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    assert not any(skill_disabled_on_this_instance(name) for name in artifact_skills)
 
 
 def test_the_scaffold_path_is_absolute_and_says_where_it_is_not():

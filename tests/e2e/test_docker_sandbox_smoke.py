@@ -30,6 +30,7 @@ def _skip_unless_docker_smoke():
         pytest.skip("APPS_RUNNER_TOKEN not set — required to reach the sidecar")
 
 
+@pytest.mark.timeout(150)  # its own waits (60 s + 60 s) exceed the global --timeout=60
 def test_docker_sandbox_spawns_and_echoes(tmp_path: Path) -> None:
     """Spawn a real sandbox against the real sidecar, run echo, read stdout."""
     _skip_unless_docker_smoke()

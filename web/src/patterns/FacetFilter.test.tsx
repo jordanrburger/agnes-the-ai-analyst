@@ -392,27 +392,27 @@ describe('ExclusiveFacetFilter — cards variant', () => {
 
   it('renders each option as a tile with its count', () => {
     render(<Harness />)
-    expect(screen.getByRole('radio', { name: '7Total' })).toBeInTheDocument()
-    expect(screen.getByRole('radio', { name: '5Active' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: '7 Total' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: '5 Active' })).toBeInTheDocument()
   })
 
   it('disables an empty option', () => {
     render(<Harness />)
-    expect(screen.getByRole('radio', { name: '0Expired' })).toBeDisabled()
+    expect(screen.getByRole('radio', { name: '0 Expired' })).toBeDisabled()
   })
 
   it('selects the clicked card', async () => {
     const user = userEvent.setup()
     render(<Harness />)
-    await user.click(screen.getByRole('radio', { name: '5Active' }))
-    expect(screen.getByRole('radio', { name: '5Active' })).toHaveAttribute('aria-checked', 'true')
+    await user.click(screen.getByRole('radio', { name: '5 Active' }))
+    expect(screen.getByRole('radio', { name: '5 Active' })).toHaveAttribute('aria-checked', 'true')
   })
 
   it('returns to defaultValue on a second click of the active card', async () => {
     const user = userEvent.setup()
     render(<Harness initial="active" />)
-    await user.click(screen.getByRole('radio', { name: '5Active' }))
-    expect(screen.getByRole('radio', { name: '7Total' })).toHaveAttribute('aria-checked', 'true')
+    await user.click(screen.getByRole('radio', { name: '5 Active' }))
+    expect(screen.getByRole('radio', { name: '7 Total' })).toHaveAttribute('aria-checked', 'true')
   })
 })
 

@@ -110,7 +110,7 @@ def _headers() -> dict[str, str]:
 # ── tools ──────────────────────────────────────────────────────────────────────
 
 
-_FOUNDATION_TOOL_NAMES = register_foundation_tools(mcp, base_url=_BASE, headers_fn=_headers)
+_FOUNDATION_TOOL_NAMES = register_foundation_tools(mcp, base_url=_BASE, headers_fn=_headers, transport="mcp_sse")
 
 # Back-compat: bind each registered tool function onto this module's globals.
 # Existing unit tests call e.g. ``mcp_http.catalog(...)`` directly to exercise

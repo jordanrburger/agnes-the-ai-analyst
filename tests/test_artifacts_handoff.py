@@ -236,7 +236,10 @@ def test_revoked_access_mid_session_stops_the_next_request(hosts):
     # Ownership moves away. Nothing about the browser's cookie changes: the
     # next request re-derives the level and finds none.
     _revoke()
-    assert reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False).status_code == 404
+    after = reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
+    assert after.status_code == 302
+    assert after.headers["location"].endswith(f"/artifacts-access?share={SHARE}")
+    assert reader.get(f"/p/{SHARE}/raw", follow_redirects=False).status_code == 404
 
 
 def _revoke() -> None:
@@ -246,11 +249,17 @@ def _revoke() -> None:
     artifacts_repo().artifact["owner_user_id"] = "somebody-else"
 
 
-def test_main_handoff_refuses_a_artifact_the_user_cannot_read(hosts):
-    """404, not 403 — the existence non-leak of the rest of the API."""
+def test_main_handoff_sends_a_person_without_access_to_the_request_page(hosts):
     _revoke()
     signed_in = hosts["signed_in"]
     response = signed_in.get(f"/artifacts/handoff?share={SHARE}&n=abc", follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == f"/artifacts-access?share={SHARE}"
+
+
+def test_main_handoff_refuses_an_unknown_share(hosts):
+    signed_in = hosts["signed_in"]
+    response = signed_in.get("/artifacts/handoff?share=nope&n=abc", follow_redirects=False)
     assert response.status_code == 404
     assert response.json()["detail"]["error"] == "artifact_not_found"
 

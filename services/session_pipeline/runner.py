@@ -183,7 +183,7 @@ def _sweep_chat_session_exports(effective_dir: Path, *, limit: int = 200) -> int
     if not feature_enabled("sessions", "include_chat", env_var="AGNES_SESSIONS_INCLUDE_CHAT", default=True):
         return 0
 
-    from app.chat.session_export import export_chat_session_jsonl, is_chat_export_stale
+    from app.chat.session_export import chat_transcript_path, export_chat_session_jsonl, is_chat_export_stale
     from src.repositories import chat_session_repo, users_repo
 
     try:
@@ -207,7 +207,10 @@ def _sweep_chat_session_exports(effective_dir: Path, *, limit: int = 200) -> int
             # Not an analyst session -- see the docstring. Nothing to check,
             # nothing to write.
             continue
-        target = effective_dir / owner["id"] / f"chat-{s.id}.jsonl"
+        try:
+            target = chat_transcript_path(effective_dir / owner["id"], s.id)
+        except ValueError:
+            continue
         # Same staleness rule the on-demand admin transcript viewer uses
         # (app/api/admin_sessions.py::transcript, via
         # ensure_chat_transcript_current) — one shared definition of "is
@@ -311,7 +314,10 @@ def run_processor(
     # other work. Processors without the attribute keep pure content-hash
     # invalidation.
     processor_version = getattr(processor, "version", None)
-    candidates = repo.scan_unprocessed_for(processor.name, effective_dir, version=processor_version)
+    accept_newer = bool(getattr(processor, "accepts_newer_versions", False))
+    candidates = repo.scan_unprocessed_for(
+        processor.name, effective_dir, version=processor_version, accept_newer=accept_newer
+    )
     stats["scanned"] = len(candidates)
 
     if not candidates:
@@ -380,7 +386,9 @@ def run_processor(
         # only for files that survived directory scan. Free with respect to
         # the attempt budget above — it never calls the (expensive, LLM-
         # driving) processor, so it can't be starved out by the cap.
-        if repo.is_processed(processor.name, session_key, file_hash, version=processor_version):
+        if repo.is_processed(
+            processor.name, session_key, file_hash, version=processor_version, accept_newer=accept_newer
+        ):
             stats["skipped"] += 1
             continue
 
@@ -483,6 +491,9 @@ def run_processor(
             read_at=read_at,
             version=processor_version,
         )
+        if not jsonl_path.exists():
+            _purge_vanished(session_key)
+            continue
         stats["processed"] += 1
         stats["items_extracted"] += result.items_count
 
@@ -527,6 +538,12 @@ def _resolve_session_path(dir_name: str, filename: str) -> Path | None:
         if candidate.is_file():
             return candidate
     return None
+
+
+def _purge_vanished(session_key: str) -> None:
+    from src.session_purge import purge_session_files
+
+    purge_session_files([session_key])
 
 
 def process_single_session(dir_name: str, filename: str) -> bool:
@@ -623,6 +640,8 @@ def process_single_session(dir_name: str, filename: str) -> bool:
             read_at=read_at,
             version=processor_version,
         )
+        if not path.exists():
+            _purge_vanished(session_key)
         logger.info("One-shot usage processing: %s (%d items)", session_key, result.items_count)
         return True
     except Exception:

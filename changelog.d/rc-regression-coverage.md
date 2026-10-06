@@ -1,0 +1,2 @@
+### Internal
+- Widen `tests/remote` to every confirmed finding of the 1.4.0 release regression that can be checked by a machine: boundary cases of documented limits, the admin config API and a sweep over the editable off-by-default switches, MCP tool visibility per persona compared with REST, chat turn scenarios (`llm`), the `agnes` CLI against the instance, and key pages in three browsers at three widths (marker `ui`, run in its own session). The `agnes-rc-regression` skill maps each kind of finding to its test module.

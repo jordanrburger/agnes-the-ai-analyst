@@ -162,6 +162,7 @@
     {% endfor %}
 </head>
 <body {% block body_attrs %}{% endblock %}>
+    {% include '_skip_link.html' %}
 
     {# Read-only view-as banner — FIRST in <body>, before the rail and any
        page chrome, so the mode is the first thing on the page in the source
@@ -211,7 +212,7 @@
         {% endwith %}
         {% endblock %}
 
-        <main>
+        <main id="main-content" tabindex="-1">
             {% block content %}{% endblock %}
         </main>
 

@@ -1185,10 +1185,28 @@ def test_tool_frames_carry_tool_use_id_and_text_blocks_join_with_blank_line(monk
     assert call["tool"] == "Bash"
     result = next(f for f in emitted if f["type"] == "tool_result")
     assert result["tool_use_id"] == "toolu_123"
+    # `tool` is the NAME (the paired tool_call's value), never the pairing id.
+    assert result["tool"] == "Bash"
 
     final = next(f for f in emitted if f["type"] == "assistant_message")
     assert final["content"] == "Let me check.\n\nThere are 35 tables."
     assert result["is_error"] is False, "a successful tool must say so explicitly"
+
+
+def test_a_tool_result_for_an_unseen_call_omits_tool_rather_than_carry_the_id(monkeypatch):
+    """A result whose call this process never saw (a resumed session) cannot
+    name its tool. The field is left out — a client must never read an id
+    out of the name slot again."""
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=False)
+    script = [
+        mod.UserMessage(content=[mod.ToolResultBlock(tool_use_id="toolu_orphan", content="x")]),
+        mod.ResultMessage(),
+    ]
+    emitted, _client = _run_real_agent_turn(monkeypatch, mod, script, [{"type": "user_msg", "text": "q"}])
+
+    result = next(f for f in emitted if f["type"] == "tool_result")
+    assert result["tool_use_id"] == "toolu_orphan"
+    assert "tool" not in result
 
 
 def test_a_failed_tool_result_carries_the_sdk_verdict(monkeypatch):

@@ -130,6 +130,17 @@ class TestTheCallSitesArePinned:
         assert "if (_isPreviewDirective(result))" in case
         assert "renderToolCallEnd(frame);" in case, "the generic card still gets the raw wire frame"
 
+    def test_a_preview_error_is_recognized_by_name_and_by_tracked_id(self):
+        """A result now names its tool, but one replayed from before that
+        carries the call id in `tool`. Both must reach the preview error
+        handler, or the cardless preview call leaves the pane loading."""
+        js = _read()
+        case = js[js.index('case "tool_result": {') : js.index('case "assistant_message":')]
+        assert "_previewToolCallIds.get(frame.tool_use_id)" in case, "old frames: recognized through the tracked id"
+        assert "_isPreviewTool(frame.tool)" in case, "new frames: recognized through the name"
+        call = js[js.index('case "tool_call":') : js.index('case "tool_result": {')]
+        assert "_previewToolCallIds.set(frame.tool_use_id" in call
+
     def test_a_cardless_preview_tool_call_still_seals_the_streaming_bubble(self):
         """Every inline block (tool card, approval card, question card) seals
         the bubble it lands after — #1504. The preview tools render no card but

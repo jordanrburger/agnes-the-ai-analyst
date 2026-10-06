@@ -8,7 +8,7 @@ from datetime import UTC
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.auth.access import can_access, can_access_session, is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
@@ -191,6 +191,26 @@ class VoteRequest(BaseModel):
     vote: int
 
 
+class VoteCountsResponse(BaseModel):
+    upvotes: int
+    downvotes: int
+
+
+class DismissResponse(BaseModel):
+    id: str
+    dismissed: bool
+
+
+class MemoryStatsResponse(BaseModel):
+    total: int
+    by_status: dict[str, int]
+    categories: list[str]
+    by_domain: dict[str, int]
+    by_source_type: dict[str, int]
+    by_tag: dict[str, int]
+    by_audience: dict[str, int]
+
+
 class PersonalFlagRequest(BaseModel):
     is_personal: bool
 
@@ -222,6 +242,16 @@ class CreateContradictionRequest(BaseModel):
     explanation: str
     severity: str | None = None
     suggested_resolution: str | None = None
+
+    @model_validator(mode="after")
+    def _validate_pair_and_severity(self):
+        from services.corporate_memory.contradiction import _VALID_SEVERITIES
+
+        if self.item_a_id == self.item_b_id:
+            raise ValueError("item_a_id and item_b_id must be different items")
+        if self.severity is not None and self.severity not in _VALID_SEVERITIES:
+            raise ValueError(f"severity must be one of: {sorted(_VALID_SEVERITIES)}")
+        return self
 
 
 class FollowUpIn(BaseModel):
@@ -468,7 +498,7 @@ async def list_knowledge(
     return payload
 
 
-@router.get("/stats")
+@router.get("/stats", response_model=MemoryStatsResponse)
 async def get_stats(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -562,14 +592,7 @@ async def create_knowledge(
     # paraphrase of one already on file through this admin-seed / manual
     # entrypoint) silently grew the catalog instead of landing on the
     # existing item — reported as "corporate memory is full of duplicates".
-    #
-    # Reuses TCRD-233's collector-side check rather than inventing a second
-    # dedup mechanism: it's exact-or-near-duplicate (normalized text match,
-    # or token-Jaccard / SequenceMatcher ratio >= 0.9) scoped by `category`
-    # — always present on this request, unlike `domain` (optional here, and
-    # required by the verification detector's own fuzzy-dedup gate, which
-    # is why that one isn't reused instead).
-    from services.corporate_memory.collector import _find_duplicate_in_category
+    from services.corporate_memory.collector import _find_duplicate_or_contradictions
 
     existing_in_category = repo.list_items(
         category=request.category,
@@ -577,7 +600,7 @@ async def create_knowledge(
         limit=200,
     )
     catalog_by_id = {it["id"]: it for it in existing_in_category if it.get("id")}
-    duplicate_id = _find_duplicate_in_category(request.content, request.category, catalog_by_id)
+    duplicate_id, contradicted = _find_duplicate_or_contradictions(request.content, request.category, catalog_by_id)
     if duplicate_id is not None:
         duplicate_item = catalog_by_id[duplicate_id]
         return {"id": duplicate_id, "status": duplicate_item.get("status"), "duplicate": True}
@@ -639,10 +662,14 @@ async def create_knowledge(
     if request.source_type:
         create_kwargs["source_type"] = request.source_type
     repo.create(**create_kwargs)
+    for existing_id, reasons in contradicted:
+        _record_write_time_contradiction(repo, item_id, existing_id, reasons)
+    if contradicted:
+        return {"id": item_id, "status": initial_status, "duplicate": False}
     return {"id": item_id, "status": initial_status}
 
 
-@router.post("/{item_id}/vote")
+@router.post("/{item_id}/vote", response_model=VoteCountsResponse)
 async def vote_knowledge(
     item_id: str,
     request: VoteRequest,
@@ -705,7 +732,7 @@ async def toggle_personal_flag(
     return {"id": item_id, "is_personal": request.is_personal}
 
 
-@router.post("/{item_id}/dismiss")
+@router.post("/{item_id}/dismiss", response_model=DismissResponse)
 async def dismiss_item(
     item_id: str,
     user: dict = Depends(get_current_user),
@@ -1242,6 +1269,22 @@ async def admin_contradictions(
     return {"contradictions": contradictions, "count": len(contradictions)}
 
 
+_WRITE_TIME_REASON_LABELS = {"negation": "negation", "numeric_change": "numeric change"}
+
+
+def _record_write_time_contradiction(repo, new_item_id: str, existing_item_id: str, reasons: list[str]) -> None:
+    labels = " and ".join(_WRITE_TIME_REASON_LABELS.get(r, r) for r in reasons)
+    repo.create_contradiction_unless_open(
+        item_a_id=new_item_id,
+        item_b_id=existing_item_id,
+        explanation=(
+            f"Possible contradiction flagged on write: the new statement is otherwise near-identical "
+            f"to the existing item but differs by {labels}. Review whether they conflict."
+        ),
+        severity="soft",
+    )
+
+
 @router.post("/admin/contradictions", status_code=201)
 async def admin_create_contradiction(
     request: CreateContradictionRequest,
@@ -1255,13 +1298,18 @@ async def admin_create_contradiction(
     if not repo.get_by_id(request.item_b_id):
         raise HTTPException(status_code=404, detail=f"Item B not found: {request.item_b_id}")
 
-    cid = repo.create_contradiction(
+    cid, created = repo.create_contradiction_unless_open(
         item_a_id=request.item_a_id,
         item_b_id=request.item_b_id,
         explanation=request.explanation,
         severity=request.severity,
         suggested_resolution=request.suggested_resolution,
     )
+    if not created:
+        raise HTTPException(
+            status_code=409,
+            detail=f"An open contradiction already exists for this pair: {cid}",
+        )
     return {"id": cid}
 
 

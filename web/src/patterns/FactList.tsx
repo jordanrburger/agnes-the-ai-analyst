@@ -10,6 +10,7 @@ export interface Fact {
 
 export interface FactListProps {
   facts: Fact[]
+  layout?: 'rows' | 'grid'
 }
 
 function rowKeys(facts: Fact[]): string[] {
@@ -22,10 +23,10 @@ function rowKeys(facts: Fact[]): string[] {
   })
 }
 
-export function FactList({ facts }: FactListProps) {
+export function FactList({ facts, layout = 'rows' }: FactListProps) {
   const keys = rowKeys(facts)
   return (
-    <dl className="pattern-facts">
+    <dl className="pattern-facts" data-layout={layout}>
       {facts.map((fact, index) => (
         <div className="pattern-facts__row" key={keys[index]}>
           <dt className="pattern-facts__label">{fact.label}</dt>

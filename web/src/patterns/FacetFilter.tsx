@@ -502,7 +502,7 @@ export function ExclusiveFacetFilter({
               />
             )}
             <span className="fbar-exclusive-cards__text">
-              <span className="fbar-exclusive-cards__value">{o.count}</span>
+              <span className="fbar-exclusive-cards__value">{o.count}</span>{' '}
               <span className="fbar-exclusive-cards__label">{o.label}</span>
             </span>
           </ToggleGroup.Item>

@@ -46,13 +46,24 @@ The flow offers:
 | BigQuery | Live queries, no copy |
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
-| SharePoint | Documents become Library collections, scoped per folder |
-| Jira | Real-time updates via webhooks, configured in [Server config](/admin/server-config) |
+| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config) |
+| Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Server config](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector; people upload files through the [Library](/library) |
 
 Each source card on [Data sources](/admin/data-sources) shows the source's
 sync status. The **Sync** cell links to the run log. Credentials for data
 sources are kept encrypted in [Instance secrets](/admin/datasource-credentials).
+
+When you edit a Keboola table on [Tables](/admin/tables), **Test connection**
+checks the Keboola project selected in that window, using the token stored for
+that project. Only the **Instance-level Keboola (legacy)** choice checks the
+instance-wide token.
+
+The project picker opens on the table's own project. A table registered
+without a project opens on **Instance-level Keboola (legacy)**, because that is
+the project its sync reads. When your instance's main data source is not
+Keboola, Discover cannot browse that instance-level project; pick a Keboola
+project to discover its tables.
 
 ## 2. Register the tables you want
 
@@ -73,6 +84,10 @@ three kinds of table:
 - **Server only**: a synced table that can be queried but is never copied
   to laptops. A row or column access policy can only be attached to a live
   or server-only table.
+
+A table that came from a spreadsheet or CSV uploaded to a collection belongs
+to that file. It cannot be unregistered or moved to another source on Tables;
+to remove it, delete the file from its collection and the table goes with it.
 
 ## 3. Group tables into data packages
 
@@ -137,12 +152,24 @@ agnes admin metrics import path/to/metrics/ --dry-run
 agnes admin metrics import path/to/metrics/
 ```
 
+The importer reads `<directory>/<category>/<name>.yml`, one level deep. A
+metric with no `category:` of its own takes its directory name. Files in any
+other place, such as a top-level `metrics.yml` or a deeper folder, are not
+read, and the command lists each one as skipped.
+
 Adding definitions never removes any on its own. If the directory is your
 source of truth, `--prune` removes metrics this importer wrote before that
 the directory no longer contains. Metrics authored elsewhere are never
-touched. Always run `--dry-run` first. This command writes directly to the
-instance's database rather than going through the API, so run it where that
-database is reachable, typically on the server.
+touched. Always run `--dry-run` first. `--source-ref <label>` keeps two
+directories from pruning each other's metrics.
+
+By default the command goes through the API of the instance you are logged
+in to (`agnes auth login`), so it works from your own machine. On the
+server host, `--scope local` writes straight into the instance's database
+instead. `--scope server` forces the API, and the default `--scope auto`
+uses the API whenever a server and token are configured. The same import is
+available to the API as `POST /api/admin/metrics/import` with
+`mode=directory`.
 
 ## 7. Skills, plugins and tools
 
@@ -163,6 +190,9 @@ switches, limits and sign-in providers. Most changes apply as soon as you
 save. When a change needs a restart, the save confirmation tells you and
 offers a button to restart what needs it, for example **Restart scheduler
 now**. Secret values are masked; re-enter a secret to change it.
+A setting you have never changed follows the instance default; to go back
+to it through the API, send `null` for the key; that removes your saved value
+instead of storing an empty one.
 
 The **Restart processes** card on the same page restarts the scheduler,
 the worker, the API or the gateway without host access. Use it after a
@@ -187,14 +217,76 @@ policy is read-only here: it changes only in the instance's
 `instance.yaml` (`observability.content_export`). The same checks are
 available as `agnes admin telemetry otlp-test` and `agnes admin telemetry
 otlp-status`.
-Clearing the address stops the export, unless the server was set up with
-the older `OTEL_EXPORTER_OTLP_*` variables: the export then returns to
-their collector.
+Clearing the address stops the export. The collector must be reachable at
+a public https address, unless whoever runs the server pins its address
+for the instance: a pinned collector may sit on the organization's private
+network, and the field then shows the pinned value and cannot be edited.
+
+If Artifacts are on, the **Object store credentials** card on the same page sets
+the access key pair of the Artifacts object store. It shows where the
+store's credentials come from (Vault, Environment (legacy), Default
+credential chain, or Invalid when only one key is stored) and whether the
+store is reachable, with the bucket, the endpoint of an S3-compatible
+store, and any error. A store on the `gcs` backend signs in as the server's
+own Google identity and one on the `local` backend reads the server's disk,
+so the card shows no key fields for them. Otherwise enter the
+access key ID and the secret access key and choose **Save credentials**;
+both are required, are stored encrypted, and are never shown again.
+**Clear credentials** removes them. Changes apply to the next store call,
+without a restart. The same actions are available as `agnes admin
+artifacts store-credentials`. The reachability shown on the card only lists
+the store, so a read-only key passes it; **Test write access** writes one
+small object, reads it back and deletes it, and reports a key that cannot
+write. From the command line: `agnes admin artifacts store-probe`.
+
+On an instance that runs its models on Google Vertex AI, **AI → vertex →
+model_regions** sends a named model to its own region. Vertex's EU and US
+multi-regions serve only Claude 4.7 and newer, so an instance whose region is
+`eu` needs `claude-haiku-4-5` mapped to `europe-west1`, or image
+transcription, scan OCR, auto-titles and the store's security review fail.
+A key matches every snapshot of the model, and the change applies to the next
+call. To remove a mapping, send `null` for it through the API.
 
 Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
 its feature is switched on.
+
+## Coding-agent session telemetry
+
+{{ brand }} can receive coding-agent sessions (Claude Code, Codex) over
+OpenTelemetry, so they are recorded without anyone uploading a
+transcript. It needs the Postgres app-state backend.
+
+Each session is attributed to an account in one of three ways:
+
+- **Verified**: the client sends it with a person's own token, so the
+  session is theirs.
+- **Claimed**: the client sends it with a shared token (a service
+  account's token) and names an e-mail. The session is attributed to that
+  account on the client's word, until the person's own token or upload
+  for the same session arrives.
+- **Assigned by an admin**: a client identity seen through a shared token
+  (an account id, an e-mail or an install id) has no account yet, and you
+  assign it to one. Its unassigned sessions move to that account.
+
+Permanently deleting an account deletes the telemetry sessions it owns.
+Sessions follow the transcript retention window
+(`retention.session_transcripts_days` in
+[Server config](/admin/server-config)), counted from the last data
+received for a session; raw received batches are kept for 7 days.
+
+### From the CLI (technical)
+
+- `agnes admin telemetry ingest-status`: when the last batch arrived,
+  session counts, and how many sessions are unassigned or claimed.
+- `agnes admin telemetry identities [--unassigned]`: the client
+  identities seen through shared tokens.
+- `agnes admin telemetry assign <identity-id> <e-mail or user id>` and
+  `agnes admin telemetry unassign <identity-id>`.
+
+The same actions are in the admin API under `/api/admin/telemetry/ingest`
+and `/api/admin/telemetry/identities`.
 
 ## After setup: keep an eye on things
 

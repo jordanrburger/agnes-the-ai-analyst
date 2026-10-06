@@ -762,6 +762,23 @@ class ExtractionRunsPgRepository:
             ).scalar()
         return int(value or 0)
 
+    def last_finished(self, connection_id: str) -> Optional[Dict[str, Any]]:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM extraction_runs "
+                        "WHERE connection_id = :cid AND status IN (:done, :interrupted, :failed) "
+                        "AND parent_run_id IS NULL AND finished_at IS NOT NULL "
+                        "ORDER BY finished_at DESC LIMIT 1"
+                    ),
+                    {"cid": connection_id, "done": DONE, "interrupted": INTERRUPTED, "failed": FAILED},
+                )
+                .mappings()
+                .first()
+            )
+        return _decode_row(dict(row)) if row else None
+
     def last_completed(self, connection_id: str) -> Optional[Dict[str, Any]]:
         """The newest TOP-LEVEL run that actually ended (``done`` or
         ``interrupted``, ``parent_run_id IS NULL``) — the card's "last run"

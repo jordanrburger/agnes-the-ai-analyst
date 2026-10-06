@@ -1,0 +1,368 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import os
+import re
+import secrets
+import tarfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import yaml
+
+from tests.remote._client import RemoteClient, brief, json_or_none
+from tests.remote._config import RemoteConfig
+from tests.remote._seed import CLEANUP_OK_STATUSES, Seeder, SeedError
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PNPM_LOCK = REPO_ROOT / "web" / "pnpm-lock.yaml"
+VENDORED_AXE = REPO_ROOT / "web" / "node_modules" / "axe-core" / "axe.min.js"
+AXE_TARBALL_MEMBER = "package/axe.min.js"
+SYSTEM_ADMIN_GROUP = "Admin"
+UI_ADMIN_PERSONA = "ui_admin"
+
+ENV_BROWSERS = "AGNES_RC_UI_BROWSERS"
+ENV_VIEWPORTS = "AGNES_RC_UI_VIEWPORTS"
+ENV_NPM_REGISTRY = "AGNES_RC_NPM_REGISTRY"
+ENV_AXE_JS = "AGNES_RC_UI_AXE_JS"
+ENV_NAV_TIMEOUT_S = "AGNES_RC_UI_NAV_TIMEOUT_S"
+ENV_IDLE_TIMEOUT_S = "AGNES_RC_UI_IDLE_TIMEOUT_S"
+DEFAULT_BROWSERS = "chromium,firefox,webkit"
+DEFAULT_VIEWPORTS = "375x812,768x1024,1440x900"
+DEFAULT_NPM_REGISTRY = "https://registry.npmjs.org"
+DEFAULT_NAV_TIMEOUT_S = 45.0
+DEFAULT_IDLE_TIMEOUT_S = 10.0
+LOGIN_VIEWPORT = {"width": 1440, "height": 900}
+
+AXE_TAGS = ("wcag2a", "wcag2aa", "wcag21a", "wcag21aa")
+BLOCKING_IMPACTS = ("serious", "critical")
+HSCROLL_TOLERANCE_PX = 2
+MESSAGE_LIMIT = 160
+
+ANON = "anon"
+ANALYST = "analyst_a"
+ADMIN = UI_ADMIN_PERSONA
+
+PAGES: tuple[tuple[str, str, str], ...] = (
+    ("login", "/login", ANON),
+    ("login_password", "/login/password", ANON),
+    ("password_reset", "/auth/password/reset", ANON),
+    ("home", "/home", ANALYST),
+    ("library", "/library", ANALYST),
+    ("package_detail", "/catalog/p/{package_slug}", ANALYST),
+    ("chat", "/chat", ANALYST),
+    ("agents", "/agents", ANALYST),
+    ("agent_builder", "/agents?open={agent_id}", ANALYST),
+    ("profile", "/me/profile", ANALYST),
+    ("whats_new", "/whats-new", ANALYST),
+    ("admin_users", "/admin/users", ADMIN),
+    ("admin_server_config", "/admin/server-config", ADMIN),
+    ("admin_activity", "/admin/activity", ADMIN),
+)
+
+KNOWN_AXE: dict[str, dict[str, str]] = {}
+
+AXE_RUN_JS = """async (args) => {
+  const r = await axe.run(document, {iframes: false, runOnly: {type: 'tag', values: args.tags},
+    resultTypes: ['violations']});
+  return r.violations.map(v => ({id: v.id, impact: v.impact, count: v.nodes.length}));
+}"""
+
+HSCROLL_JS = """() => {
+  const de = document.documentElement, b = document.body;
+  return Math.max(de.scrollWidth, b ? b.scrollWidth : 0) - de.clientWidth;
+}"""
+
+_SECRET_QUERY = re.compile(r"(token|code|jwt|session|sig|key|password)=[^&\s\"']+", re.IGNORECASE)
+
+
+class UiSetupError(RuntimeError):
+    pass
+
+
+def _env_list(name: str, default: str) -> list[str]:
+    raw = os.environ.get(name, "").strip() or default
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def _env_seconds(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a number, got {raw!r}") from exc
+    if value <= 0:
+        raise ValueError(f"{name} must be positive, got {raw!r}")
+    return value
+
+
+def browsers() -> list[str]:
+    return _env_list(ENV_BROWSERS, DEFAULT_BROWSERS)
+
+
+def viewports() -> list[tuple[int, int]]:
+    parsed = []
+    for item in _env_list(ENV_VIEWPORTS, DEFAULT_VIEWPORTS):
+        width, _, height = item.partition("x")
+        if not (width.isdigit() and height.isdigit()):
+            raise ValueError(f"{ENV_VIEWPORTS} entries must look like 375x812, got {item!r}")
+        parsed.append((int(width), int(height)))
+    return parsed
+
+
+def nav_timeout_ms() -> float:
+    return _env_seconds(ENV_NAV_TIMEOUT_S, DEFAULT_NAV_TIMEOUT_S) * 1000
+
+
+def idle_timeout_ms() -> float:
+    return _env_seconds(ENV_IDLE_TIMEOUT_S, DEFAULT_IDLE_TIMEOUT_S) * 1000
+
+
+def page_matrix() -> list[tuple[str, int, int, str]]:
+    return [(b, w, h, key) for b in browsers() for (w, h) in viewports() for key, _, _ in PAGES]
+
+
+def matrix_id(browser: str, width: int, height: int, key: str) -> str:
+    return f"{browser}-{width}-{key}"
+
+
+def _pinned_axe() -> tuple[str, str]:
+    lock = yaml.safe_load(PNPM_LOCK.read_text())
+    version = str(lock["importers"]["."]["devDependencies"]["axe-core"]["version"])
+    integrity = str(lock["packages"][f"axe-core@{version}"]["resolution"]["integrity"])
+    return version, integrity
+
+
+def load_axe_source(cache_dir: Path) -> str:
+    override = os.environ.get(ENV_AXE_JS, "").strip()
+    if override:
+        return Path(override).read_text()
+    if VENDORED_AXE.is_file():
+        return VENDORED_AXE.read_text()
+    version, integrity = _pinned_axe()
+    algorithm, _, expected_b64 = integrity.partition("-")
+    target = cache_dir / f"axe-core-{version}.min.js"
+    if target.is_file():
+        return target.read_text()
+    registry = (os.environ.get(ENV_NPM_REGISTRY, "").strip() or DEFAULT_NPM_REGISTRY).rstrip("/")
+    url = f"{registry}/axe-core/-/axe-core-{version}.tgz"
+    try:
+        response = httpx.get(url, timeout=60, follow_redirects=True)
+    except httpx.HTTPError as exc:
+        raise UiSetupError(f"axe-core {version} download failed: {type(exc).__name__}") from exc
+    if response.status_code != 200:
+        raise UiSetupError(f"axe-core {version} download failed: status={response.status_code}")
+    digest = base64.b64encode(hashlib.new(algorithm, response.content).digest()).decode()
+    if digest != expected_b64:
+        raise UiSetupError(f"axe-core {version} tarball does not match the web/pnpm-lock.yaml integrity")
+    with tarfile.open(fileobj=io.BytesIO(response.content), mode="r:gz") as archive:
+        member = archive.extractfile(AXE_TARBALL_MEMBER)
+        if member is None:
+            raise UiSetupError(f"axe-core {version} tarball has no {AXE_TARBALL_MEMBER}")
+        source = member.read().decode()
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    target.write_text(source)
+    return source
+
+
+def scrub(text: str, base_url: str) -> str:
+    cleaned = _SECRET_QUERY.sub(lambda m: m.group(1) + "=REDACTED", text or "")
+    return cleaned.replace(base_url, "")[:MESSAGE_LIMIT]
+
+
+@dataclass
+class UiCredentials:
+    email: str
+    password: str = field(repr=False)
+
+
+def _expect(response: httpx.Response, *statuses: int, what: str) -> dict:
+    if response.status_code not in statuses:
+        raise SeedError(f"ui seed step '{what}' failed: {brief(response)}")
+    body = json_or_none(response)
+    return body if isinstance(body, dict) else {}
+
+
+def _delete_action(client: RemoteClient, path: str):
+    def run() -> None:
+        response = client.delete(path)
+        if response.status_code not in CLEANUP_OK_STATUSES:
+            raise SeedError(brief(response))
+
+    return run
+
+
+def create_admin_persona(cfg: RemoteConfig, seeder: Seeder, admin: RemoteClient) -> UiCredentials:
+    email = cfg.persona_email(UI_ADMIN_PERSONA)
+    created = admin.post(
+        "/api/users", json={"email": email, "name": f"RC regression {UI_ADMIN_PERSONA}", "send_invite": True}
+    )
+    body = _expect(created, 201, what="create ui admin user")
+    user_id = body["id"]
+    seeder.register_cleanup(
+        f"user {UI_ADMIN_PERSONA} ({user_id})", _delete_action(admin, f"/api/users/{user_id}?hard=true")
+    )
+    setup_token = (parse_qs(urlsplit(body.get("invite_url") or "").query).get("token") or [""])[0]
+    if not setup_token:
+        raise SeedError("POST /api/users returned no usable invite_url for the ui admin persona")
+    password = secrets.token_urlsafe(24)
+    assert cfg.base_url
+    with RemoteClient(cfg.base_url, None, cfg.http_timeout_s) as anonymous:
+        redeemed = anonymous.post(
+            "/auth/password/setup", json={"email": email, "token": setup_token, "password": password}
+        )
+    _expect(redeemed, 200, what="password setup of the ui admin persona")
+    groups = admin.get("/api/admin/groups")
+    if groups.status_code != 200:
+        raise SeedError(f"ui seed step 'list groups' failed: {brief(groups)}")
+    admin_group = next(
+        (g for g in json_or_none(groups) or [] if isinstance(g, dict) and g.get("name") == SYSTEM_ADMIN_GROUP), None
+    )
+    if not admin_group:
+        raise SeedError(f"no {SYSTEM_ADMIN_GROUP!r} group on the instance")
+    added = admin.post(f"/api/admin/groups/{admin_group['id']}/members", json={"email": email})
+    _expect(added, 201, what="add the ui admin persona to the Admin group")
+    seeder.register_cleanup(
+        f"Admin membership of {UI_ADMIN_PERSONA}",
+        _delete_action(admin, f"/api/admin/groups/{admin_group['id']}/members/{user_id}"),
+    )
+    return UiCredentials(email=email, password=password)
+
+
+@dataclass
+class PageAudit:
+    status: int | None = None
+    final_path: str = ""
+    error: str | None = None
+    console_errors: list[str] = field(default_factory=list)
+    page_errors: list[str] = field(default_factory=list)
+    failed_requests: list[str] = field(default_factory=list)
+    hscroll: int | None = None
+    axe: list[dict[str, Any]] | None = None
+    axe_error: str | None = None
+
+
+class UiRunner:
+    def __init__(self, cfg: RemoteConfig, axe_source: str | None, axe_unavailable: str | None) -> None:
+        from playwright.sync_api import sync_playwright
+
+        assert cfg.base_url
+        self.base_url = cfg.base_url
+        self.axe_source = axe_source
+        self.axe_unavailable = axe_unavailable
+        self._pw_cm = sync_playwright()
+        self._pw = self._pw_cm.start()
+        self._browsers: dict[str, Any] = {}
+        self._unavailable: dict[str, str] = {}
+        self._states: dict[tuple[str, str], dict] = {}
+        self._audits: dict[tuple[str, int, int, str], PageAudit] = {}
+
+    def close(self) -> None:
+        for browser in self._browsers.values():
+            browser.close()
+        self._browsers.clear()
+        self._pw_cm.__exit__(None, None, None)
+
+    def browser_unavailable(self, name: str) -> str | None:
+        self._browser(name)
+        return self._unavailable.get(name)
+
+    def _browser(self, name: str):
+        if name in self._browsers or name in self._unavailable:
+            return self._browsers.get(name)
+        from playwright.sync_api import Error as PlaywrightError
+
+        launcher = getattr(self._pw, name, None)
+        if launcher is None:
+            self._unavailable[name] = f"unknown Playwright browser {name!r}"
+            return None
+        try:
+            self._browsers[name] = launcher.launch()
+        except PlaywrightError:
+            self._unavailable[name] = (
+                f"Playwright {name} is not installed; run `playwright install {name}` to enable the UI suite"
+            )
+            return None
+        return self._browsers[name]
+
+    def storage_state(self, browser_name: str, persona: str, creds: UiCredentials) -> dict:
+        key = (browser_name, persona)
+        if key not in self._states:
+            context = self._browser(browser_name).new_context(viewport=LOGIN_VIEWPORT)
+            try:
+                page = context.new_page()
+                page.goto(self.base_url + "/login/password", wait_until="domcontentloaded", timeout=nav_timeout_ms())
+                page.locator("#email-signin").fill(creds.email)
+                page.locator("#password").fill(creds.password)
+                page.locator("#signin-tab button[type=submit]").click()
+                page.wait_for_url(lambda url: "/login" not in url, timeout=nav_timeout_ms())
+                self._states[key] = context.storage_state()
+            finally:
+                context.close()
+        return self._states[key]
+
+    def audit(self, browser_name: str, width: int, height: int, key: str, path: str, state: dict | None) -> PageAudit:
+        cache_key = (browser_name, width, height, key)
+        if cache_key not in self._audits:
+            self._audits[cache_key] = self._run_audit(browser_name, width, height, path, state)
+        return self._audits[cache_key]
+
+    def _run_audit(self, browser_name: str, width: int, height: int, path: str, state: dict | None) -> PageAudit:
+        from playwright.sync_api import Error as PlaywrightError
+        from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+        result = PageAudit()
+        kwargs: dict[str, Any] = {"viewport": {"width": width, "height": height}}
+        if state is not None:
+            kwargs["storage_state"] = state
+        context = self._browser(browser_name).new_context(**kwargs)
+        base = self.base_url
+        try:
+            page = context.new_page()
+            page.on(
+                "console",
+                lambda msg: result.console_errors.append(scrub(msg.text, base)) if msg.type == "error" else None,
+            )
+            page.on("pageerror", lambda exc: result.page_errors.append(scrub(str(exc), base)))
+            page.on(
+                "requestfailed",
+                lambda req: result.failed_requests.append(
+                    f"{urlsplit(req.url).path} failed={scrub(req.failure or '', base)}"
+                ),
+            )
+            page.on(
+                "response",
+                lambda resp: (
+                    result.failed_requests.append(f"{urlsplit(resp.url).path} status={resp.status}")
+                    if resp.status >= 400
+                    else None
+                ),
+            )
+            try:
+                response = page.goto(base + path, wait_until="load", timeout=nav_timeout_ms())
+                result.status = response.status if response else None
+                try:
+                    page.wait_for_load_state("networkidle", timeout=idle_timeout_ms())
+                except PlaywrightTimeout:
+                    pass
+                result.final_path = urlsplit(page.url).path
+                result.hscroll = int(page.evaluate(HSCROLL_JS))
+            except PlaywrightError as exc:
+                result.error = f"{type(exc).__name__}: {scrub(str(exc).splitlines()[0], base)}"
+                return result
+            if self.axe_source is not None:
+                try:
+                    page.add_script_tag(content=self.axe_source)
+                    result.axe = page.evaluate(AXE_RUN_JS, {"tags": list(AXE_TAGS)})
+                except PlaywrightError as exc:
+                    result.axe_error = f"{type(exc).__name__}: {scrub(str(exc).splitlines()[0], base)}"
+        finally:
+            context.close()
+        return result

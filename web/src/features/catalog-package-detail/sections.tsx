@@ -1,0 +1,229 @@
+import { Badge } from '@keboola/design'
+import {
+  FactList,
+  IndexBody,
+  Note,
+  type Column,
+  type DetailSection,
+  type Fact,
+} from '../../patterns'
+import { dateOnly, formatBytes, latestSync, queryModes } from './format'
+import type { DataPackageDetail, DataPackageDetailTable } from './types'
+
+function tableFacts(table: DataPackageDetailTable): Fact[] {
+  return [
+    ...(table.grain ? [{ label: 'Grain', value: table.grain }] : []),
+    ...(table.platforms.length > 0
+      ? [{ label: 'Platforms', value: table.platforms.join(' · ') }]
+      : []),
+    ...(table.partition_col
+      ? [{ label: 'Partition', value: <code>{table.partition_col}</code> }]
+      : []),
+    ...(table.history ? [{ label: 'History', value: table.history }] : []),
+  ]
+}
+
+function TableDocs({ table }: { table: DataPackageDetailTable }) {
+  const facts = tableFacts(table)
+  const hasDocs = facts.length > 0 || table.gotchas.length > 0 || table.sample_questions.length > 0
+  if (!hasDocs) return <p>No extended documentation yet for this table.</p>
+  return (
+    <>
+      {facts.length > 0 && <FactList facts={facts} />}
+      {table.sample_questions.length > 0 && (
+        <>
+          <p>Try one of these</p>
+          <ul>
+            {table.sample_questions.map((q, i) => (
+              <li key={i}>{q}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      {table.gotchas.map((g, i) => {
+        const isKey = g.key === true
+        const body = typeof g.body === 'string' ? g.body : ''
+        return (
+          <Note key={i} tone={isKey ? 'warn' : 'neutral'}>
+            {isKey && <b>Key gotcha</b>} {body}
+          </Note>
+        )
+      })}
+    </>
+  )
+}
+
+function syncedText(table: DataPackageDetailTable): string {
+  const size = formatBytes(table.size_bytes)
+  return `${dateOnly(table.last_sync) || '—'}${size ? ` · ${size}` : ''}`
+}
+
+const TABLE_COLUMNS: Column<DataPackageDetailTable>[] = [
+  {
+    id: 'name',
+    header: 'Table',
+    cell: (t) => <a href={`/catalog/t/${encodeURIComponent(t.id)}`}>{t.name}</a>,
+  },
+  {
+    id: 'mode',
+    header: 'Query mode',
+    cell: (t) => <Badge color="gray">{t.query_mode || 'local'}</Badge>,
+  },
+  { id: 'description', header: 'Description', cell: (t) => t.description || '' },
+  { id: 'synced', header: 'Last sync', cell: syncedText },
+  {
+    id: 'docs',
+    header: 'Documentation',
+    cell: (t) => (
+      <details>
+        <summary>Details</summary>
+        <TableDocs table={t} />
+      </details>
+    ),
+  },
+]
+
+export function mainSections(pkg: DataPackageDetail): DetailSection[] {
+  const sections: DetailSection[] = []
+
+  if (pkg.when_to_use.length > 0 || pkg.when_not_to_use.length > 0) {
+    sections.push({
+      id: 'pkg-use-skip',
+      title: 'When to reach for it',
+      body: (
+        <>
+          {pkg.when_to_use.length > 0 && (
+            <div>
+              <h4>Use it when</h4>
+              <ul>
+                {pkg.when_to_use.map((b, i) => (
+                  <li key={i}>{b}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {pkg.when_not_to_use.length > 0 && (
+            <div>
+              <h4>Skip it when</h4>
+              <ul>
+                {pkg.when_not_to_use.map((b, i) => (
+                  <li key={i}>{b}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      ),
+    })
+  }
+
+  sections.push({
+    id: 'pkg-tables',
+    title: 'Tables in this package',
+    body: (
+      <IndexBody<DataPackageDetailTable>
+        columns={TABLE_COLUMNS}
+        rows={pkg.tables}
+        rowKey={(t) => t.id}
+        state={pkg.tables.length === 0 ? 'empty' : 'ready'}
+        tableClassName="ds-table"
+        messages={{ loading: null, empty: 'No tables in this package yet.' }}
+      />
+    ),
+  })
+
+  if (pkg.example_questions.length > 0) {
+    sections.push({
+      id: 'pkg-example-questions',
+      title: 'Example questions you can ask',
+      body: (
+        <ul>
+          {pkg.example_questions.map((q, i) => (
+            <li key={i}>{q}</li>
+          ))}
+        </ul>
+      ),
+    })
+  }
+
+  return sections
+}
+
+export function asideSections(pkg: DataPackageDetail, isAdmin: boolean): DetailSection[] {
+  const sections: DetailSection[] = []
+
+  if (pkg.long_description) {
+    sections.push({
+      id: 'pkg-about',
+      title: 'About this package',
+      body: <p>{pkg.long_description}</p>,
+    })
+  }
+
+  const totalSize = formatBytes(pkg.total_size_bytes)
+  const lastUpdated = latestSync(pkg.tables)
+  const modes = queryModes(pkg.tables)
+  sections.push({
+    id: 'pkg-facts',
+    title: '',
+    body: (
+      <FactList
+        facts={[
+          { label: 'Tables', value: String(pkg.tables.length) },
+          ...(totalSize ? [{ label: 'Local size', value: totalSize }] : []),
+          ...(lastUpdated ? [{ label: 'Last updated', value: lastUpdated }] : []),
+          ...(pkg.category ? [{ label: 'Category', value: pkg.category }] : []),
+          ...(modes.length > 0 ? [{ label: 'Query modes', value: modes.join(' · ') }] : []),
+        ]}
+      />
+    ),
+  })
+
+  if (pkg.owner_name) {
+    sections.push({
+      id: 'pkg-owner',
+      title: 'Owner',
+      body: (
+        <>
+          <p>{pkg.owner_name}</p>
+          {pkg.owner_team && <p>{pkg.owner_team}</p>}
+        </>
+      ),
+    })
+  }
+
+  sections.push({
+    id: 'pkg-availability',
+    title: 'Availability',
+    body: !pkg.deliverable ? (
+      <Note tone="neutral">
+        <b>Coming soon.</b> This package cannot be downloaded yet. It becomes available once an
+        admin publishes it.
+      </Note>
+    ) : pkg.effective_requirement === 'required' ? (
+      <Note tone="neutral">
+        <b>Automatic — always downloaded.</b> Set to Automatic for your groups, so{' '}
+        <code>agnes pull</code> always keeps a local copy.
+      </Note>
+    ) : pkg.materialized ? (
+      <Note tone="neutral">
+        <b>Downloaded locally.</b> <code>agnes pull</code> keeps these tables on your laptop.
+      </Note>
+    ) : (
+      <Note tone="warn">
+        <b>Not downloaded.</b> You have access to this package. Download it to query the tables
+        locally.
+      </Note>
+    ),
+  })
+
+  if (isAdmin) {
+    sections.push({
+      id: 'pkg-manage',
+      title: 'Managing it',
+      body: <a href={`/admin/data-packages/${encodeURIComponent(pkg.id)}`}>Manage this package</a>,
+    })
+  }
+
+  return sections
+}

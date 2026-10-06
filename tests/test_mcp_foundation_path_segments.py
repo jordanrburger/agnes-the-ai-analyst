@@ -158,3 +158,45 @@ class TestTraversalArgumentsStayOnTheirRoute:
         assert exc.value.response.status_code in (400, 404, 405), exc.value.response.text
         assert len(harness["sent"]) == 1
         assert harness["sent"][0].url.raw_path.decode().split("?")[0] == expected_path
+
+
+class TestGlossaryGet:
+    @pytest.mark.parametrize("term_id", ["../admin/users", "a/../b", "", "revenue/", "/x", "./x"])
+    def test_dot_and_empty_segments_are_refused_before_any_request(self, term_id):
+        sent: list[httpx.Request] = []
+
+        async def _record(request: httpx.Request) -> None:
+            sent.append(request)
+
+        real_client = httpx.AsyncClient
+
+        def _client_factory(*args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(lambda r: httpx.Response(200, json={}))
+            kwargs["event_hooks"] = {"request": [_record]}
+            return real_client(*args, **kwargs)
+
+        mcp = FastMCP("t")
+        register_foundation_tools(mcp, base_url=BASE_URL, headers_fn=lambda: {})
+        with patch("app.api.mcp.foundation_tools.httpx.AsyncClient", _client_factory):
+            with pytest.raises(Exception, match="dot path segments|glossary term id"):
+                _run(mcp.call_tool("glossary_get", {"term_id": term_id}))
+        assert sent == []
+
+    def test_a_slash_id_is_forwarded_as_a_path(self):
+        seen: list[str] = []
+
+        real_client = httpx.AsyncClient
+
+        def _client_factory(*args, **kwargs):
+            def _handler(r: httpx.Request) -> httpx.Response:
+                seen.append(r.url.path)
+                return httpx.Response(200, json={"id": "revenue/mrr"})
+
+            kwargs["transport"] = httpx.MockTransport(_handler)
+            return real_client(*args, **kwargs)
+
+        mcp = FastMCP("t")
+        register_foundation_tools(mcp, base_url=BASE_URL, headers_fn=lambda: {})
+        with patch("app.api.mcp.foundation_tools.httpx.AsyncClient", _client_factory):
+            _run(mcp.call_tool("glossary_get", {"term_id": "revenue/mrr"}))
+        assert seen == ["/api/glossary/revenue/mrr"]

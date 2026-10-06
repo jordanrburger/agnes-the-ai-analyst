@@ -23,8 +23,6 @@ client that makes httpx calls without consulting it.
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
 from typing import Optional
 
 import httpx
@@ -48,8 +46,9 @@ def config_file_path() -> str:
     (Devin Review on #1266: the refactor dropped the real path, leaving the
     user to guess which file to edit.)
     """
-    base = os.environ.get("AGNES_CONFIG_DIR", os.path.expanduser("~/.config/agnes"))
-    return str(Path(base) / "config.yaml")
+    from cli.profile import active_profile, profile_config_dir
+
+    return str(profile_config_dir(active_profile(), create=False) / "config.yaml")
 
 
 def _parse_target(location: str, configured: str) -> tuple[bool, str]:

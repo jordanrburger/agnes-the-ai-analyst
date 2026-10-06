@@ -1,0 +1,41 @@
+name: net_revenue
+display_name: Net Revenue
+category: revenue
+type: sum
+unit: EUR
+grain: total
+table: orders
+expression: "SUM(total_amount)"
+time_column: created_at
+description: "Net revenue of Northwind Outfitters: order totals after discounts, including shipping, excluding cancelled and returned orders. Kestrel Analytics reports it in EUR."
+dimensions:
+  - channel
+  - status
+filters:
+  - "status NOT IN ('cancelled', 'returned')"
+synonyms:
+  - net_sales
+  - recognized_revenue
+  - revenue_after_returns
+notes:
+  - "Returned orders are excluded because the refund reverses the payment."
+  - "Shipping is part of net revenue; use gross_merchandise_value for goods only."
+  - "Definition signed off by Northwind Outfitters finance, reference AGNX-4001."
+sql: |
+  SELECT ROUND(SUM(total_amount), 2) AS net_revenue
+  FROM orders
+  WHERE status NOT IN ('cancelled', 'returned')
+sql_by_month: |
+  SELECT DATE_TRUNC('month', created_at) AS month,
+         ROUND(SUM(total_amount), 2) AS net_revenue
+  FROM orders
+  WHERE status NOT IN ('cancelled', 'returned')
+  GROUP BY 1
+  ORDER BY 1
+sql_by_channel: |
+  SELECT channel,
+         ROUND(SUM(total_amount), 2) AS net_revenue
+  FROM orders
+  WHERE status NOT IN ('cancelled', 'returned')
+  GROUP BY 1
+  ORDER BY 2 DESC

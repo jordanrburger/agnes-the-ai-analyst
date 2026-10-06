@@ -75,9 +75,11 @@ const $ = (id) =>
   : null;
 const createMessageShell = () => {
   const body = { innerHTML: "" };
+  const label = { textContent: "" };
   const el = {
     classList: { add() {} },
-    querySelector: () => body,
+    querySelector: (sel) => (sel === ".msg-thinking-label" ? label : body),
+    body, label,
     remove() { const i = messages.kids.indexOf(el); if (i >= 0) messages.kids.splice(i, 1); },
   };
   return el;
@@ -124,6 +126,9 @@ const armed = () => timers.filter((t) => !t.cleared && !t.fired).map((t) => t.de
 
 // --- helpers ------------------------------------------------------------
 const iconEl = (name) => ({ name });
+const _toolLabel = (tool) => "label:" + tool;
+const _isPreviewTool = (tool) => tool === "mcp__host__agnes_data_app_preview";
+const labelText = () => (thinkingEl ? thinkingEl.label.textContent : null);
 let _currentTurnToolCards = [];
 const _updateToolGroupSummary = () => {};
 const _endToolGroup = () => {};
@@ -605,4 +610,171 @@ def test_an_unrecoverable_socket_takes_the_signal_down():
     assert "setTurnInFlight(false);" in spent, (
         "a spent reconnect budget must stop the turn reading as running — "
         "no terminal frame can arrive to do it"
+    )
+
+
+def test_the_wait_names_itself_thinking_by_default():
+    res = _node(
+        """
+        setTurnInFlight(true, { immediate: true });
+        out({ label: labelText(), html: thinkingEl.body.innerHTML, onScreen: messages.kids.length });
+        """
+    )
+    assert res["label"] == "Thinking…"
+    assert res["html"].count("msg-thinking-dot") == 3, "the dots stay — the word joins them"
+    assert res["onScreen"] == 1
+
+
+def test_a_started_tool_call_renames_the_wait_in_place():
+    res = _node(
+        """
+        setTurnInFlight(true, { immediate: true });
+        const before = { label: labelText(), onScreen: messages.kids.length, el: thinkingEl };
+        noteActivityHint({ type: "activity", kind: "tool_input", tool: "mcp__host__query" });
+        out({
+          before: before.label,
+          after: labelText(),
+          onScreen: messages.kids.length,
+          sameElement: thinkingEl === before.el,
+        });
+        """
+    )
+    assert res["before"] == "Thinking…"
+    assert res["after"] == "label:mcp__host__query…", "the tool's generic label until its arguments arrive"
+    assert res["onScreen"] == 1 and res["sameElement"] is True
+
+
+def test_a_hint_that_arrives_before_the_dots_is_what_they_say():
+    res = _node(
+        """
+        setTurnInFlight(true);
+        noteActivityHint({ type: "activity", kind: "tool_input", tool: "Bash" });
+        const early = labelText();
+        elapse();
+        out({ early, label: labelText() });
+        """
+    )
+    assert res["early"] is None, "nothing is painted ahead of the settle delay"
+    assert res["label"] == "label:Bash…"
+
+
+def test_the_hint_dies_with_the_gap_it_described():
+    res = _node(
+        """
+        setTurnInFlight(true, { immediate: true });
+        noteActivityHint({ type: "activity", kind: "tool_input", tool: "Bash" });
+        clearActivityHint();
+        out({ label: labelText() });
+        """
+    )
+    assert res["label"] == "Thinking…"
+
+
+def test_a_call_that_never_becomes_a_card_is_not_announced():
+    res = _node(
+        """
+        setTurnInFlight(true, { immediate: true });
+        noteActivityHint({ type: "activity", kind: "tool_input", tool: "AskUserQuestion" });
+        const question = labelText();
+        noteActivityHint({ type: "activity", kind: "tool_input", tool: "mcp__host__agnes_data_app_preview" });
+        out({ question, preview: labelText() });
+        """
+    )
+    assert res == {"question": "Thinking…", "preview": "Thinking…"}
+
+
+def test_a_frame_that_names_no_tool_changes_nothing():
+    res = _node(
+        """
+        setTurnInFlight(true, { immediate: true });
+        noteActivityHint({ type: "activity", kind: "tool_input", tool: "Bash" });
+        noteActivityHint({ type: "activity", kind: "something_newer" });
+        const unknownKind = labelText();
+        noteActivityHint({ type: "activity", kind: "tool_input", tool: { not: "a string" } });
+        out({ unknownKind, badTool: labelText() });
+        """
+    )
+    assert res == {"unknownKind": "Thinking…", "badTool": "Thinking…"}
+
+
+def test_the_tool_name_reaches_the_page_as_text_never_as_markup():
+    res = _node(
+        """
+        setTurnInFlight(true, { immediate: true });
+        noteActivityHint({ type: "activity", kind: "tool_input", tool: "<img src=x onerror=alert(1)>" });
+        out({ html: thinkingEl.body.innerHTML, label: labelText() });
+        """
+    )
+    assert "<img" not in res["html"]
+    assert res["label"] == "label:<img src=x onerror=alert(1)>…"
+
+
+def test_an_activity_frame_seals_the_text_before_it_and_names_the_wait():
+    js = _read()
+    body = js[js.index("function handleFrame(frame)") :]
+    body = body[: body.index("\n}\n") + 3]
+    case = body[body.index('case "activity":') :]
+    case = case[: case.index("break;")]
+    assert "_sealStreamingSegment();" in case
+    assert "noteActivityHint(frame);" in case
+    assert "setTurnInFlight(true);" in case, "a call being written proves a running turn"
+
+
+def test_every_frame_that_ends_the_gap_drops_the_hint():
+    js = _read()
+    start = js.index("const _HINT_ENDING_FRAME_TYPES = new Set([")
+    listed = js[start : js.index("]);", start)]
+    for ftype in (
+        "token",
+        "tool_call",
+        "tool_result",
+        "assistant_message",
+        "done",
+        "error",
+        "cancelled",
+        "approval_request",
+        "question_request",
+        "confirmation_required",
+    ):
+        assert f'"{ftype}"' in listed, f"{ftype} ends the gap the hint described"
+    assert '"activity"' not in listed
+    body = js[js.index("function handleFrame(frame)") :]
+    head = body[: body.index("switch (frame.type)")]
+    assert "if (_HINT_ENDING_FRAME_TYPES.has(frame.type)) clearActivityHint();" in head, (
+        "dropped BEFORE the switch, so the case that follows paints from a clean state"
+    )
+
+
+def test_the_word_is_muted_waits_its_turn_and_survives_reduced_motion():
+    css = CHAT_CSS.read_text(encoding="utf-8")
+    rule = css[css.index(".msg-thinking-label {") :]
+    rule = rule[: rule.index("}")]
+    assert "var(--ds-text-muted)" in rule
+    assert "animation:" in rule and "both" in rule, "held invisible through its delay, then faded in"
+    reduced = css[css.index(".msg-thinking-label {") :]
+    reduced = reduced[reduced.index("prefers-reduced-motion") :]
+    assert ".msg-thinking-label { animation: none; opacity: 1; }" in reduced[: reduced.index("\n}\n")], (
+        "reduced motion shows the word outright — it is the information, not the decoration"
+    )
+
+
+def test_a_hint_does_not_outlive_its_turn():
+    res = _node(
+        """
+        setTurnInFlight(true, { immediate: true });
+        noteActivityHint({ type: "activity", kind: "tool_input", tool: "Bash" });
+        setTurnInFlight(false, { immediate: true });
+        setTurnInFlight(true, { immediate: true });
+        out({ label: labelText() });
+        """
+    )
+    assert res["label"] == "Thinking…"
+
+
+def test_a_reset_of_the_stream_drops_the_hint():
+    js = _read()
+    body = js[js.index("function _resetStreamingState() {") :]
+    body = body[: body.index("\n}\n")]
+    assert "clearActivityHint();" in body, (
+        "openSession and every new turn reset the stream, so a hint from another conversation or turn is dropped"
     )

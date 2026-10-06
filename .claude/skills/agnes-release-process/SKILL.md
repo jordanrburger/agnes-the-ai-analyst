@@ -143,16 +143,16 @@ cut. If a cut PR conflicts with `main`, close it and re-dispatch
 After the cut PR is merged to `main`, two things happen on their own and
 neither needs a step from you. `release.yml`'s ordinary push-to-main build
 publishes `:stable` / `:stable-YYYY.MM.N`. And `tag-release.yml` triggers on
-the same push: its `detect` job sees `pyproject.toml`'s version changed in
-that commit, so it creates the `vX.Y.Z` tag, publishes the GitHub Release with
-the CHANGELOG section as its body, and pushes `server.json` to the MCP
-registry. It tags `github.sha`, not main's HEAD, so a PR merging right after
-the cut cannot divert it.
+the same push: its `detect` job finds the commit in that push whose
+`pyproject.toml` version changed, so it creates the `vX.Y.Z` tag, publishes the
+GitHub Release with the CHANGELOG section as its body, and pushes `server.json`
+to the MCP registry. It tags that commit, not main's HEAD, so a PR merged in
+the same merge-queue push or right after the cut cannot divert it.
 
 Dispatch by hand ONLY to repair a run that failed:
 
 ```
-gh workflow run tag-release.yml -f tag=vX.Y.Z
+gh workflow run tag-release.yml -f tag=vX.Y.Z -f target=<cut merge commit>
 ```
 
 Check before you do — `gh run list --workflow=tag-release.yml --limit 3`.

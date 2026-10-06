@@ -236,3 +236,8 @@ def terminate_subquery_body(body: str) -> str:
     trailing comment.
     """
     return body if body.endswith("\n") else body + "\n"
+
+
+def strip_one_trailing_semicolon(sql: str) -> str:
+    body = sql.rstrip()
+    return body[:-1] if body.endswith(";") else body

@@ -1,0 +1,26 @@
+name: lead_conversion_rate
+display_name: Lead Conversion Rate
+category: conversion
+type: ratio
+unit: ratio
+grain: total
+table: web_leads
+expression: "COUNT(*) FILTER (WHERE status = 'converted') / COUNT(*)"
+time_column: created_at
+description: "Share of web leads that became paying customers."
+dimensions:
+  - source
+synonyms:
+  - lead_to_customer_rate
+  - lead_cvr
+notes:
+  - "The denominator is every lead, including leads that are still new."
+sql: |
+  SELECT ROUND(COUNT(*) FILTER (WHERE status = 'converted') / COUNT(*), 4) AS lead_conversion_rate
+  FROM web_leads
+sql_by_source: |
+  SELECT source,
+         ROUND(COUNT(*) FILTER (WHERE status = 'converted') / COUNT(*), 4) AS lead_conversion_rate
+  FROM web_leads
+  GROUP BY 1
+  ORDER BY 2 DESC

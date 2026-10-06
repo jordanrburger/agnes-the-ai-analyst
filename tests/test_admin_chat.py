@@ -444,3 +444,160 @@ def test_admin_tail_rejection_writes_denied_row(api_client: TestClient, logged_i
     rows, _ = audit_repo().query(action="chat.session.tail_rejected", limit=5)
     assert rows
     assert rows[0]["result"] == "denied"
+
+
+class _FakeTailRepo:
+    def __init__(self, sessions: dict[str, str]):
+        self._sessions = sessions
+
+    def get_session(self, chat_id: str):
+        from types import SimpleNamespace
+
+        email = self._sessions.get(chat_id)
+        return None if email is None else SimpleNamespace(id=chat_id, user_email=email)
+
+
+_TAIL_EMAIL = "alice+tail@test.com"
+
+
+def _tail_client(tmp_path, monkeypatch, sessions: dict[str, str]) -> TestClient:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    app, _ = _make_app(as_admin=True)
+    app.state.chat_repo = _FakeTailRepo(sessions)
+    app.state.chat_data_dir = data_dir
+    return TestClient(app)
+
+
+def _first_tail_frame(client: TestClient, chat_id: str) -> dict:
+    ticket = client.post(f"/admin/chat/{chat_id}/tail-ticket").json()["ticket"]
+    with client.websocket_connect(f"/admin/chat/{chat_id}/tail?ticket={ticket}") as ws:
+        return ws.receive_json()
+
+
+def test_admin_tail_answers_no_log_for_an_id_that_is_not_a_safe_path_segment(tmp_path, monkeypatch):
+    client = _tail_client(tmp_path, monkeypatch, {"x.y": _TAIL_EMAIL})
+    raw_log = tmp_path / "data" / "users" / _TAIL_EMAIL / "sessions" / "x.y" / "run.log"
+    raw_log.parent.mkdir(parents=True)
+    raw_log.write_text("")
+    opened = []
+    real_open = __import__("pathlib").Path.open
+
+    def _spy_open(self, *args, **kwargs):
+        opened.append(self)
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr("pathlib.Path.open", _spy_open)
+    assert _first_tail_frame(client, "x.y") == {"type": "no_log"}
+    assert raw_log not in opened
+
+
+def test_admin_tail_streams_the_log_under_the_safe_email_directory(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    from app.chat.workdir import _safe_email_dir
+
+    chat_id = "chat_0123456789ab"
+    client = _tail_client(tmp_path, monkeypatch, {chat_id: _TAIL_EMAIL})
+    log = tmp_path / "data" / "users" / _safe_email_dir(_TAIL_EMAIL) / "sessions" / chat_id / "run.log"
+    log.parent.mkdir(parents=True)
+    log.write_text("")
+    stop = threading.Event()
+
+    def _append():
+        while not stop.is_set():
+            with log.open("a") as f:
+                f.write("hello from the runner\n")
+            time.sleep(0.1)
+
+    writer = threading.Thread(target=_append, daemon=True)
+    ticket = client.post(f"/admin/chat/{chat_id}/tail-ticket").json()["ticket"]
+    try:
+        with client.websocket_connect(f"/admin/chat/{chat_id}/tail?ticket={ticket}") as ws:
+            writer.start()
+            frame = ws.receive_json()
+    finally:
+        stop.set()
+    assert frame == {"type": "line", "text": "hello from the runner"}
+
+
+def test_session_list_model_keeps_the_untyped_wire_shape():
+    from app.api.admin_chat import AdminChatSessionList
+
+    legacy_live = {
+        "sessions": [
+            {
+                "id": "c1",
+                "user_email": "alice@test.com",
+                "state": "active",
+                "pid": None,
+                "started_at": "2026-09-30T10:00:00+00:00",
+                "last_activity": "2026-09-30T10:05:00+00:00",
+                "crash_count": 0,
+            },
+            {
+                "id": "c2",
+                "user_email": "bob@test.com",
+                "state": "idle",
+                "pid": 4242,
+                "started_at": "2026-09-30T09:00:00+00:00",
+                "last_activity": "2026-09-30T09:30:00+00:00",
+                "crash_count": 2,
+            },
+        ]
+    }
+    legacy_disabled = {"sessions": [], "warning": "chat_disabled"}
+    for legacy in (legacy_live, legacy_disabled):
+        typed = AdminChatSessionList.model_validate(legacy)
+        assert typed.model_dump(mode="json", exclude_unset=True) == legacy
+
+
+def test_session_list_endpoint_emits_null_pid_and_no_warning_key(api_client: TestClient, logged_in_admin):
+    from datetime import datetime
+
+    from app.chat.manager import LiveSession
+    from app.chat.types import SessionState
+
+    chat_id = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
+    now = datetime(2026, 9, 30, 10, 0, tzinfo=UTC)
+    api_client.app.state.chat_manager._live[chat_id] = LiveSession(
+        chat_id=chat_id,
+        user_email="admin@test.com",
+        state=SessionState.ACTIVE,
+        handle=None,
+        started_at=now,
+        last_activity=now,
+        sinks=[],
+    )
+    body = api_client.get("/admin/chat", headers={"Accept": "application/json"}).json()
+    assert body == {
+        "sessions": [
+            {
+                "id": chat_id,
+                "user_email": "admin@test.com",
+                "state": SessionState.ACTIVE.value,
+                "pid": None,
+                "started_at": now.isoformat(),
+                "last_activity": now.isoformat(),
+                "crash_count": 0,
+            }
+        ]
+    }
+
+
+def test_session_list_endpoint_reports_chat_disabled(api_client: TestClient, logged_in_admin):
+    api_client.app.state.chat_manager = None
+    body = api_client.get("/admin/chat", headers={"Accept": "application/json"}).json()
+    assert body == {"sessions": [], "warning": "chat_disabled"}
+
+
+def test_tail_ticket_model_keeps_the_untyped_wire_shape(api_client: TestClient, logged_in_admin):
+    from app.api.admin_chat import AdminChatTailTicket
+
+    chat_id = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
+    body = api_client.post(f"/admin/chat/{chat_id}/tail-ticket").json()
+    assert set(body) == {"ticket", "ws_url"}
+    assert body["ws_url"] == f"/admin/chat/{chat_id}/tail?ticket={body['ticket']}"
+    assert AdminChatTailTicket.model_validate(body).model_dump() == body
