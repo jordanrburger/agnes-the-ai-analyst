@@ -924,10 +924,26 @@ def test_detail_wide_tables_stack_into_cards_on_mobile(web_env):
     for label in ("Preview", "Path", "Type", "Size", "Uploaded", "Name", "Updated"):
         assert f'"data-label": "{label}"' in page, label
     assert 'class: "dda-actions-cell"' in page
-    assert ".dda-table--stack td > * { min-width: 0; overflow-wrap: anywhere; }" in page
+    assert ".dda-table--stack td > * { min-width: 0; overflow-wrap: break-word; }" in page
 
 
 def test_detail_table_wrapper_contains_its_screen_reader_text(web_env):
     _create_app_row(slug="srclip", owner_id="owner1", state="running")
     page = web_env["client"].get("/apps/detail/srclip", headers=_auth(web_env["owner_pat"])).text
     assert ".dda-table-wrap { position: relative; overflow-x: auto;" in page
+
+
+def test_detail_long_values_break_at_separators_not_mid_word(web_env):
+    _create_app_row(slug="wbrpage", owner_id="owner1", state="running")
+    page = web_env["client"].get("/apps/detail/wbrpage", headers=_auth(web_env["owner_pat"])).text
+    assert 'document.createElement("wbr")' in page
+    assert 'breakable(file.path)' in page
+    assert 'breakable(file.uploaded_by || "—")' in page
+    assert 'breakable(item.name)' in page
+    assert 'breakable(item.triggered_by || "—")' in page
+    assert "overflow-wrap: break-word" in page
+    assert ".dda-table td code { overflow-wrap: anywhere; }" not in page
+    start = page.index('const cfg = JSON.parse(document.getElementById("dda-config")')
+    script = page[start : page.index("})();", start)]
+    assert "innerHTML" not in script
+    assert "insertAdjacentHTML" not in script

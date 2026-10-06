@@ -27,6 +27,16 @@
     return node;
   }
 
+  function breakable(value) {
+    const nodes = [];
+    String(value).split(/([/.\-_@])/).forEach((part) => {
+      if (!part) return;
+      nodes.push(document.createTextNode(part));
+      if (/^[/.\-_@]$/.test(part)) nodes.push(document.createElement("wbr"));
+    });
+    return nodes;
+  }
+
   function clear(node) {
     while (node.firstChild) node.removeChild(node.firstChild);
   }
@@ -601,7 +611,7 @@
           onclick: () => deleteSecret(item.name)
         });
         body.append(el("tr", null,
-          el("td", { "data-label": "Name" }, el("code", { class: "dda-code", text: item.name })),
+          el("td", { "data-label": "Name" }, el("code", { class: "dda-code" }, breakable(item.name))),
           el("td", { class: "nowrap", "data-label": "Updated" }, formatTime(item.updated_at)),
           el("td", { class: "dda-actions-cell" }, el("div", { class: "dda-row-actions" }, replace, remove))));
       });
@@ -752,7 +762,7 @@
         const shaCell = item.sha ? el("code", { class: "dda-code", title: item.sha, text: shortSha(item.sha) }) : el("span", { class: "dda-hint", title: "A draft records no commit", text: "none" });
         const triggerText = el("span", null, item.trigger);
         if (item.rollback_of) triggerText.append(" ", badge("restores " + item.rollback_of.slice(0, 8), "warn"));
-        triggerText.append(el("div", { class: "dda-hint", text: item.triggered_by || "—" }));
+        triggerText.append(el("div", { class: "dda-hint" }, breakable(item.triggered_by || "—")));
         const triggerCell = el("td", { class: "nowrap", "data-label": "Trigger" }, triggerText);
         const row = el("tr", { "data-id": item.id },
           el("td", { class: "nowrap", "data-label": "State" }, badge(item.state, stateClass(item.state))),
@@ -866,10 +876,10 @@
         const remove = el("button", { type: "button", class: "btn btn-secondary btn-sm", text: "Delete", "aria-label": "Delete " + file.path, onclick: () => deleteFile(file) });
         filesList.append(el("tr", null,
           el("td", { "data-label": "Preview" }, thumbnail(file)),
-          el("td", { "data-label": "Path" }, el("code", { class: "dda-code", text: file.path })),
+          el("td", { "data-label": "Path" }, el("code", { class: "dda-code" }, breakable(file.path))),
           el("td", { "data-label": "Type" }, file.content_type),
           el("td", { class: "num nowrap", "data-label": "Size" }, formatBytes(file.size_bytes)),
-          el("td", { "data-label": "Uploaded" }, el("span", null, file.uploaded_by || "—", el("div", { class: "dda-hint" }, formatTime(file.uploaded_at)))),
+          el("td", { "data-label": "Uploaded" }, el("span", null, breakable(file.uploaded_by || "—"), el("div", { class: "dda-hint" }, formatTime(file.uploaded_at)))),
           el("td", { class: "dda-actions-cell" }, el("div", { class: "dda-row-actions" }, copy, remove))));
       });
     }
