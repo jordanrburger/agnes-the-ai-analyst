@@ -1807,6 +1807,7 @@ class PublishSessionFileBody(BaseModel):
     visibility: str | None = None
     design_system: str | None = None
     content_system: str | None = None
+    writing_style: str | None = None
 
 
 _PUBLISHABLE_EXTS = ("html", "htm", "md", "markdown")
@@ -1905,6 +1906,7 @@ async def publish_session_file(
                 password=None,
                 design_system_ref=body.design_system,
                 content_system_ref=body.content_system,
+                writing_style_ref=body.writing_style,
             )
         except ArtifactError as exc:
             raise _translate(exc) from exc

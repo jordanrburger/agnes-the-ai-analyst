@@ -127,6 +127,7 @@
     const visibilitySelect = $("pub-new-visibility");
     const designSystemSelect = $("pub-new-design-system");
     const contentSystemSelect = $("pub-new-content-system");
+    const writingStyleSelect = $("pub-new-writing-style");
 
     // The mode switch is `ds.tabs(kind='button')` — the design system's own
     // tab strip, so "which half of this form am I filling in" looks the same
@@ -194,6 +195,7 @@
         design_system: designSystemSelect.value || null,
       };
       if (contentSystemSelect && contentSystemSelect.value) payload.content_system = contentSystemSelect.value;
+      if (writingStyleSelect && writingStyleSelect.value) payload.writing_style = writingStyleSelect.value;
       try {
         const uploading = uploadModeBtn.getAttribute("aria-selected") === "true";
         if (uploading) {

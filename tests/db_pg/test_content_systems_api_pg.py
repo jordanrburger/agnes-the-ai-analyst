@@ -36,6 +36,19 @@ def test_the_list_offers_every_starter(state_backend, seeded_app_both):
     assert resp.status_code == 200, resp.text
     refs = {row["ref"] for row in resp.json()["content_systems"]}
     assert {s.ref for s in starters.latest_versions()} <= refs
+    assert all("content_kind" in row for row in resp.json()["content_systems"])
+
+
+def test_the_list_filters_by_kind(state_backend, seeded_app_both):
+    c, tok = _client(state_backend, seeded_app_both)
+    structures = c.get("/api/content-systems", params={"kind": "structure"}, headers=tok)
+    assert structures.status_code == 200, structures.text
+    assert structures.json()["content_systems"]
+    assert {row["content_kind"] for row in structures.json()["content_systems"]} == {"structure"}
+    styles = c.get("/api/content-systems", params={"kind": "style"}, headers=tok)
+    assert styles.status_code == 200, styles.text
+    assert {row["content_kind"] for row in styles.json()["content_systems"]} <= {"style"}
+    assert c.get("/api/content-systems", params={"kind": "bogus"}, headers=tok).status_code == 422
 
 
 def test_show_fences_the_brief_unless_raw(state_backend, seeded_app_both):

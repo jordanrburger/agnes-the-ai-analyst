@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from src.content_systems.render import MAX_SKILL_MD_BYTES, STORE_SKILL_HEADER, render_skill_md
-from src.content_systems.schema import MAX_PAYLOAD_BYTES, PayloadError, validate_payload
+from src.content_systems.schema import MAX_PAYLOAD_BYTES, PayloadError, content_kind, validate_payload
 
 PAYLOAD_FILE = "content-system.json"
 SKILL_FILE = "SKILL.md"
@@ -28,6 +28,32 @@ def _files(root: Path) -> list[Path]:
 
 def carries_payload(root: Path) -> bool:
     return root.is_dir() and any(not _is_junk(p.relative_to(root)) for p in root.rglob(PAYLOAD_FILE))
+
+
+def payload_kind(root: Path) -> str | None:
+    if not root.is_dir():
+        return None
+    for path in sorted(root.rglob(PAYLOAD_FILE)):
+        if _is_junk(path.relative_to(root)):
+            continue
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return "structure"
+        return content_kind(raw) if isinstance(raw, dict) else "structure"
+    return None
+
+
+def kind_change_issue(previous_root: Path, incoming_root: Path) -> dict[str, Any] | None:
+    before = payload_kind(previous_root)
+    if before is None or payload_kind(incoming_root) == before:
+        return None
+    return _issue(
+        "<upload>",
+        "content_system_kind_changed",
+        f"This Store item is a {'writing style' if before == 'style' else 'document type'}; "
+        "a new version cannot change that. Publish a new Store item instead.",
+    )
 
 
 def _baked_name_line(skill_name: str) -> re.Pattern[str]:

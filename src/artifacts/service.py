@@ -82,6 +82,8 @@ from src.artifacts.errors import (
     RetentionFull,
     StorageFailed,
     TooLarge,
+    WritingStyleInvalid,
+    WritingStyleUnavailable,
 )
 from src.artifacts.export_markdown import head_source
 from src.artifacts.ids import prefixed
@@ -178,6 +180,7 @@ def enqueue_mention_jobs(mention_ids: list[str]) -> None:
             except Exception:
                 if attempt == 2:
                     log.warning("artifacts: could not enqueue mention %s", mention_id, exc_info=True)
+
 
 #: Webhook row fields that never leave the service. ``signing_key`` is the
 #: HMAC key every delivery is signed with — shown to the owner exactly once,
@@ -345,6 +348,39 @@ class RefChange:
         if value is None:
             return cls("clear")
         return cls("replace", value)
+
+
+@dataclass(frozen=True)
+class _ContentSlot:
+    field: str
+    label: str
+    kind: str
+    other_field: str
+    list_hint: str
+    invalid: type[ArtifactError]
+    unavailable: type[ArtifactError]
+
+
+_KIND_LABELS = {"structure": "document type", "style": "writing style"}
+
+_CONTENT_SLOT = _ContentSlot(
+    "content_system",
+    "content system",
+    "structure",
+    "writing_style",
+    "list the content systems you can use with `agnes content-system list --kind structure`",
+    ContentSystemInvalid,
+    ContentSystemUnavailable,
+)
+_STYLE_SLOT = _ContentSlot(
+    "writing_style",
+    "writing style",
+    "style",
+    "content_system",
+    "list the writing styles you can use with `agnes content-system list --kind style`",
+    WritingStyleInvalid,
+    WritingStyleUnavailable,
+)
 
 
 def _utc_day() -> str:
@@ -599,6 +635,7 @@ class ArtifactsService:
         design_systems: Any = None,
         content_system_ref: Any = None,
         content_system_viewer: str | None = None,
+        writing_style_ref: Any = None,
     ) -> dict:
         """The input checks of :meth:`submit_version`: title, note, the
         content's shape, the summary / keyword normalisers, the FULL
@@ -621,6 +658,9 @@ class ArtifactsService:
         content_change = RefChange.of(content_system_ref)
         if content_change.kind == "replace":
             cls.resolve_content_system_ref(content_change, None, content_system_viewer)
+        style_change = RefChange.of(writing_style_ref)
+        if style_change.kind == "replace":
+            cls.resolve_writing_style_ref(style_change, None, content_system_viewer)
         if require_head and base_version is not None and latest_version is not None:
             cls._refuse_stale_base(int(base_version), int(latest_version))
         return {
@@ -668,6 +708,7 @@ class ArtifactsService:
         state: str,
         design_system_ref_state: str | None = None,
         content_system: tuple[str | None, str | None] = (None, None),
+        writing_style: tuple[str | None, str | None] = (None, None),
         queries: Manifest | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
@@ -745,6 +786,8 @@ class ArtifactsService:
                 design_system_ref_state=design_system_ref_state,
                 content_system_ref=content_system[0],
                 content_system_digest=content_system[1],
+                writing_style_ref=writing_style[0],
+                writing_style_digest=writing_style[1],
                 summary=summary,
                 keywords=keywords,
             )
@@ -924,6 +967,7 @@ class ArtifactsService:
         summary: str | None = None,
         keywords: list[str] | str | None = None,
         content_system_ref: Any = None,
+        writing_style_ref: Any = None,
         comments_open: bool = True,
         comments_visible: bool = True,
         reader_menu_hidden: list[str] | str | None = None,
@@ -936,6 +980,9 @@ class ArtifactsService:
         )
         content_system = self.resolve_content_system_ref(
             RefChange.of(content_system_ref), None, self.content_system_viewer(actor)
+        )
+        writing_style = self.resolve_writing_style_ref(
+            RefChange.of(writing_style_ref), None, self.content_system_viewer(actor)
         )
         self._check_title(title)
         if password is not None:
@@ -960,6 +1007,7 @@ class ArtifactsService:
             created_by_context=actor.get("context") if isinstance(actor, dict) else None,
             design_system_ref=design_system_ref,
             content_system_ref=content_system[0],
+            writing_style_ref=writing_style[0],
         )
         if password is not None:
             self.repo.update_settings(artifact["id"], password_hash=self._password_hash(password))
@@ -981,6 +1029,7 @@ class ArtifactsService:
             design_system_ref=design_system_ref,
             design_system_ref_state=design_system_state,
             content_system=content_system,
+            writing_style=writing_style,
             state="live",
             queries=manifest,
             summary=summary,
@@ -1010,6 +1059,7 @@ class ArtifactsService:
         keywords: list[str] | str | None = None,
         require_head: bool = False,
         content_system_ref: Any = None,
+        writing_style_ref: Any = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -1047,6 +1097,7 @@ class ArtifactsService:
             design_systems=self._design_systems_for(change),
             content_system_ref=RefChange.of(content_system_ref),
             content_system_viewer=self.content_system_viewer(actor),
+            writing_style_ref=RefChange.of(writing_style_ref),
         )
         # ONE read of the base row: the row that passed validation is the row
         # whose bundle is inherited below. A second lookup could miss a
@@ -1055,6 +1106,9 @@ class ArtifactsService:
         design_ref, design_state = self.resolve_design_system_ref(change, base, self._design_systems_for(change, base))
         content_system = self.resolve_content_system_ref(
             RefChange.of(content_system_ref), base, self.content_system_viewer(actor)
+        )
+        writing_style = self.resolve_writing_style_ref(
+            RefChange.of(writing_style_ref), base, self.content_system_viewer(actor)
         )
         built = checked["built"]
         manifest = checked["queries"]
@@ -1073,6 +1127,7 @@ class ArtifactsService:
             design_system_ref=design_ref,
             design_system_ref_state=design_state,
             content_system=content_system,
+            writing_style=writing_style,
             state="live",
             queries=manifest,
             summary=checked["summary"],
@@ -2005,7 +2060,12 @@ class ArtifactsService:
             scope = "all"
         elif own_id:
             rows = self.comments.list_threads(
-                artifact_id, version_number=version_number, status=status, kind=kind, author_user_id=own_id, origin=origin
+                artifact_id,
+                version_number=version_number,
+                status=status,
+                kind=kind,
+                author_user_id=own_id,
+                origin=origin,
             )
             counts = self.comments.counts(artifact_id, author_user_id=own_id)
             scope = "own"
@@ -2061,7 +2121,11 @@ class ArtifactsService:
     def _enqueue_mentions(self, mentions: list[dict]) -> None:
         ids = [m["id"] for m in mentions]
         try:
-            ids += [i for i in self.comments.stale_pending_mention_ids(older_than_seconds=MENTION_STALE_SECONDS) if i not in ids]
+            ids += [
+                i
+                for i in self.comments.stale_pending_mention_ids(older_than_seconds=MENTION_STALE_SECONDS)
+                if i not in ids
+            ]
         except Exception:
             log.warning("artifacts: could not look up stale mentions", exc_info=True)
         enqueue_mention_jobs(ids)
@@ -3194,9 +3258,21 @@ class ArtifactsService:
             return str(user_id) if user_id else None
         return viewer_user_id(actor) if actor is not None else None
 
-    @staticmethod
+    @classmethod
     def resolve_content_system_ref(
-        change: RefChange, base: dict | None, viewer: str | None
+        cls, change: RefChange, base: dict | None, viewer: str | None
+    ) -> tuple[str | None, str | None]:
+        return cls._resolve_content_slot(_CONTENT_SLOT, change, base, viewer)
+
+    @classmethod
+    def resolve_writing_style_ref(
+        cls, change: RefChange, base: dict | None, viewer: str | None
+    ) -> tuple[str | None, str | None]:
+        return cls._resolve_content_slot(_STYLE_SLOT, change, base, viewer)
+
+    @staticmethod
+    def _resolve_content_slot(
+        slot: _ContentSlot, change: RefChange, base: dict | None, viewer: str | None
     ) -> tuple[str | None, str | None]:
         from src.content_systems import resolve
 
@@ -3204,19 +3280,23 @@ class ArtifactsService:
             try:
                 found = resolve.resolve(change.value, viewer or "")
             except resolve.ContentSystemError as exc:
-                raise ContentSystemInvalid(
-                    str(exc), hint="list the content systems you can use with `agnes content-system list`"
-                ) from exc
+                raise slot.invalid(str(exc), hint=slot.list_hint) from exc
+            if found.content_kind != slot.kind:
+                raise slot.invalid(
+                    f"{found.ref} is a {_KIND_LABELS[found.content_kind]}, not a {_KIND_LABELS[slot.kind]}",
+                    hint=f"send it as {slot.other_field}",
+                )
             return found.ref, found.digest
-        if change.kind == "clear" or not base or not base.get("content_system_ref"):
+        ref_column, digest_column = f"{slot.field}_ref", f"{slot.field}_digest"
+        if change.kind == "clear" or not base or not base.get(ref_column):
             return None, None
-        inherited = str(base["content_system_ref"])
+        inherited = str(base[ref_column])
         try:
-            found = resolve.verify_pinned(inherited, base.get("content_system_digest"), viewer or "")
+            found = resolve.verify_pinned(inherited, base.get(digest_column), viewer or "")
         except resolve.ContentSystemError as exc:
-            raise ContentSystemUnavailable(
-                f"the content system {inherited} this version inherits is no longer available: {exc}",
-                hint="send a content_system to replace it, or clear it explicitly",
+            raise slot.unavailable(
+                f"the {slot.label} {inherited} this version inherits is no longer available: {exc}",
+                hint=f"send a {slot.field} to replace it, or clear it explicitly",
             ) from exc
         return found.ref, found.digest
 

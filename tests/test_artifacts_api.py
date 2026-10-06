@@ -92,6 +92,7 @@ class FakeArtifactsRepo:
         created_by_context=None,
         design_system_ref=None,
         content_system_ref=None,
+        writing_style_ref=None,
     ) -> dict:
         pub_id = self._new_id("pub_")
         row = {
@@ -121,6 +122,7 @@ class FakeArtifactsRepo:
             "reader_menu_hidden": list(reader_menu_hidden or []),
             "design_system_ref": design_system_ref,
             "content_system_ref": content_system_ref,
+            "writing_style_ref": writing_style_ref,
             "created_at": _now(),
             "updated_at": _now(),
         }
@@ -269,6 +271,8 @@ class FakeArtifactsRepo:
         design_system_ref_state=None,
         content_system_ref=None,
         content_system_digest=None,
+        writing_style_ref=None,
+        writing_style_digest=None,
     ) -> None:
         self._versions[(artifact_id, number)] = {
             "summary": summary,
@@ -294,6 +298,8 @@ class FakeArtifactsRepo:
             "design_system_ref_state": design_system_ref_state or ("resolved" if design_system_ref else None),
             "content_system_ref": content_system_ref,
             "content_system_digest": content_system_digest,
+            "writing_style_ref": writing_style_ref,
+            "writing_style_digest": writing_style_digest,
             "reserved_at": _now(),
             "finalized_at": None,
         }
@@ -351,6 +357,7 @@ class FakeArtifactsRepo:
         pub["head_version"] = head
         pub["design_system_ref"] = self._versions[(artifact_id, head)].get("design_system_ref") if head else None
         pub["content_system_ref"] = self._versions[(artifact_id, head)].get("content_system_ref") if head else None
+        pub["writing_style_ref"] = self._versions[(artifact_id, head)].get("writing_style_ref") if head else None
         return head
 
     # -- quota counters -----------------------------------------------------
@@ -730,6 +737,45 @@ def test_password_on_a_public_artifact_sets_and_reports_active(
     fake_repo._pubs[pid]["visibility"] = "public"
     body = client.put(f"/api/artifacts/{pid}/password", json={"password": "hunter22"}, headers=auth_headers).json()
     assert body["has_password"] is True and body["password_active"] is True
+
+
+
+def test_create_with_a_writing_style_and_the_kind_is_enforced_both_ways(client: TestClient, auth_headers, monkeypatch):
+    from tests.content_systems.style_fixtures import install_fake_styles
+
+    plain, _ = install_fake_styles(monkeypatch)
+    ok = client.post("/api/artifacts", json={"markdown": "# Q3", "writing_style": plain}, headers=auth_headers)
+    assert ok.status_code == 201, ok.text
+    wrong_slot = client.post("/api/artifacts", json={"markdown": "# Q3", "content_system": plain}, headers=auth_headers)
+    assert wrong_slot.status_code == 422
+    assert wrong_slot.json()["detail"]["error"] == "content_system_invalid"
+    assert "writing_style" in wrong_slot.json()["detail"]["hint"]
+    wrong_kind = client.post(
+        "/api/artifacts", json={"markdown": "# Q3", "writing_style": "agnes/data-report@1"}, headers=auth_headers
+    )
+    assert wrong_kind.status_code == 422
+    assert wrong_kind.json()["detail"]["error"] == "writing_style_invalid"
+    assert "content_system" in wrong_kind.json()["detail"]["hint"]
+
+
+def test_a_version_omitting_the_writing_style_keeps_it_and_null_clears_it(client: TestClient, auth_headers, monkeypatch):
+    from tests.content_systems.style_fixtures import install_fake_styles
+
+    plain, _ = install_fake_styles(monkeypatch)
+    created = client.post("/api/artifacts", json={"markdown": "# Q3", "writing_style": plain}, headers=auth_headers)
+    artifact_id = created.json()["id"]
+    kept = client.post(
+        f"/api/artifacts/{artifact_id}/versions", json={"markdown": "# Q4", "base_version": 1}, headers=auth_headers
+    )
+    assert kept.status_code == 201, kept.text
+    assert kept.json()["writing_style_ref"] == plain
+    cleared = client.post(
+        f"/api/artifacts/{artifact_id}/versions",
+        json={"markdown": "# Q5", "base_version": 2, "writing_style": None},
+        headers=auth_headers,
+    )
+    assert cleared.status_code == 201, cleared.text
+    assert cleared.json()["writing_style_ref"] is None
 
 
 # ---------------------------------------------------------------------------

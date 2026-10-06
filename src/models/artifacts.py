@@ -107,6 +107,7 @@ class Artifact(Base):
     form_responses: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     design_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
     content_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    writing_style_ref: Mapped[str | None] = mapped_column(String, nullable=True)
     # -- wave 2: live data, readership (migration 0154_artifacts_live_data) --
     # ``data_mode`` is the switch the whole live-data feature hangs off; it
     # defaults to 'none' so every pre-existing artifact stays exactly as
@@ -205,6 +206,8 @@ class ArtifactVersion(Base):
     design_system_ref_state: Mapped[str | None] = mapped_column(String, nullable=True)
     content_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
     content_system_digest: Mapped[str | None] = mapped_column(String, nullable=True)
+    writing_style_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    writing_style_digest: Mapped[str | None] = mapped_column(String, nullable=True)
     # -- wave 2 -- the ``queries.json`` that travels with this version's
     # content. Queries are immutable with the version they were published
     # with; ``queries_hash`` is what a data token is bound to, so promoting
@@ -254,6 +257,10 @@ class ArtifactVersion(Base):
         CheckConstraint(
             "(content_system_ref IS NULL) = (content_system_digest IS NULL)",
             name="ck_artifact_versions_content_system_pinned",
+        ),
+        CheckConstraint(
+            "(writing_style_ref IS NULL) = (writing_style_digest IS NULL)",
+            name="ck_artifact_versions_writing_style_pinned",
         ),
     )
 
