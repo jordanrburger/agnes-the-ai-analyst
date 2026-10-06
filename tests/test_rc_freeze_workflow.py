@@ -108,7 +108,7 @@ def test_a_failed_dispatch_names_the_fleet_workflow_shows_what_gh_said_and_fails
     assert script.index(DISPATCH_CALL) < script.index("::error::could not start ${RC_CUT_WORKFLOW} in ${FLEET_REPO}")
     error = script.split("::error::could not start", 1)[1]
     assert '2>&1)"; then' in script
-    assert "gh said: ${answer//[$'\\r\\n']/ }" in error.splitlines()[0]
+    assert error.splitlines()[0].startswith(" ${RC_CUT_WORKFLOW} in ${FLEET_REPO}: ${answer//[$'\\r\\n']/ };")
     assert "exit 1" in error
 
 
@@ -240,6 +240,8 @@ def test_the_alert_reuses_the_slack_helper_with_the_semaphore_webhook():
     assert "python3 scripts/rc/freeze_alert.py" in write["run"]
     assert write["env"] == {"GH_TOKEN": "${{ github.token }}"}
     assert '--slack-out "${RESULTS}/alert.json"' in write["run"]
+    assert '--error-chars "${RC_ERROR_CHARS}"' in write["run"]
+    assert int(WORKFLOW["env"]["RC_ERROR_CHARS"]) > 0
     assert send["env"] == {"RC_SEMAPHORE_SLACK_WEBHOOK": "${{ secrets.RC_SEMAPHORE_SLACK_WEBHOOK }}"}
     assert send["run"] == (
         'python3 scripts/rc/slack_message.py --payload "${RESULTS}/alert.json" '

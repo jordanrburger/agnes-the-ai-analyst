@@ -199,10 +199,11 @@ def test_slack_and_summary_carry_the_links():
 
 
 class FakeGitHub:
-    def __init__(self, runs_by_workflow, jobs_by_run, errors=None):
+    def __init__(self, runs_by_workflow, jobs_by_run, errors=None, annotations=None):
         self.runs_by_workflow = runs_by_workflow
         self.jobs_by_run = jobs_by_run
         self.errors = errors or {}
+        self.annotations = annotations or {}
 
     def workflow_runs(self, repo, workflow, since):
         if workflow in self.errors:
@@ -211,6 +212,12 @@ class FakeGitHub:
 
     def run_jobs(self, repo, run_id):
         return self.jobs_by_run.get(run_id, [])
+
+    def job_annotations(self, repo, job_id):
+        answer = self.annotations.get(job_id, [])
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
 
 def _run(run_id, created, *, title="", event="workflow_dispatch"):
@@ -266,7 +273,7 @@ def test_cli_end_to_end_reports_a_missing_fleet_workflow(tmp_path, monkeypatch):
             "--chain", str(CHAIN_PATH), "--night", "2026-10-02", "--tz", "Europe/Prague", "--night-offset-hours", "3",
             "--agnes-repo", REPOS["agnes"], "--fleet-repo", REPOS["fleet"], "--api-url", "https://api.github.com",
             "--server-url", "https://github.com", "--agnes-token-env", "AGNES_TOKEN", "--fleet-token-env", "FLEET_TOKEN",
-            "--timeout-s", "5", "--run-url", "https://github.com/x/actions/runs/99",
+            "--timeout-s", "5", "--error-chars", "500", "--run-url", "https://github.com/x/actions/runs/99",
             "--summary-out", str(summary), "--slack-out", str(slack_out),
         ]
     )  # fmt: skip
@@ -323,7 +330,7 @@ def test_a_winter_no_merge_night_ignores_the_daily_release_push(tmp_path, monkey
             "--chain", str(CHAIN_PATH), "--night", "2026-12-05", "--tz", "Europe/Prague", "--night-offset-hours", "3",
             "--agnes-repo", REPOS["agnes"], "--fleet-repo", REPOS["fleet"], "--api-url", "https://api.github.com",
             "--server-url", "https://github.com", "--agnes-token-env", "AGNES_TOKEN", "--fleet-token-env", "FLEET_TOKEN",
-            "--timeout-s", "5", "--run-url", "https://github.com/x/actions/runs/99",
+            "--timeout-s", "5", "--error-chars", "500", "--run-url", "https://github.com/x/actions/runs/99",
             "--summary-out", str(summary), "--slack-out", str(slack_out),
         ]
     )  # fmt: skip
@@ -344,8 +351,8 @@ def test_a_winter_no_merge_night_ignores_the_daily_release_push(tmp_path, monkey
             "failure",
             False,
             (
-                "rc-freeze: 1 run inside the window failed at 'Start the fleet candidate cut' "
-                "(latest: https://github.com/x/actions/runs/2); no candidate was handed to fleet\n"
+                "rc-freeze: no candidate reached fleet: 1 run in the window failed at 'Start the fleet candidate cut' "
+                "(latest: https://github.com/x/actions/runs/2)\n"
                 "- rc-freeze run: ended failure at 'Start the fleet candidate cut' in job 'Freeze tonight's candidate' "
                 "(https://github.com/x/actions/runs/2)"
             ),
@@ -354,8 +361,9 @@ def test_a_winter_no_merge_night_ignores_the_daily_release_push(tmp_path, monkey
             "skipped",
             False,
             (
-                "rc-freeze: 1 run inside the window failed (latest: https://github.com/x/actions/runs/2); "
-                "no candidate was handed to fleet\n- rc-freeze run: ended failure in job 'Freeze tonight's candidate' "
+                "rc-freeze: no candidate reached fleet: 1 run in the window failed in job 'Freeze tonight's candidate' "
+                "(latest: https://github.com/x/actions/runs/2)\n"
+                "- rc-freeze run: ended failure in job 'Freeze tonight's candidate' "
                 "(https://github.com/x/actions/runs/2)"
             ),
         ),
@@ -387,7 +395,7 @@ def test_a_freeze_counts_once_it_started_the_cut_even_if_it_went_red_later(tmp_p
             "--chain", str(CHAIN_PATH), "--night", "2026-10-02", "--tz", "Europe/Prague", "--night-offset-hours", "3",
             "--agnes-repo", REPOS["agnes"], "--fleet-repo", REPOS["fleet"], "--api-url", "https://api.github.com",
             "--server-url", "https://github.com", "--agnes-token-env", "AGNES_TOKEN", "--fleet-token-env", "FLEET_TOKEN",
-            "--timeout-s", "5", "--run-url", "https://github.com/x/actions/runs/99",
+            "--timeout-s", "5", "--error-chars", "500", "--run-url", "https://github.com/x/actions/runs/99",
             "--summary-out", str(summary), "--slack-out", str(slack_out),
         ]
     )  # fmt: skip
@@ -409,7 +417,7 @@ def test_cli_without_the_fleet_token_fails_clearly(tmp_path, monkeypatch, capsys
             "--chain", str(CHAIN_PATH), "--night", "2026-10-02", "--tz", "Europe/Prague", "--night-offset-hours", "3",
             "--agnes-repo", "a/b", "--fleet-repo", "c/d", "--api-url", "https://api.github.com",
             "--server-url", "https://github.com", "--agnes-token-env", "AGNES_TOKEN", "--fleet-token-env", "FLEET_TOKEN",
-            "--timeout-s", "5", "--run-url", "u", "--summary-out", str(tmp_path / "s"), "--slack-out", str(tmp_path / "k"),
+            "--timeout-s", "5", "--error-chars", "500", "--run-url", "u", "--summary-out", str(tmp_path / "s"), "--slack-out", str(tmp_path / "k"),
         ]
     )  # fmt: skip
     assert code == wd.EXIT_ERROR
@@ -425,6 +433,16 @@ FAILED_FREEZES = (
     (37391375469, "2026-10-06T00:19:00Z"),
 )
 GATE_SKIP = (37402413815, "2026-10-06T02:05:00Z")
+REFUSED = (
+    "could not start rc-cut.yml in keboola/agnes-fleet: unable to determine default branch for "
+    "keboola/agnes-fleet: GraphQL: Resource not accessible by personal access token "
+    "(repository.defaultBranchRef); it has to exist on main of that repository and RC_CHAIN_TO_FLEET has to "
+    "be allowed to run it; nothing was handed to fleet for night 2026-10-06"
+)
+
+
+def _job_id(run_id):
+    return run_id + 1
 
 
 def _agnes_run(run_id, created, conclusion):
@@ -435,8 +453,9 @@ def _agnes_run(run_id, created, conclusion):
     }
 
 
-def _dispatch_refused_job():
+def _dispatch_refused_job(run_id=0):
     return {
+        "id": _job_id(run_id),
         "name": "Freeze tonight's candidate",
         "conclusion": "failure",
         "steps": [
@@ -447,6 +466,13 @@ def _dispatch_refused_job():
     }
 
 
+def _refused_annotations(message=REFUSED):
+    return [
+        {"annotation_level": "failure", "message": message},
+        {"annotation_level": "failure", "message": "Process completed with exit code 1."},
+    ]
+
+
 def _gate_skip_jobs():
     return [
         {"name": "Clock gate", "conclusion": "success"},
@@ -454,7 +480,7 @@ def _gate_skip_jobs():
     ]
 
 
-def _watch(tmp_path, monkeypatch, freeze_runs, freeze_jobs):
+def _watch(tmp_path, monkeypatch, freeze_runs, freeze_jobs, annotations=None, error_chars="500"):
     agnes = FakeGitHub(
         {
             "rc-baseline.yml": [_run(1, "2026-10-05T20:07:00Z", event="schedule")],
@@ -467,6 +493,7 @@ def _watch(tmp_path, monkeypatch, freeze_runs, freeze_jobs):
             ],
             **freeze_jobs,
         },
+        annotations=annotations,
     )
     monkeypatch.setenv("AGNES_TOKEN", "a")
     monkeypatch.setenv("FLEET_TOKEN", "f")
@@ -478,7 +505,7 @@ def _watch(tmp_path, monkeypatch, freeze_runs, freeze_jobs):
             "--chain", str(CHAIN_PATH), "--night", "2026-10-06", "--tz", "Europe/Prague", "--night-offset-hours", "3",
             "--agnes-repo", REPOS["agnes"], "--fleet-repo", REPOS["fleet"], "--api-url", "https://api.github.com",
             "--server-url", "https://github.com", "--agnes-token-env", "AGNES_TOKEN", "--fleet-token-env", "FLEET_TOKEN",
-            "--timeout-s", "5", "--run-url", "https://github.com/x/actions/runs/99",
+            "--timeout-s", "5", "--error-chars", error_chars, "--run-url", "https://github.com/x/actions/runs/99",
             "--summary-out", str(summary), "--slack-out", str(slack_out),
         ]
     )  # fmt: skip
@@ -486,21 +513,27 @@ def _watch(tmp_path, monkeypatch, freeze_runs, freeze_jobs):
     return summary.read_text(), json.loads(slack_out.read_text())
 
 
-def test_last_nights_five_refused_dispatches_are_named_not_the_later_gate_skip(tmp_path, monkeypatch):
+def _last_night(annotations):
     freeze_runs = [_agnes_run(run_id, created, "failure") for run_id, created in FAILED_FREEZES]
     freeze_runs.append(_agnes_run(*GATE_SKIP, "success"))
     freeze_jobs = {
-        run_id: [{"name": "Clock gate", "conclusion": "success"}, _dispatch_refused_job()]
+        run_id: [{"name": "Clock gate", "conclusion": "success"}, _dispatch_refused_job(run_id)]
         for run_id, _ in FAILED_FREEZES
     }
     freeze_jobs[GATE_SKIP[0]] = _gate_skip_jobs()
-    text, payload = _watch(tmp_path, monkeypatch, freeze_runs, freeze_jobs)
+    return freeze_runs, freeze_jobs, annotations
+
+
+def test_last_nights_five_refused_dispatches_are_named_with_their_cause_not_the_later_gate_skip(tmp_path, monkeypatch):
+    annotations = {_job_id(run_id): _refused_annotations() for run_id, _ in FAILED_FREEZES}
+    text, payload = _watch(tmp_path, monkeypatch, *_last_night(annotations))
     assert "The chain stopped at rc-freeze." in text
     freeze_lines = [line for line in text.splitlines() if line.startswith("- rc-freeze")]
     assert freeze_lines[0] == (
-        "- rc-freeze: 5 runs inside the window failed at 'Start the fleet candidate cut' "
-        f"(latest: {AGNES_RUNS}/37391375469); no candidate was handed to fleet"
+        "- rc-freeze: no candidate reached fleet: 5 runs in the window failed at 'Start the fleet candidate cut': "
+        f"{REFUSED} (latest: {AGNES_RUNS}/37391375469)"
     )
+    assert freeze_lines[0].count("Resource not accessible by personal access token") == 1
     assert freeze_lines[1:] == [
         "- rc-freeze run: ended failure at 'Start the fleet candidate cut' in job 'Freeze tonight's candidate' "
         f"({AGNES_RUNS}/{run_id})"
@@ -508,7 +541,38 @@ def test_last_nights_five_refused_dispatches_are_named_not_the_later_gate_skip(t
     ]
     assert str(GATE_SKIP[0]) not in text
     assert "ended success" not in text
-    assert f"{AGNES_RUNS}/37391375469" in json.dumps(payload)
+    blob = json.dumps(payload)
+    assert "Resource not accessible by personal access token" in blob
+    assert f"{AGNES_RUNS}/37391375469" in blob
+
+
+def test_an_unreadable_annotation_falls_back_to_the_failing_step(tmp_path, monkeypatch):
+    refused = runs.GitHubError(403, "/check-runs")
+    annotations = {_job_id(run_id): refused for run_id, _ in FAILED_FREEZES}
+    text, _ = _watch(tmp_path, monkeypatch, *_last_night(annotations))
+    assert (
+        "- rc-freeze: no candidate reached fleet: 5 runs in the window failed at 'Start the fleet candidate cut' "
+        f"(latest: {AGNES_RUNS}/37391375469)\n"
+    ) in text
+
+
+def test_the_quoted_error_is_cut_to_the_configured_length(tmp_path, monkeypatch):
+    annotations = {_job_id(run_id): _refused_annotations() for run_id, _ in FAILED_FREEZES}
+    text, _ = _watch(tmp_path, monkeypatch, *_last_night(annotations), error_chars="40")
+    line = next(line for line in text.splitlines() if line.startswith("- rc-freeze:"))
+    assert f": {REFUSED[:39]}… (latest: {AGNES_RUNS}/37391375469)" in line
+
+
+def test_different_errors_are_counted_separately(tmp_path, monkeypatch):
+    annotations = {_job_id(run_id): _refused_annotations() for run_id, _ in FAILED_FREEZES[:3]}
+    annotations.update({_job_id(run_id): _refused_annotations("HTTP 502") for run_id, _ in FAILED_FREEZES[3:]})
+    text, _ = _watch(tmp_path, monkeypatch, *_last_night(annotations))
+    line = next(line for line in text.splitlines() if line.startswith("- rc-freeze:"))
+    assert line == (
+        "- rc-freeze: no candidate reached fleet: 5 runs in the window failed: "
+        "2 at 'Start the fleet candidate cut': HTTP 502; "
+        f"3 at 'Start the fleet candidate cut': {REFUSED} (latest: {AGNES_RUNS}/37391375469)"
+    )
 
 
 def test_a_night_of_clock_gate_skips_says_no_run_inside_the_window_happened(tmp_path, monkeypatch):

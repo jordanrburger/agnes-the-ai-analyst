@@ -28,6 +28,7 @@ env:
   RC_CUT_REF: main
   RC_GITHUB_TIMEOUT_S: "30"
   RC_SLACK_TIMEOUT_S: "30"
+  RC_ERROR_CHARS: "500"
   RC_ARTIFACT_RETENTION_DAYS: "30"
   RESULTS: rc-freeze
 
@@ -135,7 +136,7 @@ jobs:
           if ! answer="$(gh api --method POST "repos/${FLEET_REPO}/actions/workflows/${RC_CUT_WORKFLOW}/dispatches" \
             -f ref="${RC_CUT_REF}" -f "inputs[night]=${CANDIDATE_NIGHT}" -f "inputs[candidate_tag]=${CANDIDATE_TAG}" \
             -f "inputs[candidate_digest]=${CANDIDATE_DIGEST}" -f "inputs[candidate_commit]=${CANDIDATE_COMMIT}" 2>&1)"; then
-            echo "::error::could not start ${RC_CUT_WORKFLOW} in ${FLEET_REPO}: it has to exist on ${RC_CUT_REF} of that repository and RC_CHAIN_TO_FLEET has to be allowed to run it; nothing was handed to fleet for night ${CANDIDATE_NIGHT}; gh said: ${answer//[$'\r\n']/ }"
+            echo "::error::could not start ${RC_CUT_WORKFLOW} in ${FLEET_REPO}: ${answer//[$'\r\n']/ }; it has to exist on ${RC_CUT_REF} of that repository and RC_CHAIN_TO_FLEET has to be allowed to run it; nothing was handed to fleet for night ${CANDIDATE_NIGHT}"
             exit 1
           fi
           echo "- started \`${RC_CUT_WORKFLOW}\` on \`${RC_CUT_REF}\` in \`${FLEET_REPO}\`" >> "${GITHUB_STEP_SUMMARY}"
@@ -167,7 +168,7 @@ jobs:
           python3 scripts/rc/freeze_alert.py --repo "${GITHUB_REPOSITORY}" --run-id "${GITHUB_RUN_ID}" \
             --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
             --job "${RC_FREEZE_JOB}" --night "${NIGHT}" --api-url "${GITHUB_API_URL}" --token-env GH_TOKEN \
-            --timeout-s "${RC_GITHUB_TIMEOUT_S}" --slack-out "${RESULTS}/alert.json"
+            --timeout-s "${RC_GITHUB_TIMEOUT_S}" --error-chars "${RC_ERROR_CHARS}" --slack-out "${RESULTS}/alert.json"
 
       - name: Send the alert to Slack
         env:

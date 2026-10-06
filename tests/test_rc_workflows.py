@@ -204,3 +204,12 @@ def test_no_cross_repo_gh_workflow_run_without_a_ref():
         for call in re.findall(r"gh workflow run[^\n;|&]*", script):
             if "--repo" in call or "-R " in call:
                 assert "--ref" in call, f"{name}: {call}"
+
+
+def test_the_watchdog_may_read_annotations_and_quotes_a_bounded_error():
+    workflow = _workflow("rc-watchdog.yml")
+    watch = workflow["jobs"]["watch"]
+    assert watch["permissions"]["checks"] == "read"
+    step = next(step for step in watch["steps"] if step.get("id") == "watch")
+    assert '--error-chars "${RC_ERROR_CHARS}"' in step["run"]
+    assert int(workflow["env"]["RC_ERROR_CHARS"]) > 0

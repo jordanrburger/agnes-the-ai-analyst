@@ -67,7 +67,7 @@ def test_the_committed_chain_loads():
     assert chain.steps[-1].job == "Semaphore"
     freeze = chain.step("rc-freeze")
     assert (freeze.job, freeze.job_step) == ("Freeze tonight's candidate", "Start the fleet candidate cut")
-    assert freeze.missed == "no candidate was handed to fleet"
+    assert freeze.missed == "no candidate reached fleet"
     assert chain.step("rc-cut").missed is None
     with pytest.raises(runs.RunsError, match="no step"):
         chain.step("nope")
@@ -448,9 +448,15 @@ GATE = ["Clock gate"]
 
 
 def test_view_jobs_names_the_failed_job_and_step():
-    view = runs.view_jobs(_freeze_jobs("failure"), GATE)
+    jobs = _freeze_jobs("failure")
+    jobs[1]["id"] = 4242
+    view = runs.view_jobs(jobs, GATE)
     assert view == runs.JobsView(
-        in_window=True, gate_only=False, failed_job=FREEZE_STEP.job, failed_step=FREEZE_STEP.job_step
+        in_window=True,
+        gate_only=False,
+        failed_job=FREEZE_STEP.job,
+        failed_step=FREEZE_STEP.job_step,
+        failed_job_id=4242,
     )
 
 
@@ -528,3 +534,21 @@ def test_night_runs_reads_the_jobs_of_a_failed_run_of_a_step_without_a_job():
         github, repo="o/f", step=STEP, gate_jobs=GATE, night=date(2026, 10, 6), tz=PRAGUE, offset_hours=3
     )
     assert [(info.failed_job, info.failed_step, info.worked) for info in found] == [("Cut", "Tag", False)]
+
+
+def test_job_annotations_reads_the_check_run_of_the_job():
+    seen = []
+
+    def opener(request, timeout_s):
+        seen.append(urlsplit(request.full_url).path)
+        return FakeResponse(json.dumps([{"annotation_level": "failure", "message": "boom"}]).encode())
+
+    github = runs.GitHub("https://api.github.com", "t", 1, opener)
+    assert github.job_annotations("o/r", 77) == [{"annotation_level": "failure", "message": "boom"}]
+    assert seen == ["/repos/o/r/check-runs/77/annotations"]
+
+
+def test_job_annotations_refuses_an_object():
+    github = runs.GitHub("https://api.github.com", "t", 1, lambda request, timeout_s: FakeResponse(b'{"a": 1}'))
+    with pytest.raises(runs.RunsError, match="no list of objects"):
+        github.job_annotations("o/r", 77)

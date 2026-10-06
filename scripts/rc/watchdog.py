@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import importlib.util
 import json
 import os
@@ -36,6 +37,7 @@ def _load(name: str, filename: str) -> ModuleType:
 
 
 runs = _load("rc_watchdog_runs", "runs.py")
+gh_api = _load("rc_watchdog_gh_api", "gh_api.py")
 slack = _load("rc_watchdog_slack_message", "slack_message.py")
 
 Fetched = list["runs.RunInfo"] | str
@@ -146,16 +148,31 @@ def _failed_at(run: runs.RunInfo) -> str:
     return ""
 
 
+def _where_failed(run: runs.RunInfo) -> str:
+    if run.failed_step:
+        return f" at '{run.failed_step}'"
+    if run.failed_job:
+        return f" in job '{run.failed_job}'"
+    return ""
+
+
 def describe_failures(state: StepState) -> str:
     failures = state.failures
     noun = "run" if len(failures) == 1 else "runs"
-    where = "inside the window" if all(run.in_window for run in failures) else "tonight"
-    steps = {run.failed_step for run in failures}
-    at = f" at '{failures[0].failed_step}'" if len(steps) == 1 and failures[0].failed_step else ""
-    text = f"{state.step.id}: {len(failures)} {noun} {where} failed{at} (latest: {failures[0].url})"
-    if state.step.missed:
-        text += f"; {state.step.missed}"
-    return text
+    where = "in the window" if all(run.in_window for run in failures) else "tonight"
+    groups: dict[tuple[str, str], int] = {}
+    for run in failures:
+        key = (_where_failed(run), run.error)
+        groups[key] = groups.get(key, 0) + 1
+    if len(groups) == 1:
+        (at, error), _ = next(iter(groups.items()))
+        cause = f"{at}: {error}" if error else at
+    else:
+        cause = ": " + "; ".join(
+            f"{count}{at}: {error}" if error else f"{count}{at}" for (at, error), count in groups.items()
+        )
+    missed = f"{state.step.missed}: " if state.step.missed else ""
+    return f"{state.step.id}: {missed}{len(failures)} {noun} {where} failed{cause} (latest: {failures[0].url})"
 
 
 def described(state: StepState, workflow_url: str) -> list[str]:
@@ -222,6 +239,21 @@ def bounded_sections(bullets: Sequence[str]) -> list[str]:
     return sections
 
 
+def with_errors(github: runs.GitHub, repo: str, fetched: Fetched, error_chars: int) -> Fetched:
+    if isinstance(fetched, str):
+        return fetched
+    out: list[runs.RunInfo] = []
+    for run in fetched:
+        if run.failed and run.failed_job_id:
+            try:
+                error = gh_api.error_line(github.job_annotations(repo, run.failed_job_id), error_chars)
+            except runs.RunsError:
+                error = ""
+            run = dataclasses.replace(run, error=error)
+        out.append(run)
+    return out
+
+
 def fetch(
     github: runs.GitHub,
     *,
@@ -262,6 +294,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--agnes-token-env", required=True)
     parser.add_argument("--fleet-token-env", required=True)
     parser.add_argument("--timeout-s", required=True, type=float)
+    parser.add_argument("--error-chars", required=True, type=int, help="the longest error line to quote per failure")
     parser.add_argument("--run-url", required=True, help="this watchdog run")
     parser.add_argument("--summary-out", required=True, type=Path)
     parser.add_argument("--slack-out", required=True, type=Path)
@@ -282,14 +315,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_ERROR
     fetched: dict[str, Fetched] = {}
     for step in (chain.baseline, *chain.steps):
-        fetched[step.id] = fetch(
+        fetched[step.id] = with_errors(
             clients[step.repo],
-            repo=repos[step.repo],
-            step=step,
-            gate_jobs=chain.gate_jobs,
-            night=night,
-            tz=tz,
-            offset_hours=args.night_offset_hours,
+            repos[step.repo],
+            fetch(
+                clients[step.repo],
+                repo=repos[step.repo],
+                step=step,
+                gate_jobs=chain.gate_jobs,
+                night=night,
+                tz=tz,
+                offset_hours=args.night_offset_hours,
+            ),
+            args.error_chars,
         )
     states, stop = walk(chain.steps, repos, fetched)
     last = chain.steps[-1]

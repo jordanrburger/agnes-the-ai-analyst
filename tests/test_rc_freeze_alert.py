@@ -23,9 +23,10 @@ RUN_URL = f"https://github.com/{REPO}/actions/runs/{RUN_ID}"
 JOB = "Freeze tonight's candidate"
 JOB_ID = 99887766
 REFUSED = (
-    "could not start rc-cut.yml in keboola/agnes-fleet: it has to exist on main of that repository and "
-    "RC_CHAIN_TO_FLEET has to be allowed to run it; nothing was handed to fleet for night 2026-10-06; "
-    "gh said: HTTP 403: Resource not accessible by personal access token"
+    "could not start rc-cut.yml in keboola/agnes-fleet: unable to determine default branch for "
+    "keboola/agnes-fleet: GraphQL: Resource not accessible by personal access token "
+    "(repository.defaultBranchRef); it has to exist on main of that repository and RC_CHAIN_TO_FLEET has to "
+    "be allowed to run it; nothing was handed to fleet for night 2026-10-06"
 )
 
 
@@ -84,28 +85,29 @@ def _answers(jobs=None, annotations=None):
 
 def test_the_failed_step_and_its_error_line_are_read_from_the_run():
     github, seen = _github(_answers())
-    failure = alert.read_failure(github, repo=REPO, run_id=RUN_ID, job_name=JOB)
+    failure = alert.read_failure(github, repo=REPO, run_id=RUN_ID, job_name=JOB, error_chars=500)
     assert failure == alert.Failure("Start the fleet candidate cut", REFUSED)
     assert seen[-1] == f"/repos/{REPO}/check-runs/{JOB_ID}/annotations"
 
 
 def test_the_exit_code_annotation_is_the_last_resort():
-    assert alert.error_line(ANNOTATIONS[:1]) == "Process completed with exit code 1."
-    assert alert.error_line([]) == ""
-    assert alert.error_line([{"annotation_level": "failure", "message": "two\nlines"}]) == "two lines"
+    assert gh_api.error_line(ANNOTATIONS[:1], 500) == "Process completed with exit code 1."
+    assert gh_api.error_line([], 500) == ""
+    assert gh_api.error_line([{"annotation_level": "failure", "message": "two\nlines"}], 500) == "two lines"
+    assert gh_api.error_line(ANNOTATIONS, 20) == REFUSED[:19] + "…"
 
 
 def test_a_job_that_timed_out_without_a_failed_step_says_so():
     jobs = _jobs(step_conclusion="success")
     jobs["jobs"][1]["conclusion"] = "cancelled"
     github, _ = _github(_answers(jobs=jobs, annotations=[]))
-    failure = alert.read_failure(github, repo=REPO, run_id=RUN_ID, job_name=JOB)
+    failure = alert.read_failure(github, repo=REPO, run_id=RUN_ID, job_name=JOB, error_chars=500)
     assert failure == alert.Failure("", "the job ended cancelled without a failed step")
 
 
 def test_a_missing_job_is_reported():
     github, _ = _github(_answers(jobs={"jobs": []}))
-    assert alert.read_failure(github, repo=REPO, run_id=RUN_ID, job_name=JOB).error == (
+    assert alert.read_failure(github, repo=REPO, run_id=RUN_ID, job_name=JOB, error_chars=500).error == (
         f"the job '{JOB}' is not in this run"
     )
 
@@ -129,7 +131,7 @@ def _main(tmp_path, monkeypatch, answers):
     code = alert.main(
         [
             "--repo", REPO, "--run-id", str(RUN_ID), "--run-url", RUN_URL, "--job", JOB, "--night", "2026-10-06",
-            "--api-url", "https://api.github.com", "--token-env", "GH_TOKEN", "--timeout-s", "5",
+            "--api-url", "https://api.github.com", "--token-env", "GH_TOKEN", "--timeout-s", "5", "--error-chars", "500",
             "--slack-out", str(out),
         ]
     )  # fmt: skip

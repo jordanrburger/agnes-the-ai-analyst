@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -8,6 +9,7 @@ from collections.abc import Callable
 from typing import Any
 
 PER_PAGE = 100
+EXIT_CODE_ANNOTATION = re.compile(r"^Process completed with exit code \d+\.?$")
 
 
 class GitHubError(Exception):
@@ -84,3 +86,15 @@ class GitHub:
             if len(batch) < PER_PAGE:
                 return items
             page += 1
+
+
+def error_line(annotations: list[dict[str, Any]], limit: int) -> str:
+    failures = [
+        " ".join(str(note.get("message") or "").split())
+        for note in annotations
+        if note.get("annotation_level") == "failure"
+    ]
+    failures = [text for text in failures if text]
+    specific = [text for text in failures if not EXIT_CODE_ANNOTATION.match(text)]
+    text = (specific or failures or [""])[0]
+    return text if len(text) <= limit else text[: max(limit - 1, 0)] + "…"

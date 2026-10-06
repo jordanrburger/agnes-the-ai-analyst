@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -13,12 +12,11 @@ from pathlib import Path
 from typing import Any
 
 import slack_message as slack
-from gh_api import GitHub, GitHubError
+from gh_api import GitHub, GitHubError, error_line
 
 EXIT_OK = 0
 EXIT_ERROR = 2
 FAILED_CONCLUSIONS = ("failure", "cancelled", "timed_out")
-EXIT_CODE_ANNOTATION = re.compile(r"^Process completed with exit code \d+\.?$")
 
 
 @dataclass(frozen=True)
@@ -34,25 +32,14 @@ def failed_step(job: dict[str, Any]) -> str:
     return ""
 
 
-def error_line(annotations: Sequence[dict[str, Any]]) -> str:
-    failures = [
-        " ".join(str(note.get("message") or "").split())
-        for note in annotations
-        if note.get("annotation_level") == "failure"
-    ]
-    failures = [text for text in failures if text]
-    specific = [text for text in failures if not EXIT_CODE_ANNOTATION.match(text)]
-    return (specific or failures or [""])[0]
-
-
-def read_failure(github: GitHub, *, repo: str, run_id: int, job_name: str) -> Failure:
+def read_failure(github: GitHub, *, repo: str, run_id: int, job_name: str, error_chars: int) -> Failure:
     jobs = github.pages(f"/repos/{repo}/actions/runs/{run_id}/jobs", "jobs", {})
     job = next((job for job in jobs if job.get("name") == job_name), None)
     if job is None:
         return Failure("", f"the job '{job_name}' is not in this run")
     step = failed_step(job)
     annotations = github.get_list(f"/repos/{repo}/check-runs/{int(job['id'])}/annotations", {"per_page": 100})
-    error = error_line(annotations)
+    error = error_line(annotations, error_chars)
     if not step and not error:
         error = f"the job ended {job.get('conclusion') or 'without a conclusion'} without a failed step"
     return Failure(step, error)
@@ -85,11 +72,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--api-url", required=True, help="the GitHub REST API URL ($GITHUB_API_URL)")
     parser.add_argument("--token-env", required=True, help="the environment variable holding the token")
     parser.add_argument("--timeout-s", required=True, type=float, help="seconds per GitHub request")
+    parser.add_argument("--error-chars", required=True, type=int, help="the longest error line to quote")
     parser.add_argument("--slack-out", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
         github = GitHub(args.api_url, os.environ.get(args.token_env, "").strip(), args.timeout_s)
-        failure = read_failure(github, repo=args.repo, run_id=args.run_id, job_name=args.job)
+        failure = read_failure(
+            github, repo=args.repo, run_id=args.run_id, job_name=args.job, error_chars=args.error_chars
+        )
     except GitHubError as exc:
         print(f"::warning::freeze alert: the failed step could not be read ({exc})")
         failure = Failure("", f"the failed step could not be read ({exc})")

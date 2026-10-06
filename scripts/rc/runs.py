@@ -77,6 +77,8 @@ class RunInfo:
     gate_only: bool = False
     failed_job: str = ""
     failed_step: str = ""
+    failed_job_id: int = 0
+    error: str = ""
 
     @property
     def failed(self) -> bool:
@@ -189,6 +191,7 @@ class JobsView:
     gate_only: bool
     failed_job: str
     failed_step: str
+    failed_job_id: int = 0
 
 
 def view_jobs(jobs: Sequence[dict[str, Any]], gate_jobs: Sequence[str]) -> JobsView:
@@ -210,6 +213,7 @@ def view_jobs(jobs: Sequence[dict[str, Any]], gate_jobs: Sequence[str]) -> JobsV
         gate_only=gated and failed is None and all(job.get("conclusion") == "skipped" for job in work),
         failed_job=str(failed.get("name") or "") if failed is not None else "",
         failed_step=failed_step,
+        failed_job_id=int(failed.get("id") or 0) if failed is not None else 0,
     )
 
 
@@ -234,6 +238,12 @@ class GitHub:
         self._open = opener
 
     def get(self, path: str, params: dict[str, str | int] | None = None) -> dict[str, Any]:
+        data = self._read(path, params)
+        if not isinstance(data, dict):
+            raise RunsError(f"GitHub answered a non-object for {path}")
+        return data
+
+    def _read(self, path: str, params: dict[str, str | int] | None) -> Any:
         query = f"?{urllib.parse.urlencode(params)}" if params else ""
         request = urllib.request.Request(
             f"{self._api}{path}{query}",
@@ -250,8 +260,12 @@ class GitHub:
             raise GitHubError(exc.code, path) from None
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             raise RunsError(f"GitHub could not be read for {path} ({type(exc).__name__})") from None
-        if not isinstance(data, dict):
-            raise RunsError(f"GitHub answered a non-object for {path}")
+        return data
+
+    def get_list(self, path: str, params: dict[str, str | int] | None = None) -> list[dict[str, Any]]:
+        data = self._read(path, params)
+        if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+            raise RunsError(f"GitHub answered no list of objects for {path}")
         return data
 
     def _pages(self, path: str, key: str, params: dict[str, str | int]) -> list[dict[str, Any]]:
@@ -275,6 +289,9 @@ class GitHub:
 
     def run_jobs(self, repo: str, run_id: int) -> list[dict[str, Any]]:
         return self._pages(f"/repos/{repo}/actions/runs/{run_id}/jobs", "jobs", {})
+
+    def job_annotations(self, repo: str, job_id: int) -> list[dict[str, Any]]:
+        return self.get_list(f"/repos/{repo}/check-runs/{job_id}/annotations", {"per_page": PER_PAGE})
 
     def latest_artifact(self, repo: str, name: str) -> dict[str, Any] | None:
         artifacts = self._pages(f"/repos/{repo}/actions/artifacts", "artifacts", {"name": name})
@@ -321,6 +338,7 @@ def night_runs(
                 gate_only=view.gate_only,
                 failed_job=view.failed_job,
                 failed_step=view.failed_step,
+                failed_job_id=view.failed_job_id,
             )
         )
     runs.sort(key=lambda info: info.created_at, reverse=True)
