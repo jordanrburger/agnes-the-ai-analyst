@@ -3337,6 +3337,40 @@ purchases. Answers `501 requires_postgres_backend` on DuckDB.
 - /api/v1/wallet/purchases
 - /api/v1/wallet/status
 
+### `/api/v1/wallet/my/purchases` - Your purchase history
+
+`GET /my/purchases?agent=&status=&since=&until=&cursor=&limit=` answers "what
+have I bought?": the caller's own Wallet Purchases, newest first, matched on
+the purchase's immutable funding user so history stays after a Spending
+Mandate expires or is revoked. Read-only and not money-capable, so it accepts
+an interactive session, a person's PAT of any surface (including the
+stack-surface login PAT) and an ordinary chat session's own identity (the
+session owner's history). A restricted agent run sees only what that agent
+bought for the run's funding user; asking for another agent is
+`403 wallet_history_agent_scope`. A durable agent PAT is refused (`401`, the
+agent-PAT route allowlist; the resolver also answers `403
+wallet_history_agent_token`), as is a co-drive or data-app credential
+(`403 wallet_history_not_available`). Answers `404 wallet_disabled` while the
+`wallet` switch is off and `501 requires_postgres_backend` on DuckDB.
+
+The response carries `scope` (`{"kind": "person"}` or `{"kind": "agent",
+"agent_id": ...}`) so an agent-scoped answer is never presented as the whole
+history, `totals` (`purchases`, `settled_usd`, `outstanding_usd`,
+`outstanding_purchases`) computed over every purchase matching the filters and
+from the same snapshot as the page, and `purchases`. Settled spend is money
+paid; outstanding exposure is held by a purchase not yet settled or released.
+Each purchase has `payment_state` and `delivery_outcome` as separate fields
+(a settled payment is not proof the goods arrived), `amount_usd`, `purpose`,
+`agent`, `mandate_id`, `merchant`, `kind` and timestamps. `resource_url` has
+its query string and credentials removed; no signature, credential, request or
+response body is returned. `merchant`, `purpose` and `resource_url` are
+untrusted text (`untrusted_fields`). Pages are keyset-paged: pass `next_cursor`
+back as `cursor` with the same filters; a cursor reused under other filters or
+by another caller is `422 invalid_cursor`. CLI `agnes wallet purchases`, MCP
+tool `wallet_my_purchases`.
+
+- /api/v1/wallet/my/purchases
+
 ### `/api/v1/wallet/access` - Purchased Access
 
 A Purchased Access is prepaid access an agent bought from a Merchant through a

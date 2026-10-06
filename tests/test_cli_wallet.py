@@ -597,3 +597,67 @@ def test_cli_access_usage_rejects_unknown_group_by_and_renders_validation_errors
 def test_cli_access_call_help_names_the_lost_connection_exit():
     result = runner.invoke(app, ["wallet", "access", "call", "--help"])
     assert "exit 3" in result.output
+
+
+PURCHASES_PAGE = {
+    "scope": {"kind": "person", "agent_id": None},
+    "purchases": [
+        {
+            "purchase_id": "p1",
+            "reserved_at": "2026-10-05T10:00:00Z",
+            "resolved_at": None,
+            "agent": {"id": "ag1", "name": "A", "deleted": False},
+            "mandate_id": "m1",
+            "merchant": {"id": "mer1", "display_name": "Weather Co", "origin": "https://w.example", "untrusted": True},
+            "resource_url": "https://w.example/data",
+            "purpose": "forecast",
+            "amount_usd": "0.050000",
+            "payment_state": "settled",
+            "delivery_outcome": "response_received",
+            "refusal": None,
+            "kind": "fetch",
+        }
+    ],
+    "totals": {"purchases": 1, "settled_usd": "0.050000", "outstanding_usd": "0.000000", "outstanding_purchases": 0},
+    "next_cursor": None,
+    "last_page": True,
+    "applied_filters": {},
+    "untrusted_fields": [],
+    "as_of": "2026-10-06T00:00:00Z",
+}
+
+
+def test_purchases_sends_filters_and_prints_scope_totals_and_delivery():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, PURCHASES_PAGE)) as get:
+        result = runner.invoke(
+            app,
+            ["wallet", "purchases", "--agent", "ag1", "--since", "2026-10-01T00:00:00Z", "--status", "settled", "--limit", "5"],
+        )
+    assert result.exit_code == 0, result.output
+    assert get.call_args.args[0] == f"{_API}/my/purchases"
+    assert get.call_args.kwargs["params"] == {
+        "limit": 5,
+        "agent": "ag1",
+        "since": "2026-10-01T00:00:00Z",
+        "status": "settled",
+    }
+    assert "everything you funded" in result.output
+    assert "settled $0.050000" in result.output
+    assert "delivery=response_received" in result.output
+    assert "Weather Co" in result.output
+
+
+def test_purchases_json_and_agent_scope_label():
+    page = {**PURCHASES_PAGE, "scope": {"kind": "agent", "agent_id": "ag1"}}
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, page)):
+        text = runner.invoke(app, ["wallet", "purchases"])
+        raw = runner.invoke(app, ["wallet", "purchases", "--json"])
+    assert "only agent ag1" in text.output
+    assert json.loads(raw.output)["scope"]["kind"] == "agent"
+
+
+def test_purchases_error_exits_nonzero():
+    resp = _resp(404, {"detail": {"kind": "wallet_disabled"}})
+    with patch("cli.commands.wallet.api_get", return_value=resp):
+        result = runner.invoke(app, ["wallet", "purchases"])
+    assert result.exit_code == 1

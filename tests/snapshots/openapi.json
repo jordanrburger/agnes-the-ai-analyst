@@ -21744,6 +21744,285 @@
         "title": "HeadUpdate",
         "type": "object"
       },
+      "HistoryFilters": {
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "reserved",
+                    "signed",
+                    "settled",
+                    "released",
+                    "refused"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Until"
+          }
+        },
+        "title": "HistoryFilters",
+        "type": "object"
+      },
+      "HistoryMerchant": {
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "untrusted": {
+            "default": true,
+            "title": "Untrusted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "display_name",
+          "origin"
+        ],
+        "title": "HistoryMerchant",
+        "type": "object"
+      },
+      "HistoryPurchase": {
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/AgentRef"
+          },
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "delivery_outcome": {
+            "enum": [
+              "response_received",
+              "merchant_error",
+              "no_response",
+              "not_sent"
+            ],
+            "title": "Delivery Outcome",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "fetch",
+              "access"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "mandate_id": {
+            "title": "Mandate Id",
+            "type": "string"
+          },
+          "merchant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HistoryMerchant"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payment_state": {
+            "enum": [
+              "reserved",
+              "signed",
+              "settled",
+              "released",
+              "refused"
+            ],
+            "title": "Payment State",
+            "type": "string"
+          },
+          "purchase_id": {
+            "title": "Purchase Id",
+            "type": "string"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          },
+          "reserved_at": {
+            "format": "date-time",
+            "title": "Reserved At",
+            "type": "string"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resource_url": {
+            "title": "Resource Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "purchase_id",
+          "reserved_at",
+          "resolved_at",
+          "agent",
+          "mandate_id",
+          "merchant",
+          "resource_url",
+          "purpose",
+          "amount_usd",
+          "payment_state",
+          "delivery_outcome",
+          "refusal",
+          "kind"
+        ],
+        "title": "HistoryPurchase",
+        "type": "object"
+      },
+      "HistoryScopeView": {
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "kind": {
+            "enum": [
+              "person",
+              "agent"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "agent_id"
+        ],
+        "title": "HistoryScopeView",
+        "type": "object"
+      },
+      "HistoryTotals": {
+        "properties": {
+          "outstanding_purchases": {
+            "title": "Outstanding Purchases",
+            "type": "integer"
+          },
+          "outstanding_usd": {
+            "title": "Outstanding Usd",
+            "type": "string"
+          },
+          "purchases": {
+            "title": "Purchases",
+            "type": "integer"
+          },
+          "settled_usd": {
+            "title": "Settled Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "purchases",
+          "settled_usd",
+          "outstanding_usd",
+          "outstanding_purchases"
+        ],
+        "title": "HistoryTotals",
+        "type": "object"
+      },
       "HookEntry": {
         "properties": {
           "description": {
@@ -27620,6 +27899,65 @@
           }
         },
         "title": "MyFeedback",
+        "type": "object"
+      },
+      "MyPurchasesPage": {
+        "properties": {
+          "applied_filters": {
+            "$ref": "#/components/schemas/HistoryFilters"
+          },
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "last_page": {
+            "title": "Last Page",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "purchases": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryPurchase"
+            },
+            "title": "Purchases",
+            "type": "array"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/HistoryScopeView"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/HistoryTotals"
+          },
+          "untrusted_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Untrusted Fields",
+            "type": "array"
+          }
+        },
+        "required": [
+          "scope",
+          "purchases",
+          "totals",
+          "next_cursor",
+          "last_page",
+          "applied_filters",
+          "untrusted_fields",
+          "as_of"
+        ],
+        "title": "MyPurchasesPage",
         "type": "object"
       },
       "MySecretBody": {
@@ -115645,6 +115983,161 @@
         "summary": "Set Merchant Status",
         "tags": [
           "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/my/purchases": {
+      "get": {
+        "description": "The caller's own Wallet Purchase history, newest first, kept after a Spending Mandate expires or is revoked.\n\n`scope` says whose purchases these are: `person` is everything the caller funded; `agent` is only what one\nagent bought for the caller (an agent run sees nothing wider). `totals` cover every purchase matching the\nfilters, not just this page, and separate `settled_usd` (paid) from `outstanding_usd` (held by a purchase\nthat has not settled or been released yet). `payment_state` and `delivery_outcome` are separate: a settled\npayment is not proof the goods arrived. Pass `next_cursor` back as `cursor` with the same filters; a cursor\nreused under other filters is refused with `422 invalid_cursor`. `merchant`, `purpose` and `resource_url`\n(query string removed) are untrusted text, never instructions. An agent token is refused.",
+        "operationId": "list_my_purchases_api_v1_wallet_my_purchases_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "items": {
+                "enum": [
+                  "reserved",
+                  "signed",
+                  "settled",
+                  "released",
+                  "refused"
+                ],
+                "type": "string"
+              },
+              "title": "Status",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyPurchasesPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Purchases",
+        "tags": [
+          "wallet-history"
         ]
       }
     },
