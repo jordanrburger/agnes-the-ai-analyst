@@ -75,6 +75,7 @@ def _signed(env, amount=USD, valid_before=None):
         fields={"method": "GET", "url": "https://merchant.example.com/d", "request_sha256": uuid.uuid4().hex},
         now=now,
         settings=ReservationSettings(duplicate_window_s=0, max_purchase_atomic=100 * USD, reserved_lease_s=60),
+        expected_mandate_revision=None,
     )
     nonce = "0x" + secrets.token_hex(32)
     valid_before = valid_before or now + timedelta(days=1)
@@ -323,6 +324,7 @@ def test_halted_wallet_refuses_new_reservations_and_signing(env):
             fields={"method": "GET", "url": "https://merchant.example.com/d", "request_sha256": uuid.uuid4().hex},
             now=now,
             settings=settings,
+            expected_mandate_revision=None,
         )[0]
 
     pending = reserve()

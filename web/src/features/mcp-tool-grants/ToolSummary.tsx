@@ -8,7 +8,7 @@ export function ToolSummary({ tool }: { tool: MCPToolDetail }) {
       ? tool.original_name
       : null
   return (
-    <div className="tw:mt-4 tw:mb-6 tw:flex tw:flex-col tw:gap-1.5">
+    <div id="tool-summary" className="tw:mt-4 tw:mb-6 tw:flex tw:flex-col tw:gap-1.5">
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
         <span className="tw:font-mono tw:text-base tw:font-semibold tw:text-foreground">
           {name}

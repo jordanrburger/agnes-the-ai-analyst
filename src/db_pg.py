@@ -21,6 +21,7 @@ configuration error, not something to paper over.
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import os
 import threading
 from typing import Iterator, Optional, TypedDict
@@ -199,6 +200,37 @@ def _resolve_pool_settings() -> tuple[int, int, int]:
     return pool_size, max_overflow, pool_timeout
 
 
+_statement_bound_ms: contextvars.ContextVar[int] = contextvars.ContextVar("agnes_pg_statement_bound_ms", default=0)
+
+
+@contextlib.contextmanager
+def bounded_statements(timeout_ms: int) -> Iterator[None]:
+    token = _statement_bound_ms.set(max(0, int(timeout_ms)))
+    try:
+        yield
+    finally:
+        _statement_bound_ms.reset(token)
+
+
+STATEMENT_BOUND_SQLSTATES = frozenset({"55P03", "57014"})
+
+
+def exceeded_statement_bound(exc: BaseException) -> bool:
+    return getattr(getattr(exc, "orig", exc), "sqlstate", None) in STATEMENT_BOUND_SQLSTATES
+
+
+def _apply_statement_bound(conn: sa.Connection) -> None:
+    timeout_ms = _statement_bound_ms.get()
+    if timeout_ms > 0:
+        conn.exec_driver_sql(f"SET LOCAL lock_timeout = {timeout_ms}")
+        conn.exec_driver_sql(f"SET LOCAL statement_timeout = {timeout_ms}")
+
+
+def install_statement_bounds(engine: sa.Engine) -> None:
+    if not sa.event.contains(engine, "begin", _apply_statement_bound):
+        sa.event.listen(engine, "begin", _apply_statement_bound)
+
+
 def get_engine() -> sa.Engine:
     """Return the process-wide Engine, creating it on first call.
 
@@ -230,6 +262,7 @@ def get_engine() -> sa.Engine:
                 max_overflow,
                 pool_timeout,
             )
+            install_statement_bounds(_engine)
             _session_factory = sessionmaker(bind=_engine, future=True, expire_on_commit=False)
             # Attach the dev debug-toolbar query capture (idempotent; a no-op on
             # every non-debug request and in prod — see app/debug/postgres_panel.py).

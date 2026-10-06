@@ -469,6 +469,7 @@ def _serialize(
             # benefit, since this row is never resolved through
             # `get_runnable_by_slug` in the first place.
             if not may_manage_agent(row, uid=uid, is_admin=is_user_admin(uid)):
+                out["owner_slug"] = row.get("slug")
                 out["slug"] = out["id"]
     if uid is not None and auth is not None:
         # Additive projection (spec §5.7) — one function computes what the

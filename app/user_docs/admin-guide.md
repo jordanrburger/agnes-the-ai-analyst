@@ -178,8 +178,12 @@ available to the API as `POST /api/admin/metrics/import` with
   nightly, and you can sync one on demand. Grant plugins to groups from
   [Access](/admin/access).
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
-  tools to people. **+ Add MCP source** connects the server, reads its tool
-  list and lets you grant it in one pass.
+  tools to people. **+ Connect an MCP server** opens a catalog of popular
+  servers; pick one, connect it, choose which of its tools to turn on and
+  grant it to groups in one pass. A server that is not listed is added by its
+  URL from the catalog's footer. A service that signs each person in through
+  OAuth needs the instance's public URL first: set `public_url` under
+  **Server** in [Server config](/admin/server-config).
 - [Prompts](/admin/prompts): the managed prompts, and the template
   repository every chat and analyst workspace starts from.
 
@@ -249,7 +253,11 @@ call. To remove a mapping, send `null` for it through the API.
 
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,
-but a paused sandbox still holds its memory. **chat →
+but a paused sandbox still holds its memory. After **chat →
+kai_stop_paused_after_s** seconds paused (3600 by default, `0` to keep it
+paused), it is stopped instead: that releases its memory and keeps its files,
+and the chat's next message starts it again, which takes a second or so longer
+than resuming a paused one. **chat →
 kai_max_total_sandboxes** limits how many sandboxes one host keeps, running
 and paused together (20 by default, `0` for no limit). When a new chat needs
 one past the limit, the sandbox paused longest is removed first, together

@@ -41,7 +41,7 @@
     },
     {
       "path": "/admin/mcp-tools/{tool_id}/grants",
-      "spa": false,
+      "spa": true,
       "title": "Tool grants",
       "chrome": "admin",
       "admin": true,
@@ -49,7 +49,7 @@
     },
     {
       "path": "/admin/agents",
-      "spa": false,
+      "spa": true,
       "title": "Agents",
       "chrome": "admin",
       "admin": true,
@@ -214,6 +214,15 @@
       "admin": false
     },
     {
+      "path": "/notifications",
+      "spa": true,
+      "legacy": false,
+      "title": "Notifications",
+      "chrome": "app",
+      "admin": false,
+      "private": true
+    },
+    {
       "path": "/me/memories",
       "spa": true,
       "legacy": false,
@@ -225,12 +234,20 @@
       "private": true
     },
     {
+      "path": "/me/connections",
+      "spa": true,
+      "title": "My connections",
+      "chrome": "app",
+      "admin": false
+    },
+    {
       "path": "/connections/{source_id}",
-      "spa": false,
+      "spa": true,
       "title": "Connection",
       "chrome": "app",
       "admin": false,
-      "entity": "mcp_source"
+      "entity": "mcp_source",
+      "detail_back": "mcp_source"
     },
     {
       "path": "/admin/semantic-sources",

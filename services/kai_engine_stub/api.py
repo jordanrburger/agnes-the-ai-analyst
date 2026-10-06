@@ -957,9 +957,7 @@ async def chat(request: Request, authorization: str | None = Header(default=None
         )
 
     async def _stream() -> AsyncIterator[bytes]:
-        # `start` then the scripted body: the provider ignores both `start`
-        # and `finish`, and emitting them anyway keeps the stub honest about
-        # what the real stream contains.
+        await asyncio.sleep(_STEP_DELAY_SECONDS)
         yield _record({"type": "start"})
         announced: set[str] = set()
         for event in events:

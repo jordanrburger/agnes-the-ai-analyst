@@ -1,0 +1,21 @@
+
+.mcp-icon-slot { flex-shrink: 0; display: grid; place-items: center; border-radius: 8px; overflow: hidden; }
+.mcp-icon-slot--row { width: 28px; height: 28px; }
+.mcp-icon-slot--card { width: 36px; height: 36px; border-radius: 9px; }
+.mcp-icon-slot--lg { width: 40px; height: 40px; border-radius: 10px; }
+.mcp-icon-slot.mcp-icon-swatch { background: white; border: 1px solid var(--ds-border); }
+.mcp-icon-slot--row.mcp-icon-swatch img { width: 16px; height: 16px; }
+.mcp-icon-slot--card.mcp-icon-swatch img,
+.mcp-icon-slot--lg.mcp-icon-swatch img { width: 20px; height: 20px; }
+.mcp-icon-slot.mcp-mono {
+  background: var(--ds-surface-dim); color: var(--ds-text-secondary);
+  font-weight: 700; font-size: 11px; letter-spacing: 0.02em;
+}
+.mcp-icon-slot--card.mcp-mono, .mcp-icon-slot--lg.mcp-mono { font-size: 13px; }
+.mcp-icon-slot.mcp-mono--data    { background: var(--ds-kind-data-soft);    color: var(--ds-kind-data); }
+.mcp-icon-slot.mcp-mono--plugin  { background: var(--ds-kind-plugin-soft);  color: var(--ds-kind-plugin); }
+.mcp-icon-slot.mcp-mono--memory  { background: var(--ds-kind-memory-soft);  color: var(--ds-kind-memory); }
+.mcp-icon-slot.mcp-mono--library { background: var(--ds-kind-library-soft); color: var(--ds-kind-library); }
+.mcp-icon-slot.mcp-mono--recipe  { background: var(--ds-kind-recipe-soft);  color: var(--ds-kind-recipe); }
+.mcp-icon-slot.mcp-mono--skill   { background: var(--ds-kind-skill-soft);   color: var(--ds-kind-skill); }
+.mcp-icon-slot.mcp-mono--agent   { background: var(--ds-kind-agent-soft);   color: var(--ds-kind-agent); }

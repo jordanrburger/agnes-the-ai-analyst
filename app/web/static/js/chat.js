@@ -9241,9 +9241,17 @@ function _becomesAToolCard(tool) {
   return tool !== "AskUserQuestion" && !_isPreviewTool(tool);
 }
 
+const _ACTIVITY_LABELS = {
+  starting: () => "Getting the agent ready…",
+  thinking: () => "Thinking…",
+  tool_input: (tool) => `${_toolLabel(tool, null)}…`,
+};
+
 function noteActivityHint(frame) {
-  const tool = frame && frame.kind === "tool_input" && typeof frame.tool === "string" ? frame.tool : "";
-  _activityHint = tool && _becomesAToolCard(tool) ? tool : null;
+  const kind = frame && Object.hasOwn(_ACTIVITY_LABELS, frame.kind) ? frame.kind : null;
+  const tool = frame && typeof frame.tool === "string" ? frame.tool : "";
+  const announced = kind === "tool_input" ? Boolean(tool) && _becomesAToolCard(tool) : kind !== null;
+  _activityHint = announced ? { kind, tool } : null;
   _syncThinkingLabel();
 }
 
@@ -9254,7 +9262,7 @@ function clearActivityHint() {
 }
 
 function _activityLabel() {
-  return _activityHint ? `${_toolLabel(_activityHint, null)}…` : "Thinking…";
+  return _activityHint ? _ACTIVITY_LABELS[_activityHint.kind](_activityHint.tool) : "Thinking…";
 }
 
 function _syncThinkingLabel() {
