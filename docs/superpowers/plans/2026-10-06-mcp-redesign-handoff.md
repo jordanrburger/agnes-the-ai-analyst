@@ -2,6 +2,33 @@
 
 For whoever continues this. Written by Evgeniia Kuzina's Claude Code session on the day she handed the work over. Read the first two sections, then jump to what you are doing.
 
+## Start here
+
+**Your job:** build the person-facing half of this redesign, **My connections** ([#3481](https://github.com/keboola/agnes-the-ai-analyst/issues/3481)), on top of the admin half that is already built in draft PR [#2881](https://github.com/keboola/agnes-the-ai-analyst/pull/2881) ([#2828](https://github.com/keboola/agnes-the-ai-analyst/issues/2828)). You can work without Evgeniia: the decisions that look like they need her have a default below. Use it, and write "chose the default for X" in the PR description. Ask her only when a default would be wrong or cannot be applied.
+
+**First hour**
+
+1. Read sections 1, 3 and 7 of this file, then `changelog.d/2828-mcp-sources-catalog.md` (what users see).
+2. Run the app (section 2) and click through `/admin/mcp-sources` and `/me/connections` yourself, with one per-user token source and one per-user OAuth source registered (a dev admin sees every per-user source on My connections).
+3. Read `web/src/features/mcp-sources/useConnectFlow.ts` and `CatalogPanel.tsx`; they are the patterns slice 2 reuses.
+4. Look at CI on #2881: `gh pr checks 2881`. The 10-05 runs were cancelled by a runner outage; the runs after the 10-06 push are the real ones. If a check is red for a real reason in this PR's own files, fix it on the branch.
+5. Read `tests/test_me_connections_oauth_ui.py` (the behaviour spec for the current page) before changing anything about it.
+
+**Defaults for the open decisions** (the reasoning is in section 7.5):
+
+- Keep "connection" for people and "MCP source" for admins; add that to `GLOSSARY.md` in the same PR as the first label change.
+- My connections gets a read-only "Shared with you" section only after the Library Connections spec decides where the full list lives; until then do not build it. Slice 1 and 2 cover per-user connections only.
+- Show a member a connection's tools by name with writes flagged.
+- OAuth returns to My connections with a result step, not a banner.
+- Status words come from one server-side field. Reuse the admin vocabulary (Connected, Needs auth, Needs setup, Error, Disabled) and add "Sign-in expired" for a stored token that no longer works; do not invent a third set.
+- Use branch `<your-prefix>/my-connections-react` for slice 1, from `feat/mcp-sources-catalog` (or from main once #2881 has landed). Open each slice as a **draft** PR.
+
+**Definition of done for each slice:** `pnpm --dir web check` green, the impacted backend lane green, parity/structure/a11y gates green for the page, a changelog fragment in `changelog.d/`, user docs updated if a label or flow changed (`app/user_docs/`), and the page clicked through in a real browser with a token source, an OAuth source, an expired one and a revoked-access one.
+
+**What needs a human, not you:** marking #2881 ready (Evgeniia wants to read it first), arming auto-merge (main is production), and any change to the end-user vocabulary beyond the default above. Ask for review from a human once Devin's findings on a ready PR are fixed.
+
+**Access:** you need write access to the repo to push to `feat/mcp-sources-catalog`. If you do not have it, branch from it and open your own PR against `main` with `Depends on #2881` in the description.
+
 ## 1. Where things stand
 
 | | |
@@ -9,7 +36,7 @@ For whoever continues this. Written by Evgeniia Kuzina's Claude Code session on 
 | Issue | [#2828](https://github.com/keboola/agnes-the-ai-analyst/issues/2828) Redesign MCP sources admin page |
 | Draft PR | [#2881](https://github.com/keboola/agnes-the-ai-analyst/pull/2881), branch `feat/mcp-sources-catalog` (do not rename it: renaming a PR head branch closes the PR) |
 | Admin side | **Built and verified, waiting for review.** Catalog, connect flow, list, Detail page, `server.public_url`. |
-| My connections (`/me/connections`) | **Not started.** Scope and recommendation in section 7; it needs its own issue; link it here once it exists. |
+| My connections (`/me/connections`) | **Not started.** Tracked in [#3481](https://github.com/keboola/agnes-the-ai-analyst/issues/3481); scope and recommendation in section 7. |
 | PR state | Draft. Keep it draft until a human decides it is ready: main is production, and ready means "lands as-is once green". |
 | CI | The 2026-10-05 runs on this PR were **cancelled after exactly 15 minutes with no step started** (runners never picked the jobs up). Other branches ran fine on 10-06. The first push after this handover starts fresh runs; judge CI from those, not from the old ones. |
 | Main | Merged into the branch on 2026-10-06. Only `GLOSSARY.md` conflicted (both new sections kept). |
@@ -109,7 +136,7 @@ Technical:
 - The structure gate compares **actions by role and name**. A button against a link counts as a difference. Differences by design go in `web/gates/pages.json` as `masks` with a `reason`.
 - The gates use an instance with **no MCP sources**, so they only prove the empty state. Rows and the panel are covered by vitest and by hand. A throwaway axe scan of the open panel (Playwright, writes mocked with `page.route`) found no violations; there is no permanent gate for it.
 - Playwright `getByLabel('API token')` also matches the show-password button; use `{ exact: true }`.
-- A new endpoint trips five registries (smoke, api-reference, triple-surface, READ_POSTURE, OpenAPI snapshot). Regenerate the snapshot and the SPA types together: `TESTING=1 python scripts/generate_openapi.py > tests/snapshots/openapi.json` then `corepack pnpm --dir web gen:api`.
+- A new endpoint trips five registries: the smoke list in `tests/db_pg/test_endpoints_smoke.py` (only the `test-pg` CI shards run it), `docs/api-reference.md`, the REST x CLI x MCP classification in `tests/test_documentation_api_triple_surface.py` (new endpoints must be reachable from the CLI and MCP, or be exempt with a reason; `tests/api_triple_surface_grandfathered.txt` only shrinks), the read/write audit posture in `src/audit_posture.py` (`READ_POSTURE` for a GET), and the OpenAPI snapshot. Regenerate the snapshot and the SPA types together: `TESTING=1 python scripts/generate_openapi.py > tests/snapshots/openapi.json` then `corepack pnpm --dir web gen:api`.
 - Shared dev data: other sessions and worktrees on the machine may touch the same dev instance. Never `git add -A` with a `DATA_DIR` inside the repo.
 - Never auto-merge without asking Evgeniia (main is production). Never rebase a PR branch; merge main if there is a real conflict.
 
@@ -168,9 +195,11 @@ Other things link into this page; changing them breaks those places.
 2. **The redesign on the React page.** Reuse what already exists here: `status.ts` vocabulary, `McpIcon`, the result/step patterns. Move `connection_statuses`' status words into one server-side field so admin list, Detail page, My connections, Library and schedules cannot disagree (this also retires `mcp_status.js`).
 3. Optionally the Library "Connections" section from the 2026-09-30 spec.
 
-### 7.5 Decisions that are Evgeniia's, with a recommendation
+**Gate seed trap.** The gates run against an instance with no MCP sources, and My connections is empty there. A seed that creates a per-user source (pattern: `web/gates/seed/data-package.ts`, referenced by `"seed": "<name>"` in `web/gates/pages.json`, or run for every page from `web/gates/instance.setup.ts`) leaves a row in instance state, so `/admin/mcp-sources`, which has a React head and a Jinja head, now shows it in **both**. The Jinja twin of the admin list renders old-style rows and the React list new-style ones, so the structure gate on `/admin/mcp-sources` will fail on the rows. Plan for it: either mask the table body on that entry in `pages.json` with a written reason (simplest), or seed from the `/me/connections` entry only and mask the admin list rows. Do not skip the admin page.
 
-| Question | Recommendation |
+### 7.5 Decisions, with the default to use
+
+| Question | Default |
 |---|---|
 | End-user word: "Connection" or "MCP source"? Today people see "Connection" (Library, My connections, `/connections/{id}`); admins see "MCP sources". `GLOSSARY.md` has both (MCP Source; Connection means a document-system link in Document Intake). | Keep "connection" for people, "MCP source" for admins, and say so in the glossary. Decide before building: it changes every label. |
 | Should shared connections appear on My connections? | Yes, as a read-only section ("Shared with you"), so the page answers "what can my agents reach". Needs the Library spec's decision first. |
