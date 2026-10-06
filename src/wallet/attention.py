@@ -15,6 +15,9 @@ LiveKind = Literal[
 LiveSeverity = Literal["urgent", "warning"]
 NoticeSeverity = Literal["urgent", "warning", "info"]
 ReconciliationStatus = Literal["current", "delayed", "halted"]
+ScanFailure = Literal[
+    "provider_refused_range", "provider_capacity_insufficient", "provider_unavailable", "not_configured", "other"
+]
 
 NoticeWorkflow = Literal["condition", "investigation", "activity"]
 

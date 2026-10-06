@@ -183,13 +183,23 @@ def test_release_uses_chain_time_not_wall_clock(env):
 
 
 def test_unresolved_purchase_alerts_after_threshold(env):
+    chain = env["chain"]
     _run(env)
     purchase = _signed(env)
     _run(env)
     assert not _notices(env, "purchase.unresolved:")
-    _run(env, now=datetime.now(UTC) + timedelta(minutes=16))
+    later = datetime.now(UTC) + timedelta(minutes=16)
+    chain.add_block(chain.finalized + 1, timestamp=int(later.timestamp()))
+    _run(env, now=later)
     notices = _notices(env, f"purchase.unresolved:{purchase['id']}")
     assert len(notices) == 1
+
+
+def test_no_unresolved_alert_while_the_scan_has_not_covered_the_alert_window(env):
+    _run(env)
+    _signed(env)
+    _run(env, now=datetime.now(UTC) + timedelta(minutes=16))
+    assert not _notices(env, "purchase.unresolved:")
 
 
 def test_cursor_hash_mismatch_halts_scan_until_resumed(env):
@@ -887,3 +897,198 @@ def test_reconciler_checks_chain_id_8453_for_a_base_wallet(env):
     row = _rows(env, "SELECT * FROM wallets WHERE id = :i", i=wallet["id"])[0]
     assert row["scan_halted_reason"] is None
     assert {"wallet_id": wallet["id"], "error": "RPC for base points at chain 84532"} in report.failures
+
+
+class CappedRpc:
+    def __init__(self, finalized, cap=None, refusal=(413, -32614, "eth_getLogs is limited to a 500 range")):
+        self.finalized = finalized
+        self.cap = cap
+        self.refusal = refusal
+        self.failing_status = None
+        self.log_ranges: list[tuple[int, int]] = []
+
+    def client(self):
+        import httpx
+
+        from src.wallet.chain import ChainClient
+
+        return ChainClient("https://rpc.example", transport=httpx.MockTransport(self._handle))
+
+    def _block(self, number):
+        return {
+            "number": hex(number),
+            "hash": "0x" + f"{number:064x}",
+            "parentHash": "0x" + "00" * 32,
+            "timestamp": "0x0",
+        }
+
+    def _handle(self, request):
+        import json
+
+        import httpx
+        from eth_abi import encode
+
+        body = json.loads(request.content)
+        method, params = body["method"], body["params"]
+
+        def ok(result):
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+
+        if method == "eth_chainId":
+            return ok(hex(84532))
+        if method == "eth_getBlockByNumber":
+            tag = params[0]
+            return ok(self._block(self.finalized if tag == "finalized" else int(tag, 16)))
+        if method == "eth_call":
+            return ok("0x" + encode(["uint256"], [10**12]).hex())
+        if method == "eth_getLogs":
+            start, end = int(params[0]["fromBlock"], 16), int(params[0]["toBlock"], 16)
+            self.log_ranges.append((start, end))
+            if self.failing_status is not None:
+                return httpx.Response(self.failing_status, text="unavailable")
+            if self.cap is not None and end - start + 1 > self.cap:
+                status, code, message = self.refusal
+                return httpx.Response(
+                    status, json={"jsonrpc": "2.0", "id": body["id"], "error": {"code": code, "message": message}}
+                )
+            return ok([])
+        raise AssertionError(method)
+
+
+def _run_rpc(rpc, now=None):
+    from src.wallet.reconcile import reconcile_once
+
+    return reconcile_once(now or datetime.now(UTC), lambda network: rpc.client())
+
+
+def test_a_provider_capping_at_500_blocks_still_advances(env):
+    rpc = CappedRpc(finalized=1_000, cap=500)
+    _run_rpc(rpc)
+    assert _wallet(env)["scan_cursor_block"] == 1_000
+    rpc.finalized = 1_000 + 1_200
+    report = _run_rpc(rpc)
+    assert report.failures == []
+    assert _wallet(env)["scan_cursor_block"] == 2_200
+    assert max(end - start + 1 for start, end in rpc.log_ranges) <= 500
+
+
+def test_a_provider_capping_at_10_blocks_is_found_by_halving(env):
+    rpc = CappedRpc(finalized=1_000, cap=10, refusal=(400, -32600, "up to a 10 block range"))
+    _run_rpc(rpc)
+    rpc.finalized = 1_000 + 50
+    report = _run_rpc(rpc)
+    assert report.failures == []
+    assert _wallet(env)["scan_cursor_block"] == 1_050
+    assert _wallet(env)["scan_failure"] is None
+
+
+def test_a_provider_refusing_even_one_block_is_reported_as_a_range_refusal(env):
+    rpc = CappedRpc(finalized=1_000, cap=0)
+    _run_rpc(rpc)
+    rpc.finalized = 1_100
+    report = _run_rpc(rpc)
+    assert [f["wallet_id"] for f in report.failures] == [env["wallet"]["id"]]
+    assert _wallet(env)["scan_cursor_block"] == 1_000
+    assert _wallet(env)["scan_failure"] == "provider_refused_range"
+
+
+def test_a_genuine_provider_outage_is_not_retried_with_smaller_ranges(env):
+    rpc = CappedRpc(finalized=1_000)
+    _run_rpc(rpc)
+    rpc.finalized = 1_100
+    rpc.failing_status = 503
+    rpc.log_ranges.clear()
+    now = datetime.now(UTC)
+    report = _run_rpc(rpc, now=now)
+    assert report.failures == [{"wallet_id": env["wallet"]["id"], "error": "eth_getLogs: HTTPStatusError"}]
+    assert len(rpc.log_ranges) == 1
+    wallet = _wallet(env)
+    assert wallet["scan_failure"] == "provider_unavailable"
+    assert wallet["scan_failed_at"] == now
+
+    rpc.failing_status = None
+    assert _run_rpc(rpc).failures == []
+    wallet = _wallet(env)
+    assert wallet["scan_failure"] is None
+    assert wallet["scan_failed_at"] is None
+
+
+def test_a_provider_too_small_to_catch_up_is_capacity_insufficient_but_keeps_progress(env):
+    rpc = CappedRpc(finalized=1_000, cap=1)
+    _run_rpc(rpc)
+    rpc.finalized = 1_100
+    report = _run_rpc(rpc)
+    assert [f["wallet_id"] for f in report.failures] == [env["wallet"]["id"]]
+    wallet = _wallet(env)
+    assert wallet["scan_cursor_block"] == 1_010
+    assert wallet["scan_failure"] == "provider_capacity_insufficient"
+
+
+def test_failed_at_keeps_the_first_failure_of_a_streak(env):
+    rpc = CappedRpc(finalized=1_000)
+    _run_rpc(rpc)
+    rpc.finalized = 1_100
+    rpc.failing_status = 503
+    first = datetime.now(UTC)
+    _run_rpc(rpc, now=first)
+    _run_rpc(rpc, now=first + timedelta(minutes=5))
+    assert _wallet(env)["scan_failed_at"] == first
+
+
+def test_a_failure_is_not_recorded_over_a_cursor_another_run_moved(env):
+    env["repo"].record_scan_failure(env["wallet"]["id"], "provider_unavailable", datetime.now(UTC), 999, "0xdead")
+    assert _wallet(env)["scan_failure"] is None
+
+
+def test_settlement_runs_from_windows_committed_before_a_provider_failure(env, monkeypatch):
+    from src.wallet import reconcile
+
+    monkeypatch.setattr(reconcile, "MAX_SCAN_BLOCKS", 5)
+    chain = env["chain"]
+    _run(env)
+    start = _wallet(env)["scan_cursor_block"]
+    purchase = _signed(env)
+    tx = _tx()
+    chain.emit("authorization_used", start + 2, tx, 0, nonce=purchase["nonce"])
+    chain.emit("transfer_out", start + 2, tx, 1, counterparty=PAY_TO, amount=USD)
+    for number in range(start + 1, start + 21):
+        if number not in chain.blocks:
+            chain.add_block(number)
+    real_events = chain.events
+    calls = []
+
+    def flaky(*args, **kwargs):
+        calls.append(1)
+        if len(calls) > 1:
+            raise reconcile.ChainUnavailable("eth_getLogs: HTTPStatusError")
+        return real_events(*args, **kwargs)
+
+    monkeypatch.setattr(chain, "events", flaky)
+    report = _run(env)
+    assert report.settled == 1
+    assert env["repo"].get_purchase(purchase["id"])["state"] == "settled"
+    wallet = _wallet(env)
+    assert wallet["scan_cursor_block"] == start + 5
+    assert wallet["scan_failure"] == "provider_unavailable"
+
+
+def test_a_concurrent_cursor_move_is_contention_not_a_provider_failure(env, monkeypatch):
+    chain = env["chain"]
+    _run(env)
+    chain.add_block(chain.finalized + 3)
+    monkeypatch.setattr(type(env["repo"]), "ingest_scan", lambda self, **kwargs: None)
+    report = _run(env)
+    assert report.failures == [{"wallet_id": env["wallet"]["id"], "error": "scan cursor moved concurrently"}]
+    assert _wallet(env)["scan_failure"] is None
+
+
+def test_a_cursor_far_behind_catches_up_across_runs(env):
+    rpc = CappedRpc(finalized=1_000, cap=500)
+    _run_rpc(rpc)
+    rpc.finalized = 1_000 + 34_544
+    runs = 0
+    while _wallet(env)["scan_cursor_block"] < rpc.finalized:
+        assert _run_rpc(rpc).failures == []
+        runs += 1
+        assert runs <= 7
+    assert runs == 7

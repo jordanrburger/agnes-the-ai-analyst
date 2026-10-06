@@ -1575,10 +1575,25 @@ class WalletPgRepository:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
-                    "UPDATE wallets SET scan_checked_at = :now WHERE id = :id AND scan_halted_reason IS NULL"
+                    "UPDATE wallets SET scan_checked_at = :now, scan_failure = NULL, scan_failed_at = NULL"
+                    " WHERE id = :id AND scan_halted_reason IS NULL"
                     " AND scan_cursor_block = :b AND scan_cursor_hash = :h"
                 ),
                 {"now": now, "id": wallet_id, "b": block_number, "h": block_hash},
+            )
+        return result.rowcount == 1
+
+    def record_scan_failure(
+        self, wallet_id: str, code: str, now: datetime, block_number: int | None, block_hash: str | None
+    ) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE wallets SET scan_failure = :code, scan_failed_at = COALESCE(scan_failed_at, :now)"
+                    " WHERE id = :id AND scan_cursor_block IS NOT DISTINCT FROM :b"
+                    " AND scan_cursor_hash IS NOT DISTINCT FROM CAST(:h AS varchar)"
+                ),
+                {"code": code, "now": now, "id": wallet_id, "b": block_number, "h": block_hash},
             )
         return result.rowcount == 1
 
@@ -1654,7 +1669,8 @@ class WalletPgRepository:
             conn.execute(
                 sa.text(
                     "UPDATE wallets SET scan_cursor_block = :b, scan_cursor_hash = :h, scan_cursor_time = :t,"
-                    " updated_at = CURRENT_TIMESTAMP, scan_checked_at = COALESCE(:now, CURRENT_TIMESTAMP) WHERE id = :id"
+                    " updated_at = CURRENT_TIMESTAMP, scan_checked_at = COALESCE(:now, CURRENT_TIMESTAMP),"
+                    " scan_failure = NULL, scan_failed_at = NULL WHERE id = :id"
                 ),
                 {"b": to_block, "h": to_hash, "t": to_time, "now": now, "id": wallet_id},
             )
