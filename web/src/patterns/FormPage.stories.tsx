@@ -105,6 +105,7 @@ function PackageSettingsPage({
 const meta = {
   title: 'Archetypes/FormPage',
   component: PackageSettingsPage,
+  parameters: { chrome: 'admin' },
   args: {
     query: loaded(PACKAGE_SETTINGS),
     onSaveGeneral: fn(() => Promise.resolve()),

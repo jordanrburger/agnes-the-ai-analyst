@@ -37,7 +37,15 @@ function StatusBadge({ status }: { status: PackageStatus }) {
 }
 
 const COLUMNS: Column<PackageRow>[] = [
-  { id: 'name', header: 'Name', cell: (row) => <a href="#">{row.name}</a> },
+  {
+    id: 'name',
+    header: 'Name',
+    cell: (row) => (
+      <a className="index-page__name" href="#">
+        {row.name}
+      </a>
+    ),
+  },
   { id: 'owner', header: 'Owner', cell: (row) => row.owner },
   { id: 'tables', header: 'Tables', className: 'num', headClassName: 'num', cell: (r) => r.tables },
   { id: 'status', header: 'Status', cell: (row) => <StatusBadge status={row.status} /> },
@@ -163,6 +171,7 @@ function PackagesIndex({
 const meta = {
   title: 'Archetypes/IndexPage',
   component: PackagesIndex,
+  parameters: { chrome: 'admin' },
   args: {
     query: loaded(PACKAGES),
     onCreate: fn(),

@@ -165,6 +165,7 @@ function PackageDetailPage({
 const meta = {
   title: 'Archetypes/DetailPage',
   component: PackageDetailPage,
+  parameters: { chrome: 'admin' },
   args: {
     query: loaded(PACKAGE_DETAIL),
     onEdit: fn(),

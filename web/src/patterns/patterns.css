@@ -142,13 +142,13 @@
   vertical-align: middle;
 }
 
-.index-page .data-table tbody td:first-child a {
+.index-page .data-table .index-page__name {
   color: var(--ds-primary);
   font-weight: 600;
   text-decoration: none;
 }
 
-.index-page .data-table tbody td:first-child a:hover {
+.index-page .data-table .index-page__name:hover {
   text-decoration: underline;
   text-underline-offset: 2px;
 }

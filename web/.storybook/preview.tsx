@@ -53,7 +53,11 @@ const WithShell: Decorator = (Story, context) => {
   )
   return (
     <QueryClientProvider client={queryClient}>
-      <div className="container container--full">
+      <div
+        className={
+          context.parameters.chrome === 'admin' ? 'container container--full' : 'container'
+        }
+      >
         <main id="main-content">
           <div id="agnes-spa">
             <RouterContextProvider router={router}>

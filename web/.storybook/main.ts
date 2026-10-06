@@ -9,6 +9,7 @@ const config: StorybookConfig = {
   },
   staticDirs: ['./public'],
   core: { disableTelemetry: true, enableCrashReports: false, disableWhatsNewNotifications: true },
+  features: { sidebarOnboardingChecklist: false },
   docs: { defaultName: 'Docs' },
 }
 
