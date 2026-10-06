@@ -1,8 +1,15 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+import json
+import time
 from urllib.parse import parse_qs, urlparse
 
+import httpx
 import pytest
+from authlib.jose import JsonWebKey, jwt
 
 from app.auth.providers import google_data_oauth as google_oauth
 from connectors.mcp.oauth_client import TokenSet, _token_set_from_response
@@ -75,17 +82,235 @@ def test_token_response_keeps_id_token():
     assert TokenSet("at", None, None, None).id_token is None
 
 
-def test_id_token_claims_verifies_against_client_id(monkeypatch, google_env):
-    seen = {}
+def _rsa_key(kid: str):
+    return JsonWebKey.generate_key("RSA", 2048, {"kid": kid}, is_private=True)
 
-    def fake_verify(token, request, audience=None):
-        seen["token"], seen["audience"] = token, audience
-        return {"sub": "123", "email": "u@example.com", "email_verified": True, "iss": "https://accounts.google.com"}
 
-    monkeypatch.setattr("google.oauth2.id_token.verify_oauth2_token", fake_verify)
-    claims = google_oauth.id_token_claims(TokenSet("at", "rt", 3600, None, id_token="jwt"))
-    assert claims == {"sub": "123", "email": "u@example.com", "email_verified": True}
-    assert seen == {"token": "jwt", "audience": "cid.apps.example.com"}
+@pytest.fixture(scope="module")
+def signing_keys():
+    return {"k1": _rsa_key("k1"), "k2": _rsa_key("k2"), "rogue": _rsa_key("k1")}
+
+
+def _jwks(*keys) -> dict:
+    return {"keys": [{**key.as_dict(is_private=False), "alg": "RS256", "use": "sig"} for key in keys]}
+
+
+def _id_token(key, **overrides) -> str:
+    now = int(time.time())
+    payload = {
+        "iss": "https://accounts.google.com",
+        "aud": "cid.apps.example.com",
+        "sub": "123",
+        "email": "u@example.com",
+        "email_verified": True,
+        "iat": now,
+        "exp": now + 3600,
+        **overrides,
+    }
+    payload = {k: v for k, v in payload.items() if v is not None}
+    return jwt.encode({"alg": "RS256", "kid": key.kid}, payload, key).decode()
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def jwks_source(monkeypatch, signing_keys):
+    clock = _Clock()
+    source = {"docs": [_jwks(signing_keys["k1"])], "fetches": 0, "clock": clock}
+
+    def fetch():
+        source["fetches"] += 1
+        docs = source["docs"]
+        return docs[min(source["fetches"], len(docs)) - 1]
+
+    monkeypatch.setattr(google_oauth, "_fetch_google_jwks", fetch)
+    monkeypatch.setattr(google_oauth, "_clock", clock)
+    monkeypatch.setattr(google_oauth, "_jwks_state", {"doc": None, "fetched_at": 0.0})
+    return source
+
+
+def _claims(token: str) -> dict:
+    return google_oauth.id_token_claims(TokenSet("at", "rt", 3600, None, id_token=token))
+
+
+def _refusal(token: str) -> SourceAccessRefusal:
+    with pytest.raises(SourceAccessRefusal) as exc:
+        _claims(token)
+    assert exc.value.reason == "source_unavailable"
+    return exc.value
+
+
+def test_id_token_claims_returns_verified_identity(google_env, jwks_source, signing_keys):
+    assert _claims(_id_token(signing_keys["k1"])) == {"sub": "123", "email": "u@example.com", "email_verified": True}
+    assert jwks_source["fetches"] == 1
+
+
+def test_id_token_claims_accepts_bare_issuer(google_env, jwks_source, signing_keys):
+    assert _claims(_id_token(signing_keys["k1"], iss="accounts.google.com"))["sub"] == "123"
+
+
+def test_id_token_claims_unverified_email_is_reported_false(google_env, jwks_source, signing_keys):
+    claims = _claims(_id_token(signing_keys["k1"], email_verified="true"))
+    assert claims["email_verified"] is False
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"aud": "someone-else.apps.example.com"},
+        {"iss": "https://evil.example.com"},
+        {"iss": None},
+        {"exp": int(time.time()) - 10, "iat": int(time.time()) - 3700},
+        {"exp": None},
+        {"iat": int(time.time()) + 600},
+    ],
+    ids=["wrong-audience", "wrong-issuer", "no-issuer", "expired", "no-expiry", "issued-in-future"],
+)
+def test_id_token_claims_refuses_invalid_claims(google_env, jwks_source, signing_keys, overrides):
+    refusal = _refusal(_id_token(signing_keys["k1"], **overrides))
+    assert refusal.hint == "Google's identity token could not be verified. Retry connecting."
+
+
+def test_id_token_claims_refuses_bad_signature(google_env, jwks_source, signing_keys):
+    refusal = _refusal(_id_token(signing_keys["rogue"]))
+    assert refusal.hint == "Google's identity token could not be verified. Retry connecting."
+
+
+def test_id_token_claims_refuses_tampered_payload(google_env, jwks_source, signing_keys):
+    header, _, signature = _id_token(signing_keys["k1"]).split(".")
+    _, forged, _ = _id_token(signing_keys["k1"], sub="999").split(".")
+    _refusal(f"{header}.{forged}.{signature}")
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def test_id_token_claims_refuses_hmac_token_signed_with_public_key(google_env, jwks_source, signing_keys):
+    public_pem = signing_keys["k1"].as_pem(is_private=False)
+    now = int(time.time())
+    header = _b64(json.dumps({"alg": "HS256", "kid": "k1"}).encode())
+    payload = _b64(
+        json.dumps(
+            {
+                "iss": "https://accounts.google.com",
+                "aud": "cid.apps.example.com",
+                "sub": "1",
+                "iat": now,
+                "exp": now + 60,
+            }
+        ).encode()
+    )
+    signature = _b64(hmac.new(public_pem, f"{header}.{payload}".encode(), hashlib.sha256).digest())
+    _refusal(f"{header}.{payload}.{signature}")
+
+
+def test_id_token_claims_refuses_garbage(google_env, jwks_source):
+    _refusal("not-a-jwt")
+
+
+def test_unknown_kid_refetches_once(google_env, jwks_source, signing_keys):
+    jwks_source["docs"] = [_jwks(signing_keys["k1"]), _jwks(signing_keys["k1"], signing_keys["k2"])]
+    _claims(_id_token(signing_keys["k1"]))
+    jwks_source["clock"].now += google_oauth._JWKS_MIN_REFETCH_SEC
+    assert _claims(_id_token(signing_keys["k2"]))["sub"] == "123"
+    assert jwks_source["fetches"] == 2
+    _claims(_id_token(signing_keys["k2"]))
+    assert jwks_source["fetches"] == 2
+
+
+def test_unknown_kid_is_refused_after_one_refetch(google_env, jwks_source, signing_keys):
+    _claims(_id_token(signing_keys["k1"]))
+    jwks_source["clock"].now += google_oauth._JWKS_MIN_REFETCH_SEC
+    _refusal(_id_token(signing_keys["k2"]))
+    assert jwks_source["fetches"] == 2
+
+
+def test_unknown_kid_refetch_is_throttled(google_env, jwks_source, signing_keys):
+    _claims(_id_token(signing_keys["k1"]))
+    _refusal(_id_token(signing_keys["k2"]))
+    _refusal(_id_token(signing_keys["k2"]))
+    assert jwks_source["fetches"] == 1
+
+
+def test_jwks_cache_expires(google_env, jwks_source, signing_keys):
+    _claims(_id_token(signing_keys["k1"]))
+    _claims(_id_token(signing_keys["k1"]))
+    assert jwks_source["fetches"] == 1
+    jwks_source["clock"].now += google_oauth._JWKS_TTL_SEC
+    _claims(_id_token(signing_keys["k1"]))
+    assert jwks_source["fetches"] == 2
+
+
+def test_jwks_fetch_failure_without_cache_refuses(monkeypatch, google_env, jwks_source, signing_keys):
+    def down():
+        raise httpx.ConnectTimeout("timed out")
+
+    monkeypatch.setattr(google_oauth, "_fetch_google_jwks", down)
+    _refusal(_id_token(signing_keys["k1"]))
+
+
+def test_jwks_fetch_failure_keeps_cached_keys(monkeypatch, google_env, jwks_source, signing_keys):
+    _claims(_id_token(signing_keys["k1"]))
+
+    def down():
+        raise httpx.ConnectTimeout("timed out")
+
+    monkeypatch.setattr(google_oauth, "_fetch_google_jwks", down)
+    jwks_source["clock"].now += google_oauth._JWKS_TTL_SEC
+    assert _claims(_id_token(signing_keys["k1"]))["sub"] == "123"
+
+
+def test_fetch_google_jwks_follows_openid_metadata(monkeypatch, signing_keys):
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        if str(request.url) == google_oauth.GOOGLE_OIDC_METADATA_URL:
+            return httpx.Response(200, json={"jwks_uri": "https://www.googleapis.com/oauth2/v3/certs"})
+        return httpx.Response(200, json=_jwks(signing_keys["k1"]))
+
+    timeouts = []
+
+    def client(*, timeout):
+        timeouts.append(timeout)
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=timeout)
+
+    monkeypatch.setattr(google_oauth, "build_oauth_http_client", client)
+    doc = google_oauth._fetch_google_jwks()
+    assert [key["kid"] for key in doc["keys"]] == ["k1"]
+    assert seen == [google_oauth.GOOGLE_OIDC_METADATA_URL, "https://www.googleapis.com/oauth2/v3/certs"]
+    assert timeouts == [google_oauth._JWKS_TIMEOUT_SEC]
+
+
+@pytest.mark.parametrize(
+    ("metadata", "jwks"),
+    [
+        ({"jwks_uri": "http://www.googleapis.com/oauth2/v3/certs"}, {"keys": [{"kid": "x"}]}),
+        ({}, {"keys": [{"kid": "x"}]}),
+        ({"jwks_uri": "https://www.googleapis.com/oauth2/v3/certs"}, {"keys": []}),
+    ],
+    ids=["plain-http-jwks-uri", "no-jwks-uri", "empty-key-set"],
+)
+def test_fetch_google_jwks_rejects_unusable_documents(monkeypatch, metadata, jwks):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == google_oauth.GOOGLE_OIDC_METADATA_URL:
+            return httpx.Response(200, json=metadata)
+        return httpx.Response(200, json=jwks)
+
+    monkeypatch.setattr(
+        google_oauth,
+        "build_oauth_http_client",
+        lambda *, timeout: httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=timeout),
+    )
+    with pytest.raises(ValueError):
+        google_oauth._fetch_google_jwks()
 
 
 def test_id_token_claims_refuses_without_id_token(google_env):
@@ -94,20 +319,9 @@ def test_id_token_claims_refuses_without_id_token(google_env):
     assert exc.value.reason == "source_unavailable"
 
 
-def test_id_token_claims_refuses_on_verification_failure(monkeypatch, google_env):
-    def boom(*a, **k):
-        raise ValueError("Token has wrong audience")
-
-    monkeypatch.setattr("google.oauth2.id_token.verify_oauth2_token", boom)
-    with pytest.raises(SourceAccessRefusal) as exc:
-        google_oauth.id_token_claims(TokenSet("at", "rt", 3600, None, id_token="jwt"))
-    assert exc.value.reason == "source_unavailable"
-
-
-def test_id_token_claims_refuses_without_subject(monkeypatch, google_env):
-    monkeypatch.setattr("google.oauth2.id_token.verify_oauth2_token", lambda *a, **k: {"email": "u@example.com"})
-    with pytest.raises(SourceAccessRefusal):
-        google_oauth.id_token_claims(TokenSet("at", "rt", 3600, None, id_token="jwt"))
+def test_id_token_claims_refuses_without_subject(google_env, jwks_source, signing_keys):
+    refusal = _refusal(_id_token(signing_keys["k1"], sub=None))
+    assert refusal.hint == "Google's identity token names no account. Retry connecting."
 
 
 def test_refresh_posts_to_google_with_env_client(monkeypatch, google_env):
