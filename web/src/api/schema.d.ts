@@ -19143,6 +19143,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get My Connections
+         * @description The caller's per-user MCP sources with their connection state, and the
+         *     banner a finished OAuth connect redirect carries (``connected``,
+         *     ``connect_error``, ``retry``). ``connect_error`` is a short code mapped to
+         *     fixed text; ``connected`` is honoured only when the caller holds an OAuth
+         *     connection for that source.
+         */
+        get: operations["get_my_connections_api_me_connections_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/display-name": {
         parameters: {
             query?: never;
@@ -37998,6 +38022,60 @@ export interface components {
             reason?: string | null;
             /** Scope */
             scope: string;
+        };
+        /** MyConnectBanner */
+        MyConnectBanner: {
+            /** Connect Error */
+            connect_error: string;
+            /** Connect Error Admin Fix Source */
+            connect_error_admin_fix_source: string;
+            /** Connected Name */
+            connected_name: string;
+            /** Connected Source */
+            connected_source: string;
+            /** Retry Source */
+            retry_source: string;
+        };
+        /** MyConnectionSource */
+        MyConnectionSource: {
+            /**
+             * Auth Kind
+             * @enum {string}
+             */
+            auth_kind: "oauth" | "secret";
+            /** Can Act */
+            can_act: boolean;
+            /**
+             * Connect Hint
+             * @default
+             */
+            connect_hint: string;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Has Secret */
+            has_secret: boolean;
+            /** Has Tools */
+            has_tools: boolean;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Source Has Tools */
+            source_has_tools: boolean;
+            /** Stored */
+            stored: boolean;
+            /** Transport */
+            transport?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** MyConnectionsResponse */
+        MyConnectionsResponse: {
+            banner: components["schemas"]["MyConnectBanner"];
+            /** Is Admin */
+            is_admin: boolean;
+            /** Sources */
+            sources: components["schemas"]["MyConnectionSource"][];
         };
         /** MyFeedback */
         MyFeedback: {
@@ -79206,6 +79284,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MyWatchesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_my_connections_api_me_connections_get: {
+        parameters: {
+            query?: {
+                connected?: string;
+                connect_error?: string;
+                retry?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyConnectionsResponse"];
                 };
             };
             /** @description Not authenticated */
