@@ -46,9 +46,20 @@ def test_a_curator_decides_only_inside_their_domains(people):
     assert may_decide(curator, []) is False
 
 
-def test_the_type_is_offered_on_the_access_page():
+def test_the_type_is_offered_on_the_access_page(people):
     from app.resource_types import RESOURCE_TYPES, ResourceFamily, ResourceType
 
     spec = RESOURCE_TYPES[ResourceType.MEMORY_DOMAIN_CURATION]
     assert spec.family is ResourceFamily.KNOWLEDGE
     assert spec.id_format == "<memory_domain_id>"
+
+    blocks = spec.list_blocks()
+    assert len(blocks) == 1
+    resource_ids = {item["resource_id"] for item in blocks[0]["items"]}
+    assert resource_ids == {"md_finance", "md_data"}
+
+
+def test_the_scope_is_withheld():
+    from src.grant_scopes import takes_everyone_scope
+
+    assert takes_everyone_scope("memory_domain_curation") is False

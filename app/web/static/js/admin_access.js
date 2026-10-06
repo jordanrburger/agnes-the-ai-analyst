@@ -498,7 +498,13 @@
   /* Mirrors `src.grant_scopes.SCOPE_WITHHELD_TYPES` (decision 07). Kept as a
      literal rather than read off the payload because the server enforces it
      with a 422 either way; this only stops the page offering the choice. */
-  const SCOPE_WITHHELD_TYPES = new Set(["slack_channel", "table", "memory_domain", "memory_item"]);
+  const SCOPE_WITHHELD_TYPES = new Set([
+    "slack_channel",
+    "table",
+    "memory_domain",
+    "memory_item",
+    "memory_domain_curation",
+  ]);
 
   //: The resource item behind a `type:rid`, or null. Scans the overview: it
   //: is called once per applied item, and the alternative is a second index

@@ -65,7 +65,9 @@ EVERYONE_TARGET_LABEL = "Everyone (workspace)"
 #:   restrict), so revealing to everyone is the same as no restriction.
 #: - ``memory_item`` — a per-group override of an item's Required flag,
 #:   which has no meaning without a group to override for.
-SCOPE_WITHHELD_TYPES: frozenset[str] = frozenset({"slack_channel", "table", "memory_domain", "memory_item"})
+SCOPE_WITHHELD_TYPES: frozenset[str] = frozenset(
+    {"slack_channel", "table", "memory_domain", "memory_item", "memory_domain_curation"}
+)
 
 
 def takes_everyone_scope(resource_type: str) -> bool:
