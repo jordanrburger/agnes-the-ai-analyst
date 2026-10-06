@@ -179,6 +179,45 @@ class MCPCatalogResponse(BaseModel):
     entries: list[MCPCatalogEntryResponse]
 
 
+class MCPSourceCreated(BaseModel):
+    id: str
+
+
+class IntrospectedTool(BaseModel):
+    name: str
+    description: str | None = None
+    input_schema: dict[str, Any] | None = None
+    read_only: bool | None = None
+
+
+class MCPSourceIntrospection(BaseModel):
+    tools: list[IntrospectedTool]
+
+
+class MCPSourceGrantResult(BaseModel):
+    granted: int
+    already_granted: int
+    total: int
+    admin_only: int
+    skipped_disabled: int
+
+
+class MCPOAuthClient(BaseModel):
+    source_id: str
+    issuer: str | None = None
+    client_id: str | None = None
+    has_client_secret: bool = False
+    authorization_endpoint: str | None = None
+    token_endpoint: str | None = None
+    scopes: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class MCPToolCreated(BaseModel):
+    tool_id: str
+
+
 class CreateMCPSourceRequest(BaseModel):
     name: str
     transport: str
@@ -942,7 +981,7 @@ def _mutable_tool(tool_id: str, user: dict = Depends(require_admin)) -> None:
         refuse_purchased_access_source(tool.get("source_id"), user_id=user.get("id"), surface="admin_mcp_tool")
 
 
-@router.post("/mcp-sources", status_code=201)
+@router.post("/mcp-sources", status_code=201, response_model=MCPSourceCreated)
 async def create_mcp_source(
     payload: CreateMCPSourceRequest,
     user: dict = Depends(require_admin),
@@ -1529,14 +1568,21 @@ def _oauth_redirect_uri() -> str:
     if not base:
         raise HTTPException(
             status_code=409,
-            detail="no public URL is configured for this server — required to build the OAuth "
-            "redirect_uri. Set one at /admin/server-config (Server config, server.public_url), "
-            "then retry.",
+            detail={
+                "error": "public_url_not_configured",
+                "message": "no public URL is configured for this server — required to build the OAuth "
+                "redirect_uri. Set one at /admin/server-config (Server config, server.public_url), "
+                "then retry.",
+            },
         )
     return f"{base}/api/mcp/oauth-client/callback"
 
 
-@router.post("/mcp-sources/{source_id}/oauth/register", dependencies=[Depends(_mutable_source)])
+@router.post(
+    "/mcp-sources/{source_id}/oauth/register",
+    response_model=MCPOAuthClient,
+    dependencies=[Depends(_mutable_source)],
+)
 async def register_oauth_client(
     source_id: str,
     payload: OAuthRegisterRequest | None = None,
@@ -1552,6 +1598,7 @@ async def register_oauth_client(
 
     from connectors.mcp.client import exc_summary as _exc_summary
     from connectors.mcp.oauth_client import (
+        ManualClientRequired,
         OAuthDiscoveryError,
         best_effort_revoke_registration,
         build_oauth_http_client,
@@ -1632,6 +1679,7 @@ async def register_oauth_client(
             "error": "oauth_discovery_failed",
             "message": f"oauth_discovery_failed: {_exc_summary(exc)}",
             "redirect_uri": redirect_uri,
+            "manual_client": isinstance(exc, ManualClientRequired),
         }
         if as_metadata:
             for key in ("authorization_endpoint", "token_endpoint", "issuer"):
@@ -1777,7 +1825,11 @@ async def register_oauth_client(
     return _serialize_oauth_client(fresh) if fresh else {"source_id": source_id}
 
 
-@router.put("/mcp-sources/{source_id}/oauth/client", dependencies=[Depends(_mutable_source)])
+@router.put(
+    "/mcp-sources/{source_id}/oauth/client",
+    response_model=MCPOAuthClient,
+    dependencies=[Depends(_mutable_source)],
+)
 async def set_oauth_client_config(
     source_id: str,
     payload: OAuthClientConfigRequest,
@@ -2053,7 +2105,11 @@ async def preview_introspect_mcp_source(
     return {"tools": tools}
 
 
-@router.post("/mcp-sources/{source_id}/introspect", dependencies=[Depends(_mutable_source)])
+@router.post(
+    "/mcp-sources/{source_id}/introspect",
+    response_model=MCPSourceIntrospection,
+    dependencies=[Depends(_mutable_source)],
+)
 async def introspect_mcp_source(
     source_id: str,
     user: dict = Depends(require_admin),
@@ -2338,7 +2394,7 @@ def _refuse_reserved_tool_name(exposed_name: str | None) -> None:
         raise HTTPException(status_code=409, detail="tool_name_reserved")
 
 
-@router.post("/mcp-tools", status_code=201)
+@router.post("/mcp-tools", status_code=201, response_model=MCPToolCreated)
 async def create_mcp_tool(
     payload: CreateToolRequest,
     user: dict = Depends(require_admin),
@@ -2556,7 +2612,11 @@ async def delete_mcp_tool(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/mcp-sources/{source_id}/grants", dependencies=[Depends(_mutable_source)])
+@router.post(
+    "/mcp-sources/{source_id}/grants",
+    response_model=MCPSourceGrantResult,
+    dependencies=[Depends(_mutable_source)],
+)
 async def add_mcp_source_grant(
     source_id: str,
     payload: AddGrantRequest,

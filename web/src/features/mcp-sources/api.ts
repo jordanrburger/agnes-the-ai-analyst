@@ -7,45 +7,49 @@ import type {
   GrantOutcome,
   Group,
   MCPSource,
+  MCPSourceGrantResult,
+  MCPSourceIntrospection,
   OAuthClientConfigRequest,
   OAuthDiscoveryDetail,
   UpdateMCPSourceRequest,
 } from './types'
 
-const asRecord = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {}
-
-const asString = (value: unknown): string => (typeof value === 'string' ? value : '')
-
-const asNumber = (value: unknown): number => (typeof value === 'number' ? value : 0)
-
-export function toDiscoveredTools(response: unknown): DiscoveredTool[] {
-  const tools = asRecord(response).tools
-  if (!Array.isArray(tools)) return []
-  return tools.flatMap((item) => {
-    const tool = asRecord(item)
-    const name = asString(tool.name)
-    if (!name) return []
-    const schema = tool.input_schema
-    return [
-      {
-        name,
-        description: asString(tool.description) || null,
-        inputSchema: schema !== null && typeof schema === 'object' ? asRecord(schema) : null,
-        readOnly: tool.read_only === true,
-      },
-    ]
-  })
+export function toDiscoveredTools(response: MCPSourceIntrospection): DiscoveredTool[] {
+  return response.tools.map((tool) => ({
+    name: tool.name,
+    description: tool.description || null,
+    inputSchema: tool.input_schema ?? null,
+    readOnly: tool.read_only === true,
+  }))
 }
 
-export function toGrantOutcome(response: unknown): GrantOutcome {
-  const body = asRecord(response)
+export function toGrantOutcome(response: MCPSourceGrantResult): GrantOutcome {
   return {
-    granted: asNumber(body.granted),
-    alreadyGranted: asNumber(body.already_granted),
-    total: asNumber(body.total),
-    adminOnly: asNumber(body.admin_only),
+    granted: response.granted,
+    alreadyGranted: response.already_granted,
+    total: response.total,
+    adminOnly: response.admin_only,
   }
+}
+
+interface ErrorDetail {
+  error?: string
+  message?: string
+  manual_client?: boolean
+  authorization_endpoint?: string
+  token_endpoint?: string
+  issuer?: string
+  redirect_uri?: string
+}
+
+function errorDetail(error: unknown): ErrorDetail {
+  if (!(error instanceof ApiError)) return {}
+  const { detail } = error
+  return detail !== null && typeof detail === 'object' ? (detail as ErrorDetail) : {}
+}
+
+export function isPublicUrlMissing(error: unknown): boolean {
+  return errorDetail(error).error === 'public_url_not_configured'
 }
 
 const DISCOVERY_PREFIX = /^oauth_discovery_failed:\s*(OAuthDiscoveryError:\s*)?/
@@ -66,25 +70,20 @@ export function connectionReason(raw: string): string {
 }
 
 export function errorMessage(error: unknown, fallback: string): string {
-  if (error instanceof ApiError) {
-    const detail = asRecord(error.detail)
-    const message = asString(detail.message)
-    if (message) return message.replace(DISCOVERY_PREFIX, '').replace(API_HINT, '')
-  }
+  const { message } = errorDetail(error)
+  if (message) return message.replace(DISCOVERY_PREFIX, '').replace(API_HINT, '')
   return error instanceof Error && error.message ? error.message : fallback
 }
 
 export function oauthDiscoveryDetail(error: unknown): OAuthDiscoveryDetail | null {
-  if (!(error instanceof ApiError)) return null
-  const detail = asRecord(error.detail)
-  const raw = asString(detail.message) || error.message
-  if (!raw.includes('oauth/client')) return null
+  const detail = errorDetail(error)
+  if (detail.manual_client !== true) return null
   return {
-    message: errorMessage(error, raw),
-    authorizationEndpoint: asString(detail.authorization_endpoint),
-    tokenEndpoint: asString(detail.token_endpoint),
-    issuer: asString(detail.issuer),
-    redirectUri: asString(detail.redirect_uri),
+    message: errorMessage(error, 'The server does not support automatic client registration.'),
+    authorizationEndpoint: detail.authorization_endpoint ?? '',
+    tokenEndpoint: detail.token_endpoint ?? '',
+    issuer: detail.issuer ?? '',
+    redirectUri: detail.redirect_uri ?? '',
   }
 }
 
@@ -103,8 +102,7 @@ export function mcpSourcesApi(api: ApiClient) {
     catalog: async (): Promise<CatalogEntry[]> =>
       (await unwrap(api.GET('/api/admin/mcp-catalog'))).entries,
     create: async (body: CreateMCPSourceRequest): Promise<string> => {
-      const created = asRecord(await unwrap(api.POST('/api/admin/mcp-sources', { body })))
-      const id = asString(created.id)
+      const { id } = await unwrap(api.POST('/api/admin/mcp-sources', { body }))
       if (!id) throw new Error('The server created the source but did not return its id.')
       return id
     },

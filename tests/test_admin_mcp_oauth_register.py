@@ -155,6 +155,7 @@ def test_register_409_without_public_url(seeded_app, monkeypatch):
     source_id = _seed_oauth_source()
     r = seeded_app["client"].post(f"/api/admin/mcp-sources/{source_id}/oauth/register", headers=_hdr(seeded_app))
     assert r.status_code == 409
+    assert r.json()["detail"]["error"] == "public_url_not_configured"
 
 
 def test_register_success_persists_row_and_never_echoes_secret(seeded_app, monkeypatch):
@@ -196,6 +197,7 @@ def test_register_pkce_fail_closed_returns_502(seeded_app, monkeypatch):
     r = seeded_app["client"].post(f"/api/admin/mcp-sources/{source_id}/oauth/register", headers=_hdr(seeded_app))
     assert r.status_code == 502
     assert "S256" in r.json()["detail"]["message"]
+    assert r.json()["detail"]["manual_client"] is False
 
 
 def test_register_no_dcr_support_returns_discovered_endpoints(seeded_app, monkeypatch):
@@ -219,6 +221,7 @@ def test_register_no_dcr_support_returns_discovered_endpoints(seeded_app, monkey
     assert r.status_code == 502
     detail = r.json()["detail"]
     assert "registration_endpoint" in detail["message"]
+    assert detail["manual_client"] is True
     assert detail["authorization_endpoint"] == _AS_METADATA["authorization_endpoint"]
     assert detail["token_endpoint"] == _AS_METADATA["token_endpoint"]
     assert detail["issuer"] == _AS_METADATA["issuer"]

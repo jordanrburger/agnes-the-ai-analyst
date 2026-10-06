@@ -35980,6 +35980,19 @@ export interface components {
             /** Installed */
             installed: boolean;
         };
+        /** IntrospectedTool */
+        IntrospectedTool: {
+            /** Description */
+            description?: string | null;
+            /** Input Schema */
+            input_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /** Name */
+            name: string;
+            /** Read Only */
+            read_only?: boolean | null;
+        };
         /** InventoryDomain */
         InventoryDomain: {
             /** Description */
@@ -36960,6 +36973,53 @@ export interface components {
             /** Entries */
             entries: components["schemas"]["MCPCatalogEntryResponse"][];
         };
+        /** MCPOAuthClient */
+        MCPOAuthClient: {
+            /** Authorization Endpoint */
+            authorization_endpoint?: string | null;
+            /** Client Id */
+            client_id?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Has Client Secret
+             * @default false
+             */
+            has_client_secret: boolean;
+            /** Issuer */
+            issuer?: string | null;
+            /** Scopes */
+            scopes?: string | null;
+            /** Source Id */
+            source_id: string;
+            /** Token Endpoint */
+            token_endpoint?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** MCPSourceCreated */
+        MCPSourceCreated: {
+            /** Id */
+            id: string;
+        };
+        /** MCPSourceGrantResult */
+        MCPSourceGrantResult: {
+            /** Admin Only */
+            admin_only: number;
+            /** Already Granted */
+            already_granted: number;
+            /** Granted */
+            granted: number;
+            /** Skipped Disabled */
+            skipped_disabled: number;
+            /** Total */
+            total: number;
+        };
+        /** MCPSourceIntrospection */
+        MCPSourceIntrospection: {
+            /** Tools */
+            tools: components["schemas"]["IntrospectedTool"][];
+        };
         /**
          * MCPSourceSummary
          * @description ``_serialize_source``'s shape, exactly — used as the list/update
@@ -37039,6 +37099,11 @@ export interface components {
             url_policy_verdict?: components["schemas"]["UrlPolicyVerdict"] | null;
             /** Vault Secret Updated At */
             vault_secret_updated_at?: string | null;
+        };
+        /** MCPToolCreated */
+        MCPToolCreated: {
+            /** Tool Id */
+            tool_id: string;
         };
         /**
          * MCPToolDetail
@@ -52026,7 +52091,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPSourceCreated"];
                 };
             };
             /** @description Not authenticated */
@@ -52365,7 +52430,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPSourceGrantResult"];
                 };
             };
             /** @description Not authenticated */
@@ -52458,7 +52523,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPSourceIntrospection"];
                 };
             };
             /** @description Not authenticated */
@@ -52560,7 +52625,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPOAuthClient"];
                 };
             };
             /** @description Not authenticated */
@@ -52611,7 +52676,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPOAuthClient"];
                 };
             };
             /** @description Not authenticated */
@@ -52848,7 +52913,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPToolCreated"];
                 };
             };
             /** @description Not authenticated */

@@ -1,6 +1,12 @@
 import { useCallback, useRef, useState } from 'react'
 import { ApiError } from '../../api/errors'
-import { connectionReason, errorMessage, oauthDiscoveryDetail, type McpSourcesApi } from './api'
+import {
+  connectionReason,
+  errorMessage,
+  isPublicUrlMissing,
+  oauthDiscoveryDetail,
+  type McpSourcesApi,
+} from './api'
 import { alternativeName, catalogSourceName } from './catalog'
 import type {
   CatalogEntry,
@@ -252,7 +258,7 @@ export function useConnectFlow({ client, brand, notify, onChanged, onClose }: Co
             const reason = withoutTrailingDot(errorMessage(e, 'unknown error'))
             const failure = `${entry.name}'s OAuth client could not be created: ${reason}. Press Set up sign-in to retry, or Remove and close to delete the incomplete source.`
             setPhase({ kind: 'form', entry, failure })
-            showError(failure, reason.includes('server.public_url') ? SERVER_CONFIG_LINK : null)
+            showError(failure, isPublicUrlMissing(e) ? SERVER_CONFIG_LINK : null)
             return
           }
           if (stale()) return
