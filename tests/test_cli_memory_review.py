@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+import json
+
+from tests._cli import CliRunner
+
+
+class _Resp:
+    def __init__(self, status_code, body):
+        self.status_code = status_code
+        self._body = body
+        self.text = json.dumps(body)
+
+    def json(self):
+        return self._body
+
+
+PROPOSAL = {
+    "id": "prop_1",
+    "action": "create",
+    "target_id": None,
+    "status": "unverified",
+    "subject": "definition of bench",
+    "title": "definition of bench",
+    "statement": "Bench means the is_bench flag.",
+    "audience": "all",
+    "domain_ids": ["md_finance"],
+    "conflict_item_ids": [],
+    "support_distinct_users": 2,
+    "directive_findings": [],
+    "policy_decision": None,
+    "decided_by": None,
+    "decided_at": None,
+    "decision_note": None,
+    "created_at": "2026-10-06T10:00:00+00:00",
+    "evidence": [],
+}
+
+
+def test_proposals_list_calls_the_api(monkeypatch):
+    from cli.commands import memory_admin
+
+    calls = []
+    monkeypatch.setattr(
+        memory_admin,
+        "api_get",
+        lambda path, params=None: calls.append((path, params)) or _Resp(200, {"proposals": [PROPOSAL]}),
+    )
+    result = CliRunner().invoke(memory_admin.memory_admin_app, ["proposals", "list", "--status", "unverified"])
+    assert result.exit_code == 0, result.output
+    assert calls == [("/api/memory/proposals", {"limit": 50, "status": "unverified"})]
+    assert "prop_1" in result.output and "definition of bench" in result.output
+
+
+def test_proposals_approve_sends_the_decision_and_edits(monkeypatch):
+    from cli.commands import memory_admin
+
+    sent = []
+    monkeypatch.setattr(
+        memory_admin,
+        "api_patch",
+        lambda path, json=None: (
+            sent.append((path, json))
+            or _Resp(200, {"proposal": {**PROPOSAL, "status": "applied"}, "item": {"id": "mem_1"}})
+        ),
+    )
+    result = CliRunner().invoke(
+        memory_admin.memory_admin_app,
+        [
+            "proposals",
+            "approve",
+            "prop_1",
+            "--statement",
+            "Bench is the is_bench flag.",
+            "--domain",
+            "md_data",
+            "--yes",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert sent == [
+        (
+            "/api/memory/proposals/prop_1",
+            {"decision": "approve", "statement": "Bench is the is_bench flag.", "domain_ids": ["md_data"]},
+        )
+    ]
+    assert "mem_1" in result.output
+
+
+def test_proposals_reject_needs_confirmation(monkeypatch):
+    from cli.commands import memory_admin
+
+    monkeypatch.setattr(memory_admin, "api_patch", lambda *_a, **_k: _Resp(200, {"proposal": PROPOSAL, "item": None}))
+    result = CliRunner().invoke(memory_admin.memory_admin_app, ["proposals", "reject", "prop_1"], input="n\n")
+    assert result.exit_code != 0
+
+
+def test_a_conflict_is_reported(monkeypatch):
+    from cli.commands import memory_admin
+
+    monkeypatch.setattr(
+        memory_admin, "api_patch", lambda *_a, **_k: _Resp(409, {"detail": {"error": "proposal_not_open"}})
+    )
+    result = CliRunner().invoke(memory_admin.memory_admin_app, ["proposals", "approve", "prop_1", "--yes"])
+    assert result.exit_code != 0
+    assert "proposal_not_open" in result.output
+
+
+def test_items_retire(monkeypatch):
+    from cli.commands import memory_admin
+
+    sent = []
+    monkeypatch.setattr(
+        memory_admin,
+        "api_post",
+        lambda path, json=None: sent.append((path, json)) or _Resp(200, {"id": "mem_1", "status": "retired"}),
+    )
+    result = CliRunner().invoke(
+        memory_admin.memory_admin_app, ["items", "retire", "mem_1", "--note", "outdated", "--yes"]
+    )
+    assert result.exit_code == 0, result.output
+    assert sent == [("/api/memory/items/mem_1/retire", {"note": "outdated"})]
