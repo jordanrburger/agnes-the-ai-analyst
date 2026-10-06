@@ -92,7 +92,7 @@ def test_the_slug_is_pinned_to_an_app_the_ticket_owner_may_reach():
     body = _route_body()
     assert "data_apps_repo().get_by_slug(slug)" in body
     assert 'app_row.get("owner_user_id") != user["id"]' in body
-    assert "is_user_admin" in body
+    assert "is_user_admin" not in body
     assert '"forbidden"' in body
 
 

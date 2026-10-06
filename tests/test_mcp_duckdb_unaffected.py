@@ -14,9 +14,9 @@ from src.repositories.mcp_sources import MCPSourceRepository
 
 _FAKE_UPSTREAM = """
 import os
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
-server = FastMCP("fake-upstream")
+server = MCPServer("fake-upstream")
 
 
 @server.tool()
