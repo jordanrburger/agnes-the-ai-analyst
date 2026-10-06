@@ -188,12 +188,12 @@ def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_c
         report.usage_events += _attempt(report, "usage_events", lambda key=key: usage_repo().purge_for_session(key))
     survivors: list[str] = []
     _attempt(report, "client_sessions", lambda: _retract_from_store(keys, survivors))
+    for session_id in survivors:
+        _reproject(session_id)
     if keep_files_on_failure and report.failed:
         return report
     for key in keys:
         report.transcript_files += _attempt(report, "transcript_files", lambda key=key: _unlink_transcript(key))
-    for session_id in survivors:
-        _reproject(session_id)
     return report
 
 
