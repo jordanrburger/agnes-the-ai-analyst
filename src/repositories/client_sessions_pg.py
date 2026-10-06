@@ -540,8 +540,7 @@ class ClientSessionsPgRepository:
             return list(
                 conn.execute(
                     sa.text(
-                        "update client_sessions set projected_revision = null "
-                        "where projected_revision is not null returning id"
+                        "update client_sessions set projected_revision = null returning id"
                     )
                 ).scalars()
             )

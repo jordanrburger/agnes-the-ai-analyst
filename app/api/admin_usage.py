@@ -348,15 +348,16 @@ def ask_usage(
 # ---------------------------------------------------------------------------
 
 
-def _requeue_projections() -> int:
-    from app.worker.kinds_client_session_projection import enqueue_projections
+def _requeue_projections() -> dict[str, int]:
+    from app.worker.kinds_client_session_projection import enqueue_projections_counted
     from src.repositories import RequiresPostgresBackend, client_sessions_repo
 
     try:
         sessions = client_sessions_repo().forget_projections()
     except RequiresPostgresBackend:
-        return 0
-    return enqueue_projections(sessions)
+        return {"projections_requeued": 0, "projections_failed": 0}
+    queued, failed = enqueue_projections_counted(sessions)
+    return {"projections_requeued": queued, "projections_failed": failed}
 
 
 @router.post("/reprocess")
@@ -407,8 +408,9 @@ def reprocess_usage(
     except Exception:
         logger.exception("usage rollup rebuild after reprocess failed; continuing")
 
+    projections = {"projections_requeued": 0, "projections_failed": 0}
     try:
-        counts["projections_requeued"] = _requeue_projections()
+        projections = _requeue_projections()
     except Exception:
         logger.exception("session projection requeue after reprocess failed; continuing")
 
@@ -416,13 +418,13 @@ def reprocess_usage(
         audit_repo().log(
             user_id=user.get("id"),
             action="usage.reprocess",
-            params=counts,
+            params={**counts, **projections},
             result="success",
         )
     except Exception:
         logger.exception("audit_log write failed for usage.reprocess; continuing")
 
-    return {"status": "ok", "deleted": counts}
+    return {"status": "ok", "deleted": counts, **projections}
 
 
 # ---------------------------------------------------------------------------

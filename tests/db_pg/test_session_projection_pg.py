@@ -222,11 +222,43 @@ def test_a_usage_reprocess_requeues_the_telemetry_session(pg_factories):
     project_session(sid)
     usage_repo().reset_all(clear_processors=["usage"])
     assert _all(pg_factories, "select count(*) from usage_session_summary") == [(0,)]
-    assert _requeue_projections() == 1
+    assert _requeue_projections() == {"projections_requeued": 1, "projections_failed": 0}
     assert client_sessions_repo().get(sid)["projected_revision"] is None
     assert _jobs(pg_factories) == [("queued", sid)]
     assert project_session(sid)["skipped"] is None
     assert _all(pg_factories, "select count(*) from usage_session_summary") == [(1,)]
+
+
+def test_a_failed_enqueue_is_counted_and_a_second_reprocess_repairs_it(pg_factories, monkeypatch):
+    from app.api.admin_usage import _requeue_projections
+    from app.worker import kinds_client_session_projection as module
+    from src.session_telemetry.projection import project_session
+
+    sid = _ingest(pg_factories, "claude_rich", PERSON)
+    project_session(sid)
+    real = module.enqueue_projection
+
+    def flaky(session_id):
+        raise RuntimeError("queue down")
+
+    monkeypatch.setattr(module, "enqueue_projection", flaky)
+    assert _requeue_projections() == {"projections_requeued": 0, "projections_failed": 1}
+    assert _jobs(pg_factories) == []
+    monkeypatch.setattr(module, "enqueue_projection", real)
+    assert _requeue_projections() == {"projections_requeued": 1, "projections_failed": 0}
+    assert _jobs(pg_factories) == [("queued", sid)]
+
+
+def test_the_reprocess_response_reports_the_requeue(tmp_path, monkeypatch, pg_engine):
+    from tests.db_pg._parity_sweep_util import build_seeded_client
+
+    monkeypatch.delenv("LOCAL_DEV_MODE", raising=False)
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    client.headers["Authorization"] = f"Bearer {admin_token}"
+    response = client.post("/api/admin/telemetry/reprocess")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["projections_requeued"] == 0 and body["projections_failed"] == 0
 
 
 @pytest.mark.parametrize(

@@ -32,14 +32,19 @@ def enqueue_projection(session_id: str) -> bool:
     return row is not None
 
 
-def enqueue_projections(session_ids: Iterable[str]) -> int:
-    queued = 0
+def enqueue_projections_counted(session_ids: Iterable[str]) -> tuple[int, int]:
+    queued = failed = 0
     for session_id in dict.fromkeys(session_ids):
         try:
             queued += enqueue_projection(session_id)
         except Exception:
+            failed += 1
             logger.warning("session projection: could not queue %s", session_id, exc_info=True)
-    return queued
+    return queued, failed
+
+
+def enqueue_projections(session_ids: Iterable[str]) -> int:
+    return enqueue_projections_counted(session_ids)[0]
 
 
 def run_client_session_projection(payload: dict) -> dict:

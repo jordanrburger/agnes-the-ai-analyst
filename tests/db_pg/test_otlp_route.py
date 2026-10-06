@@ -2,6 +2,7 @@ import asyncio
 import gzip
 
 import pytest
+import sqlalchemy as sa
 
 from app.api.tokens import CreateTokenRequest, mint_pat
 from app.auth.pat_resolver import TELEMETRY_SCOPE
@@ -241,11 +242,9 @@ def test_trailing_data_after_the_gzip_member_is_undecodable(otlp_client, telemet
 
 
 def _projection_jobs():
-    from src.repositories import jobs_repo
+    from src.repositories import client_sessions_repo
 
-    with jobs_repo()._engine.connect() as conn:
-        import sqlalchemy as sa
-
+    with client_sessions_repo().engine.connect() as conn:
         return conn.execute(sa.text("select count(*) from jobs where kind = 'client-session-projection'")).scalar()
 
 
