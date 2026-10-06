@@ -45,7 +45,12 @@ def _group(tag: str, name: str, *members: dict) -> str:
 def _personal_source(tag: str, *, mutating: bool = False) -> dict:
     source_id = f"src_{tag}"
     mcp_sources_repo().upsert(
-        id=source_id, name=f"Tracker {tag}", transport="stdio", command="/bin/true", args=[], scope="per_user"
+        id=source_id,
+        name=f"Tracker {tag}",
+        transport="http",
+        url=f"https://{tag}.example.com/mcp",
+        auth_method="bearer",
+        scope="per_user",
     )
     tool_id = f"{source_id}.run"
     tool_registry_repo().upsert(
