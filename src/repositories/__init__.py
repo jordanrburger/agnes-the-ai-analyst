@@ -214,7 +214,6 @@ __all__ = [
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
     "memory_signals_repo",
-    # Corporate-memory item store and improvement proposals (M2a) — Postgres-only
     "memory_items_repo",
     "improvement_proposals_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only

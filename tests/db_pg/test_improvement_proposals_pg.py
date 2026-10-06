@@ -78,6 +78,14 @@ def test_listing_by_domain_hides_unassigned_unless_asked(repo):
     }
 
 
+def test_listing_by_domain_tolerates_a_null_domain_ids_payload(repo):
+    payload = _payload()
+    payload["domain_ids"] = None
+    nulled = repo.create(action="create", subject="d", payload=payload)
+    assert nulled["id"] in {r["id"] for r in repo.list(domain_ids=["md_finance"], include_unassigned=True)}
+    assert nulled["id"] not in {r["id"] for r in repo.list(domain_ids=["md_finance"], include_unassigned=False)}
+
+
 def test_lock_open_returns_nothing_for_a_decided_proposal(repo):
     proposal = repo.create(action="create", subject="s", payload=_payload())
     from src.repositories import memory_items_repo

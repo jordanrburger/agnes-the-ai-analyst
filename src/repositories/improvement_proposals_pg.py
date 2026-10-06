@@ -177,8 +177,10 @@ class ImprovementProposalsPgRepository:
             stmt = stmt.where(proposals.c.status == status)
         if domain_ids is not None:
             domains = proposals.c.payload["domain_ids"]
-            assigned = sa.func.jsonb_exists_any(domains, sa.cast(list(domain_ids), ARRAY(sa.String)))
-            unassigned = sa.func.coalesce(sa.func.jsonb_array_length(domains), 0) == 0
+            is_array = sa.func.jsonb_typeof(domains) == "array"
+            array_len = sa.case((is_array, sa.func.jsonb_array_length(domains)), else_=0)
+            assigned = sa.and_(is_array, domains.has_any(sa.cast(list(domain_ids), ARRAY(sa.String))))
+            unassigned = array_len == 0
             stmt = stmt.where(sa.or_(assigned, unassigned) if include_unassigned else assigned)
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
