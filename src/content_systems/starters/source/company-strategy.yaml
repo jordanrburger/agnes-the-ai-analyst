@@ -1,0 +1,97 @@
+include: [reader-contract, evidence-status, cite-inspected, conditional-sections, no-filler, bilingual-on-request]
+payload:
+  schema: 1
+  skill:
+    name: content-system-company-strategy
+    title: Company strategy
+    description: States an enduring direction for a planning horizon, with choices, allocation and the signals that would change it.
+  purpose: State where the company is going over a planning horizon, what it chooses and declines, and how it will know the direction is working. A reader who stops after the direction must be able to say what the company will do differently on Monday.
+  when_to_use: A multi-quarter or multi-year direction, a strategy refresh, or the strategy a leadership team agrees to steer by.
+  when_not_to_use: A meeting pre-read about one decision (use strategy-brief); a technical change to a system (use design-proposal); a task list after the direction is set.
+  method:
+    - step: Face the situation
+      instruction: Write what is true now, with sources and dates, before choosing anything. Separate facts, forecasts and wishes.
+    - step: Choose and decline
+      instruction: Decide where the company will compete and how it will win, and name the plausible things it will not do, with the reason for each.
+    - step: Fund the choices
+      instruction: Tie each choice to the capabilities it needs and to people, money and attention. A choice with no allocation is a wish.
+    - step: Make it measurable
+      instruction: Give every measure a baseline, a target, a date and a guardrail that stops the target being bought at too high a price.
+    - step: Say how it fails
+      instruction: List the assumptions the direction rests on, the early signals that each is wrong and the trigger for reconsidering.
+  lead:
+    guidance: 'The direction, the horizon and the single most consequential choice, in at most three sentences. Bad: "We aim to grow sustainably through excellence." Good: "Through 2028 we win on on-time delivery in nine depots and decline new cities until it reaches 94%."'
+    max_words: 110
+  sections:
+    - id: "changes"
+      title: "What changed"
+      answers: "What is different from the previous version?"
+      presence: "when-earlier-version"
+      max_words: 150
+      guidance: "Which choice, allocation or measure moved since the last version, and the fact that moved it."
+    - id: "direction"
+      title: "Direction"
+      answers: "Where is the company going over this horizon, and why?"
+      presence: "required"
+      max_words: 150
+      guidance: "The destination in one paragraph a new employee could repeat, the horizon, and the single sentence that decides arguments between priorities."
+    - id: "situation"
+      title: "Where we stand"
+      answers: "What is true today that makes this direction the right one?"
+      presence: "required"
+      max_words: 300
+      guidance: "Facts with source and date: customers, economics, competitors, constraints. Label forecasts and unknowns as such."
+    - id: "choices"
+      title: "Strategic choices"
+      answers: "Where do we compete, how do we win, and what do we decline?"
+      presence: "required"
+      max_words: 400
+      guidance: "Per choice: what we do, why it beats the alternative, and what it costs. State what we decline and the reason, so a reader can tell a decision from an omission."
+    - id: "capabilities"
+      title: "Capabilities we need"
+      answers: "What must the company be able to do that it cannot do well today?"
+      presence: "required"
+      max_words: 250
+      guidance: "Each capability with its current level, the level required and the gap, tied to the choice that needs it."
+    - id: "allocation"
+      title: "Where the resources go"
+      answers: "How are people, money and attention divided, and what is not funded?"
+      presence: "required"
+      max_words: 250
+      guidance: "A table of initiatives against their share of effort or budget, what is deliberately underfunded, and who holds the trade-off decision."
+    - id: "execution"
+      title: "How we execute"
+      answers: "Who owns each choice, and what happens first?"
+      presence: "required"
+      max_words: 250
+      guidance: "Each commitment with an owner, a deadline and completion evidence; the operating rhythm that keeps it moving."
+    - id: "measures"
+      title: "How we measure"
+      answers: "What will we measure, against what baseline and target?"
+      presence: "required"
+      max_words: 250
+      guidance: "A table: measure, baseline with date, target with date, guardrail, owner. Say where the number comes from."
+    - id: "review"
+      title: "How we review"
+      answers: "What would tell us we are wrong, and when do we reconsider?"
+      presence: "required"
+      max_words: 300
+      guidance: "Assumptions at risk, each with a failure signal and a threshold; scheduled reviews; the trigger for reopening a choice."
+    - id: "appendix"
+      title: "Appendix"
+      answers: "What supports the main text without changing its conclusion?"
+      presence: "optional"
+      max_words: 1500
+      guidance: "Market data, option analyses, scenario tables and sources, referenced from the body; decisive caveats stay in the main text."
+  hierarchy: The direction, the choices and the measures carry the document. Market studies, scenario models and option analyses go into the appendix or linked documents.
+  voice:
+    rules:
+      - A choice that cannot be declined is a slogan; write what the company will not do.
+      - Prefer a number with its date over an adjective like "leading" or "significant".
+  visuals: A table of choices against allocation and one of measures with baselines and targets. A chart only where a trend is the argument, with its takeaway caption.
+  checklist:
+    - The direction can be repeated in one sentence and settles a real argument.
+    - Every choice names what it declines.
+    - Every initiative has an owner, a deadline and a share of resources.
+    - Every measure has a baseline, a target, a date and a guardrail.
+    - The review section lists failure signals and the trigger for reconsidering.

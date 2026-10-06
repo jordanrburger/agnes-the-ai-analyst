@@ -6,6 +6,7 @@ set app.state.chat_config manually, and override get_current_user.
 
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -452,3 +453,48 @@ class TestWebJourneyMetricsBodyStamp:
         monkeypatch.setattr("src.repositories.use_pg", lambda: False)
         body = api_client.get("/chat").text
         assert 'data-web-journey-metrics="0"' in body
+
+
+class TestUserMemoryBodyStamp:
+    def test_stamped_off_by_default(self, api_client: TestClient):
+        body = api_client.get("/chat").text
+        assert 'data-user-memory="0"' in body
+        assert 'data-user-memory-notes="0"' in body
+
+    def test_stamped_on_with_the_note_count(self, api_client: TestClient, monkeypatch):
+        monkeypatch.setattr("app.chat.user_memory.composer_state", lambda user_id: {"on": True, "notes": 3})
+        body = api_client.get("/chat").text
+        assert 'data-user-memory="1"' in body
+        assert 'data-user-memory-notes="3"' in body
+
+
+class TestMemoryControlMarkup:
+    def test_the_four_elements_are_drawn_hidden(self, api_client: TestClient):
+        body = api_client.get("/chat").text
+        for element_id in ("chat-memory-toggle", "chat-memory-chip", "chat-memory-hint", "chat-thread-memory"):
+            tag = re.search(r'<[^>]*id="%s"[^>]*>' % element_id, body)
+            assert tag is not None, element_id
+            assert " hidden" in tag.group(0), element_id
+
+    def test_label_is_fixed_and_the_hint_is_a_polite_live_region(self, api_client: TestClient):
+        body = api_client.get("/chat").text
+        assert 'aria-label="Chat without memory"' in body
+        assert re.search(r'<p[^>]*id="chat-memory-hint"[^>]*aria-live="polite"', body)
+
+
+class TestArtifactMenuEntry:
+    """The "+" menu's Artifact item opens a picker backed by ``GET /api/artifacts``,
+    which answers ``404 artifacts_disabled`` while the ``artifacts`` switch is off —
+    so the entry is drawn only while the switch is on."""
+
+    def test_menu_has_no_artifact_entry_while_artifacts_are_off(self, api_client: TestClient, monkeypatch):
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
+        body = api_client.get("/chat").text
+        assert 'id="chat-plus-menu"' in body
+        assert 'data-upload-action="artifact"' not in body
+        assert 'data-upload-action="data"' in body
+
+    def test_menu_offers_the_artifact_entry_once_artifacts_are_on(self, api_client: TestClient, monkeypatch):
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        body = api_client.get("/chat").text
+        assert 'data-upload-action="artifact"' in body

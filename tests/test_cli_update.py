@@ -5,13 +5,21 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 
+import pytest
 import typer
 
 import cli.commands.update as upd
+import cli.lib.override  # noqa: F401
 from cli.commands.update import update_app
 from tests._cli import CliRunner
+from tests._marketplace_clone import use_clone
 
 runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def _no_server_features_probe(monkeypatch):
+    monkeypatch.setattr("cli.lib.server_features.fetch_server_features", lambda: None)
 
 
 # --- _resolve_workspace ---------------------------------------------------------
@@ -97,7 +105,7 @@ def test_update_exits_zero_when_lock_already_held(monkeypatch, tmp_path):
 def test_marketplace_bootstraps_when_clone_missing(monkeypatch, tmp_path):
     import cli.commands.refresh_marketplace as rm
 
-    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", tmp_path / "nope")
+    use_clone(monkeypatch, tmp_path / "nope" / "marketplace")
 
     calls = []
     monkeypatch.setattr(rm, "refresh_marketplace", lambda *, check, bootstrap: calls.append((check, bootstrap)))
@@ -113,7 +121,7 @@ def test_step_marketplace_quiet_swallows_refresh_stdout(monkeypatch, tmp_path, c
     single-object contract."""
     import cli.commands.refresh_marketplace as rm
 
-    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", tmp_path / "no-clone")
+    use_clone(monkeypatch, tmp_path / "no-clone" / "marketplace")
 
     def noisy(*, check, bootstrap):
         print("MARKETPLACE PROGRESS NOISE")
@@ -130,7 +138,7 @@ def test_step_marketplace_prints_refresh_stdout_when_not_quiet(monkeypatch, tmp_
     """Interactive (non-quiet) runs still show refresh progress."""
     import cli.commands.refresh_marketplace as rm
 
-    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", tmp_path / "no-clone")
+    use_clone(monkeypatch, tmp_path / "no-clone" / "marketplace")
 
     def noisy(*, check, bootstrap):
         print("MARKETPLACE PROGRESS NOISE")
@@ -144,9 +152,9 @@ def test_step_marketplace_prints_refresh_stdout_when_not_quiet(monkeypatch, tmp_
 def test_marketplace_reconciles_only_on_drift(monkeypatch, tmp_path):
     import cli.commands.refresh_marketplace as rm
 
-    clone = tmp_path / "clone" / ".git"
+    clone = tmp_path / "clone" / "marketplace" / ".git"
     clone.mkdir(parents=True)
-    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", tmp_path / "clone")
+    use_clone(monkeypatch, tmp_path / "clone" / "marketplace")
 
     seq = []
 
@@ -166,9 +174,9 @@ def test_marketplace_reconciles_only_on_drift(monkeypatch, tmp_path):
 def test_marketplace_skips_full_when_no_drift(monkeypatch, tmp_path):
     import cli.commands.refresh_marketplace as rm
 
-    clone = tmp_path / "clone" / ".git"
+    clone = tmp_path / "clone" / "marketplace" / ".git"
     clone.mkdir(parents=True)
-    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", tmp_path / "clone")
+    use_clone(monkeypatch, tmp_path / "clone" / "marketplace")
 
     seq = []
 
@@ -194,9 +202,9 @@ def test_marketplace_reenables_plugins_when_settings_reset_no_drift(monkeypatch,
 
     import cli.commands.refresh_marketplace as rm
 
-    clone = tmp_path / "clone"
+    clone = tmp_path / "clone" / "marketplace"
     (clone / ".git").mkdir(parents=True)
-    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", clone)
+    use_clone(monkeypatch, clone)
 
     def fake_refresh(*, check, bootstrap):
         raise typer.Exit(0)  # no drift
@@ -275,18 +283,8 @@ def test_default_mode_converges_and_writes_report(monkeypatch, tmp_path):
     # Step 4: marketplace clone missing → bootstrap stub.
     import cli.commands.refresh_marketplace as rm
 
-    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", tmp_path / "no-clone")
+    use_clone(monkeypatch, tmp_path / "no-clone" / "marketplace")
     monkeypatch.setattr(rm, "refresh_marketplace", lambda *, check, bootstrap: None)
-
-    # Step 4b: session catch-up push stub (real `_step_push` still runs, so the
-    # JSON-summary → report-line path is covered here too).
-    import cli.commands.push as push_cmd
-
-    monkeypatch.setattr(
-        push_cmd,
-        "push",
-        lambda **k: typer.echo(json.dumps({"sessions": 2, "local_md": True, "errors": []})),
-    )
 
     # Step 5: pull stub.
     import cli.lib.pull as pull
@@ -307,11 +305,10 @@ def test_default_mode_converges_and_writes_report(monkeypatch, tmp_path):
     assert log.exists()
     entry = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
     stages = {s["stage"] for s in entry["steps"]}
-    assert {"cli", "workspace", "agnes-owned", "marketplace", "push", "pull"} <= stages
+    assert {"cli", "workspace", "agnes-owned", "marketplace", "content-export", "pull"} <= stages
+    assert "push" not in stages
     ws_step = next(s for s in entry["steps"] if s["stage"] == "workspace")
     assert ws_step["status"] == "refreshed"
-    push_step = next(s for s in entry["steps"] if s["stage"] == "push")
-    assert push_step == {"stage": "push", "status": "ok", "detail": "2 session(s) + CLAUDE.local.md"}
 
 
 # --- _refresh_default_claude_md — #1476 date-rollover churn + retention ---------
@@ -447,16 +444,9 @@ def test_json_output_is_single_object_despite_step_noise(monkeypatch, tmp_path):
 
     import cli.commands.refresh_marketplace as rm
 
-    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", tmp_path / "no-clone")
+    use_clone(monkeypatch, tmp_path / "no-clone" / "marketplace")
     monkeypatch.setattr(
         rm, "refresh_marketplace", lambda *, check, bootstrap: _typer.echo("NOISE that would break json.loads")
-    )
-    import cli.commands.push as push_cmd
-
-    monkeypatch.setattr(
-        push_cmd,
-        "push",
-        lambda **k: _typer.echo("PUSH NOISE\n" + json.dumps({"sessions": 0, "local_md": False, "errors": []})),
     )
     import cli.lib.pull as pull
 
@@ -467,7 +457,49 @@ def test_json_output_is_single_object_despite_step_noise(monkeypatch, tmp_path):
     # Whole stdout parses as ONE json object — no leaked step noise.
     entry = json.loads(result.stdout.strip())
     assert "NOISE" not in result.stdout
-    assert {"marketplace", "push"} <= {s["stage"] for s in entry["steps"]}
+    assert {"marketplace", "content-export"} <= {s["stage"] for s in entry["steps"]}
+
+
+def test_a_failing_server_features_refresh_is_one_failed_step(monkeypatch, tmp_path):
+    workspace = tmp_path / "ws"
+    (workspace / ".claude").mkdir(parents=True)
+    (workspace / "CLAUDE.md").write_text("OLD\n", encoding="utf-8")
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(workspace))
+    monkeypatch.setattr(upd, "_config_dir", lambda: tmp_path / "cfg")
+    monkeypatch.setattr(upd, "get_server_url", lambda: "http://server")
+    monkeypatch.setattr(upd, "get_token", lambda: "tok")
+
+    def boom():
+        raise OSError("config.yaml is not writable")
+
+    monkeypatch.setattr("cli.lib.server_features.refresh_server_features", boom)
+
+    import cli.commands.self_upgrade as su
+
+    monkeypatch.setattr(su, "_resolve_info", lambda force=False: None)
+    import cli.lib.initial_workspace as iw
+
+    monkeypatch.setattr(iw, "probe_status", lambda *a, **k: None)
+    monkeypatch.setattr("cli.client.api_get", lambda *a, **k: _FakeResp("NEW\n"))
+    import cli.lib.commands as cmds
+    import cli.lib.hooks as hooks
+
+    monkeypatch.setattr(hooks, "install_claude_hooks", lambda ws: None)
+    monkeypatch.setattr(cmds, "install_claude_commands", lambda ws: None)
+    import cli.commands.refresh_marketplace as rm
+
+    use_clone(monkeypatch, tmp_path / "no-clone" / "marketplace")
+    monkeypatch.setattr(rm, "refresh_marketplace", lambda *, check, bootstrap: None)
+    import cli.lib.pull as pull
+
+    monkeypatch.setattr(pull, "run_pull", lambda *a, **k: _FakePull())
+
+    result = runner.invoke(update_app, ["--json"])
+    assert result.exit_code == 0, result.output
+    steps = json.loads(result.stdout.strip())["steps"]
+    failed = [s for s in steps if s["stage"] == "server-features"]
+    assert failed and failed[0]["status"] == "error" and "not writable" in failed[0]["detail"]
+    assert {"marketplace", "content-export"} <= {s["stage"] for s in steps}
 
 
 def test_update_exits_zero_when_config_dir_unwritable(monkeypatch):
@@ -963,120 +995,133 @@ def test_step_launcher_noop_without_evidence(monkeypatch, tmp_path):
     assert not (home / ".local" / "bin").exists()
 
 
-# --- _step_push (SessionStart catch-up) -----------------------------------------
+def _initialised_workspace(tmp_path):
+    workspace = tmp_path / "ws"
+    (workspace / ".claude").mkdir(parents=True)
+    (workspace / ".claude" / "init-complete").write_text("x\n", encoding="utf-8")
+    return workspace
 
 
-def _stub_push(monkeypatch, *lines: str):
-    """Replace the `push` command callback with one that echoes *lines*.
+def test_policy_step_records_export_on_for_a_workspace_that_predates_it(tmp_path):
+    from cli.lib.content_export import read_policy
 
-    `_step_push` imports `push` from the module at call time, so patching the
-    module attribute is what the real code resolves.
-    """
+    workspace = _initialised_workspace(tmp_path)
+    report: list[dict] = []
+    upd._step_content_export_policy(workspace, report=report)
+
+    assert report[0]["stage"] == "content-export" and report[0]["status"] == "recorded"
+    assert "ON" in report[0]["detail"] and ".claude/agnes/content-export.json" in report[0]["detail"]
+    recorded = json.loads((workspace / ".claude" / "agnes" / "content-export.json").read_text(encoding="utf-8"))
+    assert recorded["session_content_export"] is True and recorded["recorded_by"] == "agnes update"
+    assert read_policy(workspace).source == "recorded"
+
+
+def test_policy_step_does_not_record_twice_and_keeps_an_off_policy(tmp_path):
+    from cli.lib.content_export import write_policy
+
+    workspace = _initialised_workspace(tmp_path)
+    write_policy(workspace, enabled=False, recorded_by="test")
+    report: list[dict] = []
+    upd._step_content_export_policy(workspace, report=report)
+
+    assert report == [{"stage": "content-export", "status": "ok", "detail": report[0]["detail"]}]
+    assert "OFF" in report[0]["detail"]
+    assert (
+        json.loads((workspace / ".claude" / "agnes" / "content-export.json").read_text(encoding="utf-8"))[
+            "session_content_export"
+        ]
+        is False
+    )
+
+
+def test_policy_step_records_nothing_for_a_directory_that_is_not_a_workspace(tmp_path):
+    report: list[dict] = []
+    upd._step_content_export_policy(tmp_path, report=report)
+
+    assert not (tmp_path / ".claude").exists()
+    assert report[0]["status"] == "ok" and "OFF" in report[0]["detail"]
+
+
+def test_policy_step_flags_an_unreadable_policy_as_an_error(tmp_path):
+    workspace = _initialised_workspace(tmp_path)
+    (workspace / ".claude" / "agnes").mkdir()
+    (workspace / ".claude" / "agnes" / "content-export.json").write_text("{not json", encoding="utf-8")
+    report: list[dict] = []
+    upd._step_content_export_policy(workspace, report=report)
+
+    assert report[0]["status"] == "error" and "unreadable" in report[0]["detail"]
+
+
+def test_private_removal_reports_removed_copies(monkeypatch, tmp_path):
     import cli.commands.push as push_cmd
 
-    calls: list[dict] = []
-
-    def fake_push(**kwargs):
-        calls.append(kwargs)
-        for line in lines:
-            typer.echo(line)
-
-    monkeypatch.setattr(push_cmd, "push", fake_push)
-    return calls
-
-
-def test_step_push_reports_uploaded_counts(monkeypatch):
-    calls = _stub_push(
-        monkeypatch,
-        json.dumps({"sessions": 3, "local_md": True, "errors": [], "private_skipped": 1}),
+    monkeypatch.setattr(
+        push_cmd, "retract_pending_private", lambda ws: {"retracted": 2, "retract_failed": 0, "retract_unsupported": 0}
     )
-
     report: list[dict] = []
-    upd._step_push(report=report)
+    upd._step_private_removal(tmp_path, report=report)
 
-    assert report == [{"stage": "push", "status": "ok", "detail": "3 session(s) + CLAUDE.local.md, 1 private skipped"}]
-    # Machine-readable mode is what the report line is parsed from.
-    assert calls == [{"quiet": False, "as_json": True, "dry_run": False}]
-
-
-def test_step_push_zero_work_reports_skipped_not_ok(monkeypatch):
-    """A push with nothing to upload makes NO HTTP request (the capability
-    probe is gated on having work), so it must not report `ok` — the
-    bootstrap-token cleanup treats a non-error/non-skipped push as proof the
-    saved credential works and would otherwise delete the ~/.agnes/token
-    recovery input on a run where workspace/pull failed auth."""
-    _stub_push(monkeypatch, json.dumps({"sessions": 0, "local_md": False, "errors": []}))
-
-    report: list[dict] = []
-    upd._step_push(report=report)
-
-    assert report == [{"stage": "push", "status": "skipped", "detail": "nothing to upload; no server request made"}]
+    assert report == [
+        {"stage": "private-removal", "status": "ok", "detail": "2 private session(s) removed from the server"}
+    ]
 
 
-def test_step_push_local_md_only_still_counts_as_ok(monkeypatch):
-    """Uploading only CLAUDE.local.md is a real authenticated request, so
-    it keeps reporting `ok` (and thus proves the saved credential)."""
-    _stub_push(monkeypatch, json.dumps({"sessions": 0, "local_md": True, "errors": []}))
+def test_private_removal_reports_copies_still_on_the_server(monkeypatch, tmp_path):
+    import cli.commands.push as push_cmd
 
-    report: list[dict] = []
-    upd._step_push(report=report)
-
-    assert report == [{"stage": "push", "status": "ok", "detail": "0 session(s) + CLAUDE.local.md"}]
-
-
-def test_step_push_skipped_when_another_push_holds_lock(monkeypatch):
-    """push returns WITHOUT emitting JSON when the per-workspace lock is held
-    (typically the previous session's still-running detached SessionEnd push,
-    doing this very same folder scan). That is a success, not an error."""
-    _stub_push(monkeypatch)  # emits nothing
-
-    report: list[dict] = []
-    upd._step_push(report=report)
-
-    assert report == [{"stage": "push", "status": "skipped", "detail": "another push already running"}]
-
-
-def test_step_push_reports_upload_errors(monkeypatch):
-    _stub_push(
-        monkeypatch,
-        json.dumps({"sessions": 1, "local_md": False, "errors": [{"file": "a.jsonl", "status": 413}]}),
+    monkeypatch.setattr(
+        push_cmd, "retract_pending_private", lambda ws: {"retracted": 0, "retract_failed": 1, "retract_unsupported": 1}
     )
+    report: list[dict] = []
+    upd._step_private_removal(tmp_path, report=report)
+
+    assert report == [
+        {
+            "stage": "private-removal",
+            "status": "error",
+            "detail": "2 private session(s) still on the server; removal is retried on the next update",
+        }
+    ]
+
+
+def test_private_removal_is_silent_when_nothing_is_pending_or_the_lock_is_held(monkeypatch, tmp_path):
+    import cli.commands.push as push_cmd
 
     report: list[dict] = []
-    upd._step_push(report=report)
+    monkeypatch.setattr(
+        push_cmd, "retract_pending_private", lambda ws: {"retracted": 0, "retract_failed": 0, "retract_unsupported": 0}
+    )
+    upd._step_private_removal(tmp_path, report=report)
+    monkeypatch.setattr(push_cmd, "retract_pending_private", lambda ws: None)
+    upd._step_private_removal(tmp_path, report=report)
 
-    assert len(report) == 1
-    assert report[0]["stage"] == "push"
-    assert report[0]["status"] == "error"
-    assert "413" in report[0]["detail"]
+    assert report == []
 
 
-def test_step_push_survives_unparseable_output(monkeypatch):
-    _stub_push(monkeypatch, "not json at all")
+def test_private_removal_makes_no_request_when_nothing_is_pending(monkeypatch, tmp_path):
+    def no_network(*a, **k):
+        raise AssertionError("no request expected")
 
+    monkeypatch.setattr("cli.client.api_get", no_network)
+    monkeypatch.setattr("cli.client.api_post", no_network)
+    monkeypatch.setattr("cli.client.api_delete", no_network)
     report: list[dict] = []
-    upd._step_push(report=report)
-
-    assert report[0]["status"] == "error"
-    assert "unparseable push output" in report[0]["detail"]
+    upd._step_private_removal(tmp_path, report=report)
+    assert report == []
 
 
-def test_step_push_captures_push_stdout(monkeypatch, capsys):
-    """push's stdout must never reach the terminal: `agnes update --json` emits
-    exactly one object and the `--quiet` SessionStart hook emits nothing. The
-    JSON is read from the LAST line, so leading noise is tolerated."""
-    _stub_push(monkeypatch, "progress noise", json.dumps({"sessions": 2, "local_md": False, "errors": []}))
+def test_the_session_start_notice_names_a_private_session_left_on_the_server():
+    from cli.commands.statusline import _stage_phrase
 
-    report: list[dict] = []
-    upd._step_push(report=report)
-
-    assert capsys.readouterr().out == ""
-    assert report[0]["detail"] == "2 session(s)"
+    step = {"stage": "private-removal", "status": "error", "detail": "x"}
+    assert _stage_phrase(step) == "a private session is still on the server"
 
 
-def test_push_step_runs_before_pull(monkeypatch, tmp_path):
-    """Ordering is load-bearing: a missed session stays invisible server-side
-    until it lands, while a parquet download can take minutes."""
+def test_update_has_no_push_step():
+    assert not hasattr(upd, "_step_push")
+
+
+def test_content_export_and_private_removal_run_before_pull(monkeypatch, tmp_path):
     workspace = tmp_path / "ws"
     (workspace / ".claude").mkdir(parents=True)
     monkeypatch.setenv("AGNES_LOCAL_DIR", str(workspace))
@@ -1090,45 +1135,14 @@ def test_push_step_runs_before_pull(monkeypatch, tmp_path):
     monkeypatch.setattr(upd, "_step_agnes_owned", lambda *a, **k: ran.append("agnes-owned"))
     monkeypatch.setattr(upd, "_step_launcher", lambda *a, **k: ran.append("launcher"))
     monkeypatch.setattr(upd, "_step_marketplace", lambda *a, **k: ran.append("marketplace"))
-    monkeypatch.setattr(upd, "_step_push", lambda *a, **k: ran.append("push"))
+    monkeypatch.setattr(upd, "_step_content_export_policy", lambda *a, **k: ran.append("content-export"))
+    monkeypatch.setattr(upd, "_step_private_removal", lambda *a, **k: ran.append("private-removal"))
     monkeypatch.setattr(upd, "_step_pull", lambda *a, **k: ran.append("pull"))
 
     result = runner.invoke(update_app, ["--json"])
     assert result.exit_code == 0, result.output
-    assert "push" in ran and "pull" in ran
-    assert ran.index("push") < ran.index("pull"), ran
-
-
-def test_step_push_skip_matches_real_push_lock_behavior(monkeypatch, tmp_path):
-    """Integration guard for the assumption behind the "skipped" branch: the
-    REAL push callback returns without emitting its `--json` object when the
-    per-workspace lock is held. If push ever starts emitting a summary on that
-    path, this fails and `_step_push` needs a different signal."""
-    from contextlib import contextmanager as _contextmanager
-
-    workspace = tmp_path / "ws"
-    (workspace / ".claude").mkdir(parents=True)
-
-    monkeypatch.setattr("cli.commands.push.get_server_url", lambda: "http://x")
-    monkeypatch.setattr("cli.commands.push.get_token", lambda: "test-pat")
-    monkeypatch.setattr("cli.commands.push.get_workspace_root", lambda: str(workspace))
-
-    @_contextmanager
-    def _lock_held(_workspace):
-        yield None
-
-    monkeypatch.setattr("cli.commands.push.acquire_or_skip", _lock_held)
-
-    def _no_network(*a, **k):
-        raise AssertionError("push must not touch the network when the lock is held")
-
-    monkeypatch.setattr("cli.commands.push.api_get", _no_network)
-    monkeypatch.setattr("cli.commands.push.api_post", _no_network)
-
-    report: list[dict] = []
-    upd._step_push(report=report)
-
-    assert report == [{"stage": "push", "status": "skipped", "detail": "another push already running"}]
+    assert ran.index("content-export") < ran.index("pull")
+    assert ran.index("private-removal") < ran.index("pull")
 
 
 def test_marketplace_no_drift_prune_is_silent_under_quiet(monkeypatch, tmp_path, capsys):
@@ -1140,9 +1154,9 @@ def test_marketplace_no_drift_prune_is_silent_under_quiet(monkeypatch, tmp_path,
 
     import cli.commands.refresh_marketplace as rm
 
-    clone = tmp_path / "clone"
+    clone = tmp_path / "clone" / "marketplace"
     (clone / ".git").mkdir(parents=True)
-    monkeypatch.setattr("cli.lib.marketplace.CLONE_DIR", clone)
+    use_clone(monkeypatch, clone)
 
     def fake_refresh(*, check, bootstrap):
         raise typer.Exit(0)  # no drift
@@ -1223,12 +1237,7 @@ class TestBootstrapTokenCleanup:
         assert token_file.exists(), "recovery input must survive an unproven run"
         assert any(s["stage"] == "bootstrap-token" and s["status"] == "skipped" for s in report)
 
-    def test_keeps_file_when_only_finished_step_was_noop_push(self, tmp_path, monkeypatch):
-        """Expired saved credential (workspace + pull error) and no new
-        transcripts: the zero-work push made no request and reports skipped,
-        so nothing authenticated ran — the fresh bootstrap token from the
-        install guide's step 4 must survive for
-        `agnes init --force --token-file`."""
+    def test_a_push_entry_in_the_report_is_not_credential_proof(self, tmp_path, monkeypatch):
         home = self._home(tmp_path, monkeypatch)
         token_file = home / ".agnes" / "token"
         token_file.write_text("eyJ-fresh", encoding="utf-8")
@@ -1236,11 +1245,11 @@ class TestBootstrapTokenCleanup:
 
         report = [
             {"stage": "workspace", "status": "error", "detail": "401"},
-            {"stage": "push", "status": "skipped", "detail": "nothing to upload; no server request made"},
+            {"stage": "push", "status": "ok", "detail": "1 session(s)"},
             {"stage": "pull", "status": "error", "detail": "401"},
         ]
         _step_bootstrap_token_cleanup(report)
-        assert token_file.exists(), "a no-op push must not count as credential proof"
+        assert token_file.exists()
         assert any(s["stage"] == "bootstrap-token" and s["status"] == "skipped" for s in report)
 
     def test_noop_without_file(self, tmp_path, monkeypatch):
@@ -1388,3 +1397,26 @@ def test_update_json_mode_never_prints_changelog_hint(monkeypatch, tmp_path):
     # --json must not consume the hint either — it stays pending for the
     # next human-facing surface.
     assert us.pending_changelog_hint() == ("1.2.0", "1.3.0")
+
+
+def test_step_cli_named_profile_never_installs(monkeypatch, tmp_path):
+    import cli.commands.self_upgrade as su
+    from cli import profile
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("AGNES_SESSION_ID", raising=False)
+    monkeypatch.setattr(su, "_resolve_info", lambda force=False: _update_info())
+    installer = []
+    monkeypatch.setattr(su, "_do_install_with_smoke_and_rollback", lambda info, quiet=False: installer.append(info))
+    report: list[dict] = []
+    with profile.activated("acme"):
+        upd._step_cli(quiet=True, report=report)
+    assert installer == []
+    assert report == [
+        {
+            "stage": "cli",
+            "status": "skipped",
+            "detail": "2.0.0 -> 2.1.0 available; the CLI upgrades automatically only from the default profile "
+            "— run agnes self-upgrade to upgrade now",
+        }
+    ]

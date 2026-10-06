@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -15,6 +17,7 @@ SETTING_ENV_NAMES: dict[str, str] = {
     "cloud_id": "JIRA_CLOUD_ID",
     "refresh_fields": "JIRA_REFRESH_FIELDS",
     "org_detail_fields": "JIRA_ORG_DETAIL_FIELDS",
+    "project": "JIRA_PROJECT",
 }
 
 SECRET_ENV_NAMES: dict[str, str] = {
@@ -25,6 +28,8 @@ SECRET_ENV_NAMES: dict[str, str] = {
 VAULT_KEYS: dict[str, str] = {name: f"{SECTION}/{name}" for name in SECRET_ENV_NAMES}
 
 SECRET_NAMES: tuple[str, ...] = tuple(SECRET_ENV_NAMES)
+
+PROJECT_KEY_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 
 _warned: set[str] = set()
 
@@ -139,3 +144,19 @@ def not_configured_message(settings: JiraSettings) -> str:
         "in /admin/server-config and the api_token secret with `agnes admin jira-secret set api_token` "
         "(the legacy JIRA_* environment variables are still read as a fallback)."
     )
+
+
+def parquet_dir() -> Path:
+    override = (os.environ.get("JIRA_PARQUET_DIR") or "").strip()
+    if override:
+        return Path(override).resolve()
+    from app.utils import get_data_dir
+
+    return (get_data_dir() / "extracts" / "jira" / "data").resolve()
+
+
+def project_key() -> str:
+    value, source = resolve_setting("project")
+    if value and not PROJECT_KEY_PATTERN.match(value):
+        raise ValueError(f"jira.project from {source} is not a Jira project key (letters, digits, underscore)")
+    return value

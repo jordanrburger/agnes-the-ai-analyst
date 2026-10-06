@@ -269,18 +269,12 @@
     }
 
     btn.addEventListener("click", (e) => {
-      // The row itself is a button (opens/navigates to the conversation) —
-      // without this the menu would open and the row would fire too.
       e.preventDefault();
       e.stopPropagation();
       // Re-stamped from the live row: a renamed conversation must not keep
       // announcing its old name to a screen reader.
       btn.setAttribute("aria-label", `More actions for ${label()}`);
       open(btn, buildActions());
-    });
-    // Same reason, for the row's own Enter/Space keydown handler.
-    btn.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") e.stopPropagation();
     });
     return btn;
   }

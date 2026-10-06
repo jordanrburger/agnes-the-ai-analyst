@@ -1,3 +1,5 @@
+import type { components } from '../../api/schema'
+
 export interface IssueQueueRow {
   id: string
   number: number
@@ -13,3 +15,6 @@ export interface IssueQueueRow {
 }
 
 export type IssueQueueStatus = 'active' | 'resolved' | 'all'
+
+export type IssueDetail = components['schemas']['IssueDetail']
+export type IssueComment = components['schemas']['IssueComment']

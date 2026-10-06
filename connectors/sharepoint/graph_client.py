@@ -20,6 +20,7 @@ credential — not the private key alone.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import fnmatch
 import logging
@@ -30,7 +31,7 @@ import uuid
 from collections import deque
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 import jwt as pyjwt
@@ -529,6 +530,119 @@ async def list_item_children_with_url(access_token: str, drive_id: str, item_id:
     ]
 
 
+#: The Graph Search ``region`` tried first for a tenant whose region is not
+#: known yet — the most common data location; any other tenant corrects it
+#: from the 400 that names its own (see :func:`search_document_count`).
+_DEFAULT_SEARCH_REGION = "NAM"
+
+#: Learned Graph Search regions per tenant id, for the life of the process —
+#: one for most tenants, several for a multi-geo tenant whose rejection lists
+#: them. A tenant's data locations do not change under a running instance,
+#: and a wrong entry corrects itself: the next 400 names the right regions.
+_SEARCH_REGIONS_BY_TENANT: Dict[str, Tuple[str, ...]] = {}
+
+#: In-flight region discoveries, per ``(event loop, tenant)``: the first cold
+#: count for a tenant registers an event here, its concurrent siblings wait
+#: on it instead of each spending a rejected request, and the discoverer
+#: removes the entry the moment it finishes, learned or failed. Nothing is
+#: left behind once a discovery ends, so no closed ``asyncio.run`` loop
+#: stays reachable from here, and a failed discovery releases its waiters
+#: together instead of handing each one the lock (and the timeout) in turn.
+_REGION_DISCOVERIES: Dict[Tuple[asyncio.AbstractEventLoop, str], asyncio.Event] = {}
+
+# Graph's rejection names the valid region(s): "... Only valid regions are
+# EUR." or "... are EUR, GBR." Anchored on fixed text, no ambiguous
+# repetition — linear-time.
+_VALID_REGIONS_RE = re.compile(r"[Oo]nly valid regions? (?:are|is):? ?([A-Z]{3}(?:,? ?(?:and |or )?[A-Z]{3})*)\b")
+
+#: Upper bound on regions honoured from one rejection — Microsoft's whole
+#: multi-geo list is well under this; it only caps the fan-out per count.
+_MAX_SEARCH_REGIONS = 32
+
+
+def _search_region_cache_key(access_token: str) -> Optional[str]:
+    """The tenant id (``tid``) an Entra-issued Graph token carries, or
+    ``None`` for a token that is not a decodable JWT. Read unverified and
+    used ONLY as a cache key for the tenant's search regions — never to
+    decide who the caller is (Graph verifies the token on every request)."""
+    try:
+        claims = pyjwt.decode(access_token, options={"verify_signature": False})
+    except Exception:  # noqa: BLE001 — an opaque token just goes uncached
+        return None
+    tid = claims.get("tid") if isinstance(claims, dict) else None
+    return str(tid) if tid else None
+
+
+def _regions_named_by_rejection(body_text: str) -> Tuple[str, ...]:
+    """Every region a Graph Search 400 names as valid, in order, or ``()``."""
+    match = _VALID_REGIONS_RE.search(body_text[:2000])
+    if not match:
+        return ()
+    return tuple(dict.fromkeys(re.findall(r"[A-Z]{3}", match.group(1))))[:_MAX_SEARCH_REGIONS]
+
+
+def _hits_total(resp: httpx.Response) -> int:
+    """The ``total`` of a 200 search response, ``0`` for a malformed body."""
+    try:
+        total = resp.json()["value"][0]["hitsContainers"][0].get("total")
+        return int(total) if isinstance(total, (int, float)) else 0
+    except (KeyError, IndexError, TypeError, ValueError):
+        return 0
+
+
+async def _count_across_regions(
+    client: httpx.AsyncClient,
+    access_token: str,
+    query: str,
+    regions: Tuple[str, ...],
+    tenant_key: Optional[str],
+    *,
+    may_relearn: bool = True,
+) -> int:
+    """Sum the query's hit total over every one of ``regions``. A site lives
+    in exactly one region and the query is ``path:``-scoped to it, so the
+    sum is exact on a multi-geo tenant (the other regions answer 0). A 400
+    naming a different region set is retried ONCE with that set; any other
+    failure in any region fails the whole count (``0`` — an undercount would
+    read as a real, smaller folder). The regions are cached only once every
+    one of them answered."""
+    total = 0
+    for region in regions:
+        resp = await _post_search_count(client, access_token, query, region)
+        if resp.status_code == 400 and may_relearn:
+            named = _regions_named_by_rejection(resp.text)
+            if named and set(named) != set(regions):
+                return await _count_across_regions(client, access_token, query, named, tenant_key, may_relearn=False)
+        if resp.status_code != 200:
+            logger.warning("sharepoint search document-count failed: HTTP %s %s", resp.status_code, resp.text[:500])
+            return 0
+        total += _hits_total(resp)
+    if tenant_key:
+        _SEARCH_REGIONS_BY_TENANT[tenant_key] = regions
+    return total
+
+
+async def _post_search_count(client: httpx.AsyncClient, access_token: str, query: str, region: str) -> httpx.Response:
+    """One ``POST /search/query`` asking only for the hit total."""
+    request_body = {
+        "requests": [
+            {
+                "entityTypes": ["driveItem"],
+                "query": {"queryString": query},
+                "region": region,
+                "from": 0,
+                "size": 1,
+            }
+        ]
+    }
+    return await client.post(
+        f"{GRAPH_BASE}/search/query",
+        json=request_body,
+        headers={"Authorization": f"Bearer {access_token}"},
+        timeout=_GRAPH_TIMEOUT_S,
+    )
+
+
 async def search_document_count(
     access_token: str,
     web_url: str,
@@ -544,8 +658,23 @@ async def search_document_count(
     throttled under repetition and its first pages are biased, which would
     skew which folders look "big" (module docstring of
     ``app.api.admin_sharepoint``'s split-plan endpoint has the full
-    reasoning). ``region: "NAM"`` is required by Graph Search and pinned the
-    same way everywhere it is used in this codebase.
+    reasoning).
+
+    ``region`` is required for an app-only Graph Search call and must be the
+    tenant's own data location — any other value is a 400 (``Requested
+    region not found. Only valid regions are EUR.``). Nothing on the
+    connection records the tenant's region, so it is learned from that
+    rejection: the first call tries :data:`_DEFAULT_SEARCH_REGION`, and a
+    400 that names the valid region(s) is retried once with them — every
+    one of them, summed, when a multi-geo tenant's rejection lists several
+    (:func:`_count_across_regions`). The learned regions are cached per
+    tenant (the token's ``tid``, :func:`_search_region_cache_key`) for the
+    life of the process, and a cold tenant's concurrent counts wait on ONE
+    of them learning it (:data:`_REGION_DISCOVERIES`), so a non-NAM tenant
+    pays one extra round trip per process, not one per folder.
+    Known limit: a multi-geo tenant whose regions include ``NAM`` has
+    ``NAM`` accepted, so its other regions are never named and never
+    searched — the same undercount the pinned ``NAM`` always had there.
 
     Query: ``path:"<web_url>" AND IsDocument:1``, optionally narrowed by
     ``AND LastModifiedTime>=<min_modified>`` (an admin-supplied
@@ -571,37 +700,26 @@ async def search_document_count(
     if exclude_extensions:
         excluded = " OR ".join(f"fileextension:{ext}" for ext in sorted(exclude_extensions))
         query += f" AND NOT ({excluded})"
-    request_body = {
-        "requests": [
-            {
-                "entityTypes": ["driveItem"],
-                "query": {"queryString": query},
-                "region": "NAM",
-                "from": 0,
-                "size": 1,
-            }
-        ]
-    }
+    tenant_key = _search_region_cache_key(access_token)
     try:
         async with _http_client() as client:
-            resp = await client.post(
-                f"{GRAPH_BASE}/search/query",
-                json=request_body,
-                headers={"Authorization": f"Bearer {access_token}"},
-                timeout=_GRAPH_TIMEOUT_S,
-            )
-        if resp.status_code != 200:
-            logger.warning("sharepoint search document-count failed: HTTP %s %s", resp.status_code, resp.text[:500])
-            return 0
-        data = resp.json()
+            if tenant_key and tenant_key not in _SEARCH_REGIONS_BY_TENANT:
+                key = (asyncio.get_running_loop(), tenant_key)
+                pending = _REGION_DISCOVERIES.get(key)
+                if pending is None:
+                    discovered = _REGION_DISCOVERIES[key] = asyncio.Event()
+                    try:
+                        return await _count_across_regions(
+                            client, access_token, query, (_DEFAULT_SEARCH_REGION,), tenant_key
+                        )
+                    finally:
+                        _REGION_DISCOVERIES.pop(key, None)
+                        discovered.set()
+                await pending.wait()
+            regions = (_SEARCH_REGIONS_BY_TENANT.get(tenant_key) if tenant_key else None) or (_DEFAULT_SEARCH_REGION,)
+            return await _count_across_regions(client, access_token, query, regions, tenant_key)
     except Exception:  # noqa: BLE001 — best-effort balancing signal, must never fail the planner
         logger.warning("sharepoint search document-count raised", exc_info=True)
-        return 0
-    try:
-        containers = data["value"][0]["hitsContainers"]
-        total = containers[0].get("total")
-        return int(total) if isinstance(total, (int, float)) else 0
-    except (KeyError, IndexError, TypeError, ValueError):
         return 0
 
 
@@ -1134,3 +1252,38 @@ async def delete_subscription(access_token: str, subscription_id: str) -> None:
     swallowed here — "already gone" is a decision the lifecycle module makes
     (it treats it as success), not a fact this transport should assume."""
     await _graph_write(access_token, "DELETE", f"/subscriptions/{subscription_id}", ok_statuses=(204, 200))
+
+
+_GRAPH_HOST = urlsplit(GRAPH_BASE).hostname
+_GRAPH_PATH_PREFIX = urlsplit(GRAPH_BASE).path
+
+
+def graph_path_from_link(link: str) -> Optional[str]:
+    try:
+        parts = urlsplit(link)
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme != "https" or parts.hostname != _GRAPH_HOST or port not in (None, 443):
+        return None
+    if not parts.path.startswith(_GRAPH_PATH_PREFIX + "/"):
+        return None
+    path = parts.path[len(_GRAPH_PATH_PREFIX) :]
+    return f"{path}?{parts.query}" if parts.query else path
+
+
+async def get_drive_delta_page(access_token: str, drive_id: str, link: Optional[str] = None) -> Dict[str, Any]:
+    if link is None:
+        return await _graph_get(access_token, f"/drives/{drive_id}/root/delta", params={"token": "latest"})
+    path = graph_path_from_link(link)
+    if path is None:
+        raise SharePointGraphError("delta link does not point at Microsoft Graph")
+    return await _graph_get(access_token, path)
+
+
+async def get_drive_item(access_token: str, drive_id: str, item_id: str) -> Dict[str, Any]:
+    return await _graph_get(
+        access_token,
+        f"/drives/{drive_id}/items/{quote(item_id, safe='')}",
+        params={"$select": "id,parentReference,root"},
+    )

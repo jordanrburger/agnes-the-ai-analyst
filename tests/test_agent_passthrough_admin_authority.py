@@ -110,7 +110,6 @@ def test_rest_passthrough_agent_of_an_admin_is_gated_on_grants(seeded_app):
     assert ok.status_code == 200, ok.text
 
 
-
 def test_source_detail_for_a_passthrough_agent_of_an_admin_is_gated_on_grants(seeded_app):
     from app.auth.access import mint_session_jwt
     from app.auth.jwt import create_access_token
@@ -129,6 +128,7 @@ def test_source_detail_for_a_passthrough_agent_of_an_admin_is_gated_on_grants(se
     assert own.status_code == 200, own.text
     assert {t["name"] for t in own.json()["tools"]} == {f"ping_{tag}"}
 
+
 def test_kai_transport_agent_of_an_admin_is_gated_on_grants(seeded_app):
     from app.api.mcp.tools_generator import _allowed_passthrough_names, _forward_with_gates
 
@@ -143,7 +143,7 @@ def test_kai_transport_agent_of_an_admin_is_gated_on_grants(seeded_app):
                 source=source,
                 original_name="ping",
                 arguments={},
-                caller_user_id=owner_id,
+                caller=owner_id,
                 tool_id=tool_id,
                 caller_agent_id=agent,
             )

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseBootstrap, sectionTabsFor } from './bootstrap'
+import { detailBackFor, parseBootstrap, sectionTabsFor } from './bootstrap'
 
 const BASE = {
   user: { id: '1', email: 'a@example.com', name: 'A', is_admin: true },
@@ -84,5 +84,25 @@ describe('sectionTabsFor', () => {
   it('returns [] when no entry matches the path', () => {
     const bootstrap = parseBootstrap(JSON.stringify({ ...BASE, routes: [] }))
     expect(sectionTabsFor(bootstrap, '/admin/data-packages')).toEqual([])
+  })
+})
+
+describe('detailBackFor', () => {
+  it('returns the server-resolved back link of a matching parameterized entry', () => {
+    const back = { href: '/data-packages', label: 'All data packages' }
+    const bootstrap = parseBootstrap(
+      JSON.stringify({
+        ...BASE,
+        routes: [{ path: '/catalog/p/{slug}', spa: true, literal_siblings: [], detail_back: back }],
+      }),
+    )
+    expect(detailBackFor(bootstrap, '/catalog/p/revenue-core')).toEqual(back)
+  })
+
+  it('returns undefined when the entry carries none', () => {
+    const bootstrap = parseBootstrap(
+      JSON.stringify({ ...BASE, routes: [{ path: '/catalog/p/{slug}', spa: true }] }),
+    )
+    expect(detailBackFor(bootstrap, '/catalog/p/revenue-core')).toBeUndefined()
   })
 })

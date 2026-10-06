@@ -17,9 +17,14 @@ default memory coordination backend (and, if set, a file-catalog
 DuckLake backend) has no new requirements. Spec §3.2/§3.4/§3.7.
 """
 
+import logging
 import os
 
 from app.roles import active_roles, is_all_in_one
+
+logger = logging.getLogger(__name__)
+
+_IGNORED_ARTIFACTS_ENV = ("AGNES_ARTIFACTS_OBJECT_STORE_BACKEND", "AGNES_ARTIFACTS_OBJECT_STORE_ROOT")
 
 
 class DeploymentConfigError(RuntimeError):
@@ -129,27 +134,57 @@ def validate_deployment() -> None:
         )
 
 
+def _artifacts_object_store_problems(settings: dict | None) -> list[str]:
+    from src.artifacts.store import BACKENDS, ArtifactsStoreUnavailable
+    from src.object_store import boto3
+
+    if settings is None:
+        return ["artifacts.object_store.bucket must be set"] + (
+            ["boto3 is not installed (pip install 'agnes[server]')"] if boto3 is None else []
+        )
+    name = settings.get("backend") or "s3"
+    backend = BACKENDS.get(name)
+    if backend is None:
+        return [f"artifacts.object_store.backend {name!r} is not supported (one of: {', '.join(sorted(BACKENDS))})"]
+    problems: list[str] = []
+    try:
+        backend.validate(settings)
+    except ArtifactsStoreUnavailable as exc:
+        problems.append(str(exc))
+    if name == "s3" and boto3 is None:
+        problems.append("boto3 is not installed (pip install 'agnes[server]')")
+    if name == "gcs":
+        from src.artifacts.store_gcs import GCS_MISSING_MSG, gcs_library_available
+
+        if not gcs_library_available():
+            problems.append(GCS_MISSING_MSG)
+    return problems
+
+
 def validate_artifacts() -> None:
-    """Refuse to boot with `artifacts.enabled` but no host, no bucket, no
-    boto3 or a DuckDB app-state backend — the feature is PG-only and has no
-    same-origin or local-disk fallback by design (spec §17)."""
     from app.instance_config import artifacts_config, artifacts_object_store_config
 
     cfg = artifacts_config()
     if not cfg["enabled"]:
         return
+    ignored = [var for var in _IGNORED_ARTIFACTS_ENV if os.environ.get(var)]
+    for var in ignored:
+        logger.warning(
+            "%s is set but ignored: artifacts.object_store.backend and artifacts.object_store.root "
+            "are read from instance.yaml only",
+            var,
+        )
     problems: list[str] = []
     if not cfg["host"]:
         problems.append("artifacts.host must be set (a DNS name under the instance wildcard)")
-    if artifacts_object_store_config() is None:
-        problems.append("artifacts.object_store.bucket must be set")
-    from src.object_store import boto3
-
-    if boto3 is None:
-        problems.append("boto3 is not installed (pip install 'agnes[distribution]')")
+    problems.extend(_artifacts_object_store_problems(artifacts_object_store_config()))
     if not _use_pg():
         problems.append("app-state backend must be Postgres (artifacts is a PG-only feature)")
     if problems:
+        problems.extend(
+            f"{var} is ignored; set artifacts.object_store.{var.rsplit('_', 1)[1].lower()} in instance.yaml"
+            for var in ignored
+        )
         raise DeploymentConfigError(
             "artifacts_misconfigured:\n  - " + "\n  - ".join(problems) + "\nSee docs/artifacts.md."
         )

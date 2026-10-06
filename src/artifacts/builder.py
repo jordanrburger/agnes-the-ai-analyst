@@ -332,7 +332,7 @@ def _linkify_available() -> bool:
     return True
 
 
-def _make_markdown() -> MarkdownIt:
+def make_markdown() -> MarkdownIt:
     """Build the configured MarkdownIt instance used for every render."""
     linkify = _linkify_available()
     md = MarkdownIt(
@@ -368,7 +368,7 @@ def _install_mermaid_fence(md: MarkdownIt) -> None:
 
 def _render_markdown_body(md_text: str) -> str:
     """Render Markdown source into an HTML fragment."""
-    return _make_markdown().render(md_text)
+    return make_markdown().render(md_text)
 
 
 def _render_page(body_html: str, title: str, *, static_base: str) -> str:

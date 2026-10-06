@@ -48,7 +48,7 @@ def passthrough_annotations(mutating: Any) -> ToolAnnotations:
     pins the two to the same verdicts.
     """
     is_mutating = bool(mutating)
-    return ToolAnnotations(readOnlyHint=not is_mutating, destructiveHint=is_mutating)
+    return ToolAnnotations(read_only_hint=not is_mutating, destructive_hint=is_mutating)
 
 
 def _make_rest_passthrough_callable(

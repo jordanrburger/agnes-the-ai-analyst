@@ -184,12 +184,27 @@ def empty_logs_response() -> bytes:
     return logs_service_pb2.ExportLogsServiceResponse().SerializeToString()
 
 
+def empty_export_response(signal: str) -> bytes:
+    if signal == "traces":
+        from opentelemetry.proto.collector.trace.v1 import trace_service_pb2
+
+        return trace_service_pb2.ExportTraceServiceResponse().SerializeToString()
+    if signal == "metrics":
+        from opentelemetry.proto.collector.metrics.v1 import metrics_service_pb2
+
+        return metrics_service_pb2.ExportMetricsServiceResponse().SerializeToString()
+    if signal == "logs":
+        return empty_logs_response()
+    raise ValueError(f"not an OTLP signal: {signal!r}")
+
+
 __all__ = [
     "CONTENT_ATTRIBUTE_KEYS",
     "MAX_DECODED_BYTES",
     "STRIPPED_FLAG",
     "OtlpBatchUndecodable",
     "decode_body",
+    "empty_export_response",
     "empty_logs_response",
     "scrub_logs",
     "scrub_traces",

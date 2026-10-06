@@ -260,6 +260,20 @@ class TestDataPackageDetailView:
         )
         assert resp.status_code == 200
 
+    @pytest.mark.parametrize(("status", "deliverable"), [("prod", True), ("coming-soon", False)])
+    def test_deliverable_follows_the_package_status(self, seeded_app, status, deliverable):
+        from src.repositories import data_packages_repo
+
+        slug = f"deliverable-{uuid.uuid4().hex[:6]}"
+        pkg_id = _create_package(slug)
+        data_packages_repo().update(pkg_id, status=status)
+        resp = seeded_app["client"].get(
+            f"/api/data-packages/{slug}/detail",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["deliverable"] is deliverable
+
     @pytest.mark.parametrize(("auto", "expected_in_stack"), [(True, True), (False, False)])
     def test_in_stack_follows_the_stack_resolver(self, seeded_app, monkeypatch, auto, expected_in_stack):
         monkeypatch.setattr("app.instance_config.get_stack_auto_membership", lambda: auto)

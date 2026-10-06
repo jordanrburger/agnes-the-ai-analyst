@@ -185,9 +185,6 @@ class UsageTurn(Base):
     #: participant with no account row, a pre-v45 upload). Self-scoped reads
     #: filter on this column, so a NULL row is instance-wide-only by design.
     user_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    #: Where the turn happened: ``claude_code`` for uploaded session files,
-    #: otherwise the value ``chat_sessions.surface`` holds (``web``,
-    #: ``slack_dm``, ``slack_thread``, ``telegram``, …).
     surface: Mapped[str] = mapped_column(String, server_default=text("'claude_code'"), nullable=False)
     turn_uuid: Mapped[str] = mapped_column(String, nullable=False)
     parent_uuid: Mapped[str | None] = mapped_column(String, nullable=True)

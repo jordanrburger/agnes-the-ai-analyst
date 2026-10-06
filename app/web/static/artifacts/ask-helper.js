@@ -127,7 +127,18 @@
     for (var i = 0; i < flat.parts.length; i++) {
       if (flat.parts[i].node === container) { return flat.parts[i].start + offset; }
     }
-    return -1;
+    if (!container || container.nodeType === 3) { return -1; }
+    try {
+      var boundary = document.createRange();
+      boundary.setStart(container, offset);
+      boundary.collapse(true);
+      for (var j = 0; j < flat.parts.length; j++) {
+        if (boundary.comparePoint(flat.parts[j].node, 0) > 0) { return flat.parts[j].start; }
+      }
+      return flat.text.length;
+    } catch (err) {
+      return -1;
+    }
   }
 
   /* Where `needle` (the browser's own `selection.toString()`) sits in
@@ -144,10 +155,13 @@
     for (var i = 0; i < text.length; i++) {
       var ch = text.charAt(i);
       if (/\s/.test(ch)) { continue; }
-      squashed += ch;
-      map.push(i);
+      var lowered = ch.toLowerCase();
+      for (var k = 0; k < lowered.length; k++) {
+        squashed += lowered.charAt(k);
+        map.push(i);
+      }
     }
-    var target = needle.replace(/\s+/g, "");
+    var target = needle.replace(/\s+/g, "").toLowerCase();
     if (!target) { return null; }
     var at = squashed.indexOf(target);
     if (at < 0) { return null; }

@@ -26,6 +26,10 @@ on:
       - "app/chat/manager.py"
       - "app/chat/runner.py"
       - "app/chat/kai_engine_provider.py"
+      - "src/wallet/**"
+      - "src/repositories/wallet_pg.py"
+      - "app/api/wallet_finance.py"
+      - "app/api/admin_wallet_secrets.py"
   merge_group:
   schedule:
     - cron: "17 4 * * 1"

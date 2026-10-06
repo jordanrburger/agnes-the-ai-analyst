@@ -129,9 +129,9 @@ def _build_insert(
             placeholders.append(f"CAST(:{c} AS JSONB)")
         else:
             placeholders.append(f":{c}")
-    col_list = ", ".join(columns)
+    col_list = ", ".join(quote_ident(c) for c in columns)
     val_list = ", ".join(placeholders)
-    return f"INSERT INTO {target_table} ({col_list}) VALUES ({val_list}) ON CONFLICT DO NOTHING"
+    return f"INSERT INTO {quote_ident(target_table)} ({col_list}) VALUES ({val_list}) ON CONFLICT DO NOTHING"
 
 
 def _not_null_columns_with_default(table_name: str) -> dict[str, Any]:

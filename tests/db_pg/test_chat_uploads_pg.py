@@ -46,24 +46,104 @@ class TestScoping:
         assert repo.visible_filenames("a@x.com", "chat-1") == {"f.csv"}
         assert repo.visible_filenames("b@x.com", "chat-1") == {"f.csv"}
 
-    def test_reupload_resets_visibility_to_the_new_chat(self, repo):
+    def test_reupload_into_the_same_chat_resets_visibility_to_that_chat(self, repo):
         row = repo.record_upload(owner_email="a@x.com", chat_id="chat-1", filename="f.csv")
         repo.attach(owner_email="a@x.com", upload_id=row["id"], chat_id="chat-2")
         assert repo.visible_filenames("a@x.com", "chat-2") == {"f.csv"}
 
-        repo.record_upload(owner_email="a@x.com", chat_id="chat-3", filename="f.csv")
+        repo.record_upload(owner_email="a@x.com", chat_id="chat-1", filename="f.csv")
         assert repo.visible_filenames("a@x.com", "chat-2") == set()
-        assert repo.visible_filenames("a@x.com", "chat-3") == {"f.csv"}
+        assert repo.visible_filenames("a@x.com", "chat-1") == {"f.csv"}
+        assert len(repo.list_for_user("a@x.com")) == 1
 
     def test_reupload_rotates_the_id_so_a_stale_picker_cannot_attach_the_new_file(self, repo):
         first = repo.record_upload(owner_email="a@x.com", chat_id="chat-1", filename="f.csv")
-        second = repo.record_upload(owner_email="a@x.com", chat_id="chat-3", filename="f.csv")
+        second = repo.record_upload(owner_email="a@x.com", chat_id="chat-1", filename="f.csv")
 
         assert second["id"] != first["id"]
-        # The old id no longer identifies anything — a picker loaded before
-        # the replacement cannot use it to attach the new bytes elsewhere.
         assert repo.attach(owner_email="a@x.com", upload_id=first["id"], chat_id="chat-9") is None
         assert repo.get(second["id"]) is not None
+
+    def test_reupload_reports_the_row_it_superseded(self, repo):
+        first = repo.record_upload(owner_email="a@x.com", chat_id="chat-1", filename="f.csv", storage="by_id")
+        assert first["superseded"] is None
+
+        second = repo.record_upload(owner_email="a@x.com", chat_id="chat-1", filename="f.csv", storage="by_id")
+        assert second["superseded"]["id"] == first["id"]
+        assert second["superseded"]["storage"] == "by_id"
+        assert second["superseded"]["filename"] == "f.csv"
+
+
+class TestSameNameAcrossChats:
+    def test_the_same_name_in_another_chat_is_a_separate_upload(self, repo):
+        first = repo.record_upload(owner_email="a@x.com", chat_id="chat-A", filename="data.csv")
+        second = repo.record_upload(owner_email="a@x.com", chat_id="chat-B", filename="data.csv")
+
+        assert first["id"] != second["id"]
+        assert second["superseded"] is None
+        assert len(repo.list_for_user("a@x.com")) == 2
+
+    def test_the_first_chat_keeps_its_row_and_visibility(self, repo):
+        first = repo.record_upload(owner_email="a@x.com", chat_id="chat-A", filename="data.csv")
+        repo.attach(owner_email="a@x.com", upload_id=first["id"], chat_id="chat-C")
+        before = repo.get(first["id"])
+
+        repo.record_upload(owner_email="a@x.com", chat_id="chat-B", filename="data.csv")
+
+        after = repo.get(first["id"])
+        assert after == before
+        assert set(after["visible_chat_ids"]) == {"chat-A", "chat-C"}
+        assert [r["id"] for r in repo.visible_uploads("a@x.com", "chat-A")] == [first["id"]]
+        assert [r["id"] for r in repo.visible_uploads("a@x.com", "chat-B")] != [first["id"]]
+
+    def test_each_chat_sees_only_its_own_file_of_that_name(self, repo):
+        a = repo.record_upload(owner_email="a@x.com", chat_id="chat-A", filename="data.csv")
+        b = repo.record_upload(owner_email="a@x.com", chat_id="chat-B", filename="data.csv")
+
+        assert [r["id"] for r in repo.visible_uploads("a@x.com", "chat-A")] == [a["id"]]
+        assert [r["id"] for r in repo.visible_uploads("a@x.com", "chat-B")] == [b["id"]]
+
+    def test_the_same_name_for_another_user_is_untouched(self, repo):
+        mine = repo.record_upload(owner_email="a@x.com", chat_id="chat-A", filename="data.csv")
+        repo.record_upload(owner_email="b@x.com", chat_id="chat-A", filename="data.csv")
+
+        assert repo.get(mine["id"])["owner_email"] == "a@x.com"
+        assert len(repo.list_for_user("a@x.com")) == 1
+
+
+class TestStorage:
+    def test_storage_defaults_to_the_legacy_flat_layout(self, repo):
+        row = repo.record_upload(owner_email="a@x.com", chat_id="chat-1", filename="f.csv")
+        assert row["storage"] == "flat"
+
+    def test_a_caller_chosen_id_and_layout_are_kept(self, repo):
+        row = repo.record_upload(
+            owner_email="a@x.com",
+            chat_id="chat-1",
+            filename="f.csv",
+            upload_id="cup_0123456789abcdef",
+            storage="by_id",
+        )
+        assert row["id"] == "cup_0123456789abcdef"
+        assert repo.get("cup_0123456789abcdef")["storage"] == "by_id"
+
+    def test_visible_uploads_lists_the_newest_first(self, repo):
+        old = repo.record_upload(owner_email="a@x.com", chat_id="chat-1", filename="f.csv")
+        other = repo.record_upload(owner_email="a@x.com", chat_id="chat-2", filename="f.csv")
+        repo.attach(owner_email="a@x.com", upload_id=old["id"], chat_id="chat-2")
+
+        assert [r["id"] for r in repo.visible_uploads("a@x.com", "chat-2")] == [other["id"], old["id"]]
+
+    def test_delete_removes_only_that_upload_and_only_for_its_owner(self, repo):
+        a = repo.record_upload(owner_email="a@x.com", chat_id="chat-1", filename="f.csv")
+        b = repo.record_upload(owner_email="a@x.com", chat_id="chat-2", filename="f.csv")
+
+        repo.delete(owner_email="b@x.com", upload_id=a["id"])
+        assert repo.get(a["id"]) is not None
+
+        repo.delete(owner_email="a@x.com", upload_id=a["id"])
+        assert repo.get(a["id"]) is None
+        assert repo.get(b["id"]) is not None
 
 
 class TestAttach:
@@ -142,3 +222,30 @@ class TestBackfill:
         assert row["visible_chat_ids"] == []
         assert repo.visible_filenames("a@x.com", "chat-1") == set()
         assert repo.get_by_filename("a@x.com", "orphan.csv") is not None
+
+
+def test_two_first_uploads_of_one_name_serialize_so_the_displaced_one_is_reported(repo):
+    import threading
+
+    ids = ["cup_" + "1" * 16, "cup_" + "2" * 16]
+    results: list[dict] = []
+    lock = threading.Lock()
+
+    def upload(upload_id: str) -> None:
+        row = repo.record_upload(
+            owner_email="race@x.com", chat_id="chat-R", filename="data.csv", upload_id=upload_id, storage="by_id"
+        )
+        with lock:
+            results.append(row)
+
+    threads = [threading.Thread(target=upload, args=(upload_id,)) for upload_id in ids]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    rows = repo.list_for_user("race@x.com")
+    assert len(rows) == 1
+    winner = rows[0]["id"]
+    superseded = [r["superseded"]["id"] for r in results if r["superseded"]]
+    assert superseded == [upload_id for upload_id in ids if upload_id != winner]

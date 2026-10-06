@@ -298,6 +298,30 @@ def test_s3_object_store_open_stream_closes_the_body_when_abandoned(monkeypatch)
     body.close.assert_called_once()
 
 
+def test_s3_object_store_iter_bytes_closes_the_body_when_abandoned(monkeypatch):
+    client = _fake_client(monkeypatch)
+    body = MagicMock()
+    body.iter_chunks = lambda size: iter([b"aaa", b"bbb"])
+    client.get_object.return_value = {"Body": body}
+    store = S3ObjectStore(bucket="b", prefix="p")
+
+    stream = store.iter_bytes("report.csv")
+    assert next(stream) == b"aaa"
+    stream.close()
+    body.close.assert_called_once()
+
+
+def test_s3_object_store_iter_bytes_closes_the_body_when_exhausted(monkeypatch):
+    client = _fake_client(monkeypatch)
+    body = MagicMock()
+    body.iter_chunks = lambda size: iter([b"aaa", b"bbb"])
+    client.get_object.return_value = {"Body": body}
+    store = S3ObjectStore(bucket="b", prefix="p")
+
+    assert list(store.iter_bytes("report.csv")) == [b"aaa", b"bbb"]
+    body.close.assert_called_once()
+
+
 def test_s3_object_store_open_stream_returns_none_on_404(monkeypatch):
     from botocore.exceptions import ClientError
 
@@ -334,6 +358,36 @@ def test_list_keys_strips_prefix(monkeypatch):
     store = S3ObjectStore(bucket="b", prefix="agnes/artifacts")
     assert list(store.list_keys("artifacts/p1/")) == ["artifacts/p1/v1/index.html"]
     paginator.paginate.assert_called_once_with(Bucket="b", Prefix="agnes/artifacts/artifacts/p1/")
+
+
+def test_list_keys_with_an_empty_prefix_lists_only_under_the_store_prefix(monkeypatch):
+    client = _fake_client(monkeypatch)
+    paginator = MagicMock()
+    paginator.paginate.return_value = [{"Contents": []}]
+    client.get_paginator.return_value = paginator
+    store = S3ObjectStore(bucket="b", prefix="agnes/artifacts")
+    assert list(store.list_keys("")) == []
+    paginator.paginate.assert_called_once_with(Bucket="b", Prefix="agnes/artifacts/")
+
+
+def test_list_keys_with_no_store_prefix_lists_the_whole_bucket(monkeypatch):
+    client = _fake_client(monkeypatch)
+    paginator = MagicMock()
+    paginator.paginate.return_value = [{"Contents": []}]
+    client.get_paginator.return_value = paginator
+    store = S3ObjectStore(bucket="b", prefix="")
+    assert list(store.list_keys("")) == []
+    paginator.paginate.assert_called_once_with(Bucket="b", Prefix="")
+
+
+def test_a_prefix_with_repeated_slashes_lists_keys_relative_to_it(monkeypatch):
+    client = _fake_client(monkeypatch)
+    paginator = MagicMock()
+    paginator.paginate.return_value = [{"Contents": [{"Key": "one/two/_probe/abc"}]}]
+    client.get_paginator.return_value = paginator
+    store = S3ObjectStore(bucket="b", prefix="/one//two/")
+    assert list(store.list_keys("")) == ["_probe/abc"]
+    paginator.paginate.assert_called_once_with(Bucket="b", Prefix="one/two/")
 
 
 def test_iter_bytes_streams_chunks(monkeypatch):

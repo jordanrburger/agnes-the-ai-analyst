@@ -152,3 +152,101 @@ def test_tags_fail_clean_on_duckdb(state_backend, seeded_app_both):
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     r = c.get("/api/artifacts/tags", headers=me)
     assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
+
+
+def test_facets_instance_view_is_admin_only(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c = seeded_app_both["client"]
+    admin = _auth(seeded_app_both["admin_token"])
+    refused = c.get("/api/artifacts/facets", params={"view": "instance"}, headers=_auth(_other_user(state_backend)))
+    assert refused.status_code == 403 and refused.json()["detail"]["error"] == "admin_required"
+    assert c.get("/api/artifacts/facets", params={"view": "instance"}, headers=admin).status_code == 200
+
+
+def test_facets_empty_instance(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    r = c.get("/api/artifacts/facets", headers=me)
+    assert r.status_code == 200, r.text
+    assert r.json() == {
+        "status": {"draft": 0, "final": 0, "trashed": 0},
+        "topics": [],
+        "owners": [],
+        "agents": [],
+        "made_by_my_agents": 0,
+        "my_labels": [],
+        "total": 0,
+    }
+
+
+def test_facets_and_rows_agree_end_to_end(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    _create(c, me, "Plan", keywords=["Security", "Sandbox", "csp"])
+    _create(c, me, "Other", keywords=["security"])
+    facets = c.get("/api/artifacts/facets", headers=me).json()
+    assert facets["total"] == 2 and facets["topics"][0] == {"topic": "security", "count": 2}
+    listed = c.get("/api/artifacts", params={"keyword": "Security"}, headers=me).json()
+    assert listed["total"] == 2
+    row = next(r for r in listed["data"] if r["title"] == "Plan")
+    assert row["head_topics"] == ["security", "sandbox"]
+    assert row["all_topics"] == ["security", "sandbox", "csp"]
+    assert row["access_label"] == "only_owner" and row["created_by_agent_name"] is None
+
+
+def test_stoplisted_keyword_matches_nothing_instead_of_everything(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    _create(c, me, "Plan", keywords=["Security"])
+    for word in ("draft", "final", "artifact"):
+        assert c.get("/api/artifacts", params={"keyword": word}, headers=me).json()["total"] == 0
+
+
+def test_id_filter_returns_the_visible_row_only(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    mine = _create(c, me, "My report", keywords=["security"])
+    _create(c, me, "Another")
+    private = _create(c, other, "Their draft")
+    body = c.get("/api/artifacts", params={"id": mine["id"], "include_trashed": True, "limit": 1}, headers=me).json()
+    assert [r["id"] for r in body["data"]] == [mine["id"]] and body["total"] == 1
+    assert body["data"][0]["head_topics"] == ["security"]
+    assert _ids(c.get("/api/artifacts", params={"id": private["id"]}, headers=me)) == set()
+    assert _ids(c.get("/api/artifacts", params={"id": "nope"}, headers=me)) == set()
+
+
+def test_rows_carry_the_callers_capabilities(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    c = seeded_app_both["client"]
+    me, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    other = _auth(_other_user(state_backend))
+    mine = _create(c, me, "Mine", instance_audience="everyone")
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+
+    def caps(headers):
+        rows = c.get("/api/artifacts", params={"id": mine["id"]}, headers=headers).json()["data"]
+        return rows[0]["capabilities"]
+
+    assert caps(me) == {"edit": True, "share": True, "ask_agnes": False}
+    assert caps(other) == {"edit": False, "share": False, "ask_agnes": False}
+    assert caps(admin) == {"edit": True, "share": True, "ask_agnes": False}
+
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    assert caps(me)["ask_agnes"] is True
+    assert caps(other)["ask_agnes"] is True
+
+
+def test_editor_grant_edits_but_does_not_share(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    mine = _create(c, me, "Mine", instance_audience="everyone")
+    shared = c.put(
+        f"/api/sharing/artifact/{mine['id']}",
+        json={"users": [{"email": "other@test.com", "level": "manage"}]},
+        headers=me,
+    )
+    assert shared.status_code == 200, shared.text
+    row = c.get("/api/artifacts", params={"id": mine["id"]}, headers=other).json()["data"][0]
+    assert row["capabilities"] == {"edit": True, "share": False, "ask_agnes": False}

@@ -707,7 +707,7 @@ def copy_pg_to_pg(
             # ``.all()`` would defeat the streaming and is what H4
             # flagged.
             with source.connect() as src_conn:
-                stmt = sa.text(f"SELECT {', '.join(cols)} FROM " + quote_ident(tname)).execution_options(
+                stmt = sa.text(f"SELECT {', '.join(quote_ident(c) for c in cols)} FROM " + quote_ident(tname)).execution_options(
                     yield_per=PG_TO_PG_BATCH_SIZE
                 )
                 result = src_conn.execute(stmt)

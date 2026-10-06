@@ -33,6 +33,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
+from app.api._display_name import DISPLAY_NAME_MAX_LEN, normalize_display_name
 from app.auth.dependencies import _get_db, get_current_user, require_session_token
 from src.repositories import audit_repo, usage_repo, users_repo
 
@@ -87,7 +88,11 @@ async def get_me(
     rail to learn whether Agents or News exist for this account.
     """
     from app.auth_context import build_auth_context
-    from app.instance_config import get_instance_brand, get_instance_id
+    from app.instance_config import (
+        get_instance_brand,
+        get_instance_brand_short,
+        get_instance_id,
+    )
     from app.services.journey import JOURNEY_STEP_KEYS
     from src.repositories import user_journey_repo
 
@@ -113,7 +118,7 @@ async def get_me(
         "admin_elevated": auth.admin_elevated,
         "credential": auth.credential,
         "features": auth.features,
-        "brand": {"name": get_instance_brand()},
+        "brand": {"name": get_instance_brand(), "short": get_instance_brand_short()},
         "instance": {"id": get_instance_id(), "web_url": _web_url(request)},
         "journey": {
             "started": completed > 0,
@@ -259,11 +264,13 @@ async def post_setup_code(
 # PATCH /api/me/display-name — self-service display name edit (issue #1036)
 # ---------------------------------------------------------------------------
 
-_DISPLAY_NAME_MAX_LEN = 120
-
 
 class DisplayNameRequest(BaseModel):
-    name: str = Field(..., max_length=_DISPLAY_NAME_MAX_LEN, description="New display name (max 120 chars).")
+    name: str = Field(
+        ...,
+        description="New display name (max 120 chars).",
+        json_schema_extra={"maxLength": DISPLAY_NAME_MAX_LEN},
+    )
 
 
 @router.patch("/display-name", status_code=status.HTTP_200_OK)
@@ -283,7 +290,7 @@ async def patch_display_name(
 
     Returns ``{"status": "ok", "name": "<new name>"}`` on success.
     """
-    stripped = body.name.strip()
+    stripped = normalize_display_name(body.name)
     users_repo().update_display_name(user["id"], stripped)
     audit_repo().log(
         user_id=user["id"],

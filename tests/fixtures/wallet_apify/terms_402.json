@@ -1,0 +1,167 @@
+{
+ "x402Version": 2,
+ "error": "PAYMENT-SIGNATURE header is required.",
+ "resource": {
+  "description": "Apify is the largest and most trusted marketplace of tools for web scraping, crawling, data extraction, and automation. Use these tools, called Actors, to extract structured data from social media, e-commerce sites, search engines, maps, travel sites, or any other website. Turn the open web into a real-time data source for your research, lead generation, and monitoring.",
+  "mimeType": "application/json",
+  "serviceName": "Apify",
+  "tags": [
+   "automation",
+   "web-data",
+   "crawling",
+   "context",
+   "scraping"
+  ],
+  "iconUrl": "https://apify.com/icon6.png",
+  "url": "https://agi.apify.com/protocols/x402/prepaid-tokens"
+ },
+ "accepts": [
+  {
+   "scheme": "exact",
+   "network": "eip155:8453",
+   "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+   "amount": "1000000",
+   "payTo": "0x4aAbE17C239eF71c3A26bA7C2b3e0AeBbfC1DF26",
+   "maxTimeoutSeconds": 60,
+   "extra": {
+    "name": "USD Coin",
+    "version": "2"
+   }
+  },
+  {
+   "scheme": "exact",
+   "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+   "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+   "amount": "1000000",
+   "payTo": "ECUPkq6DP8VUSEueL4qNznyNDJLwu6PQhnMQ5cuZsTLH",
+   "maxTimeoutSeconds": 60,
+   "extra": {
+    "feePayer": "BENrLoUbndxoNMUS5JXApGMtNykLjFXXixMtpDwDR9SP"
+   }
+  },
+  {
+   "scheme": "exact",
+   "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+   "asset": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+   "amount": "1000000",
+   "payTo": "ECUPkq6DP8VUSEueL4qNznyNDJLwu6PQhnMQ5cuZsTLH",
+   "maxTimeoutSeconds": 60,
+   "extra": {
+    "feePayer": "BENrLoUbndxoNMUS5JXApGMtNykLjFXXixMtpDwDR9SP"
+   }
+  }
+ ],
+ "extensions": {
+  "bazaar": {
+   "discoverable": true,
+   "category": "Data",
+   "tags": [
+    "automation",
+    "web-data",
+    "crawling",
+    "context",
+    "scraping"
+   ],
+   "info": {
+    "input": {
+     "type": "http",
+     "method": "GET",
+     "queryParams": {
+      "amount": "2",
+      "currency": "usd"
+     }
+    }
+   },
+   "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "input": {
+      "type": "object",
+      "properties": {
+       "type": {
+        "type": "string",
+        "const": "http"
+       },
+       "method": {
+        "type": "string",
+        "enum": [
+         "GET",
+         "HEAD",
+         "DELETE"
+        ]
+       },
+       "queryParams": {
+        "type": "object",
+        "properties": {
+         "amount": {
+          "type": "string",
+          "pattern": "^\\d+(\\.\\d{1,2})?$",
+          "description": "Prepaid amount in USD (e.g. \"5\" or \"1.50\"). Minimum $1."
+         },
+         "currency": {
+          "type": "string",
+          "enum": [
+           "usd"
+          ],
+          "description": "Payment currency. Only \"usd\" is supported."
+         }
+        },
+        "required": [
+         "amount",
+         "currency"
+        ],
+        "additionalProperties": false
+       },
+       "headers": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "string"
+        }
+       }
+      },
+      "required": [
+       "type",
+       "method"
+      ],
+      "additionalProperties": false
+     },
+     "output": {
+      "type": "object",
+      "properties": {
+       "example": {
+        "type": "object",
+        "properties": {
+         "token": {
+          "type": "string",
+          "description": "Apify API token; use as Authorization: Bearer <token>."
+         },
+         "remainingBalanceUsd": {
+          "type": "number"
+         },
+         "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+         }
+        },
+        "required": [
+         "token",
+         "remainingBalanceUsd",
+         "expiresAt"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "required": [
+       "example"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "input"
+    ]
+   }
+  }
+ }
+}

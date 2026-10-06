@@ -107,6 +107,8 @@ def test_get_returns_extraction_known_fields(seeded_app, monkeypatch):
     assert fields["timeout_s"]["default"] == 3600
     assert fields["stall_after_s"]["kind"] == "int"
     assert fields["stall_after_s"]["default"] == 900
+    assert fields["webhook_min_interval_s"]["kind"] == "int"
+    assert fields["webhook_min_interval_s"]["default"] == 300
 
 
 def test_sharepoint_switch_is_editable(seeded_app, monkeypatch):
@@ -273,6 +275,30 @@ def test_stall_after_s_boundaries_accepted(seeded_app, monkeypatch):
         resp = client.post(
             "/api/admin/server-config",
             json={"sections": {"extraction": {"stall_after_s": value}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+
+
+def test_webhook_min_interval_s_out_of_range_rejected(seeded_app, monkeypatch):
+    _clear_extraction_env(monkeypatch)
+    client = seeded_app["client"]
+    for value in (-1, 86401, "soon", True):
+        resp = client.post(
+            "/api/admin/server-config",
+            json={"sections": {"extraction": {"webhook_min_interval_s": value}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 422, (value, resp.text)
+
+
+def test_webhook_min_interval_s_boundaries_accepted(seeded_app, monkeypatch):
+    _clear_extraction_env(monkeypatch)
+    client = seeded_app["client"]
+    for value in (0, 86400):
+        resp = client.post(
+            "/api/admin/server-config",
+            json={"sections": {"extraction": {"webhook_min_interval_s": value}}},
             headers=_auth(seeded_app["admin_token"]),
         )
         assert resp.status_code == 200, resp.text

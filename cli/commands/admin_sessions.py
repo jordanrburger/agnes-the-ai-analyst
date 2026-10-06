@@ -393,7 +393,9 @@ def search_sessions(
 
     # Origin, stated rather than assumed — same `[scope]` convention as
     # `agnes query`'s auto-fallback note.
-    typer.echo("[scope] server — cross-user transcripts live only where they were collected", err=True)
+    from cli.query_hints import scope_line
+
+    typer.echo(scope_line("server — cross-user transcripts live only where they were collected"), err=True)
 
     resp = api_get("/api/admin/sessions/search", params=params)
     _handle_error(resp, "sessions search")

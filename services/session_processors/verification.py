@@ -517,9 +517,9 @@ def dry_run_verification_detection(
     # Same version the processor scans with — passing None here would show
     # an admin an empty preview while the real run had every session
     # queued (they disagree about what "already processed" means).
-    candidates = state_repo.scan_unprocessed_for(
-        "verification", effective_dir, version=VERIFICATION_PROCESSOR_VERSION
-    )[:limit]
+    candidates = state_repo.scan_unprocessed_for("verification", effective_dir, version=VERIFICATION_PROCESSOR_VERSION)[
+        :limit
+    ]
 
     knowledge = knowledge_repo()
 

@@ -325,6 +325,7 @@ def _table_binder():
     metric's ``resolve(table_id)`` call then costs at most one extra indexed
     ``table_registry`` point-lookup (name -> row) per attempted shape.
     """
+    from src.registry_view_name import view_name_for_registry_row
     from src.repositories import table_registry_repo
 
     kb_lookup = None
@@ -347,7 +348,7 @@ def _table_binder():
         row = _resolve_keboola_table_row(table_id, kb_lookup) if kb_lookup else None
         if row is None and generic_lookup:
             row = _resolve_generic_table_row(table_id, generic_lookup)
-        return row["name"] if row else None
+        return view_name_for_registry_row(row) if row else None
 
     return resolve
 

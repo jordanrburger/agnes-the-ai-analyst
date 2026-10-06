@@ -657,7 +657,7 @@ def test_async_ssrf_transport_does_not_block_the_event_loop():
     loop_thread_id = {}
     resolve_thread_id = {}
 
-    def _fake_resolve(url, *, https_only=False):
+    def _fake_resolve(url, *, https_only=False, private_networks="refuse"):
         resolve_thread_id["id"] = threading.get_ident()
         return True, "", "203.0.113.10"
 
