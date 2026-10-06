@@ -634,3 +634,25 @@ def test_a_long_failure_list_keeps_every_run_link_in_slack():
     blob = "\n".join(texts)
     for run in many:
         assert run.url in blob
+
+
+def test_a_failure_list_beyond_the_block_cap_keeps_the_watchdog_link():
+    long_url = "https://github.com/keboola/agnes-the-ai-analyst/actions/runs/" + "9" * 2800
+    many = tuple(
+        runs.RunInfo(
+            id=5000 + n,
+            url=f"{long_url}{n}",
+            created_at=datetime(2026, 10, 1, 21, 0, tzinfo=UTC).replace(minute=n % 60, second=n // 60),
+            status="completed",
+            conclusion="failure",
+            night=NIGHT,
+            event="workflow_dispatch",
+            worked=False,
+        )
+        for n in range(60)
+    )
+    report = _report(_fetched(**{"rc-freeze": list(many), "rc-cut": [], "rc-qa apply": [], "rc-nightly": []}))
+    payload = wd.render_slack(report, URLS, "https://github.com/x/actions/runs/99")
+    assert len(payload["blocks"]) == 50
+    assert payload["blocks"][-1]["text"]["text"] == "<https://github.com/x/actions/runs/99|watchdog run>"
+    assert "more sections in the watchdog run's summary" in payload["blocks"][-2]["text"]["text"]

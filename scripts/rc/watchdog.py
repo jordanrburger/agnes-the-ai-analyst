@@ -217,11 +217,12 @@ def render_summary(report: Report, workflow_urls: Mapping[str, str], run_url: st
 def render_slack(report: Report, workflow_urls: Mapping[str, str], run_url: str) -> dict[str, object]:
     body = lines(report, workflow_urls)
     headline = f"RC watchdog {report.night}: {body[0]}"
-    sections = [
-        f"*{slack.escape(headline)}*",
-        *bounded_sections([f"• {slack.escape(line)}" for line in body[1:]]),
-        slack.link(run_url, "watchdog run"),
-    ]
+    body_sections = bounded_sections([f"• {slack.escape(line)}" for line in body[1:]])
+    room = slack.BLOCK_LIMIT - 2
+    if len(body_sections) > room:
+        hidden = len(body_sections) - room + 1
+        body_sections = [*body_sections[: room - 1], f"… {hidden} more sections in the watchdog run's summary"]
+    sections = [f"*{slack.escape(headline)}*", *body_sections, slack.link(run_url, "watchdog run")]
     return slack.message(headline, sections)
 
 
