@@ -380,6 +380,10 @@ def group_attention(live: Sequence[LiveCondition], notices: Sequence[_HasInciden
 AttentionItem = LiveCondition | dict[str, Any]
 
 
+def is_folded_while_stalled(notice: dict[str, Any]) -> bool:
+    return str(notice.get("incident_key") or "").startswith(_OVERDUE_INCIDENT_PREFIX)
+
+
 def attention_queue(
     live: Sequence[LiveCondition], notices: Sequence[dict[str, Any]], *, since: datetime | None = None
 ) -> list[AttentionItem]:
@@ -390,7 +394,7 @@ def attention_queue(
     for notice in notices:
         if notice.get("status") == "resolved":
             continue
-        if stalled and str(notice.get("incident_key") or "").startswith(_OVERDUE_INCIDENT_PREFIX):
+        if stalled and is_folded_while_stalled(notice):
             continue
         if since is not None and notice["created_at"] < since:
             continue

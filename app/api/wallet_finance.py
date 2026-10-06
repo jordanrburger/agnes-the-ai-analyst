@@ -54,6 +54,7 @@ from src.wallet.attention import (
     ScanFailure,
     ScanView,
     attention_queue,
+    is_folded_while_stalled,
     live_conditions,
     notice_incident_key,
     notice_severity,
@@ -928,15 +929,17 @@ def _action_lane(repo: Any, conditions: list[LiveCondition]) -> tuple[list[Any],
     stalled = any(c.kind in STALLED_KINDS for c in conditions)
     kinds = ACTION_NOTICE_KINDS - FOLDED_WHILE_STALLED if stalled else ACTION_NOTICE_KINDS
     rows = repo.list_notices(limit=limit + 1, status="unresolved", kinds=kinds)
-    shown = rows[:limit]
-    folded = repo.list_notices(limit=limit, status="unresolved", kinds=FOLDED_WHILE_STALLED) if stalled else []
-    context = _NoticeContext(repo, shown + folded)
-    notices = [context.attention_item(r) for r in shown + folded]
+    folded = repo.list_notices(limit=limit + 1, status="unresolved", kinds=FOLDED_WHILE_STALLED) if stalled else []
+    context = _NoticeContext(repo, rows + folded)
+    unlinked = [item for item in (context.attention_item(r) for r in folded) if not is_folded_while_stalled(item)]
+    candidates = [context.attention_item(r) for r in rows] + unlinked
+    candidates.sort(key=lambda item: item["created_at"], reverse=True)
+    notices = candidates[:limit]
     items = [
         live_condition_view(item) if isinstance(item, LiveCondition) else item
         for item in attention_queue(conditions, notices)
     ]
-    return items, len(rows) > limit
+    return items, len(candidates) > limit or (len(folded) > limit and bool(unlinked))
 
 
 def _activity_lane(repo: Any, since: datetime, muted_kinds: Sequence[str] = ()) -> tuple[list[dict[str, Any]], bool]:
