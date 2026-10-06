@@ -197,10 +197,11 @@ def test_attention_notice_references_are_batched(env, chain, monkeypatch):
     attention = overview["action_items"] + overview["activity_items"]
     acked = next(a for a in attention if a.get("notice_id") == nid)
     assert acked["acknowledged_by"]["email"] == "fin@test.com"
-    overdue = next(a for a in attention if a.get("notice_id") == unresolved)
-    assert overdue["incident_key"] == f"overdue_settlement:wallet:{env['wallet']['id']}"
+    assert not any(a.get("notice_id") == unresolved for a in attention)
+    assert any(a.get("kind") == "reconciliation_stale" for a in overview["action_items"])
     assert listed_response.status_code == 200, listed_response.text
     listed = listed_response.json()["notices"]
+    assert any(n["id"] == unresolved for n in listed)
     assert any(n["id"] == nid and n["acknowledged_by"]["name"] == "Fin" for n in listed)
 
 
@@ -636,3 +637,33 @@ def test_a_halted_scan_keeps_its_upstream_reason_out_of_the_inbox(env, monkeypat
     assert reason not in (item["body"] or "") and "node.internal" not in (item["body"] or "")
     assert item["body"].startswith("Reconciliation stopped.")
     assert any(reason in p.get("message", "") for p in live)
+
+
+def test_a_stalled_reconciliation_folds_existing_unresolved_purchase_notices():
+    from src.wallet.attention import AttentionSettings, ScanView, attention_queue, live_conditions
+
+    now = datetime.now(UTC)
+    settings = AttentionSettings(
+        stale_after=timedelta(minutes=30), urgent_after=timedelta(hours=4), alert_after=timedelta(minutes=15)
+    )
+    notice = {"key": "notice:p", "incident_key": "overdue_settlement:wallet:w1", "status": "open", "created_at": now}
+
+    def queue(checked_at):
+        live = live_conditions(
+            wallet_id="w1",
+            balance_atomic=None,
+            low_balance_atomic=0,
+            scan=ScanView(
+                halted_reason=None, checked_at=checked_at, checked_through=checked_at, failure=None, started_at=now
+            ),
+            settings=settings,
+            awaiting={"count": 1, "amount": 1000},
+            overdue={"count": 0},
+            overdue_before_stall=0,
+            unexplained={"count": 0},
+            now=now,
+        )
+        return [getattr(i, "key", None) or i["key"] for i in attention_queue(live, [notice])]
+
+    assert "notice:p" not in queue(now - timedelta(hours=2))
+    assert queue(now) == ["notice:p"]

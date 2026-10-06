@@ -123,6 +123,13 @@ def _record_failure(repo: Any, wallet_id: str, code: ScanFailure, now: datetime,
         logger.warning("wallet-reconcile: could not record the scan failure of wallet %s", wallet_id, exc_info=True)
 
 
+def _clear_failure(repo: Any, wallet_id: str, now: datetime) -> None:
+    try:
+        repo.clear_scan_failure(wallet_id, now)
+    except Exception:
+        logger.warning("wallet-reconcile: could not clear the scan failure of wallet %s", wallet_id, exc_info=True)
+
+
 def _failure_text(exc: Exception) -> str:
     return exc.detail if isinstance(exc, WalletRefused) and exc.detail else str(exc)
 
@@ -166,7 +173,11 @@ def _reconcile_wallet(
             except Exception:
                 logger.warning("wallet-reconcile: settlement after a partial scan failed", exc_info=True)
         raise _scan_failed(scan_error, wallet, cursor)
-    _resolve_signed(repo, chain, wallet, cursor, now, report)
+    try:
+        _resolve_signed(repo, chain, wallet, cursor, now, report)
+    except ChainUnavailable as exc:
+        raise _scan_failed(exc, wallet, cursor) from None
+    _clear_failure(repo, wallet["id"], now)
     if wallet["status"] != "retired":
         _low_balance(repo, chain, wallet, now, report)
 
@@ -263,7 +274,7 @@ def _scan(
             return cursor, exc
         try:
             cursor = _ingest(
-                repo, wallet, cursor, to_block, events, now, report, caught_up=to_block.number == finalized.number
+                repo, wallet, cursor, to_block, events, now, report
             )
         except ScanContended:
             raise
@@ -314,8 +325,6 @@ def _ingest(
     events: list[ChainEvent],
     now: datetime,
     report: ReconcileReport,
-    *,
-    caught_up: bool,
 ) -> Block:
     ours = repo.purchase_nonces(wallet["id"], EXPLAINING_STATES)
     explained = {e.tx_hash for e in events if e.kind == "authorization_used" and e.nonce and e.nonce.lower() in ours}
@@ -330,7 +339,6 @@ def _ingest(
         plan=partial(_postings, wallet["id"], explained=explained),
         now=now,
         to_time=_block_time(to_block),
-        caught_up=caught_up,
     )
     if result is None:
         raise ScanContended("scan cursor moved concurrently")

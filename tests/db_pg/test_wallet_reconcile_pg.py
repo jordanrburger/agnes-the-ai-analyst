@@ -1167,3 +1167,37 @@ def test_an_ingest_error_after_a_committed_window_records_the_failure(env, monke
     wallet = _wallet(env)
     assert wallet["scan_cursor_block"] == start + 5
     assert wallet["scan_failure"] == "other"
+
+
+def test_a_failed_receipt_lookup_after_catching_up_is_recorded(env, monkeypatch):
+    chain = env["chain"]
+    _run(env)
+    start = _wallet(env)["scan_cursor_block"]
+    purchase = _signed(env)
+    tx = _tx()
+    chain.emit("authorization_used", start + 1, tx, 0, nonce=purchase["nonce"])
+    chain.emit("transfer_out", start + 1, tx, 1, counterparty=PAY_TO, amount=USD)
+
+    def receipt_down(tx_hash):
+        raise reconcile_chain_unavailable("eth_getTransactionReceipt: HTTPStatusError")
+
+    from src.wallet.chain import ChainUnavailable as reconcile_chain_unavailable
+
+    monkeypatch.setattr(chain, "receipt_ok", receipt_down)
+    report = _run(env)
+    assert [f["wallet_id"] for f in report.failures] == [env["wallet"]["id"]]
+    wallet = _wallet(env)
+    assert wallet["scan_cursor_block"] >= start + 1
+    assert wallet["scan_failure"] == "provider_unavailable"
+    assert env["repo"].get_purchase(purchase["id"])["state"] == "signed"
+
+
+def test_a_failure_from_a_run_older_than_a_successful_check_is_not_recorded(env):
+    _run(env)
+    _run(env)
+    wallet = _wallet(env)
+    older = wallet["scan_checked_at"] - timedelta(seconds=30)
+    assert not env["repo"].record_scan_failure(
+        wallet["id"], "provider_unavailable", older, wallet["scan_cursor_block"], wallet["scan_cursor_hash"]
+    )
+    assert _wallet(env)["scan_failure"] is None

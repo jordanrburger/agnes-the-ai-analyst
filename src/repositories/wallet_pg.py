@@ -1575,7 +1575,7 @@ class WalletPgRepository:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
-                    "UPDATE wallets SET scan_checked_at = :now, scan_failure = NULL, scan_failed_at = NULL"
+                    "UPDATE wallets SET scan_checked_at = :now"
                     " WHERE id = :id AND scan_halted_reason IS NULL"
                     " AND scan_cursor_block = :b AND scan_cursor_hash = :h"
                 ),
@@ -1592,8 +1592,21 @@ class WalletPgRepository:
                     "UPDATE wallets SET scan_failure = :code, scan_failed_at = COALESCE(scan_failed_at, :now)"
                     " WHERE id = :id AND scan_cursor_block IS NOT DISTINCT FROM :b"
                     " AND scan_cursor_hash IS NOT DISTINCT FROM CAST(:h AS varchar)"
+                    " AND (scan_checked_at IS NULL OR scan_checked_at <= :now)"
                 ),
                 {"code": code, "now": now, "id": wallet_id, "b": block_number, "h": block_hash},
+            )
+        return result.rowcount == 1
+
+    def clear_scan_failure(self, wallet_id: str, now: datetime) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE wallets SET scan_failure = NULL, scan_failed_at = NULL"
+                    " WHERE id = :id AND scan_failure IS NOT NULL"
+                    " AND (scan_checked_at IS NULL OR scan_checked_at <= :now)"
+                ),
+                {"id": wallet_id, "now": now},
             )
         return result.rowcount == 1
 
@@ -1610,7 +1623,6 @@ class WalletPgRepository:
         plan: Callable[[Any, str], tuple[list[JournalEntry], list[NoticeDraft]]],
         now: datetime | None = None,
         to_time: datetime | None = None,
-        caught_up: bool = True,
     ) -> ScanResult | None:
         with self._engine.begin() as conn:
             siblings = {
@@ -1670,11 +1682,10 @@ class WalletPgRepository:
             conn.execute(
                 sa.text(
                     "UPDATE wallets SET scan_cursor_block = :b, scan_cursor_hash = :h, scan_cursor_time = :t,"
-                    " updated_at = CURRENT_TIMESTAMP, scan_checked_at = COALESCE(:now, CURRENT_TIMESTAMP),"
-                    " scan_failure = CASE WHEN :caught_up THEN NULL ELSE scan_failure END,"
-                    " scan_failed_at = CASE WHEN :caught_up THEN NULL ELSE scan_failed_at END WHERE id = :id"
+                    " updated_at = CURRENT_TIMESTAMP, scan_checked_at = COALESCE(:now, CURRENT_TIMESTAMP)"
+                    " WHERE id = :id"
                 ),
-                {"b": to_block, "h": to_hash, "t": to_time, "now": now, "id": wallet_id, "caught_up": caught_up},
+                {"b": to_block, "h": to_hash, "t": to_time, "now": now, "id": wallet_id},
             )
         return ScanResult(inserted=inserted, journal_kinds=tuple(kinds), notices=notices)
 
