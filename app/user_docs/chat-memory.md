@@ -41,6 +41,18 @@ If you have set your agent to save notes without asking, the line reads **Rememb
 
 Before you send the first message of a new chat, press **Chat without memory**. The chat then shows **Memory off**: it does not use your saved notes and does not suggest new ones. Once the conversation has started, the choice cannot be changed, and the conversation is saved like any other.
 
+## See and manage your notes
+
+The page **What Agnes remembers about you** lists every note in one place. Open it from the account menu entry **What Agnes remembers**, from the **See all notes** link under a note you just saved, or at [/me/memories](/me/memories). The notes sit in three groups:
+
+- **Waiting for you** holds proposals the chat made that you have not decided on yet. Save, edit or dismiss each one, as in the chat.
+- **Active** holds the notes in use. You can edit the wording of a note or remove it.
+- **Removed** holds notes you took out of use. Press **Restore** to bring one back.
+
+To write a note yourself, use the **Add note** form on the page and save it. A note you add or edit applies from your next conversation, like any other.
+
+The setting **Remember things about me** turns memory on or off for you. When it is off, the chat does not use your saved notes and does not propose new ones, and your notes stay on the page until you turn it on again.
+
 ## What it will not remember
 
 The chat is told to leave these out:
