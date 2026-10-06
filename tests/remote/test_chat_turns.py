@@ -11,7 +11,6 @@ from tests.remote._chat import (
     CANCEL_AT_S,
     DROP_AFTER_S,
     EXPECTED_SHORT,
-    IDLE_FRAME_TYPES,
     LATE_CANCEL_WATCH_S,
     LONG_PROMPT,
     LONG_TAIL,
@@ -23,6 +22,7 @@ from tests.remote._chat import (
     create_agent_session,
     create_chat,
     frame_brief,
+    is_idle_frame,
     mentions_rate_limit,
     pace,
     resend_if_rate_limited,
@@ -153,7 +153,7 @@ def test_f3_targeted_cancel_drops_only_the_queued_turn(analyst_a, remote_config,
         )
         ws.send({"type": "user_msg", "text": LONG_PROMPT, "client_msg_id": long_id})
         executing = ws.wait_for(
-            lambda f: f.get("type") not in IDLE_FRAME_TYPES and f.get("client_msg_id") != long_id,
+            lambda f: not is_idle_frame(f) and f.get("client_msg_id") != long_id,
             remote_config.stream_timeout_s,
         )
         assert executing, "F3 setup: the long turn never started executing"

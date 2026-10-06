@@ -1,9 +1,3 @@
-"""The `activity` frame's kinds are one closed vocabulary across three files.
-
-The provider emits them, the chat page's `_ACTIVITY_LABELS` and the builder
-preview pane label them. A kind added on one side only fails here.
-"""
-
 from __future__ import annotations
 
 import ast

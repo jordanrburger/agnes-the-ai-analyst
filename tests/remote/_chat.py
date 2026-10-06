@@ -25,6 +25,12 @@ TERMINAL_KEYS = ("type", "code", "message", "retry_after_seconds")
 IDLE_FRAME_TYPES = frozenset({"user_message_ack", "ready", "runner_ready", "user_msg", "status", "presence"})
 
 
+def is_idle_frame(frame: dict) -> bool:
+    if frame.get("type") == "activity":
+        return frame.get("kind") == "starting"
+    return frame.get("type") in IDLE_FRAME_TYPES
+
+
 def _seconds(name: str, default: float) -> float:
     raw = os.environ.get(name, "").strip()
     value = float(raw) if raw else default
