@@ -68,6 +68,22 @@ def test_create_refusal_exits_nonzero():
     assert result.exit_code == 1
 
 
+def test_create_with_login_token_prints_the_token_remedy():
+    refusal = _resp(
+        403,
+        {"detail": {"code": "stack_surface_credential", "message": "needs a full-surface token"}},
+    )
+    with (
+        patch("cli.commands.wallet.api_post", return_value=refusal),
+        patch("cli.config.get_server_url", return_value="https://agnes.example"),
+    ):
+        result = runner.invoke(app, ["wallet", "mandate", "create", "--agent", "a1", "--amount", "5", "--task", "t"])
+    assert result.exit_code == 1
+    assert "needs a full-surface token" in result.output
+    assert "https://agnes.example/me/profile" in result.output
+    assert "agnes auth import-token" in result.output
+
+
 def test_list_passes_filters_and_limit():
     with patch("cli.commands.wallet.api_get", return_value=_resp(200, [MANDATE])) as get:
         result = runner.invoke(app, ["wallet", "mandate", "list", "--all", "--agent", "a1", "--limit", "5"])

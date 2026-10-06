@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import json
 import time
+import uuid
 from pathlib import Path
 from typing import Optional
 
@@ -151,6 +152,52 @@ def _resolve_agent(slug: str) -> dict:
     raise typer.Exit(1)
 
 
+def _is_uuid(value: str) -> bool:
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _list_accessible_agents() -> list[dict] | None:
+    rows: list[dict] = []
+    params: dict = {}
+    for _ in range(50):
+        resp = api_get("/api/v1/agents", params=params or None)
+        if resp.status_code != 200:
+            return None
+        body = resp.json()
+        rows.extend(body.get("data") or [])
+        cursor = body.get("next_cursor")
+        if not (body.get("has_more") and cursor):
+            break
+        params = {"cursor": cursor}
+    return rows
+
+
+def _resolve_runtime_ref(ref: str) -> str:
+    ref = ref.strip()
+    if _is_uuid(ref):
+        return ref
+    rows = _list_accessible_agents()
+    if rows is None:
+        return ref
+    matches = [r for r in rows if r.get("slug") == ref or r.get("id") == ref]
+    if not matches:
+        return ref
+    if len(matches) > 1:
+        typer.echo(f"'{ref}' matches {len(matches)} agents you can use. Pass the id of the one you mean:", err=True)
+        for r in matches:
+            owner = "you" if r.get("mine") else (r.get("owner_name") or "another owner")
+            typer.echo(f"  {r.get('id')}  {r.get('name')}  (owner: {owner})", err=True)
+        raise typer.Exit(2)
+    match = matches[0]
+    if match.get("mine") or not match.get("id"):
+        return ref
+    return match["id"]
+
+
 def _print_agent(row: dict) -> None:
     typer.echo(f"id:                {row.get('id')}")
     typer.echo(f"slug:              {row.get('slug')}")
@@ -216,7 +263,9 @@ def list_agents(as_json: bool = typer.Option(False, "--json")):
         return
     typer.echo(f"Agents: {len(rows)}")
     if not rows:
-        typer.echo("No agents yet. Create one with: agnes agent create <name> --slug <slug>")
+        from cli.config import get_server_url
+
+        typer.echo(f"No agents yet. Create one in the web UI: {get_server_url().rstrip('/')}/agents")
         return
     slug_w = max(len("SLUG"), max((len(r.get("slug", "")) for r in rows), default=4))
     name_w = max(len("NAME"), max((len(r.get("name", "")) for r in rows), default=4))
@@ -554,7 +603,7 @@ def _run_row_text(row: dict) -> str:
 
 @agent_app.command("runs")
 def agent_runs(
-    slug: str = typer.Argument("", help="Agent slug (omit with --attention to span every agent)"),
+    slug: str = typer.Argument("", help="Agent slug or id (omit with --attention to span every agent)"),
     attention: bool = typer.Option(False, "--attention", help="Only runs waiting on you, across every agent you own"),
     status: str | None = typer.Option(None, "--status", help="Filter by run status"),
     trigger: str | None = typer.Option(None, "--trigger", help="Filter by trigger kind"),
@@ -581,7 +630,7 @@ def agent_runs(
             params["status"] = status
         if trigger:
             params["trigger_kind"] = trigger
-        resp = api_get(f"/api/v1/agents/{slug}/runs", params=params)
+        resp = api_get(f"/api/v1/agents/{_resolve_runtime_ref(slug)}/runs", params=params)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -645,7 +694,7 @@ _RUN_OUTCOME_RESULTS = ("success", "failure")
 
 @run_app.command("show")
 def agent_run_show(
-    slug: str = typer.Argument(..., help="Agent slug"),
+    slug: str = typer.Argument(..., help="Agent slug or id"),
     run_id: str = typer.Argument(..., help="Run id (from `agnes agent runs`)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -653,7 +702,7 @@ def agent_run_show(
 
     Maps to `GET /api/v1/agents/{slug}/runs/{run_id}`.
     """
-    resp = api_get(f"/api/v1/agents/{slug}/runs/{run_id}")
+    resp = api_get(f"/api/v1/agents/{_resolve_runtime_ref(slug)}/runs/{run_id}")
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -777,7 +826,15 @@ def _poll_job(job_id: str, timeout_s: float) -> dict:
     max_attempts = max(1, int(timeout_s // _POLL_INTERVAL_S) + 1)
     job: dict = {}
     for attempt in range(max_attempts):
-        resp = api_get(f"/api/v1/jobs/{job_id}")
+        try:
+            resp = api_get(f"/api/v1/jobs/{job_id}")
+        except KeyboardInterrupt:
+            typer.echo(
+                f"Stopped waiting for job {job_id}. The run keeps going server-side and is not cancelled. "
+                f"Check it later with: agnes agent job {job_id} --wait",
+                err=True,
+            )
+            raise typer.Exit(130)
         if resp.status_code != 200:
             _fail(resp)
         job = resp.json()
@@ -786,12 +843,19 @@ def _poll_job(job_id: str, timeout_s: float) -> dict:
         if time.monotonic() >= deadline:
             break
         if attempt < max_attempts - 1:
-            time.sleep(_POLL_INTERVAL_S)
+            try:
+                time.sleep(_POLL_INTERVAL_S)
+            except KeyboardInterrupt:
+                typer.echo(
+                    f"Stopped waiting for job {job_id}. The run keeps going server-side and is not cancelled. "
+                    f"Check it later with: agnes agent job {job_id} --wait",
+                    err=True,
+                )
+                raise typer.Exit(130)
     typer.echo(
         f"Timed out after {timeout_s:.0f}s waiting for job {job_id} "
         f"(status={job.get('status')}). The run keeps going server-side — "
-        f"it is not cancelled by this timeout. Check it later with a fresh "
-        f"`agnes agent ask` call, or inspect `GET /api/v1/jobs/{job_id}` directly.",
+        f"it is not cancelled by this timeout. Check it later with: agnes agent job {job_id} --wait",
         err=True,
     )
     raise typer.Exit(1)
@@ -799,8 +863,17 @@ def _poll_job(job_id: str, timeout_s: float) -> dict:
 
 @agent_app.command("ask")
 def ask(
-    slug: str = typer.Argument(..., help="Agent slug"),
+    slug: str = typer.Argument(..., help="Agent slug, or the id of an agent shared with you"),
     prompt: str = typer.Argument(..., help="Prompt to send"),
+    background: bool = typer.Option(
+        False, "--background", help="Start the run, print its job and run ids and exit without waiting"
+    ),
+    idempotency_key: str | None = typer.Option(
+        None,
+        "--idempotency-key",
+        help="Reuse the key a previous attempt printed to retry without starting another run "
+        "(send the same prompt and timeout)",
+    ),
     timeout: int | None = typer.Option(
         None,
         "--timeout",
@@ -826,21 +899,71 @@ def ask(
     start = time.monotonic()
     total_timeout = _DEFAULT_ASK_TIMEOUT_S if timeout is None else max(1, timeout)
     server_timeout = min(total_timeout, _MAX_ASK_TIMEOUT_S)
+    target = _resolve_runtime_ref(slug)
+    key = idempotency_key or str(uuid.uuid4())
+    payload: dict = {"input": prompt, "timeout_s": server_timeout}
+    if background:
+        payload["background"] = True
+    typer.echo(
+        f"idempotency key: {key} (if the connection drops, rerun with --idempotency-key {key} "
+        "and the same prompt to avoid starting another run)",
+        err=True,
+    )
     resp = api_post(
-        f"/api/v1/agents/{slug}/responses",
-        json={"input": prompt, "timeout_s": server_timeout},
+        f"/api/v1/agents/{target}/responses",
+        json=payload,
+        headers={"Idempotency-Key": key},
         timeout=server_timeout + _HTTP_TIMEOUT_MARGIN_S,
     )
     if resp.status_code == 200:
         _render_ask_answer(resp.json(), as_json)
         return
     if resp.status_code == 202:
-        job_id = resp.json()["job_id"]
+        accepted = resp.json()
+        job_id = accepted["job_id"]
+        run_id = accepted.get("run_id")
+        typer.echo(f"job id: {job_id}" + (f"  run id: {run_id}" if run_id else ""), err=True)
+        if background:
+            if as_json:
+                typer.echo(json.dumps({"job_id": job_id, "run_id": run_id, "idempotency_key": key}, indent=2))
+            else:
+                typer.echo(f"Started. Check it with: agnes agent job {job_id} --wait")
+            return
         remaining = max(1, total_timeout - int(time.monotonic() - start))
         job = _poll_job(job_id, remaining)
         _render_job_result(job, as_json)
         return
     _fail(resp)
+
+
+@agent_app.command("job")
+def agent_job(
+    job_id: str = typer.Argument(..., help="Job id (printed by `agnes agent ask`)"),
+    wait: bool = typer.Option(False, "--wait", help="Poll until the job finishes"),
+    timeout: int = typer.Option(
+        _DEFAULT_ASK_TIMEOUT_S, "--timeout", help="With --wait, seconds to wait; the run itself is never cancelled"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Fetch a background run's status and answer (`GET /api/v1/jobs/{id}`).
+
+    Without `--wait` it reads the job once. A `--wait` timeout stops this
+    command waiting; the run keeps going on the server.
+    """
+    if wait:
+        job = _poll_job(job_id, max(1, timeout))
+    else:
+        resp = api_get(f"/api/v1/jobs/{job_id}")
+        if resp.status_code != 200:
+            _fail(resp)
+        job = resp.json()
+    if job.get("status") in _TERMINAL_JOB_STATUSES:
+        _render_job_result(job, as_json)
+        return
+    if as_json:
+        typer.echo(json.dumps(job, indent=2))
+        return
+    typer.echo(f"job {job_id}: {job.get('status')}. Wait for it with: agnes agent job {job_id} --wait")
 
 
 # ---------------------------------------------------------------------------
