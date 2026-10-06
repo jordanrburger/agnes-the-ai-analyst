@@ -45,19 +45,16 @@ def read_failure(github: GitHub, *, repo: str, run_id: int, job_name: str, error
     return Failure(step, error)
 
 
-def render(night: str, job_name: str, failure: Failure, run_url: str) -> dict[str, Any]:
+def render(night: str, job_name: str, failure: Failure, run_url: str, *, alert_colour: str) -> dict[str, Any]:
     where = f"at '{failure.step}'" if failure.step else f"in '{job_name}'"
-    headline = f"RC freeze {night}: the freeze failed {where}"
+    headline = slack.escape(f"{slack.ALERT_EMOJI} RC freeze {night}: the freeze failed {where}")
     error = failure.error or "no error line was recorded"
-    sections = [
-        f"*{slack.escape(headline)}*",
-        (
-            f"• night: {slack.escape(night)}\n• step: {slack.escape(failure.step or 'unknown')}\n"
-            f"• error: {slack.escape(error)}"
-        ),
-        slack.link(run_url, "freeze run"),
+    fields = [
+        slack.field("Night", slack.escape(night)),
+        slack.field("Step", slack.escape(failure.step or "unknown")),
     ]
-    return slack.message(headline, sections)
+    sections = [f"*Error*\n{slack.escape(error)}", slack.link(run_url, "freeze run")]
+    return slack.message(headline, sections, colour=alert_colour, fields=fields)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -73,6 +70,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--token-env", required=True, help="the environment variable holding the token")
     parser.add_argument("--timeout-s", required=True, type=float, help="seconds per GitHub request")
     parser.add_argument("--error-chars", required=True, type=int, help="the longest error line to quote")
+    parser.add_argument("--alert-colour", required=True, type=slack.hex_colour, help="#RRGGBB bar of the alert")
     parser.add_argument("--slack-out", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
@@ -83,7 +81,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except GitHubError as exc:
         print(f"::warning::freeze alert: the failed step could not be read ({exc})")
         failure = Failure("", f"the failed step could not be read ({exc})")
-    payload = render(args.night, args.job, failure, args.run_url)
+    payload = render(args.night, args.job, failure, args.run_url, alert_colour=args.alert_colour)
     try:
         args.slack_out.write_text(json.dumps(payload), encoding="utf-8")
     except OSError as exc:
