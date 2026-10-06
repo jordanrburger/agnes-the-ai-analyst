@@ -47,7 +47,9 @@
   sidebar shows a smaller avatar and your name, without the email or an
   **Admin** badge; the account menu still shows both. **Help** is now the
   **?** button at the end of that line instead of a row of its own, and sits
-  above your avatar when the sidebar is collapsed.
+  above your avatar when the sidebar is collapsed. The account menu opens
+  above your name, across the sidebar, and lists **My reports** too when
+  issue reporting is on.
 - **Search sits beside the collapse button** at the top of the sidebar, in
   admin mode too. The collapsed sidebar keeps it under New chat, and the
   phone menu shows it next to its close button.

@@ -182,6 +182,8 @@ Your account menu (your name or picture) holds your personal pages:
 - [Change password](/auth/password/change) — only if your instance uses
   password sign-in.
 - **My watches**, if your instance has artifacts turned on.
+- **My reports**, if your instance has issue reporting turned on — the
+  problems you reported. It is also in the Help menu.
 - **Logout**.
 
 The menu also has a **Theme** switch: light, dark, or the system setting.

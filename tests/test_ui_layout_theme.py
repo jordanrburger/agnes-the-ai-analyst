@@ -1486,19 +1486,25 @@ class TestRailHelpMenuAndAccountMenu:
         monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
         rail = self._rail(web_client, admin_cookie)
         panel = self._account_panel(rail)
-        for kept in ("/me/profile", "/auth/password/change", "/me/connections", "/me/activity"):
+        for kept in ("/me/profile", "/auth/password/change", "/me/connections", "/me/activity", "/me/issues"):
             assert f'href="{kept}"' in panel, kept
+        assert 'href="/me/issues"' in self._help_panel(rail), "My reports is in both menus"
         assert "Logout" in panel
         assert 'id="themeToggle"' in panel, "the theme switcher stays in the account menu"
         for moved in (
             "Report a problem",
-            "/me/issues",
             "/how-it-works",
             "rail-restart-onboarding",
             "rail-restart-setupchain",
             "/news",
         ):
             assert moved not in panel, f"{moved} belongs in the `?` menu, not the account menu"
+
+    def test_the_account_menu_opens_above_its_row(self, web_client):
+        css = web_client.get("/static/css/rail.css").text
+        wide = css.split("@media (min-width: 1025px) {", 1)[1].split("\n}\n", 1)[0]
+        panel = wide.split(".rail:not(.rail-icon-mode):not(.rail-topbar) .rail-account .app-user-menu-panel {", 1)[1].split("}", 1)[0]
+        assert "bottom: calc(100% + 6px);" in panel and "left: 0;" in panel and "right: 0;" in panel
 
     def test_news_moved_to_the_product_help_group(self, web_client, admin_cookie, monkeypatch):
         """A changelog is a fact about the PRODUCT, not about the caller. Still

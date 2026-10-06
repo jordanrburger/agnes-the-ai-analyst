@@ -2368,6 +2368,12 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-search-icon {
         display: inline-flex;
     }
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-account .app-user-menu-panel {
+        left: 0;
+        right: 0;
+        bottom: calc(100% + 6px);
+        width: auto;
+    }
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) #rail-search-trigger {
         display: none;
     }
