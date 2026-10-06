@@ -1,5 +1,7 @@
 # Corporate memory rebuild — M1: memory signals from session analysis
 
+> **Shipped** in #3367 (merged 2026-10-05). The task text below is the plan as executed. What changed after review: the config key is `corporate_memory_v2.enabled` (not `memory.enabled`); `knowledge_signals` runs in a second facet prompt version used only while the switch is on; `personal` signals are dropped; contact details are masked; a `memory_signal_captures` table holds per-conversation capture state, so an empty set keeps its watermark and an incomplete capture is retried; and purging a conversation deletes its signals.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** With the new `corporate_memory_v2` switch on, every conversation session analysis extracts also yields stored, evidence-backed **memory signals** — what a user taught, corrected, or found missing — readable by an admin over REST and CLI.
@@ -16,11 +18,11 @@ Phase 1 is too large for one plan. It is cut into milestones; each ships as its 
 
 | Milestone | Delivers | Spec | Acceptance criteria it closes (§10) |
 |---|---|---|---|
-| **M1 — Signals** (this plan) | `knowledge_signals` facet, excerpt pass, `memory_signals` table, `corporate_memory_v2` switch, admin read surface | §5.1, §5.2, §6, §12.1 | part of 2, 6, 8 |
+| **M1 — Signals** (this plan, shipped in #3367) | `knowledge_signals` facet, excerpt pass, `memory_signals` table, `corporate_memory_v2` switch, admin read surface | §5.1, §5.2, §6, §12.1 | part of 2, 6, 8 |
 | M2 — Proposals and items | `improvement_proposals` + evidence, `memory_items` + revisions + domains, the seeded improvement agent (group, retrieve, decide, write), review API/CLI, `review`/`auto` policy (auto inert until M4 verifies), per-domain curator grant, legacy import | §5.3, §5.5, §6 | 3, 4 |
 | M3 — Delivery | one selection function over `memory_items` for the agent bundle, per-domain bundle and manifest hash; approved means delivered; core-set budget; `knowledge_search` re-pointed; `memory_item_usage` attribution | §5.6, §5.7 (attribution) | 5 |
 | M4 — Memory checks | `memory_checks` / runs, drafting, candidate overlay, k-of-n runner, scoring, daily budget; `auto` policy becomes reachable | §5.4 | 1, 6, 11 |
-| M5 — More signal sources | `memory_suggest` MCP tool + confirm line, diff-based `CLAUDE.local.md`, annotations, thumbs-down reasons, chip mining, Kai Metastore import | §5.1 table, §5.8, §5.9 | 9, 10 |
+| M5 — More signal sources | `remember` with `scope: organization` (replacing its `501 organization_scope_unavailable`) + **Suggest for everyone** on the line, diff-based `CLAUDE.local.md`, annotations, thumbs-down reasons, chip mining, Kai Metastore import | §5.1 table, §5.8, §5.9 | 9, 10 |
 | M6 — Surfaces and cutover | React `/admin/memory`, `/memory` user view, user docs, legacy jobs stop when the switch is on, re-check lifecycle, labelled corpus, Impact tab | §5.7, §7, §10, §12.2–3 | 2, 7 |
 | M7 — Clean-up | delete legacy modules, routes, templates, tables and docs (§9) after four weeks on the fleet | §9, §12.4 | — |
 

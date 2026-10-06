@@ -1,6 +1,6 @@
 # Corporate memory, rebuilt on session analysis
 
-**Status:** Proposal. Nothing here is built.
+**Status:** Approved for phase 1. Milestone M1 (signals, §5.1–5.2) shipped in #3367; the rest is unbuilt.
 **Date:** 2026-10-01
 **Author:** Jordan Burger
 **Tracking:** #3258 / TEAG-293; in-chat capture and Kai's knowledge base, #3326. Related: #2522 / TEAG-23 (session analysis), TEAG-283 (memory switched on for a pilot instance).
@@ -235,8 +235,14 @@ Each entry's position in the list is its `signal_ordinal` (§6). The located
   reads as missing organisational knowledge. No content is proposed from this
   kind; it raises the priority of the subject and feeds phase 2.
 
-Adding the field bumps `PROMPT_VERSION`, which re-extracts the corpus once. The
-backfill estimate (`#2541`) sizes that cost before an admin confirms it.
+The field lives in a second facet prompt version (`SIGNALS_PROMPT_VERSION = 2`,
+shipped in #3367), which also adds `[tN]` turn markers and a larger output cap.
+Extraction uses it only while `corporate_memory_v2.enabled` is on; with the switch
+off, the version 1 prompt runs unchanged. The version is part of the facet cache
+key, so turning memory on re-extracts an instance's corpus once (which is how
+signals are captured from existing history), turning it off re-extracts nothing,
+and an instance that never turns it on pays nothing. The backfill estimate
+(`#2541`) prices the version the switch selects.
 
 Other signal sources write the same `memory_signals` row shape directly:
 
@@ -245,7 +251,7 @@ Other signal sources write the same `memory_signals` row shape directly:
 | Session annotation (`session_annotations`) with a note | `user_corrected` or `knowledge_missing` | An admin's note on a transcript ("should have used the assignments table") is the strongest single signal. |
 | Thumbs-down with a free-text reason | `knowledge_missing` | Via the facet reconcile rules; Rule 1 already outranks the model. |
 | `CLAUDE.local.md` change | `user_taught` | Diff-based: only changed sections produce signals. Replaces the whole-catalogue collector. |
-| Explicit capture during a chat | `user_taught` or `user_corrected` | The `memory_suggest` tool (§5.8): the agent offers to record a fact the user stated, the user confirms, a signal is written and fast-tracked. Also the target of #3113's "propose to the organisation" bridge from a personal memory. It never writes an item. |
+| Explicit capture during a chat | `user_taught` | `remember` with `scope: organization` (§5.8): the agent offers to record a fact the user stated, the user chooses **Suggest for everyone** on the line, a signal is written and fast-tracked. The same tool saves personal notes (#3113), so it is also the bridge from personal to organisation. It never writes an item. |
 | An external knowledge base: Kai's approved notes | `user_taught` | Read from the Keboola Metastore by the Keboola connector (§5.9), marked as approved upstream. |
 | Next-action chip mining | `user_taught` | `kinds_next_action_mining.py` writes signals instead of pending items. |
 
@@ -272,8 +278,11 @@ memory_signal {
 
 This keeps the invariant that only session analysis reads transcripts, and
 bounds cost: the pass runs on the flagged minority, not the corpus. A signal
-whose `audience_hint` is `personal` is not proposed to the organisation; it is
-offered to the personal memory instead (#3113).
+whose `audience_hint` is `personal` is never proposed to the organisation and,
+in phase 1, is not stored at all (#3367 drops it). Later it becomes a
+session-analysis origin for the person's own notebook: a pending note in
+"Waiting for you" on `/me/memories`, with the conversation as evidence, behind
+the "Remember things about me" setting (§8.3).
 
 The excerpt pass follows the existing safety-sandwich prompt pattern
 (`services/verification_detector/prompts.py`): fixed trust preamble, editable
@@ -439,12 +448,26 @@ this loop (§8.6): one write tool, an admin review, and the approved note in eve
 later chat. Phase 1 takes the capture half of it and routes it through the same
 pipeline as every other signal.
 
-**The tool.** One MCP tool, `memory_suggest(statement, kind)`, with `kind` in
-`user_taught | user_corrected`. It replaces the `memory_flag` tool and is the
-organisation-side endpoint of #3113's bridge, so there is one way to say "this
-is true for everyone", not two. Its description carries the policy, because
-the description is what decides how often a model calls it. Port Kai's wording,
-which has been tuned for that, and keep its limits:
+**The tool.** One MCP tool for both kinds of memory: `remember`, which #3113
+shipped for personal notes, with `scope: personal | organization`. There is one
+way to say "remember this", and the person, not the model, decides where it
+lands. In a live run the model, asked to remember a team-wide definition, once
+chose the team and once saved it as a personal note; that is the leak a single
+tool with a person-made choice closes. `memory_suggest` and `memory_flag` are
+not built.
+
+- `personal` writes a note to the person's notebook (#3113). It works where
+  #3113 says it does: the default agent in a plain solo session.
+- `organization` writes a `user_taught` memory signal (§5.1). Until this phase
+  ships it, the route answers `501 organization_scope_unavailable`; phase 1
+  replaces that answer with the signal write. It works on every surface that
+  calls the tool. Whether the fact corrects an existing item is not the tool's
+  call: the improvement agent decides `create`, `update` or `resolve_conflict`
+  when it compares the signal with existing items (§5.3).
+
+The tool's description carries the policy, because the description is what
+decides how often a model calls it. The organisation half ports Kai's wording,
+which has been tuned for that, and keeps its limits:
 
 - only a fact, rule, definition or source of truth the **user stated**, never one
   the agent inferred;
@@ -452,18 +475,26 @@ which has been tuned for that, and keep its limits:
 - written as a standalone sentence a reader with no context understands;
 - at most once per fact, and never for something already delivered as an item.
 
+Today's description tells the model never to use `remember` for "a fact about
+the data". That sentence becomes the boundary between the two scopes rather
+than a ban: facts about the data and the business go to `organization`,
+preferences and working context go to `personal`.
+
 **Provenance is the server's.** The tool takes no session, user or thread
 argument. They come from the authenticated request: the server-minted
 `chat_session_id` claim that #3113 relies on, the caller's user id, the turn
 id and the tool call's own id. A model cannot forge which conversation a signal came from, and the signal
 links to that conversation as evidence.
 
-**The user confirms first.** The call renders as one line under the answer —
-the confirm-or-dismiss line #3113 proposes for personal memory — and nothing is
-written until the user confirms. On a surface with no such line (the one-shot
-agent API), the signal is written with `confirmed_by_user = false` and the
-reviewer sees that. The agent tells the user the fact is **queued for review**,
-never that it is saved or known to everyone.
+**The user confirms first, and chooses the scope.** The call renders as the
+line #3113 shipped under the answer, which offers **Save for me** and
+**Suggest for everyone**, worded so the difference is plain: a personal note
+applies on the click, a suggestion goes to review. The scope the model passed
+only preselects one. Nothing is written until the user chooses. On a surface
+with no such line (the one-shot agent API), an `organization` call writes the
+signal with `confirmed_by_user = false` and the reviewer sees that. The agent
+tells the user an organisation fact is **queued for review**, never that it is
+saved or known to everyone.
 
 **Fast path.** The statement is already distilled, so an explicit signal skips
 the facet field and the excerpt pass. Writing it enqueues an improvement-agent
@@ -544,6 +575,7 @@ backend the feature answers the typed `501 requires_postgres_backend`.
 | `memory_signals` | One row per signal (§5.1, §5.2). Keyed on `(source, thread_id, signal_ordinal, prompt_version)` for session-analysis signals, on `(source, thread_id, turn_id, tool_call_id)` for an explicit capture (§5.8), so two facts taught in one turn are two signals, and on `(source, source_ref, external_id)` for an external knowledge base (§5.9); carries `confirmed_by_user`, `approved_upstream` and `consumed_by_proposal_id`. |
 | `improvement_proposals` | `target_kind` (`memory` in phase 1), `action`, `target_id`, `payload` (statement, audience, domains), `status` (`drafted → evaluating → verified / unverified → approved / rejected → applied`), `support_distinct_users`, `policy_decision`, `decided_by`, timestamps. |
 | `improvement_proposal_evidence` | Links a proposal to signals, conversations (`source`, `thread_id`), annotations and documents. |
+| `memory_signal_captures` | Shipped in #3367. Per `(source, thread_id, prompt_version)`: the `conversation_end` the last completed signal capture covered (including one that found nothing), or a `pending` capture with the lesson references a retry needs, and its attempt count. It is what stops a slower capture of an older state from writing over a newer one, and what lets a failed capture be retried without repeating the facet call. |
 | `memory_items` | The item's current state: `id`, `current_revision`, `status` (`active`, `retired`), `audience`. There is no `is_personal` flag: personal memory belongs to #3113's notebook, not to this table. |
 | `memory_item_revisions` | Immutable revisions: statement, entities, audience, `proposal_id`, `created_by`, `created_at`. |
 | `memory_item_domains` | Item ↔ existing `memory_domains`. |
@@ -558,7 +590,11 @@ imported as `memory_items` with their ids preserved — so existing
 `resource_grants` on `memory_item` and domain memberships keep working — and
 with a `legacy` provenance that marks them **unverified** until a check is
 drafted and run for them. Pending and rejected items are exported to an archive
-file and not imported: they were produced by the defective detector. The
+file and not imported: they were produced by the defective detector. Items
+with `is_personal` set are never imported, whatever their status: they are
+about one person, and the organisation store has no place for them. They go to
+the archive file, and their owners can re-save what still matters with
+`remember` in personal scope. The
 legacy tables are dropped in the clean-up PR (§12).
 
 ## 7. Surfaces
@@ -582,8 +618,8 @@ classification.
 - **CLI:** `agnes admin memory proposals list|show|approve|reject`,
   `agnes admin memory items list|show|retire`, `agnes admin memory checks run`.
 - **MCP:** read-only except for signals. `knowledge_search` keeps its knowledge
-  leg; `memory_suggest` (§5.8) lets an agent record, once the user confirms, a
-  fact the user taught or corrected, as a signal. No MCP tool approves, applies
+  leg; `remember` with `scope: organization` (§5.8) lets an agent record, once
+  the user chooses **Suggest for everyone**, a fact the user stated, as a signal. No MCP tool approves, applies
   or runs checks: an agent must never grade or land its own changes.
 - **User documentation:** `app/user_docs/corporate-memory.md` is rewritten in the
   same PR that switches the feature on.
@@ -617,15 +653,33 @@ memory to run.
 
 ### 8.3 Personal chat memory (#3113)
 
-#3113 proposes a per-user `remember()` tool and a `/me/memories` page on the
-engine provider. That is **personal** memory and stays separate. The boundary:
-personal memory is about the user and is never delivered to anyone else;
-corporate memory is about the organisation and is always evidence-backed and
-reviewed. The bridge is one-way: a personal memory can be proposed to the
-organisation, which writes a signal (§5.1) through the same `memory_suggest`
-path as an in-chat capture (§5.8). `remember()` and `memory_suggest` stay two
-tools because they differ in who sees the result and who reviews it; their
-descriptions tell the model which one a statement belongs to.
+#3113 (spec, merged), #3352 and #3361 shipped personal memory on the engine
+provider: each person's notebook of Memory Notes, the `remember` tool, the line
+under the answer and `/me/memories`. That is **personal** memory and stays
+separate. The two were settled together on the #3113 thread (2026-10-04):
+
+- **One capture gesture, two stores.** `remember` is the one tool, with a
+  `scope`; the person chooses the scope on the line (§5.8). Personal notes go to
+  the notebook and apply on the click; organisation facts become signals and go
+  to review.
+- **The boundary.** Personal memory is about the person and is never delivered
+  to anyone else. Corporate memory is about the organisation and is always
+  evidence-backed and reviewed.
+- **Precedence.** The notes header says notes govern presentation and focus;
+  for definitions, metrics and business rules the organisation's knowledge and
+  data win.
+- **Personal signals.** Dropped in phase 1 (§5.2). Later, a session-analysis
+  origin writes them as pending notes the person reviews, with the conversation
+  as evidence.
+- **One personal consent.** #3113's "Remember things about me" setting covers
+  every way a note about a person is captured, including that later origin. The
+  separate memory-mining consent is deleted with memory mining (§9).
+- **Scans.** `remember` already runs the directive scan on notes. #3367's
+  contact-detail finder is added to notes as a flag, not a redaction, since a
+  note is the person's own.
+- **One budget for `.claude/rules/`.** Notes and delivered items both land in
+  the rules a session reads, and nothing allocates that budget between them. It
+  needs one allocator, as its own piece of work, before either store grows large.
 
 ### 8.4 Eval harness (#2525, #2531)
 
@@ -665,8 +719,8 @@ into every prompt with no budget, which holds at ten notes and not at a thousand
 
 The tool is registered only on Kai's Keboola host. The JWT host Agnes uses to
 embed the engine does not register it, so an Agnes chat on the engine provider
-gets capture through Agnes's own `memory_suggest`, served over `/api/kai/mcp`
-like the other foundation tools.
+gets capture through Agnes's own `remember` with `scope: organization`, served
+over `/api/kai/mcp` like the other foundation tools.
 
 ## 9. Keep, replace, delete
 
@@ -685,7 +739,7 @@ like the other foundation tools.
 | `services/corporate_memory/collector.py` | **Delete**; replaced by diff-based `CLAUDE.local.md` signals | Whole-catalogue LLM rewrite, ids left to the model. |
 | `services/verification_detector/*`, `services/session_processors/verification.py` | **Delete** | Replaced by the facet field and the signal pass. |
 | `confidence.py`, `governance.py`, `tagger.py`, `entities.py`, `contradiction.py`, `duplicates.py`, `_is_duplicate_content` | **Delete** | Lookup-table confidence, fail-open governance, hardcoded vocabularies, unsafe dedup. |
-| Memory mining (`app/api/memory_mining.py`, consent table, `/me/memory-mining`) | **Delete** | A placeholder that extracts nothing. Consent is reconsidered with #3113's personal-memory boundary. |
+| Memory mining (`app/api/memory_mining.py`, consent table, `/me/memory-mining`) | **Delete** | A placeholder that extracts nothing. #3113's "Remember things about me" becomes the one personal consent (§8.3); `/me/memories` replaces the mining link. |
 | `distribution_mode`, upvote-gated delivery, votes as a delivery trigger | **Delete** | Approved means delivered. |
 | `knowledge_items` and its satellites (contradictions, relations, verification_evidence, votes, dismissals) | **Replace** by the §6 tables; dismissals carried over | Frozen DuckDB↔PG pair; new state is Postgres-only. |
 | `app/api/memory.py` (35 routes), `admin_corporate_memory.html`, `corporate_memory.html`, `cli/commands/memory_admin.py` | **Replace** | Rewritten against the new model (§7). |
@@ -728,9 +782,10 @@ judgement.
 8. **On-prem parity.** No new cloud-provider dependency; the feature works
    without the embeddings extra (lexical fallback) and says so in the pipeline
    view.
-9. **Explicit capture is fast and honest.** An end-to-end test: a confirmed
-   `memory_suggest` call produces a proposal with a run check in the review
-   queue within five minutes. The signal's session, user and thread come from the
+9. **Explicit capture is fast and honest.** An end-to-end test: a `remember`
+   call that the user sends with **Suggest for everyone** produces a proposal
+   with a run check in the review queue within five minutes, and the same call
+   sent with **Save for me** writes no signal. The signal's session, user and thread come from the
    request, never from tool arguments. An unconfirmed call writes nothing on a
    surface with a confirm line. The labelled corpus (criterion 2) gains cases
    where the agent must **not** call the tool: inferred facts, task-local
@@ -772,11 +827,13 @@ can regress anything.
 
 ## 12. Rollout
 
-1. **Build behind a switch.** `corporate_memory_v2` in `app/switches.py`, off by
-   default. While off, the legacy pipeline runs unchanged.
-2. **Switching on** an instance stops the legacy jobs (`corporate-memory`
-   collector, `session-processor:verification`, memory mining) and runs the
-   one-time import (§6). Switching off again resumes them; the import is
+1. **Build behind a switch.** `corporate_memory_v2` (`corporate_memory_v2.enabled`)
+   in `app/switches.py`, off by default, shipped in #3367. While off, the legacy
+   pipeline runs unchanged and session analysis keeps its version 1 prompt.
+2. **Switching on** an instance moves session analysis to the version 2 prompt
+   (one re-extraction of its corpus, §5.1), stops the legacy jobs
+   (`corporate-memory` collector, `session-processor:verification`, memory
+   mining) and runs the one-time import (§6). Switching off again resumes them; the import is
    idempotent.
 3. **Development instance first**, then the pilot instance (TEAG-283), then the
    fleet default.
@@ -787,11 +844,11 @@ can regress anything.
 
 ## 13. Decisions
 
-Settled on 2026-10-02, before planning. Each row records the decision; rows 1–4 were chosen explicitly, rows 5–11 adopt the recommendation.
+Settled on 2026-10-02, before planning. Each row records the decision; rows 1–4 were chosen explicitly, rows 5–11 adopt the recommendation. Rows 12–14 were settled with #3113 on 2026-10-04, and row 1 was revised then.
 
 | # | Question | Decision |
 |---|---|---|
-| 1 | Is the knowledge signal a facet field (one prompt-version bump) or a separate classifier pass? | Facet field. It costs one re-extraction and keeps one reader. |
+| 1 | Is the knowledge signal a facet field (one prompt-version bump) or a separate classifier pass? | Facet field, in a second prompt version used only where `corporate_memory_v2` is on (revised in #3367 after review, 2026-10-04): an instance re-extracts once when it turns memory on, and never otherwise. It keeps one reader. |
 | 2 | Default approval policy, and auto-approval thresholds for instances that opt in. | Both `review` and `auto` exist; `review` is the default. Under `auto`: `min_distinct_users: 2`, check `verified`, `max_auto_audience` = a single domain. |
 | 3 | Who may curate a domain without being an admin, and how it is granted. | A resource grant on the domain, managed in `/admin/access`. |
 | 4 | Keep `CLAUDE.local.md` as a signal source? | Yes, diff-based. It is the only source that has produced items in practice. |
@@ -802,3 +859,6 @@ Settled on 2026-10-02, before planning. Each row records the decision; rows 1–
 | 9 | Does Kai's admin approval count as review in Agnes? | Not by default. `trust_upstream_approval` is an opt-in per instance, and it still requires a `verified` check and no open conflict. |
 | 10 | What is the audience of an imported Kai note? | The memory domain tagged to its Keboola connection; with none tagged, a person chooses one at review. |
 | 11 | Should Agnes write its items back to Kai's Metastore? | Not in phase 1. Revisit once both products have run with one-way import, and decide which side owns review before writing. |
+| 12 | One capture tool or two? | One: `remember` with `scope: personal \| organization`, the person choosing on the line (settled with #3113, 2026-10-04). `memory_suggest` is not built. |
+| 13 | What happens to a `personal` signal? | Dropped in phase 1; later a pending note in the person's notebook behind "Remember things about me" (§5.2, §8.3). |
+| 14 | Are legacy `is_personal` items imported? | No, whatever their status; they go to the archive file (§6). |
