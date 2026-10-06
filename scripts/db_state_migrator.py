@@ -819,6 +819,7 @@ def verify_pg_row_counts(source_url: str, target_url: str) -> list[dict]:
     diffs: list[dict] = []
     source = _bounded_engine(source_url)
     target = _bounded_engine(target_url)
+    source_inspector = sa.inspect(source)
     try:
         for table in Base.metadata.sorted_tables:
             tname = table.name
@@ -862,7 +863,8 @@ def verify_pg_row_counts(source_url: str, target_url: str) -> list[dict]:
 
             # Counts match — verify non-PK content via sampled hash.
             pk_cols = _PK_COLUMNS.get(tname, ["id"])
-            non_pk_cols = [c.name for c in table.columns if c.name not in pk_cols]
+            source_cols = {c["name"] for c in source_inspector.get_columns(tname)}
+            non_pk_cols = [c.name for c in table.columns if c.name not in pk_cols and c.name in source_cols]
             src_hash = _content_hash_sample(source, tname, pk_cols, non_pk_cols)
             tgt_hash = _content_hash_sample(target, tname, pk_cols, non_pk_cols)
             if src_hash != tgt_hash:
