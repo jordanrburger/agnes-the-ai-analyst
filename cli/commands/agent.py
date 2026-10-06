@@ -166,6 +166,9 @@ def _print_agent(row: dict) -> None:
     typer.echo(f"tables_mode:       {row.get('tables_mode')}")
     typer.echo(f"memory_mode:       {row.get('memory_mode')}")
     typer.echo(f"memory_write_mode: {row.get('memory_write_mode')}")
+    typer.echo(
+        f"sign_in_modes:     {', '.join(f'{k}={v}' for k, v in sorted((row.get('sign_in_modes') or {}).items())) or '(each person)'}"
+    )
     typer.echo(f"is_default:        {row.get('is_default', False)}")
     typer.echo(f"created_at:        {row.get('created_at')}")
     _print_policy_disclosure(row)
@@ -294,6 +297,47 @@ def delete_agent(
     if resp.status_code != 204:
         _fail(resp)
     typer.echo(f"Deleted agent {slug}")
+
+
+_SIGN_IN_MODE_TEXT = {
+    "each_person": "each person signs in with their own login",
+    "owner": "people you share it with act with your sign-in",
+    "owner_only": "only you get its tools, unless you gave the agent a token of its own",
+}
+
+
+@agent_app.command("sign-ins")
+def agent_sign_ins(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    each_person: list[str] = typer.Option(
+        [], "--each-person", help="Connection (MCP source id) where each person signs in with their own login"
+    ),
+    mine: list[str] = typer.Option(
+        [], "--mine", help="Connection where people you share the agent with act with your sign-in"
+    ),
+    only_me: list[str] = typer.Option(
+        [],
+        "--only-me",
+        help="Connection whose tools only you get in this agent (a token you gave the agent itself still works for everyone)",
+    ),
+):
+    """Show or set how each connection signs in when someone else chats with this agent."""
+    row = _resolve_agent(slug)
+    if each_person or mine or only_me:
+        modes = dict(row.get("sign_in_modes") or {})
+        for mode, ids in (("each_person", each_person), ("owner", mine), ("owner_only", only_me)):
+            for source_id in ids:
+                modes[source_id] = mode
+        resp = api_put(f"/api/v1/agents/{row['id']}", json={"sign_in_modes": modes})
+        if resp.status_code != 200:
+            _fail(resp)
+        row = resp.json()
+    modes_now = row.get("sign_in_modes") or {}
+    typer.echo(
+        f"{slug}: on a connection that signs in per person, {_SIGN_IN_MODE_TEXT['each_person']} unless set below."
+    )
+    for source_id, mode in sorted(modes_now.items()):
+        typer.echo(f"  {source_id}: {_SIGN_IN_MODE_TEXT.get(mode, mode)}")
 
 
 @scope_app.command("set")
