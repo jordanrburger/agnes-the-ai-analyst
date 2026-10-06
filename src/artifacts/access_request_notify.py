@@ -107,14 +107,28 @@ def _notify_owner(request_id: str) -> None:
     owner = users_repo().get_by_id(owner_id) if owner_id else None
     if owner is None or owner.get("active") is False:
         return
-    if not _within_owner_cap(str(owner_id)):
-        return
 
     name = _display_name(requester)
     email = _one_line(requester.get("email") or "")
     title = _one_line(artifact.get("title") or "Untitled")
     message = request.get("message") or ""
     url = _review_url(artifact["id"])
+
+    publish_notification(
+        str(owner_id),
+        {
+            "kind": "artifact_access_request",
+            "artifact_id": artifact["id"],
+            "request_id": request["id"],
+            "url": f"/artifacts/{artifact['id']}#access-requests",
+            "title": f"{name} requests access to “{title}”",
+            "event_key": f"access_request:{request['id']}:created",
+            "target_type": "artifact_access_request",
+            "target_id": request["id"],
+        },
+    )
+    if not _within_owner_cap(str(owner_id)):
+        return
 
     send_user_email(
         owner,
@@ -128,15 +142,6 @@ def _notify_owner(request_id: str) -> None:
         unfurl=False,
         slack_text=_owner_chat_text(name, email, title, message, url, slack=True),
     )
-    publish_notification(
-        str(owner_id),
-        {
-            "kind": "artifact_access_request",
-            "artifact_id": artifact["id"],
-            "request_id": request["id"],
-            "url": f"/artifacts/{artifact['id']}#access-requests",
-        },
-    )
 
 
 def notify_declined(request: dict) -> None:
@@ -147,12 +152,26 @@ def notify_declined(request: dict) -> None:
 
 
 def _notify_declined(request: dict) -> None:
+    from app.notifications import publish_notification
     from src.artifacts.share_notify import send_user_chat, send_user_email
     from src.repositories import users_repo
 
     requester = users_repo().get_by_id(request["requester_user_id"])
     if requester is None or requester.get("active") is False:
         return
+    try:
+        publish_notification(
+            str(requester["id"]),
+            {
+                "kind": "artifact_access_request_declined",
+                "title": DECLINED_SENTENCE.rstrip("."),
+                "event_key": f"access_request:{request['id']}:declined",
+                "target_type": "artifact_access_request",
+                "target_id": request["id"],
+            },
+        )
+    except Exception:
+        logger.warning("access-request: decline inbox notice failed for %s", request.get("id"), exc_info=True)
     send_user_email(
         requester,
         "Your access request was declined",

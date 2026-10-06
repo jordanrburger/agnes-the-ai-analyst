@@ -137,7 +137,8 @@ def test_owner_cap_20_per_day(wired):
     for _ in range(n.OWNER_DAILY_NOTIFY_CAP + 1):
         n.notify_owner("rq1")
     assert len(sent["emails"]) == n.OWNER_DAILY_NOTIFY_CAP
-    assert len(sent["inapp"]) == n.OWNER_DAILY_NOTIFY_CAP
+    assert len(sent["telegram"]) == n.OWNER_DAILY_NOTIFY_CAP
+    assert len(sent["inapp"]) == n.OWNER_DAILY_NOTIFY_CAP + 1
 
 
 def test_inactive_owner_no_send(wired):
@@ -172,6 +173,35 @@ def test_inapp_payload_has_no_message(wired):
         "artifact_id": "art1",
         "request_id": "rq1",
         "url": "/artifacts/art1#access-requests",
+        "title": "Rob <b>Req</b> requests access to “Q3 <Plan>”",
+        "event_key": "access_request:rq1:created",
+        "target_type": "artifact_access_request",
+        "target_id": "rq1",
+    }
+
+
+def test_the_inbox_notice_survives_an_email_failure(wired, monkeypatch):
+    sent, *_ = wired
+
+    def boom(*a, **k):
+        raise RuntimeError("smtp down")
+
+    monkeypatch.setattr("app.auth._common.send_smtp_email", boom)
+    n.notify_owner("rq1")
+    assert len(sent["inapp"]) == 1
+
+
+def test_decline_writes_a_neutral_inbox_notice(wired):
+    sent, *_ = wired
+    n.notify_declined({**REQUEST, "status": "declined", "decided_by": "owner1"})
+    user, payload = sent["inapp"][0]
+    assert user == "req1"
+    assert payload == {
+        "kind": "artifact_access_request_declined",
+        "title": "Your access request was declined",
+        "event_key": "access_request:rq1:declined",
+        "target_type": "artifact_access_request",
+        "target_id": "rq1",
     }
 
 
