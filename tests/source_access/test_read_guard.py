@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import duckdb
 import pytest
-from src.source_access.read_guard import PassthroughProtection, PassthroughReadGuard, guard_reader
 
+from src.source_access.read_guard import PassthroughProtection, PassthroughReadGuard, guard_reader
 from src.source_access.refusals import SourceAccessRefusal
 
 PT_ROW = {
@@ -297,6 +297,35 @@ def test_unregistered_bigquery_paths_are_listed():
     assert found("SELECT * FROM bq.unreg_view") == ["bq.unreg_view"]
     assert found("SELECT bq.ops.svc_src.secret FROM bq.ops.svc_src") == []
     assert found("SELECT * FROM svc JOIN local_orders USING (id)") == []
+
+
+def test_a_local_alias_named_like_the_catalog_is_not_an_unregistered_path():
+    from src.source_access.read_guard import unregistered_bigquery_paths
+
+    svc = {"id": "bq.ops.svc", "name": "svc", "source_type": "bigquery", "bucket": "ops", "source_table": "svc_src"}
+    rows = [PT_ROW, svc]
+
+    def found(sql):
+        return unregistered_bigquery_paths(sql, rows, default_project="prj")
+
+    assert found("SELECT bq.total FROM orders AS bq") == []
+    assert found('SELECT bq.total FROM orders AS "BQ" WHERE bq.total > 0') == []
+    assert found("WITH bq AS (SELECT 1 AS x) SELECT bq.x FROM bq") == []
+    assert found("SELECT bigquery.total FROM orders bigquery") == []
+    assert found("SELECT * FROM orders AS bq, bq.ops.unreg_view") == ["bq.ops.unreg_view"]
+    assert found("SELECT * FROM orders AS bq, bq.unreg_view") == ["bq.unreg_view"]
+    assert found("SELECT bq.x FROM orders AS bq WHERE id IN (SELECT id FROM bq.ops.unreg_view)") == [
+        "bq.x",
+        "bq.ops.unreg_view",
+    ]
+    assert found('SELECT * FROM orders AS bq, "bq"/**/.ops -- c\n.unreg_view') == ["bq.ops.unreg_view"]
+    assert found("SELECT 1 AS bq, bq.ops.unreg_view.c FROM orders") == ["bq.ops.unreg_view"]
+    assert found("SELECT bq.ops.fn(1) FROM orders AS bq") == ["bq.ops.fn"]
+    assert found("SELECT * FROM bq.ops.tf(1) AS bq") == ["bq.ops.tf"]
+    assert found("SELECT bq.total FROM orders AS bq; DELETE FROM bq.ops.unreg_view") == [
+        "bq.total",
+        "bq.ops.unreg_view",
+    ]
 
 
 def test_only_a_readable_extract_view_is_not_an_unregistered_path():

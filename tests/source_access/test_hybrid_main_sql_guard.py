@@ -267,3 +267,25 @@ def test_hybrid_main_sql_reads_a_bigquery_path_a_row_reads_in_the_attached_proje
 
     assert r.status_code == 200, r.text
     assert r.json()["rows"] == [["UNREGISTERED-SECRET", 1]]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    ["SELECT bq.total FROM (SELECT 7 AS total) AS bq", "WITH bq AS (SELECT 7 AS total) SELECT bq.total FROM bq"],
+)
+def test_hybrid_main_sql_reads_a_local_relation_aliased_like_the_catalog(mixed_hybrid, sql):
+    seeded_app, _opened = mixed_hybrid
+    r = _hybrid(seeded_app, sql)
+
+    assert r.status_code == 200, r.text
+    assert r.json()["rows"] == [[7]]
+
+
+def test_hybrid_main_sql_refuses_an_unregistered_path_beside_a_catalog_named_alias(mixed_hybrid):
+    seeded_app, opened = mixed_hybrid
+    r = _hybrid(seeded_app, "SELECT * FROM (SELECT 7 AS total) AS bq, bq.ops.other_src")
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["reason"] == "passthrough_path_unsupported"
+    assert "UNREGISTERED-SECRET" not in r.text
+    assert opened == []

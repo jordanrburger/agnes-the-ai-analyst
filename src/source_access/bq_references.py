@@ -68,10 +68,6 @@ _OBJECT_TYPES: dict[Reference, str] = {}
 _OBJECT_TYPES_VERSION: list[str] = [""]
 _OBJECT_TYPES_LOCK = threading.Lock()
 
-ADMISSION_TTL_SECONDS = 300.0
-_ADMITTED: dict[tuple[str, str], float] = {}
-_ADMITTED_VERSION: list[str] = [""]
-_ADMITTED_LOCK = threading.Lock()
 _UNSAFE_PATH_CHARACTERS = re.compile(r"[`\\\s]")
 _UNSAFE_TABLE_CHARACTERS = re.compile(r"[`\\\t\n\r\f\v]")
 
@@ -704,25 +700,6 @@ def assert_service_statement(
     )
 
 
-def _admitted(key: tuple[str, str], version: str) -> bool:
-    import time
-
-    with _ADMITTED_LOCK:
-        if _ADMITTED_VERSION[0] != version:
-            _ADMITTED.clear()
-            _ADMITTED_VERSION[0] = version
-        stamp = _ADMITTED.get(key)
-        return stamp is not None and time.monotonic() - stamp < ADMISSION_TTL_SECONDS
-
-
-def _admit(key: tuple[str, str], version: str) -> None:
-    import time
-
-    with _ADMITTED_LOCK:
-        if _ADMITTED_VERSION[0] == version:
-            _ADMITTED[key] = time.monotonic()
-
-
 def _service_row_target(row: Mapping[str, Any], default_project: str | None, bq: Any) -> Reference | None:
     from connectors.bigquery.access import bq_row_target
 
@@ -734,11 +711,6 @@ def _service_row_target(row: Mapping[str, Any], default_project: str | None, bq:
     if any(_UNSAFE_PATH_CHARACTERS.search(p) for p in parts[:2]) or _UNSAFE_TABLE_CHARACTERS.search(parts[2]):
         return None
     return (parts[0], parts[1], parts[2])
-
-
-def _reads_only_itself(checked: DryRun, target: Reference) -> bool:
-    project, dataset, table = target
-    return [(p.lower(), d, t) for p, d, t in checked.referenced or ()] == [(project.lower(), dataset, table)]
 
 
 def assert_service_rows_admissible(user: Any, rows: Iterable[Mapping[str, Any]], *, bq: Any = None) -> None:
@@ -781,9 +753,6 @@ def _admit_service_row(user: Any, row: Mapping[str, Any], *, snapshot: Any, targ
             "passthrough_path_unsupported", hint=DRY_RUN_FAILED_HINT, user_id=acting_user_id(user)
         )
     path = ".".join(target)
-    key = (str(row.get("id")), path)
-    if _admitted(key, targets.version):
-        return
     try:
         checked = service_dry_run(bq, f"SELECT 1 FROM `{path}`")
     except Exception as exc:
@@ -793,5 +762,3 @@ def _admit_service_row(user: Any, row: Mapping[str, Any], *, snapshot: Any, targ
         logger.info("service BigQuery table %r refused: BigQuery reports a passthrough table behind it", label)
         _refuse(user, ReferenceVerdict(service=(label,), passthrough=verdict.passthrough))
     _refuse(user, verdict)
-    if _reads_only_itself(checked, target):
-        _admit(key, targets.version)

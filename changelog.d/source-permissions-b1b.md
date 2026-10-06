@@ -82,11 +82,10 @@
   leave the push-down. Each of them now asks BigQuery (a dry run) which
   tables a service table reads and answers
   `400 mixed_enforcement_unsupported` when one is passthrough; a comment no
-  longer moves a statement off the push-down. The answer is remembered per
-  process only for a base table; a view is checked on every read, so a view
-  redefined in BigQuery to read a passthrough table is refused on the next
-  read. A table whose BigQuery name contains a space is checked like any
-  other.
+  longer moves a statement off the push-down. The answer is never
+  remembered: every read is checked, so a table or view redefined in
+  BigQuery to read a passthrough table is refused on the next read. A table
+  whose BigQuery name contains a space is checked like any other.
 
 ### Internal
 - A test fails when the installed `sqlglot` is outside the range

@@ -518,6 +518,37 @@ def _attached_project_targets(rows: Iterable[Mapping[str, Any]], default_project
     return found
 
 
+def _local_names_never_read_as_a_catalog(sql: str) -> frozenset[str]:
+    document = _serialize(sql)
+    if document is None:
+        return frozenset()
+    declared: set[str] = set()
+    catalogs: set[str] = set()
+    stack: list[Any] = [document]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, list):
+            stack.extend(node)
+            continue
+        if not isinstance(node, dict):
+            continue
+        if node.get("type") == "BASE_TABLE":
+            qualifier = node.get("catalog_name") or node.get("schema_name")
+            if qualifier:
+                catalogs.add(str(qualifier).lower())
+        if node.get("class") == "FUNCTION":
+            qualifier = node.get("catalog") or node.get("schema")
+            if qualifier:
+                catalogs.add(str(qualifier).lower())
+        if node.get("class") is None and node.get("alias"):
+            declared.add(str(node["alias"]).lower())
+        cte_map = node.get("cte_map")
+        if isinstance(cte_map, dict):
+            declared.update(str(e.get("key") or "").lower() for e in cte_map.get("map") or [] if isinstance(e, dict))
+        stack.extend(node.values())
+    return frozenset((declared & _BIGQUERY_CATALOGS) - catalogs)
+
+
 def unregistered_bigquery_paths(
     sql: str,
     rows: Iterable[Mapping[str, Any]],
@@ -529,8 +560,13 @@ def unregistered_bigquery_paths(
     views = frozenset(str(view).lower() for view in extract_views)
     reading = _duckdb_token_reading(sql, _NESTED_STRING_DEPTH)
     found: list[str] = []
+    local_names: frozenset[str] | None = None
     for parts in reading.chains:
         if len(parts) < 2 or parts[0] not in _BIGQUERY_CATALOGS:
+            continue
+        if local_names is None:
+            local_names = _local_names_never_read_as_a_catalog(sql)
+        if parts[0] in local_names:
             continue
         if _names_a_readable_extract_view(parts, views):
             continue
