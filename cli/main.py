@@ -146,6 +146,7 @@ from cli.commands.statusline import statusline_app
 from cli.commands.store import store_app
 from cli.commands.update import update_app
 from cli.commands.update_workspace import update_workspace_app
+from cli.commands.notifications import notifications_app
 from cli.commands.wallet import wallet_app
 from cli.commands.watch import watch_command
 
@@ -531,6 +532,7 @@ from cli.commands.auth import whoami as _whoami
 
 app.command("whoami", rich_help_panel=_PANEL_GETTING_STARTED)(_whoami)
 app.add_typer(status_app, name="status", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(notifications_app, name="notifications", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(update_app, name="update", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(changelog_app, name="changelog", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(self_upgrade_app, name="self-upgrade", rich_help_panel=_PANEL_GETTING_STARTED)

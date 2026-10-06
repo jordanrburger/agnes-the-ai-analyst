@@ -246,6 +246,12 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     # -- mutation: everything else — writes, admin config, chat lifecycle --
     "agent.memory.write": AuditEvent("agent.memory.write", "mutation", "An agent's memory notebook was written."),
+    "notification.read": AuditEvent(
+        "notification.read", "mutation", "A user marked one of their own inbox notifications as read."
+    ),
+    "notification.read_all": AuditEvent(
+        "notification.read_all", "mutation", "A user marked every notification in their own inbox as read."
+    ),
     "analytics.migrate": AuditEvent("analytics.migrate", "mutation", "The analytics DuckDB schema was migrated."),
     "authoring_suggestion.approved": AuditEvent(
         "authoring_suggestion.approved", "mutation", "A semantic-layer authoring suggestion was approved."

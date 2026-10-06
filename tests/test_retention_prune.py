@@ -182,6 +182,16 @@ class TestPruneTrail:
         assert prune_trail("client_sessions", retention_days=30, repo=repo) == {"pruned": 4, "skipped": False}
         assert repo.days == 30
 
+    def test_dispatches_notifications_to_the_inbox_repo(self):
+        from src.audit_retention import prune_trail
+
+        class _Repo:
+            def prune_older_than(self, days):
+                assert days == 90
+                return 4
+
+        assert prune_trail("notifications", retention_days=90, repo=_Repo()) == {"pruned": 4, "skipped": False}
+
     def test_dispatches_telemetry_batches_to_drop_batches_before(self):
         from datetime import UTC, datetime, timedelta
 
@@ -264,6 +274,7 @@ class TestRunRetentionSweep:
             "session_transcripts": {"pruned": 0, "skipped": True},
             "client_sessions": {"pruned": 0, "skipped": True},
             "telemetry_batches": {"pruned": 0, "skipped": True},
+            "notifications": {"pruned": 0, "skipped": True},
         }
 
     def test_zero_windows_prunes_nothing(self):
@@ -313,6 +324,7 @@ class TestRunRetentionSweep:
             "session_transcripts",
             "client_sessions",
             "telemetry_batches",
+            "notifications",
         }
 
 
@@ -480,7 +492,7 @@ class TestRunRetentionPruneEndpoint:
         body = resp.json()
         assert body["ok"] is True
         for trail, trail_result in body["details"].items():
-            if trail in ("web_journeys", "telemetry_batches"):
+            if trail in ("web_journeys", "telemetry_batches", "notifications"):
                 assert trail_result == {"pruned": 0, "skipped": False}
             else:
                 assert trail_result == {"pruned": 0, "skipped": True}
@@ -540,6 +552,7 @@ class TestRunRetentionPruneEndpoint:
         resp = seeded_app["client"].post("/api/admin/run-retention-prune", headers=admin_user)
         assert resp.status_code == 200, resp.text
         assert seen["client_sessions"] == 45 and seen["telemetry_batches"] == 7
+        assert seen["notifications"] == 90
 
     def test_writes_its_own_audit_row(self, seeded_app, admin_user):
         c = seeded_app["client"]

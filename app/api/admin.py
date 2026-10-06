@@ -21,6 +21,7 @@ from typing import Any, Literal, NamedTuple, Self
 
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app import support_config
@@ -464,6 +465,42 @@ def _validate_ai_section(sections: dict[str, dict[str, Any]]) -> None:
                 "This allowlist is default-closed: unset allows nothing."
             ),
         },
+    )
+
+
+def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:
+    server = sections.get("server")
+    if not isinstance(server, dict) or "public_url" not in server:
+        return
+    value = server.get("public_url")
+    if not isinstance(value, str) or not value.strip():
+        return
+    if not _is_public_origin(value.strip()):
+        raise HTTPException(
+            status_code=422,
+            detail="server.public_url must be this instance's origin: http:// or https://, a host and an "
+            "optional port, with no path, query, fragment or user info (e.g. https://data.acme.com), "
+            "or empty to unset",
+        )
+
+
+def _is_public_origin(value: str) -> bool:
+    try:
+        parsed = _urlparse(value)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme in ("http", "https")
+        and bool(host)
+        and port != 0
+        and parsed.username is None
+        and parsed.password is None
+        and parsed.path in ("", "/")
+        and not parsed.params
+        and not parsed.query
+        and not parsed.fragment
     )
 
 
@@ -4734,7 +4771,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         # Cosmetic only; rarely missing.
     },
     "server": {
-        # TLS / hostname knobs are mostly env-side; nothing to surface here.
+        "public_url": {
+            "kind": "string",
+            "hint": (
+                "Absolute base URL of this instance (e.g. https://data.acme.com). "
+                "Needed for the MCP catalog's OAuth 'Connect' flow to build a "
+                "redirect_uri, Slack deep links, and artifact/data-app links where "
+                "there is no inbound request to derive the host from. Empty → those "
+                "degrade to a root-relative path or fail with a named 409, per surface."
+            ),
+        },
     },
     "auth": {
         "allowed_domain": {
@@ -6700,6 +6746,8 @@ def update_server_config(
     _validate_endpoint_locks_in_patch(request.sections)
     _validate_ai_section(request.sections)
     _validate_ai_vertex_model_regions(request.sections)
+
+    _validate_server_section(request.sections)
 
     # SSRF protection — same gate the /configure wizard applies to
     # keboola_url, but here it covers any URL-bearing field reachable via
@@ -15982,7 +16030,7 @@ async def admin_override_store_submission(
 
     from app.api.store import _notify_submitter
 
-    _notify_submitter(sub, decision="overridden", note=body.reason)
+    await run_in_threadpool(_notify_submitter, sub, decision="overridden", note=body.reason)
     return {"ok": True, "submission_id": submission_id, "entity_id": entity_id}
 
 
@@ -16395,7 +16443,7 @@ async def admin_delete_store_submission(
         },
     )
 
-    _notify_submitter(sub, decision="deleted")
+    await run_in_threadpool(_notify_submitter, sub, decision="deleted")
 
 
 # ---------------------------------------------------------------------------
@@ -16580,7 +16628,8 @@ async def run_retention_prune(
     ``web_journeys``, ``session_transcripts`` (the transcript files of
     the session store, each removed together with the rows derived from it),
     ``client_sessions`` (sessions received over OTLP or uploaded, with their
-    events) and ``telemetry_batches`` (raw OTLP request bodies).
+    events), ``telemetry_batches`` (raw OTLP request bodies) and
+    ``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).
 
     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
@@ -16613,7 +16662,7 @@ async def run_retention_prune(
         get_sync_history_retention_days,
         get_web_journey_retention_days,
     )
-    from src.audit_retention import TELEMETRY_BATCH_RETENTION_DAYS, run_retention_sweep
+    from src.audit_retention import NOTIFICATION_RETENTION_DAYS, TELEMETRY_BATCH_RETENTION_DAYS, run_retention_sweep
 
     windows = {
         "sync_history": get_sync_history_retention_days(),
@@ -16625,6 +16674,7 @@ async def run_retention_prune(
         "session_transcripts": get_session_transcripts_retention_days(),
         "client_sessions": get_session_transcripts_retention_days(),
         "telemetry_batches": TELEMETRY_BATCH_RETENTION_DAYS,
+        "notifications": NOTIFICATION_RETENTION_DAYS,
     }
     result = await run_in_threadpool(run_retention_sweep, windows)
 

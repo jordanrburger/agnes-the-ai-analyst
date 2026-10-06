@@ -129,7 +129,27 @@ def test_state_round_trip(monkeypatch):
     monkeypatch.setenv("JWT_SECRET_KEY", "a" * 32)
     state = sign_connect_state("src_1", "user_1", "nonce_1")
     data = verify_connect_state(state)
-    assert data == {"source_id": "src_1", "user_id": "user_1", "nonce": "nonce_1"}
+    assert data == {"source_id": "src_1", "user_id": "user_1", "nonce": "nonce_1", "origin": "connections"}
+
+
+def test_state_round_trip_carries_admin_origin(monkeypatch):
+    monkeypatch.setenv("TESTING", "1")
+    monkeypatch.setenv("JWT_SECRET_KEY", "a" * 32)
+    state = sign_connect_state("src_1", "user_1", "nonce_1", origin="admin")
+    data = verify_connect_state(state)
+    assert data["origin"] == "admin"
+
+
+def test_state_rejects_an_unrecognized_origin(monkeypatch):
+    monkeypatch.setenv("TESTING", "1")
+    monkeypatch.setenv("JWT_SECRET_KEY", "a" * 32)
+    from app.auth.oauth_connect_state import _serializer
+
+    state = _serializer().dumps(
+        {"source_id": "src_1", "user_id": "user_1", "nonce": "nonce_1", "origin": "not-a-real-origin"}
+    )
+    data = verify_connect_state(state)
+    assert data["origin"] == "connections"
 
 
 def test_state_rejects_tampered_signature(monkeypatch):
@@ -277,9 +297,11 @@ def test_authorize_rate_limited(seeded_app):
 # ---------------------------------------------------------------------------
 
 
-def _authorize_and_extract_state(seeded_app, source_id: str, hdr: dict) -> str:
+def _authorize_and_extract_state(seeded_app, source_id: str, hdr: dict, *, origin: str | None = None) -> str:
+    params = {"origin": origin} if origin else {}
     r = seeded_app["client"].get(
         f"/api/mcp/sources/{source_id}/oauth/authorize",
+        params=params,
         headers=hdr,
         follow_redirects=False,
     )
@@ -346,6 +368,107 @@ def test_callback_happy_path_persists_tokens_and_redirects(seeded_app, monkeypat
     assert row["access_token"] == "atok"
     assert row["refresh_token"] == "rtok"
     assert row["expires_at"] is not None
+
+
+def test_callback_admin_origin_redirects_to_the_source_detail_page(seeded_app, monkeypatch):
+    source_id = _seed_oauth_source(source_id="src_oauth_cb_admin_ok")
+    hdr = _admin_hdr(seeded_app)
+    state = _authorize_and_extract_state(seeded_app, source_id, hdr, origin="admin")
+    _patch_exchange(monkeypatch)
+
+    r = seeded_app["client"].get(
+        "/api/mcp/oauth-client/callback",
+        params={"code": "auth-code-123", "state": state},
+        headers=hdr,
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    assert r.headers["location"] == f"/admin/mcp-sources/{source_id}?connected=1"
+
+
+def test_callback_admin_origin_error_redirects_to_the_source_detail_page(seeded_app, monkeypatch):
+    source_id = _seed_oauth_source(source_id="src_oauth_cb_admin_err")
+    hdr = _admin_hdr(seeded_app)
+    state = _authorize_and_extract_state(seeded_app, source_id, hdr, origin="admin")
+
+    r = seeded_app["client"].get(
+        "/api/mcp/oauth-client/callback",
+        params={"error": "access_denied", "state": state},
+        headers=hdr,
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    assert r.headers["location"] == f"/admin/mcp-sources/{source_id}?connect_error=as_denied"
+
+
+def test_callback_default_origin_still_redirects_to_my_connections(seeded_app):
+    source_id = _seed_oauth_source(source_id="src_oauth_cb_default_err")
+    hdr = _analyst_hdr(seeded_app)
+    state = _authorize_and_extract_state(seeded_app, source_id, hdr)
+
+    r = seeded_app["client"].get(
+        "/api/mcp/oauth-client/callback",
+        params={"error": "access_denied", "state": state},
+        headers=hdr,
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    assert r.headers["location"] == "/me/connections?connect_error=as_denied"
+
+
+def test_authorize_clamps_admin_origin_for_a_non_admin_caller(seeded_app, monkeypatch):
+    source_id = _seed_oauth_source(source_id="src_oauth_non_admin_origin")
+    hdr = _analyst_hdr(seeded_app)
+    state = _authorize_and_extract_state(seeded_app, source_id, hdr, origin="admin")
+    _patch_exchange(monkeypatch)
+
+    r = seeded_app["client"].get(
+        "/api/mcp/oauth-client/callback",
+        params={"code": "auth-code-123", "state": state},
+        headers=hdr,
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    assert r.headers["location"] == f"/me/connections?connected={source_id}"
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ({"code": "auth-code-123"}, "/me/connections?connected={sid}"),
+        ({"error": "access_denied"}, "/me/connections?connect_error=as_denied"),
+    ],
+)
+def test_callback_drops_the_admin_return_target_when_admin_is_lost_mid_flow(seeded_app, monkeypatch, params, expected):
+    source_id = _seed_oauth_source(source_id="src_oauth_cb_admin_revoked")
+    hdr = _admin_hdr(seeded_app)
+    state = _authorize_and_extract_state(seeded_app, source_id, hdr, origin="admin")
+    _patch_exchange(monkeypatch)
+    monkeypatch.setattr("app.auth.access.is_admin_session", lambda user: False)
+
+    r = seeded_app["client"].get(
+        "/api/mcp/oauth-client/callback",
+        params={**params, "state": state},
+        headers=hdr,
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    assert r.headers["location"] == expected.format(sid=source_id)
+
+
+def test_authorize_endpoint_rejects_an_unrecognized_origin(seeded_app):
+    source_id = _seed_oauth_source(source_id="src_oauth_bad_origin_param")
+    hdr = _admin_hdr(seeded_app)
+
+    r = seeded_app["client"].get(
+        f"/api/mcp/sources/{source_id}/oauth/authorize",
+        params={"origin": "evil"},
+        headers=hdr,
+        follow_redirects=False,
+    )
+    assert r.status_code == 302, r.text
+    state = parse_qs(urlparse(r.headers["location"]).query)["state"][0]
+    assert verify_connect_state(state)["origin"] == "connections"
 
 
 def test_callback_rejects_missing_code_or_state(seeded_app):
@@ -673,7 +796,6 @@ def test_callback_ssrf_rejected_exchange_redirects_friendly(seeded_app, monkeypa
     """A blocked/unresolvable token endpoint must land back on
     /me/connections, not a raw 500 (Devin Review on #1130)."""
     import connectors.mcp.oauth_client as oc
-
     from src.net.ssrf_safe_client import SSRFRejected
 
     source_id = _seed_oauth_source(source_id="src_oauth_ssrfcb")

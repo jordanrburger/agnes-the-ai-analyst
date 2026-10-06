@@ -25,10 +25,8 @@ def _svc_view_reads(base):
 
 @pytest.fixture
 def svc_view_over_ue(with_passthrough_view, monkeypatch):
-    from src.source_access import bq_references
 
     _register("kb.loc", name="loc", source_type="keboola", bucket="in", source_table="loc", query_mode="local")
-    monkeypatch.setattr(bq_references, "_ADMITTED", {})
     fake_service_dry_run(monkeypatch, referenced=_svc_view_reads(UE_REF))
     monkeypatch.setattr("connectors.bigquery.access.get_bq_access", lambda: with_passthrough_view.service)
     return with_passthrough_view
@@ -107,10 +105,8 @@ def test_snapshot_from_query_refuses_a_service_view_over_a_passthrough_table_off
 
 
 def test_a_service_view_over_unregistered_tables_still_runs_off_the_push_down(with_passthrough_view, monkeypatch):
-    from src.source_access import bq_references
 
     _register("kb.loc", name="loc", source_type="keboola", bucket="in", source_table="loc", query_mode="local")
-    monkeypatch.setattr(bq_references, "_ADMITTED", {})
     fake_service_dry_run(monkeypatch, referenced=_svc_view_reads((PROJECT, "raw", "base_a")))
 
     r = with_passthrough_view.client.post(
@@ -127,25 +123,37 @@ def _local_join(pt, sql):
     return pt.client.post("/api/query", json={"sql": sql}, headers=_auth(pt.token))
 
 
-def test_an_admitted_service_table_is_dry_run_once_per_passthrough_set(with_passthrough_view, monkeypatch):
-    from src.source_access import bq_references
-
+def test_a_service_table_is_dry_run_on_every_read(with_passthrough_view, monkeypatch):
     _register("kb.loc", name="loc", source_type="keboola", bucket="in", source_table="loc", query_mode="local")
-    monkeypatch.setattr(bq_references, "_ADMITTED", {})
     seen = fake_service_dry_run(monkeypatch)
 
     for _ in range(3):
         r = _local_join(with_passthrough_view, "SELECT * FROM svc JOIN loc USING (id)")
         assert r.status_code == 200, r.text
 
-    assert seen.count(f"SELECT 1 FROM `{PROJECT}.ops.svc_src`") == 1
+    assert seen.count(f"SELECT 1 FROM `{PROJECT}.ops.svc_src`") == 3
+
+
+def test_a_service_base_table_replaced_by_a_view_over_a_passthrough_table_is_refused_on_the_next_read(
+    with_passthrough_view, monkeypatch
+):
+    _register("kb.loc", name="loc", source_type="keboola", bucket="in", source_table="loc", query_mode="local")
+    behind = {"svc_src": SVC_REF}
+    fake_service_dry_run(monkeypatch, referenced=lambda sql: [behind["svc_src"]] if "svc_src" in sql else [SVC_REF])
+
+    assert _local_join(with_passthrough_view, "SELECT * FROM svc JOIN loc USING (id)").status_code == 200
+    behind["svc_src"] = UE_REF
+    fetched = len(with_passthrough_view.analytics.fetched)
+    r = _local_join(with_passthrough_view, "SELECT * FROM svc JOIN loc USING (id)")
+
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"]["reason"] == "mixed_enforcement_unsupported"
+    assert len(with_passthrough_view.analytics.fetched) == fetched
 
 
 def test_a_service_view_is_dry_run_on_every_read(with_passthrough_view, monkeypatch):
-    from src.source_access import bq_references
 
     _register("kb.loc", name="loc", source_type="keboola", bucket="in", source_table="loc", query_mode="local")
-    monkeypatch.setattr(bq_references, "_ADMITTED", {})
     seen = fake_service_dry_run(monkeypatch, referenced=_svc_view_reads((PROJECT, "raw", "base_a")))
 
     for _ in range(3):
@@ -158,10 +166,8 @@ def test_a_service_view_is_dry_run_on_every_read(with_passthrough_view, monkeypa
 def test_a_service_view_redefined_onto_a_passthrough_table_is_refused_on_the_next_read(
     with_passthrough_view, monkeypatch
 ):
-    from src.source_access import bq_references
 
     _register("kb.loc", name="loc", source_type="keboola", bucket="in", source_table="loc", query_mode="local")
-    monkeypatch.setattr(bq_references, "_ADMITTED", {})
     base = {"now": (PROJECT, "raw", "base_a")}
     fake_service_dry_run(monkeypatch, referenced=lambda sql: [base["now"]] if "svc_view" in sql else [SVC_REF])
 
@@ -176,7 +182,6 @@ def test_a_service_view_redefined_onto_a_passthrough_table_is_refused_on_the_nex
 
 
 def test_a_service_table_whose_bigquery_name_has_a_space_is_admitted(with_passthrough_view, monkeypatch):
-    from src.source_access import bq_references
 
     _register("kb.loc", name="loc", source_type="keboola", bucket="in", source_table="loc", query_mode="local")
     _refs._register(
@@ -186,7 +191,6 @@ def test_a_service_table_whose_bigquery_name_has_a_space_is_admitted(with_passth
         source_table="Quarterly Results",
         connection_id="bq-service",
     )
-    monkeypatch.setattr(bq_references, "_ADMITTED", {})
     seen = fake_service_dry_run(monkeypatch)
 
     r = _local_join(with_passthrough_view, "SELECT * FROM quarterly JOIN loc USING (id)")
@@ -215,7 +219,6 @@ def test_a_failed_admission_dry_run_refuses_the_service_view(with_passthrough_vi
     import src.source_access.bq_references as refs
 
     _register("kb.loc", name="loc", source_type="keboola", bucket="in", source_table="loc", query_mode="local")
-    monkeypatch.setattr(refs, "_ADMITTED", {})
 
     def _boom(*_a, **_k):
         raise RuntimeError("bigquery is down")

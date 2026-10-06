@@ -435,12 +435,10 @@ What this means in practice, measured against the sandbox project:
   table, Agnes dry-runs `SELECT 1` from that table's physical path under the
   service identity and refuses (`400 mixed_enforcement_unsupported`, naming
   the tables only to a caller who may read them) when BigQuery reports a
-  passthrough table behind it. When BigQuery reports the table reading only
-  itself (a base table), the answer is remembered per process for five
-  minutes, and until the set of passthrough tables changes. A view is dry-run
-  on every read, so a view redefined in BigQuery to read a passthrough table
-  is refused on the next read. A failed dry run refuses
-  `passthrough_path_unsupported` and is not remembered. A table name with a
+  passthrough table behind it. The answer is never remembered: every read
+  is dry-run, whether the object is a base table or a view, so an object
+  replaced or redefined in BigQuery to read a passthrough table is refused on
+  the next read. A failed dry run refuses `passthrough_path_unsupported`. A table name with a
   space is checked like any other; a path containing a backtick, a backslash
   or a line break, or a project or dataset containing whitespace, is refused
   `passthrough_path_unsupported` without a dry run.

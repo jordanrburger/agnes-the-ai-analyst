@@ -33,6 +33,7 @@ import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
 
 from src.artifacts import watches as w
 
@@ -449,6 +450,8 @@ def relay_agent_result(payload: dict) -> None:
     deliver_to = channel.get("deliver_to") or "agnes"
     user_id = channel["user_id"]
     if deliver_to == "agnes":
+        session_id = result.get("session_id")
+        name = " ".join(str(channel["name"] or "").split()) or "Your watch"
         notify_in_app(
             user_id,
             {
@@ -456,8 +459,13 @@ def relay_agent_result(payload: dict) -> None:
                 "channel_id": channel["id"],
                 "channel_name": channel["name"],
                 "status": payload.get("status"),
-                "session_id": result.get("session_id"),
+                "session_id": session_id,
                 "summary": _clip(answer)[:500],
+                "title": f"Watch “{name}”: " + ("your agent answered" if completed else "your agent could not finish"),
+                "url": f"/chat?session={quote(str(session_id), safe='')}" if session_id else None,
+                "event_key": f"watch:{channel['id']}:{payload.get('job_id') or ''}",
+                "target_type": "artifact_watch_channel",
+                "target_id": channel["id"],
             },
         )
         return

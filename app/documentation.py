@@ -134,6 +134,12 @@ def _gate_artifacts_list_preview() -> bool:
     return preview_enabled("artifacts-list")
 
 
+def _gate_notifications() -> bool:
+    from src.repositories import use_pg
+
+    return use_pg()
+
+
 def _gate_news() -> bool:
     from app.instance_config import get_news_enabled
 
@@ -152,6 +158,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "mcp_connector_ui": _gate_mcp_connector_ui,
     "news": _gate_news,
     "bigquery_passthrough": _gate_bigquery_passthrough,
+    "notifications": _gate_notifications,
     "wallet": _gate_wallet,
     "chat_user_memory": _gate_chat_user_memory,
     "chat_data_overview": _gate_chat_data_overview,
@@ -270,6 +277,7 @@ GATED_PATHS: dict[str, str] = {
     "/me/issues": "issue_reports",
     "/mcp-connect": "mcp_connector_ui",
     "/news": "news",
+    "/notifications": "notifications",
 }
 
 _LINK_RE = re.compile(r"\[([^\[\]]+)\]\((/[^)\s]*)\)")
