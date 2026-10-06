@@ -120,7 +120,7 @@ export function ScheduleFilterBar({
         <div className="tw:w-56">
           <Select
             aria-label="Filter by agent"
-            sizing="small"
+            sizing="medium"
             items={agentItems(schedules)}
             value={agentSelection[0] ?? ALL_AGENTS}
             onValueChange={(value) =>
@@ -132,7 +132,7 @@ export function ScheduleFilterBar({
       <div className="tw:ml-auto tw:w-56">
         <Select
           aria-label="Sort schedules"
-          sizing="small"
+          sizing="medium"
           items={SORT_OPTIONS}
           value={sort}
           onValueChange={(value) => onSortChange(value as ScheduleSort)}
