@@ -151,6 +151,7 @@ _SESSION_COLS = [
     "output_tokens",
     "cache_read_tokens",
     "cache_creation_tokens",
+    "origin",
 ]
 
 
@@ -947,6 +948,10 @@ class UsagePgRepository:
             where.append(f"({_CHAT_FILE_PREDICATE})")
         elif source == "cli":
             where.append(f"NOT ({_CHAT_FILE_PREDICATE})")
+        elif source == "upload":
+            where.append(f"NOT ({_CHAT_FILE_PREDICATE}) AND origin IS NULL")
+        elif source == "telemetry":
+            where.append("origin IS NOT NULL")
         return " AND ".join(where), params
 
     def sessions_count(self, filters: dict) -> int:
@@ -1320,16 +1325,26 @@ class UsagePgRepository:
             ).fetchall()
             sources = conn.execute(
                 sa.text(
-                    f"SELECT CASE WHEN {_CHAT_FILE_PREDICATE} THEN 'chat' ELSE 'cli' END AS src, "
+                    f"SELECT CASE WHEN {_CHAT_FILE_PREDICATE} THEN 'chat' WHEN origin IS NOT NULL "
+                    "THEN 'telemetry' ELSE 'upload' END AS src, "
                     "COUNT(*) AS n FROM usage_session_summary "
                     f"WHERE {anchor_col} >= :since GROUP BY 1 ORDER BY n DESC"
                 ),
                 {"since": since},
             ).fetchall()
+        by_source = {r[0]: r[1] for r in sources}
+        merged = {"chat": by_source.get("chat", 0), "cli": by_source.get("upload", 0) + by_source.get("telemetry", 0)}
+        if by_source.get("telemetry"):
+            merged["upload"] = by_source.get("upload", 0)
+            merged["telemetry"] = by_source["telemetry"]
         return {
             "users": [{"value": r[0], "count": r[1]} for r in users],
             "models": [{"value": r[0], "count": r[1]} for r in models],
-            "sources": [{"value": r[0], "count": r[1]} for r in sources],
+            "sources": [
+                {"value": value, "count": count}
+                for value, count in sorted(merged.items(), key=lambda kv: -kv[1])
+                if count
+            ],
         }
 
     def get_session_summary(self, session_file: str) -> dict | None:
@@ -1625,7 +1640,8 @@ class UsagePgRepository:
     # Mirrored in the sibling backend; the copies are pinned equal by a test.
     REAL_SESSION_PREDICATE = """NOT (COALESCE(primary_model, '') = '<synthetic>'
                                   AND COALESCE(tool_calls, 0) = 0
-                                  AND COALESCE(active_seconds, 0) = 0)"""
+                                  AND COALESCE(active_seconds, 0) = 0)
+                                  AND username IS NOT NULL"""
 
     def adoption_kpis(self, since: datetime) -> dict:
         with self._engine.connect() as conn:

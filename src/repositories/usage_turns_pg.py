@@ -269,6 +269,28 @@ class UsageTurnsPgRepository:
 
     # ------------------------------------------------------------------- read
 
+    def session_facts(self, session_files: Sequence[str]) -> dict[str, dict[str, Any]]:
+        wanted = [f for f in dict.fromkeys(session_files) if f]
+        if not wanted:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT session_file, BOOL_OR(surface = 'codex') AS codex, "
+                        "COALESCE(SUM(input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens) "
+                        "FILTER (WHERE agent IS NOT NULL), 0) AS subagent_tokens "
+                        "FROM usage_turns WHERE session_file = ANY(:files) GROUP BY session_file"
+                    ),
+                    {"files": wanted},
+                )
+                .mappings()
+                .all()
+            )
+        return {
+            r["session_file"]: {"codex": bool(r["codex"]), "subagent_tokens": int(r["subagent_tokens"])} for r in rows
+        }
+
     def list_for_session_file(self, session_file: str) -> list[dict[str, Any]]:
         """Every recorded turn of one session, oldest first.
 

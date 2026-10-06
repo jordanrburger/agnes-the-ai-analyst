@@ -34,6 +34,7 @@ from src.models.session_saved_views import MAX_VIEW_NAME_LENGTH, MAX_VIEWS_PER_U
 from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
+    client_sessions_repo,
     session_annotations_repo,
     session_facets_repo,
     session_saved_views_repo,
@@ -41,6 +42,7 @@ from src.repositories import (
     usage_turns_repo,
     users_repo,
 )
+from src.repositories.client_sessions_pg import identity_of
 from src.repositories.session_annotations_pg import AnnotationVersionMismatch, canonical_tags
 from src.repositories.session_saved_views_pg import SavedViewLimitReached
 from src.session_listing import (
@@ -48,6 +50,8 @@ from src.session_listing import (
     MIN_SEARCH_TERM_LENGTH,
     SESSION_SORT_DIRECTIONS,
     SESSION_SORT_KEYS,
+    SESSION_SOURCE_PATTERN,
+    SESSION_SOURCES,
 )
 from src.session_search import scan as scan_transcripts
 
@@ -476,6 +480,38 @@ def _outcome_filter_terms(store: Any | None, *, outcome: str | None, category: s
     return {"outcome": outcome, "facet_category": category}
 
 
+def _row_provenance(rows: list[dict]) -> tuple[dict[str, dict], dict[str, dict]]:
+    files = [d["session_file"] for d in rows if d.get("session_file")]
+    stored = [d["session_file"] for d in rows if d.get("origin") and d.get("session_file")]
+    try:
+        turns = usage_turns_repo().session_facts(files) if files else {}
+    except (RequiresPostgresBackend, AttributeError):
+        turns = {}
+    try:
+        owners = client_sessions_repo().owners_by_legacy_key(stored) if stored else {}
+    except RequiresPostgresBackend:
+        owners = {}
+    return turns, owners
+
+
+def _provenance(d: dict, turns: dict[str, dict], owners: dict[str, dict]) -> dict:
+    session_file = d.get("session_file") or ""
+    session_id = d.get("session_id")
+    facts = turns.get(session_file)
+    if session_id is not None and session_file.rsplit("/", 1)[-1] == f"chat-{session_id}.jsonl":
+        return {"source": "chat", "client": "chat", "identity": "verified", "subagent_tokens": None}
+    if d.get("origin"):
+        owner = owners.get(session_file) or {}
+        return {
+            "source": d["origin"],
+            "client": owner.get("client"),
+            "identity": identity_of(owner.get("owner_source"), owner.get("owner_user_id")),
+            "subagent_tokens": (facts or {}).get("subagent_tokens", 0),
+        }
+    client = None if facts is None else ("codex" if facts["codex"] else "claude_code")
+    return {"source": "upload", "client": client, "identity": "verified", "subagent_tokens": None}
+
+
 def _decorate_rows(rows: list[dict], repo: Any) -> list[dict]:
     """The listing's row shape, derived once for every endpoint that serves it.
 
@@ -484,8 +520,11 @@ def _decorate_rows(rows: list[dict], repo: Any) -> list[dict]:
     — live here instead of in each endpoint.
     """
     splits = repo.sessions_model_split([d["session_file"] for d in rows if d.get("session_file")])
+    turn_facts, owners = _row_provenance(rows)
     out = []
     for d in rows:
+        d.setdefault("origin", None)
+        d.update(_provenance(d, turn_facts, owners))
         for k in ("started_at", "ended_at"):
             v = d.get(k)
             if isinstance(v, datetime):
@@ -556,10 +595,11 @@ def list_sessions(
     q: str | None = None,
     source: str | None = Query(
         default=None,
-        pattern="^(chat|cli)$",
-        description="Surface the session came from: `chat` (an exported web-chat "
-        "conversation) or `cli` (a Claude Code session pushed from a laptop). "
-        "Omit for both.",
+        pattern=SESSION_SOURCE_PATTERN,
+        description="Where the session came from: `chat` (an exported web-chat conversation), "
+        "`cli` (every coding-agent session: uploaded or received over telemetry), "
+        "`upload` (an uploaded transcript) or `telemetry` (received over OpenTelemetry). "
+        "Omit for all.",
     ),
     outcome: str | None = Query(
         default=None,
@@ -703,7 +743,7 @@ def search_sessions(
     username: str | None = None,
     model: str | None = None,
     only_errors: bool = False,
-    source: str | None = Query(default=None, pattern="^(chat|cli)$"),
+    source: str | None = Query(default=None, pattern=SESSION_SOURCE_PATTERN),
     outcome: str | None = Query(
         default=None,
         pattern="^(succeeded|failed|unknown)$",
@@ -896,7 +936,7 @@ def kpis(
     model: str | None = None,
     only_errors: bool = False,
     q: str | None = None,
-    source: str | None = Query(default=None, pattern="^(chat|cli)$"),
+    source: str | None = Query(default=None, pattern=SESSION_SOURCE_PATTERN),
     outcome: str | None = Query(
         default=None,
         pattern="^(succeeded|failed|unknown)$",
@@ -1391,7 +1431,7 @@ SAVED_VIEW_KEYS: tuple[str, ...] = (
 #: page's own URL whitelist already uses for a hand-edited link.
 _SAVED_VIEW_ENUMS: dict[str, tuple[str, ...]] = {
     "anchor": ("started", "uploaded"),
-    "source": ("chat", "cli"),
+    "source": SESSION_SOURCES,
     "outcome": ("succeeded", "failed", "unknown"),
     "review": ("needs_review", "reviewed", "unreviewed"),
     "rating": RATINGS,
