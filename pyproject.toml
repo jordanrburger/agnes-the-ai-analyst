@@ -65,7 +65,7 @@ dependencies = [
     # stale-lock detection required). Used by cli/lib/push_lock.py and by
     # src/memory_rules.py, which serializes the corporate-memory rule
     # write+prune against concurrent chat-workspace convergences.
-    "filelock>=3.13,<4",
+    "filelock>=3.13,<5",
     # MCP (Model Context Protocol) server for Claude Desktop Cowork integration.
     # `agnes mcp` starts a stdio subprocess that Claude Desktop connects to;
     # the subprocess has full network access so tools like catalog/query can

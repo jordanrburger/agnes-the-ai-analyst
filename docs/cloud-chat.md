@@ -1326,6 +1326,32 @@ restarts: one JSON per sandbox under `KAI_SANDBOX_STATE_DIR`
 (`/data/kai-sandbox`) plus the container labels; credentials live only in the
 container.
 
+**Instance-wide cap.** A paused container keeps its memory, so the gateway
+bounds how many it keeps: `chat.kai_max_total_sandboxes` (default 20, running
+and paused together, `0` disables) in `/admin/server-config`. A create past
+the limit removes the least-recently-paused sandbox first, oldest `paused_at`
+first, and logs `kai-sandbox <id>: evicted to stay within <N> sandboxes`; a
+running sandbox is never removed, so when all of them are running the create
+answers `503` naming the limit and nothing is evicted. The reaper also trims
+the surplus after the limit is lowered, one pass every few seconds. The
+sidecar has no database and no app imports, so it reads the key straight from
+the admin overlay `instance.yaml` under `STATE_DIR` (default `/data/state`),
+re-reading when the file changes: no restart, but also no static
+`config/instance.yaml` (the sidecar does not mount it) and no flat-mount
+`/data-state` layout without that mount in the `apps-runner` service, where
+the default applies. An evicted sandbox's `/home/kai` is gone; the chat's
+transcript lives in the engine and the files the agent put in `outputs/` were
+already harvested into the Files panel, but neither is copied back into the
+fresh sandbox the next turn builds from the workspace template. This is why
+`KAI_SANDBOX_PAUSED_MAX_AGE_S` stays at 14 days: shortening it would lose the
+same files with no memory pressure to justify it. The cap is not a memory
+budget: 20 sandboxes at `KAI_SANDBOX_MEM_LIMIT=1g` can still hold 20 GB, so
+size it against the host.
+
+`curl -s http://apps-runner:8600/e2b/readyz` carries
+`"sandboxes": {"running", "paused", "max_total"}`, and `agnes doctor` prints
+the same counts under *Local chat sandboxes* (a warning at the limit).
+
 **Network.** The bridge is not `internal`: the sandbox reaches the LLM broker
 over the deployment's public origin exactly as an E2B sandbox does, and
 in-sandbox package installs need the internet. Per-sandbox egress rules the

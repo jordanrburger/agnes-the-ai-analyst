@@ -123,6 +123,14 @@
       "stylesheets": ["css/admin_tokens.css"]
     },
     {
+      "path": "/artifacts/design-systems",
+      "spa": false,
+      "title": "Design systems",
+      "chrome": "app",
+      "guard": "artifacts",
+      "admin": false
+    },
+    {
       "path": "/admin/sync",
       "spa": false,
       "title": "Sync",
@@ -345,6 +353,14 @@
       "access": "wallet_settings",
       "admin": false,
       "legacy": false
+    },
+    {
+      "path": "/semantic-layer/{slug}/$",
+      "spa": false,
+      "title": "Semantic object",
+      "chrome": "app",
+      "admin": false,
+      "entity": "semantic_model"
     }
   ]
 }

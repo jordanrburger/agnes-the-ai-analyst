@@ -2217,6 +2217,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /artifacts-preview": "exempt:ui_support",
     "GET /artifacts-access": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
+    "GET /_legacy/artifacts/design-systems": "exempt:ui_support",
     "GET /artifacts/content-systems": "exempt:ui_support",
     "GET /artifacts/content-systems/{ref:path}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",

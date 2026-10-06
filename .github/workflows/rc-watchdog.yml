@@ -28,6 +28,7 @@ env:
   FLEET_REPO: keboola/agnes-fleet
   RC_GITHUB_TIMEOUT_S: "30"
   RC_SLACK_TIMEOUT_S: "30"
+  RC_ERROR_CHARS: "500"
   RC_PYYAML_VERSION: "6.0.3"
 
 jobs:
@@ -75,6 +76,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     env:
       NIGHT: ${{ needs.gate.outputs.night }}
     steps:
@@ -110,7 +112,7 @@ jobs:
             --night-offset-hours "${RC_NIGHT_OFFSET_HOURS}" --agnes-repo "${GITHUB_REPOSITORY}" \
             --fleet-repo "${FLEET_REPO}" --api-url "${GITHUB_API_URL}" --server-url "${GITHUB_SERVER_URL}" \
             --agnes-token-env AGNES_TOKEN --fleet-token-env FLEET_TOKEN --timeout-s "${RC_GITHUB_TIMEOUT_S}" \
-            --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            --error-chars "${RC_ERROR_CHARS}" --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
             --summary-out watchdog/summary.md --slack-out watchdog/slack.json
           cat watchdog/summary.md >> "${GITHUB_STEP_SUMMARY}"
 
