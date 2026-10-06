@@ -80,6 +80,7 @@ def test_enable_installs_both_and_saves_record(env):
     assert telemetry_token.load()["token"] == "SECRET-TOKEN"
     assert "SECRET-TOKEN" in (env.home / "codex" / "config.toml").read_text()
     assert "SECRET-TOKEN" not in (env.home / "claude" / "settings.json").read_text()
+    assert "SECRET-TOKEN" not in (env.home / "agnes" / "config.yaml").read_text()
 
 
 def test_second_enable_does_not_mint_again(env):
@@ -92,12 +93,32 @@ def test_second_enable_does_not_mint_again(env):
     assert set(config(env)["telemetry_grant"]) == {"claude-code", "codex"}
 
 
-def test_enable_for_another_server_rotates_codex_header_without_force(env):
-    run("enable")
+def switch_server(env):
     (env.home / "agnes" / "config.yaml").write_text(
         yaml.dump({"server": "https://b.example.com", "telemetry_grant": config(env)["telemetry_grant"]})
     )
+
+
+def test_enable_for_another_server_refuses_and_changes_nothing(env):
+    run("enable")
+    switch_server(env)
+    codex = (env.home / "codex" / "config.toml").read_bytes()
     r = run("enable")
+    assert r.exit_code == 1
+    assert "https://a.example.com" in r.output
+    assert "agnes telemetry disable" in r.output
+    assert "--replace" in r.output
+    assert len(env.posts) == 1
+    assert (env.home / "codex" / "config.toml").read_bytes() == codex
+    from cli.lib import telemetry_token
+
+    assert telemetry_token.load()["server"] == "https://a.example.com"
+
+
+def test_enable_for_another_server_rotates_codex_header_with_replace(env):
+    run("enable")
+    switch_server(env)
+    r = run("enable", "--replace")
     assert r.exit_code == 0, r.output
     assert len(env.posts) == 2
     text = (env.home / "codex" / "config.toml").read_text()
@@ -106,7 +127,7 @@ def test_enable_for_another_server_rotates_codex_header_without_force(env):
     assert 'Bearer SECRET-TOKEN"' not in text
     assert "changed_by_you" not in r.stdout
     assert "https://a.example.com" in r.stdout
-    assert "telemetry laptop" in r.stdout
+    assert "stays valid on https://a.example.com" in r.stdout
     assert "SECRET-TOKEN" not in r.stdout
 
 
@@ -262,7 +283,7 @@ def test_malformed_mint_reply_is_an_error_row(env, body):
     assert not (env.home / "agnes" / "telemetry.json").exists()
 
 
-def test_one_client_failing_keeps_the_good_grant_and_no_flag(env):
+def test_one_client_failing_keeps_the_good_grant_and_sets_the_flag(env):
     (env.home / "claude" / "settings.json").write_text(json.dumps({"env": {"OTEL_LOG_USER_PROMPTS": "0"}}))
     r = run("enable", "--json")
     assert r.exit_code == 1
@@ -270,7 +291,10 @@ def test_one_client_failing_keeps_the_good_grant_and_no_flag(env):
     assert statuses == {"claude-code": "changed_by_you", "codex": "installed"}
     cfg = config(env)
     assert set(cfg["telemetry_grant"]) == {"codex"}
-    assert "telemetry_enabled" not in cfg
+    assert cfg["telemetry_enabled"] is True
+    status = run("status")
+    assert "content sent" in status.stdout
+    assert "telemetry is off" not in status.stdout
 
 
 def test_disable_json_is_one_object(env):
@@ -300,3 +324,95 @@ def test_status_when_never_enabled(env):
 def test_json_emits_one_object(env):
     r = run("enable", "--json")
     assert len(json.loads(r.stdout)["report"]) == 2
+
+
+def test_disable_after_a_server_change_does_not_revoke_and_keeps_the_record(env):
+    run("enable")
+    switch_server(env)
+    r = run("disable")
+    assert r.exit_code == 1
+    assert env.deletes == []
+    assert "revoked" not in r.stdout.replace("not revoked", "")
+    assert "https://a.example.com" in r.output
+    assert not (env.home / "claude" / "settings.json").exists()
+    assert not (env.home / "codex" / "config.toml").exists()
+    from cli.lib import telemetry_token
+
+    assert telemetry_token.load()["token_id"] == "tok-1"
+
+
+def test_disable_never_prints_revoked_when_the_server_refuses(env):
+    run("enable")
+    env.delete_status = 403
+    r = run("disable")
+    assert r.exit_code == 1
+    assert "revoked" not in r.stdout.replace("not revoked", "").replace("revoke the token", "")
+
+
+def test_disable_on_the_matching_server_treats_404_as_revoked(env):
+    run("enable")
+    env.delete_status = 404
+    r = run("disable")
+    assert r.exit_code == 0
+    assert "revoked" in r.stdout
+    assert not (env.home / "agnes" / "telemetry.json").exists()
+
+
+def test_codex_grant_in_config_yaml_never_holds_the_token(env):
+    run("enable")
+    text = (env.home / "agnes" / "config.yaml").read_text()
+    assert "SECRET-TOKEN" not in text
+    assert "<telemetry-token>" in text
+
+
+def test_a_grant_that_holds_a_token_is_migrated_on_the_next_enable(env):
+    run("enable")
+    cfg = config(env)
+    exporter = "otel.exporter.otlp-http"
+    cfg["telemetry_grant"]["codex"]["tables"][exporter] = cfg["telemetry_grant"]["codex"]["tables"][exporter].replace(
+        "<telemetry-token>", "SECRET-TOKEN"
+    )
+    (env.home / "agnes" / "config.yaml").write_text(yaml.dump(cfg))
+    assert "SECRET-TOKEN" in (env.home / "agnes" / "config.yaml").read_text()
+    r = run("enable")
+    assert r.exit_code == 0, r.output
+    assert "SECRET-TOKEN" not in (env.home / "agnes" / "config.yaml").read_text()
+
+
+def test_disable_after_edit_keeps_the_codex_file_owner_only(env):
+    run("enable")
+    path = env.home / "codex" / "config.toml"
+    path.chmod(0o644)
+    path.write_text(path.read_text().replace("/api/otlp/v1/logs", "/api/otlp/v1/other"))
+    r = run("disable", "--client", "codex")
+    assert r.exit_code == 1
+    assert (path.stat().st_mode & 0o777) == 0o600
+    assert "0600" in r.output
+
+
+def test_hostname_is_sanitized_to_printable_ascii(env, monkeypatch):
+    monkeypatch.setattr("socket.gethostname", lambda: "m\u00e1c\tb\u00f6\u00f6k-" + "x" * 80)
+    run("enable")
+    device = env.posts[0][1]["json"]["device"]
+    assert len(device) <= 60
+    assert all(" " <= c <= "~" for c in device)
+    assert device.startswith("mcbk-")
+
+
+def test_hostname_without_printable_characters_falls_back(env, monkeypatch):
+    monkeypatch.setattr("socket.gethostname", lambda: "\u00e9\u00e8")
+    run("enable")
+    assert env.posts[0][1]["json"]["device"] == "device"
+
+
+def test_non_default_profile_skips_codex(env, monkeypatch):
+    monkeypatch.setattr("cli.profile.is_default", lambda: False)
+    r = run("enable", "--json")
+    rows = {row["stage"]: row for row in json.loads(r.stdout)["report"]}
+    assert rows["codex"]["status"] == "skipped"
+    assert rows["codex"]["detail"] == "Codex follows only the default agnes profile"
+    assert not (env.home / "codex" / "config.toml").exists()
+    assert "codex" not in config(env).get("telemetry_grant", {})
+    d = run("disable", "--json")
+    drows = {row["stage"]: row for row in json.loads(d.stdout)["report"]}
+    assert drows["codex"]["status"] == "skipped"

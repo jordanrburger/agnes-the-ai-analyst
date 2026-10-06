@@ -9,33 +9,39 @@ import typer
 telemetry_app = typer.Typer(help="Send your Claude Code and Codex sessions to this Agnes server.", no_args_is_help=True)
 
 
+def _refuse_headers(hint: str) -> None:
+    typer.echo("{}")
+    typer.echo(hint, err=True)
+    raise typer.Exit(1)
+
+
 @telemetry_app.command("headers")
 def headers() -> None:
     """Print the OTLP auth header as JSON (used by Claude Code's otelHeadersHelper)."""
-    from cli.config import resolve_server_url
+    from cli.config import get_token, resolve_server_url
     from cli.lib import telemetry_token
 
     record = telemetry_token.load()
     if record is None:
-        typer.echo("{}")
-        typer.echo("No telemetry token stored. Run: agnes telemetry enable", err=True)
-        raise typer.Exit(1)
+        _refuse_headers("No telemetry token stored. Run: agnes telemetry enable")
     current = resolve_server_url()
+    if current is None:
+        _refuse_headers("No Agnes server is configured, so no telemetry token is sent. Run: agnes auth login")
+    if not get_token():
+        _refuse_headers("You are signed out of Agnes, so no telemetry token is sent. Run: agnes auth login")
     stored = str(record.get("server") or "").rstrip("/")
-    if current is not None and stored != current.rstrip("/"):
-        typer.echo("{}")
-        typer.echo(
+    if stored != current.rstrip("/"):
+        _refuse_headers(
             f"The stored telemetry token belongs to {stored or 'another server'}, not {current}. "
-            "Run: agnes telemetry enable",
-            err=True,
+            "Run: agnes telemetry enable --replace"
         )
-        raise typer.Exit(1)
     typer.echo(json.dumps({"Authorization": f"Bearer {record['token']}"}))
 
 
 CLIENT_IDS = ("claude-code", "codex")
-OK_STATUSES = {"installed", "unchanged", "removed", "absent", "not_installed", "notice"}
-DISABLE_DONE = {"removed", "absent", "not_installed"}
+OK_STATUSES = {"installed", "unchanged", "removed", "absent", "not_installed", "notice", "skipped"}
+DISABLE_DONE = {"removed", "absent", "not_installed", "skipped"}
+CODEX_PROFILE_DETAIL = "Codex follows only the default agnes profile"
 
 
 def _clients(values: list[str] | None) -> list[str]:
@@ -72,6 +78,15 @@ def _fail(message: str, *, as_json: bool, stage: str = "telemetry") -> None:
     raise typer.Exit(1)
 
 
+def _device_name() -> str:
+    raw = "".join(c for c in socket.gethostname() if " " <= c <= "~")
+    return raw.strip()[:60].strip() or "device"
+
+
+def _codex_skipped_row() -> dict:
+    return {"stage": "codex", "status": "skipped", "detail": CODEX_PROFILE_DETAIL, "grant": None}
+
+
 def _claude_installed() -> bool:
     from cli.commands.refresh_marketplace import _claude_base_cmd
     from cli.lib.session_paths import user_settings_path
@@ -84,7 +99,7 @@ def _mint(server: str, *, as_json: bool) -> dict:
     from cli.error_render import render_error
 
     try:
-        resp = api_post("/auth/tokens/telemetry", json={"device": socket.gethostname()[:60]})
+        resp = api_post("/auth/tokens/telemetry", json={"device": _device_name()})
     except Exception as exc:  # noqa: BLE001
         _fail(f"Could not reach {server}: {exc}", as_json=as_json)
     if resp.status_code == 501:
@@ -115,6 +130,9 @@ def _mint(server: str, *, as_json: bool) -> dict:
 def enable(
     client: list[str] | None = typer.Option(None, "--client", help="Only this client (repeatable); default: both."),
     force: bool = typer.Option(False, "--force", help="Overwrite telemetry settings you set yourself."),
+    replace: bool = typer.Option(
+        False, "--replace", help="Abandon a telemetry token stored for another server and mint a new one."
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit a single JSON report."),
 ):
     """Send this machine's Claude Code and Codex sessions to the Agnes server."""
@@ -122,6 +140,7 @@ def enable(
     from cli.config import get_token, resolve_server_url, save_config
     from cli.error_render import render_error
     from cli.lib import telemetry_setup, telemetry_token
+    from cli.profile import is_default
 
     targets = _clients(client)
     server = resolve_server_url()
@@ -150,14 +169,22 @@ def enable(
     record = telemetry_token.load()
     stored_here = record is not None and str(record.get("server") or "").rstrip("/") == server
     rows: list[dict] = []
+    previous_token = None
     if record is not None and not stored_here:
         old_server = str(record.get("server") or "another server")
+        if not replace:
+            _fail(
+                f"A telemetry token for {old_server} is stored on this machine. Sign in to {old_server} and run "
+                f"`agnes telemetry disable` to revoke it, or rerun with --replace to abandon that token.",
+                as_json=as_json,
+            )
+        previous_token = record["token"]
         rows.append(
             {
                 "stage": "old-token",
                 "status": "notice",
-                "detail": f"the token '{record.get('name') or 'telemetry'}' on {old_server} was not revoked "
-                f"(this login cannot); revoke it there, or run `agnes telemetry disable` against {old_server}",
+                "detail": f"the token '{record.get('name') or 'telemetry'}' stays valid on {old_server} "
+                "until it is revoked there",
                 "grant": None,
             }
         )
@@ -174,21 +201,34 @@ def enable(
                 {"stage": "claude-code", "status": "not_installed", "detail": "Claude Code not detected", "grant": None}
             )
     if "codex" in targets:
-        rows.append(telemetry_setup.apply_codex(server, record["token"], force=force, previous=grants.get("codex")))
+        if is_default():
+            rows.append(
+                telemetry_setup.apply_codex(
+                    server, record["token"], force=force, previous=grants.get("codex"), previous_token=previous_token
+                )
+            )
+        else:
+            rows.append(_codex_skipped_row())
     for row in rows:
         if row["grant"] is not None:
             grants[row["stage"]] = row["grant"]
     failed = [r for r in rows if r["status"] not in OK_STATUSES]
-    applied = [r for r in rows if r["status"] in ("installed", "unchanged")]
+    applied = [r for r in rows if r["status"] in ("installed", "unchanged") and r["grant"] is not None]
     save_config({"telemetry_grant": grants})
-    if not failed and applied:
+    if applied:
         save_config({"telemetry_enabled": True})
-    trailer = (
-        f"Session telemetry enabled — restart Claude Code and Codex. "
-        f"Prompts, answers and tool content are sent to {server}."
-        if not failed and applied
-        else "Session telemetry was not fully enabled. Fix the rows above, then re-run `agnes telemetry enable`."
-    )
+    if applied and not failed:
+        trailer = (
+            f"Session telemetry enabled — restart Claude Code and Codex. "
+            f"Prompts, answers and tool content are sent to {server}."
+        )
+    elif applied:
+        trailer = (
+            f"Session telemetry is on for {', '.join(r['stage'] for r in applied)}; "
+            "it is not set up for the rest. Fix the rows above, then re-run `agnes telemetry enable`."
+        )
+    else:
+        trailer = "Session telemetry was not enabled. Fix the rows above, then re-run `agnes telemetry enable`."
     _emit(rows, as_json=as_json, trailer=trailer)
     if failed or not applied:
         raise typer.Exit(1)
@@ -202,8 +242,11 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSO
     from cli.lib.telemetry_setup import CLAUDE_ENV
 
     grants = _grants()
-    rows = [telemetry_setup.state_claude(grants.get("claude-code")), telemetry_setup.state_codex(grants.get("codex"))]
     record = telemetry_token.load()
+    rows = [
+        telemetry_setup.state_claude(grants.get("claude-code")),
+        telemetry_setup.state_codex(grants.get("codex"), record["token"] if record else None),
+    ]
     info = {
         "enabled": bool(load_config().get("telemetry_enabled")),
         "endpoint": f"{(resolve_server_url() or '').rstrip('/')}/api/otlp",
@@ -221,7 +264,7 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSO
     if info["enabled"]:
         typer.echo("content sent: prompts, answers and tool content")
     else:
-        typer.echo("telemetry is off: nothing is sent")
+        typer.echo("telemetry is off")
     _emit(rows, as_json=False)
 
 
@@ -232,18 +275,23 @@ def disable(
 ):
     """Stop sending sessions, remove what enable wrote and revoke the token."""
     from cli.client import api_delete
-    from cli.config import save_config
+    from cli.config import resolve_server_url, save_config
     from cli.lib import telemetry_setup, telemetry_token
+    from cli.profile import is_default
 
     targets = _clients(client)
     grants = _grants()
+    record = telemetry_token.load()
     rows: list[dict] = []
     if "claude-code" in targets:
         rows.append(telemetry_setup.remove_claude(grants.get("claude-code")))
     if "codex" in targets:
-        rows.append(telemetry_setup.remove_codex(grants.get("codex")))
+        if is_default():
+            rows.append(telemetry_setup.remove_codex(grants.get("codex"), record["token"] if record else None))
+        else:
+            rows.append(_codex_skipped_row())
     for row in rows:
-        if row["status"] in DISABLE_DONE:
+        if row["status"] in DISABLE_DONE and row["status"] != "skipped":
             grants.pop(row["stage"], None)
     stuck = [r for r in rows if r["status"] not in DISABLE_DONE]
     if stuck:
@@ -272,9 +320,24 @@ def disable(
         )
         _emit(rows, as_json=as_json)
         return
-    record = telemetry_token.load()
     save_config({"telemetry_enabled": None, "telemetry_grant": None})
     if record is not None:
+        current = (resolve_server_url() or "").rstrip("/")
+        stored = str(record.get("server") or "").rstrip("/")
+        if stored != current:
+            rows.append(
+                {
+                    "stage": "token",
+                    "status": "error",
+                    "detail": f"the token '{record.get('name') or 'telemetry'}' belongs to {stored or 'another server'}"
+                    f", not {current or 'the current login'}, so it was not revoked and stays valid there. "
+                    f"Sign in to {stored or 'that server'} and run `agnes telemetry disable` again; the "
+                    "stored record is kept",
+                    "grant": None,
+                }
+            )
+            _emit(rows, as_json=as_json)
+            raise typer.Exit(1)
         try:
             resp = api_delete(f"/auth/tokens/{record['token_id']}")
             revoked = resp.status_code in (200, 204, 404)

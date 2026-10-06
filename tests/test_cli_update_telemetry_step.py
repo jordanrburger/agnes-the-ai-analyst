@@ -105,3 +105,42 @@ def test_malformed_settings_is_a_warning_row(env):
     (env / "claude" / "settings.json").write_text("{not json")
     row = _run()
     assert row["status"] == "warning"
+
+
+def test_server_change_reports_the_claude_row_as_a_warning(env):
+    _enable(env)
+    from cli.config import save_config
+
+    save_config({"server": "https://b.example.com"})
+    row = _run()
+    assert row["status"] == "warning"
+    assert "claude-code=no_token" in row["detail"]
+    assert "helper refuses" in row["detail"]
+    assert SERVER in row["detail"]
+
+
+def test_non_default_profile_skips_codex(env, monkeypatch):
+    _enable(env)
+    monkeypatch.setattr("cli.profile.is_default", lambda: False)
+    row = _run()
+    assert "codex=skipped" in row["detail"]
+    assert row["status"] == "ok"
+
+
+def test_a_grant_holding_a_token_is_migrated(env):
+    grants = _enable(env)
+    exporter = "otel.exporter.otlp-http"
+    legacy = dict(grants)
+    legacy["codex"] = {
+        **grants["codex"],
+        "tables": {
+            **grants["codex"]["tables"],
+            exporter: grants["codex"]["tables"][exporter].replace("<telemetry-token>", "SECRET"),
+        },
+    }
+    from cli.config import save_config
+
+    save_config({"telemetry_grant": legacy})
+    assert "SECRET" in (env / "agnes" / "config.yaml").read_text()
+    _run()
+    assert "SECRET" not in (env / "agnes" / "config.yaml").read_text()

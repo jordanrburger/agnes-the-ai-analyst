@@ -247,24 +247,23 @@ def _collect_workspace_clients() -> list[dict]:
 
 def _collect_telemetry() -> dict:
     try:
-        from cli.config import load_config
+        from cli.config import load_config, resolve_server_url
         from cli.lib import telemetry_setup, telemetry_token
 
         cfg = load_config()
         granted = cfg.get("telemetry_grant")
         grants = granted if isinstance(granted, dict) else {}
         record = telemetry_token.load()
-        server = (get_server_url() or "").rstrip("/")
+        server = (resolve_server_url() or "").rstrip("/")
         rows = []
-        for grant_key, state in (
-            ("claude-code", telemetry_setup.state_claude),
-            ("codex", telemetry_setup.state_codex),
+        for row in (
+            telemetry_setup.state_claude(grants.get("claude-code")),
+            telemetry_setup.state_codex(grants.get("codex"), record["token"] if record else None),
         ):
-            row = state(grants.get(grant_key))
             rows.append({"client": row["stage"], "state": row["status"], "detail": row["detail"]})
         return {
             "enabled": bool(cfg.get("telemetry_enabled")),
-            "endpoint": f"{server}/api/otlp",
+            "endpoint": f"{server}/api/otlp" if server else "no server configured",
             "token_stored": record is not None,
             "token_name": record.get("name") if record else None,
             "token_minted_at": record.get("minted_at") if record else None,
@@ -536,7 +535,10 @@ def doctor(
     See also: `agnes diagnose` (live checks), `agnes admin doctor` (deploy gate).
     """
     bundle = _build_bundle()
-    literals = tuple(t for t in (get_token(),) if t)
+    from cli.lib import telemetry_token
+
+    stored_telemetry = telemetry_token.load()
+    literals = tuple(t for t in (get_token(), stored_telemetry["token"] if stored_telemetry else None) if t)
 
     if as_json:
         typer.echo(_scrub(json.dumps(bundle, indent=2, default=str), literals))

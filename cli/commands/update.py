@@ -728,6 +728,7 @@ def _step_global(*, report: list[dict], quiet: bool = False) -> None:
 def _step_telemetry(*, report: list[dict]) -> None:
     from cli.config import resolve_server_url, save_config
     from cli.lib import telemetry_setup, telemetry_token
+    from cli.profile import is_default
 
     cfg = load_config()
     if not cfg.get("telemetry_enabled"):
@@ -743,9 +744,30 @@ def _step_telemetry(*, report: list[dict]) -> None:
     token_ok = record is not None and str(record.get("server") or "").rstrip("/") == server
     rows: list[dict] = []
     if isinstance(grants.get("claude-code"), dict):
-        rows.append(telemetry_setup.apply_claude(server, force=False, previous=grants["claude-code"]))
+        row = telemetry_setup.apply_claude(server, force=False, previous=grants["claude-code"])
+        if not token_ok and row["status"] in ("installed", "unchanged"):
+            owner = (
+                f"the token belongs to {record.get('server') or 'another server'}"
+                if record is not None
+                else "no telemetry token is stored"
+            )
+            row = {
+                **row,
+                "status": "no_token",
+                "detail": f"the helper refuses: {owner}; run `agnes telemetry enable --replace`",
+            }
+        rows.append(row)
     if isinstance(grants.get("codex"), dict):
-        if token_ok:
+        if not is_default():
+            rows.append(
+                {
+                    "stage": "codex",
+                    "status": "skipped",
+                    "detail": "Codex follows only the default agnes profile",
+                    "grant": None,
+                }
+            )
+        elif token_ok:
             rows.append(telemetry_setup.apply_codex(server, record["token"], force=False, previous=grants["codex"]))
         else:
             rows.append(
@@ -765,7 +787,7 @@ def _step_telemetry(*, report: list[dict]) -> None:
             updated[row["stage"]] = row["grant"]
     if updated != grants:
         save_config({"telemetry_grant": updated})
-    good = {"installed", "unchanged"}
+    good = {"installed", "unchanged", "skipped"}
     report.append(
         {
             "stage": "telemetry",
