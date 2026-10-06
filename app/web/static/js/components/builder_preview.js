@@ -103,17 +103,17 @@
     return typeof label === 'function' ? label(phase.tool) : label;
   }
   function activityTrail(ran) {
-    var counts = {};
-    var order = [];
-    (ran || []).forEach(function (tool) {
-      var name = bareTool(tool);
-      if (!counts[name]) order.push(name);
-      counts[name] = (counts[name] || 0) + 1;
+    var counts = new Map();
+    (ran || []).forEach(function (call) { counts.set(call.tool, (counts.get(call.tool) || 0) + 1); });
+    if (!counts.size) return '';
+    var sameBare = new Map();
+    counts.forEach(function (n, tool) { var b = bareTool(tool); sameBare.set(b, (sameBare.get(b) || 0) + 1); });
+    var names = [];
+    counts.forEach(function (n, tool) {
+      var name = sameBare.get(bareTool(tool)) > 1 ? String(tool) : bareTool(tool);
+      names.push(n > 1 ? name + ' ×' + n : name);
     });
-    if (!order.length) return '';
-    return 'ran ' + order.map(function (name) {
-      return counts[name] > 1 ? name + ' ×' + counts[name] : name;
-    }).join(', ');
+    return 'ran ' + names.join(', ');
   }
 
   /* Opaque per-submit id, the same role as the web chat's `client_msg_id`:
@@ -580,7 +580,10 @@
                 var k = state.phase && state.phase.kind;
                 if (k === 'starting' || k === 'tool' || k === 'tool_input') setPhase({ kind: 'thinking' }); else onUpdate();
               } else if (frame.type === 'tool_result') {
-                state.ran.push(frame.tool);
+                var callId = frame.tool_use_id || frame.id || null;
+                if (!callId || !state.ran.some(function (call) { return call.id === callId; })) {
+                  state.ran.push({ id: callId, tool: frame.tool });
+                }
                 if (state.phase && state.phase.kind === 'tool') setPhase({ kind: 'thinking' }); else onUpdate();
               } else if (frame.type === 'assistant_message') {
                 var raw = frame.content || state.stream || '';

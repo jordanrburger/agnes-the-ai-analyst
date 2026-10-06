@@ -517,7 +517,7 @@ console.log(JSON.stringify({ withText: BuilderShell.previewPane(Object.assign({ 
             r"""
 const pv = blankPv();
 pv.session = { id: 's1' }; pv.busy = true;
-pv.ran = ['mcp__agnes__agnes_catalog', 'mcp__agnes__agnes_schema'];
+pv.ran = [{ id: 'a', tool: 'mcp__agnes__agnes_catalog' }, { id: 'b', tool: 'mcp__agnes__agnes_schema' }];
 const base = { id: 'c', icon: '', emptyText: 'x', greeting: '', noteText: 'n', stale: false, placeholder: 'p', locked: null };
 pv.phase = { kind: 'thinking' };
 const thinking = BuilderShell.previewPane(Object.assign({ pv }, base)).transcriptHtml;

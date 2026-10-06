@@ -1447,11 +1447,11 @@ def test_the_turn_keeps_a_trail_of_the_tools_it_ran_until_the_next_turn():
   const seen = [];
   ws.frame({ type: 'activity', kind: 'tool_input', tool: 'mcp__agnes__agnes_catalog' }); seen.push(trail());
   ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_catalog' }); seen.push(trail());
-  ws.frame({ type: 'tool_result', tool: 'mcp__agnes__agnes_catalog' }); seen.push(trail());
+  ws.frame({ type: 'tool_result', tool_use_id: 't1', tool: 'mcp__agnes__agnes_catalog' }); seen.push(trail());
   ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_schema' });
-  ws.frame({ type: 'tool_result', tool: 'mcp__agnes__agnes_schema' });
+  ws.frame({ type: 'tool_result', tool_use_id: 't2', tool: 'mcp__agnes__agnes_schema' });
   ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_schema' });
-  ws.frame({ type: 'tool_result', tool: 'mcp__agnes__agnes_schema' }); seen.push(trail());
+  ws.frame({ type: 'tool_result', tool_use_id: 't3', tool: 'mcp__agnes__agnes_schema' }); seen.push(trail());
   ws.frame({ type: 'token', text: 'x' }); seen.push(trail());
   ws.frame({ type: 'assistant_message', content: 'x' });
   ws.frame({ type: 'done' });
@@ -1488,3 +1488,41 @@ def test_a_tool_result_repaints_the_pane_even_when_the_phase_stays():
 """
     )
     assert out == {"repainted": True, "kind": "thinking"}
+
+
+def test_a_result_replayed_after_a_reconnect_is_not_counted_twice():
+    out = _run(
+        r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' });
+  ws.frame({ type: 'tool_call', id: 't1', tool: 'Bash' });
+  ws.frame({ type: 'tool_result', id: 't1', tool_use_id: 't1', tool: 'Bash' });
+  ws.frame({ type: 'tool_call', id: 't1', tool: 'Bash' });
+  ws.frame({ type: 'tool_result', id: 't1', tool_use_id: 't1', tool: 'Bash' });
+  console.log(JSON.stringify({ trail: BuilderPreview.activityTrail(p.state.ran) }));
+})();
+"""
+    )
+    assert out["trail"] == "ran Bash"
+
+
+def test_the_trail_tells_apart_tools_that_share_a_short_name_and_keeps_any_name():
+    out = _run(
+        r"""
+console.log(JSON.stringify({
+  clash: BuilderPreview.activityTrail([
+    { id: '1', tool: 'mcp__billing__lookup' }, { id: '2', tool: 'mcp__crm__lookup' }, { id: '3', tool: 'Bash' },
+  ]),
+  inherited: BuilderPreview.activityTrail([
+    { id: '1', tool: 'mcp__utilities__toString' }, { id: '2', tool: 'constructor' }, { id: '3', tool: 'hasOwnProperty' },
+  ]),
+  empty: BuilderPreview.activityTrail([]),
+}));
+"""
+    )
+    assert out["clash"] == "ran mcp__billing__lookup, mcp__crm__lookup, Bash"
+    assert out["inherited"] == "ran toString, constructor, hasOwnProperty"
+    assert out["empty"] == ""

@@ -123,7 +123,10 @@ hidden to make room for a label.
   so the pane and `/chat` say the same thing while a call is being written.
 - The busy row also keeps the turn's **activity trail**: the tools the turn
   has run, in the order their `tool_result` frames arrived, as
-  "ran *a*, *b* ×2" (MCP namespaces stripped, a repeated tool counted). The
+  "ran *a*, *b* ×2" (MCP namespaces stripped, a repeated tool counted by its
+  full name; two tools whose short names clash keep their full names). A
+  result is counted once per `tool_use_id`, because a reconnect replays the
+  turn buffer and its `tool_result` frames to a pane that kept its state. The
   phase alone cannot do this: it ends on the next frame, so a 2 s tool call in
   a 40 s turn left no trace and the turn read as one long "Thinking…". The
   trail follows the phase label after " · " ("Thinking… · ran catalog,
