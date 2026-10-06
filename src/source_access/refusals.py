@@ -18,8 +18,9 @@ REASONS: frozenset[str] = frozenset(
         "protected_in_source",
         "source_unavailable",
         "mixed_enforcement_unsupported",
-        "passthrough_reads_unavailable",
         "enforcement_unresolvable",
+        "session_not_private",
+        "session_private",
     }
 )
 
@@ -27,7 +28,6 @@ _DEFAULT_STATUS: dict[str, int] = {
     "cross_source_passthrough_unsupported": 400,
     "mixed_enforcement_unsupported": 400,
     "source_unavailable": 502,
-    "passthrough_reads_unavailable": 409,
     "enforcement_unresolvable": 503,
 }
 
@@ -41,13 +41,16 @@ _DEFAULT_HINT: dict[str, str] = {
     "passthrough_path_unsupported": "This access path is not available for this source. Use /api/query or the MCP query tool.",
     "protected_in_source": "Some requested columns are protected in the source. Remove the named columns from your query, or ask the data owner for access.",
     "source_unavailable": "The source could not be reached. Retry later.",
-    "passthrough_reads_unavailable": (
-        "This BigQuery table reads as each person, and delegated reads are not enabled on this instance. "
-        "Ask an admin to switch the table or its connection back to service mode."
-    ),
     "enforcement_unresolvable": (
         "Agnes could not work out whose identity reads this BigQuery data right now, so nothing was read. "
         "Retry in a moment; if it keeps failing, an admin checks the BigQuery connections and table settings."
+    ),
+    "session_not_private": (
+        "Shared or co-driven conversations, and conversations someone else can read, cannot read data as you. "
+        "Start your own conversation and ask there."
+    ),
+    "session_private": (
+        "This conversation read data as the person who started it, so only they can read, share or join it."
     ),
     "mixed_enforcement_unsupported": (
         "This statement reads BigQuery tables that run under different identities: some as each person "

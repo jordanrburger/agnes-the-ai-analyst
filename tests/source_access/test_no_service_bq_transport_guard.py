@@ -124,6 +124,12 @@ ALLOWLIST: dict[tuple[str, str, str], str] = {
         "_configured_bq_data_project",
         "get_bq_access",
     ): "config lookup of the data project, no query",
+    ("connectors/bigquery/delegated.py", "user_bq_access", "get_bq_access"): "person's delegated credential",
+    (
+        "connectors/bigquery/delegated.py",
+        "user_bq_access._client_factory",
+        "bigquery.Client",
+    ): "person's delegated credential",
 }
 
 _REFS = "tests/source_access/test_service_bq_references.py"
@@ -407,3 +413,40 @@ def test_each_named_behavioural_test_exists(entry):
     for node_id in BEHAVIOUR[entry]:
         relative_file, _, function = node_id.partition("::")
         assert function in _test_functions(relative_file), f"{node_id} does not exist"
+
+
+def _calls_named(tree: ast.AST, name: str) -> list[ast.Call]:
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            called = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+            if called == name:
+                found.append(node)
+    return found
+
+
+def test_every_delegated_read_names_its_chat_session_explicitly():
+    callers = []
+    for root in SCAN_ROOTS:
+        for path in (REPO_ROOT / root).rglob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for call in _calls_named(tree, "user_bq_access"):
+                callers.append((str(path.relative_to(REPO_ROOT)), call))
+    assert callers
+    for path, call in callers:
+        assert any(kw.arg == "session_id" for kw in call.keywords), f"{path}:{call.lineno} omits session_id="
+
+
+def test_the_session_is_claimed_private_once_the_token_is_in_hand():
+    source = (REPO_ROOT / "connectors/bigquery/delegated.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "user_bq_access")
+    claim = _calls_named(fn, "claim_private")
+    token = _calls_named(fn, "get_valid_access_token")
+    assert claim and token
+    assert token[0].lineno < claim[0].lineno
+    run = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "run_user_query_to_arrow")
+    reclaim = _calls_named(run, "claim_private")
+    fetch = _calls_named(run, "to_arrow")
+    assert reclaim and fetch and reclaim[0].lineno > fetch[0].lineno
