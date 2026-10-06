@@ -22,7 +22,7 @@
 - **Unassigned sessions:** `usage_session_summary.username = NULL` and `user_id = NULL`, `usage_turns.user_id = NULL`, and **no** `usage_events` rows. If the owner's user row is missing, `username = NULL` and `user_id` is the owner id. Rows with a NULL username never count as a user.
 - **Job:** kind `client-session-projection`, LIGHT lane, `lease_seconds=_DEFAULT_LIGHT_LEASE_S`, `retry_in_seconds=300`, `run_after = now + 30 s`, `max_attempts=job_max_attempts(KIND)`. No idempotency key; a guard allows at most one *queued* job per session (never dedupes against a *running* one). Payload `{"session_id": <client_sessions.id>}`. Audit posture `"job.run"`.
 - **Projection loop:** at most 3 build-and-write attempts. Each write is one transaction opened with `SELECT revision … FOR UPDATE` on `client_sessions`; it writes only when the revision is unchanged and ends with `projected_revision = revision`.
-- **Alembic revision:** next free number after the latest in `migrations/versions` (was `0205_cs_example_imports` on 2026-10-06 → `0206_session_projection_cols`, ≤ 32 chars), appended to `migrations/shipped_revision_ids.txt`. Adds `usage_session_summary.origin` (String, nullable), drops `NOT NULL` on `usage_session_summary.username`, adds `usage_turns.agent` (String, nullable), adds `client_sessions.projected_revision` (BigInteger, nullable). No index, no `src/db.py` step.
+- **Alembic revision:** next free number after the latest in `migrations/versions` (was `0209_wallet_mandate_revision` after main moved on 2026-10-06 → `0210_session_projection_cols`, ≤ 32 chars), appended to `migrations/shipped_revision_ids.txt`. Adds `usage_session_summary.origin` (String, nullable), drops `NOT NULL` on `usage_session_summary.username`, adds `usage_turns.agent` (String, nullable), adds `client_sessions.projected_revision` (BigInteger, nullable). No index, no `src/db.py` step.
 - **Source vocabulary:** filter values `chat | cli | upload | telemetry` (pattern defined once in `src/session_listing.py`); row field `source` `chat | upload | telemetry`; `client` `claude_code | codex | chat | null`; `identity` `verified | claimed | assigned | unassigned`; `subagent_tokens` int on telemetry rows, null otherwise.
 - **DuckDB frozen pair, maintenance edits only:** `UsageRepository._sessions_where`: `upload` behaves as `cli`, `telemetry` matches nothing (`1 = 0`). `REAL_SESSION_PREDICATE` gains `AND username IS NOT NULL` in all four copies (no-op on DuckDB).
 - No comments in added or changed lines. One changelog fragment. User docs and `GLOSSARY.md` change in the same PR.
@@ -43,7 +43,7 @@
 | `services/session_processors/usage.py` | (modify) the event-row loop becomes a call to `usage_event_rows` |
 | `src/session_telemetry/claude_code.py` | (modify) subagent name on span tool events; `attrs["agent_id"]` |
 | `src/session_telemetry/legacy_turns.py` | (modify) `client` keyword, `client` and `agent` on lines, a current line per agent, id-to-name normalization |
-| `migrations/versions/0206_session_projection_cols.py`, `migrations/shipped_revision_ids.txt` | (create / modify) the four column changes |
+| `migrations/versions/0210_session_projection_cols.py`, `migrations/shipped_revision_ids.txt` | (create / modify) the four column changes |
 | `src/models/telemetry.py`, `src/models/client_sessions.py` | (modify) model columns |
 | `src/repositories/usage_turns_pg.py` | (modify) `agent` column, `replace_for_session_file_in`, `session_facts` |
 | `src/repositories/usage_pg.py` | (modify) `origin` in upsert and list, `upsert_summary_in`, `replace_events_in`, source filter and facets, `REAL_SESSION_PREDICATE` |
@@ -410,7 +410,7 @@ and change `legacy_turns`: new keyword `client: str = "claude_code"`; first stat
 ### Task 3: Columns and Postgres writers for a projection
 
 **Files:**
-- Create: `migrations/versions/0206_session_projection_cols.py`, `tests/db_pg/test_alembic_0206_session_projection_cols.py`, `tests/db_pg/test_usage_projection_writes_pg.py`
+- Create: `migrations/versions/0210_session_projection_cols.py`, `tests/db_pg/test_alembic_0210_session_projection_cols.py`, `tests/db_pg/test_usage_projection_writes_pg.py`
 - Modify: `migrations/shipped_revision_ids.txt`, `src/models/telemetry.py`, `src/models/client_sessions.py`, `src/repositories/usage_turns_pg.py`, `src/repositories/usage_pg.py`, `tests/db_pg/test_usage_turns_repo.py`, `tests/db_pg/test_usage_file_path_golden_pg.py` (and `connectors/internal/access.py` column descriptions only if a guard requires them)
 
 **Interfaces (produces):**
@@ -553,7 +553,7 @@ def test_replace_events_in_drops_the_files_stale_rows_and_leaves_others(usage, p
     assert ids == ["fresh", "other"]
 ```
 
-`tests/db_pg/test_alembic_0206_session_projection_cols.py` — follow an existing per-revision alembic test in `tests/db_pg/` (e.g. the wallet scan-cursor one) for config and fixtures: upgrade to the previous revision, assert `origin` absent; upgrade to this one, assert `origin`/`username` nullable on `usage_session_summary`, `agent` nullable on `usage_turns`, `projected_revision` nullable on `client_sessions`; insert one row with NULL username and one with a username; downgrade → `username` NOT NULL again and only the non-NULL row left; upgrade to head.
+`tests/db_pg/test_alembic_0210_session_projection_cols.py` — follow an existing per-revision alembic test in `tests/db_pg/` (e.g. the wallet scan-cursor one) for config and fixtures: upgrade to the previous revision, assert `origin` absent; upgrade to this one, assert `origin`/`username` nullable on `usage_session_summary`, `agent` nullable on `usage_turns`, `projected_revision` nullable on `client_sessions`; insert one row with NULL username and one with a username; downgrade → `username` NOT NULL again and only the non-NULL row left; upgrade to head.
 
 - [ ] **Step 2: Run** → FAIL.
 - [ ] **Step 3: Implement.**
@@ -568,7 +568,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0206_session_projection_cols"
+revision: str = "0210_session_projection_cols"
 down_revision: str | None = "0205_cs_example_imports"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -649,7 +649,7 @@ def downgrade() -> None:
 
 ```bash
 .venv/bin/pytest tests/db_pg/test_usage_file_path_golden_pg.py tests/db_pg/test_usage_turns_repo.py \
-  tests/db_pg/test_usage_projection_writes_pg.py tests/db_pg/test_alembic_0206_session_projection_cols.py \
+  tests/db_pg/test_usage_projection_writes_pg.py tests/db_pg/test_alembic_0210_session_projection_cols.py \
   tests/db_pg/test_alembic_roundtrip.py tests/test_alembic_revision_ratchet.py tests/db_pg/test_startup_revision_check.py \
   tests/db_pg/test_schema_parity.py tests/db_pg/test_usage_contract.py tests/db_pg/test_repo_method_parity.py \
   tests/db_pg/test_usage_processor_turns_pg.py -q -n 2

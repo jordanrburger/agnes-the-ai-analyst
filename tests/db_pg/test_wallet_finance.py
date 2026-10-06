@@ -93,6 +93,7 @@ def _reserve(env, *, amount=USD, purpose="test", now=None, url="https://m.exampl
         },
         now=now or datetime.now(UTC),
         settings=SETTINGS,
+        expected_mandate_revision=None,
     )
     return row
 
@@ -273,6 +274,7 @@ def _access_purchase(env, body):
         now=datetime.now(UTC),
         settings=SETTINGS,
         access_operation_token=cred["operation_token"],
+        expected_mandate_revision=None,
     )
     env["repo"].record_send(
         row["id"],

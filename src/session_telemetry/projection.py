@@ -67,7 +67,7 @@ def build_projection(
         lookup=lookup,
     )
     events = event_rows if username else []
-    summary = compute_summary(turns, events)
+    summary = compute_summary(turns, event_rows)
     summary.update(
         session_file=session_file,
         session_id=client_session_id,

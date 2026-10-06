@@ -75,6 +75,7 @@ with candidates as (
 select count(distinct s.id) from client_sessions s
 join candidates c on c.match_key = s.client_session_id
 where c.session_file is distinct from s.legacy_key
+and not exists (select 1 from client_sessions o where o.legacy_key = c.session_file)
 """
 
 
@@ -686,11 +687,7 @@ class ClientSessionsPgRepository:
     def forget_projections(self) -> list[str]:
         with self._engine.begin() as conn:
             return list(
-                conn.execute(
-                    sa.text(
-                        "update client_sessions set projected_revision = null returning id"
-                    )
-                ).scalars()
+                conn.execute(sa.text("update client_sessions set projected_revision = null returning id")).scalars()
             )
 
     def owners_by_legacy_key(self, legacy_keys: Sequence[str]) -> dict[str, dict]:
@@ -719,9 +716,12 @@ class ClientSessionsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "select distinct on (s.legacy_key) s.legacy_key, e.kind, e.content from client_sessions s "
+                    "select distinct on (s.legacy_key) s.legacy_key, e.kind, "
+                    "case when e.content ilike :pattern escape '\\' then e.content "
+                    "else e.attrs->>'command' end as content from client_sessions s "
                     "join client_session_events e on e.part = s.part and e.session_id = s.id "
-                    "where s.legacy_key = any(:keys) and e.content ilike :pattern escape '\\' "
+                    "where s.legacy_key = any(:keys) and (e.content ilike :pattern escape '\\' "
+                    "or e.attrs->>'command' ilike :pattern escape '\\') "
                     "order by s.legacy_key, e.occurred_at, e.rank, e.seq, e.event_key"
                 ),
                 {"keys": keys, "pattern": pattern},

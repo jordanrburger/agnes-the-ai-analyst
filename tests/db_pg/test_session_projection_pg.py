@@ -135,14 +135,16 @@ def test_an_unassigned_session_is_listed_without_a_user_and_moves_on_assignment(
         (None, None, "telemetry")
     ]
     assert _all(pg_factories, "select count(*) from usage_events") == [(0,)]
+    counts_sql = "select tool_calls, tool_errors, distinct_tools from usage_session_summary"
+    unassigned_counts = _all(pg_factories, counts_sql)
+    assert unassigned_counts[0][0] > 0
     assert {r[0] for r in _all(pg_factories, "select user_id from usage_turns")} == {None}
     assert {r[0] for r in _all(pg_factories, "select surface from usage_turns")} == {"codex"}
     identity = client_sessions_repo().get(sid)["identity_id"]
     assert client_sessions_repo().assign_identity_sessions(identity, "u-anna", "u-admin") == [sid]
     project_session(sid)
-    assert _all(pg_factories, "select username, user_id from usage_session_summary") == [
-        ("anna@example.com", "u-anna")
-    ]
+    assert _all(pg_factories, "select username, user_id from usage_session_summary") == [("anna@example.com", "u-anna")]
+    assert _all(pg_factories, counts_sql) == unassigned_counts
     assert {r[0] for r in _all(pg_factories, "select user_id from usage_turns where session_file = :sf", sf=sf)} == {
         "u-anna"
     }
@@ -150,7 +152,9 @@ def test_an_unassigned_session_is_listed_without_a_user_and_moves_on_assignment(
 
 
 def _jobs(engine) -> list[tuple[str, str]]:
-    rows = _all(engine, "select status, payload_json from jobs where kind = 'client-session-projection' order by status")
+    rows = _all(
+        engine, "select status, payload_json from jobs where kind = 'client-session-projection' order by status"
+    )
     return [(status, json.loads(payload)["session_id"]) for status, payload in rows]
 
 

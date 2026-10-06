@@ -88,6 +88,7 @@ SERVED_FORMAT_VERSION = 3
 
 _FEATURE_GATED_PLUGINS: dict[tuple[str, str], str] = {
     (BUILTIN_MARKETPLACE_SLUG, "artifact-publisher"): "artifacts",
+    (BUILTIN_MARKETPLACE_SLUG, "agent-wallet"): "wallet",
 }
 
 

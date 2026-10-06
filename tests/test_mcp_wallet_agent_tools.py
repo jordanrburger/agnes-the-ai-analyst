@@ -9,7 +9,7 @@ import pytest
 
 from app.chat import runner
 
-WALLET_AGENT_TOOLS = ("wallet_paid_fetch", "wallet_status", "wallet_discover")
+WALLET_AGENT_TOOLS = ("wallet_paid_fetch", "wallet_status", "wallet_my_purchases", "wallet_discover")
 
 
 def _tool_map():
@@ -135,6 +135,26 @@ def test_discover_sends_query_price_and_limit(monkeypatch):
     out = _call("wallet_discover", monkeypatch, handler, query="weather", max_price_usd="0.05", limit=5)
     assert dict(seen[0].url.params) == {"query": "weather", "max_price_usd": "0.05", "limit": "5"}
     assert "wallet_paid_fetch" in out["note"]
+
+
+def test_my_purchases_forwards_filters_and_is_read_only(monkeypatch):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"scope": {"kind": "person"}, "purchases": []})
+
+    out = _call("wallet_my_purchases", monkeypatch, handler, agent="ag1", status="settled", limit=500)
+    assert seen[0].url.path == "/api/v1/wallet/my/purchases"
+    assert dict(seen[0].url.params) == {"limit": "200", "agent": "ag1", "status": "settled"}
+    assert out["scope"] == {"kind": "person"}
+    tool = _tool_map()["wallet_my_purchases"]
+    assert tool.annotations.read_only_hint is True
+    for needle in ("scope", "settled_usd", "outstanding_usd", "delivery_outcome", "untrusted"):
+        assert needle in tool.description
+    assert "mcp__agnes-foundation__wallet_my_purchases" in str(runner._READ_ONLY_FOUNDATION_MCP_TOOLS) or (
+        "wallet_my_purchases" in runner._READ_ONLY_FOUNDATION_MCP_TOOLS
+    )
 
 
 def test_native_runner_exposes_one_ungated_purchase_tool():
