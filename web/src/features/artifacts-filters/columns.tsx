@@ -541,7 +541,16 @@ export function columns(
   return compact ? wanted.filter((c) => c.id !== 'access') : wanted
 }
 
-export function ArtifactCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+export function ArtifactCard({
+  row,
+  ctx,
+  preview,
+}: {
+  row: ArtifactRowData
+  ctx: RowContext
+  /** The grid's live preview, shown above the title. */
+  preview?: ReactNode
+}) {
   const { label } = dateText(row.updated_at)
   const created = dateText(row.created_at).label
   const agent = row.created_by_agent_name
@@ -560,6 +569,7 @@ export function ArtifactCard({ row, ctx }: { row: ArtifactRowData; ctx: RowConte
   ].filter((part): part is string => part !== null)
   return (
     <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-1">
+      {preview && <div className="tw:mb-2">{preview}</div>}
       <TitleLine
         row={row}
         ctx={ctx}

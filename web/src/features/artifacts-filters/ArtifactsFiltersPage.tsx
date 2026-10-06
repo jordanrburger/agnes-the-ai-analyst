@@ -42,6 +42,7 @@ import {
   useDisplay,
   type DisplayPrefs,
 } from './Display'
+import { ArtifactPreview } from './ArtifactPreview'
 import { NewArtifactButton } from './Menus'
 import type { TagCount } from './TagsField'
 import {
@@ -878,7 +879,15 @@ export function ArtifactsFiltersPage({
         state={ready}
         messages={messages}
         view={narrow || layoutOf(display) === 'grid' ? 'cards' : 'table'}
-        card={(row) => <ArtifactCard row={row} ctx={ctx} />}
+        card={(row) => (
+          <ArtifactCard
+            row={row}
+            ctx={ctx}
+            preview={
+              layoutOf(display) === 'grid' ? <ArtifactPreview row={row} api={api} /> : undefined
+            }
+          />
+        )}
         onRowActivate={(row) => showDetails(row)}
         selectedKey={search.sel}
         footer={footer}

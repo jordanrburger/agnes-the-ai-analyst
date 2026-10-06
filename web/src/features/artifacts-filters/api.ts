@@ -81,6 +81,17 @@ export function artifactsFiltersApi(api: ApiClient) {
           params: { path: { artifact_id: id } } as never,
         }),
       ),
+    /** A one-time, read-only code that lets this page frame one version on
+     *  the reader host (the same mint the version compare view uses). */
+    embedCode: async (id: string, version: number): Promise<string | null> => {
+      const res = (await unwrap(
+        api.POST('/api/artifacts/{artifact_id}/embed-codes', {
+          ...artifactPath(id),
+          body: { versions: [version] } as never,
+        }),
+      )) as { codes?: Record<string, string> }
+      return res.codes?.[String(version)] ?? null
+    },
     openComments: (id: string) =>
       unwrap(
         api.GET('/api/artifacts/{artifact_id}/comments', {

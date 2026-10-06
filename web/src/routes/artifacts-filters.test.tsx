@@ -1009,6 +1009,36 @@ describe('ArtifactsFiltersPage', () => {
     ).not.toHaveProperty('layout')
   })
 
+  it('shows a read-only preview of each artifact in the grid, through a one-time code', async () => {
+    window.localStorage.setItem(
+      'agnes.artifacts-filters.display',
+      JSON.stringify({ group: 'none', hidden: ['created'], layout: 'grid' }),
+    )
+    const minted: string[] = []
+    mount({
+      'GET /api/artifacts': listHandler([
+        artifact('g1', 'Rough notes', 'draft', { head_version: 1 }),
+        artifact('g2', 'No versions yet', 'draft'),
+      ]),
+      'POST /api/artifacts/g1/embed-codes': async (req) => {
+        minted.push(new URL(req.url).pathname)
+        return json({ codes: { '1': 'one-time' }, expires_in: 120 })
+      },
+    })
+    await screen.findByText('Rough notes')
+    await waitFor(() =>
+      expect(document.querySelectorAll('[data-preview] iframe').length).toBeGreaterThan(0),
+    )
+    const frame = document.querySelector<HTMLIFrameElement>('[data-preview] iframe')!
+    expect(frame.getAttribute('src')).toMatch(
+      /^https:\/\/artifacts\.example\.com\/p\/[^/]+\/v\/1\/embed\?c=one-time$/,
+    )
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(frame.tabIndex).toBe(-1)
+    expect(minted).toEqual(['/api/artifacts/g1/embed-codes'])
+    expect(document.querySelectorAll('[data-preview="unavailable"]')).toHaveLength(1)
+  })
+
   it('Display groups the list and hides what you do not want on each row, and remembers it', async () => {
     const user = userEvent.setup()
     mount()
