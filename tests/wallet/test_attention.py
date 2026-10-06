@@ -17,7 +17,9 @@ from app.api.wallet_refs import (
 from src.wallet.attention import (
     NOTICE_CLASSES,
     URGENT_NOTICE_KINDS,
+    AttentionSettings,
     LiveCondition,
+    ScanView,
     group_attention,
     live_conditions,
     notice_incident_key,
@@ -33,19 +35,34 @@ NO_OUTFLOW = {"count": 0, "amount": 0, "latest_at": None}
 
 
 def _conditions(**overrides):
+    scan = {
+        "halted_reason": None,
+        "checked_at": NOW - timedelta(minutes=5),
+        "checked_through": NOW - timedelta(minutes=15),
+        "failure": None,
+        "started_at": NOW - timedelta(days=30),
+    }
+    settings = {"stale_after": STALE, "urgent_after": timedelta(hours=4), "alert_after": timedelta(minutes=15)}
+    rename = {"scan_checked_at": "checked_at"}
     args = {
         "wallet_id": "w1",
         "balance_atomic": 50_000_000,
         "low_balance_atomic": 10_000_000,
-        "halted_reason": None,
-        "scan_checked_at": NOW - timedelta(minutes=5),
-        "stale_after": STALE,
+        "awaiting": NO_SIGNALS,
         "overdue": NO_SIGNALS,
+        "overdue_before_stall": 0,
         "unexplained": NO_OUTFLOW,
         "now": NOW,
     }
-    args.update(overrides)
-    return live_conditions(**args)
+    for key, value in overrides.items():
+        key = rename.get(key, key)
+        if key in scan:
+            scan[key] = value
+        elif key in settings:
+            settings[key] = value
+        else:
+            args[key] = value
+    return live_conditions(scan=ScanView(**scan), settings=AttentionSettings(**settings), **args)
 
 
 def test_healthy_wallet_has_no_conditions():
@@ -60,13 +77,91 @@ def test_halt_outranks_stale():
     assert reconciliation_status("rpc gap", NOW - timedelta(hours=5), STALE, NOW) == "halted"
 
 
+def test_halt_folds_signed_purchases_into_its_card():
+    awaiting = {"count": 2, "amount": 2_040_000, "oldest_at": NOW - timedelta(hours=3)}
+    found = _conditions(halted_reason="rpc gap", awaiting=awaiting, overdue=awaiting)
+    assert [c.kind for c in found] == ["reconciliation_halted"]
+    assert found[0].detail.startswith("rpc gap ")
+    assert "2 purchases (2.04 USD" in found[0].detail
+
+
 def test_stale_reconciliation_is_a_warning():
     found = _conditions(scan_checked_at=NOW - timedelta(minutes=31))
     assert [(c.kind, c.severity) for c in found] == [("reconciliation_stale", "warning")]
-    assert found[0].since == NOW - timedelta(minutes=31)
+    assert found[0].since == NOW - timedelta(minutes=15)
     assert reconciliation_status(None, NOW - timedelta(minutes=31), STALE, NOW) == "delayed"
     assert reconciliation_status(None, NOW - timedelta(minutes=29), STALE, NOW) == "current"
     assert reconciliation_status(None, None, STALE, NOW) == "delayed"
+
+
+def test_a_scan_far_behind_the_chain_is_delayed_even_when_it_ran_recently():
+    behind = NOW - timedelta(hours=19)
+    assert reconciliation_status(None, NOW - timedelta(minutes=1), STALE, NOW, behind) == "delayed"
+    assert reconciliation_status(None, NOW - timedelta(minutes=1), STALE, NOW, NOW - timedelta(minutes=20)) == (
+        "current"
+    )
+    found = _conditions(checked_through=behind, scan_checked_at=NOW - timedelta(minutes=1))
+    assert found[0].kind == "reconciliation_stale"
+    assert found[0].title == "Agnes has not checked the wallet's payments for 19 hours"
+    assert "still catching up" in found[0].detail
+
+
+def test_delayed_reconciliation_folds_overdue_purchases_into_one_card():
+    awaiting = {"count": 194, "amount": 2_040_000, "oldest_at": NOW - timedelta(hours=18)}
+    found = _conditions(
+        checked_through=NOW - timedelta(hours=1),
+        scan_checked_at=NOW - timedelta(hours=1),
+        failure="provider_refused_range",
+        awaiting=awaiting,
+        overdue=awaiting,
+    )
+    assert [c.kind for c in found] == ["reconciliation_stale"]
+    card = found[0]
+    assert card.severity == "warning"
+    assert card.title == "Agnes has not checked the wallet's payments for 60 minutes"
+    assert "194 purchases (2.04 USD, the oldest signed 18 hours ago)" in card.detail
+    assert "does not establish whether they succeeded or failed" in card.detail
+    assert "refuses Agnes's queries as too large" in card.detail
+    assert "An Agnes administrator must restore checking." in card.detail
+    assert "Nothing needs to be done" not in card.detail
+    assert card.action_href == "/wallet/purchases?state=signed&sort=reserved_at&order=asc"
+
+
+def test_delay_escalates_to_urgent_past_the_urgent_threshold():
+    found = _conditions(checked_through=NOW - timedelta(hours=5))
+    assert found[0].severity == "urgent"
+    found = _conditions(checked_through=NOW - timedelta(hours=1), urgent_after=timedelta(minutes=30))
+    assert found[0].severity == "urgent"
+
+
+def test_delay_is_urgent_when_a_purchase_was_already_overdue_before_the_stall():
+    found = _conditions(checked_through=NOW - timedelta(hours=1), overdue_before_stall=1)
+    assert found[0].severity == "urgent"
+
+
+def test_a_never_checked_wallet_counts_its_delay_from_creation():
+    found = _conditions(scan_checked_at=None, checked_through=None, started_at=NOW - timedelta(minutes=45))
+    assert found[0].title == "Agnes has not checked the wallet's payments for 45 minutes"
+    assert found[0].severity == "warning"
+    assert "has not run recently" in found[0].detail
+    assert "cannot currently confirm new payments" in found[0].detail
+    old = _conditions(scan_checked_at=None, checked_through=None, started_at=NOW - timedelta(days=3))
+    assert old[0].severity == "urgent"
+    assert old[0].title.endswith("for 3 days")
+
+
+@pytest.mark.parametrize(
+    ("failure", "phrase"),
+    [
+        ("provider_unavailable", "is not answering"),
+        ("provider_capacity_insufficient", "too small for Agnes to catch up"),
+        ("not_configured", "No blockchain data provider is configured"),
+        ("other", "internal error"),
+    ],
+)
+def test_delay_names_its_cause(failure, phrase):
+    found = _conditions(checked_through=NOW - timedelta(hours=1), failure=failure)
+    assert phrase in found[0].detail
 
 
 def test_unknown_balance_gives_no_low_balance_condition():
@@ -82,16 +177,18 @@ def test_overdue_uses_threshold():
     found = _conditions(overdue={"count": 3, "amount": 1_500_000, "oldest_at": oldest})
     assert [c.kind for c in found] == ["overdue_settlement"]
     assert found[0].since == oldest
-    assert "1.5" in found[0].title
+    assert found[0].title == "3 purchases (1.5 USD) not confirmed on chain"
+    assert found[0].detail == (
+        "Agents signed these purchases more than 15 minutes ago, but the payment has not appeared on chain yet."
+    )
 
 
 def test_conditions_carry_stable_keys_and_next_action():
     found = _conditions(
         balance_atomic=1,
         scan_checked_at=NOW - timedelta(hours=1),
-        overdue={"count": 1, "amount": 2, "oldest_at": NOW},
         unexplained={"count": 1, "amount": 3, "latest_at": NOW},
-    )
+    ) + _conditions(overdue={"count": 1, "amount": 2, "oldest_at": NOW})
     by_kind = {c.kind: c for c in found}
     assert set(by_kind) == {"low_balance", "reconciliation_stale", "overdue_settlement", "unexplained_outflow"}
     for c in found:
@@ -106,8 +203,9 @@ def test_conditions_carry_stable_keys_and_next_action():
     assert by_kind["overdue_settlement"].action_href == "/wallet/purchases?state=signed&sort=reserved_at&order=asc"
     halted = _conditions(halted_reason="x")[0]
     assert halted.action_href == "/wallet/settings#reconciliation"
-    assert [c.severity for c in found] == sorted((c.severity for c in found), key=lambda s: s != "urgent")
-    assert found[-1].kind == "reconciliation_stale"
+    delayed = _conditions(balance_atomic=1, scan_checked_at=NOW - timedelta(hours=1))
+    assert [c.severity for c in delayed] == sorted((c.severity for c in delayed), key=lambda s: s != "urgent")
+    assert delayed[-1].kind == "reconciliation_stale"
 
 
 def test_notice_incident_keys_match_live_conditions():

@@ -73,10 +73,10 @@ _NOTICE_COMPOUND_KEYS = {
 }
 _KIND_ORDER: tuple[LiveKind, ...] = (
     "reconciliation_halted",
+    "reconciliation_stale",
     "unexplained_outflow",
     "overdue_settlement",
     "low_balance",
-    "reconciliation_stale",
 )
 
 
@@ -135,13 +135,111 @@ def _condition(
 
 
 def reconciliation_status(
-    halted_reason: str | None, scan_checked_at: datetime | None, stale_after: timedelta, now: datetime
+    halted_reason: str | None,
+    scan_checked_at: datetime | None,
+    stale_after: timedelta,
+    now: datetime,
+    checked_through: datetime | None = None,
 ) -> ReconciliationStatus:
     if halted_reason:
         return "halted"
     if scan_checked_at is None or now - scan_checked_at > stale_after:
         return "delayed"
+    if checked_through is not None and now - checked_through > stale_after:
+        return "delayed"
     return "current"
+
+
+@dataclass(frozen=True, slots=True)
+class ScanView:
+    halted_reason: str | None
+    checked_at: datetime | None
+    checked_through: datetime | None
+    failure: str | None
+    started_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class AttentionSettings:
+    stale_after: timedelta
+    urgent_after: timedelta
+    alert_after: timedelta
+
+
+_FAILURE_CAUSES = {
+    "provider_refused_range": "The blockchain data provider refuses Agnes's queries as too large.",
+    "provider_capacity_insufficient": (
+        "The blockchain data provider accepts queries too small for Agnes to catch up with the chain."
+    ),
+    "provider_unavailable": "The blockchain data provider is not answering Agnes's requests.",
+    "not_configured": "No blockchain data provider is configured for this network.",
+    "other": "The reconciliation job failed with an internal error.",
+}
+_SIGNED_HREF = "/wallet/purchases?state=signed&sort=reserved_at&order=asc"
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def humanize_age(age: timedelta) -> str:
+    minutes = max(0, int(age.total_seconds() // 60))
+    if minutes < 90:
+        return _plural(max(minutes, 1), "minute")
+    hours = minutes // 60
+    if hours < 48:
+        return _plural(hours, "hour")
+    return _plural(hours // 24, "day")
+
+
+def _cause(scan: ScanView, settings: AttentionSettings, now: datetime) -> str:
+    if scan.failure:
+        return _FAILURE_CAUSES.get(scan.failure, _FAILURE_CAUSES["other"])
+    if scan.checked_at is not None and now - scan.checked_at <= settings.stale_after:
+        return "Agnes is still catching up with the chain."
+    return "The reconciliation job has not run recently."
+
+
+def _unconfirmed(awaiting: dict[str, Any], now: datetime) -> str:
+    count = int(awaiting.get("count") or 0)
+    if count <= 0:
+        return "Agnes cannot currently confirm new payments from this wallet."
+    oldest = awaiting.get("oldest_at")
+    age = f", the oldest signed {humanize_age(now - oldest)} ago" if oldest else ""
+    return (
+        f"Agnes cannot currently confirm {_plural(count, 'purchase')}"
+        f" ({atomic_to_usd(int(awaiting.get('amount') or 0))} USD{age})."
+        " This does not establish whether they succeeded or failed."
+    )
+
+
+def _stalled(
+    wallet_id: str,
+    scan: ScanView,
+    settings: AttentionSettings,
+    awaiting: dict[str, Any],
+    overdue_before_stall: int,
+    now: datetime,
+) -> LiveCondition:
+    behind_since = scan.checked_through or scan.started_at
+    urgent = now - behind_since > settings.urgent_after or overdue_before_stall > 0
+    has_signed = int(awaiting.get("count") or 0) > 0
+    return _condition(
+        "reconciliation_stale",
+        "urgent" if urgent else "warning",
+        wallet_id,
+        title=f"Agnes has not checked the wallet's payments for {humanize_age(now - behind_since)}",
+        detail=" ".join(
+            (
+                _unconfirmed(awaiting, now),
+                f"Cause: {_cause(scan, settings, now)}",
+                "An Agnes administrator must restore checking.",
+            )
+        ),
+        action_label="Review signed purchases" if has_signed else "Open reconciliation",
+        action_href=_SIGNED_HREF if has_signed else "/wallet/reconciliation",
+        since=behind_since,
+    )
 
 
 def live_conditions(
@@ -149,43 +247,34 @@ def live_conditions(
     wallet_id: str,
     balance_atomic: int | None,
     low_balance_atomic: int,
-    halted_reason: str | None,
-    scan_checked_at: datetime | None,
-    stale_after: timedelta,
+    scan: ScanView,
+    settings: AttentionSettings,
+    awaiting: dict[str, Any],
     overdue: dict[str, Any],
+    overdue_before_stall: int,
     unexplained: dict[str, Any],
     now: datetime,
 ) -> list[LiveCondition]:
     found: list[LiveCondition] = []
-    status = reconciliation_status(halted_reason, scan_checked_at, stale_after, now)
+    status = reconciliation_status(scan.halted_reason, scan.checked_at, settings.stale_after, now, scan.checked_through)
     if status == "halted":
+        detail = str(scan.halted_reason)
+        if int(awaiting.get("count") or 0) > 0:
+            detail = f"{detail} {_unconfirmed(awaiting, now)}"
         found.append(
             _condition(
                 "reconciliation_halted",
                 "urgent",
                 wallet_id,
                 title="Reconciliation halted",
-                detail=str(halted_reason),
+                detail=detail,
                 action_label="Resume reconciliation",
                 action_href="/wallet/settings#reconciliation",
                 since=None,
             )
         )
     elif status == "delayed":
-        found.append(
-            _condition(
-                "reconciliation_stale",
-                "warning",
-                wallet_id,
-                title="Reconciliation is delayed",
-                detail="The chain has not been checked recently."
-                if scan_checked_at
-                else "The chain has not been checked yet.",
-                action_label="Open reconciliation",
-                action_href="/wallet/reconciliation",
-                since=scan_checked_at,
-            )
-        )
+        found.append(_stalled(wallet_id, scan, settings, awaiting, overdue_before_stall, now))
     if int(unexplained.get("count") or 0) > 0:
         found.append(
             _condition(
@@ -199,16 +288,24 @@ def live_conditions(
                 since=unexplained.get("latest_at"),
             )
         )
-    if int(overdue.get("count") or 0) > 0:
+    overdue_count = int(overdue.get("count") or 0)
+    if status == "current" and overdue_count > 0:
+        minutes = int(settings.alert_after.total_seconds() // 60)
         found.append(
             _condition(
                 "overdue_settlement",
                 "urgent",
                 wallet_id,
-                title=f"{atomic_to_usd(int(overdue.get('amount') or 0))} USD signed but not settled",
-                detail=f"{int(overdue['count'])} signed Wallet Purchase(s) past the settlement threshold.",
+                title=(
+                    f"{_plural(overdue_count, 'purchase')} ({atomic_to_usd(int(overdue.get('amount') or 0))} USD)"
+                    " not confirmed on chain"
+                ),
+                detail=(
+                    f"Agents signed these purchases more than {_plural(minutes, 'minute')} ago,"
+                    " but the payment has not appeared on chain yet."
+                ),
                 action_label="Review signed purchases",
-                action_href="/wallet/purchases?state=signed&sort=reserved_at&order=asc",
+                action_href=_SIGNED_HREF,
                 since=overdue.get("oldest_at"),
             )
         )

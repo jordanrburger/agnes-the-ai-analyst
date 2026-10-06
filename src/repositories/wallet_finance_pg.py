@@ -276,6 +276,9 @@ class FinanceSnapshot:
     cursor_time: datetime | None
     halted_reason: str | None
     ledger_unknown_reason: Literal["no_journal_entries"] | None
+    scan_failure: str | None
+    scan_failed_at: datetime | None
+    wallet_created_at: datetime
 
 
 @dataclass(frozen=True)
@@ -695,7 +698,7 @@ class WalletFinancePgRepository:
             wallet = conn.execute(
                 sa.text(
                     "SELECT scan_checked_at, scan_cursor_block, scan_cursor_hash, scan_cursor_time,"
-                    " scan_halted_reason FROM wallets WHERE id = :w"
+                    " scan_halted_reason, scan_failure, scan_failed_at, created_at FROM wallets WHERE id = :w"
                 ),
                 {"w": wallet_id},
             ).first()
@@ -727,6 +730,9 @@ class WalletFinancePgRepository:
             cursor_time=None if wallet.scan_cursor_hash is None else wallet.scan_cursor_time,
             halted_reason=wallet.scan_halted_reason,
             ledger_unknown_reason="no_journal_entries" if ledger_balance is None else None,
+            scan_failure=wallet.scan_failure,
+            scan_failed_at=wallet.scan_failed_at,
+            wallet_created_at=wallet.created_at,
         )
 
     def period_cash(self, wallet_id: str, since: datetime, until: datetime) -> PeriodCash:

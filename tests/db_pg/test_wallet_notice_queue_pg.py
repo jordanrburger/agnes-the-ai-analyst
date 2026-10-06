@@ -432,17 +432,20 @@ def test_send_failure_retries(env, mail):
 
 
 def test_attention_queue_groups_notices_under_live_condition():
-    from src.wallet.attention import attention_queue, live_conditions
+    from src.wallet.attention import AttentionSettings, ScanView, attention_queue, live_conditions
 
     now = datetime.now(UTC)
     live = live_conditions(
         wallet_id="w1",
         balance_atomic=None,
         low_balance_atomic=0,
-        halted_reason="gap",
-        scan_checked_at=now,
-        stale_after=timedelta(minutes=30),
+        scan=ScanView(halted_reason="gap", checked_at=now, checked_through=now, failure=None, started_at=now),
+        settings=AttentionSettings(
+            stale_after=timedelta(minutes=30), urgent_after=timedelta(hours=4), alert_after=timedelta(minutes=15)
+        ),
+        awaiting={"count": 0},
         overdue={"count": 0},
+        overdue_before_stall=0,
         unexplained={"count": 0},
         now=now,
     )

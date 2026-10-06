@@ -47,7 +47,10 @@ from src.repositories.wallet_finance_pg import InvalidFinanceQuery, PurchaseFilt
 from src.repositories.wallet_pg import NOTICE_STATUS_SQL
 from src.wallet.attention import (
     ACTION_NOTICE_KINDS,
+    AttentionSettings,
     LiveCondition,
+    ScanFailure,
+    ScanView,
     attention_queue,
     live_conditions,
     notice_incident_key,
@@ -125,6 +128,9 @@ class ReconciliationState(BaseModel):
     checked_at: datetime | None
     cursor_block: int | None
     halted_reason: str | None
+    checked_through: datetime | None
+    failure: ScanFailure | None
+    failed_at: datetime | None
 
 
 class LastDeposit(BaseModel):
@@ -998,6 +1004,11 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
     activity never hides an item that needs action. Every notice item carries a plain-text `message` that may quote
     untrusted text. A notice that Agnes closed itself once the condition recovered has `resolved_automatically` true
     and no `resolved_by`. `can_manage_notices` is true when the caller may acknowledge and resolve notices.
+    `reconciliation.checked_through` is the time of the last block reconciliation has read; `status` is `delayed`
+    when the last check or that block is older than the stale threshold. `reconciliation.failure` is a short code
+    (`provider_refused_range`, `provider_capacity_insufficient`, `provider_unavailable`, `not_configured`, `other`)
+    for why the last scan failed, with `failed_at` the first failure of the streak; both are null after a scan
+    succeeds, which alone does not mean reconciliation has caught up.
     """
     repo = wallet_repo()
     wallet = _live_wallet(repo)
@@ -1009,16 +1020,29 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
     chain_balance, chain_error = _chain_balance(wallet)
     observed_at = datetime.now(UTC) if chain_error is None else None
     threshold = _low_balance_threshold()
-    stale_after = _minutes("reconciliation_stale_minutes", 30)
+    settings = AttentionSettings(
+        stale_after=_minutes("reconciliation_stale_minutes", 30),
+        urgent_after=_minutes("reconciliation_urgent_minutes", 240),
+        alert_after=_minutes("unresolved_alert_minutes", 15),
+    )
     attention_since = now - timedelta(days=_setting_int("attention_window_days", 7))
+    scan = ScanView(
+        halted_reason=snapshot.halted_reason,
+        checked_at=snapshot.scan_checked_at,
+        checked_through=snapshot.cursor_time,
+        failure=snapshot.scan_failure,
+        started_at=snapshot.wallet_created_at,
+    )
+    stall_point = snapshot.cursor_time or snapshot.wallet_created_at
     conditions = live_conditions(
         wallet_id=wallet["id"],
         balance_atomic=chain_balance if threshold is not None else None,
         low_balance_atomic=threshold or 0,
-        halted_reason=snapshot.halted_reason,
-        scan_checked_at=snapshot.scan_checked_at,
-        stale_after=stale_after,
-        overdue=finance.overdue_signed(wallet["id"], now - _minutes("unresolved_alert_minutes", 15)),
+        scan=scan,
+        settings=settings,
+        awaiting=finance.overdue_signed(wallet["id"], now),
+        overdue=finance.overdue_signed(wallet["id"], now - settings.alert_after),
+        overdue_before_stall=finance.overdue_signed(wallet["id"], stall_point - settings.alert_after)["count"],
         unexplained=finance.unexplained_since(wallet["id"], attention_since),
         now=now,
     )
@@ -1047,10 +1071,15 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
         },
         "chain": {"balance_usd": _usd_or_none(chain_balance), "error": chain_error, "observed_at": observed_at},
         "reconciliation": {
-            "status": reconciliation_status(snapshot.halted_reason, snapshot.scan_checked_at, stale_after, now),
+            "status": reconciliation_status(
+                snapshot.halted_reason, snapshot.scan_checked_at, settings.stale_after, now, snapshot.cursor_time
+            ),
             "checked_at": snapshot.scan_checked_at,
             "cursor_block": snapshot.cursor_block,
             "halted_reason": snapshot.halted_reason,
+            "checked_through": snapshot.cursor_time,
+            "failure": snapshot.scan_failure,
+            "failed_at": snapshot.scan_failed_at,
         },
         "settled_today_usd": atomic_to_usd(snapshot.settled_today),
         "settled_month_usd": atomic_to_usd(snapshot.settled_month),

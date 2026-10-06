@@ -3530,7 +3530,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "reconciliation_stale_minutes": {
             "kind": "int",
             "default": 30,
-            "hint": "Minutes since the last chain check after which reconciliation shows as delayed.",
+            "hint": "Minutes since the last chain check, or since the last block it checked, after which reconciliation shows as delayed.",
+        },
+        "reconciliation_urgent_minutes": {
+            "kind": "int",
+            "default": 240,
+            "hint": "Minutes reconciliation may lag behind the chain before the delay is flagged as urgent.",
         },
         "attention_window_days": {
             "kind": "int",
