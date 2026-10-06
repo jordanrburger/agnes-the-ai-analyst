@@ -2906,6 +2906,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "(chat.docker_max_total_sandboxes)."
             ),
         },
+        "kai_stop_paused_after_s": {
+            "kind": "int",
+            "default": _chat_config_default("kai_stop_paused_after_s"),
+            "hint": (
+                "Seconds a paused sandbox of the local sandbox gateway stays "
+                "paused before it is stopped. A paused sandbox keeps its memory; "
+                "a stopped one releases it and keeps its files, and the chat's "
+                "next turn starts it again (a container start, about a second, "
+                "instead of an unpause). Default 3600. 0 keeps sandboxes paused "
+                "until they are removed. Read by the apps-runner sidecar on every "
+                "pass, so a save applies without a restart. Has no effect on the "
+                "E2B backend or the docker provider."
+            ),
+        },
     },
     "studio": {
         "enabled": {

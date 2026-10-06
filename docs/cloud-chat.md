@@ -1317,8 +1317,21 @@ per-sandbox ceilings come from `KAI_SANDBOX_MEM_LIMIT` (1g), `KAI_SANDBOX_CPUS`
 grace) and re-arms the full TTL when a turn starts; at the deadline the
 gateway runs `docker pause`, and the next `connect` unpauses — the container
 and its `/home/kai` stay on disk, so there is no snapshot/restore step and no
-object storage. A paused sandbox older than `KAI_SANDBOX_PAUSED_MAX_AGE_S`
-(14 days) is removed; a container whose envd exited is removed on sight. Both
+object storage. A paused container keeps its memory, so after
+`chat.kai_stop_paused_after_s` seconds (default 3600, `0` keeps it paused,
+read from the admin overlay like the cap below) the reaper unpauses and stops
+it (`docker stop`, 10 s grace): a stopped container holds no memory, keeps
+its filesystem, id and env, and the next `connect` runs `docker start` and
+answers `201` like a resume. The engine's access token is an HMAC over the
+sandbox id and the container id, so it stays valid. `/tmp` is a tmpfs and
+does not survive the stop. The record says `stopped`, and the API reports the
+sandbox as `paused`, since the engine knows no other parked state. The same
+rule keeps a paused sandbox that a Docker daemon restart or a host reboot left
+`exited`: it is no longer removed, and it is started on its next `connect`
+(design §8 of `docs/superpowers/specs/2026-09-12-kai-sandbox-home-survival-design.md`).
+A start that fails removes the container and answers `404`. A paused or
+stopped sandbox older than `KAI_SANDBOX_PAUSED_MAX_AGE_S` (14 days) is
+removed, and so is a running sandbox whose envd exited. Both
 answer the engine's next `connect` with 404, the one signal its gateway
 backend accepts as "build a fresh sandbox" (the conversation's files are gone;
 the transcript, in the engine's Postgres, is not). State survives sidecar
@@ -1326,11 +1339,11 @@ restarts: one JSON per sandbox under `KAI_SANDBOX_STATE_DIR`
 (`/data/kai-sandbox`) plus the container labels; credentials live only in the
 container.
 
-**Instance-wide cap.** A paused container keeps its memory, so the gateway
-bounds how many it keeps: `chat.kai_max_total_sandboxes` (default 20, running
-and paused together, `0` disables) in `/admin/server-config`. A create past
-the limit removes the least-recently-paused sandbox first, oldest `paused_at`
-first, and logs `kai-sandbox <id>: evicted to stay within <N> sandboxes`; a
+**Instance-wide cap.** The gateway bounds how many sandboxes it keeps:
+`chat.kai_max_total_sandboxes` (default 20, running, paused and stopped
+together, `0` disables) in `/admin/server-config`. A create past
+the limit removes the least-recently-paused sandbox first, paused or stopped,
+oldest `paused_at` first, and logs `kai-sandbox <id>: evicted to stay within <N> sandboxes`; a
 running sandbox is never removed, so when all of them are running the create
 answers `503` naming the limit and nothing is evicted. The reaper also trims
 the surplus after the limit is lowered, one pass every few seconds. The
@@ -1344,9 +1357,10 @@ transcript lives in the engine and the files the agent put in `outputs/` were
 already harvested into the Files panel, but neither is copied back into the
 fresh sandbox the next turn builds from the workspace template. This is why
 `KAI_SANDBOX_PAUSED_MAX_AGE_S` stays at 14 days: shortening it would lose the
-same files with no memory pressure to justify it. The cap is not a memory
-budget: 20 sandboxes at `KAI_SANDBOX_MEM_LIMIT=1g` can still hold 20 GB, so
-size it against the host.
+same files with no memory pressure to justify it, and the stop above already
+releases the memory. The cap is not a memory budget: up to an hour after their
+last turn, 20 paused sandboxes at `KAI_SANDBOX_MEM_LIMIT=1g` can still hold
+20 GB, so size it against the host.
 
 `curl -s http://apps-runner:8600/e2b/readyz` carries
 `"sandboxes": {"running", "paused", "max_total"}`, and `agnes doctor` prints

@@ -1646,8 +1646,9 @@ support-bundle snapshot that feeds the server section of `agnes doctor`:
 verdict), `retrieval` (`hybrid`/`lexical_only`, the latter a loud
 `warning`), `sync` (per-source rollup with the most recent failures),
 `disk`, `process`, `kai_sandboxes` (the local chat sandbox gateway's
-`{status, running, paused, max_total}` read from its `/e2b/readyz`: `ok`,
-`warning` once running plus paused reaches `chat.kai_max_total_sandboxes`,
+`{status, running, paused, stopped, max_total}` read from its `/e2b/readyz`:
+`ok`, `warning` once running, paused and stopped together reach
+`chat.kai_max_total_sandboxes`,
 `info` when no gateway key is configured or the sidecar cannot be reached),
 `support_mirror` (whether issue reports leave this
 instance, and the `AGNES_SUPPORT_*` variables that stop them if not —
