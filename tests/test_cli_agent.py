@@ -1728,7 +1728,6 @@ class TestJobPollingBounds:
 
 def test_poll_job_keeps_its_deadline_during_maintenance():
     import cli.commands.agent as agent_mod
-
     from cli.client import AgnesMaintenanceError
 
     maintenance = AgnesMaintenanceError.__new__(AgnesMaintenanceError)
