@@ -279,6 +279,7 @@
   border: 1px solid var(--ds-border);
   border-radius: 8px;
   background: var(--ds-surface);
+  cursor: pointer;
 }
 
 .fbar-exclusive-cards__opt[data-state='off']:not(:disabled):hover {
@@ -293,6 +294,7 @@
 
 .fbar-exclusive-cards__opt:disabled {
   opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .fbar-exclusive-cards__dot {
