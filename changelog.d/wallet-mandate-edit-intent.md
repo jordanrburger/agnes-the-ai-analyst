@@ -7,4 +7,4 @@
 - A mandate task that is only interface text (a form label, a placeholder) is refused with `422 task_is_placeholder`; tasks are trimmed. Tasks of any length and form otherwise remain valid. The Spending form and `agnes wallet mandate create --help` now show an example of a good task.
 
 ### Internal
-- Alembic `0206_wallet_mandate_revision` adds `spending_mandates.revision`; an opt-in real-model evaluation of the intent check lives in `tests/wallet/test_intent_eval.py` (`AGNES_INTENT_EVAL=1`).
+- Alembic `0207_wallet_mandate_revision` adds `spending_mandates.revision`; an opt-in real-model evaluation of the intent check lives in `tests/wallet/test_intent_eval.py` (`AGNES_INTENT_EVAL=1`).
