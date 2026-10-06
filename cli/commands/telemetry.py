@@ -34,7 +34,7 @@ def headers() -> None:
 
 
 CLIENT_IDS = ("claude-code", "codex")
-OK_STATUSES = {"installed", "unchanged", "removed", "absent", "not_installed"}
+OK_STATUSES = {"installed", "unchanged", "removed", "absent", "not_installed", "notice"}
 DISABLE_DONE = {"removed", "absent", "not_installed"}
 
 
@@ -95,10 +95,16 @@ def _mint(server: str, *, as_json: bool) -> dict:
         except ValueError:
             body = resp.text
         _fail(render_error(resp.status_code, body), as_json=as_json)
-    data = resp.json()
+    try:
+        data = resp.json()
+        token, token_id = data["token"], data["id"]
+    except (ValueError, KeyError, TypeError):
+        _fail("the server's reply to the token request was not understood", as_json=as_json)
+    if not token or not token_id:
+        _fail("the server's reply to the token request was not understood", as_json=as_json)
     return {
-        "token": data["token"],
-        "token_id": data["id"],
+        "token": token,
+        "token_id": token_id,
         "name": data.get("name", ""),
         "server": server,
         "minted_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -126,7 +132,7 @@ def enable(
         except Exception:  # noqa: BLE001
             verified = False
     if not verified:
-        typer.echo(
+        _fail(
             render_error(
                 401,
                 {
@@ -136,19 +142,30 @@ def enable(
                     }
                 },
             ),
-            err=True,
+            as_json=as_json,
+            stage="auth",
         )
-        raise typer.Exit(1)
     server = server.rstrip("/")
 
     record = telemetry_token.load()
     stored_here = record is not None and str(record.get("server") or "").rstrip("/") == server
+    rows: list[dict] = []
+    if record is not None and not stored_here:
+        old_server = str(record.get("server") or "another server")
+        rows.append(
+            {
+                "stage": "old-token",
+                "status": "notice",
+                "detail": f"the token '{record.get('name') or 'telemetry'}' on {old_server} was not revoked "
+                f"(this login cannot); revoke it there, or run `agnes telemetry disable` against {old_server}",
+                "grant": None,
+            }
+        )
     if not stored_here:
         record = _mint(server, as_json=as_json)
         telemetry_token.save(record)
 
     grants = _grants()
-    rows: list[dict] = []
     if "claude-code" in targets:
         if _claude_installed():
             rows.append(telemetry_setup.apply_claude(server, force=force, previous=grants.get("claude-code")))
@@ -201,7 +218,10 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSO
     typer.echo(f"enabled: {info['enabled']}")
     typer.echo(f"endpoint: {info['endpoint']}")
     typer.echo(f"token: {info['token_name'] or 'none'}" + (f" (minted {info['token_minted_at']})" if record else ""))
-    typer.echo("content sent: prompts, answers and tool content")
+    if info["enabled"]:
+        typer.echo("content sent: prompts, answers and tool content")
+    else:
+        typer.echo("telemetry is off: nothing is sent")
     _emit(rows, as_json=False)
 
 
@@ -253,6 +273,7 @@ def disable(
         _emit(rows, as_json=as_json)
         return
     record = telemetry_token.load()
+    save_config({"telemetry_enabled": None, "telemetry_grant": None})
     if record is not None:
         try:
             resp = api_delete(f"/auth/tokens/{record['token_id']}")
@@ -265,7 +286,8 @@ def disable(
                 {
                     "stage": "token",
                     "status": "error",
-                    "detail": f"could not revoke the token ({detail}); it stays stored — re-run `agnes telemetry disable`",
+                    "detail": f"could not revoke the token ({detail}); it is still valid on the server and stays "
+                    "stored — re-run `agnes telemetry disable` to retry",
                     "grant": None,
                 }
             )
@@ -273,6 +295,5 @@ def disable(
             raise typer.Exit(1)
         rows.append({"stage": "token", "status": "revoked", "detail": "", "grant": None})
         telemetry_token.clear()
-    save_config({"telemetry_enabled": None, "telemetry_grant": None})
     rows.append({"stage": "flag", "status": "ok", "detail": "telemetry_enabled cleared", "grant": None})
     _emit(rows, as_json=as_json)

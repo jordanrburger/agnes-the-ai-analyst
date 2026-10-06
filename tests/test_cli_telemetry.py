@@ -16,10 +16,17 @@ class Api:
         self.deletes = []
         self.post_status = 201
         self.delete_status = 204
+        self.body = None
 
     def post(self, path, **kw):
         self.posts.append((path, kw))
-        body = {"id": "tok-1", "name": "telemetry laptop", "token": "SECRET-TOKEN", "expires_at": None}
+        n = len(self.posts)
+        body = self.body or {
+            "id": f"tok-{n}",
+            "name": "telemetry laptop",
+            "token": "SECRET-TOKEN" if n == 1 else f"SECRET-TOKEN-{n}",
+            "expires_at": None,
+        }
         return SimpleNamespace(status_code=self.post_status, json=lambda: body, text="")
 
     def delete(self, path, **kw):
@@ -93,7 +100,14 @@ def test_enable_for_another_server_rotates_codex_header_without_force(env):
     r = run("enable")
     assert r.exit_code == 0, r.output
     assert len(env.posts) == 2
-    assert "https://b.example.com/api/otlp/v1/logs" in (env.home / "codex" / "config.toml").read_text()
+    text = (env.home / "codex" / "config.toml").read_text()
+    assert "https://b.example.com/api/otlp/v1/logs" in text
+    assert "SECRET-TOKEN-2" in text
+    assert 'Bearer SECRET-TOKEN"' not in text
+    assert "changed_by_you" not in r.stdout
+    assert "https://a.example.com" in r.stdout
+    assert "telemetry laptop" in r.stdout
+    assert "SECRET-TOKEN" not in r.stdout
 
 
 def test_codex_not_installed_is_a_row_and_exit_zero(env, monkeypatch):
@@ -198,6 +212,89 @@ def test_disable_keeps_record_when_revoke_fails(env):
     r = run("disable")
     assert r.exit_code == 1
     assert (env.home / "agnes" / "telemetry.json").exists()
+
+
+def test_disable_after_failed_revoke_keeps_removal_and_retries(env):
+    run("enable")
+    env.delete_status = 500
+    r = run("disable")
+    assert r.exit_code == 1
+    assert "still valid on the server" in r.output
+    cfg = config(env)
+    assert cfg["telemetry_enabled"] is None
+    assert not cfg["telemetry_grant"]
+    assert not (env.home / "claude" / "settings.json").exists()
+    assert (env.home / "agnes" / "telemetry.json").exists()
+    env.delete_status = 204
+    r = run("disable")
+    assert r.exit_code == 0, r.output
+    assert env.deletes == ["/auth/tokens/tok-1", "/auth/tokens/tok-1"]
+    assert not (env.home / "agnes" / "telemetry.json").exists()
+
+
+def test_not_logged_in_json_is_one_object(env):
+    (env.home / "agnes" / "token.json").unlink()
+    r = run("enable", "--json")
+    assert r.exit_code == 1
+    body = json.loads(r.stdout)
+    assert body["report"][0]["status"] == "error"
+    assert "agnes auth login" in body["report"][0]["detail"]
+
+
+@pytest.mark.parametrize("status", [401, 503])
+def test_failed_mint_writes_nothing(env, status):
+    env.post_status = status
+    r = run("enable")
+    assert r.exit_code == 1
+    assert not (env.home / "claude" / "settings.json").exists()
+    assert not (env.home / "codex" / "config.toml").exists()
+    assert not (env.home / "agnes" / "telemetry.json").exists()
+    assert "telemetry_grant" not in config(env)
+
+
+@pytest.mark.parametrize("body", [{"name": "x"}, {"id": "1", "name": "x"}, {"token": "t", "name": "x"}])
+def test_malformed_mint_reply_is_an_error_row(env, body):
+    env.body = body
+    r = run("enable", "--json")
+    assert r.exit_code == 1
+    assert "Traceback" not in r.output
+    assert json.loads(r.stdout)["report"][0]["status"] == "error"
+    assert not (env.home / "agnes" / "telemetry.json").exists()
+
+
+def test_one_client_failing_keeps_the_good_grant_and_no_flag(env):
+    (env.home / "claude" / "settings.json").write_text(json.dumps({"env": {"OTEL_LOG_USER_PROMPTS": "0"}}))
+    r = run("enable", "--json")
+    assert r.exit_code == 1
+    statuses = {row["stage"]: row["status"] for row in json.loads(r.stdout)["report"]}
+    assert statuses == {"claude-code": "changed_by_you", "codex": "installed"}
+    cfg = config(env)
+    assert set(cfg["telemetry_grant"]) == {"codex"}
+    assert "telemetry_enabled" not in cfg
+
+
+def test_disable_json_is_one_object(env):
+    run("enable")
+    r = run("disable", "--json")
+    assert r.exit_code == 0
+    assert "report" in json.loads(r.stdout)
+
+
+def test_second_enable_leaves_files_byte_identical(env):
+    run("enable")
+    paths = [env.home / "claude" / "settings.json", env.home / "codex" / "config.toml"]
+    before = [p.read_bytes() for p in paths]
+    run("enable")
+    assert [p.read_bytes() for p in paths] == before
+
+
+def test_status_when_never_enabled(env):
+    r = run("status")
+    assert r.exit_code == 0
+    assert "telemetry is off" in r.stdout
+    assert "content sent" not in r.stdout
+    j = json.loads(run("status", "--json").stdout)
+    assert j["enabled"] is False and j["token_name"] is None
 
 
 def test_json_emits_one_object(env):
