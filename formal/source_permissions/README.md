@@ -25,8 +25,8 @@ Action to code:
 | Action | Code |
 |---|---|
 | `slot[u]` with `SharedConn = FALSE` | a per-request `UserBqAccess` client; `src/db.py::_reattach_remote_extensions` withholds the service ATTACH on read connections, and `tests/source_access/test_no_service_bq_transport_guard.py` fails a new service-identity BigQuery transport |
-| `Arm(u)` | `src/source_access/bigquery.py::user_bq_access` (person resolved by `src/source_access/principal.py::resolve_passthrough_human`) |
-| `Execute(u)` | `app/api/query.py::run_catalog_query` → `_passthrough_bq_or_none` → `_run_passthrough_select` → `src/source_access/bigquery.py::run_user_query_to_arrow` (`jobs.query`) |
+| `Arm(u)` | `connectors/bigquery/delegated.py::user_bq_access` (person resolved by `src/source_access/principal.py::resolve_passthrough_human`) |
+| `Execute(u)` | `app/api/query.py::run_catalog_query` → `_passthrough_bq_or_none` → `_run_passthrough_select` → `connectors/bigquery/delegated.py::run_user_query_to_arrow` (`jobs.query`) |
 | `Expire(u)` | `src/source_access/credentials.py::get_valid_access_token` (`invalid_grant` marks the credential expired and refuses `credential_expired`; no retry under the service identity, which is what `AllowFallback = FALSE` pins) |
 | `Revoke(u)` | BigQuery itself: IAM, policy tags and row access policies are evaluated on every `jobs.query` |
 | `Tick` / `Sync`, `Build` / `ReadArtifact`, `SessionUpload` / `ReadCorpus` | not built (mirror mode, derived-artifact labels; the session-upload limit is accepted) |

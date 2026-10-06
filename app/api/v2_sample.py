@@ -245,8 +245,8 @@ def _fetch_bq_sample_as_user(
         _default_remote_query_cap_bytes,
     )
     from app.auth.session_binding import request_chat_session_id
+    from connectors.bigquery import delegated as sa_bq
     from connectors.bigquery.access import translate_bq_error
-    from src.source_access import bigquery as sa_bq
     from src.source_access.session_origin import assert_session_reads_as_person
 
     quota = _build_quota_tracker()

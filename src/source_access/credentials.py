@@ -6,6 +6,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Any, Self
 
+from app.auth.providers import google_data_oauth as google_oauth
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
@@ -16,7 +17,6 @@ from connectors.mcp.oauth_client import (
     is_invalid_grant_error,
 )
 from src.audit_helpers import log_safe
-from src.source_access import google_oauth
 from src.source_access.refusals import SourceAccessRefusal
 
 logger = logging.getLogger(__name__)
@@ -58,7 +58,7 @@ def _lease_ttl_s() -> int:
 
 
 def _lease_wait_budget_s() -> float:
-    from src.source_access.bigquery import query_timeout_s
+    from connectors.bigquery.delegated import query_timeout_s
 
     deadline = query_timeout_s()
     return _LEASE_WAIT_MAX_S if deadline is None else min(deadline, _LEASE_WAIT_MAX_S)
@@ -123,7 +123,7 @@ def _as_utc(value: datetime) -> datetime:
 
 
 def handout_lifetime_s() -> float:
-    from src.source_access.bigquery import query_timeout_s
+    from connectors.bigquery.delegated import query_timeout_s
 
     deadline = query_timeout_s()
     read_s = deadline if deadline is not None else _UNBOUNDED_READ_S

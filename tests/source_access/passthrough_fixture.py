@@ -94,7 +94,7 @@ class _UserRunner:
         self.exc = exc
 
     def __call__(self, bq, sql, **kwargs):
-        from src.source_access.bigquery import UserBqAccess
+        from connectors.bigquery.delegated import UserBqAccess
 
         assert isinstance(bq, UserBqAccess), f"executor got a non-user access: {type(bq).__name__}"
         self.calls.append({"bq": bq, "sql": sql, **kwargs})
@@ -105,7 +105,7 @@ class _UserRunner:
 
 @pytest.fixture
 def passthrough(seeded_app, monkeypatch):
-    import src.source_access.bigquery as sa_bq
+    import connectors.bigquery.delegated as sa_bq
 
     set_bigquery_connection_mode("passthrough")
     service = _BoomClientBqAccess()

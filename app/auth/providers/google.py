@@ -100,7 +100,7 @@ def _bigquery_passthrough() -> bool:
 def _authorize_params() -> dict[str, str]:
     if not _bigquery_passthrough():
         return {}
-    from src.source_access.google_oauth import DATA_SCOPE
+    from app.auth.providers.google_data_oauth import DATA_SCOPE
 
     return {
         "scope": " ".join((*SIGN_IN_SCOPES, DATA_SCOPE)),

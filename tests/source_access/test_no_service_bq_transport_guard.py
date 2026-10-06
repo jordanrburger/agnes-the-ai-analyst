@@ -124,9 +124,9 @@ ALLOWLIST: dict[tuple[str, str, str], str] = {
         "_configured_bq_data_project",
         "get_bq_access",
     ): "config lookup of the data project, no query",
-    ("src/source_access/bigquery.py", "user_bq_access", "get_bq_access"): "person's delegated credential",
+    ("connectors/bigquery/delegated.py", "user_bq_access", "get_bq_access"): "person's delegated credential",
     (
-        "src/source_access/bigquery.py",
+        "connectors/bigquery/delegated.py",
         "user_bq_access._client_factory",
         "bigquery.Client",
     ): "person's delegated credential",
@@ -439,7 +439,7 @@ def test_every_delegated_read_names_its_chat_session_explicitly():
 
 
 def test_the_session_is_claimed_private_before_the_token_is_fetched():
-    source = (REPO_ROOT / "src/source_access/bigquery.py").read_text(encoding="utf-8")
+    source = (REPO_ROOT / "connectors/bigquery/delegated.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
     fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "user_bq_access")
     claim = _calls_named(fn, "claim_private")

@@ -7,9 +7,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from connectors.bigquery import delegated as sa_bq
 from connectors.bigquery.access import BqProjects
 from connectors.mcp.oauth_client import OAuthTokenError, TokenSet
-from src.source_access import bigquery as sa_bq
 from src.source_access import credentials
 from src.source_access.principal import PassthroughHuman
 from src.source_access.refusals import SourceAccessRefusal

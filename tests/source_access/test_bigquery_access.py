@@ -3,8 +3,8 @@ from __future__ import annotations
 import pytest
 from google.api_core import exceptions as gexc
 
+from connectors.bigquery import delegated as sa_bq
 from connectors.bigquery.access import BqAccess, BqAccessError, BqProjects
-from src.source_access import bigquery as sa_bq
 from src.source_access.principal import PassthroughHuman
 from src.source_access.refusals import SourceAccessRefusal
 

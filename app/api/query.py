@@ -4893,7 +4893,7 @@ def _execute_policied_remote_bq(
         bq_sql = f"SELECT * FROM ({terminate_subquery_body(bq_sql)}) AS _bqq_policy_outer LIMIT {outer_limit}"
 
     query_parameters = bq_query_parameters_from_policy_params(policy_params)
-    from src.source_access import bigquery as _sa_bq
+    from connectors.bigquery import delegated as _sa_bq
 
     delegated = isinstance(bq, _sa_bq.UserBqAccess)
     if not delegated:
@@ -5096,7 +5096,7 @@ def _passthrough_bq_or_none(
     if _bigquery_enforcement_of(rows, user) != "passthrough":
         return None
     from app.auth.session_binding import acting_user_id, request_chat_session_id
-    from src.source_access import bigquery as _sa_bq
+    from connectors.bigquery import delegated as _sa_bq
     from src.source_access.session_origin import assert_session_reads_as_person
 
     if quota_user_id is not None:
@@ -5125,7 +5125,7 @@ def _passthrough_bq_or_none(
 
 
 def _passthrough_bq_failure(exc: BaseException, bq, dry_run_set: list, max_bytes_billed: int | None):
-    from src.source_access import bigquery as _sa_bq
+    from connectors.bigquery import delegated as _sa_bq
 
     tables = [f"{b}.{t}" for b, t, _ in dry_run_set]
     refusal = _sa_bq.map_user_bigquery_error(
@@ -5161,7 +5161,7 @@ def _run_passthrough_select(
     outer_limit: int | None,
     timeout_s: float | None = None,
 ):
-    from src.source_access import bigquery as _sa_bq
+    from connectors.bigquery import delegated as _sa_bq
 
     configured = _sa_bq.query_timeout_s()
     timeout_s = min((t for t in (timeout_s, configured) if t is not None), default=None)

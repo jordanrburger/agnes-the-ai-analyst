@@ -862,7 +862,7 @@ or MCP `data_app_set_data_identity`. Full rationale:
 
 With a BigQuery table in `passthrough` enforcement mode, a viewer-identity
 app's reads of it run inside Agnes under the viewer's own delegated Google
-credential (`src/source_access/bigquery.py`); the credential never reaches the
+credential (`connectors/bigquery/delegated.py`); the credential never reaches the
 container, only result rows do. The app's code therefore receives exactly the
 rows the viewer may read, and the author's code decides where they go next.
 Under admin view-as the proxy mints no `X-Agnes-Viewer-Token` while any

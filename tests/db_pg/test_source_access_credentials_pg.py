@@ -547,7 +547,7 @@ def test_the_waiters_give_up_within_their_budget(env, monkeypatch):
 
 
 def test_the_wait_budget_is_bounded_by_the_read_deadline_and_fifteen_seconds(monkeypatch):
-    from src.source_access import bigquery as sa_bq
+    from connectors.bigquery import delegated as sa_bq
 
     monkeypatch.setattr(sa_bq, "query_timeout_s", lambda: 600.0)
     assert credentials._lease_wait_budget_s() == 15.0

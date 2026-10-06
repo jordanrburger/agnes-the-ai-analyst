@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pyarrow as pa
 import pytest
 
-from src.source_access.bigquery import run_user_query_to_arrow as _REAL_USER_RUNNER
+from connectors.bigquery.delegated import run_user_query_to_arrow as _REAL_USER_RUNNER
 from src.source_access.refusals import SourceAccessRefusal
 from tests.helpers.bigquery_mode import set_bigquery_connection_mode
 from tests.source_access.passthrough_fixture import (  # noqa: F401
@@ -22,7 +22,7 @@ from tests.source_access.passthrough_fixture import (  # noqa: F401
 
 
 def test_passthrough_without_credential_refuses(passthrough):
-    import src.source_access.bigquery as sa_bq
+    import connectors.bigquery.delegated as sa_bq
 
     def _missing(user_id, *, connection_key):
         raise SourceAccessRefusal("credential_missing", user_id=user_id)
@@ -74,7 +74,7 @@ def test_dry_run_uses_user_credential(passthrough):
 
 
 def test_a_query_without_a_deadline_gets_the_configured_bigquery_timeout(passthrough):
-    passthrough.monkeypatch.setattr("src.source_access.bigquery.query_timeout_s", lambda: 42.0)
+    passthrough.monkeypatch.setattr("connectors.bigquery.delegated.query_timeout_s", lambda: 42.0)
 
     r = passthrough.client.post("/api/query", json={"sql": "SELECT * FROM ue"}, headers=_auth(passthrough.token))
 
@@ -86,7 +86,7 @@ def test_a_query_without_a_deadline_gets_the_configured_bigquery_timeout(passthr
 def test_a_shorter_caller_deadline_wins_over_the_configured_timeout(passthrough):
     from app.api.query import run_catalog_query
 
-    passthrough.monkeypatch.setattr("src.source_access.bigquery.query_timeout_s", lambda: 600.0)
+    passthrough.monkeypatch.setattr("connectors.bigquery.delegated.query_timeout_s", lambda: 600.0)
 
     run_catalog_query("SELECT * FROM ue", user=_admin_user(), max_rows=10, timeout_s=30)
 
@@ -103,7 +103,7 @@ def test_configured_cap_is_the_bytes_billed_limit(passthrough):
 
 
 def test_real_executor_goes_over_jobs_query(passthrough):
-    import src.source_access.bigquery as sa_bq
+    import connectors.bigquery.delegated as sa_bq
 
     seen: list[dict] = []
 
@@ -267,7 +267,7 @@ def test_known_bytes_are_charged_and_audited(passthrough):
 
 
 def test_service_mode_unchanged(seeded_app, monkeypatch):
-    import src.source_access.bigquery as sa_bq
+    import connectors.bigquery.delegated as sa_bq
 
     set_bigquery_connection_mode("service")
 
@@ -295,7 +295,7 @@ def test_service_mode_unchanged(seeded_app, monkeypatch):
 
 
 def test_local_only_query_needs_no_credential_in_passthrough(passthrough):
-    import src.source_access.bigquery as sa_bq
+    import connectors.bigquery.delegated as sa_bq
 
     def _trap(*a, **k):
         raise AssertionError("credential looked up for a local-only statement")

@@ -18,7 +18,7 @@
 (*                ATTACH; tests/source_access/                             *)
 (*                test_no_service_bq_transport_guard.py fails a new        *)
 (*                service-identity transport.                              *)
-(*   Arm(u)       src/source_access/bigquery.py user_bq_access: resolve    *)
+(*   Arm(u)       connectors/bigquery/delegated.py user_bq_access: resolve *)
 (*                the person (principal.py resolve_passthrough_human),     *)
 (*                fetch u's own token, build a fresh client                *)
 (*   Execute(u)   app/api/query.py run_catalog_query ->                    *)
