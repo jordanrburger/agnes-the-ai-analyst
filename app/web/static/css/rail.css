@@ -611,6 +611,18 @@ html[data-ui-layout="rail"] .rail-i-kbd {
     line-height: 1.5;
 }
 
+html[data-ui-layout="rail"] .rail-i-kbd--hover {
+    opacity: 0;
+    transition: opacity var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease);
+}
+html[data-ui-layout="rail"] .rail-i:is(:hover, :focus-visible) > .rail-i-kbd--hover {
+    opacity: 1;
+}
+
+html[data-ui-layout="rail"] .rail-toggle-tip {
+    display: none;
+}
+
 html[data-ui-layout="rail"] .agnes-search {
     width: min(640px, calc(100vw - 32px));
     max-height: min(560px, 76vh);
@@ -629,6 +641,96 @@ html[data-ui-layout="rail"] .agnes-search[open] {
 }
 html[data-ui-layout="rail"] .agnes-search::backdrop {
     background: color-mix(in srgb, black 32%, transparent);
+}
+html[data-ui-layout="rail"] .rail-shortcuts {
+    width: min(420px, calc(100vw - 32px));
+    margin: 14vh auto auto;
+    padding: 0;
+    border: 1px solid var(--ds-border);
+    border-radius: 14px;
+    background: var(--ds-surface);
+    color: var(--ds-text-primary);
+    box-shadow: var(--ds-shadow-lg);
+}
+html[data-ui-layout="rail"] .rail-shortcuts::backdrop {
+    background: color-mix(in srgb, black 32%, transparent);
+}
+html[data-ui-layout="rail"] .rail-shortcuts-body {
+    padding: 14px 16px 16px;
+}
+html[data-ui-layout="rail"] .rail-shortcuts-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+}
+html[data-ui-layout="rail"] .rail-shortcuts-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--ds-text-primary);
+}
+html[data-ui-layout="rail"] .rail-shortcuts-close {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: var(--ds-text-secondary);
+    cursor: pointer;
+}
+html[data-ui-layout="rail"] .rail-shortcuts-close svg {
+    width: 16px;
+    height: 16px;
+}
+html[data-ui-layout="rail"] .rail-shortcuts-close:hover {
+    background: var(--rail-hover-bg, var(--ds-surface-sunken));
+    color: var(--ds-text-primary);
+}
+html[data-ui-layout="rail"] .rail-shortcuts-close:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: var(--ds-focus-outline-offset);
+}
+html[data-ui-layout="rail"] .rail-shortcuts-list {
+    margin: 0;
+}
+html[data-ui-layout="rail"] .rail-shortcuts-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 8px 0;
+    border-top: 1px solid var(--ds-border);
+}
+html[data-ui-layout="rail"] .rail-shortcuts-row:first-child {
+    border-top: 0;
+}
+html[data-ui-layout="rail"] .rail-shortcuts-row dt {
+    font-size: 13px;
+    color: var(--ds-text-primary);
+}
+html[data-ui-layout="rail"] .rail-shortcuts-row dd {
+    margin: 0;
+}
+html[data-ui-layout="rail"] .rail-shortcuts-row kbd {
+    padding: 1px 7px;
+    border: 1px solid var(--ds-border);
+    border-radius: 5px;
+    background: var(--ds-surface-sunken);
+    color: var(--ds-text-secondary);
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 1.6;
+    white-space: nowrap;
+}
+@media (hover: none) and (pointer: coarse) {
+    html[data-ui-layout="rail"] .rail-help-item.rail-help-shortcuts {
+        display: none;
+    }
 }
 html[data-ui-layout="rail"] .agnes-search-head {
     display: flex;
@@ -2374,6 +2476,22 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         content: " · " attr(data-hint);
         font-weight: 400;
     }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.rail-getstarted.is-open)) .rail-i:hover .rail-i-label[data-shortcut-text]::after,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.rail-getstarted.is-open)):not(:hover) .rail-i:focus-visible .rail-i-label[data-shortcut-text]::after,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden) .rail-toggle:hover .rail-toggle-tip[data-shortcut-text]::after,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:hover) .rail-toggle:focus-visible .rail-toggle-tip[data-shortcut-text]::after {
+        content: attr(data-shortcut-text);
+        margin-left: 8px;
+        font-weight: 400;
+        opacity: .72;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden) .rail-toggle:hover .rail-toggle-tip,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:hover) .rail-toggle:focus-visible .rail-toggle-tip {
+        display: block;
+        white-space: nowrap;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden) .rail-toggle:hover .rail-toggle-tip,
+    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:hover) .rail-toggle:focus-visible .rail-toggle-tip,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.rail-getstarted.is-open)) .rail-i:hover .rail-i-label,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.rail-getstarted.is-open)):not(:hover) .rail-i:focus-visible .rail-i-label {
         position: fixed;

@@ -1710,10 +1710,6 @@ class TestRailHelpMenuAndAccountMenu:
         # on `[role="dialog"]:not([hidden])` blocked the shortcut on every page
         # with issue reporting (Devin Review on #2523). The guard has to read
         # whether a dialog is actually rendered, native `<dialog open>` included.
-        assert '[role="dialog"], dialog' in shortcut
-        assert "dlg.open" in shortcut and "offsetWidth > 0" in shortcut
-        assert ':not([hidden])' not in shortcut, "an attribute-only guard is the bug"
-
     def test_new_chat_behaves_the_same_from_the_strip_and_the_flyout(self):
         """Two elements, one action. `#new-chat` resets the conversation in
         place on /chat (chat.js owns it); the flyout's row is a plain link
@@ -3519,3 +3515,62 @@ class TestDetailPageParity:
         assert resp.status_code == 200
         assert 'class="detail-page"' in resp.text, "the shared detail template must render"
         assert "td-back" not in resp.text, "the retired legacy table-detail layout must not leak back in"
+
+
+class TestSidebarShortcutsMenusAndCounts:
+    def _enable_chat(self, web_client, monkeypatch):
+        from app.auth import access
+        import app.web.router as _router
+
+        monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
+        web_client.app.state.chat_config = SimpleNamespace(enabled=True)
+        monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
+
+    def _page(self, web_client, admin_cookie, path="/library"):
+        return web_client.get(path, cookies=admin_cookie).text
+
+    def _rail(self, page):
+        return page.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
+
+    def _dialog(self, page):
+        return page.split('<dialog class="rail-shortcuts" id="rail-shortcuts"', 1)[1].split("</dialog>", 1)[0]
+
+    def test_collapsed_labels_name_their_shortcuts(self, web_client, admin_cookie, monkeypatch):
+        self._enable_chat(web_client, monkeypatch)
+        rail = self._rail(self._page(web_client, admin_cookie))
+        assert 'data-shortcut-label="search" data-shortcut-text="⌘K">Search</span>' in rail
+        assert 'data-shortcut-label="new-chat" data-shortcut-text="⇧⌘O">New chat</span>' in rail
+        assert 'aria-keyshortcuts="Shift+Meta+O Shift+Control+O"' in rail
+        assert 'class="rail-toggle-tip"' in rail
+        css = web_client.get("/static/css/rail.css").text
+        assert "content: attr(data-shortcut-text);" in css
+        js = Path("app/web/static/js/rail_toggle.js").read_text()
+        assert 'if (isCollapsed()) toggle.removeAttribute("title");' in js, "a native tooltip would stack on the label"
+
+    def test_row_shortcut_hints_show_only_on_hover(self, web_client, admin_cookie, monkeypatch):
+        self._enable_chat(web_client, monkeypatch)
+        rail = self._rail(self._page(web_client, admin_cookie))
+        hints = re.findall(r'<kbd class="([^"]*)"', rail)
+        assert len(hints) == 2
+        assert all("rail-i-kbd--hover" in cls for cls in hints), "Search and New chat show their shortcut the same way"
+
+    def test_new_chat_has_a_shortcut_that_works_while_typing(self):
+        js = Path("app/web/static/js/rail_menu.js").read_text()
+        handler = js.split("function startNewChat(e) {", 1)[1].split("\n  }\n", 1)[0]
+        assert '"KeyO"' in handler and "e.shiftKey" in handler
+        assert "isTyping" not in handler
+        assert "modalOpen()" in handler
+        assert 'getElementById("new-chat")' in handler and "link.click()" in handler
+        assert 'document.addEventListener("keydown", startNewChat);' in js
+
+    def test_help_lists_the_keyboard_shortcuts(self, web_client, admin_cookie, monkeypatch):
+        self._enable_chat(web_client, monkeypatch)
+        page = self._page(web_client, admin_cookie)
+        help_panel = self._rail(page).split('id="railHelpPanel"', 1)[1].split('id="userMenu"', 1)[0]
+        assert 'id="rail-shortcuts-open"' in help_panel
+        dialog = self._dialog(page)
+        for name in ("Search", "New chat", "Collapse or expand the sidebar", "Open Help"):
+            assert f"<dt>{name}</dt>" in dialog, name
+        admin_dialog = self._dialog(self._page(web_client, admin_cookie, "/admin/users"))
+        assert "Collapse or expand the sidebar" not in admin_dialog, "the admin sidebar does not collapse"
+

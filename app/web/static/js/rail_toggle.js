@@ -44,14 +44,15 @@
     return rail.classList.contains("rail-icon-mode");
   }
 
-  const shortcut = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "") ? "⌘\\" : "Ctrl+\\";
+  const shortcut = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "") ? "⌘\\" : "Ctrl \\";
 
   function syncLabel() {
     if (!toggle) return;
     const label = isCollapsed() ? "Expand navigation" : "Collapse navigation";
     toggle.setAttribute("aria-expanded", isCollapsed() ? "false" : "true");
     toggle.setAttribute("aria-label", label);
-    toggle.title = label + " (" + shortcut + ")";
+    if (isCollapsed()) toggle.removeAttribute("title");
+    else toggle.title = label + " (" + shortcut + ")";
   }
 
   function setCollapsed(collapsed) {

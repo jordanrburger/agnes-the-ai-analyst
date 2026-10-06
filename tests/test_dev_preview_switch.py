@@ -243,7 +243,7 @@ class TestTheCollapsedRailKeepsItsSearch:
         row = rail.split('id="rail-search-trigger"', 1)[1].split("</button>", 1)[0]
         assert 'class="rail-i rail-search-row"' in rail
         assert "<svg" in row
-        assert '<span class="rail-i-label">Search</span>' in row
+        assert '<span class="rail-i-label"' in row and ">Search</span>" in row
 
     def test_the_shortcut_hint_hides_with_the_labels(self, rail_css):
         block = re.search(r"\.rail\.rail-icon-mode \.rail-logo-txt,(.*?)\{", rail_css, re.S)

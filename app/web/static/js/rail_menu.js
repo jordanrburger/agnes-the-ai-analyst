@@ -378,7 +378,7 @@
   }
 
   function placeChip(e) {
-    var row = e.target && e.target.closest && e.target.closest(".rail-i");
+    var row = e.target && e.target.closest && e.target.closest(".rail-i, .rail-toggle");
     if (!row) return;
     var nav = row.closest("nav.rail");
     if (nav) nav.classList.remove("rail-chip-hidden");
@@ -387,7 +387,69 @@
     row.style.setProperty("--rail-chip-visibility", "visible");
   }
 
+  var IS_MAC = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || "");
+  var SHORTCUTS = IS_MAC
+    ? { search: "⌘K", "new-chat": "⇧⌘O", toggle: "⌘\\" }
+    : { search: "Ctrl K", "new-chat": "Ctrl Shift O", toggle: "Ctrl \\" };
+
+  function syncShortcutText() {
+    document.querySelectorAll("[data-shortcut-key]").forEach(function (el) {
+      var text = SHORTCUTS[el.getAttribute("data-shortcut-key")];
+      if (text) el.textContent = text;
+    });
+    document.querySelectorAll("[data-shortcut-label]").forEach(function (el) {
+      var text = SHORTCUTS[el.getAttribute("data-shortcut-label")];
+      if (text) el.setAttribute("data-shortcut-text", text);
+    });
+  }
+
+  function modalOpen() {
+    var dialogs = document.querySelectorAll('[role="dialog"], dialog');
+    for (var d = 0; d < dialogs.length; d++) {
+      var dlg = dialogs[d];
+      if (dlg.open || (dlg.offsetWidth > 0 && getComputedStyle(dlg).visibility !== "hidden")) return true;
+    }
+    return false;
+  }
+
+  function startNewChat(e) {
+    if (e.repeat || e.defaultPrevented) return;
+    if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey) return;
+    if (e.code !== "KeyO" && String(e.key).toLowerCase() !== "o") return;
+    if (modalOpen()) return;
+    var link = document.getElementById("new-chat");
+    var search = document.getElementById("agnes-search");
+    var canChat = !!link || (!!search && search.dataset.canChat === "1");
+    if (!canChat) return;
+    e.preventDefault();
+    if (link) link.click();
+    else window.location.assign("/chat");
+  }
+
+  function wireShortcutsDialog() {
+    var dialog = document.getElementById("rail-shortcuts");
+    var opener = document.getElementById("rail-shortcuts-open");
+    if (!dialog || !opener) return;
+    if (typeof dialog.showModal !== "function") {
+      opener.remove();
+      return;
+    }
+    opener.addEventListener("click", function () {
+      if (!dialog.open) dialog.showModal();
+    });
+    dialog.addEventListener("click", function (e) {
+      if (e.target === dialog || (e.target.closest && e.target.closest("[data-rail-shortcuts-close]"))) dialog.close();
+    });
+    dialog.addEventListener("close", function () {
+      var trigger = document.getElementById("railHelpTrigger");
+      if (trigger && trigger.offsetParent !== null) trigger.focus();
+    });
+  }
+
   function init() {
+    syncShortcutText();
+    wireShortcutsDialog();
+    document.addEventListener("keydown", startNewChat);
     var rail = document.querySelector("nav.rail");
     if (rail) {
       syncCollapsedNames(rail);
@@ -525,11 +587,7 @@
       // class-driven overlays and the `hidden` ones alike. `isTyping` does
       // not cover the dialog case either: focus on its screenshot checkbox or
       // Cancel is not a text field.
-      var dialogs = document.querySelectorAll('[role="dialog"], dialog');
-      for (var d = 0; d < dialogs.length; d++) {
-        var dlg = dialogs[d];
-        if (dlg.open || (dlg.offsetWidth > 0 && getComputedStyle(dlg).visibility !== "hidden")) return;
-      }
+      if (modalOpen()) return;
       if (!help) return;
       e.preventDefault();
       if (help.isOpen()) {

@@ -194,6 +194,7 @@
                 <rect x="3" y="4.5" width="18" height="15" rx="2.5" stroke="currentColor" stroke-width="1.7"/>
                 <path d="M9.5 4.5v15" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
             </svg>
+            <span class="rail-toggle-tip" aria-hidden="true" data-shortcut-label="toggle" data-shortcut-text="⌘\">Expand navigation</span>
         </button>
         {% endif %}
     </div>
@@ -337,8 +338,8 @@
         <button type="button" class="rail-i rail-search-row" id="rail-search-trigger"
                 aria-haspopup="dialog" aria-controls="agnes-search" aria-keyshortcuts="Meta+K Control+K">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.7"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-            <span class="rail-i-label">Search</span>
-            <kbd class="rail-i-kbd" aria-hidden="true" data-search-shortcut>⌘K</kbd>
+            <span class="rail-i-label" data-shortcut-label="search" data-shortcut-text="⌘K">Search</span>
+            <kbd class="rail-i-kbd rail-i-kbd--hover" aria-hidden="true" data-search-shortcut>⌘K</kbd>
         </button>
     {% endset %}
     {% if _admin_mode %}
@@ -378,9 +379,11 @@
            below instead. The rail logo above lands on the same surface (its
            href is home_route, which defaults to /dashboard → /chat). #}
         <a class="rail-i {% if _path == '/chat' and not request.query_params.get('session') %}on{% endif %}"
-           id="new-chat" href="/chat"{% if _path == '/chat' and not request.query_params.get('session') %} aria-current="page"{% endif %}>
+           id="new-chat" href="/chat"{% if _path == '/chat' and not request.query_params.get('session') %} aria-current="page"{% endif %}
+           aria-keyshortcuts="Shift+Meta+O Shift+Control+O">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
-            <span class="rail-i-label">New chat</span>
+            <span class="rail-i-label" data-shortcut-label="new-chat" data-shortcut-text="⇧⌘O">New chat</span>
+            <kbd class="rail-i-kbd rail-i-kbd--hover" aria-hidden="true" data-shortcut-key="new-chat">⇧⌘O</kbd>
         </a>
         {% endif %}
         {{ _search_row }}
@@ -795,6 +798,8 @@
             <a class="rail-help-item {% if _path.startswith('/news') %}is-active{% endif %}"
                role="menuitem" href="/news">News</a>
             {% endif %}
+            <button type="button" class="rail-help-item rail-help-shortcuts" role="menuitem"
+                    id="rail-shortcuts-open" aria-haspopup="dialog" aria-controls="rail-shortcuts">Keyboard shortcuts</button>
             {# ── The onboarding entry: one slot, and the label follows what
                onboarding IS for this reader right now.
 
@@ -1361,6 +1366,26 @@
     </div>
     <script type="application/json" id="agnes-search-pages">{{ _search_pages | tojson }}</script>
     <script type="application/json" id="agnes-search-asks">{{ _search_asks | tojson }}</script>
+</dialog>
+<dialog class="rail-shortcuts" id="rail-shortcuts" aria-labelledby="rail-shortcuts-title">
+    <div class="rail-shortcuts-body">
+        <div class="rail-shortcuts-head">
+            <h2 class="rail-shortcuts-title" id="rail-shortcuts-title">Keyboard shortcuts</h2>
+            <button type="button" class="rail-shortcuts-close" data-rail-shortcuts-close aria-label="Close">
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </button>
+        </div>
+        <dl class="rail-shortcuts-list">
+            <div class="rail-shortcuts-row"><dt>Search</dt><dd><kbd data-shortcut-key="search">⌘K</kbd></dd></div>
+            {% if can_chat %}
+            <div class="rail-shortcuts-row"><dt>New chat</dt><dd><kbd data-shortcut-key="new-chat">⇧⌘O</kbd></dd></div>
+            {% endif %}
+            {% if not _admin_mode and nav_style != 'topbar' %}
+            <div class="rail-shortcuts-row rail-shortcuts-row--wide"><dt>Collapse or expand the sidebar</dt><dd><kbd data-shortcut-key="toggle">⌘\</kbd></dd></div>
+            {% endif %}
+            <div class="rail-shortcuts-row"><dt>Open Help</dt><dd><kbd>?</kbd></dd></div>
+        </dl>
+    </div>
 </dialog>
 {# Same co-located JS as _app_header.html — id-driven, works for both
    chromes. Defer keeps it non-blocking. #}
