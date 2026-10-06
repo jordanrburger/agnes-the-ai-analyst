@@ -1433,3 +1433,58 @@ def test_the_nack_after_an_artifact_refusal_keeps_the_error_frames_sentence():
         "refused": ["read this"],
     }
     assert out["richer"] == "A richer nack.", "a nack that carries its own sentence still wins"
+
+
+def test_the_turn_keeps_a_trail_of_the_tools_it_ran_until_the_next_turn():
+    out = _run(
+        r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' });
+  const trail = () => BuilderPreview.activityTrail(p.state.ran);
+  const seen = [];
+  ws.frame({ type: 'activity', kind: 'tool_input', tool: 'mcp__agnes__agnes_catalog' }); seen.push(trail());
+  ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_catalog' }); seen.push(trail());
+  ws.frame({ type: 'tool_result', tool: 'mcp__agnes__agnes_catalog' }); seen.push(trail());
+  ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_schema' });
+  ws.frame({ type: 'tool_result', tool: 'mcp__agnes__agnes_schema' });
+  ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_schema' });
+  ws.frame({ type: 'tool_result', tool: 'mcp__agnes__agnes_schema' }); seen.push(trail());
+  ws.frame({ type: 'token', text: 'x' }); seen.push(trail());
+  ws.frame({ type: 'assistant_message', content: 'x' });
+  ws.frame({ type: 'done' });
+  const afterTurn = trail();
+  const sent2 = p.send('again'); await tick(); await tick(); await sent2;
+  console.log(JSON.stringify({ seen, afterTurn, nextTurn: trail() }));
+})();
+"""
+    )
+    assert out["seen"] == [
+        "",
+        "",
+        "ran agnes_catalog",
+        "ran agnes_catalog, agnes_schema ×2",
+        "ran agnes_catalog, agnes_schema ×2",
+    ]
+    assert out["afterTurn"] == "ran agnes_catalog, agnes_schema ×2"
+    assert out["nextTurn"] == "", "a new turn starts with an empty trail"
+
+
+def test_a_tool_result_repaints_the_pane_even_when_the_phase_stays():
+    out = _run(
+        r"""
+(async () => {
+  let updates = 0;
+  const p = P({ resolveSlug: () => '', onUpdate: () => { updates += 1; } });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' }); ws.frame({ type: 'runner_ready' });
+  const before = updates;
+  ws.frame({ type: 'tool_result', tool: 'Bash' });
+  console.log(JSON.stringify({ repainted: updates > before, kind: p.state.phase.kind }));
+})();
+"""
+    )
+    assert out == {"repainted": True, "kind": "thinking"}

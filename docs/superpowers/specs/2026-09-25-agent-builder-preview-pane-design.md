@@ -121,6 +121,19 @@ hidden to make room for a label.
   has no Agnes-side runner, so it sends no `runner_ready`; its `activity` frames
   are what moves the phase. The `tool_input` label uses the `tool` phase's verb,
   so the pane and `/chat` say the same thing while a call is being written.
+- The busy row also keeps the turn's **activity trail**: the tools the turn
+  has run, in the order their `tool_result` frames arrived, as
+  "ran *a*, *b* ×2" (MCP namespaces stripped, a repeated tool counted). The
+  phase alone cannot do this: it ends on the next frame, so a 2 s tool call in
+  a 40 s turn left no trace and the turn read as one long "Thinking…". The
+  trail follows the phase label after " · " ("Thinking… · ran catalog,
+  schema"); once text streams it is the muted status line under the text,
+  after the running tool's label when there is one. It is `state.ran`,
+  emptied by `send()`, so it lasts until the answer lands and starts empty on
+  the next turn. A `tool_call` or `tool_input` alone does not add to it: the
+  running tool already has its label, and "ran" names only finished calls.
+  Both providers send `tool_result` with the tool's name. It is text, not tool
+  cards (ADR-PV-1).
 - After 8 s in one phase the busy row reveals "still working — the first
   start on an instance is the slow one". The reveal is a CSS animation delay
   on the row, which is rebuilt on each phase change, so no timer exists.

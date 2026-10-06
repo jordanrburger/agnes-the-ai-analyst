@@ -512,6 +512,33 @@ console.log(JSON.stringify({ withText: BuilderShell.previewPane(Object.assign({ 
         )
         assert '<span class="ag-msg-phase">Running agnes_query…</span>' in out["withText"]
 
+    def test_the_tools_the_turn_ran_follow_the_phase_label(self):
+        out = _shell_node(
+            r"""
+const pv = blankPv();
+pv.session = { id: 's1' }; pv.busy = true;
+pv.ran = ['mcp__agnes__agnes_catalog', 'mcp__agnes__agnes_schema'];
+const base = { id: 'c', icon: '', emptyText: 'x', greeting: '', noteText: 'n', stale: false, placeholder: 'p', locked: null };
+pv.phase = { kind: 'thinking' };
+const thinking = BuilderShell.previewPane(Object.assign({ pv }, base)).transcriptHtml;
+pv.phase = { kind: 'tool', tool: 'Bash' };
+const running = BuilderShell.previewPane(Object.assign({ pv }, base)).transcriptHtml;
+pv.stream = 'Here is the answer';
+const streaming = BuilderShell.previewPane(Object.assign({ pv }, base)).transcriptHtml;
+pv.phase = { kind: 'thinking' };
+const streamingThinking = BuilderShell.previewPane(Object.assign({ pv }, base)).transcriptHtml;
+console.log(JSON.stringify({ thinking, running, streaming, streamingThinking }));
+"""
+        )
+        assert "Thinking… · ran agnes_catalog, agnes_schema" in out["thinking"]
+        assert "Running Bash… · ran agnes_catalog, agnes_schema" in out["running"]
+        assert (
+            '<span class="ag-msg-phase">Running Bash… · ran agnes_catalog, agnes_schema</span>' in out["streaming"]
+        )
+        assert '<span class="ag-msg-phase">ran agnes_catalog, agnes_schema</span>' in out["streamingThinking"], (
+            "the trail stays under streamed text until the answer lands"
+        )
+
 
 class TestTheGreeting:
     def test_an_empty_preview_shows_the_greeting_as_markdown(self):
