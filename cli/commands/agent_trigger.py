@@ -5,6 +5,7 @@ Thin wrapper over ``app/api/agent_triggers.py`` (spec §C of
 
   - ``list <slug>``                 -> ``GET    /api/v1/agents/{slug}/triggers``
   - ``create <slug> …``             -> ``POST   /api/v1/agents/{slug}/triggers``
+  - ``update <slug> <trigger> …``   -> ``PATCH  /api/v1/agents/{slug}/triggers/{id}``
   - ``delete <slug> <trigger>``     -> ``DELETE /api/v1/agents/{slug}/triggers/{id}``
   - ``rotate <slug> <trigger>``     -> ``POST   /api/v1/agents/{slug}/triggers/{id}/rotate-secret``
   - ``deliveries <slug> <trigger>`` -> ``GET    /api/v1/agents/{slug}/triggers/{id}/deliveries``
@@ -24,7 +25,7 @@ from typing import Optional
 
 import typer
 
-from cli.client import api_delete, api_get, api_post
+from cli.client import api_delete, api_get, api_patch, api_post
 from cli.error_render import render_error
 
 trigger_app = typer.Typer(help="Manage an agent's inbound webhook triggers")
@@ -65,12 +66,26 @@ def _read_secret_stdin() -> str:
     return value
 
 
+def _condition_text(condition: dict) -> str:
+    path, op = condition.get("path", ""), condition.get("op", "")
+    if "value" not in condition:
+        return f"{path} {op}"
+    return f"{path} {op} {json.dumps(condition['value'], ensure_ascii=False)}"
+
+
 def _print_trigger(row: dict) -> None:
     typer.echo(f"id:                  {row.get('id')}")
     typer.echo(f"name:                {row.get('name')}")
     typer.echo(f"verifier:            {row.get('verifier')}")
     typer.echo(f"enabled:             {row.get('enabled')}")
     typer.echo(f"event_filter:        {', '.join(row.get('event_filter') or []) or '(all events)'}")
+    conditions = row.get("payload_filter") or []
+    if conditions:
+        typer.echo("payload_filter:      " + _condition_text(conditions[0]))
+        for condition in conditions[1:]:
+            typer.echo("                     " + _condition_text(condition))
+    else:
+        typer.echo("payload_filter:      (no payload condition)")
     typer.echo(f"rate_limit_per_hour: {row.get('rate_limit_per_hour')}")
     typer.echo(f"fire_url:            {row.get('fire_url')}")
     typer.echo(f"last_fired_at:       {row.get('last_fired_at') or '(never)'}")
@@ -82,6 +97,13 @@ def _print_secret_once(secret: str) -> None:
     typer.echo("")
     typer.echo(f"    {secret}")
     typer.echo("")
+
+
+_WHEN_HELP = (
+    "Run only when the payload satisfies '<path> <op> [value]' (repeatable, all must hold). "
+    "Ops: eq, ne, in, contains, not_contains, exists, missing. "
+    "Example: --when 'data.labels[].name contains bot'"
+)
 
 
 @trigger_app.command("list")
@@ -128,6 +150,11 @@ def trigger_create(
     event: list[str] = typer.Option(
         [], "--event", help="Accepted event type (repeatable; e.g. Comment.create or Comment). Default: all"
     ),
+    when: list[str] = typer.Option(
+        [],
+        "--when",
+        help=_WHEN_HELP,
+    ),
     rate_limit: Optional[int] = typer.Option(
         None, "--rate-limit", help="Max accepted deliveries per hour (default 60)"
     ),
@@ -146,6 +173,8 @@ def trigger_create(
     payload: dict = {"name": name, "verifier": verifier, "prompt_template": template, "enabled": not disabled}
     if event:
         payload["event_filter"] = event
+    if when:
+        payload["payload_filter"] = when
     if rate_limit is not None:
         payload["rate_limit_per_hour"] = rate_limit
     if secret_stdin:
@@ -159,6 +188,32 @@ def trigger_create(
         return
     if not secret_stdin:
         _print_secret_once(data["secret"])
+    _print_trigger(data)
+
+
+@trigger_app.command("update")
+def trigger_update(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    trigger: str = typer.Argument(..., help="Trigger id or name"),
+    when: list[str] = typer.Option([], "--when", help="Replace the payload conditions with these (repeatable)"),
+    clear_when: bool = typer.Option(False, "--clear-when", help="Remove every payload condition"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Change an inbound trigger's payload conditions."""
+    if when and clear_when:
+        typer.echo("Use either --when or --clear-when, not both.", err=True)
+        raise typer.Exit(1)
+    if not when and not clear_when:
+        typer.echo("Nothing to change: pass --when '<path> <op> [value]' or --clear-when.", err=True)
+        raise typer.Exit(1)
+    row = _resolve(slug, trigger)
+    resp = api_patch(f"{_base(slug)}/{row['id']}", json={"payload_filter": [] if clear_when else when})
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
     _print_trigger(data)
 
 

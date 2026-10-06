@@ -60,7 +60,7 @@
   }
 
   function blankTrigForm() {
-    return { name: '', verifier: 'agnes', secret: '', prompt: '', events: [], eventsDraft: '',
+    return { name: '', verifier: 'agnes', secret: '', prompt: '', events: [], eventsDraft: '', when: '',
              rate: '60', enabled: true, busy: false, err: '' };
   }
   function blankCredForm() {
@@ -166,6 +166,7 @@
     invalid_verifier: 'Pick a verifier: agnes, github or linear.',
     invalid_prompt_template: 'The prompt template does not parse',
     invalid_event_filter: 'An event filter entry is not valid',
+    invalid_payload_filter: 'A payload condition is not valid',
     invalid_rate_limit: 'Rate limit must be a whole number from 1 to 10000 per hour.',
     secret_not_allowed: 'A secret can be supplied only for the github and linear verifiers — Agnes generates the agnes one.',
     invalid_secret: 'A supplied secret must be 16–512 characters.',
@@ -177,7 +178,7 @@
     not_available_to_agent_session: 'This can only be changed from an interactive login.'
   };
 
-  var WITH_DETAIL = { invalid_prompt_template: 1, invalid_event_filter: 1 };
+  var WITH_DETAIL = { invalid_prompt_template: 1, invalid_event_filter: 1, invalid_payload_filter: 1 };
 
   function errMsg(e, fallback) {
     if (e instanceof ApiError) {
@@ -632,6 +633,21 @@
     '</div>';
   }
 
+  function conditionText(c) {
+    if (!('value' in c)) return c.path + ' ' + c.op;
+    var v = c.value, text;
+    if (typeof v === 'string') {
+      try { JSON.parse(v); text = JSON.stringify(v); } catch (e) { text = v; }
+    } else {
+      text = JSON.stringify(v);
+    }
+    return c.path + ' ' + c.op + ' ' + text;
+  }
+
+  function whenLines(text) {
+    return String(text || '').split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+  }
+
   function triggerRow(t) {
     var events = (t.event_filter || []).length
       ? (t.event_filter || []).map(function (e) { return '<code class="ag-sch-cadence">' + esc(e) + '</code>'; }).join(' ')
@@ -645,6 +661,9 @@
         '<div class="ag-row-body">' +
           '<div class="ag-row-name">' + esc(t.name) + ' <span class="ag-kind ag-kind--agent">' + esc(t.verifier) + '</span></div>' +
           '<div class="ag-row-desc">Events: ' + events + ' · ' + esc(String(t.rate_limit_per_hour)) + '/hour</div>' +
+          ((t.payload_filter || []).length
+            ? '<div class="ag-row-desc">Only when: ' + t.payload_filter.map(function (c) { return '<code class="ag-sch-cadence">' + esc(conditionText(c)) + '</code>'; }).join(' ') + '</div>'
+            : '') +
           '<div class="ag-sch-last">' + fired + '</div>' +
         '</div>' +
         '<span class="ag-sch-acts">' +
@@ -696,6 +715,9 @@
       '<div class="ag-field"><span>Event filter <em>— empty accepts every event</em></span>' +
         chipEditor('trig.events', f.events, f.eventsDraft, f.verifier === 'linear' ? 'e.g. Comment.create' : f.verifier === 'github' ? 'e.g. pull_request.opened' : 'e.g. ticket.created') +
         '<span class="ag-hint">An entry without a dot matches every action of that type (<code>Comment</code> matches <code>Comment.create</code>).</span></div>' +
+      '<label class="ag-field"><span>Run only when <em>— one condition per line, all must hold; empty runs on every matching event</em></span>' +
+        '<textarea rows="3" class="aa-mono" data-aa-trig-field="when" placeholder="e.g. data.labels[].name contains bot">' + esc(f.when) + '</textarea>' +
+        '<span class="ag-hint">Each line is <code>path op value</code>. Ops: <code>eq</code>, <code>ne</code>, <code>in</code>, <code>contains</code>, <code>not_contains</code>, <code>exists</code>, <code>missing</code>. Use <code>[]</code> to look through a list (<code>data.labels[].name</code>).</span></label>' +
       '<label class="ag-field"><span>Rate limit <em>— deliveries per hour, 1–10000</em></span>' +
         '<input type="text" inputmode="numeric" data-aa-trig-field="rate" value="' + esc(f.rate) + '" autocomplete="off"></label>' +
       '<label class="ag-sch-en"><input type="checkbox" data-aa-trig-enabled' + (f.enabled ? ' checked' : '') + '> Enabled</label>' +
@@ -1342,6 +1364,8 @@
     }
     if (f.eventsDraft && f.eventsDraft.trim()) { addChipSilently('trig.events'); }
     var body = { name: name, verifier: f.verifier, prompt_template: f.prompt, event_filter: f.events.slice(), enabled: !!f.enabled };
+    var conditions = whenLines(f.when);
+    if (conditions.length) body.payload_filter = conditions;
     if (String(f.rate).trim()) body.rate_limit_per_hour = rate;
     if ((f.verifier === 'github' || f.verifier === 'linear') && f.secret.trim()) body.secret = f.secret.trim();
     f.busy = true; f.err = ''; refresh('triggers');

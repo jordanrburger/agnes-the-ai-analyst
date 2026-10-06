@@ -305,6 +305,11 @@ SCENARIOS = {
                     "name": "<img src=x onerror=alert(1)>",
                     "verifier": "github",
                     "event_filter": ["pull_request.opened"],
+                    "payload_filter": [
+                        {"path": "data.labels[].name", "op": "contains", "value": "bot"},
+                        {"path": "updatedFrom.labelIds", "op": "exists"},
+                        {"path": "action", "op": "in", "value": ["create", "<b>x</b>"]},
+                    ],
                     "enabled": True,
                     "rate_limit_per_hour": 60,
                     "last_fired_at": "2026-09-23T07:00:00+00:00",
@@ -591,6 +596,24 @@ class TestTriggers:
             assert var in body
         for verifier in ("agnes", "github", "linear"):
             assert f'<option value="{verifier}"' in body
+
+    def test_conditions_render_back_as_escaped_text_lines(self, rendered):
+        body = rendered["loaded"]["bodies"]["triggers"]
+        assert "Only when:" in body
+        assert "data.labels[].name contains bot" in body
+        assert "updatedFrom.labelIds exists" in body
+        assert "&lt;b&gt;x&lt;/b&gt;" in body
+        assert "<b>x</b>" not in body
+
+    def test_the_form_takes_one_condition_per_line(self, rendered):
+        body = rendered["loaded"]["bodies"]["triggers"]
+        assert 'data-aa-trig-field="when"' in body
+        assert "Run only when" in body
+        assert "one condition per line" in body
+
+    def test_conditions_are_sent_as_non_empty_lines(self, module_src):
+        assert "payload_filter = conditions" in module_src
+        assert "whenLines(f.when)" in module_src
 
     def test_the_inbound_flag_notice(self, rendered):
         assert "data-aa-inbound-off" in rendered["loaded"]["bodies"]["triggers"]

@@ -182,6 +182,8 @@ class TestManagement:
             ({"name": "has space"}, "invalid_name"),
             ({"event_filter": [1]}, "invalid_event_filter"),
             ({"rate_limit_per_hour": 0}, "invalid_rate_limit"),
+            ({"payload_filter": ["a nope x"]}, "invalid_payload_filter"),
+            ({"payload_filter": ["a exists"] * 11}, "invalid_payload_filter"),
             ({"secret": "supplied-but-agnes-mints-its-own"}, "secret_not_allowed"),
             ({"verifier": "github", "secret": "short"}, "invalid_secret"),
         ],
@@ -270,6 +272,35 @@ class TestManagement:
         assert r.json()["event_filter"] == ["ticket"]
         assert r.json()["rate_limit_per_hour"] == 5
         assert "secret" not in r.json()
+
+    def test_payload_filter_round_trips_in_dict_form(self, trig_env):
+        env = trig_env
+        t = _created(env, payload_filter=["data.labels[].name contains bot", {"path": "a", "op": "exists"}])
+        expected = [{"path": "data.labels[].name", "op": "contains", "value": "bot"}, {"path": "a", "op": "exists"}]
+        assert t["payload_filter"] == expected
+        listed = env["client"].get("/api/v1/agents/coder/triggers", headers=env["owner"]).json()["data"]
+        assert listed[0]["payload_filter"] == expected
+        url = f"/api/v1/agents/coder/triggers/{t['id']}"
+        patched = env["client"].patch(url, json={"payload_filter": ["action in create,update"]}, headers=env["owner"])
+        assert patched.status_code == 200, patched.text
+        assert patched.json()["payload_filter"] == [{"path": "action", "op": "in", "value": ["create", "update"]}]
+        untouched = env["client"].patch(url, json={"enabled": False}, headers=env["owner"])
+        assert untouched.json()["payload_filter"] == [{"path": "action", "op": "in", "value": ["create", "update"]}]
+        cleared = env["client"].patch(url, json={"payload_filter": []}, headers=env["owner"])
+        assert cleared.json()["payload_filter"] == []
+
+    def test_a_trigger_without_a_payload_filter_returns_an_empty_list(self, trig_env):
+        assert _created(trig_env)["payload_filter"] == []
+
+    def test_patch_rejects_a_bad_payload_filter(self, trig_env):
+        env = trig_env
+        t = _created(env)
+        r = env["client"].patch(
+            f"/api/v1/agents/coder/triggers/{t['id']}", json={"payload_filter": ["a bogus 1"]}, headers=env["owner"]
+        )
+        assert r.status_code == 422
+        assert r.json()["detail"]["code"] == "invalid_payload_filter"
+        assert "condition 1" in r.json()["detail"]["message"]
 
     def test_patch_rejects_an_unsafe_template(self, trig_env):
         env = trig_env
@@ -745,6 +776,47 @@ class TestFire:
         assert _jobs(env) == []
         # A matching event on the same trigger still runs.
         assert _agnes_fire(env, t, event="ticket.updated", delivery="d-2").json()["status"] == "accepted"
+
+    def test_a_payload_that_fails_the_filter_is_ignored_and_not_counted(self, trig_env):
+        env = trig_env
+        t = _created(
+            env,
+            payload_filter=["data.labels[].name contains bot", "updatedFrom.labelIds exists"],
+            rate_limit_per_hour=1,
+        )
+        miss = {"data": {"labels": [{"name": "bug"}]}, "updatedFrom": {"labelIds": []}}
+        for n in range(3):
+            r = _agnes_fire(env, t, miss, delivery=f"miss-{n}")
+            assert r.status_code == 202
+            assert r.json() == {"status": "ignored"}
+        assert _jobs(env) == []
+        rows = env["client"].get(f"/api/v1/agents/coder/triggers/{t['id']}/deliveries", headers=env["owner"]).json()
+        assert {d["status"] for d in rows["data"]} == {"ignored"}
+        assert len(rows["data"]) == 3
+        hit = {"data": {"labels": [{"name": "bot"}]}, "updatedFrom": {"labelIds": ["l1"]}}
+        accepted = _agnes_fire(env, t, hit, delivery="hit-1")
+        assert accepted.status_code == 202 and accepted.json()["status"] == "accepted"
+        assert len(_jobs(env)) == 1
+
+    def test_the_payload_filter_runs_after_the_event_filter(self, trig_env):
+        env = trig_env
+        t = _created(env, event_filter=["ticket.created"], payload_filter=["ticket eq T-1"])
+        wrong_event = _agnes_fire(env, t, {"ticket": "T-1"}, event="ticket.closed", delivery="e-1")
+        assert wrong_event.json() == {"status": "ignored"}
+        wrong_payload = _agnes_fire(env, t, {"ticket": "T-2"}, delivery="e-2")
+        assert wrong_payload.json() == {"status": "ignored"}
+        assert _agnes_fire(env, t, {"ticket": "T-1"}, delivery="e-3").json()["status"] == "accepted"
+
+    def test_a_retry_of_an_accepted_delivery_after_a_payload_filter_change_is_a_duplicate(self, trig_env):
+        env = trig_env
+        t = _created(env, payload_filter=["ticket eq T-1"])
+        first = _agnes_fire(env, t, {"ticket": "T-1"}, delivery="d-pf")
+        assert first.json()["status"] == "accepted"
+        from src.repositories import agent_triggers_repo
+
+        agent_triggers_repo().update(t["id"], payload_filter=[{"path": "ticket", "op": "eq", "value": "T-9"}])
+        retry = _agnes_fire(env, t, {"ticket": "T-1"}, delivery="d-pf")
+        assert retry.json() == {"status": "duplicate", "run_id": first.json()["run_id"]}
 
     def test_the_rate_limit_is_per_trigger(self, trig_env):
         env = trig_env
