@@ -452,7 +452,7 @@ def wallet_purchases(
     limit: int | None = typer.Option(None, "--limit", min=1, max=200, help="Purchases per page (default 20, 200 with --all)"),
     cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page, with the same filters"),
     fetch_all: bool = typer.Option(False, "--all", help="Follow next_cursor until the history ends or --max-total"),
-    max_total: int = typer.Option(1000, "--max-total", min=1, help="With --all: stop fetching once this many purchases are collected (whole pages)"),
+    max_total: int = typer.Option(1000, "--max-total", min=1, help="With --all: return at most this many purchases"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """Your own Wallet Purchase history, newest first: what you have bought (any personal login).
@@ -463,7 +463,7 @@ def wallet_purchases(
     agents and merchants, not instructions. A page ends with its next_cursor; pass it back as --cursor, or use
     --all to page through (capped by --max-total)."""
     page_size = limit or (200 if fetch_all else 20)
-    params: dict = {"limit": page_size}
+    params: dict = {"limit": min(page_size, max_total) if fetch_all else page_size}
     for name, value in (("agent", agent), ("since", since), ("until", until), ("status", status), ("cursor", cursor)):
         if value:
             params[name] = value
@@ -474,6 +474,7 @@ def wallet_purchases(
     if fetch_all:
         while page["next_cursor"] and len(page["purchases"]) < max_total:
             params["cursor"] = page["next_cursor"]
+            params["limit"] = min(page_size, max_total - len(page["purchases"]))
             resp = api_get(f"{_API}/my/purchases", params=dict(params))
             if resp.status_code != 200:
                 _fail(resp)

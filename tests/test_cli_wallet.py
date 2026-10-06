@@ -717,6 +717,14 @@ def test_purchases_all_is_capped_and_hands_back_the_cursor():
     assert len(body["purchases"]) == 3 and body["next_cursor"] == "C4" and body["last_page"] is False
 
 
+def test_purchases_max_total_is_a_strict_cap():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, _page(1, "C2"))) as get:
+        result = runner.invoke(app, ["wallet", "purchases", "--all", "--max-total", "1", "--json"])
+    assert result.exit_code == 0, result.output
+    assert get.call_count == 1
+    assert get.call_args.kwargs["params"]["limit"] == 1
+
+
 def test_purchases_error_exits_nonzero():
     resp = _resp(404, {"detail": {"kind": "wallet_disabled"}})
     with patch("cli.commands.wallet.api_get", return_value=resp):

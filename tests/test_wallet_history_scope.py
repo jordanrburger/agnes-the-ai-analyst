@@ -95,7 +95,7 @@ def test_secret_looking_path_segments_are_redacted(path):
     assert "sk_live" not in out and "Ab3dEf6h" not in out and "9f8e7d6c" not in out
     assert "abc" not in out and "1234" not in out
     assert "…" in out
-    assert out.endswith("/data") or out.endswith("/x")
+    assert out.endswith(("/data", "/x"))
 
 
 @pytest.mark.parametrize(
@@ -104,3 +104,14 @@ def test_secret_looking_path_segments_are_redacted(path):
 )
 def test_ordinary_paths_are_unchanged(path):
     assert safe_resource_url("https://m.example" + path) == "https://m.example" + path
+
+
+def test_local_dev_seeded_user_without_a_token_reads_own_history(monkeypatch):
+    monkeypatch.setattr("app.api.wallet_history.is_local_dev_mode", lambda: True)
+    scope = resolve_history_scope(_request(None), USER)
+    assert scope.agent_id is None and scope.funding_user_id == "owner1"
+
+
+def test_local_dev_mode_does_not_lift_a_connector_token(monkeypatch):
+    monkeypatch.setattr("app.api.wallet_history.is_local_dev_mode", lambda: True)
+    assert _refused(_request({"typ": "session", "scope": "mcp-oauth"})) == "wallet_history_not_available"
