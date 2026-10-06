@@ -298,6 +298,7 @@ def gateway(monkeypatch, tmp_path):
     monkeypatch.setenv("KAI_SANDBOX_IMAGE", IMAGE)
     monkeypatch.setenv("KAI_SANDBOX_NETWORK", NETWORK)
     monkeypatch.setenv("KAI_SANDBOX_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("STATE_DIR", str(tmp_path / "app-state"))
     monkeypatch.setenv("KAI_SANDBOX_READY_TIMEOUT_S", "3")
     monkeypatch.setenv("KAI_SANDBOX_PROXY_READY_TIMEOUT_S", "3")
     monkeypatch.setenv("KAI_SANDBOX_ENVD_PORT", str(envd.port))
@@ -1086,6 +1087,7 @@ def test_readyz_names_what_a_create_needs(gateway, monkeypatch):
     assert r.status_code == 200 and r.json() == {
         "ready": True,
         "checks": {"api_key": True, "image": True, "network": True},
+        "sandboxes": {"running": 0, "paused": 0, "max_total": gw.DEFAULT_MAX_TOTAL_SANDBOXES},
     }
     fake.networks.names.clear()
     monkeypatch.setenv("KAI_SANDBOX_IMAGE", "")
@@ -1651,3 +1653,183 @@ def test_the_entrypoint_keeps_uvicorn_from_reconfiguring_logging(monkeypatch):
     monkeypatch.setattr(entrypoint.uvicorn, "run", lambda app, **kw: calls.append(kw))
     entrypoint.main()
     assert calls == [{"host": "0.0.0.0", "port": 8600, "log_config": None}]
+
+
+def _set_cap(tmp_path, value):
+    state = tmp_path / "app-state"
+    state.mkdir(exist_ok=True)
+    (state / "instance.yaml").write_text(f"chat:\n  kai_max_total_sandboxes: {value}\n")
+
+
+def _create_paused(client, fake, paused_at):
+    sid = _create(client, timeout=1).json()["sandboxID"]
+    _run(gw.reap_once(paused_at))
+    assert fake.containers.by_name["agnes-kaisbx-" + sid].status == "paused"
+    return sid
+
+
+def _names(fake):
+    return set(fake.containers.by_name)
+
+
+def test_default_cap_matches_the_chat_config_default():
+    from app.chat.config import ChatConfig
+
+    assert gw.DEFAULT_MAX_TOTAL_SANDBOXES == ChatConfig().kai_max_total_sandboxes
+
+
+def test_cap_reads_the_shared_overlay_on_every_call_without_a_restart(gateway, tmp_path):
+    assert gw._cfg().max_total_sandboxes == gw.DEFAULT_MAX_TOTAL_SANDBOXES
+    _set_cap(tmp_path, 5)
+    assert gw._cfg().max_total_sandboxes == 5
+    _set_cap(tmp_path, 12)
+    assert gw._cfg().max_total_sandboxes == 12
+    _set_cap(tmp_path, 0)
+    assert gw._cfg().max_total_sandboxes == 0
+
+
+@pytest.mark.parametrize("raw", ["-1", "'many'", "true", "[1]", "3.5", "null"])
+def test_a_malformed_cap_falls_back_to_the_default(gateway, tmp_path, raw):
+    _set_cap(tmp_path, raw)
+    assert gw._cfg().max_total_sandboxes == gw.DEFAULT_MAX_TOTAL_SANDBOXES
+
+
+def test_an_unreadable_overlay_keeps_the_last_good_cap(gateway, tmp_path):
+    _set_cap(tmp_path, 7)
+    assert gw._cfg().max_total_sandboxes == 7
+    (tmp_path / "app-state" / "instance.yaml").write_text("chat: [unclosed\n  - : :")
+    assert gw._cfg().max_total_sandboxes == 7
+    (tmp_path / "app-state" / "instance.yaml").unlink()
+    assert gw._cfg().max_total_sandboxes == gw.DEFAULT_MAX_TOTAL_SANDBOXES
+
+
+def test_create_at_the_cap_evicts_the_least_recently_paused_sandbox(gateway, tmp_path, shared_credentials):
+    client, fake, _envd, state_dir = gateway
+    _set_cap(tmp_path, 3)
+    now = time.time()
+    oldest = _create_paused(client, fake, now + 10)
+    middle = _create_paused(client, fake, now + 20)
+    newest = _create_paused(client, fake, now + 30)
+
+    r = _create(client)
+    assert r.status_code == 201, r.text
+    fresh = r.json()["sandboxID"]
+
+    assert _names(fake) == {"agnes-kaisbx-" + s for s in (middle, newest, fresh)}
+    assert not (state_dir / f"{oldest}.json").exists()
+    assert client.post(f"/e2b/sandboxes/{oldest}/connect", headers=AUTH).status_code == 404
+    assert client.get(f"/e2b/sandboxes/{middle}", headers=AUTH).json()["state"] == "paused"
+
+
+def test_a_running_sandbox_is_never_evicted_and_a_full_host_refuses_the_create(gateway, tmp_path, shared_credentials):
+    client, fake, *_ = gateway
+    _set_cap(tmp_path, 2)
+    first = _create(client).json()["sandboxID"]
+    second = _create(client).json()["sandboxID"]
+
+    r = _create(client)
+    assert r.status_code == 503
+    assert r.json()["code"] == 503 and "capacity" in r.json()["message"]
+    assert _names(fake) == {"agnes-kaisbx-" + first, "agnes-kaisbx-" + second}
+    assert len(fake.containers.run_calls) == 2
+    assert all(c.status == "running" and not c.removed for c in fake.containers.by_name.values())
+
+
+def test_eviction_skips_running_sandboxes_and_takes_paused_ones_oldest_first(gateway, tmp_path, shared_credentials):
+    client, fake, *_ = gateway
+    _set_cap(tmp_path, 3)
+    now = time.time()
+    _create_paused(client, fake, now + 10)
+    running = _create(client).json()["sandboxID"]
+    new_paused = _create_paused(client, fake, now + 30)
+
+    d = _create(client).json()["sandboxID"]
+    assert _names(fake) == {"agnes-kaisbx-" + s for s in (running, new_paused, d)}
+    e = _create(client).json()["sandboxID"]
+    assert _names(fake) == {"agnes-kaisbx-" + s for s in (running, d, e)}
+    assert _create(client).status_code == 503
+
+
+def test_resuming_a_paused_sandbox_at_the_cap_evicts_nothing(gateway, tmp_path, shared_credentials):
+    client, fake, *_ = gateway
+    _set_cap(tmp_path, 2)
+    now = time.time()
+    paused = _create_paused(client, fake, now + 10)
+    other = _create(client).json()["sandboxID"]
+
+    r = client.post(f"/e2b/sandboxes/{paused}/connect", json={"timeout": 3600}, headers=AUTH)
+    assert r.status_code == 201 and r.json()["state"] == "running"
+    assert _names(fake) == {"agnes-kaisbx-" + paused, "agnes-kaisbx-" + other}
+
+
+def test_the_reaper_trims_paused_sandboxes_down_to_a_lowered_cap(gateway, tmp_path):
+    client, fake, *_ = gateway
+    now = time.time()
+    ids = [_create_paused(client, fake, now + 10 * (i + 1)) for i in range(4)]
+    _set_cap(tmp_path, 2)
+
+    _run(gw.reap_once(now + 100))
+
+    assert _names(fake) == {"agnes-kaisbx-" + s for s in ids[2:]}
+
+
+def test_the_reaper_never_trims_a_running_sandbox(gateway, tmp_path):
+    client, fake, *_ = gateway
+    running = [_create(client).json()["sandboxID"] for _ in range(3)]
+    _set_cap(tmp_path, 1)
+
+    _run(gw.reap_once())
+
+    assert _names(fake) == {"agnes-kaisbx-" + s for s in running}
+
+
+def test_a_cap_of_zero_disables_the_limit(gateway, tmp_path):
+    client, fake, *_ = gateway
+    _set_cap(tmp_path, 0)
+    for _ in range(4):
+        assert _create(client).status_code == 201
+    _run(gw.reap_once())
+    assert len(fake.containers.by_name) == 4
+
+
+def test_concurrent_creates_at_the_cap_do_not_overshoot_it(gateway, tmp_path, shared_credentials):
+    import httpx
+
+    from services.apps_runner import api
+
+    client, fake, *_ = gateway
+    _set_cap(tmp_path, 3)
+    now = time.time()
+    for i in range(3):
+        _create_paused(client, fake, now + 10 * (i + 1))
+
+    async def burst():
+        transport = httpx.ASGITransport(app=api.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://gw") as c:
+            body = {"templateID": "kai", "timeout": 3600, "metadata": {}}
+            return await asyncio.gather(*(c.post("/e2b/sandboxes", json=body, headers=AUTH) for _ in range(3)))
+
+    responses = _run(burst())
+
+    assert [r.status_code for r in responses] == [201, 201, 201]
+    assert len(fake.containers.by_name) == 3
+    assert all(c.status == "running" for c in fake.containers.by_name.values())
+
+
+def test_eviction_is_logged_with_the_sandbox_and_the_cap(gateway, tmp_path, caplog, shared_credentials):
+    client, fake, *_ = gateway
+    _set_cap(tmp_path, 1)
+    victim = _create_paused(client, fake, time.time() + 10)
+    with caplog.at_level(logging.INFO, logger=gw.logger.name):
+        assert _create(client).status_code == 201
+    assert any(
+        victim in r.getMessage() and "evicted" in r.getMessage() and "1" in r.getMessage() for r in caplog.records
+    )
+
+
+def test_readyz_reports_parked_and_running_counts_against_the_cap(gateway, tmp_path, shared_credentials):
+    client, fake, *_ = gateway
+    _set_cap(tmp_path, 9)
+    _create_paused(client, fake, time.time() + 10)
+    _create(client)
+    assert client.get("/e2b/readyz").json()["sandboxes"] == {"running": 1, "paused": 1, "max_total": 9}

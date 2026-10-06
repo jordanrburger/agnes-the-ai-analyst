@@ -123,6 +123,7 @@ REPORTED_TTL_S = 3600
 TLS_SERVER_NAME = "kai-sandbox.internal"
 STATE_RUNNING = "running"
 STATE_PAUSED = "paused"
+DEFAULT_MAX_TOTAL_SANDBOXES = 20
 _ACCESS_TOKEN_DOMAIN = b"kai-sandbox/envd-access/v1\x00docker\x00"
 
 _HOP_BY_HOP = frozenset(
@@ -179,6 +180,7 @@ class GatewayConfig:
     envd_port: int
     warm_pool: int
     spare_max_age_s: float
+    max_total_sandboxes: int = DEFAULT_MAX_TOTAL_SANDBOXES
     #: ``KAI_SANDBOX_IMAGES`` — template name -> image (agent execution
     #: profiles). Empty = every ``templateID`` is a label, as before.
     images: dict[str, str] = field(default_factory=dict)
@@ -234,8 +236,50 @@ def _env_images() -> dict[str, str]:
     return {str(k): v.strip() for k, v in value.items() if isinstance(v, str) and v.strip()}
 
 
+_overlay_cache: dict[str, Any] = {"path": None, "fingerprint": None, "data": {}}
+
+
+def _overlay_path() -> Path:
+    state = os.environ.get("STATE_DIR", "").strip()
+    base = Path(state) if state else Path(os.environ.get("DATA_DIR", "").strip() or "/data") / "state"
+    return base / "instance.yaml"
+
+
+def _overlay() -> dict[str, Any]:
+    import yaml  # type: ignore[import-untyped]
+
+    path = _overlay_path()
+    try:
+        stat = path.stat()
+    except OSError:
+        _overlay_cache.update(path=path, fingerprint=None, data={})
+        return {}
+    fingerprint = (stat.st_mtime_ns, stat.st_size)
+    if _overlay_cache["path"] == path and _overlay_cache["fingerprint"] == fingerprint:
+        return _overlay_cache["data"]
+    previous = _overlay_cache["data"] if _overlay_cache["path"] == path else {}
+    try:
+        parsed = yaml.safe_load(path.read_text()) or {}
+    except (OSError, yaml.YAMLError):
+        logger.warning("kai-sandbox: could not read %s; keeping the last good settings", path, exc_info=True)
+        _overlay_cache.update(path=path, fingerprint=fingerprint, data=previous)
+        return previous
+    data = parsed if isinstance(parsed, dict) else {}
+    _overlay_cache.update(path=path, fingerprint=fingerprint, data=data)
+    return data
+
+
+def _max_total_sandboxes() -> int:
+    section = _overlay().get("chat")
+    raw = section.get("kai_max_total_sandboxes") if isinstance(section, dict) else None
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return DEFAULT_MAX_TOTAL_SANDBOXES
+    return raw
+
+
 def _cfg() -> GatewayConfig:
     return GatewayConfig(
+        max_total_sandboxes=_max_total_sandboxes(),
         images=_env_images(),
         default_template=os.environ.get("KAI_SANDBOX_DEFAULT_TEMPLATE", "").strip() or "kai",
         api_key=os.environ.get("KAI_SANDBOX_GATEWAY_KEY", "").strip(),
@@ -345,10 +389,15 @@ _registry: dict[str, Sandbox] = {}
 _pool_lock_holder: dict[str, Any] = {"lock": None, "loop": None}
 
 
+_capacity_holder: dict[str, Any] = {"lock": None, "loop": None, "pending": 0}
+
+
 def reset_state() -> None:
     """Forget every in-memory record (tests; the files and containers stay)."""
     _registry.clear()
     _pool_lock_holder["lock"], _pool_lock_holder["loop"] = None, None
+    _capacity_holder.update(lock=None, loop=None, pending=0)
+    _overlay_cache.update(path=None, fingerprint=None, data={})
     _reset_pool_cache()
 
 
@@ -357,6 +406,13 @@ def _lock(rec: Sandbox) -> asyncio.Lock:
     if rec.lock is None or rec.lock_loop is not loop:
         rec.lock, rec.lock_loop = asyncio.Lock(), loop
     return rec.lock
+
+
+def _capacity_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    if _capacity_holder["lock"] is None or _capacity_holder["loop"] is not loop:
+        _capacity_holder["lock"], _capacity_holder["loop"] = asyncio.Lock(), loop
+    return _capacity_holder["lock"]
 
 
 def _pool_lock() -> asyncio.Lock:
@@ -1346,6 +1402,67 @@ def _remove_by_record(rec: Sandbox) -> None:
         _remove_container(container)
 
 
+class _Slot:
+    def __init__(self) -> None:
+        self.held = True
+
+    def release(self) -> None:
+        if self.held:
+            self.held = False
+            _capacity_holder["pending"] -= 1
+
+
+def _sandbox_counts() -> dict[str, int]:
+    states = [rec.state for rec in _registry.values()]
+    return {"running": states.count(STATE_RUNNING), "paused": states.count(STATE_PAUSED)}
+
+
+async def _evict_oldest_paused(cfg: GatewayConfig) -> bool:
+    paused = [rec for rec in _registry.values() if rec.state == STATE_PAUSED]
+    for rec in sorted(paused, key=lambda r: (r.paused_at if r.paused_at is not None else 0.0, r.created_at)):
+        try:
+            async with _lock(rec):
+                if rec.state != STATE_PAUSED or _registry.get(rec.id) is not rec:
+                    continue
+                paused_at = rec.paused_at
+                await asyncio.to_thread(_remove_by_record, rec)
+                _forget(cfg, rec.id)
+        except Exception:
+            logger.warning("kai-sandbox %s: capacity eviction failed", rec.id, exc_info=True)
+            continue
+        logger.info(
+            "kai-sandbox %s: evicted to stay within %d sandboxes (paused %.0f s)",
+            rec.id,
+            cfg.max_total_sandboxes,
+            time.time() - paused_at if paused_at is not None else 0,
+        )
+        return True
+    return False
+
+
+async def _admit_create(cfg: GatewayConfig) -> _Slot:
+    async with _capacity_lock():
+        cap = cfg.max_total_sandboxes
+        while cap > 0 and len(_registry) + _capacity_holder["pending"] >= cap:
+            if not await _evict_oldest_paused(cfg):
+                counts = _sandbox_counts()
+                raise _ApiError(
+                    503,
+                    f"sandbox capacity reached ({counts['running']} running, {counts['paused']} paused, "
+                    f"limit {cap}); no paused sandbox can be evicted",
+                )
+        _capacity_holder["pending"] += 1
+        return _Slot()
+
+
+async def _trim_to_cap(cfg: GatewayConfig) -> None:
+    async with _capacity_lock():
+        cap = cfg.max_total_sandboxes
+        while cap > 0 and len(_registry) + _capacity_holder["pending"] > cap:
+            if not await _evict_oldest_paused(cfg):
+                return
+
+
 # ---------------------------------------------------------------------------
 # Control plane
 # ---------------------------------------------------------------------------
@@ -1458,7 +1575,8 @@ async def readyz() -> JSONResponse:
         logger.warning("kai-sandbox readyz: the daemon did not answer a network listing", exc_info=True)
         checks["network"] = False
     ready = all(checks.values())
-    return JSONResponse({"ready": ready, "checks": checks}, status_code=200 if ready else 503)
+    sandboxes = {**_sandbox_counts(), "max_total": cfg.max_total_sandboxes}
+    return JSONResponse({"ready": ready, "checks": checks, "sandboxes": sandboxes}, status_code=200 if ready else 503)
 
 
 @gateway_app.post("/sandboxes")
@@ -1474,8 +1592,17 @@ async def create_sandbox(request: Request, x_api_key: str | None = Header(defaul
     # Refused BEFORE anything starts: an unknown template must not cost a
     # container (or a spare) on its way to a 400.
     image = _resolve_image(cfg, template_id)
-    is_default_image = image == cfg.image
+    slot = await _admit_create(cfg)
+    try:
+        return await _create_admitted(cfg, slot, image, template_id, timeout_s, metadata)
+    finally:
+        slot.release()
 
+
+async def _create_admitted(
+    cfg: GatewayConfig, slot: _Slot, image: str, template_id: str, timeout_s: int | None, metadata: dict[str, str]
+) -> JSONResponse:
+    is_default_image = image == cfg.image
     started = time.monotonic()
     # Spares are containers of the DEFAULT image, so only a default-image
     # create may adopt one; a mapped template always cold-starts its own.
@@ -1518,6 +1645,7 @@ async def create_sandbox(request: Request, x_api_key: str | None = Header(defaul
         _forget(cfg, sandbox_id)
         raise _ApiError(500, "failed to create sandbox") from None
     _registry[sandbox_id] = rec
+    slot.release()
     # Logged before the readiness wait below, as it always was: a create that
     # then sits for the full ready timeout must not be invisible while it does.
     # The duration is therefore time-to-registered-sandbox — for an adopted
@@ -1759,6 +1887,7 @@ async def reap_once(now: float | None = None) -> None:
                     logger.info("kai-sandbox %s: removed after %.0f days paused", rec.id, (now - rec.paused_at) / 86400)
         except Exception:
             logger.warning("kai-sandbox %s: reaper pass failed", rec.id, exc_info=True)
+    await _trim_to_cap(cfg)
 
 
 async def background_loop(interval_s: float = 5.0) -> None:

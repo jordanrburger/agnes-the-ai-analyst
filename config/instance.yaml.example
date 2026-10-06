@@ -1414,6 +1414,10 @@ chat:
   # docker_egress_proxy_url: "http://agnes-egress-proxy:3128"
   # Host-wide ceiling on live sandboxes, on top of concurrency_per_user.
   # docker_max_total_sandboxes: 10
+  # Instance-wide ceiling on the kai-agent provider's local sandboxes (running
+  # plus paused). Past it the least-recently-paused one is removed; running
+  # ones never are. 0 disables. Read live by the apps-runner sidecar.
+  # kai_max_total_sandboxes: 20
   # What happens when the last WebSocket disconnects (after the linger
   # window): pause (default) keeps the session resumable; kill tears the
   # sandbox down immediately.
