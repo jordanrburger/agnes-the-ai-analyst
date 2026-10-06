@@ -22,7 +22,10 @@ The translation, per turn (``user_msg`` stdin frame → one ``POST /api/chat``):
 
     engine SSE event (AI-SDK UI stream)      runner frame
     ---------------------------------------  ---------------------------------
+    (turn accepted, before the POST)         activity {kind: starting}
+    start                                    activity {kind: thinking}
     text-delta {delta}                       token {text}
+    tool-input-start {toolCallId, toolName}  activity {kind: tool_input, tool, tool_use_id}
     tool-input-available {toolCallId, ...}   tool_call {tool_use_id, tool, args}
     tool-approval-request {toolCallId}       approval_request {request_id, ...}
       ... for AskUserQuestion                question_request {questions, ...}
@@ -127,6 +130,8 @@ from app.chat.tool_approvals import KAI_HOST_MCP_SERVER
 from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
 
 logger = logging.getLogger(__name__)
+
+ACTIVITY_KINDS: tuple[str, ...] = ("starting", "thinking", "tool_input")
 
 #: ``sandbox_id`` namespace persisted via ``set_sandbox_ref`` — carries the
 #: chat id so ``resume()`` (which may receive an empty env on legacy paths)
@@ -627,7 +632,6 @@ class KaiEngineHandle:
         """
         get_task: asyncio.Task | None = None
         try:
-            self.stdout.feed_frame({"type": "runner_ready"})
             if self._fail_reason:
                 self._emit_fail_reason()
             while True:
@@ -1390,6 +1394,7 @@ class KaiEngineHandle:
                 # answer the user already cancelled.
                 self._finish_turn(state)
                 return
+            self.stdout.feed_frame({"type": "activity", "kind": "starting"})
             # One retry, for one cause. A 409 says the engine is holding a
             # turn for this chat — and it is never a turn of ours, because the
             # handle serializes its own (see `_pending_msgs`). It is an orphan
@@ -1651,7 +1656,9 @@ class KaiEngineHandle:
 
     def _translate(self, state: _TurnState, event: dict) -> None:
         etype = str(event.get("type", ""))
-        if etype == "text-delta":
+        if etype == "start":
+            self.stdout.feed_frame({"type": "activity", "kind": "thinking"})
+        elif etype == "text-delta":
             delta = str(event.get("delta", ""))
             if delta:
                 state.parts.setdefault(str(event.get("id", "")), []).append(delta)

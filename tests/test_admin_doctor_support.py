@@ -525,7 +525,7 @@ class TestSupportMirrorSection:
 
 
 class TestKaiSandboxesSection:
-    def _readyz(self, *, running, paused, max_total, api_key=True):
+    def _readyz(self, *, running, paused, max_total, api_key=True, stopped=None):
         import httpx
 
         return httpx.Response(
@@ -533,7 +533,12 @@ class TestKaiSandboxesSection:
             json={
                 "ready": True,
                 "checks": {"api_key": api_key, "image": True, "network": True},
-                "sandboxes": {"running": running, "paused": paused, "max_total": max_total},
+                "sandboxes": {
+                    "running": running,
+                    "paused": paused,
+                    "max_total": max_total,
+                    **({} if stopped is None else {"stopped": stopped}),
+                },
             },
             request=httpx.Request("GET", "http://apps-runner:8600/e2b/readyz"),
         )
@@ -552,7 +557,7 @@ class TestKaiSandboxesSection:
     def test_counts_below_the_cap_are_ok(self, seeded_app, monkeypatch):
         monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", "e2b_" + "a" * 40)
         section, get = self._section(seeded_app, self._readyz(running=2, paused=5, max_total=20))
-        assert section == {"status": "ok", "running": 2, "paused": 5, "max_total": 20}
+        assert section == {"status": "ok", "running": 2, "paused": 5, "stopped": 0, "max_total": 20}
         assert get.call_args.args[0].endswith("/e2b/readyz")
 
     def test_a_host_at_its_cap_is_a_warning(self, seeded_app, monkeypatch):
@@ -560,6 +565,12 @@ class TestKaiSandboxesSection:
         section, _ = self._section(seeded_app, self._readyz(running=3, paused=17, max_total=20))
         assert section["status"] == "warning"
         assert (section["running"], section["paused"], section["max_total"]) == (3, 17, 20)
+
+    def test_stopped_sandboxes_count_towards_the_cap(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", "e2b_" + "a" * 40)
+        section, _ = self._section(seeded_app, self._readyz(running=2, paused=3, stopped=15, max_total=20))
+        assert section["status"] == "warning"
+        assert section["stopped"] == 15
 
     def test_a_disabled_cap_is_never_a_warning(self, seeded_app, monkeypatch):
         monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", "e2b_" + "a" * 40)

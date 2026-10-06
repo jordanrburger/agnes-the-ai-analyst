@@ -32777,6 +32777,10 @@ export interface components {
             plugins?: string[] | null;
             /** Role */
             role?: string | null;
+            /** Sign In Modes */
+            sign_in_modes?: {
+                [key: string]: string;
+            } | null;
             /** Slug */
             slug?: string | null;
             /** Status */
@@ -38584,6 +38588,12 @@ export interface components {
              * @default false
              */
             mutating: boolean;
+            /**
+             * Sign In
+             * @default shared
+             * @enum {string}
+             */
+            sign_in: "shared" | "personal" | "personal_oauth";
             /** Source Id */
             source_id: string;
             /** Source Name */
@@ -42575,6 +42585,10 @@ export interface components {
             plugins_mode?: string | null;
             /** Role */
             role?: string | null;
+            /** Sign In Modes */
+            sign_in_modes?: {
+                [key: string]: string;
+            } | null;
             /** Slug */
             slug?: string | null;
             /** Status */

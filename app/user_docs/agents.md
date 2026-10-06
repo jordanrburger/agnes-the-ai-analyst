@@ -62,10 +62,10 @@ The configuration panel's sections:
 |---|---|
 | **Identity** | Role (one line), Instructions, Tone, Greeting and Name |
 | **Data & resources** | The data, memory and files it may reach |
-| **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups, and the agent uses the agent owner's login for that system |
+| **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups. Each connection says what it signs in with — one shared login, the agent's own token, or your own sign-in — and **Give the agent its own token** sets the token right there |
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Schedules** | Unattended runs on a cadence (see below) |
-| **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run |
+| **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens |
 | **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation |
 
 Try it in **Preview** before you finish. Preview is a real conversation with
@@ -171,10 +171,22 @@ everything under **Data & resources** as something the people you share it
 with may get answers from.
 
 The same goes for **Capabilities**: when someone chats with an agent you
-shared, its connections reach the tools you may use there — except a
-connection that signs in with your personal login. Those stay yours: the
-people you share the agent with neither see nor use them, unless you gave the
-agent a login of its own for that system under **Credentials**.
+shared, its connections reach the tools you may use there. A connection with
+one login for everyone works for them straight away. A connection where each
+person signs in with their own login offers three choices under
+**Capabilities**:
+
+- **Their own account** (the default): whoever chats with the agent signs in
+  themselves, and only if your admin lets them use that tool too. Someone who
+  has not connected their account yet is told where to do it.
+- **My account**: they act as you, so anything they change there
+  changes as you.
+- **Nobody else**: nobody but you gets that connection's tools in this agent.
+
+A token you gave the agent itself for a connection is the agent's own and
+works for everyone, whatever you choose. From the command line:
+`agnes agent sign-ins <agent> --mine <connection>`, `--only-me <connection>`
+or `--each-person <connection>`.
 
 ## Agent memory
 

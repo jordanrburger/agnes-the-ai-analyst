@@ -380,6 +380,14 @@
       "chrome": "app",
       "admin": false,
       "entity": "semantic_model"
+    },
+    {
+      "path": "/apps/detail/{slug}",
+      "spa": false,
+      "title": "Data app",
+      "chrome": "app",
+      "admin": false,
+      "entity": "data_app"
     }
   ]
 }

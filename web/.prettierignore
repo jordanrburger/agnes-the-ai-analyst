@@ -7,3 +7,4 @@ gates/pages.json
 src/routeTree.gen.ts
 src/api/schema.d.ts
 pnpm-lock.yaml
+storybook-static/
