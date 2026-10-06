@@ -1,6 +1,31 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
-import { connectionReason, errorMessage, oauthDiscoveryDetail, toDiscoveredTools } from './api'
+import {
+  connectionReason,
+  errorMessage,
+  mcpSourcesApi,
+  oauthDiscoveryDetail,
+  toDiscoveredTools,
+} from './api'
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('create', () => {
+  it('refuses a created source that came back without an id', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response('{}', { status: 201, headers: { 'Content-Type': 'application/json' } }),
+      ),
+    )
+    const sources = mcpSourcesApi(createApiClient('t', 'http://localhost'))
+    await expect(
+      sources.create({ name: 'fetch', url: 'https://mcp.example' } as never),
+    ).rejects.toThrow('did not return its id')
+  })
+})
 
 describe('connectionReason', () => {
   it.each([

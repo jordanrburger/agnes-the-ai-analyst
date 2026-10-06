@@ -104,7 +104,9 @@ export function mcpSourcesApi(api: ApiClient) {
       (await unwrap(api.GET('/api/admin/mcp-catalog'))).entries,
     create: async (body: CreateMCPSourceRequest): Promise<string> => {
       const created = asRecord(await unwrap(api.POST('/api/admin/mcp-sources', { body })))
-      return asString(created.id)
+      const id = asString(created.id)
+      if (!id) throw new Error('The server created the source but did not return its id.')
+      return id
     },
     setSecret: (source_id: string, value: string) =>
       unwrap(

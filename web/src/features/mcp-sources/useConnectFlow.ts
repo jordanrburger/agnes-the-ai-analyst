@@ -32,6 +32,7 @@ export type Notify = (message: string, kind: 'success' | 'error') => void
 
 export interface ConnectFlowDeps {
   client: McpSourcesApi
+  brand: string
   notify: Notify
   onChanged: () => Promise<unknown> | void
   onClose: () => void
@@ -54,7 +55,7 @@ function unfinishedNotice(phase: ConnectPhase): string | null {
   return null
 }
 
-export function useConnectFlow({ client, notify, onChanged, onClose }: ConnectFlowDeps) {
+export function useConnectFlow({ client, brand, notify, onChanged, onClose }: ConnectFlowDeps) {
   const [phase, setPhase] = useState<ConnectPhase>({ kind: 'browse' })
   const [error, setError] = useState<string | null>(null)
   const [errorLink, setErrorLink] = useState<ErrorLink | null>(null)
@@ -318,6 +319,7 @@ export function useConnectFlow({ client, notify, onChanged, onClose }: ConnectFl
         try {
           await client.registerTool(id, tool)
         } catch (e) {
+          if (stale()) return
           if (e instanceof ApiError && e.status === 409 && e.detail === 'tool_id_exists') {
             attempted += 1
             continue
@@ -334,7 +336,7 @@ export function useConnectFlow({ client, notify, onChanged, onClose }: ConnectFl
       }
       if (skipped.length === selected.length) {
         showError(
-          `None of the selected tools could be registered: ${skipped.join(', ')} use names Agnes reserves for its own tools.`,
+          `None of the selected tools could be registered: ${skipped.join(', ')} use names ${brand} reserves for its own tools.`,
         )
         return
       }
@@ -351,7 +353,7 @@ export function useConnectFlow({ client, notify, onChanged, onClose }: ConnectFl
         setProgress(null)
       }
     }
-  }, [busy, clearError, client, phase, selectedTools, showError, showResult])
+  }, [brand, busy, clearError, client, phase, selectedTools, showError, showResult])
 
   const grant = useCallback(async () => {
     const id = sourceId.current
@@ -383,7 +385,7 @@ export function useConnectFlow({ client, notify, onChanged, onClose }: ConnectFl
       }
       if (phase.skipped.length > 0) {
         lines.push(
-          `${phase.skipped.join(', ')} ${phase.skipped.length === 1 ? 'was' : 'were'} not registered because Agnes reserves ${phase.skipped.length === 1 ? 'that name' : 'those names'}.`,
+          `${phase.skipped.join(', ')} ${phase.skipped.length === 1 ? 'was' : 'were'} not registered because ${brand} reserves ${phase.skipped.length === 1 ? 'that name' : 'those names'}.`,
         )
       }
       await showResult(entry, id, `${entry.name} connected`, lines)
@@ -392,7 +394,7 @@ export function useConnectFlow({ client, notify, onChanged, onClose }: ConnectFl
     } finally {
       if (!stale()) setBusy(false)
     }
-  }, [busy, clearError, client, phase, selectedGroups, showError, showResult])
+  }, [brand, busy, clearError, client, phase, selectedGroups, showError, showResult])
 
   const skipGrant = useCallback(async () => {
     const id = sourceId.current

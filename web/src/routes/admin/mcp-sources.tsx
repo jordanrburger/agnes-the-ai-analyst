@@ -145,7 +145,7 @@ function MCPSourcesRoute() {
         matches: matchesFilter,
       }}
       primaryAction={
-        sources.data?.length === 0
+        sources.isPending || sources.data?.length === 0
           ? undefined
           : { label: '+ Connect an MCP server', onClick: openCatalog }
       }

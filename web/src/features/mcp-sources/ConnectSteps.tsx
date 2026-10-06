@@ -296,8 +296,8 @@ export function ResultStep({ entry, lines }: { entry: CatalogEntry; lines: strin
   return (
     <div className={STACK}>
       <StepHeading entry={entry}>{lines[0] ?? ''}</StepHeading>
-      {lines.slice(1).map((line) => (
-        <p key={line} style={NOTE}>
+      {lines.slice(1).map((line, i) => (
+        <p key={`${i}:${line}`} style={NOTE}>
           {line}
         </p>
       ))}
@@ -416,18 +416,31 @@ export function OAuthManual({ entry, detail, onSave }: OAuthManualProps) {
   )
 }
 
+const COPY_LABELS = {
+  idle: 'Copy',
+  copied: 'Copied',
+  failed: 'Copy failed, select the URL and copy it',
+} as const
+
 function RedirectUrl({ url }: { url: string }) {
-  const [copied, setCopied] = useState(false)
-  const copy = () => {
-    void navigator.clipboard?.writeText(url).then(() => setCopied(true))
+  const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const copyUrl = () => {
+    if (!navigator.clipboard) {
+      setCopy('failed')
+      return
+    }
+    navigator.clipboard.writeText(url).then(
+      () => setCopy('copied'),
+      () => setCopy('failed'),
+    )
   }
   return (
     <div className="tw:flex tw:flex-col tw:gap-1.5">
       <Label htmlFor="oauth-redirect-url">Redirect URL to give the app</Label>
       <div className="tw:flex tw:items-center tw:gap-2">
         <TextInput id="oauth-redirect-url" value={url} readOnly />
-        <Button type="button" variant="outline" onClick={copy}>
-          {copied ? 'Copied' : 'Copy'}
+        <Button type="button" variant="outline" onClick={copyUrl}>
+          {COPY_LABELS[copy]}
         </Button>
       </div>
     </div>

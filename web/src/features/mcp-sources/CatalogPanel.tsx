@@ -47,7 +47,7 @@ export function CatalogPanel({
   notify,
   onChanged,
 }: CatalogPanelProps) {
-  const flow = useConnectFlow({ client, notify, onChanged, onClose })
+  const flow = useConnectFlow({ client, brand, notify, onChanged, onClose })
   const { phase } = flow
   const [browse, setBrowse] = useState<BrowseState>(INITIAL_BROWSE)
   const bodyRef = useRef<HTMLDivElement>(null)

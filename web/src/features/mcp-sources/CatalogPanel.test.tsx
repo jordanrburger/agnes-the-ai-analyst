@@ -118,7 +118,7 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-function mount(client: Client, sources: MCPSource[] = []) {
+function mount(client: Client, sources: MCPSource[] = [], brand = 'Agnes') {
   const notify = vi.fn()
   const onClose = vi.fn()
   const onChanged = vi.fn(async () => undefined)
@@ -129,7 +129,7 @@ function mount(client: Client, sources: MCPSource[] = []) {
         open={open}
         onClose={onClose}
         client={client}
-        brand="Agnes"
+        brand={brand}
         sources={sources}
         notify={notify}
         onChanged={onChanged}
@@ -446,7 +446,7 @@ describe('connecting a server that needs no credentials', () => {
       ]),
       registerTool,
     })
-    mount(client)
+    mount(client, [], 'Acme')
     await openForm('Fetch')
     await click('Connect')
     await screen.findByText('Fetch: choose tools')
@@ -456,7 +456,7 @@ describe('connecting a server that needs no credentials', () => {
     await userEvent.click(await screen.findByRole('checkbox', { name: 'Everyone' }))
     await click('Grant access')
     expect(
-      await screen.findByText(/query was not registered because Agnes reserves/),
+      await screen.findByText(/query was not registered because Acme reserves/),
     ).toBeInTheDocument()
   })
 
@@ -677,6 +677,21 @@ describe('connecting a server that signs each person in with OAuth', () => {
       await click('Copy')
       expect(writeText).toHaveBeenCalledWith('https://agnes.example/api/mcp/oauth/callback')
       expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
+    })
+
+    it('says so when the browser refuses to copy the redirect URL', async () => {
+      const writeText = vi.fn(async () => {
+        throw new Error('denied')
+      })
+      vi.stubGlobal('navigator', { ...window.navigator, clipboard: { writeText } })
+      mount(failing())
+      await openForm('Linear')
+      await click('Set up sign-in')
+      await screen.findByText('Linear: enter OAuth client details')
+      await click('Copy')
+      expect(
+        await screen.findByRole('button', { name: 'Copy failed, select the URL and copy it' }),
+      ).toBeInTheDocument()
     })
 
     it('asks before throwing away what was typed when the panel is dismissed', async () => {
