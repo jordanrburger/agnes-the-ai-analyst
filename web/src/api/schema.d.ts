@@ -1973,6 +1973,16 @@ export interface paths {
          *     already the answer rather than a spinner over a fetch. Run history for one
          *     schedule loads on demand when a row is opened (`agent_schedules.js`), which
          *     is the only part that is worth a round trip.
+         *
+         *     A React build exists for this page (`web/src/routes/agents/schedules.tsx`)
+         *     but its `web/spa-routes.json` entry stays `spa: false`, so this Jinja
+         *     handler is still what answers `/agents/schedules` in production; the
+         *     `/_legacy` mirror above is the pre-flip parity target every other route in
+         *     the manifest already carries (`test_spa_role_parity.py` forces every
+         *     manifest entry to `spa: True` and diffs it against this same handler).
+         *     Redirect is an explicit 302, matching the SPA shell's own guard
+         *     (`GUARDS["agent_profiles"]`, `app/web/spa.py`) rather than
+         *     `RedirectResponse`'s 307 default, so the two twins' status codes agree.
          */
         get: operations["agents_activity_page_agents_schedules_get"];
         put?: never;
@@ -2947,6 +2957,32 @@ export interface paths {
          *     AI agents and the /setup wizard use this instead of manual file editing.
          */
         post: operations["configure_instance_api_admin_configure_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/content-systems/import-examples": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Content System Examples
+         * @description Publish the worked examples Agnes ships — one per document type plus the writing-style showcase.
+         *
+         *     Each becomes an artifact owned by the calling admin, visible to everyone on the instance. Idempotent:
+         *     an example whose newest version is the imported one is skipped, or updated when the shipped text
+         *     changed. An artifact that gained any later version is a conflict and is never touched. An interrupted
+         *     earlier import is completed rather than duplicated. A second import running at the same time answers
+         *     409 content_system_import_busy.
+         */
+        post: operations["import_content_system_examples_api_admin_content_systems_import_examples_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12595,6 +12631,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/access-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Access Requests
+         * @description Access requests for artifacts the caller owns; an Admin sees every
+         *     artifact's. Pending requests whose requester already has access, was
+         *     deactivated, or whose artifact is in the bin are left out.
+         */
+        get: operations["list_access_requests_api_artifacts_access_requests_get"];
+        put?: never;
+        /**
+         * Create Access Request
+         * @description Ask the owner of the artifact behind a share link for Reader access.
+         *
+         *     Answers `201` for a new request and `200` with the existing one when a
+         *     request from the caller is already pending. `404 not_found` when the link
+         *     is not current or the caller may not ask (nothing about the artifact is
+         *     revealed), `409 request_declined_recently` inside the 7-day cooldown after
+         *     a decline, `422 message_too_long` past 1000 characters, `429
+         *     quota_exceeded` past 150 requests a day.
+         */
+        post: operations["create_access_request_api_artifacts_access_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/access-requests/mine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Access Request State
+         * @description The caller's own state for a share link: `form` (may ask), `pending`,
+         *     `declined` (inside the cooldown) or `has_access` (with the `reader_url` to open). `404 not_found` when the
+         *     link is not current or the caller may not ask.
+         */
+        get: operations["my_access_request_state_api_artifacts_access_requests_mine_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/access-requests/{request_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Access Request
+         * @description Approve or decline the request (owner or Admin).
+         *
+         *     `approve` grants the requester Reader access: it adds one grant and keeps
+         *     every other. `decline` tells the requester once, neutrally, with no
+         *     reviewer identity. `404 not_found` for anyone who may not decide, `409
+         *     request_closed` when the request was already answered or is no longer
+         *     open, `409 audience_exceeded` when the artifact's audience rule forbids
+         *     the grant.
+         */
+        post: operations["decide_access_request_api_artifacts_access_requests__request_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/by-share/{share_id}": {
         parameters: {
             query?: never;
@@ -13720,6 +13838,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/broker/agnes-foundation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Agnes Foundation
+         * @description Forward the native sandbox's Streamable-HTTP MCP request to Agnes's foundation MCP server.
+         *
+         *     Gated on the ``foundation_mcp`` ticket scope, which no other broker route
+         *     accepts. The request runs as the chat's own identity (a restricted
+         *     ``AgentPrincipal`` for a scope-limited agent session) with every
+         *     ``require_admin`` route closed to it.
+         */
+        post: operations["agnes_foundation_api_broker_agnes_foundation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/broker/agnes-mcp": {
         parameters: {
             query?: never;
@@ -13892,8 +14035,8 @@ export interface paths {
          *     call.
          *
          *     Authorization is layered, not replaced: this route pins the slug to an app
-         *     the ticket's owner may reach, and the git surface then applies its own
-         *     owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
+         *     the session's user owns, admin or not, and the git surface then applies
+         *     its own owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
          *     (an app repo is a scaffold, not a monorepo); a genuinely large push is a
          *     reason to revisit, not a reason to stream today.
          */
@@ -13923,8 +14066,8 @@ export interface paths {
          *     call.
          *
          *     Authorization is layered, not replaced: this route pins the slug to an app
-         *     the ticket's owner may reach, and the git surface then applies its own
-         *     owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
+         *     the session's user owns, admin or not, and the git surface then applies
+         *     its own owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
          *     (an app repo is a scaffold, not a monorepo); a genuinely large push is a
          *     reason to revisit, not a reason to stream today.
          */
@@ -15865,9 +16008,9 @@ export interface paths {
         put?: never;
         /**
          * Check Draft
-         * @description Lint a Markdown draft against a content system's structure.
+         * @description Lint a Markdown draft against a content system: a document type's structure or a writing style's limits.
          *
-         *     Deterministic, no model. The result describes the Markdown source, never
+         *     The ref's kind picks the check; pass ``language`` for style checks. Deterministic, no model. The result describes the Markdown source, never
          *     the published artifact, and nothing about the draft is stored.
          */
         post: operations["check_draft_api_content_systems_check_post"];
@@ -28647,6 +28790,123 @@ export interface components {
             /** Next Offset */
             next_offset?: number | null;
         };
+        /** AccessRequestCreate */
+        AccessRequestCreate: {
+            /**
+             * Message
+             * @description Optional note for the owner, at most 1000 characters.
+             * @default
+             */
+            message: string;
+            /**
+             * Share Id
+             * @description The share id of the link that could not be opened.
+             */
+            share_id: string;
+        };
+        /** AccessRequestCreated */
+        AccessRequestCreated: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "declined" | "resolved" | "cancelled";
+        };
+        /** AccessRequestDecided */
+        AccessRequestDecided: {
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Decided At */
+            decided_at?: string | null;
+            /** Granted Level */
+            granted_level?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "declined" | "resolved" | "cancelled";
+        };
+        /** AccessRequestDecision */
+        AccessRequestDecision: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approve" | "decline";
+        };
+        /** AccessRequestItem */
+        AccessRequestItem: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Artifact Title */
+            artifact_title?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Decided At */
+            decided_at?: string | null;
+            /** Id */
+            id: string;
+            /** Message */
+            message: string;
+            requester: components["schemas"]["AccessRequester"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "declined" | "resolved" | "cancelled";
+        };
+        /** AccessRequestList */
+        AccessRequestList: {
+            /** Items */
+            items: components["schemas"]["AccessRequestItem"][];
+        };
+        /** AccessRequestMine */
+        AccessRequestMine: {
+            /** Reader Url */
+            reader_url?: string | null;
+            request?: components["schemas"]["AccessRequestRef"] | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "form" | "pending" | "declined" | "has_access";
+        };
+        /** AccessRequestRef */
+        AccessRequestRef: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+        };
+        /** AccessRequester */
+        AccessRequester: {
+            /** Email */
+            email?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+        };
         /** AccessSharing */
         AccessSharing: {
             /** Everyone */
@@ -29711,7 +29971,7 @@ export interface components {
             comments_visible?: boolean | null;
             /**
              * Content System
-             * @description The content system this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest.
+             * @description The content system this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. Must be a document type; a writing style goes in writing_style.
              */
             content_system?: string | null;
             /** Design System */
@@ -29742,6 +30002,11 @@ export interface components {
             title?: string | null;
             /** Visibility */
             visibility?: ("instance" | "public") | null;
+            /**
+             * Writing Style
+             * @description The writing style this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. Must be a writing style; a document type goes in content_system.
+             */
+            writing_style?: string | null;
         };
         /** ArtifactDataQuery */
         ArtifactDataQuery: {
@@ -29942,6 +30207,8 @@ export interface components {
             versions_url?: string | null;
             /** Visibility */
             visibility?: string | null;
+            /** Writing Style Ref */
+            writing_style_ref?: string | null;
         };
         /**
          * ArtifactDiffJson
@@ -30238,6 +30505,8 @@ export interface components {
             visibility?: string | null;
             /** Webhook Count */
             webhook_count?: number | null;
+            /** Writing Style Ref */
+            writing_style_ref?: string | null;
         };
         /** ArtifactListResponse */
         ArtifactListResponse: {
@@ -30382,6 +30651,8 @@ export interface components {
             versions_url?: string | null;
             /** Visibility */
             visibility?: string | null;
+            /** Writing Style Ref */
+            writing_style_ref?: string | null;
         };
         /** ArtifactOwnerUsage */
         ArtifactOwnerUsage: {
@@ -30692,6 +30963,10 @@ export interface components {
             summary_source?: string | null;
             /** Title */
             title?: string | null;
+            /** Writing Style Digest */
+            writing_style_digest?: string | null;
+            /** Writing Style Ref */
+            writing_style_ref?: string | null;
         };
         /**
          * ArtifactVersionPublished
@@ -30776,6 +31051,10 @@ export interface components {
             url?: string | null;
             /** Versions Url */
             versions_url?: string | null;
+            /** Writing Style Digest */
+            writing_style_digest?: string | null;
+            /** Writing Style Ref */
+            writing_style_ref?: string | null;
         };
         /** ArtifactVersionsResponse */
         ArtifactVersionsResponse: {
@@ -31792,18 +32071,26 @@ export interface components {
             code: string;
             /** Count */
             count?: number | null;
+            /** Kind */
+            kind?: string | null;
+            /** Limit */
+            limit?: number | null;
             /** Line */
             line?: number | null;
             /** Max Words */
             max_words?: number | null;
             /** Message */
             message: string;
+            /** Observed */
+            observed?: number | null;
             /** Phrase */
             phrase?: string | null;
             /** Section */
             section?: string | null;
             /** Severity */
             severity: string;
+            /** Suggestion */
+            suggestion?: string | null;
             /** Words */
             words?: number | null;
         };
@@ -31819,6 +32106,11 @@ export interface components {
              * @description Whether an earlier version of the document exists, when known.
              */
             has_earlier_version?: boolean | null;
+            /**
+             * Language
+             * @description ISO 639-1 language of the draft (e.g. 'en'); used by writing-style checks. Not detected automatically.
+             */
+            language?: string | null;
             /**
              * Markdown
              * @description The Markdown source of the draft.
@@ -31842,12 +32134,18 @@ export interface components {
             digest: string;
             /** Draft Sha256 */
             draft_sha256: string;
+            /** Effective Language */
+            effective_language?: string | null;
             /** Findings */
             findings: components["schemas"]["CheckFinding"][];
             /** Note */
             note: string;
             /** Notice */
             notice: string;
+            /** Segmenter Version */
+            segmenter_version?: number | null;
+            /** Skipped Checks */
+            skipped_checks?: string[] | null;
             /** Source */
             source: string;
             /** Status */
@@ -32316,6 +32614,8 @@ export interface components {
         ContentSystemDetail: {
             /** Brief */
             brief: string;
+            /** Content Kind */
+            content_kind: string;
             /** Digest */
             digest: string;
             /** Kind */
@@ -32334,7 +32634,10 @@ export interface components {
             purpose: string;
             /** Ref */
             ref: string;
-            /** Sections */
+            /**
+             * Sections
+             * @default []
+             */
             sections: components["schemas"]["ContentSystemSection"][];
             /** Title */
             title: string;
@@ -32364,6 +32667,29 @@ export interface components {
             /** When To Use */
             when_to_use?: string | null;
         };
+        /** ContentSystemImportExamplesResponse */
+        ContentSystemImportExamplesResponse: {
+            /**
+             * Conflicts
+             * @description Example slugs whose artifact has a later version or is trashed or final; left untouched.
+             */
+            conflicts?: string[];
+            /**
+             * Imported
+             * @description Example slugs published as new artifacts by this call.
+             */
+            imported: string[];
+            /**
+             * Skipped
+             * @description Example slugs already imported and unchanged.
+             */
+            skipped: string[];
+            /**
+             * Updated
+             * @description Example slugs whose artifact was still the imported version and got the shipped text as a new version.
+             */
+            updated?: string[];
+        };
         /** ContentSystemList */
         ContentSystemList: {
             /** Content Systems */
@@ -32380,6 +32706,8 @@ export interface components {
         };
         /** ContentSystemSummary */
         ContentSystemSummary: {
+            /** Content Kind */
+            content_kind: string;
             /** Digest */
             digest: string;
             /** Kind */
@@ -32392,7 +32720,10 @@ export interface components {
             purpose: string;
             /** Ref */
             ref: string;
-            /** Sections */
+            /**
+             * Sections
+             * @default []
+             */
             sections: components["schemas"]["ContentSystemSection"][];
             /** Title */
             title: string;
@@ -38796,6 +39127,8 @@ export interface components {
             title?: string | null;
             /** Visibility */
             visibility?: string | null;
+            /** Writing Style */
+            writing_style?: string | null;
         };
         /** PublishSessionFileBody */
         PublishSessionFileBody: {
@@ -38809,6 +39142,8 @@ export interface components {
             title?: string | null;
             /** Visibility */
             visibility?: string | null;
+            /** Writing Style */
+            writing_style?: string | null;
         };
         /** PublisherUpdateRequest */
         PublisherUpdateRequest: {
@@ -42738,7 +43073,7 @@ export interface components {
             base_version: number;
             /**
              * Content System
-             * @description The content system this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's content system (re-verified against its pinned digest); null removes it; a value replaces it.
+             * @description The content system this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's content system (re-verified against its pinned digest); null removes it; a value replaces it. Must be a document type.
              */
             content_system?: string | null;
             /**
@@ -42773,6 +43108,11 @@ export interface components {
             summary?: string | null;
             /** Title */
             title?: string | null;
+            /**
+             * Writing Style
+             * @description The writing style this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. Omitted keeps the base version's writing style (re-verified against its pinned digest); null removes it; a value replaces it. Must be a writing style.
+             */
+            writing_style?: string | null;
         };
         /** VisibilityUpdate */
         VisibilityUpdate: {
@@ -47997,6 +48337,58 @@ export interface operations {
             };
             /** @description Insufficient permissions */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_content_system_examples_api_admin_content_systems_import_examples_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentSystemImportExamplesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another import is running; retry shortly. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -66352,6 +66744,204 @@ export interface operations {
             };
         };
     };
+    list_access_requests_api_artifacts_access_requests_get: {
+        parameters: {
+            query?: {
+                /** @description Only requests for this artifact. */
+                artifact_id?: string | null;
+                status?: "pending" | "approved" | "declined" | "resolved" | "cancelled";
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequestList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_access_request_api_artifacts_access_requests_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessRequestCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequestCreated"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_access_request_state_api_artifacts_access_requests_mine_get: {
+        parameters: {
+            query: {
+                share_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequestMine"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_access_request_api_artifacts_access_requests__request_id__decision_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessRequestDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequestDecided"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     resolve_share_id_api_artifacts_by_share__share_id__get: {
         parameters: {
             query?: never;
@@ -69243,6 +69833,40 @@ export interface operations {
         };
     };
     agnes_api_api_broker_agnes_api_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    agnes_foundation_api_broker_agnes_foundation_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -72576,6 +73200,8 @@ export interface operations {
     list_content_systems_api_content_systems_get: {
         parameters: {
             query?: {
+                /** @description Only document types or only styles. */
+                kind?: string | null;
                 limit?: number;
                 offset?: number;
             };

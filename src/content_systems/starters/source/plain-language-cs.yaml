@@ -1,0 +1,46 @@
+payload:
+  schema: 1
+  kind: style
+  skill:
+    name: content-system-plain-language-cs
+    title: Srozumitelná čeština
+    description: Jasná, běžná čeština pro čtenáře, kteří nejsou odborníci na dané téma.
+  purpose: Aby čtenář text pochopil na první přečtení. Krátké věty, běžná slova, oslovení čtenáře a žádný žargon bez vysvětlení.
+  when_to_use: Oznámení, návody, shrnutí a každý text, který čtou lidé mimo odborný tým.
+  when_not_to_use: Odborná reference, kde záleží na přesných termínech víc než na přístupnosti.
+  languages: [cs]
+  sentence:
+    max_words_in_lists: 20
+    max_words_in_paragraphs: 25
+  paragraph:
+    max_sentences: 5
+  avoid:
+    - {text: "v případě, že", use: pokud}
+    - {text: za účelem, use: aby}
+    - {text: provést kontrolu, use: zkontrolovat}
+    - {text: nacházející se, use: který je}
+    - {text: v rámci, use: v}
+    - {text: "s ohledem na to, že", use: protože}
+    - {text: prostřednictvím, use: pomocí}
+    - {text: realizovat, use: udělat}
+    - {text: disponovat, use: mít}
+    - {text: v současné době, use: teď}
+  rules:
+    - Oslovuj čtenáře přímo a pojmenuj, kdo co dělá.
+    - Začni tím, co je pro čtenáře nejdůležitější.
+    - Používej běžná slova a odborný pojem vysvětli při prvním použití.
+    - Piš krátké věty a v odstavci drž jednu myšlenku.
+    - Dávej přednost slovesům před podstatnými jmény, třeba "rozhodnout" místo "učinit rozhodnutí".
+    - Řekni, co číslo znamená, ne jen kolik je.
+  examples:
+    - before: V případě, že dojde k prodlení datové sady, bude provedeno upozornění určených příjemců.
+      after: Pokud se datová sada opozdí, dostanou zprávu lidé ze seznamu.
+    - before: Za účelem ověření nastavení je nutné realizovat zkušební odeslání.
+      after: Nastavení ověříte zkušebním odesláním.
+    - before: Termín platí v rámci všech sledovaných datových sad.
+      after: Termín platí pro všechny sledované datové sady.
+  checklist:
+    - Fakta, čísla, podmínky a varování zůstávají po přepsání beze změny.
+    - Čtenář mimo tým textu porozumí bez pomoci.
+    - Každý odborný pojem je při prvním použití vysvětlen.
+    - Nejdůležitější sdělení je na začátku.

@@ -329,18 +329,25 @@
   }
 
   function contentSystemNote(preview) {
-    var cs = preview && preview.content_system;
+    return contentRefNote(preview && preview.content_system, "Content system");
+  }
+
+  function writingStyleNote(preview) {
+    return contentRefNote(preview && preview.writing_style, "Writing style");
+  }
+
+  function contentRefNote(cs, label) {
     if (!cs || typeof cs !== "object") { return null; }
     var next = typeof cs.new === "string" && cs.new ? cs.new : null;
     var removed = (typeof cs.base === "string" && cs.base) || (typeof cs.current === "string" && cs.current) || null;
     var unverified = cs.verified === false ? " It could not be verified here." : "";
     if (cs.change === "cleared") {
-      return removed ? "Content system: none — this version removes " + removed + "." : "Content system: none.";
+      return removed ? label + ": none — this version removes " + removed + "." : label + ": none.";
     }
     if (cs.change === "inherited") {
-      return next ? "Content system: " + next + " (kept from the base version)." + unverified : null;
+      return next ? label + ": " + next + " (kept from the base version)." + unverified : null;
     }
-    return next ? "Content system: " + next + "." + unverified : null;
+    return next ? label + ": " + next + "." + unverified : null;
   }
 
   function designSystemNote(preview) {
@@ -456,6 +463,7 @@
       queriesOmittedNote: queriesOmittedNote(preview),
       designSystemNote: designSystemNote(preview),
       contentSystemNote: contentSystemNote(preview),
+      writingStyleNote: writingStyleNote(preview),
       quoteContext: quoteContext(preview),
       markdownSource: markdownSource(preview),
       markdownSourceLabel: markdownSourceLabel(preview),
@@ -579,6 +587,7 @@
     // text nodes only (a name in an <h5>, the SQL in <pre><code>).
     if (d.designSystemNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.designSystemNote)); }
     if (d.contentSystemNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.contentSystemNote)); }
+    if (d.writingStyleNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.writingStyleNote)); }
     if (d.liveDataNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.liveDataNote)); }
     if (d.queries.length) {
       var queries = el(doc, "div", prefix + "-queries");
@@ -617,7 +626,7 @@
   var api = {
     describe: describe, headline: headline, sentence: sentence, changeSummary: changeSummary,
     truncatedNotice: truncatedNotice, fieldNotice: fieldNotice, liveDataNote: liveDataNote,
-    designSystemNote: designSystemNote, contentSystemNote: contentSystemNote, listing: listing, extras: extras, refusal: refusal, render: render,
+    designSystemNote: designSystemNote, contentSystemNote: contentSystemNote, writingStyleNote: writingStyleNote, listing: listing, extras: extras, refusal: refusal, render: render,
   };
   global.ArtifactApprovalPreview = api;
   if (typeof module === "object" && module && module.exports) { module.exports = api; }

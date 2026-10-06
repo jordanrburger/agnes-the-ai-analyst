@@ -436,6 +436,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v2/metadata-cache/refresh": "metadata_cache.refresh_table",
     # -- app.api.broker --------------------------------------------------------
     "POST /api/broker/agnes-api": "broker_admin_route_rejected",
+    "POST /api/broker/agnes-foundation": "broker_ticket_scope_mismatch",
     "POST /api/broker/agnes-mcp": "broker_admin_route_rejected",
     "POST /api/broker/anthropic": "broker_llm_auth_failure",
     "POST /api/broker/anthropic/{subpath:path}": "broker_llm_auth_failure",
@@ -961,6 +962,8 @@ POSTURE: dict[str, str] = {
     # text is the author's content and never enters params.
     "PATCH /api/artifacts/{artifact_id}/versions/{number}/summary": "artifact.version.summary.update",
     "POST /api/artifacts/{artifact_id}/versions/{number}/summary/suggest": "artifact.version.summary.suggest",
+    "POST /api/artifacts/access-requests": "artifact.access_request.create",
+    "POST /api/artifacts/access-requests/{request_id}/decision": "artifact.access_request.decide",
     "POST /api/artifacts/{artifact_id}/decisions": "artifact.decision.create",
     "PATCH /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.update",
     "DELETE /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.delete",
@@ -971,6 +974,7 @@ POSTURE: dict[str, str] = {
     "POST /api/design-systems/{ref}/versions": "design_system.version",
     "POST /api/design-systems/{ref}/fork": "design_system.fork",
     "POST /api/content-systems/check": "exempt:ui_support",
+    "POST /api/admin/content-systems/import-examples": "content_system.import_examples",
     # One bundle version of a design system, not the whole row -- no
     # separate cataloged action exists for that narrower scope, so it
     # shares "design_system.delete" with the whole-row DELETE above.
@@ -1952,6 +1956,7 @@ READ_POSTURE: dict[str, str] = {
     # The second tab on /agents — an HTML page reading the caller's own
     # schedules and their outcomes. Same posture as the builder beside it.
     "GET /agents/schedules": "exempt:ui_support",
+    "GET /_legacy/agents/schedules": "exempt:ui_support",
     "GET /apps": "exempt:ui_support",
     "GET /_legacy/apps": "exempt:ui_support",
     "GET /apps/detail/{slug}": "exempt:ui_support",
@@ -2091,6 +2096,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/comments": "artifact.read",
     "GET /api/artifacts/{artifact_id}/comments/mentionable": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.read",
+    "GET /api/artifacts/access-requests": "artifact.access_request.list",
+    "GET /api/artifacts/access-requests/mine": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/decisions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.read",
     # Turning a reader link's share id into the API id (same read gate).
@@ -2209,7 +2216,9 @@ READ_POSTURE: dict[str, str] = {
     # reasoning as every other page-backing list/lookup read above).
     "GET /artifacts": "exempt:ui_support",
     "GET /artifacts-preview": "exempt:ui_support",
+    "GET /artifacts-access": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
+    "GET /_legacy/artifacts/design-systems": "exempt:ui_support",
     "GET /artifacts/content-systems": "exempt:ui_support",
     "GET /artifacts/content-systems/{ref:path}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
@@ -2789,6 +2798,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "content_system_list": "exempt:ui_support",
     "content_system_get": "exempt:ui_support",
     "content_system_check": "exempt:ui_support",
+    "content_system_import_examples": "content_system.import_examples",
     "admin_artifacts_gc": "artifact.gc",
     # wave 2: live data, readership, webhooks, audience
     "artifact_data": "artifact.read",
@@ -2810,6 +2820,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_link_remove": "artifact.related.remove",
     "artifact_set_summary": "artifact.version.summary.update",
     "artifact_suggest_summary": "artifact.version.summary.suggest",
+    "artifact_access_requests": "artifact.access_request.list",
+    "artifact_access_request_decide": "artifact.access_request.decide",
     "artifact_decisions": "artifact.read",
     "artifact_decision_add": "artifact.decision.create",
     "artifact_decision_update": "artifact.decision.update",

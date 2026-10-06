@@ -2878,6 +2878,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "chat.docker_max_total_sandboxes ceiling still applies on top."
             ),
         },
+        "kai_max_total_sandboxes": {
+            "kind": "int",
+            "default": _chat_config_default("kai_max_total_sandboxes"),
+            "hint": (
+                "Instance-wide ceiling on the sandboxes the local sandbox gateway "
+                "(chat.provider kai-agent on the docker sandbox backend) keeps on "
+                "this host, running and paused together; each can hold up to its "
+                "memory limit (1 GB by default) even while paused. Creating one "
+                "past the ceiling removes the least-recently-paused sandbox "
+                "first, and its files with it; a running sandbox is never "
+                "removed, so when all of them are running the new chat is "
+                "refused. Lowering it trims the surplus within seconds. 0 "
+                "disables the ceiling. Read by the apps-runner sidecar on every "
+                "pass, so a save applies without a restart. Has no effect on the "
+                "E2B backend or the docker provider "
+                "(chat.docker_max_total_sandboxes)."
+            ),
+        },
     },
     "studio": {
         "enabled": {

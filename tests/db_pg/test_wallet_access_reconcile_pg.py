@@ -9,7 +9,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-import httpx
+import httpx2
 import pytest
 import sqlalchemy as sa
 from starlette.requests import Request
@@ -57,13 +57,13 @@ class BalanceApify(FakeApify):
         return Response(self.balance_body, status_code=self.balance_status, headers=self._headers("application/json"))
 
 
-class BrokenTransport(httpx.AsyncBaseTransport):
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError(f"refused {TOKEN}")
+class BrokenTransport(httpx2.AsyncBaseTransport):
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError(f"refused {TOKEN}")
 
 
 def _inner(fake=None):
-    return httpx.ASGITransport(app=fake or FakeApify(token=TOKEN))
+    return httpx2.ASGITransport(app=fake or FakeApify(token=TOKEN))
 
 
 def _reconcile(inner=None, now=None):
@@ -582,14 +582,14 @@ def _settings(monkeypatch, **overrides):
     monkeypatch.setattr("src.wallet.access_adapters.get_value", patched)
 
 
-class SlowTransport(httpx.AsyncBaseTransport):
+class SlowTransport(httpx2.AsyncBaseTransport):
     def __init__(self):
         self.calls = 0
 
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         self.calls += 1
         await asyncio.sleep(30)
-        return httpx.Response(200, content=b"{}")
+        return httpx2.Response(200, content=b"{}")
 
 
 def _activate_access(access_repo, cred, *, expires_in=timedelta(days=10), observed=None):
@@ -646,13 +646,13 @@ def test_access_budget_stops_slow_apify(repos, access_repo, monkeypatch):
     assert all(s in (None, "unknown") for s in statuses)
 
 
-class ThreadBlockingTransport(httpx.AsyncBaseTransport):
+class ThreadBlockingTransport(httpx2.AsyncBaseTransport):
     def __init__(self):
         self.release = threading.Event()
 
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         await asyncio.to_thread(self.release.wait, 20)
-        return httpx.Response(200, content=b"{}")
+        return httpx2.Response(200, content=b"{}")
 
 
 def test_access_budget_holds_when_a_thread_is_stuck(repos, access_repo, monkeypatch):

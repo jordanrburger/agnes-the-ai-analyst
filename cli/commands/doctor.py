@@ -448,6 +448,19 @@ def _render_markdown(bundle: dict) -> str:
             lines.append("- secrets: " + ", ".join(f"{name} from {src}" for name, src in sorted(sources.items())))
     lines.append("")
 
+    sandboxes = server.get("kai_sandboxes")
+    if sandboxes:
+        lines += ["### Local chat sandboxes", ""]
+        if "running" in sandboxes:
+            limit = sandboxes.get("max_total") or "none"
+            lines.append(
+                f"- [{_status_mark(sandboxes.get('status'))}] {sandboxes.get('running')} running, "
+                f"{sandboxes.get('paused')} paused (limit {limit})"
+            )
+        else:
+            lines.append(f"- [{_status_mark(sandboxes.get('status'))}] {sandboxes.get('detail', 'not reported')}")
+        lines.append("")
+
     secrets = server.get("secrets", {})
     lines += ["### Secrets (presence only — values are never collected)", ""]
     if isinstance(secrets, dict) and secrets and "status" not in secrets:

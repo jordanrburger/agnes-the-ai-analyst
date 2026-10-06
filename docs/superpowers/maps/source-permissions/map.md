@@ -78,6 +78,9 @@ source, failing closed. The spec is concrete enough for `superpowers:writing-pla
 - Migration and rollout for instances that run today in shared-identity mode.
 - Performance budget of per-user checks and per-user caches at fleet scale.
 
+- Reading BigQuery as a person whose IdP is not Google and who has no Google account
+  (Workforce Identity Federation): [ticket 22](issues/22-okta-workforce-identity-federation.md).
+
 ## Out of scope
 
 - Agnes as the **authoring** master of source permissions (policies are authored in
