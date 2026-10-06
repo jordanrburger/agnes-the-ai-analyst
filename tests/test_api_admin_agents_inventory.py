@@ -24,8 +24,18 @@ REPRESENTATIVE_ROW = {
     "owner_name": "Bo",
     "owner_state": "deactivated",
     "reach": {"kind": "narrowed", "knowledge": 2, "plugins": 1},
-    "shares": [{"group_id": "g-1", "group": "Everyone", "requirement": "available"}],
+    "shares": [
+        {
+            "group_id": "g-1",
+            "group": "Everyone",
+            "requirement": "available",
+            "granted_by": None,
+            "granted_at": None,
+            "source": None,
+        }
+    ],
     "shares_known": True,
+    "pending_shares": [],
     "live_tokens": 2,
     "tokens_known": True,
     "updated_at": "2026-09-01 10:00:00",

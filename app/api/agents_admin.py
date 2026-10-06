@@ -33,7 +33,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import exc as sa_exc
 
-from app.agents_model import build_agent_card, may_manage_agent
+from app.agents_model import build_agent_card, may_manage_agent, sharing_summaries
 from app.auth.access import is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.jwt import create_access_token
@@ -41,6 +41,7 @@ from app.auth_context import AuthContext, build_auth_context
 from app.chat.agent_display import initials as agent_initials
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
+from app.services.library_sharing import withdraw_pending_shares
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
 from src.repositories import (
@@ -764,19 +765,28 @@ async def list_agents(
     # block, so a PAT caller's cards agree with each other on why they can't
     # manage an agent from here.
     auth = build_auth_context(user)
+    data = [
+        _serialize(
+            r,
+            scope_rows=scope_by_agent.get(r["id"], []),
+            prompt_bindings=bindings_by_agent,
+            uid=uid,
+            owner_names=owner_names,
+            auth=auth,
+            schedule_counts=schedules_by_agent,
+        )
+        for r in rows
+    ]
+    sharing = sharing_summaries(
+        [d["id"] for d in data if d.get("mine") and isinstance(d.get("card"), dict)],
+        actor_is_admin=auth.is_admin,
+        owner_id=uid,
+    )
+    for d in data:
+        if d["id"] in sharing:
+            d["card"]["sharing"] = sharing[d["id"]]
     return {
-        "data": [
-            _serialize(
-                r,
-                scope_rows=scope_by_agent.get(r["id"], []),
-                prompt_bindings=bindings_by_agent,
-                uid=uid,
-                owner_names=owner_names,
-                auth=auth,
-                schedule_counts=schedules_by_agent,
-            )
-            for r in rows
-        ],
+        "data": data,
         "has_more": False,
         "next_cursor": None,
     }
@@ -1089,6 +1099,7 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     this route.
     """
     _unbind_agent_prompt(agent_id)
+    withdraw_pending_shares(ResourceType.AGENT.value, agent_id)
     webhook_count = len(agent_webhooks_repo().list_for_agent(agent_id))
     if webhook_count:
         agent_webhooks_repo().delete_for_agent(agent_id)

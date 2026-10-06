@@ -32,9 +32,10 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
+from app.services.agent_share_notify import notify_decision
 from src.grant_scopes import EVERYONE, carrier_group_id
 from src.repositories import (
     agents_repo,
@@ -62,6 +63,7 @@ _DECISION_TO_STATUS = {"approve": "approved", "reject": "rejected"}
 
 class ShareRequestDecisionRequest(BaseModel):
     decision: str
+    note: Optional[str] = Field(default=None, max_length=500)
 
 
 class ShareRequestItem(BaseModel):
@@ -138,23 +140,27 @@ def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
 @router.get("", response_model=ShareRequestsListResponse)
 async def list_share_requests(
     status: Optional[str] = None,
+    resource_type: Optional[str] = None,
+    resource_id: Optional[str] = None,
     limit: int = 100,
     skip: int = 0,
     user: dict = Depends(require_admin),
 ):
-    """Comma-separated ``status`` (``pending``/``approved``/``rejected``),
+    """Comma-separated ``status`` (``pending``/``approved``/``rejected``/``withdrawn``),
     e.g. ``?status=pending``. Omitted returns every decision, newest first —
     the queue is also the audit trail of past approve/reject calls."""
     statuses: Optional[List[str]] = None
     if status:
         statuses = [s.strip() for s in status.split(",") if s.strip()]
-        invalid = [s for s in statuses if s not in ("pending", "approved", "rejected")]
+        invalid = [s for s in statuses if s not in ("pending", "approved", "rejected", "withdrawn")]
         if invalid:
             raise HTTPException(status_code=400, detail=f"invalid_status: {invalid}")
     limit = max(1, min(int(limit), 500))
     skip = max(0, int(skip))
 
-    items, total = share_requests_repo().list_for_admin(status=statuses, limit=limit, skip=skip)
+    items, total = share_requests_repo().list_for_admin(
+        status=statuses, resource_type=resource_type, resource_id=resource_id, limit=limit, skip=skip
+    )
     return {
         "data": [_serialize(r) for r in items],
         "total": total,
@@ -163,8 +169,8 @@ async def list_share_requests(
     }
 
 
-def _decide(request_id: str, *, decision: str, user: dict) -> Dict[str, Any]:
-    row = share_requests_repo().decide(request_id, status=decision, decided_by=user["id"])
+def _decide(request_id: str, *, decision: str, user: dict, note: Optional[str] = None) -> Dict[str, Any]:
+    row = share_requests_repo().decide(request_id, status=decision, decided_by=user["id"], note=note)
     if row is None:
         raise HTTPException(status_code=404, detail="share_request_not_found_or_already_decided")
 
@@ -190,8 +196,10 @@ def _decide(request_id: str, *, decision: str, user: dict) -> Dict[str, Any]:
             "resource_id": row["resource_id"],
             "requested_group_id": row["requested_group_id"],
             "requested_by": row["requested_by"],
+            "note": row.get("note"),
         },
     )
+    notify_decision(row)
     return _serialize(row)
 
 
@@ -206,4 +214,5 @@ async def decide_share_request(
             status_code=400,
             detail=f"invalid_decision: must be one of {sorted(_DECISIONS)}, got {payload.decision!r}",
         )
-    return _decide(request_id, decision=_DECISION_TO_STATUS[payload.decision], user=user)
+    note = (payload.note or "").strip() or None
+    return _decide(request_id, decision=_DECISION_TO_STATUS[payload.decision], user=user, note=note)

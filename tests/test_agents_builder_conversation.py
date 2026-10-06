@@ -371,9 +371,11 @@ class TestTheHeaderVerbsFollowTheAgentsLife:
     def test_an_existing_agent_gets_save_status_and_delete(self, markup):
         fn = re.search(r"function headActionsHtml\(a\) \{(.*?)\n  \}", markup, re.DOTALL)
         existing = fn.group(1).rsplit("return statusPill(a) +", 1)[-1]
-        for hook in ("data-ag-del", "data-ag-status", "data-ag-save"):
+        for hook in ("data-ag-build-menu", "data-ag-status", "data-ag-save", "shareButtonHtml(a)"):
             assert hook in existing, f"{hook} missing from the existing-agent header"
-        assert "Revert to draft" in existing
+        menu = re.search(r"function builderMenuActions\(a\) \{(.*?)\n  \}", markup, re.DOTALL).group(1)
+        assert "Revert to draft" in menu
+        assert "deleteAgent(a.id, { confirm: true })" in menu
 
     def test_save_is_dead_until_there_is_something_to_save(self, markup):
         fn = re.search(r"function headActionsHtml\(a\) \{(.*?)\n  \}", markup, re.DOTALL)

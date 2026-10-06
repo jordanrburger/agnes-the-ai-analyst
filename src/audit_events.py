@@ -1427,6 +1427,23 @@ CATALOG: dict[str, AuditEvent] = {
     "share_request.decide": AuditEvent(
         "share_request.decide", "mutation", "An admin approved or denied a pending share request."
     ),
+    "agent.share_removed": AuditEvent(
+        "agent.share_removed", "mutation", "A group lost access to an agent (owner, admin share, or Access page)."
+    ),
+    "share_request.approved": AuditEvent(
+        "share_request.approved", "mutation", "A request to share an agent with a group was approved."
+    ),
+    "share_request.rejected": AuditEvent(
+        "share_request.rejected", "mutation", "A request to share an agent with a group was declined."
+    ),
+    "share_request.acknowledged": AuditEvent(
+        "share_request.acknowledged", "mutation", "An owner saw that a request to share their agent was declined."
+    ),
+    "share_request.withdrawn": AuditEvent(
+        "share_request.withdrawn",
+        "mutation",
+        "An owner withdrew a share request before an admin decided it.",
+    ),
     "sharing.state_update": AuditEvent(
         "sharing.state_update", "mutation", "A resource's sharing state (which groups can see it) was updated."
     ),

@@ -39,7 +39,23 @@
    kind of thing the Library lists, and a second filter idiom in one product is
    one too many. See the FilterToolbar.init call in the script below. #}
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/share_dialog.css') }}">
 <style>
+  .ag-build-menu { display: inline-flex; }
+  .ag-build-menu .chat-rowmenu-btn { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; opacity: 1; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface); color: var(--ds-text-secondary); cursor: pointer; }
+  .ag-build-menu .chat-rowmenu-btn svg { width: 16px; height: 16px; }
+  .ag-build-menu .chat-rowmenu-btn:hover, .ag-build-menu .chat-rowmenu-btn[aria-expanded="true"] { background: var(--ds-surface-dim); color: var(--ds-text-primary); }
+  .ag-share-btn { position: relative; display: inline-flex; align-items: center; gap: 6px; }
+  .ag-share-btn .ui-ico { flex: 0 0 auto; }
+  .ag-share-btn__n { min-width: 18px; padding: 0 5px; border-radius: var(--ds-radius-pill); background: var(--ds-surface-sunken); color: var(--ds-text-secondary); font-size: 11.5px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+  .ag-share-btn.is-waiting::after, .ag-share-btn.is-declined::after { content: ""; position: absolute; top: 5px; left: 22px; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--ds-surface); }
+  .ag-share-btn.is-waiting::after { background: var(--ds-accent-warn-ink); }
+  .ag-share-btn.is-declined::after { background: var(--ds-accent-danger-ink); }
+  .ag-fact--share { position: relative; border: 0; background: none; padding: 2px 4px; margin: -2px -4px; border-radius: 6px; font: inherit; font-size: 12.5px; cursor: pointer; pointer-events: auto; }
+  .ag-fact--share:hover, .ag-fact--share:focus-visible { background: var(--ds-surface-sunken); color: var(--ds-text-primary); opacity: 1; }
+  .ag-fact--share.is-waiting::after, .ag-fact--share.is-declined::after { content: ""; position: absolute; top: 0; left: 13px; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--ds-surface); }
+  .ag-fact--share.is-waiting::after { background: var(--ds-accent-warn-ink); }
+  .ag-fact--share.is-declined::after { background: var(--ds-accent-danger-ink); }
   /* Non-interactive group heading inside the skill picker's branded menu —
      mirrors the native <optgroup label> the select itself still carries
      (ds_dropdown.js's item-scan is `[role="menuitemradio"]`, so a
@@ -340,6 +356,7 @@
 {# The card's "⋮" is the same row menu the chat list and the Activity table
    use — one component, so Delete sits behind the same control everywhere. #}
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
+<script src="{{ static_url('js/components/share_dialog.js') }}" defer></script>
 <script>
 (function () {
   'use strict';
@@ -672,6 +689,7 @@
       slot(c.tools, 'tools', 'tool', 'tools') +
       slot(c.schedules || 0, 'schedules', 'schedule', 'schedules');
     if (planned) out += slot(planned, 'planned', 'planned surface', 'planned surfaces');
+    out += sharingFactHtml(a);
     return '<span class="ag-facts">' + out + '</span>';
   }
 
@@ -699,6 +717,7 @@
   /* Rendered from the shared icon macro rather than hand-copied path data, so
      the builder's notice glyph cannot drift from the head's. */
   var WARN_SVG = {{ ico.icon('warning', 15) | tojson }};
+  var SHARE_ICON = {{ ico.icon('users', 14) | tojson }};
   var ATTENTION_BY_AGENT = (function () {
     try {
       var el = document.getElementById('ag-attention-data');
@@ -715,7 +734,8 @@
     knowledge: {{ ico.icon('database', 14) | tojson }},
     tools: {{ ico.icon('tools', 14) | tojson }},
     schedules: {{ ico.icon('clock', 14) | tojson }},
-    planned: {{ ico.icon('layers', 14) | tojson }}
+    planned: {{ ico.icon('layers', 14) | tojson }},
+    sharing: {{ ico.icon('users', 14) | tojson }}
   };
   function statusPill(a) {
     return cardOf(a).status === 'ready'
@@ -732,6 +752,73 @@
     var ownerName = cardOf(a).ownership.owner_name;
     return '<span class="ag-card-metaitem" title="Shared with you — only the owner can edit or delete it">' +
       (ownerName ? 'Owned by ' + esc(ownerName) : 'Shared with you') + '</span>';
+  }
+
+  function sharingSummary(a) {
+    var sh = cardOf(a).sharing;
+    if (!sh) return null;
+    var groups = sh.groups || [];
+    var pending = sh.pending || [];
+    var rejected = sh.rejected || [];
+    var shared = '';
+    if (sh.visibility === 'workspace') shared = 'Shared with everyone';
+    else if (groups.length === 1) shared = 'Shared with ' + groups[0];
+    else if (groups.length > 1) shared = 'Shared with ' + groups.length + ' groups';
+    var waiting = pending.length
+      ? (pending.length === 1 ? pending[0] : pending.length + ' groups') + ' waiting for approval'
+      : '';
+    var declined = rejected.length
+      ? (rejected.length === 1 ? rejected[0] : rejected.length + ' groups') + ' declined'
+      : '';
+    return { shared: shared, waiting: waiting, declined: declined, groups: groups, pending: pending, rejected: rejected };
+  }
+  function sharingTip(s) {
+    var parts = [];
+    parts.push(s.shared ? s.shared + '.' : 'Only you can use it.');
+    if (s.pending.length) parts.push('Waiting for approval: ' + s.pending.join(', ') + '.');
+    if (s.rejected.length) parts.push('Declined: ' + s.rejected.join(', ') + '. Open Share to see why.');
+    return parts.join(' ');
+  }
+  function sharingFactHtml(a) {
+    if (cardOf(a).ownership.kind !== 'mine') return '';
+    var s = sharingSummary(a);
+    if (!s) return '';
+    var n = cardOf(a).sharing.visibility === 'workspace' ? 'All' : String(s.groups.length);
+    var state = s.pending.length ? ' is-waiting' : (s.rejected.length ? ' is-declined' : '');
+    var tip = sharingTip(s) + ' Click to change.';
+    return '<button type="button" class="ag-fact ag-fact--share' + (s.shared ? '' : ' is-zero') + state + '" data-ag-share="' + esc(a.id) +
+      '" data-tip="' + esc(tip) + '" aria-label="' + esc('Sharing: ' + tip) + '">' +
+      FACT_ICONS.sharing + '<span class="ag-fact-n">' + esc(n) + '</span></button>';
+  }
+
+  function shareAgent(a, trigger) {
+    if (!a || !window.openShareDialog) return;
+    var sh = cardOf(a).sharing || {};
+    var note = 'People in these groups use this agent with your access, limited to what you attached to it. ' +
+      (sh.approval_required ? 'An admin approves each new group before it can use the agent. ' : '') +
+      'Untick every group to keep it to yourself.';
+    window.openShareDialog({
+      resourceType: 'agent',
+      resourceId: a.id,
+      title: agentName(a),
+      note: note,
+      trigger: trigger,
+      onSaved: function () { refreshSharing(); },
+      onDeclinesSeen: function () { refreshSharing(); },
+    });
+  }
+
+  function refreshSharing() {
+    fetch('/api/v1/agents', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (d) {
+        ((d && d.data) || []).forEach(function (fresh) {
+          if (!fresh.card) return;
+          agents.forEach(function (x) { if (x.id === fresh.id && x.card) x.card.sharing = fresh.card.sharing; });
+        });
+        if (currentId) syncHeaderState(); else renderList();
+      })
+      .catch(function (err) { console.error('agents: sharing refresh failed', err); });
   }
 
   /* The line under the name — IDENTITY, present only when something is not
@@ -955,12 +1042,19 @@
   }
 
   function wireCardMenus() {
-    if (!window.chatRowMenu) return;
+    if (!window.chatRowMenu) {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wireCardMenus, { once: true });
+      return;
+    }
     Array.prototype.forEach.call(listView.querySelectorAll('[data-ag-menu]'), function (slot) {
+      if (slot.firstChild) return;
       var id = slot.getAttribute('data-ag-menu');
       slot.appendChild(window.chatRowMenu.trigger({
         label: slot.getAttribute('data-ag-menu-name') || 'this agent',
         actions: [
+          { id: 'share', label: 'Share…', run: function () {
+            shareAgent(agents.filter(function (x) { return x.id === id; })[0], slot.querySelector('button'));
+          } },
           { id: 'delete', label: 'Delete', danger: true, run: function () { deleteAgent(id, { confirm: true }); } },
         ],
       }));
@@ -2970,11 +3064,7 @@
      There is deliberately no Delete — there is nothing yet to delete, and the
      way out is "← All agents", which discards the placeholder. Offering both
      would be two buttons for one outcome, one of them sounding permanent and
-     the other harmless.
-
-     Existing: Save, the status toggle, and Delete. "← All agents" leaves
-     without saving. Delete is the destructive one and stays furthest from
-     Save, which is the button being aimed at. */
+     the other harmless. */
   /* What Mark ready is waiting for, in the owner's words and from the same
      inputs the gate reads — so a dark button and its explanation cannot name
      different things. It used to be enabled always: a blank, roleless agent
@@ -2986,6 +3076,40 @@
     if (!(a.role || a.instructions || '').trim()) want.push('a role');
     if (!want.length) return '';
     return 'Needs ' + (want.length > 1 ? want.join(' and ') : want[0]) + ' before it can go in the agent picker.';
+  }
+
+  function shareButtonHtml(a) {
+    if (cardOf(a).ownership.kind !== 'mine') return '';
+    var s = sharingSummary(a) || { shared: '', groups: [], pending: [], rejected: [] };
+    var sh = cardOf(a).sharing || {};
+    var count = sh.visibility === 'workspace' ? 'All' : (s.groups.length ? String(s.groups.length) : '');
+    var state = s.pending.length ? ' is-waiting' : (s.rejected.length ? ' is-declined' : '');
+    var tip = sharingTip(s);
+    return '<button type="button" class="cc-btn ag-share-btn' + state + '" data-ag-share="' + esc(a.id) + '" data-tip="' + esc(tip) + '" aria-label="' + esc('Share. ' + tip) + '">' +
+      SHARE_ICON + 'Share' + (count ? '<span class="ag-share-btn__n">' + esc(count) + '</span>' : '') + '</button>';
+  }
+
+  function builderMenuActions(a) {
+    var actions = [];
+    if (a.status === 'ready') {
+      actions.push({ id: 'draft', label: 'Revert to draft', run: function () { toggleStatus(a); } });
+    }
+    if (cardOf(a).ownership.kind !== 'default') {
+      actions.push({ id: 'delete', label: 'Delete', danger: true, run: function () { deleteAgent(a.id, { confirm: true }); } });
+    }
+    return actions;
+  }
+  function wireBuilderMenu() {
+    var a = current();
+    var slot = document.querySelector('[data-ag-build-menu]');
+    if (!a || !slot || slot.firstChild || !window.chatRowMenu) return;
+    slot.appendChild(window.chatRowMenu.trigger({ label: agentName(a), actions: function () { return builderMenuActions(current()); } }));
+  }
+  function toggleStatus(a) {
+    if (saving) return;
+    a.status = a.status === 'ready' ? 'draft' : 'ready';
+    touch();
+    saveAgent().then(function () { renderBuilder(); });
   }
 
   function headActionsHtml(a) {
@@ -3010,10 +3134,9 @@
     if (cardOf(a).ownership.kind === 'shared') return statusPill(a) + ownedByHtml(a);
     return statusPill(a) +
       (dirty ? '<span class="ag-unsaved" title="Not saved yet">Unsaved changes</span>' : '') +
-      // Same reason as the list card: the default agent has no delete.
-      (cardOf(a).ownership.kind === 'default' ? '' : '<button type="button" class="cc-btn ag-del-btn" data-ag-del="' + esc(a.id) + '">Delete</button>') +
-      '<button type="button" class="cc-btn" data-ag-status' + markOff + '>' +
-        (a.status === 'ready' ? 'Revert to draft' : 'Mark ready') + '</button>' +
+      shareButtonHtml(a) +
+      (builderMenuActions(a).length ? '<span class="ag-build-menu" data-ag-build-menu></span>' : '') +
+      (a.status === 'ready' ? '' : '<button type="button" class="cc-btn" data-ag-status' + markOff + '>Mark ready</button>') +
       '<button type="button" class="cc-btn cc-btn--primary" data-ag-save' +
         (saving || !dirty ? ' disabled' : '') +
         // Which Save saves what: this one is the agent's own fields; the
@@ -3030,7 +3153,7 @@
   function syncHeaderState() {
     var a = current();
     var host = document.getElementById('ag-build-actions');
-    if (a && host) host.innerHTML = headActionsHtml(a);
+    if (a && host) { host.innerHTML = headActionsHtml(a); wireBuilderMenu(); }
   }
 
   function renderBuilder() {
@@ -3068,6 +3191,7 @@
     flagTouchedFields();
     scrollConvToEnd();
     renderPicker();
+    wireBuilderMenu();
   }
 
   /* The open tab's pane, and what it was drawn from. `mounted` names the
@@ -4267,7 +4391,7 @@
     // backdrop, not on the card inside it (which is a descendant, so a plain
     // closest() would swallow every click in the modal as a dismissal).
     if (picker && e.target.hasAttribute && e.target.hasAttribute('data-ag-pick-backdrop')) { closePicker(); return; }
-    var t = e.target.closest('[data-ag-new],[data-ag-restart],[data-ag-open],[data-ag-del],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-conn],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-sch-edit],[data-ag-sch-save],[data-ag-sch-cancel],[data-ag-sch-run],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop],[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve],[data-ag-attach],[data-ag-attach-rm],[data-ag-offer]');
+    var t = e.target.closest('[data-ag-new],[data-ag-restart],[data-ag-open],[data-ag-share],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-conn],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-sch-edit],[data-ag-sch-save],[data-ag-sch-cancel],[data-ag-sch-run],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop],[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve],[data-ag-attach],[data-ag-attach-rm],[data-ag-offer]');
     var tipOnCard = !t && e.target.closest('.ag-card [data-tip]');
     if (tipOnCard) t = tipOnCard.closest('.ag-card').querySelector('[data-ag-open]');
     if (!t) return;
@@ -4371,9 +4495,9 @@
       createAgent(null, tpl || null);
     } else if (t.hasAttribute('data-ag-tpl-close')) {
       closeTemplatePicker();
-    } else if (t.hasAttribute('data-ag-del')) {
+    } else if (t.hasAttribute('data-ag-share')) {
       e.stopPropagation();
-      deleteAgent(t.getAttribute('data-ag-del'), { confirm: true });
+      shareAgent(agents.filter(function (x) { return x.id === t.getAttribute('data-ag-share'); })[0], t);
     } else if (t.hasAttribute('data-ag-open')) {
       openBuilder(t.getAttribute('data-ag-open'));
     } else if (t.hasAttribute('data-ag-back')) {
@@ -4384,9 +4508,7 @@
       /* The status toggle is itself a decision worth committing, so it saves
          rather than leaving "Ready" on screen over a draft row on the server.
          On a new agent this is also what commits the placeholder. */
-      a.status = a.status === 'ready' ? 'draft' : 'ready';
-      touch();
-      saveAgent().then(function () { renderBuilder(); });
+      toggleStatus(a);
     } else if (t.hasAttribute('data-ag-toggle-sec')) {
       /* Toggle the class in place — do NOT re-render. Every section's body is
          always in the DOM (`.ag-sec.collapsed .ag-sec-body` merely hides it),

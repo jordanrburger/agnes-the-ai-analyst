@@ -624,37 +624,19 @@ class TestRailOptIn:
         assert "createAgent(null)" in text
 
     def test_agent_builder_has_delete_action(self, web_client, admin_cookie, monkeypatch):
-        """The builder can delete the agent it is configuring — previously the
-        only Delete lived on the list card, so the detail view was a dead end
-        for the one destructive action. It sits LEFT of the status button
-        (Mark ready / Back to draft), reuses the list's `data-ag-del` hook and
-        its DELETE /api/v1/agents/{id} handler, and — unlike the list card —
-        confirms first, because here it is one button away from a primary
-        action on the config the caller is looking at. The list card's Delete
-        has since moved behind its row menu and confirms too; both doors go
-        through one `deleteAgent`."""
         resp = web_client.get("/agents", cookies=admin_cookie)
         assert resp.status_code == 200
         text = resp.text
-        assert 'class="cc-btn ag-del-btn" data-ag-del=' in text
-        # Left of the status button, in the header branch that renders an
-        # EXISTING agent's actions. Scoped to that branch on purpose: the
-        # new-agent branch above it also mentions data-ag-status, so a
-        # whole-file index comparison measures source order, not screen order.
         fn = re.search(r"function headActionsHtml\(a\) \{(.*?)\n  \}", text, re.DOTALL)
         assert fn, "headActionsHtml not found"
         existing = fn.group(1).rsplit("return statusPill(a) +", 1)[-1]
-        assert existing.index('class="cc-btn ag-del-btn"') < existing.index("data-ag-status")
-        # Confirms, through the shared delete — the handler hands off rather
-        # than deleting by itself.
+        assert existing.index("data-ag-build-menu") < existing.index("data-ag-save")
+        menu = re.search(r"function builderMenuActions\(a\) \{(.*?)\n  \}", text, re.DOTALL)
+        assert menu, "builderMenuActions not found"
+        assert "deleteAgent(a.id, { confirm: true })" in menu.group(1)
+        assert "ownership.kind !== 'default'" in menu.group(1)
         assert "window.confirm(" in text
-        assert "deleteAgent(t.getAttribute('data-ag-del'), { confirm: true })" in text
-        # Delete is for an agent that EXISTS. A never-saved placeholder shows
-        # "Save as draft" instead and is discarded by leaving — offering both
-        # would be two buttons for one outcome.
         assert "if (isNewAgent) {" in text
-        # Deleting the open agent must clear the builder's editing state, or
-        # the next open compares against a dead row's baseline.
         assert "baseline = null; isNewAgent = false;" in text
 
     def test_agents_page_has_no_default_agent_card(self, web_client, admin_cookie, monkeypatch):

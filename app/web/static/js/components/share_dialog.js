@@ -139,6 +139,10 @@
       // but flagged, so the dialog never silently implies access exists.
       var pending = {};
       (out[1].pending_group_ids || []).forEach(function (g) { pending[g] = true; });
+      opts.pendingAtOpen = pending;
+      opts.grantedAtOpen = selected;
+      var declined = {};
+      (out[1].declined || []).forEach(function (d) { declined[d.group_id] = d; });
       // Artifacts only (spec §7): group_id -> "contribute"|"manage" ON
       // TOP OF the plain read grant above. `out[1].levels` is `null` for
       // every other resource type.
@@ -177,7 +181,7 @@
         } else if (pending[g.id]) {
           var pendingHint = document.createElement('span');
           pendingHint.className = 'share-dialog__grp-hint';
-          pendingHint.textContent = 'pending admin approval';
+          pendingHint.textContent = 'waiting for approval · untick to withdraw';
           label.appendChild(pendingHint);
         }
         // Artifacts: a level select next to the checkbox, above the
@@ -198,7 +202,10 @@
           label.appendChild(levelSelect);
         }
         els.groups.appendChild(label);
+        if (declined[g.id] && !cb.checked) els.groups.appendChild(declinedLine(declined[g.id]));
       });
+      var shown = (out[1].declined || []).map(function (d) { return d.decided_at; }).filter(Boolean).sort();
+      if (shown.length) markDeclinesSeen(opts, shown[shown.length - 1]);
       // The item's own sentence when the caller passed one (a file's sharing
       // is not its folder's), otherwise the rule that always applies.
       els.note.textContent = opts.note
@@ -213,6 +220,25 @@
       els.loading.hidden = true;
       showErr('Could not load sharing: ' + (e && e.message ? e.message : e));
     });
+  }
+
+  function declinedLine(d) {
+    var line = document.createElement('p');
+    line.className = 'share-dialog__declined';
+    var who = d.decided_by_name ? 'Declined by ' + d.decided_by_name : 'Declined by an admin';
+    var when = d.decided_at ? ' on ' + new Date(d.decided_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '';
+    line.textContent = who + when + (d.note ? ': “' + d.note + '”' : '.') + ' Tick it to ask again.';
+    return line;
+  }
+
+  function markDeclinesSeen(opts, until) {
+    fetch('/api/sharing/' + encodeURIComponent(opts.resourceType) + '/' + encodeURIComponent(opts.resourceId) + '/declines/seen', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ until: until })
+    }).then(function (r) {
+      if (r.ok && typeof opts.onDeclinesSeen === 'function') opts.onDeclinesSeen();
+    }).catch(function () {});
   }
 
   /* `data_app` is the one resource type whose sharing endpoint can answer a
@@ -261,6 +287,10 @@
     if (!current) return;
     var checkboxes = Array.prototype.slice.call(els.groups.querySelectorAll('input[type=checkbox]'));
     var ids = checkboxes.filter(function (cb) { return cb.checked; }).map(function (cb) { return cb.value; });
+    var withdrawn = Object.keys(current.pendingAtOpen || {}).filter(function (g) { return ids.indexOf(g) < 0; });
+    var granted = current.grantedAtOpen || {};
+    var grantsChanged = Object.keys(granted).some(function (g) { return ids.indexOf(g) < 0; }) ||
+      ids.some(function (g) { return !granted[g] && !(current.pendingAtOpen || {})[g]; });
     els.save.disabled = true;
     els.save.textContent = 'Saving…';
     els.err.hidden = true;
@@ -305,7 +335,9 @@
       if (window.appToast) {
         var msg = result.queued
           ? 'Share requested — waiting for admin approval'
-          : (state.visibility === 'private' ? 'Sharing turned off' : 'Sharing updated');
+          : (withdrawn.length && !grantsChanged)
+            ? (withdrawn.length === 1 ? 'Share request withdrawn' : 'Share requests withdrawn')
+            : (state.visibility === 'private' ? 'Sharing turned off' : 'Sharing updated');
         window.appToast({ kind: 'success', msg: msg });
       }
     }).catch(function (e) {

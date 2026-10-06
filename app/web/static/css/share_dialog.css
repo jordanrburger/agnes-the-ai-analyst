@@ -57,6 +57,7 @@
 .share-dialog__grp:hover { background: color-mix(in srgb, var(--ds-text-primary) 5%, transparent); }
 .share-dialog__grp input { accent-color: var(--ds-primary); width: 15px; height: 15px; flex-shrink: 0; }
 .share-dialog__grp-hint { margin-left: auto; font-size: 11.5px; color: var(--ds-text-muted); }
+.share-dialog__declined { margin: -2px 0 8px 30px; font-size: 12px; line-height: 1.4; color: var(--ds-accent-danger-ink); overflow-wrap: anywhere; }
 /* Artifacts only (spec §7) — the contribute/manage refinement on top of
    the plain read checkbox to its left. Right-aligned the same way
    `.share-dialog__grp-hint` is, since the two never appear on the same row

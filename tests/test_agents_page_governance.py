@@ -94,10 +94,9 @@ def test_deleting_the_open_agent_leaves_no_history_entry_naming_it(markup):
 
     Delete goes out through `closeBuilder` now, and REPLACES rather than
     pushes: an agent that no longer exists is not a place to go back to."""
-    # Both doors — the builder's own Delete button and the card menu — go
-    # through ONE `deleteAgent`, so the history-aware exit is checked there.
-    handler = markup.split("t.hasAttribute('data-ag-del')", 1)[1].split("} else if (", 1)[0]
-    assert "deleteAgent(" in handler, "the builder's Delete no longer goes through the shared delete"
+    assert "deleteAgent(a.id, { confirm: true })" in _fn(markup, "builderMenuActions"), (
+        "the builder's Delete no longer goes through the shared delete"
+    )
     delete = _fn(markup, "deleteAgent")
     assert "closeBuilder({ replaceUrl: true });" in delete, (
         "deleting the open agent must leave the builder through the history-aware path"

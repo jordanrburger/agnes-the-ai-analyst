@@ -135,6 +135,7 @@ button.apg-back {
     line-height: 1.45;
     color: var(--ds-text-secondary);
 }
+.apg-strip[hidden] { display: none; }
 .apg-strip b,
 .apg-strip strong { color: var(--ds-text-primary); font-weight: 600; }
 .apg-strip code { font-size: 12px; }

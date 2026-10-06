@@ -5229,6 +5229,8 @@ KNOWN_UNTESTED = {
     "GET /api/sharing/groups",
     "GET /api/sharing/{resource_type}/{resource_id}",
     "PUT /api/sharing/{resource_type}/{resource_id}",
+    "POST /api/sharing/{resource_type}/{resource_id}/declines/seen",
+    "GET /api/admin/agents/{agent_id}/sharing-history",
     # Agent-sharing approval queue (Track C6, PG-only). Covered end to end
     # (queue/approve/reject, C2.3 runtime honoring an approved grant, admin
     # RBAC, moderation-hub UI wiring, DuckDB typed-501 fail-clean) by
@@ -6252,7 +6254,7 @@ class TestAdminAgentsInventorySmoke:
         r = client.get("/api/admin/agents", headers=_admin_headers(s))
         assert r.status_code == 200, r.text
         body = r.json()
-        assert set(body) == {"rows", "total", "leaver_count", "leaver_tokens", "owners"}
+        assert set(body) == {"rows", "total", "leaver_count", "leaver_tokens", "owners", "approvals_enabled", "pending_total"}
         row = next(a for a in body["rows"] if a["id"] == "smoke-foreign-agent")
         assert row["owner_state"] == "active"
         assert row["owner_email"] == "smoke-agent-owner@test.com"

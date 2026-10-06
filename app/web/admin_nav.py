@@ -359,23 +359,16 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "match": ["/admin/store"],
                 "when": "can_store_moderation",
             },
-            # Every agent people built, whoever owns it — owner, reach, who can
-            # use it, live tokens — with revoke and delete for a leaver's. It sat
-            # under People first (offboarding, next to Tokens) and read as odd
-            # there: People lists accounts, and an agent is a thing a person
-            # MADE. It belongs with the other user-made things admins curate,
-            # beside the moderation page where agent share approvals already
-            # land, and with agent TEMPLATES one row over (TCRD-282).
             {
                 "label": "Agents",
                 "href": "/admin/agents",
-                "gloss": "Every agent people built — owner, reach, who can use it",
+                "gloss": "Every agent people built — owner, reach, who can use it, share requests",
                 "match": ["/admin/agents"],
             },
             {
                 "label": "Submissions",
                 "href": "/admin/store/submissions",
-                "gloss": "Plugins, skills and agents awaiting review",
+                "gloss": "Plugins, skills and agent templates awaiting review",
                 "match": ["/admin/store/submissions"],
             },
             # Conditional on the A3 PG-first ratchet, not on a feature flag an

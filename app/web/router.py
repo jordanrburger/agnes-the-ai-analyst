@@ -11097,6 +11097,7 @@ def _shares_owned_by(owner_id: str) -> dict:
 def admin_agents_page(
     request: Request,
     user: dict = Depends(require_admin),
+    pending: bool = Query(False, description="Open filtered to agents with a share request waiting for approval."),
 ):
     """Every agent on the instance, whoever owns it — Content → Agents
     (TCRD-282 / TCRD-283 item 5).
@@ -11120,7 +11121,7 @@ def admin_agents_page(
     """
     from app.services.admin_agents_inventory import build_inventory
 
-    ctx = _build_context(request, user=user, inventory=build_inventory())
+    ctx = _build_context(request, user=user, inventory=build_inventory(), pending_only=pending)
     return templates.TemplateResponse(request, "admin_agents.html", ctx)
 
 
@@ -11716,12 +11717,6 @@ async def admin_moderation_hub_page(
     so the page was a landing spot for doors already in the column. Redirect
     rather than 404 — its entry points were a sidebar row and a palette shortcut,
     and a bookmark from before the flip should land somewhere useful.
-
-    NOTE: this page is the only UI that renders the queued agent-share
-    approvals (Track C6). While it is hidden they are decided through
-    ``GET/PATCH /api/admin/share-requests`` only, which is deliberate — owner-
-    initiated agent sharing is itself V2-deferred in the agent-profiles spec,
-    so on a default instance the queue this page would show is empty.
     """
     if not get_store_moderation_enabled():
         return RedirectResponse("/", status_code=302)

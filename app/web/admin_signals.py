@@ -177,22 +177,24 @@ def _resolve_agent_share_requests() -> Optional[Signal]:
     letting `RequiresPostgresBackend` degrade the row to "could not be
     checked" forever — same posture as `_resolve_studio_suggestions`'s
     feature-flag early-return."""
-    from app.instance_config import get_store_moderation_enabled
-    from src.repositories import share_requests_repo, use_pg
+    from src.repositories import agents_repo, share_requests_repo, use_pg
 
     if not use_pg():
         return None
-    # `/admin/store` is the ONLY page that renders this queue, and it is hidden
-    # by default — so with the hub off there is nowhere for this card to send
-    # anyone. Checked before the count, like the flag guards above.
-    if not get_store_moderation_enabled():
-        return None
-    _, total = share_requests_repo().list_for_admin(status=["pending"], limit=1)
+    rows, _ = share_requests_repo().list_for_admin(status=["pending"], limit=500)
+    repo = agents_repo()
+    total = 0
+    for row in rows:
+        if row.get("resource_type") != "agent":
+            continue
+        agent = repo.get_by_id(row["resource_id"])
+        if agent and agent.get("deleted_at") is None:
+            total += 1
     if not total:
         return None
     return Signal(
         count=total,
-        href="/admin/store",
+        href="/admin/agents?pending=1",
         blurb=f"agent {_plural(total, 'share needs', 'shares need')} approval.",
     )
 
