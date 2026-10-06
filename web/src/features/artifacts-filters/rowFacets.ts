@@ -5,7 +5,9 @@ import { DRAFT, FINAL, LIVE_DATA, STATIC_DATA, YOU, type FacetKey, type Place } 
 
 const DAY_MS = 86_400_000
 
-export const EDITED = ['Today', 'Last 7 days', 'Last 30 days', 'Older'] as const
+// Nested ranges, so Edited is single-choice: a row edited today is in all of
+// the first three. The last names its boundary rather than a bare "Older".
+export const EDITED = ['Today', 'Last 7 days', 'Last 30 days', 'Older than 30 days'] as const
 
 function startOfDay(date: Date): number {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
@@ -20,9 +22,12 @@ export function editedBuckets(iso: string | null | undefined, now: Date): string
   if (at >= startOfDay(now)) out.push('Today')
   if (age <= 7 * DAY_MS) out.push('Last 7 days')
   if (age <= 30 * DAY_MS) out.push('Last 30 days')
-  else out.push('Older')
+  else out.push('Older than 30 days')
   return out
 }
+
+const ACCESS = ['Private', 'Selected', 'Everyone', 'Public link'] as const
+const COMMENTS = ['Has open comments', 'No open comments'] as const
 
 export type RowFacet = Facet<ArtifactRowData> & { key: FacetKey }
 
@@ -54,12 +59,14 @@ export function rowFacets(
       label: 'Status',
       values: (row) => (row.status === 'final' ? [FINAL] : row.status === 'draft' ? [DRAFT] : []),
       order: [DRAFT, FINAL],
+      options: [DRAFT, FINAL],
     },
     {
       key: 'data',
       label: 'Data',
       values: (row) => [row.data_mode && row.data_mode !== 'none' ? LIVE_DATA : STATIC_DATA],
       order: [LIVE_DATA, STATIC_DATA],
+      options: [LIVE_DATA, STATIC_DATA],
     },
     {
       key: 'owner',
@@ -88,20 +95,23 @@ export function rowFacets(
         const label = accessShort(row)
         return label ? [label] : []
       },
-      order: ['Private', 'Selected', 'Everyone', 'Public link'],
+      order: ACCESS,
+      options: ACCESS,
     },
     {
       key: 'edited',
       label: 'Edited',
       values: (row) => editedBuckets(row.updated_at, now),
-      multi: true,
       order: EDITED,
+      options: EDITED,
+      single: true,
     },
     {
       key: 'comments',
       label: 'Comments',
       values: (row) => [(row.open_comments ?? 0) > 0 ? 'Has open comments' : 'No open comments'],
-      order: ['Has open comments', 'No open comments'],
+      order: COMMENTS,
+      options: COMMENTS,
     },
   ]
   return facets.filter(

@@ -142,6 +142,16 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
     const joined = joinValues(values)
     if (joined) out[key] = joined
   }
+  // Edited became single-choice and its last range was renamed: an older link
+  // or saved view may carry "Older" or several nested ranges, which meant the
+  // widest of them. Keep that one.
+  if (out.edited) {
+    const ranges = ['Today', 'Last 7 days', 'Last 30 days', 'Older than 30 days']
+    const picked = splitValues(out.edited).map((v) => (v === 'Older' ? 'Older than 30 days' : v))
+    const widest = ranges.filter((r) => picked.includes(r)).pop()
+    if (widest) out.edited = widest
+    else delete out.edited
+  }
   if (raw.tagmatch === 'any') out.tagmatch = 'any'
   if (raw.topicmatch === 'all') out.topicmatch = 'all'
   const v = text(raw.v)

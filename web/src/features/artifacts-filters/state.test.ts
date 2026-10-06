@@ -184,7 +184,7 @@ describe('filters', () => {
       'Last 30 days',
     ])
     expect(editedBuckets('2026-09-20T08:00:00', now)).toEqual(['Last 30 days'])
-    expect(editedBuckets('2026-01-01T08:00:00', now)).toEqual(['Older'])
+    expect(editedBuckets('2026-01-01T08:00:00', now)).toEqual(['Older than 30 days'])
     expect(editedBuckets(null, now)).toEqual([])
   })
 })
@@ -211,5 +211,13 @@ describe('dateText', () => {
     expect(dateText('2025-09-05T12:00:00Z', now).label).toBe('1 y ago')
     expect(dateText('2026-09-05T12:00:00Z', now).title).toMatch(/2026/)
     expect(dateText(null, now).label).toBe('—')
+  })
+})
+
+describe('validateSearch — Edited', () => {
+  it('keeps the widest of several nested ranges and renames the old Older', () => {
+    expect(validateSearch({ edited: 'Today,Last 30 days' }).edited).toBe('Last 30 days')
+    expect(validateSearch({ edited: 'Older' }).edited).toBe('Older than 30 days')
+    expect(validateSearch({ edited: 'Someday' }).edited).toBeUndefined()
   })
 })
