@@ -38,8 +38,17 @@
     display: inline-block; padding: 2px 8px; border-radius: 999px;
     font-size: 11px; font-weight: 600;
   }
-  .status-enabled  { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
-  .status-disabled { background: var(--ds-surface-dim);      color: var(--ds-text-secondary); }
+  .status-connected   { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
+  .status-needs-auth  { background: var(--ds-accent-warn-bg);    color: var(--ds-accent-warn-ink); }
+  .status-needs-setup { background: var(--ds-accent-info-bg);    color: var(--ds-accent-info-ink); }
+  .status-error       { background: var(--ds-accent-danger-bg);  color: var(--ds-accent-danger-ink); }
+  .status-disabled    { background: var(--ds-surface-dim);       color: var(--ds-text-secondary); }
+
+  .duplicate-pill {
+    display: inline-block; padding: 2px 8px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; margin-left: 6px;
+    background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
+  }
 
   .secret-pill {
     display: inline-block; padding: 2px 8px; border-radius: 999px;

@@ -1,4 +1,4 @@
-import { Badge, StatusDot } from '@keboola/design'
+import { StatusDot } from '@keboola/design'
 import type { Column } from '../../patterns'
 import { McpIcon } from './McpIcon'
 import { sourceStatus } from './status'
@@ -34,17 +34,17 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
     id: 'name',
     header: 'Name',
     cell: (s) => (
-      <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+      <>
         <McpIcon slug={s.catalog_slug} name={s.catalog_icon_name || s.name || s.id} />
-        <a className="mcp-name" href={`/admin/mcp-sources/${encodeURIComponent(s.id)}`}>
+        <a className="mcp-name tw:ml-2" href={`/admin/mcp-sources/${encodeURIComponent(s.id)}`}>
           {s.name || s.id}
         </a>
         {s.possible_duplicate ? (
-          <Badge color="amber" title="Another source points at the same endpoint">
+          <span className="duplicate-pill" title="Another source points at the same endpoint">
             Possible duplicate
-          </Badge>
+          </span>
         ) : null}
-      </span>
+      </>
     ),
   },
   {
