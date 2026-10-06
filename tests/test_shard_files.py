@@ -132,3 +132,20 @@ class TestShardFilesOption:
         result = self._collect(tmp_path, "\n", "tests/test_shard_files.py")
         assert result.returncode == 4, result.stdout + result.stderr
         assert "lists no test files" in result.stdout + result.stderr
+
+
+class TestCiMatricesShardByFile:
+    CI = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "ci.yml"
+
+    @pytest.mark.parametrize("job", ["test-shard", "test-pg"])
+    def test_each_matrix_packs_files_instead_of_contiguous_split_chunks(self, job):
+        import yaml
+
+        steps = yaml.safe_load(self.CI.read_text())["jobs"][job]["steps"]
+        body = "\n".join(step.get("run", "") for step in steps)
+        pytest_lines = [line.strip() for line in body.splitlines() if line.strip().startswith("pytest ")]
+        assert "scripts/ci/shard_files.py" in body
+        assert pytest_lines
+        for line in pytest_lines:
+            assert "--shard-files" in line, line
+            assert "--splits" not in line, line

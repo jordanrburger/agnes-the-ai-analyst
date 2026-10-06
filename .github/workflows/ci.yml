@@ -204,8 +204,7 @@ jobs:
     # follows the matrix length). Keeping these separate
     # from the main split shards avoids the pgserver session-fixture startup
     # overhead (~60 s per worker) from landing in shard 1 and skewing the main
-    # shards. pytest-split balances the groups by `.test_durations`; tests
-    # without timing data receive the mean duration.
+    # shards.
     #
     # The width follows one rule: this job must not be the critical path of a
     # CI run. It has been widened three times on that evidence (2 -> 4: two
@@ -251,7 +250,10 @@ jobs:
       - name: Run Postgres contract tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
         run: |
           echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM"
-          pytest tests/db_pg/ -v --tb=short -n logical --splits ${{ strategy.job-total }} --group ${{ matrix.group }}
+          shard_list="$RUNNER_TEMP/shard-files.txt"
+          python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} tests/db_pg > "$shard_list"
+          echo "shard ${{ matrix.group }}: $(wc -l < "$shard_list") test files"
+          pytest tests/db_pg/ --shard-files "$shard_list" -v --tb=short -n logical
         env:
           TESTING: "1"
 
