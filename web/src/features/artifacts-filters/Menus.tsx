@@ -1,23 +1,16 @@
-import { Button, DropdownMenu } from '@keboola/design'
-import { ChevronDown, Plus } from '@keboola/design/icons'
+import { Button } from '@keboola/design'
+import { Plus } from '@keboola/design/icons'
 import { NEW_ARTIFACT_PATH } from './api'
 
-export function NewMenu({ onDesignSystem }: { onDesignSystem: () => void }) {
+/** The page's primary action on the artifact tabs. Design systems are made
+ *  from their own tab, which has its own New design system. */
+export function NewArtifactButton() {
   return (
-    <DropdownMenu>
-      <DropdownMenu.Trigger asChild>
-        <Button type="button" variant="primary" size="small">
-          <Plus aria-hidden size={16} />
-          New
-          <ChevronDown aria-hidden size={16} />
-        </Button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end">
-        <DropdownMenu.Item asChild>
-          <a href={NEW_ARTIFACT_PATH}>Artifact</a>
-        </DropdownMenu.Item>
-        <DropdownMenu.Item onSelect={onDesignSystem}>Design system</DropdownMenu.Item>
-      </DropdownMenu.Content>
-    </DropdownMenu>
+    <Button asChild variant="primary" size="small">
+      <a href={NEW_ARTIFACT_PATH}>
+        <Plus aria-hidden size={16} />
+        New artifact
+      </a>
+    </Button>
   )
 }

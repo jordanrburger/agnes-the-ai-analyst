@@ -41,7 +41,7 @@ import {
   useDisplay,
   type DisplayPrefs,
 } from './Display'
-import { NewMenu } from './Menus'
+import { NewArtifactButton } from './Menus'
 import type { TagCount } from './TagsField'
 import {
   ViewBar,
@@ -1232,14 +1232,8 @@ export function ArtifactsFiltersPage({
                       New design system
                     </Button>
                   )
-                : (narrow || nothingAtAll) && (
-                    <NewMenu
-                      onDesignSystem={() => {
-                        onSearch(placeSearch('design-systems'))
-                        openNewDesignSystem()
-                      }}
-                    />
-                  )}
+                : // With nothing yet, the empty state's own New artifact is the one action.
+                  narrow && !nothingAtAll && <NewArtifactButton />}
             </div>
             {viewTabs}
             {isDesignSystems && (
@@ -1323,14 +1317,7 @@ export function ArtifactsFiltersPage({
                     {filterButton()}
                     <span className="fbar__end tw:flex tw:items-center tw:gap-2">
                       {displayMenu(docked || narrow)}
-                      {!narrow && (
-                        <NewMenu
-                          onDesignSystem={() => {
-                            onSearch(placeSearch('design-systems'))
-                            openNewDesignSystem()
-                          }}
-                        />
-                      )}
+                      {!narrow && <NewArtifactButton />}
                     </span>
                   </div>
                 )}
