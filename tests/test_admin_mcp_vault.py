@@ -322,6 +322,31 @@ def test_has_credential_counts_the_vault_secret(seeded_app, monkeypatch):
     assert _source_row(seeded_app)["has_credential"] is True
 
 
+def test_has_credential_ignores_an_undecryptable_vault_secret(seeded_app, monkeypatch):
+    import app.api.admin_mcp as admin_mcp
+
+    monkeypatch.delenv("UPSTREAM_TOKEN_ENV", raising=False)
+    _seed_source()
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    seeded_app["client"].put("/api/admin/mcp-sources/src_v/secret", headers=headers, json={"value": "tok"})
+    real = admin_mcp.shared_secrets_repo
+
+    class _UnreadableVault:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def get(self, source_id):
+            return None
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    monkeypatch.setattr(admin_mcp, "shared_secrets_repo", lambda: _UnreadableVault(real()))
+    row = _source_row(seeded_app)
+    assert row["has_vault_secret"] is True
+    assert row["has_credential"] is False
+
+
 def test_per_user_source_has_no_shared_credential(seeded_app, monkeypatch):
     from src.repositories import mcp_sources_repo
 

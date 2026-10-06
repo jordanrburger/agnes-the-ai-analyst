@@ -617,8 +617,8 @@ class MCPSourceSummary(BaseModel):
     catalog_icon_name: str | None = None
 
 
-def _has_credential(row: dict[str, Any], *, has_vault_secret: bool) -> bool:
-    if has_vault_secret:
+def _has_credential(row: dict[str, Any], *, vault_secret_usable: bool) -> bool:
+    if vault_secret_usable:
         return True
     env_name = row.get("auth_secret_env")
     return bool(env_name) and bool(os.environ.get(env_name))
@@ -628,6 +628,7 @@ def _serialize_source(
     row: dict[str, Any],
     *,
     has_vault_secret: bool = False,
+    vault_secret_usable: bool = False,
     vault_secret_updated_at: str | None = None,
     tool_count: int = 0,
     enabled_tool_count: int = 0,
@@ -665,7 +666,7 @@ def _serialize_source(
         "vault_secret_updated_at": vault_secret_updated_at,
         "tool_count": tool_count,
         "enabled_tool_count": enabled_tool_count,
-        "has_credential": _has_credential(row, has_vault_secret=has_vault_secret),
+        "has_credential": _has_credential(row, vault_secret_usable=vault_secret_usable),
         "possible_duplicate": possible_duplicate,
         "catalog_slug": catalog_match["slug"] if catalog_match else None,
         "catalog_icon_name": catalog_match["name"] if catalog_match else None,
@@ -1125,6 +1126,7 @@ async def list_mcp_sources(
         _serialize_source(
             r,
             has_vault_secret=secrets.has(r["id"]),
+            vault_secret_usable=secrets.get(r["id"]) is not None,
             tool_count=tool_counts.get(r["id"], 0),
             enabled_tool_count=enabled_tool_counts.get(r["id"], 0),
             possible_duplicate=dup_counts.get(normalized_urls[i], 0) > 1,
@@ -1167,6 +1169,7 @@ async def get_mcp_source(
     out = _serialize_source(
         src,
         has_vault_secret=secrets.has(source_id),
+        vault_secret_usable=secrets.get(source_id) is not None,
         vault_secret_updated_at=secrets.get_updated_at(source_id),
         tool_count=len(tools),
         enabled_tool_count=sum(1 for t in tools if t.get("enabled", True)),
@@ -1439,6 +1442,7 @@ async def update_mcp_source(
         _serialize_source(
             fresh,
             has_vault_secret=shared_secrets_repo().has(source_id),
+            vault_secret_usable=shared_secrets_repo().get(source_id) is not None,
             tool_count=len(fresh_tools),
             enabled_tool_count=sum(1 for t in fresh_tools if t.get("enabled", True)),
         )
