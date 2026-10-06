@@ -1568,6 +1568,16 @@ def _network_exists(cfg: GatewayConfig) -> bool:
     return any(getattr(n, "name", None) == cfg.network for n in _docker().networks.list(names=[cfg.network]))
 
 
+async def _live_spare_count(cfg: GatewayConfig) -> int | None:
+    if cfg.warm_pool <= 0:
+        return 0
+    try:
+        return len(await asyncio.to_thread(_list_spare_containers, cfg))
+    except Exception:
+        logger.warning("kai-sandbox readyz: could not list spares", exc_info=True)
+        return None
+
+
 @gateway_app.get("/readyz")
 async def readyz() -> JSONResponse:
     """Readiness: could a create succeed right now? Checks what ``/healthz``
@@ -1583,7 +1593,7 @@ async def readyz() -> JSONResponse:
         logger.warning("kai-sandbox readyz: the daemon did not answer a network listing", exc_info=True)
         checks["network"] = False
     ready = all(checks.values())
-    sandboxes = {**_sandbox_counts(), "spares": len(_pool_cache["spares"] or []), "max_total": cfg.max_total_sandboxes}
+    sandboxes = {**_sandbox_counts(), "spares": await _live_spare_count(cfg), "max_total": cfg.max_total_sandboxes}
     return JSONResponse({"ready": ready, "checks": checks, "sandboxes": sandboxes}, status_code=200 if ready else 503)
 
 

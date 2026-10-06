@@ -1873,3 +1873,11 @@ def test_a_transient_read_failure_does_not_pin_a_stale_cap(gateway, tmp_path, mo
     assert gw._cfg().max_total_sandboxes == 7
     monkeypatch.setattr(Path, "read_text", real_read)
     assert gw._cfg().max_total_sandboxes == 9
+
+
+def test_readiness_counts_a_spare_the_pool_just_started(gateway, monkeypatch):
+    client, fake, *_ = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "1")
+    _run(gw.maintain_pool())
+    assert len(_spares(fake)) == 1
+    assert client.get("/e2b/readyz").json()["sandboxes"]["spares"] == 1
