@@ -231,15 +231,28 @@ def test_ungranted_policied_row_in_another_project_neither_named_nor_blocking(bq
         "SELECT * FROM ue, finance.ue",
     ],
 )
-def test_ungranted_policied_twin_on_the_same_target_is_never_named(bq_env, sql):
+def test_ungranted_policied_twin_on_the_same_target_refuses_the_direct_path_without_naming_it(bq_env, sql):
     twin = _register_pinned("bq.twin.ue", "hr_twin_ue", "test-data-prj.finance.ue", "finance_twin", "ue")
     _set_policy(twin, "hr_twin_ue")
 
     r = _post(bq_env, sql)
 
+    assert r.status_code == 403, r.text
+    assert _reason(r) == "bq_path_policied", r.text
+    assert r.json()["detail"]["registered_as"] == "ue"
     assert "hr_twin_ue" not in r.text
     assert "bq.twin.ue" not in r.text
-    assert _reason(r) != "bq_path_policied", r.text
+    assert not bq_env["sent"], bq_env["sent"]
+
+
+def test_ungranted_policied_twin_leaves_the_granted_registered_name_readable(bq_env):
+    twin = _register_pinned("bq.twin.ue", "hr_twin_ue", "test-data-prj.finance.ue", "finance_twin", "ue")
+    _set_policy(twin, "hr_twin_ue")
+
+    r = _post(bq_env, "SELECT * FROM ue")
+
+    assert _reason(r) not in {"bq_path_policied", "bq_path_access_denied", "bq_path_not_registered"}, r.text
+    assert "hr_twin_ue" not in r.text
 
 
 @pytest.mark.parametrize(
