@@ -137,6 +137,21 @@ describe('DesignSystemsRoute', () => {
     )
   })
 
+  it('counts content systems across every page of the list', async () => {
+    mount({
+      overrides: {
+        'GET /api/content-systems': (req) => {
+          const offset = Number(new URL(req.url).searchParams.get('offset') ?? 0)
+          const size = offset === 0 ? 200 : 5
+          return json({
+            content_systems: Array.from({ length: size }, (_, i) => ({ ref: `s/${offset + i}` })),
+          })
+        },
+      },
+    })
+    expect(await screen.findByRole('tab', { name: 'Content systems (205)' })).toBeInTheDocument()
+  })
+
   it('keeps the Content systems tab when its count fails to load', async () => {
     mount({ overrides: { 'GET /api/content-systems': () => json({ detail: 'boom' }, 500) } })
     await screen.findByText('Acme brand')

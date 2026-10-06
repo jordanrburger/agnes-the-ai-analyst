@@ -8,14 +8,22 @@ import type {
   ImportExamplesResponse,
 } from './types'
 
+const CONTENT_SYSTEMS_PAGE_SIZE = 200
+
 export function designSystemsApi(api: ApiClient) {
   return {
     list: (): Promise<DesignSystemsListResponse> => unwrap(api.GET('/api/design-systems')),
     countContentSystems: async (): Promise<number> => {
-      const { content_systems } = await unwrap(
-        api.GET('/api/content-systems', { params: { query: { limit: 200 } } }),
-      )
-      return content_systems.length
+      let total = 0
+      for (;;) {
+        const { content_systems } = await unwrap(
+          api.GET('/api/content-systems', {
+            params: { query: { limit: CONTENT_SYSTEMS_PAGE_SIZE, offset: total } },
+          }),
+        )
+        total += content_systems.length
+        if (content_systems.length < CONTENT_SYSTEMS_PAGE_SIZE) return total
+      }
     },
     create: (body: DesignSystemCreate): Promise<DesignSystem> =>
       unwrap(api.POST('/api/design-systems', { body })),
