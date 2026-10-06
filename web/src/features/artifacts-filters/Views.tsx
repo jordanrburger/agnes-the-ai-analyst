@@ -202,6 +202,7 @@ export interface ViewTabsProps {
   onEdit: (view: SavedView) => void
   inlineLimit: number
   compact?: boolean
+  alwaysShowEdit?: boolean
 }
 
 const UTILITY_ICONS: Partial<Record<Place, ReactNode>> = {
@@ -223,6 +224,7 @@ export function ViewTabs({
   onEdit,
   inlineLimit,
   compact = false,
+  alwaysShowEdit = false,
 }: ViewTabsProps) {
   const navRef = useRef<HTMLElement | null>(null)
   const firstInline = views.slice(0, inlineLimit)
@@ -233,9 +235,10 @@ export function ViewTabs({
       : firstInline
   const more = views.filter((v) => !inline.includes(v))
   useEffect(() => {
-    navRef.current
-      ?.querySelector<HTMLElement>('[aria-current="page"]')
-      ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    const nav = navRef.current
+    const tab = nav?.querySelector<HTMLElement>('[aria-current="page"]')
+    const target = tab?.parentElement && tab.parentElement !== nav ? tab.parentElement : tab
+    target?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }, [activeViewId, activePlace])
   return (
     <nav
@@ -257,7 +260,7 @@ export function ViewTabs({
       {inline.map((view) => {
         const active = activeViewId === view.id
         return (
-          <span key={view.id} className="tw:flex tw:items-center">
+          <span key={view.id} className="tw:group tw:flex tw:items-center">
             <Tab
               href={viewHref(view)}
               active={active}
@@ -271,11 +274,16 @@ export function ViewTabs({
                 <Button
                   type="button"
                   variant="invisible"
-                  size="small"
+                  size="icon-xs"
+                  className={
+                    alwaysShowEdit
+                      ? undefined
+                      : 'tw:opacity-0 tw:group-hover:opacity-100 tw:group-focus-within:opacity-100 tw:focus-visible:opacity-100'
+                  }
                   aria-label={`Edit view ${view.name}`}
                   onClick={() => onEdit(view)}
                 >
-                  <Pencil aria-hidden size={14} />
+                  <Pencil aria-hidden className="tw:size-3" />
                 </Button>
               </Tooltip>
             )}
@@ -348,23 +356,114 @@ export function ViewTabs({
   )
 }
 
-export function ViewEditor({
-  mode,
-  initial,
-  summary,
-  takenNames = [],
+export type ViewEditing = { mode: 'create' } | { mode: 'edit'; view: SavedView }
+
+export function ViewBar({
+  editing,
+  takenNames,
+  chips,
+  hasChips,
+  note,
+  emptyHint,
+  actions,
+  narrow,
   onCancel,
   onSubmit,
   onDelete,
 }: {
-  mode: 'create' | 'edit'
-  initial: ViewDraft
-  summary: string
-  takenNames?: readonly string[]
+  editing: ViewEditing | null
+  takenNames: readonly string[]
+  chips: ReactNode
+  hasChips: boolean
+  note: string | null
+  emptyHint: string
+  actions: ReactNode
+  narrow: boolean
   onCancel: () => void
   onSubmit: (draft: ViewDraft) => void
   onDelete?: () => void
 }) {
+  if (!editing && !hasChips && !actions) return null
+  const row = (
+    <div
+      className={
+        narrow
+          ? 'fbar-viewbar tw:flex tw:flex-col tw:items-start tw:gap-2'
+          : 'fbar-viewbar tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2'
+      }
+      style={{ padding: 'var(--space-2) var(--space-3)', minHeight: 44 }}
+    >
+      <div className="tw:min-w-0 tw:flex-1">
+        {hasChips ? (
+          chips
+        ) : (
+          <span className="tw:text-sm" style={{ color: T.textMuted }}>
+            {!editing && note ? note : emptyHint}
+          </span>
+        )}
+      </div>
+      {editing
+        ? note && (
+            <span className="tw:text-xs" style={{ color: T.textMuted }}>
+              {note}
+            </span>
+          )
+        : actions}
+    </div>
+  )
+  const surface = {
+    border: `1px solid ${T.border}`,
+    background: editing ? T.surface : T.surfaceDim,
+  }
+  if (!editing)
+    return (
+      <div className="tw:mb-4 tw:overflow-hidden tw:rounded-lg" style={surface}>
+        {row}
+      </div>
+    )
+  return (
+    <section
+      aria-label={editing.mode === 'create' ? 'New view' : 'Edit view'}
+      className="tw:mb-4 tw:overflow-hidden tw:rounded-lg"
+      style={surface}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !event.currentTarget.contains(event.target as Node)) return
+        if ((event.target as HTMLElement).closest('[role="dialog"], [role="menu"]')) return
+        event.stopPropagation()
+        onCancel()
+      }}
+    >
+      <ViewHeader
+        key={editing.mode === 'edit' ? editing.view.id : 'new'}
+        editing={editing}
+        takenNames={takenNames}
+        narrow={narrow}
+        onCancel={onCancel}
+        onSubmit={onSubmit}
+        onDelete={onDelete}
+      />
+
+      <div style={{ borderTop: `1px solid ${T.border}`, background: T.surfaceDim }}>{row}</div>
+    </section>
+  )
+}
+
+function ViewHeader({
+  editing,
+  takenNames,
+  narrow,
+  onCancel,
+  onSubmit,
+  onDelete,
+}: {
+  editing: ViewEditing
+  takenNames: readonly string[]
+  narrow: boolean
+  onCancel: () => void
+  onSubmit: (draft: ViewDraft) => void
+  onDelete?: () => void
+}) {
+  const initial = editing.mode === 'edit' ? editing.view : { name: '', description: undefined }
   const [name, setName] = useState(initial.name)
   const [description, setDescription] = useState(initial.description ?? '')
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -375,63 +474,57 @@ export function ViewEditor({
     takenNames.some((n) => n.trim().toLowerCase() === trimmed.toLowerCase())
   return (
     <form
-      aria-label={mode === 'create' ? 'New view' : 'Edit view'}
-      className="tw:mb-4 tw:flex tw:flex-col tw:gap-3 tw:rounded-lg tw:p-4"
-      style={{ border: `1px solid ${T.border}`, background: T.surface }}
+      aria-label="View name and description"
+      onKeyDown={(event) => {
+        if (confirmDelete && event.key === 'Escape') event.stopPropagation()
+      }}
+      className={narrow ? 'tw:flex tw:flex-col tw:gap-2' : 'tw:flex tw:items-start tw:gap-3'}
+      style={{ padding: 'var(--space-3) var(--space-3) var(--space-2)' }}
       onSubmit={(event) => {
         event.preventDefault()
         if (trimmed && !taken)
           onSubmit({ name: trimmed, description: description.trim() || undefined })
       }}
-      onKeyDown={(event) => {
-        if (!event.currentTarget.contains(event.target as Node)) return
-        if (event.key === 'Escape') {
-          event.stopPropagation()
-          onCancel()
-        }
-      }}
     >
-      <div className="tw:flex tw:flex-wrap tw:items-start tw:gap-3">
-        <div
-          className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-2"
-          style={{ minWidth: 220 }}
-        >
-          <TextInput
-            aria-label="View name"
-            placeholder="View name, for example Board papers this quarter"
-            autoFocus
-            maxLength={MAX_VIEW_NAME}
-            value={name}
-            onValueChange={setName}
-          />
-          {taken && (
-            <FormGroup>
-              <FormGroup.Error role="alert">
-                You already have a view called “{trimmed}”.
-              </FormGroup.Error>
-            </FormGroup>
-          )}
-          <TextInput
-            aria-label="Description"
-            placeholder="Description (optional)"
-            maxLength={MAX_VIEW_DESCRIPTION}
-            value={description}
-            onValueChange={setDescription}
-          />
-        </div>
-        <span className="tw:flex tw:items-center tw:gap-2">
-          <Button type="button" variant="invisible" size="small" onClick={onCancel}>
-            Cancel
-          </Button>
-          <Button type="submit" variant="primary" size="small" disabled={!trimmed || taken}>
-            {mode === 'create' ? 'Create view' : 'Save name'}
-          </Button>
-        </span>
+      <span
+        aria-hidden
+        hidden={narrow}
+        className="tw:mt-1 tw:flex tw:size-8 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md"
+        style={{ background: T.surfaceDim, color: T.textMuted }}
+      >
+        <Layers size={16} />
+      </span>
+      <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-2">
+        <TextInput
+          aria-label="View name"
+          placeholder="Name this view"
+          autoFocus
+          maxLength={MAX_VIEW_NAME}
+          value={name}
+          onValueChange={setName}
+        />
+        <TextInput
+          aria-label="Description"
+          placeholder="Add a description (optional)"
+          maxLength={MAX_VIEW_DESCRIPTION}
+          value={description}
+          onValueChange={setDescription}
+        />
+        {taken && (
+          <FormGroup>
+            <FormGroup.Error role="alert">
+              You already have a view called “{trimmed}”.
+            </FormGroup.Error>
+          </FormGroup>
+        )}
       </div>
-      <div className="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
-        <span className="tw:text-xs" style={{ color: T.textMuted }}>
-          {summary}
-        </span>
+      <span
+        className={
+          narrow
+            ? 'tw:flex tw:w-full tw:flex-wrap tw:items-center tw:justify-end tw:gap-1'
+            : 'tw:flex tw:shrink-0 tw:items-center tw:gap-1'
+        }
+      >
         {onDelete && (
           <Button
             type="button"
@@ -442,7 +535,13 @@ export function ViewEditor({
             Delete view
           </Button>
         )}
-      </div>
+        <Button type="button" variant="invisible" size="small" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" variant="primary" size="small" disabled={!trimmed || taken}>
+          {editing.mode === 'create' ? 'Create view' : 'Save view'}
+        </Button>
+      </span>
       {onDelete && (
         <ConfirmAction
           open={confirmDelete}

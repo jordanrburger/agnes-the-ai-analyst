@@ -30,20 +30,23 @@ creates one there, and admins can add the starter set that ships with
 
 ### Saving a view
 
-When you have filters, a sort or display choices you want to come back to,
-select **Save as view** beside the filter chips (or **+** after the tabs), give
-the view a name and, if you like, a description, and choose **Create view**.
-The form says what the view keeps: the tab it starts from, its filters, its
-sort and its display choices. It does not keep a search. Each view needs its
-own name. The view becomes a tab of its own, named on the page with its
-description; when there are more views than fit, the rest wait under **more**
-after the tabs. Design systems and Trash cannot be saved as views.
+The filters you apply sit together in one bar under the search box. When you
+want to come back to them, select **Save as view** at the end of that bar (or
+**+** after the tabs). The bar becomes the new view: a name and an optional
+description above, the filters it keeps below, and **Create view**. A view
+keeps the tab it starts from, its filters, its sort and its display choices,
+and the bar notes any sort, grouping or hidden fields it will keep. It does not
+keep a search. Each view needs its own name. The view becomes a tab of its
+own, named on the page with its description; when there are more views than
+fit, the rest wait under **more** after the tabs. Design systems and Trash
+cannot be saved as views.
 
 Change a saved view's filters, sort or display and **Reset**, **Save as new
-view** and **Save view** appear: put it back as it was, keep the changes as a
-second view, or update this one. The pencil beside the open view's tab renames
-it, changes its description or deletes it. Saved views are yours alone and,
-for now, stay in the browser you made them in.
+view** and **Save view** appear in the filter bar: put it back as it was, keep
+the changes as a second view, or update this one. Point at the open view's tab
+and a small pencil appears: it opens the same bar to rename the view, change
+its description or filters and **Save view**, or **Delete view**. Saved views
+are yours alone and, for now, stay in the browser you made them in.
 
 ## Search, filters and sort
 

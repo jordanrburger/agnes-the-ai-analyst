@@ -42,7 +42,10 @@
 
 - **Saved views on `/artifacts-filters`.** Filters, sort and display choices can be saved as a named view
   with a description, which becomes a tab of its own; a changed view offers
-  Reset, Save as new view and Save view, and its pencil renames or deletes it.
+  Reset, Save as new view and Save view in the filter bar, and creating or
+  editing a view turns that bar into the view itself, with its name and
+  description above the filters it keeps. A small pencil on the open view's
+  tab, shown on hover, edits or deletes it.
   Saved views stay in the browser for this preview.
 
 ### Changed
@@ -52,6 +55,9 @@
   It is a new banner, so people who dismissed the earlier one see it once more.
 
 ### Internal
+- The guard that checks every `tw:` class against the design-system stylesheet
+  now also checks important classes such as `tw:!bg-transparent`, which it
+  used to let through unchecked.
 - A React page can opt into the white page surface the index pages use
   (`"sheet": true` in `web/spa-routes.json`) and into a full-width container
   for a page with its own sidebar (`"full_width": true`), and the filter toolbar pattern

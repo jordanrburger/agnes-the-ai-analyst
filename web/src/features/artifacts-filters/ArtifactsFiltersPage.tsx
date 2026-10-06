@@ -11,7 +11,7 @@ import {
   StateView,
   useFacetMenu,
 } from '../../patterns'
-import { appliedCount, applyFacets, chipLabel, type FacetSelection } from '../../patterns/facets'
+import { appliedCount, applyFacets, type FacetSelection } from '../../patterns/facets'
 import { isNoDefaultChannel } from '../artifacts-preview/api'
 import { FeedbackButton } from '../artifacts-preview/FeedbackButton'
 import { plural } from '../artifacts-preview/format'
@@ -44,7 +44,7 @@ import {
 import { NewMenu, SortMenu } from './Menus'
 import type { TagCount } from './TagsField'
 import {
-  ViewEditor,
+  ViewBar,
   ViewTabs,
   hasViewChanges,
   sameDisplay,
@@ -69,6 +69,7 @@ import {
   placeSearch,
   searchHref,
   selectionOf,
+  defaultSort,
   sortOf,
   withSelection,
   type FiltersSearch,
@@ -853,24 +854,24 @@ export function ArtifactsFiltersPage({
     setViewDisplay(null)
     onSearch({ ...view.search, v: view.id })
   }
-  const viewSummary = () => {
-    const filters = facets
-      .filter((f) => (selection[f.key]?.length ?? 0) > 0)
-      .map(
-        (f) =>
-          `${chipLabel(f, selection[f.key]?.length ?? 0)}: ${(selection[f.key] ?? []).join(', ')}`,
-      )
-    const savedSort = search.sort && search.sort !== 'relevance' ? search.sort : 'updated'
-    const hidden = display.hidden.filter((p) => !DEFAULT_DISPLAY.hidden.includes(p)).length
-    const parts = [
-      PLACE_TITLES[place],
-      ...(filters.length > 0 ? filters : ['no filters']),
-      `Sorted by ${SORT_LABELS[savedSort].toLowerCase()}`,
+  const viewNote =
+    [
+      editor?.mode === 'create' ? `Starts from ${PLACE_TITLES[place]}` : null,
+      editor?.mode === 'edit' && viewChanged ? 'Includes changes you have not saved yet' : null,
+      search.sort && search.sort !== 'relevance' && search.sort !== defaultSort(search)
+        ? `Sorted by ${SORT_LABELS[search.sort].toLowerCase()}`
+        : null,
       display.group === 'none' ? null : `Grouped by ${GROUP_LABELS[display.group].toLowerCase()}`,
-      hidden > 0 ? `${plural(hidden, 'field')} hidden` : null,
-    ].filter(Boolean)
-    return `Saves: ${parts.join(' · ')}.${search.q ? ' Your search is not saved.' : ''}`
-  }
+      display.hidden.some((p) => !DEFAULT_DISPLAY.hidden.includes(p))
+        ? plural(
+            display.hidden.filter((p) => !DEFAULT_DISPLAY.hidden.includes(p)).length,
+            'field',
+          ) + ' hidden'
+        : null,
+      search.q ? 'Search is not saved' : null,
+    ]
+      .filter(Boolean)
+      .join(' · ') || null
   const focusActiveTab = () =>
     window.setTimeout(() => {
       document.querySelector<HTMLElement>('nav[aria-label="Views"] [aria-current="page"]')?.focus()
@@ -916,48 +917,17 @@ export function ArtifactsFiltersPage({
         onSearch(placeSearch(target))
       }}
       onView={openView}
-      onNew={isDesignSystems || place === 'trash' ? undefined : () => setEditor({ mode: 'create' })}
+      onNew={
+        isDesignSystems || place === 'trash' || nothingAtAll
+          ? undefined
+          : () => setEditor({ mode: 'create' })
+      }
       inlineLimit={narrow || docked ? 0 : width !== null && width >= 1300 ? 2 : 1}
       compact={docked}
+      alwaysShowEdit={narrow}
       onEdit={(view) => setEditor({ mode: 'edit', view })}
     />
   )
-  const viewEditor = editor ? (
-    <ViewEditor
-      key={editor.mode === 'edit' ? editor.view.id : 'new'}
-      mode={editor.mode}
-      initial={
-        editor.mode === 'edit'
-          ? { name: editor.view.name, description: editor.view.description }
-          : { name: '' }
-      }
-      summary={editor.mode === 'edit' ? 'Changes the name and description only.' : viewSummary()}
-      takenNames={savedViews.views.map((v) => v.name)}
-      onCancel={() => {
-        setEditor(null)
-        focusActiveTab()
-      }}
-      onSubmit={(draft) => {
-        if (editor.mode === 'create') return createView(draft)
-        savedViews.update(editor.view.id, { name: draft.name, description: draft.description })
-        setEditor(null)
-        focusActiveTab()
-      }}
-      onDelete={
-        editor.mode === 'edit'
-          ? () => {
-              const name = editor.view.name
-              savedViews.remove(editor.view.id)
-              setEditor(null)
-              setViewDisplay(null)
-              onSearch(placeSearch(placeOf(editor.view.search)))
-              toast.success(`Deleted the view “${name}”`)
-              focusActiveTab()
-            }
-          : undefined
-      }
-    />
-  ) : null
   const viewActions =
     !isDesignSystems && place !== 'trash' && viewChanged && !editor ? (
       <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1">
@@ -1212,7 +1182,6 @@ export function ArtifactsFiltersPage({
                   )}
             </div>
             {viewTabs}
-            {viewEditor}
             {isDesignSystems && (
               <>
                 <div className="fbar fbar--ranked" role="group" aria-label="Find design systems">
@@ -1312,25 +1281,58 @@ export function ArtifactsFiltersPage({
                     )}
                   </span>
                 </div>
-                {(appliedCount(selection) > 0 || viewActions) && (
-                  <div
-                    className={
-                      narrow
-                        ? 'tw:flex tw:flex-col tw:items-start tw:gap-2'
-                        : 'tw:flex tw:flex-wrap tw:items-start tw:justify-between tw:gap-2'
-                    }
-                  >
-                    <div className="tw:min-w-0 tw:flex-1">
-                      <FacetChips
-                        facets={facets}
-                        selection={selection}
-                        onChange={setSelection}
-                        onEdit={menu.openAt}
-                      />
-                    </div>
-                    {viewActions}
-                  </div>
-                )}
+                <ViewBar
+                  editing={editor}
+                  takenNames={savedViews.views.map((v) => v.name)}
+                  hasChips={appliedCount(selection) > 0}
+                  chips={
+                    <FacetChips
+                      facets={facets}
+                      selection={selection}
+                      onChange={setSelection}
+                      onEdit={menu.openAt}
+                    />
+                  }
+                  note={viewNote}
+                  emptyHint={
+                    editor
+                      ? `Shows everything in ${PLACE_TITLES[place]}. Use Filter to narrow it.`
+                      : 'No filters yet. Use Filter to add some.'
+                  }
+                  actions={viewActions}
+                  narrow={narrow}
+                  onCancel={() => {
+                    setEditor(null)
+                    focusActiveTab()
+                  }}
+                  onSubmit={(draft) => {
+                    if (editor?.mode !== 'edit') return createView(draft)
+                    savedViews.update(editor.view.id, {
+                      name: draft.name,
+                      description: draft.description,
+                      search,
+                      display,
+                    })
+                    setEditor(null)
+                    setViewDisplay(null)
+                    onSearch({ ...search, v: editor.view.id })
+                    toast.success(`Saved the view “${draft.name}”`)
+                    focusActiveTab()
+                  }}
+                  onDelete={
+                    editor?.mode === 'edit'
+                      ? () => {
+                          const name = editor.view.name
+                          savedViews.remove(editor.view.id)
+                          setEditor(null)
+                          setViewDisplay(null)
+                          onSearch(placeSearch(placeOf(editor.view.search)))
+                          toast.success(`Deleted the view “${name}”`)
+                          focusActiveTab()
+                        }
+                      : undefined
+                  }
+                />
               </>
             )}
             {needsChannel && (

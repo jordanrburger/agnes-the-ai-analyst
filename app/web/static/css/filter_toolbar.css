@@ -1236,3 +1236,4 @@ button.fbar-card__access--fixed:hover svg { color: var(--ds-text-secondary); }
 .fbar-cardsec.is-collapsed .fbar-group__empty { display: none; }
 /* The grid host's "nothing matches" line is a <p>, not a table row. */
 .fbar-cardsec .fbar-group__empty { font-size: 13px; color: var(--ds-text-muted); padding: 8px 4px; }
+.fbar-viewbar .fbar-chips { margin: 0; }
