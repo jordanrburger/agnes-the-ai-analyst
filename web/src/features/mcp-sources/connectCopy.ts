@@ -88,16 +88,27 @@ export const setupCancelled = (name: string) =>
 export const removeFailed = (name: string, reason: string) =>
   `Couldn't remove the incomplete ${name} source: ${reason}. It's still in the list.`
 
-export function unfinishedNotice(phase: ConnectPhase): string | null {
+export type NoticeKind = 'success' | 'warning' | 'error'
+
+export function unfinishedNotice(phase: ConnectPhase): { text: string; kind: NoticeKind } | null {
   if (phase.kind === 'curation') {
-    return `${phase.entry.name} was added with no tools turned on. Open it from the list to choose tools.`
+    return {
+      text: `${phase.entry.name} was added with no tools turned on. Open it from the list to choose tools.`,
+      kind: 'warning',
+    }
   }
   if (phase.kind === 'grant') {
-    return `${phase.entry.name} is connected, but no group can use it yet. Open it from the list to give access.`
+    return {
+      text: `${phase.entry.name} is connected, but no group can use it yet. Open it from the list to give access.`,
+      kind: 'warning',
+    }
   }
-  if (phase.kind === 'oauth-done') return setUpNotice(phase.entry.name)
+  if (phase.kind === 'oauth-done') return { text: setUpNotice(phase.entry.name), kind: 'success' }
   if (phase.kind === 'form' || phase.kind === 'oauth-manual') {
-    return `${phase.entry.name} was added but can't connect yet. Open it from the list to finish setting it up, or remove it.`
+    return {
+      text: `${phase.entry.name} was added but can't connect yet. Open it from the list to finish setting it up, or remove it.`,
+      kind: 'warning',
+    }
   }
   return null
 }

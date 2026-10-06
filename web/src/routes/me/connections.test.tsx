@@ -5,7 +5,11 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
-import type { ConnectBanner, ConnectionSource } from '../../features/my-connections/api'
+import type {
+  ConnectBanner,
+  ConnectionSource,
+  SourceCredential,
+} from '../../features/my-connections/api'
 import { createAppRouter } from '../../router'
 
 const PAGE = '/me/connections'
@@ -68,15 +72,37 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+function credential(extra: Partial<SourceCredential> = {}): SourceCredential {
+  return {
+    connection: 'bigquery',
+    label: 'Google (BigQuery)',
+    status: 'not_connected',
+    connected: false,
+    stored: false,
+    required: false,
+    display_key: null,
+    updated_at: null,
+    ...extra,
+  }
+}
+
 function mount({
   sources = [] as ConnectionSource[],
+  credentials = [] as SourceCredential[],
   banner = NO_BANNER,
   isAdmin = false,
   entry = PAGE,
   overrides = {} as Record<string, Handler>,
 } = {}) {
-  const state = { sources: [...sources] }
-  handlers.set(`GET ${LIST}`, () => json({ is_admin: isAdmin, sources: state.sources, banner }))
+  const state = { sources: [...sources], credentials: [...credentials] }
+  handlers.set(`GET ${LIST}`, () =>
+    json({
+      is_admin: isAdmin,
+      sources: state.sources,
+      source_credentials: state.credentials,
+      banner,
+    }),
+  )
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -282,6 +308,88 @@ describe('/me/connections', () => {
     })
     expect(await screen.findByText('GitHub')).toBeTruthy()
     expect(screen.getByText(/Connect failed: token_exchange_failed\./)).toBeTruthy()
+  })
+
+  it('asks for the BigQuery connection when passthrough requires it', async () => {
+    mount({ credentials: [credential({ required: true })] })
+    const bq = await card('cred-bigquery')
+    expect(bq.getByText('Google (BigQuery)')).toBeTruthy()
+    expect(bq.getByText('Not connected')).toBeTruthy()
+    expect(bq.getByText(/BigQuery queries are refused until you connect/)).toBeTruthy()
+    expect(bq.getByRole('link', { name: 'Connect Google account' }).getAttribute('href')).toBe(
+      '/api/source-credentials/bigquery/connect',
+    )
+    expect(bq.queryByRole('button', { name: 'Disconnect' })).toBeNull()
+    expect(screen.queryByText(/You have no per-user MCP sources to connect/)).toBeNull()
+  })
+
+  it('shows a connected BigQuery account and disconnects it after confirmation', async () => {
+    const state = mount({
+      credentials: [
+        credential({
+          status: 'active',
+          connected: true,
+          stored: true,
+          required: true,
+          display_key: 'ada@example.com',
+          updated_at: '2026-10-05T10:00:00+00:00',
+        }),
+      ],
+      overrides: {
+        'DELETE /api/source-credentials/bigquery': () => {
+          state.credentials = [credential({ required: true })]
+          return new Response(null, { status: 204 })
+        },
+      },
+    })
+    const bq = await card('cred-bigquery')
+    expect(bq.getByText('Connected')).toBeTruthy()
+    expect(bq.getByText('Account: ada@example.com')).toBeTruthy()
+    expect(bq.queryByText(/BigQuery queries are refused/)).toBeNull()
+    expect(bq.getByRole('link', { name: 'Reconnect' })).toBeTruthy()
+    await userEvent.click(bq.getByRole('button', { name: 'Disconnect' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Disconnect your account?')).toBeTruthy()
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }))
+    await waitFor(() => expect(bq.getByText('Not connected')).toBeTruthy())
+    const del = calls.find((c) => c.method === 'DELETE')
+    expect(del?.path).toBe('/api/source-credentials/bigquery')
+  })
+
+  it('reports an expired BigQuery account and a failed disconnect', async () => {
+    mount({
+      credentials: [credential({ status: 'expired', stored: true, required: true })],
+      overrides: {
+        'DELETE /api/source-credentials/bigquery': () => json({ detail: 'nope' }, 500),
+      },
+    })
+    const bq = await card('cred-bigquery')
+    expect(bq.getByText('Expired')).toBeTruthy()
+    expect(bq.getByText(/BigQuery queries are refused until you connect/)).toBeTruthy()
+    expect(bq.getByRole('link', { name: 'Reconnect' })).toBeTruthy()
+    await userEvent.click(bq.getByRole('button', { name: 'Disconnect' }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }))
+    expect(await bq.findByText('Disconnect failed (500).')).toBeTruthy()
+  })
+
+  it('renders the BigQuery connect error text the server maps', async () => {
+    mount({
+      entry: `${PAGE}?connect_error=identity_mismatch`,
+      banner: {
+        ...NO_BANNER,
+        connect_error:
+          'connect the Google account that matches your sign-in (same, verified email)',
+      },
+      credentials: [credential({ required: true })],
+    })
+    expect(
+      await screen.findByText(/Connect failed: connect the Google account that matches/),
+    ).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Try again' })).toBeNull()
+    const list = calls.find((c) => c.path === LIST)
+    expect(list?.search).toContain('connect_error=identity_mismatch')
   })
 
   it('focuses the token field of the source named in the URL', async () => {

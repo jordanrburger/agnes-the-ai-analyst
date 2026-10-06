@@ -296,6 +296,21 @@ def _expiry_date_input(value: object) -> str:
 templates.env.filters["expiry_date_input"] = _expiry_date_input
 
 
+def _utc_minute(value: "datetime | str | None") -> str:
+    if not value:
+        return ""
+    try:
+        dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    except ValueError:
+        return str(value)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+templates.env.filters["utc_minute"] = _utc_minute
+
+
 def _store_display_name(name: str | None) -> str:
     """Strip the archive-rename suffix from a store entity's display
     name so admin queue / my-stack / detail templates show the
@@ -2025,14 +2040,20 @@ async def me_connections_page(
 
     caller_is_admin = is_user_admin(user["id"], conn)
     sources = connection_statuses(user, is_admin=caller_is_admin)
+    from app.api.source_credentials import apply_source_banner, connection_cards
+
+    source_cards = connection_cards(user)
+    connected_param = request.query_params.get("connected") or ""
+    error_code = request.query_params.get("connect_error") or ""
     banner = connect_banner(
         user,
         sources,
         is_admin=caller_is_admin,
-        connected=request.query_params.get("connected") or "",
-        connect_error=request.query_params.get("connect_error") or "",
+        connected=connected_param,
+        connect_error=error_code,
         retry=request.query_params.get("retry") or "",
     )
+    apply_source_banner(banner, source_cards, connected=connected_param, connect_error=error_code)
     ctx = _build_context(
         request,
         user=user,
@@ -2040,6 +2061,7 @@ async def me_connections_page(
         is_admin=caller_is_admin,
         connect_sources=sources,
         highlight_source=request.query_params.get("source") or "",
+        source_cards=source_cards,
         **banner,
     )
     return templates.TemplateResponse(request, "me_connections.html", ctx)

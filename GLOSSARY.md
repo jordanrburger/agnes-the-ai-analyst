@@ -317,6 +317,30 @@ _Avoid_: Personalization, profile, chat history, long-term memory
 A conversation the person started with memory off: it loads none of their Memory Notes and the agent proposes none. The choice is made before the first message and cannot change afterwards.
 _Avoid_: Incognito chat, private chat (it is saved like any other), temporary chat
 
+## Source Access
+
+Whose identity a data source sees when Agnes reads it for someone.
+
+**Enforcement Mode**:
+Which identity a connected data source sees when Agnes reads a table on a person's behalf: the connection's Service Identity for everyone, or each person through Passthrough. It is set on each source connection, and a table inherits its connection's mode unless the table overrides it. One query reads tables of one Enforcement Mode only.
+_Avoid_: Access mode, auth mode, security mode, instance-wide mode
+
+**Service Identity**:
+The one credential a source connection is configured with, used for every person's reads when the Enforcement Mode is not Passthrough. Agnes's own grants and policies then decide who sees what.
+_Avoid_: Service account (an Agnes service account is a different thing), system user
+
+**Passthrough**:
+The Enforcement Mode in which every read runs under the asking person's own Delegated Credential, so the data source's own permissions decide what that person sees and Agnes can only narrow them. No shared or materialized copy is kept, and a read Agnes cannot run as the person is refused, never run as the Service Identity.
+_Avoid_: Impersonation, user mode, pass-through
+
+**Delegated Credential**:
+A person's own credential for a data source, granted through the source's consent screen and held by Agnes to read on that person's behalf under Passthrough. A person connects, reconnects and disconnects it themselves.
+_Avoid_: User token, personal token (that is a personal access token), source login
+
+**Session Origin**:
+The kind of credential that started a chat conversation, or later drove it: a person, a person's own token, a schedule, an agent API key, a channel-wide Slack thread, or someone other than its starter. It only ever moves toward refused, and decides whether Passthrough reads may run in the conversation.
+_Avoid_: Session source, channel
+
 ## Agent Wallet
 
 **Agent Wallet**:
@@ -382,6 +406,14 @@ _Avoid_: Success, result, delivery status
 **Wallet Reconciliation**:
 Proving the Agent Wallet's ledger against the chain for a period: opening balance plus deposits, minus settled and unexplained outflows, plus or minus adjustments, gives the closing balance, dated by the chain and compared with the balance the chain reports.
 _Avoid_: Balance check, audit
+
+**Checked Through**:
+The chain time of the last block Wallet Reconciliation has read. Wallet Reconciliation is current only while both this and the last run are recent; a run that read some blocks but is still behind the chain is not current.
+_Avoid_: Last scanned, synced until
+
+**Scan Failure**:
+Why the latest Wallet Reconciliation run could not finish, as a stable code (the provider refused the query range, the provider is too limited to keep up, the provider is unavailable, no provider is configured, or an internal error), never the provider's own message. It stays set until a run finishes and keeps the time of the first failure in a row.
+_Avoid_: RPC error, sync error
 
 **Unreconciled Difference**:
 The chain balance minus the ledger balance, given only while Wallet Reconciliation is current; pending purchases and deposits not read yet make it non-zero without any money being lost.

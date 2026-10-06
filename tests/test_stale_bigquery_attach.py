@@ -95,7 +95,7 @@ def test_an_attached_alias_on_the_old_project_is_detached_while_the_extract_lags
     conn = _long_lived_reader_on(extracts, "old-proj")
     _move_project(monkeypatch, "new-proj")
 
-    _reattach_remote_extensions(conn, extracts)
+    _reattach_remote_extensions(conn, extracts, service_bigquery=True)
 
     assert _bq_target(conn) is None
     assert _bq_secrets(conn) == []
@@ -108,7 +108,7 @@ def test_an_attached_alias_on_the_old_project_follows_a_rebuilt_extract(service_
     conn = _long_lived_reader_on(extracts, "old-proj")
     _move_project(monkeypatch, "new-proj")
 
-    _reattach_remote_extensions(conn, extracts)
+    _reattach_remote_extensions(conn, extracts, service_bigquery=True)
 
     assert _bq_target(conn) == "new-proj"
 

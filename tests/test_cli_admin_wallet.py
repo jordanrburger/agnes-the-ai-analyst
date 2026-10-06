@@ -178,6 +178,9 @@ _OVERVIEW = {
         "checked_at": "2026-10-04T09:00:00Z",
         "cursor_block": 7,
         "halted_reason": None,
+        "checked_through": "2026-10-03T15:00:00Z",
+        "failure": "provider_refused_range",
+        "failed_at": "2026-10-03T15:20:00Z",
     },
     "settled_today_usd": "1",
     "settled_month_usd": "3",
@@ -236,6 +239,8 @@ def test_overview_prints_current_chain_attention_and_reconciliation():
     assert "pending: $5.000001 (2 purchases; $1 signed in 1)" in out
     assert "chain balance: $42 (observed 2026-10-04T09:59:00Z)" in out
     assert "reconciliation: delayed" in out and "block 7" in out
+    assert "payments checked through 2026-10-03T15:00:00Z" in out
+    assert "last scan failed since 2026-10-03T15:20:00Z: provider_refused_range" in out
     assert "needs action:" in out and "Reconciliation is delayed" in out
     assert "recent activity:" in out and "5 USD arrived in the Agent Wallet." in out
     assert out.rstrip().endswith("source: server")
@@ -612,6 +617,9 @@ _RECON = {
         "scan_checked_at": AS_OF,
         "reconciliation_status": "current",
         "halted_reason": None,
+        "checked_through": AS_OF,
+        "scan_failure": None,
+        "scan_failed_at": None,
     },
     "asset": "USDC",
     "network": "base-sepolia",
