@@ -436,6 +436,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v2/metadata-cache/refresh": "metadata_cache.refresh_table",
     # -- app.api.broker --------------------------------------------------------
     "POST /api/broker/agnes-api": "broker_admin_route_rejected",
+    "POST /api/broker/agnes-foundation": "broker_ticket_scope_mismatch",
     "POST /api/broker/agnes-mcp": "broker_admin_route_rejected",
     "POST /api/broker/anthropic": "broker_llm_auth_failure",
     "POST /api/broker/anthropic/{subpath:path}": "broker_llm_auth_failure",

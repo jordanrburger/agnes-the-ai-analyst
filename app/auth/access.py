@@ -609,7 +609,7 @@ def require_admin(
     thread pool — the body is a sync ``is_user_admin`` RBAC read that must
     not run on the event loop (Tier 1, PR #188).
     """
-    if isinstance(user, PRINCIPAL_TYPES):
+    if isinstance(user, PRINCIPAL_TYPES) or (isinstance(user, dict) and user.get("admin_gate_closed")):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin access required",

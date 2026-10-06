@@ -4875,7 +4875,14 @@ class ChatManager:
         # own _feature_gate() when the feature is off, so an unused ticket
         # never reaches a live route.
         data_apps = ticket_repo().mint(live.chat_id, "data_apps")
-        frame = {"type": "ticket_push", "main": main, "mcp": mcp, "data_apps": data_apps}
+        foundation_mcp = ticket_repo().mint(live.chat_id, "foundation_mcp")
+        frame = {
+            "type": "ticket_push",
+            "main": main,
+            "mcp": mcp,
+            "data_apps": data_apps,
+            "foundation_mcp": foundation_mcp,
+        }
         # Git broker (§D of the 2026-09-23 autonomous-coding-agents design):
         # a `git` ticket exists only for a session whose agent holds a git
         # credential — every other sandbox's relay has no `/git` leg to open.

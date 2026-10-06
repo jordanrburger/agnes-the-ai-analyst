@@ -13828,6 +13828,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/broker/agnes-foundation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Agnes Foundation
+         * @description Forward the native sandbox's Streamable-HTTP MCP request to Agnes's foundation MCP server.
+         *
+         *     Gated on the ``foundation_mcp`` ticket scope, which no other broker route
+         *     accepts. The request runs as the chat's own identity (a restricted
+         *     ``AgentPrincipal`` for a scope-limited agent session) with every
+         *     ``require_admin`` route closed to it.
+         */
+        post: operations["agnes_foundation_api_broker_agnes_foundation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/broker/agnes-mcp": {
         parameters: {
             query?: never;
@@ -69744,6 +69769,40 @@ export interface operations {
         };
     };
     agnes_api_api_broker_agnes_api_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    agnes_foundation_api_broker_agnes_foundation_post: {
         parameters: {
             query?: never;
             header?: never;

@@ -123,12 +123,22 @@ def _headers() -> dict[str, str]:
 
 
 def _transport_label() -> str:
-    from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID
+    from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID
 
     access = get_access_token()
-    if getattr(access, "client_id", None) == KAI_BROKER_CLIENT_ID:
+    client_id = getattr(access, "client_id", None)
+    if client_id == KAI_BROKER_CLIENT_ID:
         return "kai"
+    if client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID:
+        return "native"
     return "mcp_streamable"
+
+
+def _admin_gate_closed() -> bool:
+    from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
+
+    access = get_access_token()
+    return getattr(access, "client_id", None) == NATIVE_SANDBOX_BROKER_CLIENT_ID
 
 
 def _current_caller_id() -> str | None:
@@ -733,6 +743,7 @@ def _register_dynamic_tools(mcp: FastMCP) -> None:
             passthrough_names=names,
             caller_agent_fn=_current_caller_agent_id,
             caller_may_remember_fn=_caller_may_remember,
+            admin_closed_fn=_admin_gate_closed,
         )
     except Exception:
         logger.exception("Streamable MCP: grant-filtered tools/list install failed")

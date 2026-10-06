@@ -880,6 +880,22 @@ async def agnes_mcp(request: Request, row: Dict[str, Any] = Depends(require_brok
     return _to_response(resp)
 
 
+@router.post("/agnes-foundation")
+async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(require_broker_ticket)) -> Response:
+    """Forward the native sandbox's Streamable-HTTP MCP request to Agnes's foundation MCP server.
+
+    Gated on the ``foundation_mcp`` ticket scope, which no other broker route
+    accepts. The request runs as the chat's own identity (a restricted
+    ``AgentPrincipal`` for a scope-limited agent session) with every
+    ``require_admin`` route closed to it.
+    """
+    _require_scope(row, "foundation_mcp")
+    from app.api import kai as kai_host
+
+    token = await asyncio.to_thread(kai_host._mint_mcp_access_token, row["session_id"], native_sandbox=True)
+    return await kai_host._forward_mcp_request(request, token)
+
+
 # Sandboxed data-apps authoring is confined to this prefix — the ticket's
 # `data_apps` scope grants replay access to the data-apps control-plane API
 # only, never the wider `/api/*` surface `agnes-api`/`agnes-mcp` expose.
