@@ -75,7 +75,7 @@ def takes_everyone_scope(resource_type: str) -> bool:
 
     Allow-by-default: a type means "this audience gets the thing" unless
     :data:`SCOPE_WITHHELD_TYPES` says otherwise. A new resource type is far
-    more likely to be an ordinary grantable thing than one of the four
+    more likely to be an ordinary grantable thing than one of the
     special cases, and a wrong default here is visible (an offered choice
     that reads oddly) rather than silent (a missing one nobody notices).
     """
