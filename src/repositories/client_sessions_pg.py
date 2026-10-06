@@ -528,37 +528,77 @@ class ClientSessionsPgRepository:
 
     def adopt_legacy_key(self, session_id: str, legacy_key: str) -> str | None:
         with self._engine.begin() as conn:
-            row = conn.execute(
-                sa.text("select legacy_key from client_sessions where id = :id for update"), {"id": session_id}
-            ).first()
-            if row is None:
-                return None
-            held = row.legacy_key
-            if held == legacy_key or (held is not None and not held.startswith(_PROJECTION_KEY_PREFIX)):
-                return held
-            taken = conn.execute(
-                sa.text("select 1 from client_sessions where legacy_key = :k and id <> :id"),
-                {"k": legacy_key, "id": session_id},
-            ).first()
-            if taken is not None:
-                return None
-            conn.execute(
-                sa.text("update client_sessions set legacy_key = :k, projected_revision = null where id = :id"),
-                {"k": legacy_key, "id": session_id},
-            )
-            if held is not None:
-                for table in _USAGE_ROW_TABLES:
-                    conn.execute(
-                        sa.text(f"delete from {quote_ident(table)} where session_file = :old"), {"old": held}
-                    )
+            return self.adopt_legacy_key_in(conn, session_id, legacy_key)
+
+    def adopt_legacy_key_in(self, conn: Connection, session_id: str, legacy_key: str) -> str | None:
+        row = conn.execute(
+            sa.text("select legacy_key from client_sessions where id = :id for update"), {"id": session_id}
+        ).first()
+        if row is None:
+            return None
+        held = row.legacy_key
+        if held == legacy_key or (held is not None and not held.startswith(_PROJECTION_KEY_PREFIX)):
+            return held
+        taken = conn.execute(
+            sa.text("select 1 from client_sessions where legacy_key = :k and id <> :id"),
+            {"k": legacy_key, "id": session_id},
+        ).first()
+        if taken is not None:
+            return None
+        conn.execute(
+            sa.text("update client_sessions set legacy_key = :k, projected_revision = null where id = :id"),
+            {"k": legacy_key, "id": session_id},
+        )
+        if held is not None:
+            for table in _USAGE_ROW_TABLES:
                 conn.execute(
-                    sa.text(
-                        "update session_annotations set session_file = :new where session_file = :old "
-                        "and not exists (select 1 from session_annotations where session_file = :new)"
-                    ),
-                    {"new": legacy_key, "old": held},
+                    sa.text(f"delete from {quote_ident(table)} where session_file = :old"), {"old": held}
                 )
+            conn.execute(
+                sa.text(
+                    "update session_annotations set session_file = :new where session_file = :old "
+                    "and not exists (select 1 from session_annotations where session_file = :new)"
+                ),
+                {"new": legacy_key, "old": held},
+            )
         return legacy_key
+
+    def append_adopting_key(
+        self,
+        events: Sequence[SessionEvent],
+        *,
+        legacy_key: str,
+        source: str,
+        owner: Owner | None = None,
+        received_at: datetime | None = None,
+        replace_source: str | None = None,
+        drop_hashed_usage: bool = False,
+    ) -> AppendResult | None:
+        now = _utc(received_at)
+        _validate(events, source, replace_source)
+        if not events:
+            return None
+        self.ensure_month(now)
+        with self._engine.connect() as conn:
+            transaction = conn.begin()
+            try:
+                results = self.append_in(
+                    conn,
+                    events,
+                    source=source,
+                    owner=owner,
+                    received_at=now,
+                    replace_source=replace_source,
+                    drop_hashed_usage=drop_hashed_usage,
+                )
+                if len(results) != 1 or self.adopt_legacy_key_in(conn, results[0].session_id, legacy_key) is None:
+                    transaction.rollback()
+                    return None
+                transaction.commit()
+                return results[0]
+            except BaseException:
+                transaction.rollback()
+                raise
 
     def reserve_legacy_key(self, session_id: str, preferred: str, fallback: str) -> str | None:
         for key in (preferred, fallback):

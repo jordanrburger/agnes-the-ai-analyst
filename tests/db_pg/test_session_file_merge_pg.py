@@ -144,7 +144,7 @@ def test_two_verified_owners_keep_two_rows_and_the_counter_shows_it(pg_factories
     assert _duplicates() == 1
 
 
-@pytest.mark.parametrize("failing", ["find", "append", "adopt_legacy_key"])
+@pytest.mark.parametrize("failing", ["find", "append_in", "adopt_legacy_key_in"])
 def test_any_store_failure_leaves_todays_row(pg_factories, tmp_path, monkeypatch, failing):
     from src.repositories.client_sessions_pg import ClientSessionsPgRepository
     from src.session_telemetry.projection import project_session
@@ -165,6 +165,29 @@ def test_any_store_failure_leaves_todays_row(pg_factories, tmp_path, monkeypatch
     ]
     assert _all(pg_factories, "select count(*) from usage_session_summary where session_file = :k2", k2=f"telemetry/{CLAUDE_RICH}.jsonl") == [(1,)]
     assert _duplicates() == 1
+    from src.repositories import client_sessions_repo
+
+    assert {e["source"] for e in client_sessions_repo().events(sid)} == {"telemetry"}
+    assert client_sessions_repo().get(sid)["has_file"] is False
+
+
+def test_a_key_held_by_another_session_rolls_the_merge_back(pg_factories, tmp_path):
+    from src.repositories import client_sessions_repo
+    from src.session_telemetry.projection import project_session
+
+    sid = _ingest(pg_factories, "claude_rich")
+    project_session(sid)
+    key = f"u-anna/{CLAUDE_RICH}.jsonl"
+    other = _ingest(pg_factories, "codex_basic")
+    with pg_factories.begin() as conn:
+        conn.execute(sa.text("update client_sessions set legacy_key = :k where id = :id"), {"k": key, "id": other})
+    before = client_sessions_repo().get(sid)
+    path = _upload(tmp_path, "u-anna", f"{CLAUDE_RICH}.jsonl", "claude_rich")
+    result = _process(path, "u-anna")
+    after = client_sessions_repo().get(sid)
+    assert result.items_count > 0
+    assert (after["has_file"], after["revision"]) == (False, before["revision"])
+    assert {e["source"] for e in client_sessions_repo().events(sid)} == {"telemetry"}
 
 
 @pytest.mark.parametrize(

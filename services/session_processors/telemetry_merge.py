@@ -61,31 +61,33 @@ def merge_file_into_store(session_key: str, file_name: str, user_id: str | None,
     _, _, events = events_from_transcript(turns, client=client)
     if not events:
         return None
-    [result] = store.append(
+    result = store.append_adopting_key(
         events,
+        legacy_key=session_key,
         source="file",
         owner=Owner(user_id, "upload"),
         received_at=datetime.now(UTC),
         replace_source="telemetry" if client == "codex" else None,
         drop_hashed_usage=client != "codex",
     )
-    if store.adopt_legacy_key(result.session_id, session_key) is None:
+    if result is None:
         return None
     return Merged(result.session_id, len(events))
 
 
 def _project(session_id: str) -> None:
-    from app.worker.kinds_client_session_projection import enqueue_projection
-    from src.session_telemetry import projection
-
     try:
+        from src.session_telemetry import projection
+
         projection.project_session(session_id)
     except Exception:
         logger.warning("session merge: inline projection of %s failed, queueing it", session_id, exc_info=True)
         try:
+            from app.worker.kinds_client_session_projection import enqueue_projection
+
             enqueue_projection(session_id)
         except Exception:
-            logger.warning("session merge: could not queue the projection of %s", session_id, exc_info=True)
+            logger.error("session merge: could not queue the projection of %s", session_id, exc_info=True)
 
 
 def hand_off_to_store(session_key: str, file_name: str, user_id: str | None, turns: list[dict]) -> int:
