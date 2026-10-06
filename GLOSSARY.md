@@ -431,6 +431,18 @@ _Avoid_: verified owner, assumed owner
 A token that only the session telemetry endpoint accepts. The only token that may never expire.
 _Avoid_: OTEL key, ingest key
 
+## Notifications
+
+What Agnes tells a person about events that concern them.
+
+**Notification**:
+A short note telling one person that something concerning them happened, why they got it, and where to act. It describes the event and never quotes the content behind it; reading it resolves nothing.
+_Avoid_: Alert, message, inbox item
+
+**Notification inbox**:
+A person's own list of Notifications, newest first, with what they have not read yet. Only that person sees it, an agent acting for them cannot, and it keeps Notifications for a limited time; the page where the work lives stays the record.
+_Avoid_: Activity feed, notification center, notification backlog
+
 ## Access
 
 Who may reach what in Agnes, and where the groups that decide it come from.
