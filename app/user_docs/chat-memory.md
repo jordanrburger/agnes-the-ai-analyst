@@ -45,11 +45,11 @@ Before you send the first message of a new chat, press **Chat without memory**. 
 
 The page **What Agnes remembers about you** lists every note in one place. Open it from the account menu entry **What Agnes remembers**, from the **See all notes** link under a note you just saved, or at [/me/memories](/me/memories). The notes sit in three groups:
 
-- **Waiting for you** holds proposals the chat made that you have not decided on yet. Save, edit or dismiss each one, as in the chat.
-- **Active** holds the notes in use. You can edit the wording of a note or remove it.
+- **Waiting for you** holds proposals the chat made that you have not decided on yet. Press **Save** to keep one or **Dismiss** to drop it.
+- **Active** holds the notes in use. Press **Edit** to change the wording of a note or **Remove** to take it out of use.
 - **Removed** holds notes you took out of use. Press **Restore** to bring one back.
 
-To write a note yourself, use the **Add note** form on the page and save it. A note you add or edit applies from your next conversation, like any other.
+To write a note yourself, type it into the **Add a note** field and press **Add**. A note you add or edit applies from your next conversation, like any other.
 
 The setting **Remember things about me** turns memory on or off for you. When it is off, the chat does not use your saved notes and does not propose new ones, and your notes stay on the page until you turn it on again.
 

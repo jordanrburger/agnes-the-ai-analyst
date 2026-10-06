@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -31,7 +31,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
     migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -66,7 +66,7 @@ def test_notes_created_in_the_same_instant_list_in_id_descending_order(repo):
         repo.create(
             id=memory_id, agent_id="a1", owner_user_id="u1", content=memory_id, source_session_id="c1", status="active"
         )
-    instant = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    instant = datetime(2026, 1, 1, tzinfo=UTC)
     if hasattr(repo, "conn"):
         repo.conn.execute("UPDATE agent_memories SET created_at = ?", [instant])
     else:
@@ -93,13 +93,13 @@ def test_archive_removes_from_active(repo):
 
 def test_count_recent(repo):
     repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="x", source_session_id="c1")
-    since = datetime.now(timezone.utc) - timedelta(minutes=1)
+    since = datetime.now(UTC) - timedelta(minutes=1)
     assert repo.count_recent("a1", since) == 1
 
 
 def test_count_recent_excludes_older_rows(repo):
     repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="x", source_session_id="c1")
-    since = datetime.now(timezone.utc) + timedelta(minutes=1)
+    since = datetime.now(UTC) + timedelta(minutes=1)
     assert repo.count_recent("a1", since) == 0
 
 
@@ -499,6 +499,40 @@ def test_pg_restore_refuses_a_note_whose_replacement_is_active(repo):
 
     assert repo.restore("old") is False
     assert repo.get("old")["status"] == "archived"
+
+
+def _active_ids(repo, ids):
+    return sorted(i for i in ids if repo.get(i)["status"] == "active")
+
+
+def test_pg_restoring_both_ends_of_a_replacement_leaves_one_active_note(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    repo.create(id="a", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="b", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="a")
+    repo.approve("b")
+    repo.archive("b")
+
+    assert repo.restore("a") is True
+    assert repo.restore("b") is True
+
+    assert _active_ids(repo, ["a", "b"]) == ["b"]
+
+
+def test_pg_restore_refuses_a_note_whose_later_descendant_is_active(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    repo.create(id="a", agent_id="a1", owner_user_id="u1", content="1", source_session_id="c1", status="active")
+    repo.create(id="b", agent_id="a1", owner_user_id="u1", content="2", source_session_id="c1", replaces_id="a")
+    repo.approve("b")
+    repo.create(id="c", agent_id="a1", owner_user_id="u1", content="3", source_session_id="c1", replaces_id="b")
+    repo.approve("c")
+    before = {i: repo.get(i) for i in ("a", "b", "c")}
+
+    assert repo.restore("a") is False
+
+    assert {i: repo.get(i) for i in ("a", "b", "c")} == before
+    assert _active_ids(repo, ["a", "b", "c"]) == ["c"]
 
 
 def test_update_content_changes_only_an_active_note(repo):

@@ -314,6 +314,19 @@ describe('UserMemoriesPage', () => {
     )
   })
 
+  it('says the Active group is empty, not that nothing is remembered, when other notes exist', async () => {
+    mount({ rows: [note('m-archived', 'archived', 'Uses Excel for pivots')] })
+    const active = await group('Active')
+    expect(await active.findByText('No active notes.')).toBeInTheDocument()
+    expect(screen.queryByText(/Nothing remembered yet/)).toBeNull()
+  })
+
+  it('says nothing is remembered yet when there are no notes at all', async () => {
+    mount()
+    const active = await group('Active')
+    expect(await active.findByText(/Nothing remembered yet/)).toBeInTheDocument()
+  })
+
   it('shows the empty state when there is no default agent, and creates nothing', async () => {
     mount({
       agents: {

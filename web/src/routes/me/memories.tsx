@@ -149,7 +149,7 @@ function UserMemoriesRoute() {
         title="Active"
         query={slice(active)}
         body={{
-          ...body(EMPTY_TEXT),
+          ...body(all.length === 0 ? EMPTY_TEXT : 'No active notes.'),
           footer: active.length > 0 ? <BudgetLine text={budgetLine(active)} /> : undefined,
         }}
       />

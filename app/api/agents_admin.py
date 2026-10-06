@@ -1581,7 +1581,8 @@ async def update_agent_memory(
         if target.get("replaces_id"):
             audit_params["replaces_id"] = target["replaces_id"]
     elif payload.action == "edit":
-        repo.update_content(memory_id, payload.content)
+        if not repo.update_content(memory_id, payload.content):
+            raise _err(409, "memory_not_active", "Only an active note can be edited")
         audit_params["content_length"] = len(payload.content)
     elif payload.action == "restore":
         if not repo.restore(memory_id):

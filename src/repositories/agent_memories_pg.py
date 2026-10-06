@@ -215,21 +215,38 @@ class AgentMemoriesPgRepository:
             if owner is None:
                 return False
             _lock_agent_memories(conn, owner)
-            restored = conn.execute(
-                sa.text(
-                    """
-                    UPDATE agent_memories
-                    SET status = 'active', activated_at = :now, archived_at = NULL
-                    WHERE id = :id AND status = 'archived'
-                      AND NOT EXISTS (
-                        SELECT 1 FROM agent_memories r
-                        WHERE r.replaces_id = :id AND r.agent_id = :agent_id AND r.status = 'active'
-                      )
-                    RETURNING id
-                    """
-                ),
-                {"now": datetime.now(UTC), "id": id, "agent_id": owner},
-            ).first()
+            now = datetime.now(UTC)
+            restored = (
+                conn.execute(
+                    sa.text(
+                        """
+                        WITH RECURSIVE descendants(id) AS (
+                            SELECT m.id FROM agent_memories m
+                            WHERE m.replaces_id = :id AND m.agent_id = :agent_id
+                            UNION
+                            SELECT m.id FROM agent_memories m
+                            JOIN descendants d ON m.replaces_id = d.id
+                            WHERE m.agent_id = :agent_id
+                        )
+                        UPDATE agent_memories
+                        SET status = 'active', activated_at = :now, archived_at = NULL
+                        WHERE id = :id AND status = 'archived'
+                          AND NOT EXISTS (
+                            SELECT 1 FROM agent_memories r
+                            WHERE r.id IN (SELECT id FROM descendants) AND r.status = 'active'
+                          )
+                        RETURNING agent_id, replaces_id
+                        """
+                    ),
+                    {"now": now, "id": id, "agent_id": owner},
+                )
+                .mappings()
+                .first()
+            )
+            if restored is not None and restored["replaces_id"]:
+                _retire_lineage(
+                    conn, agent_id=restored["agent_id"], replaced=restored["replaces_id"], keep_id=id, now=now
+                )
         return restored is not None
 
     def update_content(self, id: str, content: str) -> bool:

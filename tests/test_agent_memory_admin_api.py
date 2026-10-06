@@ -593,3 +593,27 @@ def test_restore_brings_back_a_removed_note(owner_client, env):
     r = owner_client.patch(url, json={"action": "restore"})
     assert r.status_code == 200 and r.json()["status"] == "active"
     assert owner_client.patch(url, json={"action": "restore"}).status_code == 409
+
+
+def test_an_edit_that_loses_the_race_to_a_removal_is_a_conflict(owner_client, env, monkeypatch):
+    import app.api.agents_admin as agents_admin
+
+    note = _create_memory(env["agent_id"], content="old", status="active")
+    real_repo = agents_admin.agent_memories_repo()
+
+    class _RemovedMeanwhile:
+        def __getattr__(self, name):
+            return getattr(real_repo, name)
+
+        def update_content(self, id, content):
+            real_repo.archive(id)
+            return False
+
+    monkeypatch.setattr(agents_admin, "agent_memories_repo", lambda: _RemovedMeanwhile())
+    url = f"/api/v1/agents/{env['agent_id']}/memories/{note}"
+
+    r = owner_client.patch(url, json={"action": "edit", "content": "new"})
+
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "memory_not_active"
+    assert real_repo.get(note)["content"] == "old"
