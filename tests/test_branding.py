@@ -383,8 +383,10 @@ def test_spa_token_selector_outranks_the_design_systems_own_scope():
     mine = [c.strip() for c in branding.SPA_TOKEN_SELECTOR.split(",")]
     theirs = [c.strip() for c in branding.SPA_DESIGN_TOKEN_SELECTOR.split(",")]
     assert theirs == ["#agnes-spa", ".tailwindcss-preflight"]
-    mount, mount_components, portal, portal_components = mine
+    mount, mount_components, portal, portal_components, body_level_components = mine
     assert _specificity(mount) > _specificity("#agnes-spa")
+    assert body_level_components == ".tailwindcss-preflight.tailwindcss-preflight"
+    assert _specificity(body_level_components) > _specificity(".tailwindcss-preflight")
     assert _specificity(portal) > _specificity(".tailwindcss-preflight")  # the portal div carries both
     # Every @keboola/design component re-declares the stock tokens on its own
     # `.tailwindcss-preflight` root, which beats anything inherited from the
