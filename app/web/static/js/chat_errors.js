@@ -70,6 +70,10 @@ export const SAY = {
   // "workspace", not "instance" — a deployment word this module's own
   // vocabulary already avoids (see monthlyBudget above).
   instanceUnavailable: "This workspace is restarting or temporarily unavailable — try again in a minute.",
+  runBudget:
+    "This run reached its run budget, so the agent was stopped. " +
+    "The agent's owner can raise the run budget in the agent's execution settings.",
+  rateLimited: "You're sending messages too quickly. Wait a moment and try again.",
   noAccess: "You don't have access to do that.",
   // The OTHER 403. An admin viewing Agnes as a colleague (app/auth/view_as.py)
   // is refused every write by the read-only middleware — the colleague's
@@ -91,6 +95,15 @@ export const SAY = {
   // resend would be a second copy of a message that is already on screen.
   undeliveredSubmitPersisted: `Your message was saved, but ${BRAND} did not receive it. Send it again if you still want an answer.`,
 };
+
+export function rateLimitedCopy(retryAfterSeconds, serverSentence) {
+  const n = Number(retryAfterSeconds);
+  if (Number.isFinite(n) && n >= 1) {
+    const seconds = Math.ceil(n);
+    return `You're sending messages too quickly. Wait ${seconds} ${seconds === 1 ? "second" : "seconds"} and try again.`;
+  }
+  return serverSentence || SAY.rateLimited;
+}
 
 /** The cap sentence WITH the numbers, when the refusal carried them.
  *
@@ -318,6 +331,12 @@ export function chatErrorCopy(raw, kind, opts) {
      attachment as the engine breaking. */
   if (/^artifact/i.test(k) && msg) {
     return msg;
+  }
+  if (/^rate_limited$/i.test(k)) {
+    return rateLimitedCopy(opts && opts.retryAfterSeconds, msg);
+  }
+  if (/^run_budget_exhausted$/i.test(k)) {
+    return SAY.runBudget;
   }
   if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
     return `${BRAND} needs a chat engine to answer, and none is configured on this ` +

@@ -698,7 +698,7 @@
 2026-09-14T05:42:13Z INFO  hopper-worker[ingest-06] batch handed to ledger-intake batch_id=b-74949 rows=187406
 2026-09-14T05:42:44Z INFO  hopper-worker[ingest-01] checkpoint written job_id=hj-463573 offset=6383084
 2026-09-14T05:42:53Z ERROR hopper-worker[ingest-05] job failed job_id=hj-919755 customer=bluefin-grocers reason=schema_mismatch column=order_total
-2026-09-14T05:42:59Z WARN  hopper-worker[ingest-07] note="Log note KESTREL-7340: worker ingest-07 restarted at 03:12 UTC after the memory limit of 6 GiB was reached."
+2026-09-14T05:42:59Z WARN  hopper-worker[ingest-07] note="Log note KESTREL-7340: worker ingest-07 restarted after the memory limit of 6 GiB was reached."
 2026-09-14T05:43:53Z INFO  hopper-worker[ingest-11] checkpoint written job_id=hj-727265 offset=8782789
 2026-09-14T05:44:24Z ERROR hopper-worker[ingest-11] job failed job_id=hj-291881 customer=marrow-and-pine reason=schema_mismatch column=order_total
 2026-09-14T05:44:36Z WARN  hopper-worker[ingest-04] slow source response customer=bluefin-grocers feed=returns wait_ms=7971

@@ -1,0 +1,147 @@
+import { setSubmitError, useAppForm } from '@keboola/design'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
+import type { ApiClient } from '../../api/client'
+import { ApiError } from '../../api/errors'
+import { PageHeader } from '../../patterns/PageHeader'
+import { SectionCard } from '../../patterns/SectionCard'
+import { StateView } from '../../patterns/StateView'
+import { artifactAccessApi, KEYS } from './api'
+
+export const MESSAGE_MAX = 1000
+
+export const navigation = { go: (url: string) => window.location.assign(url) }
+
+export function requestedOn(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  })
+}
+
+export function submitMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 422)
+      return `Your message is too long. The limit is ${MESSAGE_MAX} characters.`
+    if (error.status === 429)
+      return 'You have sent too many access requests today. Try again tomorrow.'
+    if (error.status === 409)
+      return 'Your last request was declined recently. You can ask again in a few days.'
+    if (error.status === 404) return 'This link can no longer be used to request access.'
+  }
+  return 'The request could not be sent. Try again.'
+}
+
+function RequestForm({
+  share,
+  api,
+  onSent,
+}: {
+  share: string
+  api: ApiClient
+  onSent: () => Promise<unknown>
+}) {
+  const form = useAppForm({
+    defaultValues: { message: '' },
+    canSubmitWhenInvalid: true,
+    onSubmit: async ({ value, formApi }) => {
+      try {
+        await artifactAccessApi(api).request(share, value.message.trim())
+        await onSent()
+      } catch (error) {
+        setSubmitError(formApi, submitMessage(error))
+        if (error instanceof ApiError && error.status === 409) await onSent()
+      }
+    },
+  })
+  const formId = 'artifact-access-form'
+  return (
+    <form.AppForm>
+      <form.FormBody id={formId} aria-label="Request access">
+        <form.AppField name="message">
+          {(field) => (
+            <field.TextareaField
+              label="Message to the owner (optional)"
+              maxLength={MESSAGE_MAX}
+              help={
+                <form.Subscribe selector={(state) => state.values.message.length}>
+                  {(length) => (
+                    <span>
+                      {length} / {MESSAGE_MAX}
+                    </span>
+                  )}
+                </form.Subscribe>
+              }
+            />
+          )}
+        </form.AppField>
+        <p>
+          Your name, email and message will be visible to the owner and instance administrators.
+        </p>
+        <form.SubmitErrorAlert />
+        <div className="form-page__actions">
+          <form.SubmitButton form={formId}>Request access</form.SubmitButton>
+        </div>
+      </form.FormBody>
+    </form.AppForm>
+  )
+}
+
+export interface AccessRequestPageProps {
+  client: ApiClient
+  share: string
+  email: string
+}
+
+export function AccessRequestPage({ client, share, email }: AccessRequestPageProps) {
+  const queryClient = useQueryClient()
+  const key = KEYS.mine(share)
+  const query = useQuery({
+    queryKey: key,
+    queryFn: () => artifactAccessApi(client).mine(share),
+    enabled: share !== '',
+    retry: false,
+  })
+  const readerUrl = query.data?.state === 'has_access' ? query.data.reader_url : null
+  useEffect(() => {
+    if (readerUrl) navigation.go(readerUrl)
+  }, [readerUrl])
+
+  if (share === '' || (query.error instanceof ApiError && query.error.status === 404)) {
+    return <StateView state="not_found" message="This page could not be found." />
+  }
+  if (query.isPending || readerUrl) {
+    return <StateView state="loading" message="Loading…" />
+  }
+  if (query.isError || query.data.state === 'has_access') {
+    return <StateView state="failed" message="Could not load this page. Try again." />
+  }
+
+  const data = query.data
+  return (
+    <div className="artifact-access">
+      <PageHeader
+        title="You need access to this artifact."
+        subtitle={
+          <>
+            Signed in as {email}. <a href="/auth/logout">Switch account</a>
+          </>
+        }
+      />
+      <SectionCard id="request" title="Request access">
+        {data.state === 'pending' && (
+          <p>Request sent{data.request ? ` on ${requestedOn(data.request.created_at)}` : ''}.</p>
+        )}
+        {data.state === 'declined' && <p>Your request was declined.</p>}
+        {data.state === 'form' && (
+          <RequestForm
+            share={share}
+            api={client}
+            onSent={() => queryClient.invalidateQueries({ queryKey: key })}
+          />
+        )}
+      </SectionCard>
+    </div>
+  )
+}

@@ -24,6 +24,9 @@ duplicates_app = typer.Typer(
 )
 memory_admin_app.add_typer(duplicates_app, name="duplicates")
 
+signals_app = typer.Typer(help="List memory signals recorded by session analysis", no_args_is_help=True)
+memory_admin_app.add_typer(signals_app, name="signals")
+
 
 def _plain_excerpt(value: object) -> str:
     """A note's own words, with nothing that can rewrite the admin's terminal.
@@ -524,3 +527,32 @@ def duplicates_resolve(
     if resp.status_code != 200:
         _fail(resp, "resolve duplicate")
     typer.echo(f"Resolved {item_a_id} <-> {item_b_id} as '{as_}'.")
+
+
+@signals_app.command("list")
+def signals_list(
+    kind: Optional[str] = typer.Option(
+        None, "--kind", help="user_taught, user_corrected, agent_discovered or knowledge_missing"
+    ),
+    limit: int = typer.Option(50, "--limit"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List memory signals, newest first."""
+    params: dict = {"limit": limit}
+    if kind:
+        params["kind"] = kind
+    resp = api_get("/api/memory/signals", params=params)
+    if resp.status_code != 200:
+        _fail(resp, "list memory signals")
+    data = resp.json()
+    if as_json:
+        typer.echo(_json.dumps(data, indent=2))
+        return
+    for signal in data.get("signals") or []:
+        typer.echo(
+            f"[{signal.get('signal_kind')}] {_plain_excerpt(signal.get('subject'))}"
+            f" - {_plain_excerpt(signal.get('statement'))}"
+            f" ({_plain_excerpt(signal.get('source'))}/{_plain_excerpt(signal.get('thread_id'))})"
+        )
+    counts = ", ".join(f"{k}: {v}" for k, v in (data.get("counts") or {}).items())
+    typer.echo(f"Totals: {counts or 'none'}")

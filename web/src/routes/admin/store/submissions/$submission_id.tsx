@@ -21,13 +21,12 @@ export const Route = createFileRoute('/admin/store/submissions/$submission_id')(
   component: StoreSubmissionDetailRoute,
 })
 
-function heldWithoutProvider(d: StoreSubmissionDetailResponse): boolean {
-  return d.sub.status === 'pending_llm' && !d.guardrails_llm_ready
+function isHeld(d: StoreSubmissionDetailResponse): boolean {
+  return d.sub.status === 'pending_llm' && d.review_state === 'held'
 }
 function canOverride(d: StoreSubmissionDetailResponse): boolean {
   return (
-    (['blocked_inline', 'blocked_llm', 'review_error'].includes(d.sub.status) ||
-      heldWithoutProvider(d)) &&
+    (['blocked_inline', 'blocked_llm', 'review_error'].includes(d.sub.status) || isHeld(d)) &&
     Boolean(d.sub.entity_id)
   )
 }
@@ -36,8 +35,7 @@ function canRescan(sub: StoreSubmissionAdminItem): boolean {
 }
 function canRetry(d: StoreSubmissionDetailResponse): boolean {
   return (
-    (['review_error', 'blocked_llm', 'unpublished'].includes(d.sub.status) ||
-      heldWithoutProvider(d)) &&
+    (['review_error', 'blocked_llm', 'unpublished'].includes(d.sub.status) || isHeld(d)) &&
     Boolean(d.sub.entity_id)
   )
 }
@@ -181,7 +179,7 @@ function StoreSubmissionDetailRoute() {
         back: { href: '/admin/store/submissions', label: 'Submissions' },
         actions: <RowActions actions={headerActions(d, setOverrideOpen, setConfirmTarget)} />,
       })}
-      notes={(d) => <PendingBanner sub={d.sub} guardrailsLlmReady={d.guardrails_llm_ready} />}
+      notes={(d) => <PendingBanner sub={d.sub} reviewState={d.review_state} />}
       sections={mainSections}
       loading={<StateView state="loading" message="Loading submission…" />}
       failed={<StateView state="failed" message="Failed to load this submission." />}

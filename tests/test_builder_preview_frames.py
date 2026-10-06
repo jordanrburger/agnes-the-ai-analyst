@@ -810,14 +810,16 @@ def test_ready_while_starting_keeps_starting():
   const ws = SOCKETS[0]; ws.open(); await sent; await tick();
   ws.frame({ type: 'ready' });
   const afterReady = p.state.phase.kind;
-  ws.frame({ type: 'status', kind: 'starting' });
-  ws.frame({ type: 'status', kind: 'thinking' });
+  ws.frame({ type: 'activity', kind: 'starting' });
+  ws.frame({ type: 'activity', kind: 'thinking' });
   console.log(JSON.stringify({ afterReady, kinds }));
 })();
 """
     )
     assert out["afterReady"] == "starting"
-    assert out["kinds"] == ["resolving", "opening", "starting", "thinking"], "status starting after ready is no regression"
+    assert out["kinds"] == ["resolving", "opening", "starting", "thinking"], (
+        "activity starting after ready is no regression"
+    )
 
 
 def test_runner_ready_ends_starting():
@@ -836,7 +838,7 @@ def test_runner_ready_ends_starting():
     assert out["kind"] == "thinking"
 
 
-def test_status_frames_set_the_phase_one_to_one():
+def test_activity_frames_set_the_phase_one_to_one():
     out = _run(
         r"""
 (async () => {
@@ -846,12 +848,12 @@ def test_status_frames_set_the_phase_one_to_one():
   ws.frame({ type: 'ready' });
   const seen = [];
   const look = () => seen.push([p.state.phase.kind, BuilderPreview.phaseLabel(p.state.phase)]);
-  ws.frame({ type: 'status', kind: 'starting' }); look();
-  ws.frame({ type: 'status', kind: 'thinking' }); look();
-  ws.frame({ type: 'status', kind: 'tool_input', tool: 'mcp__agnes__agnes_query' }); look();
+  ws.frame({ type: 'activity', kind: 'starting' }); look();
+  ws.frame({ type: 'activity', kind: 'thinking' }); look();
+  ws.frame({ type: 'activity', kind: 'tool_input', tool: 'mcp__agnes__agnes_query' }); look();
   ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_query' }); look();
   ws.frame({ type: 'tool_result' }); look();
-  ws.frame({ type: 'status', kind: 'tool_input', tool: 'Bash' }); look();
+  ws.frame({ type: 'activity', kind: 'tool_input', tool: 'Bash' }); look();
   ws.frame({ type: 'token', text: 'x' }); look();
   console.log(JSON.stringify({ seen }));
 })();
@@ -860,17 +862,17 @@ def test_status_frames_set_the_phase_one_to_one():
     assert out["seen"] == [
         ["starting", "Getting the agent ready…"],
         ["thinking", "Thinking…"],
-        ["tool_input", "Preparing agnes_query…"],
+        ["tool_input", "Running agnes_query…"],
         ["tool", "Running agnes_query…"],
         ["thinking", "Thinking…"],
-        ["tool_input", "Preparing Bash…"],
+        ["tool_input", "Running Bash…"],
         ["thinking", "Thinking…"],
     ]
 
 
 def test_a_tool_input_phase_without_a_tool_still_reads_as_a_sentence():
     out = _run("console.log(JSON.stringify({ label: BuilderPreview.phaseLabel({ kind: 'tool_input' }) }));")
-    assert out["label"] == "Preparing a tool…"
+    assert out["label"] == "Running a tool…"
 
 
 def test_the_resolving_label_is_the_pages_and_is_required():

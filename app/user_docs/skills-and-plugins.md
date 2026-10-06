@@ -113,6 +113,24 @@ takes one Markdown file. Zip the folder that holds `SKILL.md`, open
 ship with the skill, and it needs no `plugin.json` — that file belongs to
 plugins only.
 
+### Publishing a content system
+
+A content system — a guide to how a kind of document is composed and
+written, used when publishing [Artifacts](/artifacts) — is a skill with a
+fixed shape: one `content-system.json` file describing the outline, method,
+voice and checklist. {{ brand }} writes the skill's instructions from that
+file for you, so you never edit them by hand, and the skill carries no other
+files. Publish it from the command line:
+
+```bash
+agnes content-system publish --payload content-system.json            # for everyone, after review
+agnes content-system publish --payload content-system.json --private  # only you
+agnes content-system update <id> --payload content-system.json        # a new version
+```
+
+A content system keeps the name it was published with. It can be published
+or changed only by you, not by an agent working inside a chat.
+
 ### Updating what you published
 
 A skill, agent template or plugin you published can be updated in place:

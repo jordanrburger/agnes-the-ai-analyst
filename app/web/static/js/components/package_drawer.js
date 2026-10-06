@@ -2013,6 +2013,7 @@
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
     });
+    syncAccessSummary();
   }
 
   /* Chosen tiers, as [{group_id, requirement}]. A ticked group with no tier

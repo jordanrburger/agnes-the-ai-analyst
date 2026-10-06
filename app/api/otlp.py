@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import zlib
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response
+from sqlalchemy.exc import NoResultFound, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+
+from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM, TELEMETRY_SCOPE, resolve_token_to_user
+from src.observability.otlp_scrub import empty_export_response
+from src.repositories import client_sessions_repo
+from src.session_telemetry.ingest import SIGNALS, ingest
+from src.session_telemetry.otlp import UndecodableBatch
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/otlp/v1", tags=["otlp"])
+
+_MAX_BODY_BYTES = 8 * 1024 * 1024
+_MAX_CONCURRENT = 8
+_SLOT_WAIT_SECONDS = 5.0
+_RETRY_AFTER = "5"
+_PROTOBUF = "application/x-protobuf"
+_slots = asyncio.Semaphore(_MAX_CONCURRENT)
+_TRANSIENT = (OSError, OperationalError, PoolTimeoutError, NoResultFound)
+
+
+_RESTRICTED_PAT_SCOPE_PREFIXES = ("data-app",)
+_RESTRICTED_PAT_SCOPES = frozenset({"chat", "mcp-oauth"})
+_SUB_CREDENTIAL_CLAIMS = ("chat_session_id", "agent_id", PARENT_TOKEN_ID_CLAIM)
+
+
+def _is_account_credential(payload: dict, user: object) -> bool:
+    if not isinstance(user, dict) or any(payload.get(claim) for claim in _SUB_CREDENTIAL_CLAIMS):
+        return False
+    scope = payload.get("scope") or ""
+    if payload.get("typ") == "session":
+        return not scope
+    if payload.get("typ") == "pat":
+        return (
+            scope == TELEMETRY_SCOPE
+            or scope not in _RESTRICTED_PAT_SCOPES
+            and not scope.startswith(_RESTRICTED_PAT_SCOPE_PREFIXES)
+        )
+    return False
+
+
+def _busy() -> HTTPException:
+    return HTTPException(status_code=503, detail={"code": "otlp_busy"}, headers={"Retry-After": _RETRY_AFTER})
+
+
+async def require_otlp_principal(request: Request) -> dict:
+    auth = request.headers.get("authorization") or ""
+    token = auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else ""
+    if not token:
+        raise HTTPException(status_code=401, detail={"code": "otlp_unauthorized"})
+    try:
+        user, _reason = await run_in_threadpool(resolve_token_to_user, None, token, request, allow_telemetry_scope=True)
+    except _TRANSIENT as exc:
+        raise _busy() from exc
+    payload = getattr(request.state, "token_payload", None) or {}
+    if user is None or not _is_account_credential(payload, user):
+        raise HTTPException(status_code=401, detail={"code": "otlp_unauthorized"})
+    return {**user, "_token_id": payload.get("jti")}
+
+
+async def _read_body(request: Request) -> bytes:
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > _MAX_BODY_BYTES:
+        raise HTTPException(status_code=413, detail={"code": "otlp_batch_too_large"})
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > _MAX_BODY_BYTES:
+            raise HTTPException(status_code=413, detail={"code": "otlp_batch_too_large"})
+        chunks.append(chunk)
+    body = b"".join(chunks)
+    if (request.headers.get("content-encoding") or "").strip().lower() != "gzip":
+        return body
+    return _inflate(body)
+
+
+def _inflate(data: bytes) -> bytes:
+    out = bytearray()
+    while True:
+        try:
+            inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            out += inflater.decompress(data, _MAX_BODY_BYTES + 1 - len(out))
+        except zlib.error as exc:
+            raise HTTPException(status_code=400, detail={"code": "otlp_batch_undecodable"}) from exc
+        if len(out) > _MAX_BODY_BYTES or inflater.unconsumed_tail:
+            raise HTTPException(status_code=413, detail={"code": "otlp_batch_too_large"})
+        if not inflater.eof:
+            raise HTTPException(status_code=400, detail={"code": "otlp_batch_undecodable"})
+        data = inflater.unused_data
+        if not data:
+            return bytes(out)
+
+
+@router.post(
+    "/{signal}",
+    response_class=Response,
+    responses={200: {"content": {"application/x-protobuf": {}}, "description": "OTLP export response"}},
+)
+async def receive(signal: str, request: Request, user: dict = Depends(require_otlp_principal)) -> Response:
+    """Receive one OTLP/HTTP protobuf export request (logs, traces or metrics) from Claude Code or Codex."""
+    if signal not in SIGNALS:
+        raise HTTPException(status_code=404, detail={"code": "otlp_unknown_signal"})
+    if not (request.headers.get("content-type") or "").lower().startswith(_PROTOBUF):
+        raise HTTPException(status_code=415, detail={"code": "otlp_protobuf_only"})
+    client_sessions_repo()
+    try:
+        await asyncio.wait_for(_slots.acquire(), timeout=_SLOT_WAIT_SECONDS)
+    except TimeoutError as exc:
+        raise _busy() from exc
+    try:
+        body = await _read_body(request)
+        try:
+            result = await run_in_threadpool(ingest, signal, body, token_user=user, token_id=user.get("_token_id"))
+        except UndecodableBatch as exc:
+            raise HTTPException(status_code=400, detail={"code": "otlp_batch_undecodable"}) from exc
+        except _TRANSIENT as exc:
+            raise _busy() from exc
+    finally:
+        _slots.release()
+    if result.conflicts:
+        logger.warning(
+            "otlp ingest: token %s sent %d session(s) owned by another account; their events were skipped",
+            user.get("_token_id"),
+            result.conflicts,
+        )
+    return Response(content=empty_export_response(signal), media_type=_PROTOBUF)

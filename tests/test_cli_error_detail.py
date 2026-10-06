@@ -56,7 +56,7 @@ class TestErrorDetail:
         assert "403 Forbidden" in out
 
     def test_empty_body(self):
-        assert error_detail(_resp(502)) == "HTTP 502"
+        assert error_detail(_resp(500)) == "HTTP 500"
 
     def test_json_without_detail_key(self):
         out = error_detail(_resp(500, json_body={"error": "boom"}))

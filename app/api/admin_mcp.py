@@ -534,6 +534,8 @@ class MCPSourceSummary(BaseModel):
     tool_count: int = 0
     created_at: str | None = None
     updated_at: str | None = None
+    purchased_access_id: str | None = None
+    editable: bool = True
 
 
 def _serialize_source(
@@ -542,6 +544,7 @@ def _serialize_source(
     has_vault_secret: bool = False,
     vault_secret_updated_at: str | None = None,
     tool_count: int = 0,
+    purchased_access_id: str | None = None,
 ) -> dict[str, Any]:
     """Project a ``mcp_sources`` row to the API shape (timestamps as ISO).
 
@@ -575,6 +578,8 @@ def _serialize_source(
         "tool_count": tool_count,
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
         "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None,
+        "purchased_access_id": purchased_access_id,
+        "editable": purchased_access_id is None,
     }
 
 
@@ -881,6 +886,20 @@ async def _check_source_url_or_400(row: dict) -> str:
     return verdict.warning
 
 
+def _mutable_source(source_id: str, user: dict = Depends(require_admin)) -> None:
+    from app.api.mcp_policy import refuse_purchased_access_source
+
+    refuse_purchased_access_source(source_id, user_id=user.get("id"), surface="admin_mcp_source")
+
+
+def _mutable_tool(tool_id: str, user: dict = Depends(require_admin)) -> None:
+    from app.api.mcp_policy import refuse_purchased_access_source
+
+    tool = tool_registry_repo().get(tool_id)
+    if tool is not None:
+        refuse_purchased_access_source(tool.get("source_id"), user_id=user.get("id"), surface="admin_mcp_tool")
+
+
 @router.post("/mcp-sources", status_code=201)
 async def create_mcp_source(
     payload: CreateMCPSourceRequest,
@@ -964,8 +983,16 @@ async def list_mcp_sources(
     tool_counts: dict[str, int] = {}
     for t in tool_registry_repo().list_all():
         tool_counts[t["source_id"]] = tool_counts.get(t["source_id"], 0) + 1
+    from src.wallet.access_classify import purchased_access_by_source
+
+    purchased = purchased_access_by_source()
     return [
-        _serialize_source(r, has_vault_secret=secrets.has(r["id"]), tool_count=tool_counts.get(r["id"], 0))
+        _serialize_source(
+            r,
+            has_vault_secret=secrets.has(r["id"]),
+            tool_count=tool_counts.get(r["id"], 0),
+            purchased_access_id=purchased.get(r["id"]),
+        )
         for r in rows
     ]
 
@@ -988,11 +1015,14 @@ async def get_mcp_source(
     tools_repo = tool_registry_repo()
     tools = tools_repo.list_for_source(source_id)
     secrets = shared_secrets_repo()
+    from src.wallet.access_classify import purchased_access_by_source
+
     out = _serialize_source(
         src,
         has_vault_secret=secrets.has(source_id),
         vault_secret_updated_at=secrets.get_updated_at(source_id),
         tool_count=len(tools),
+        purchased_access_id=purchased_access_by_source().get(source_id),
     )
     out["tools"] = [_serialize_tool(t) for t in tools]
     out["per_user_secrets"] = _per_user_secret_coverage(source_id)
@@ -1026,7 +1056,7 @@ async def get_mcp_source(
     return out
 
 
-@router.put("/mcp-sources/{source_id}", response_model=MCPSourceSummary)
+@router.put("/mcp-sources/{source_id}", response_model=MCPSourceSummary, dependencies=[Depends(_mutable_source)])
 async def update_mcp_source(
     source_id: str,
     payload: UpdateMCPSourceRequest,
@@ -1265,7 +1295,7 @@ async def update_mcp_source(
     )
 
 
-@router.delete("/mcp-sources/{source_id}", status_code=204)
+@router.delete("/mcp-sources/{source_id}", status_code=204, dependencies=[Depends(_mutable_source)])
 async def delete_mcp_source(
     source_id: str,
     user: dict = Depends(require_admin),
@@ -1321,7 +1351,7 @@ class SecretBody(BaseModel):
     value: str
 
 
-@router.put("/mcp-sources/{source_id}/secret", status_code=204)
+@router.put("/mcp-sources/{source_id}/secret", status_code=204, dependencies=[Depends(_mutable_source)])
 async def set_mcp_source_secret(
     source_id: str,
     body: SecretBody,
@@ -1357,7 +1387,7 @@ async def set_mcp_source_secret(
     )
 
 
-@router.delete("/mcp-sources/{source_id}/secret", status_code=204)
+@router.delete("/mcp-sources/{source_id}/secret", status_code=204, dependencies=[Depends(_mutable_source)])
 async def delete_mcp_source_secret(
     source_id: str,
     user: dict = Depends(require_admin),
@@ -1415,7 +1445,7 @@ def _oauth_redirect_uri() -> str:
     return f"{base}/api/mcp/oauth-client/callback"
 
 
-@router.post("/mcp-sources/{source_id}/oauth/register")
+@router.post("/mcp-sources/{source_id}/oauth/register", dependencies=[Depends(_mutable_source)])
 async def register_oauth_client(
     source_id: str,
     payload: OAuthRegisterRequest | None = None,
@@ -1645,7 +1675,7 @@ async def register_oauth_client(
     return _serialize_oauth_client(fresh) if fresh else {"source_id": source_id}
 
 
-@router.put("/mcp-sources/{source_id}/oauth/client")
+@router.put("/mcp-sources/{source_id}/oauth/client", dependencies=[Depends(_mutable_source)])
 async def set_oauth_client_config(
     source_id: str,
     payload: OAuthClientConfigRequest,
@@ -1921,7 +1951,7 @@ async def preview_introspect_mcp_source(
     return {"tools": tools}
 
 
-@router.post("/mcp-sources/{source_id}/introspect")
+@router.post("/mcp-sources/{source_id}/introspect", dependencies=[Depends(_mutable_source)])
 async def introspect_mcp_source(
     source_id: str,
     user: dict = Depends(require_admin),
@@ -1959,7 +1989,7 @@ async def introspect_mcp_source(
     return {"tools": tools}
 
 
-@router.post("/mcp-sources/{source_id}/classify")
+@router.post("/mcp-sources/{source_id}/classify", dependencies=[Depends(_mutable_source)])
 async def classify_mcp_source(
     source_id: str,
     user: dict = Depends(require_admin),
@@ -2015,7 +2045,7 @@ async def classify_mcp_source(
     }
 
 
-@router.post("/mcp-sources/{source_id}/test")
+@router.post("/mcp-sources/{source_id}/test", dependencies=[Depends(_mutable_source)])
 async def test_mcp_source(
     source_id: str,
     user: dict = Depends(require_admin),
@@ -2059,7 +2089,7 @@ async def test_mcp_source(
     return result
 
 
-@router.post("/mcp-sources/{source_id}/materialize")
+@router.post("/mcp-sources/{source_id}/materialize", dependencies=[Depends(_mutable_source)])
 async def materialize_mcp_source(
     source_id: str,
     payload: MaterializeRequest | None = None,
@@ -2199,6 +2229,13 @@ async def materialize_mcp_source(
 # ---------------------------------------------------------------------------
 
 
+def _refuse_reserved_tool_name(exposed_name: str | None) -> None:
+    from app.api.mcp.foundation_tools import is_reserved_tool_name
+
+    if exposed_name and is_reserved_tool_name(exposed_name):
+        raise HTTPException(status_code=409, detail="tool_name_reserved")
+
+
 @router.post("/mcp-tools", status_code=201)
 async def create_mcp_tool(
     payload: CreateToolRequest,
@@ -2210,9 +2247,13 @@ async def create_mcp_tool(
     The repo enforces mode-specific rules (e.g. materialize requires
     ``schedule``); we surface those as 400s.
     """
+    from app.api.mcp_policy import refuse_purchased_access_source
+
+    refuse_purchased_access_source(payload.source_id, user_id=user.get("id"), surface="admin_mcp_tool_create")
     src_repo = mcp_sources_repo()
     if not src_repo.get(payload.source_id):
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
+    _refuse_reserved_tool_name(payload.exposed_name)
     tool_id = payload.tool_id or str(uuid.uuid4())
     repo = tool_registry_repo()
     if repo.get(tool_id) is not None:
@@ -2282,7 +2323,7 @@ async def get_mcp_tool(
     return out
 
 
-@router.put("/mcp-tools/{tool_id}")
+@router.put("/mcp-tools/{tool_id}", dependencies=[Depends(_mutable_tool)])
 async def update_mcp_tool(
     tool_id: str,
     payload: UpdateToolRequest,
@@ -2297,10 +2338,15 @@ async def update_mcp_tool(
 
     # If source_id is being changed, validate the new source exists.
     if payload.source_id and payload.source_id != existing.get("source_id"):
+        from app.api.mcp_policy import refuse_purchased_access_source
+
+        refuse_purchased_access_source(payload.source_id, user_id=user.get("id"), surface="admin_mcp_tool_move")
         if not mcp_sources_repo().get(payload.source_id):
             raise HTTPException(status_code=404, detail="mcp_source_not_found")
 
     merged = _merge_tool_patch(existing, payload)
+    if merged["exposed_name"] != existing.get("exposed_name"):
+        _refuse_reserved_tool_name(merged["exposed_name"])
     before = {k: existing.get(k) for k in ("source_id", "exposed_name", "mode", "schedule", "enabled")}
     try:
         repo.upsert(**merged)
@@ -2337,7 +2383,7 @@ class ProjectionMapRequest(BaseModel):
     projection_map: dict[str, str] | None = None
 
 
-@router.put("/mcp-tools/{tool_id}/projection-map")
+@router.put("/mcp-tools/{tool_id}/projection-map", dependencies=[Depends(_mutable_tool)])
 async def set_mcp_tool_projection_map(
     tool_id: str,
     payload: ProjectionMapRequest,
@@ -2377,7 +2423,7 @@ async def set_mcp_tool_projection_map(
     return _serialize_tool(fresh) if fresh else {"tool_id": tool_id}
 
 
-@router.delete("/mcp-tools/{tool_id}", status_code=204)
+@router.delete("/mcp-tools/{tool_id}", status_code=204, dependencies=[Depends(_mutable_tool)])
 async def delete_mcp_tool(
     tool_id: str,
     user: dict = Depends(require_admin),
@@ -2408,7 +2454,7 @@ async def delete_mcp_tool(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/mcp-sources/{source_id}/grants")
+@router.post("/mcp-sources/{source_id}/grants", dependencies=[Depends(_mutable_source)])
 async def add_mcp_source_grant(
     source_id: str,
     payload: AddGrantRequest,
@@ -2526,7 +2572,7 @@ async def add_mcp_source_grant(
     }
 
 
-@router.delete("/mcp-sources/{source_id}/grants/{group_id}", status_code=204)
+@router.delete("/mcp-sources/{source_id}/grants/{group_id}", status_code=204, dependencies=[Depends(_mutable_source)])
 async def remove_mcp_source_grant(
     source_id: str,
     group_id: str,
@@ -2567,7 +2613,7 @@ class MCPToolGrantResult(BaseModel):
     allow_mutating: bool
 
 
-@router.post("/mcp-tools/{tool_id}/grants", response_model=MCPToolGrantResult)
+@router.post("/mcp-tools/{tool_id}/grants", response_model=MCPToolGrantResult, dependencies=[Depends(_mutable_tool)])
 async def add_mcp_tool_grant(
     tool_id: str,
     payload: AddGrantRequest,
@@ -2615,7 +2661,7 @@ async def add_mcp_tool_grant(
     }
 
 
-@router.delete("/mcp-tools/{tool_id}/grants/{group_id}", status_code=204)
+@router.delete("/mcp-tools/{tool_id}/grants/{group_id}", status_code=204, dependencies=[Depends(_mutable_tool)])
 async def remove_mcp_tool_grant(
     tool_id: str,
     group_id: str,

@@ -74,6 +74,12 @@ class TestFrameToAgui:
         frame = {"type": "tool_result", "result": "ok"}
         assert frame_to_agui(frame) == {"type": "TOOL_CALL_END", "result": "ok"}
 
+    def test_tool_call_end_carries_the_tool_name_when_the_frame_has_it(self):
+        # A client that joined mid-turn never saw TOOL_CALL_START, so the end
+        # event has to name its tool itself (same value as START's `name`).
+        end = frame_to_agui({"type": "tool_result", "result": "ok", "tool": "Bash", "tool_use_id": "toolu_1"})
+        assert end == {"type": "TOOL_CALL_END", "result": "ok", "name": "Bash", "tool_use_id": "toolu_1"}
+
     def test_done_maps_to_run_finished(self):
         assert frame_to_agui({"type": "done"}) == {"type": "RUN_FINISHED"}
 
@@ -91,9 +97,10 @@ class TestFrameToAgui:
     def test_session_renamed_dropped(self):
         assert frame_to_agui({"type": "session_renamed", "title": "x"}) is None
 
-    def test_status_frame_dropped(self):
-        assert frame_to_agui({"type": "status", "kind": "starting"}) is None
-        assert frame_to_agui({"type": "status", "kind": "tool_input", "tool": "query"}) is None
+    def test_activity_frame_dropped(self):
+        assert frame_to_agui({"type": "activity", "kind": "starting"}) is None
+        assert frame_to_agui({"type": "activity", "kind": "thinking"}) is None
+        assert frame_to_agui({"type": "activity", "kind": "tool_input", "tool": "query", "tool_use_id": "c1"}) is None
 
     def test_unknown_frame_dropped(self):
         assert frame_to_agui({"type": "some_future_frame_type"}) is None

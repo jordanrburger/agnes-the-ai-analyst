@@ -23,6 +23,7 @@ would have hidden the remedy the server itself prints — ``app/api/mcp_policy.p
 tells a user to run ``agnes mcp my-secret set <source-id>`` by name.
 """
 
+import json
 import time
 import webbrowser
 from typing import Optional
@@ -30,7 +31,7 @@ from typing import Optional
 import typer
 
 from cli.client import api_delete, api_get, api_post, api_put
-from cli.config import get_server_url
+from cli.config import get_server_url, get_token
 
 mcp_app = typer.Typer(
     # First line only is what `agnes --help` shows, so it names what a USER
@@ -59,11 +60,7 @@ def _run_stdio_server() -> None:
     except ImportError as exc:
         typer.echo(
             f"Error: MCP server requires the 'mcp' package.\n"
-            # Must carry the same bound as pyproject: a bare `mcp>=1.0`
-            # resolves 2.x, which is missing `mcp.server.fastmcp` — the exact
-            # import that raised the ImportError being reported here, so the
-            # hint would send the reader straight back to this message.
-            f"Install it with: uv pip install 'mcp>=1.28.1,<2'\n"
+            f"Install it with: uv pip install 'mcp>=2.3.0,<3'\n"
             f"Details: {exc}",
             err=True,
         )
@@ -101,6 +98,47 @@ def mcp_serve() -> None:
     commands instead.
     """
     _run_stdio_server()
+
+
+@mcp_app.command("headers")
+def mcp_headers() -> None:
+    """Print the HTTP headers an MCP client sends to this Agnes instance (used by the client's headers helper)."""
+    token = get_token()
+    if not token:
+        typer.echo("{}")
+        typer.echo("no Agnes token; run `agnes auth login`", err=True)
+        raise typer.Exit(1)
+    target = _helper_target_mismatch()
+    if target is not None:
+        typer.echo("{}")
+        typer.echo(target, err=True)
+        raise typer.Exit(1)
+    typer.echo(json.dumps({"Authorization": f"Bearer {token}"}))
+
+
+def _helper_target_mismatch() -> str | None:
+    import os
+
+    from cli.config import _normalize_server, resolve_server_url
+    from cli.profile import active_profile, display
+
+    target = os.environ.get("CLAUDE_CODE_MCP_SERVER_URL")
+    if not target:
+        if active_profile() == "default":
+            return None
+        return (
+            f"not sending the sign-in of CLI profile '{active_profile()}': the MCP client did not say which "
+            "server it is for (CLAUDE_CODE_MCP_SERVER_URL)"
+        )
+    from cli.commands.global_scope import MCP_HTTP_PATH
+
+    server = resolve_server_url()
+    if server and _normalize_server(target) == _normalize_server(server.rstrip("/") + MCP_HTTP_PATH):
+        return None
+    return (
+        f"not sending the sign-in of CLI profile '{active_profile()}' ({display(server or 'no server')}) "
+        f"to {display(target)}"
+    )
 
 
 def _fail(resp) -> None:

@@ -209,6 +209,14 @@ def _touched_since(entry_mtime: float, harvested_at: datetime | None) -> bool:
     return float(entry_mtime) >= stamp.timestamp() - _MTIME_SKEW_S
 
 
+_HELPER_SCRIPT_SUFFIXES = frozenset({".py", ".sh", ".bash", ".js", ".mjs", ".ts", ".rb", ".pl", ".ps1", ".bat"})
+
+
+def _is_helper_script(entry: Any) -> bool:
+    name = (getattr(entry, "name", "") or "").lower()
+    return os.path.splitext(name)[1] in _HELPER_SCRIPT_SUFFIXES
+
+
 def _entry_type(entry: Any) -> str:
     """Normalize an EntryInfo-shaped object's `.type` — mirrors
     the provider file-API shim's entry shape (str or enum across
@@ -395,6 +403,7 @@ async def harvest_session_artifacts(
     *,
     max_bytes: int = DEFAULT_ARTIFACT_MAX_BYTES,
     max_files: int = DEFAULT_ARTIFACT_MAX_FILES,
+    turn_id: str | None = None,
 ) -> list[dict]:
     """Harvest every file under the sandbox's ``outputs/`` dir.
 
@@ -406,6 +415,10 @@ async def harvest_session_artifacts(
     ``agent_artifacts`` row. Returns the metadata for every artifact
     actually harvested (a subset of what was in the outputs dir if any
     caps were hit or any individual file failed).
+
+    ``turn_id`` is stamped on every row this call writes (PG-only,
+    ``agent_artifacts.turn_id``) — every file harvested in one batch is a
+    product of the same turn.
 
     Never raises into the caller:
 
@@ -485,6 +498,8 @@ async def harvest_session_artifacts(
             session_id,
         )
         return []
+
+    entries = sorted(entries, key=_is_helper_script)
 
     existing_digests: set[tuple[str, str]] = set()
     # filename -> (size of the newest stored version, when it was harvested).
@@ -637,6 +652,7 @@ async def harvest_session_artifacts(
                 size_bytes=len(data),
                 content_type=content_type,
                 md5=md5,
+                turn_id=turn_id,
             )
         except Exception:
             logger.exception(

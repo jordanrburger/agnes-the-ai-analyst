@@ -510,7 +510,7 @@ const base = { id: 'c', icon: '', emptyText: 'x', greeting: '', noteText: 'n', s
 console.log(JSON.stringify({ withText: BuilderShell.previewPane(Object.assign({ pv }, base)).transcriptHtml }));
 """
         )
-        assert '<span class="ag-msg-phase">Preparing agnes_query…</span>' in out["withText"]
+        assert '<span class="ag-msg-phase">Running agnes_query…</span>' in out["withText"]
 
 
 class TestTheGreeting:

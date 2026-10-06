@@ -239,8 +239,11 @@ def test_list_excludes_the_workspace_template(client: TestClient, session_dir: P
 
 def _visible_uploads(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
     import app.api.chat_session_files as mod
+    from app.chat.workdir import user_uploads_dir
 
-    monkeypatch.setattr(mod, "visible_upload_names", lambda email, chat_id: frozenset(names))
+    monkeypatch.setattr(
+        mod, "visible_upload_paths", lambda email, chat_id: {name: user_uploads_dir(email) / name for name in names}
+    )
 
 
 def _pooled_uploads(session_dir: Path, **files: bytes) -> Path:
@@ -1085,7 +1088,12 @@ def test_an_id_that_is_not_a_safe_path_segment_is_a_404(data_dir: Path):
 
 @pytest.mark.parametrize(
     "route",
-    ["files", "files/download?path=outputs/report.txt", "files/preview?path=outputs/report.txt", "files/raw?path=a.txt"],
+    [
+        "files",
+        "files/download?path=outputs/report.txt",
+        "files/preview?path=outputs/report.txt",
+        "files/raw?path=a.txt",
+    ],
 )
 def test_an_unsafe_id_never_reaches_the_engine(data_dir: Path, monkeypatch, route: str):
     import httpx
@@ -1101,3 +1109,107 @@ def test_an_unsafe_id_never_reaches_the_engine(data_dir: Path, monkeypatch, rout
     bad = "x.y"
     app = _make_app(data_dir=data_dir, chat_config=_KAI_CONFIG, sessions={bad: TEST_USER["email"]})
     assert TestClient(app).get(f"/api/chat/sessions/{bad}/{route}").status_code == 404
+
+
+def _thumb(client: TestClient, path: str):
+    return client.get(f"/api/chat/sessions/{CHAT_ID}/files/thumb", params={"path": path})
+
+
+def _png_bytes(size: tuple[int, int] = (1200, 600)) -> bytes:
+    from io import BytesIO
+
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new("RGB", size, "red").save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_thumb_serves_a_downscaled_webp(client: TestClient, session_dir: Path) -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    (session_dir / "pic.png").write_bytes(_png_bytes())
+    resp = _thumb(client, "pic.png")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "image/webp"
+    assert resp.headers["content-disposition"].startswith("inline")
+    assert "pic.webp" in resp.headers["content-disposition"]
+    assert resp.headers["x-content-type-options"] == "nosniff"
+    assert resp.headers["cache-control"] == "private, no-store"
+    assert Image.open(BytesIO(resp.content)).size == (480, 240)
+
+
+def test_thumb_refuses_other_extensions(client: TestClient, session_dir: Path) -> None:
+    (session_dir / "doc.pdf").write_bytes(b"%PDF-1.4")
+    (session_dir / "evil.svg").write_text("<svg/>")
+    assert _thumb(client, "doc.pdf").status_code == 415
+    assert _thumb(client, "evil.svg").status_code == 415
+
+
+def test_thumb_corrupt_image_is_422(client: TestClient, session_dir: Path) -> None:
+    (session_dir / "bad.png").write_bytes(b"not a png")
+    assert _thumb(client, "bad.png").status_code == 422
+
+
+def test_thumb_animated_gif_is_415_animated(client: TestClient, session_dir: Path) -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    frames = [Image.new("RGB", (20, 20), c) for c in ("red", "blue")]
+    buf = BytesIO()
+    frames[0].save(buf, format="GIF", save_all=True, append_images=frames[1:], duration=50, loop=0)
+    (session_dir / "anim.gif").write_bytes(buf.getvalue())
+    resp = _thumb(client, "anim.gif")
+    assert resp.status_code == 415
+    assert resp.json()["detail"] == "animated"
+
+
+def test_thumb_source_over_the_byte_cap_is_413(
+    client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.api import chat_session_files
+
+    monkeypatch.setattr(chat_session_files, "_THUMBNAIL_MAX_SOURCE_BYTES", 10)
+    (session_dir / "pic.png").write_bytes(_png_bytes())
+    assert _thumb(client, "pic.png").status_code == 413
+
+
+def test_thumb_enforces_containment_and_ownership(data_dir: Path, session_dir: Path, client: TestClient) -> None:
+    (session_dir / "pic.png").write_bytes(_png_bytes())
+    assert _thumb(client, "../secret.png").status_code == 400
+    assert _thumb(client, "missing.png").status_code == 404
+    other = TestClient(_make_app(data_dir=data_dir, sessions={CHAT_ID: OTHER_USER["email"]}))
+    assert other.get(f"/api/chat/sessions/{CHAT_ID}/files/thumb", params={"path": "pic.png"}).status_code == 404
+
+
+def test_thumb_is_503_when_the_gate_is_saturated(
+    client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.api import chat_session_files
+    from app.chat.thumbnail_gate import ThumbnailGate
+
+    gate = ThumbnailGate(workers=1, waiters=0, timeout=0.05)
+    monkeypatch.setattr(chat_session_files, "_THUMBNAIL_GATE", gate)
+    (session_dir / "pic.png").write_bytes(_png_bytes())
+    gate._sem.acquire()
+    assert _thumb(client, "pic.png").status_code == 503
+    gate._sem.release()
+    assert _thumb(client, "pic.png").status_code == 200
+
+
+def test_thumb_releases_its_permit_after_every_outcome(
+    client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.api import chat_session_files
+    from app.chat.thumbnail_gate import ThumbnailGate
+
+    gate = ThumbnailGate(workers=1, waiters=0, timeout=0.05)
+    monkeypatch.setattr(chat_session_files, "_THUMBNAIL_GATE", gate)
+    (session_dir / "bad.png").write_bytes(b"nope")
+    (session_dir / "pic.png").write_bytes(_png_bytes())
+    assert _thumb(client, "bad.png").status_code == 422
+    assert _thumb(client, "missing.png").status_code == 404
+    assert _thumb(client, "pic.png").status_code == 200

@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from src.clients import CLIENTS
+
 # Same directory static files live under for the rest of app/web (mirrors
 # `_STATIC_DIR` in app/web/router.py) — used only to decide whether an
 # icon file actually ships, never to serve it (that's `static_url()`).
@@ -57,26 +59,29 @@ class Agent:
     token_snippet: bool = False
 
 
+_CLIENT_TILE_FIELDS: dict[str, dict] = {
+    "claude-code": {
+        "hint": "Restart Claude Code after the install so hooks and plugins load.",
+        "icon": _icon_if_exists("claude-code.ico"),
+        "connect_guide": _guide_if_exists("claude-code"),
+        "token_snippet": True,
+    },
+    "codex": {
+        "hint": "Codex runs the steps in your terminal session.",
+        "icon": None,
+    },
+}
+
+
+def _client_tiles() -> tuple[Agent, ...]:
+    return tuple(Agent(c.id, c.label, "commands", **_CLIENT_TILE_FIELDS[c.id]) for c in CLIENTS)
+
+
 # Order is the display order in the /home agent-tile grid. `commands`
 # agents can run a terminal (paste-in prompt); `connector` agents can't
 # (Claude Desktop, claude.ai, ChatGPT) and get the MCP connector URL instead.
 AGENTS: tuple[Agent, ...] = (
-    Agent(
-        "claude-code",
-        "Claude Code",
-        "commands",
-        "Restart Claude Code after the install so hooks and plugins load.",
-        _icon_if_exists("claude-code.ico"),
-        connect_guide=_guide_if_exists("claude-code"),
-        token_snippet=True,
-    ),
-    Agent(
-        "codex",
-        "Codex",
-        "commands",
-        "Codex runs the steps in your terminal session.",
-        None,
-    ),
+    *_client_tiles(),
     Agent(
         "cursor",
         "Cursor",

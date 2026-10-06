@@ -113,23 +113,19 @@ class TestPreReadsAgainstTheRealApp:
         assert second.exit_code == 0, second.output
         assert _stored_config(conn)["acl_site_group_map"] == {"Owners": [owners], "Members": [members]}
 
-    def test_a_group_deleted_after_it_was_mapped_refuses_the_edit_and_writes_nothing(self, admin_cli):
-        """Known limitation, tracked in keboola/agnes-the-ai-analyst#2921: deleting an Agnes group leaves its id in
-        the connection's map, and the PATCH re-validates the WHOLE map, so an unrelated edit is refused. What this
-        pins is that the refusal is clean: the command reports the error and the stored map is untouched, never
-        half-written or wiped."""
+    def test_a_group_deleted_after_it_was_mapped_no_longer_blocks_a_later_edit(self, admin_cli):
         client = admin_cli.client
         conn = _make_connection(client, "acl-stale")
         gone = _make_group(client, "soon-gone-team")
         live = _make_group(client, "still-here-team")
         assert admin_cli.run("acl", "map-site-group", conn, "--site-group", "Owners", "--group", gone).exit_code == 0
         assert client.delete(f"/api/admin/groups/{gone}").status_code == 204
+        assert _stored_config(conn)["acl_site_group_map"] == {}
 
         result = admin_cli.run("acl", "map-site-group", conn, "--site-group", "Members", "--group", live)
 
-        assert result.exit_code == 1
-        assert "invalid_group_id" in result.output
-        assert _stored_config(conn)["acl_site_group_map"] == {"Owners": [gone]}
+        assert result.exit_code == 0, result.output
+        assert _stored_config(conn)["acl_site_group_map"] == {"Members": [live]}
 
     def test_facts_config_lever_only_calls_keep_the_retry_override(self, admin_cli):
         """``retry_mode`` means "omitted == cleared" on the endpoint, so a call that only sets

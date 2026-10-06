@@ -5247,6 +5247,29 @@ def _doomed_skip_reason(
     return reason_type, reason
 
 
+def _download_deadline_seconds(item: dict[str, Any]) -> float:
+    from src.ingest.convert import conversion_budget_seconds
+
+    try:
+        size = int(item.get("size") or 0)
+    except (TypeError, ValueError):
+        size = 0
+    return conversion_budget_seconds(size, base_seconds=_item_timeout_seconds())
+
+
+async def _download_within_deadline(
+    transport: GraphTransport, drive_id: str, item: dict[str, Any], name: str, *, max_bytes: int
+) -> Path:
+    deadline_s = _download_deadline_seconds(item)
+    try:
+        async with asyncio.timeout(deadline_s or None) as scope:
+            return await transport.download_to_temp(drive_id, str(item["id"]), name, max_bytes=max_bytes)
+    except TimeoutError as exc:
+        if not scope.expired():
+            raise
+        raise CrawlError(f"download exceeded the {deadline_s:.0f}s time budget") from exc
+
+
 async def _process_item(
     item: Dict[str, Any],
     *,
@@ -5456,8 +5479,8 @@ async def _process_item(
     rescue_label = ""
     try:
         try:
-            tmp_path = await transport.download_to_temp(
-                target.drive_id, str(item["id"]), name, max_bytes=_max_file_bytes(max_file_mb)
+            tmp_path = await _download_within_deadline(
+                transport, target.drive_id, item, name, max_bytes=_max_file_bytes(max_file_mb)
             )
         except GraphThrottled:
             # NOT a per-file fault, despite being a CrawlError: the tenant is
