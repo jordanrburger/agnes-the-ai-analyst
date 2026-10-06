@@ -1711,6 +1711,7 @@
                    list belongs in the account menu, not the nav column. #}
                 <a class="app-user-menu-item {% if _path.startswith('/me/connections') %}is-active{% endif %}" role="menuitem" href="/me/connections">My connections</a>
                 <a class="app-user-menu-item {% if _path.startswith('/me/activity') %}is-active{% endif %}" role="menuitem" href="/me/activity">Activity center</a>
+                {% if can_user_memory %}<a class="app-user-menu-item {% if _path.startswith('/me/memories') %}is-active{% endif %}" role="menuitem" href="/me/memories">What Agnes remembers</a>{% endif %}
                 {% if can_artifacts %}<a class="app-user-menu-item {% if _path.startswith('/me/artifact-watches') %}is-active{% endif %}" role="menuitem" href="/me/artifact-watches">My watches</a>{% endif %}
 
                 <div class="app-user-menu-sep" role="separator"></div>

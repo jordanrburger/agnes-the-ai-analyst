@@ -918,6 +918,38 @@ class TestMemory:
         assert result.exit_code == 1
         assert "memory_not_found" in result.output
 
+    def test_memory_add_posts_the_text(self):
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._agents_resp()),
+            patch("cli.commands.agent.api_post", return_value=_resp(201, {"id": "mem_9", "status": "active"})) as m,
+        ):
+            result = runner.invoke(app, ["agent", "memory", "add", "research", "Use hectolitres"])
+        assert result.exit_code == 0
+        assert m.call_args.args[0] == "/api/v1/agents/ag_1/memories"
+        assert m.call_args.kwargs["json"] == {"content": "Use hectolitres"}
+        assert "mem_9" in result.output
+
+    def test_memory_edit_sends_patch_with_content(self):
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._agents_resp()),
+            patch("cli.commands.agent.api_patch", return_value=_resp(200, {"id": "mem_2", "status": "active"})) as m,
+        ):
+            result = runner.invoke(app, ["agent", "memory", "edit", "research", "mem_2", "New text"])
+        assert result.exit_code == 0
+        assert m.call_args.args[0] == "/api/v1/agents/ag_1/memories/mem_2"
+        assert m.call_args.kwargs["json"] == {"action": "edit", "content": "New text"}
+        assert "edited" in result.output.lower()
+
+    def test_memory_restore_sends_patch_with_action(self):
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._agents_resp()),
+            patch("cli.commands.agent.api_patch", return_value=_resp(200, {"id": "mem_2", "status": "active"})) as m,
+        ):
+            result = runner.invoke(app, ["agent", "memory", "restore", "research", "mem_2"])
+        assert result.exit_code == 0
+        assert m.call_args.kwargs["json"] == {"action": "restore"}
+        assert "restored" in result.output.lower()
+
     # -- archive ---------------------------------------------------------
 
     def test_memory_archive_sends_patch_with_action(self):
