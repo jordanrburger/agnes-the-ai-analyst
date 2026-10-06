@@ -540,6 +540,8 @@ auth:
 
 # corporate_memory_v2:
 #   enabled: false
+#   approval_policy: review      # review | auto
+#   min_distinct_users: 2        # under auto only, 1-50
 
 # --- Per-trail retention (optional, Track E3 Slice 1) ---
 # Opt-in day windows for the other unbounded audit/activity trails. EVERY

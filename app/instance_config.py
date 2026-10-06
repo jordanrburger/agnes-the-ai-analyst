@@ -3852,10 +3852,25 @@ def get_session_analysis_config() -> dict | None:
     }
 
 
+APPROVAL_POLICIES = ("review", "auto")
+MEMORY_MIN_DISTINCT_USERS_BOUNDS = (2, 1, 50)
+
+
 def get_memory_config() -> dict | None:
     if not feature_enabled("corporate_memory_v2", "enabled", default=False):
         return None
-    return {"enabled": True}
+    policy = get_value("corporate_memory_v2", "approval_policy", default="review")
+    default, lo, hi = MEMORY_MIN_DISTINCT_USERS_BOUNDS
+    return {
+        "enabled": True,
+        "approval_policy": policy if policy in APPROVAL_POLICIES else "review",
+        "min_distinct_users": _clamped_int(
+            get_value("corporate_memory_v2", "min_distinct_users", default=default),
+            default=default,
+            lo=lo,
+            hi=hi,
+        ),
+    }
 
 
 #: (default, lo, hi) per clustering knob. Mirrors SESSION_ANALYSIS_BOUNDS

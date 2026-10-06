@@ -3449,6 +3449,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "turning it off again triggers no new analysis."
             ),
         },
+        "approval_policy": {
+            "kind": "select",
+            "options": ["review", "auto"],
+            "default": "review",
+            "hint": (
+                "Who applies a memory proposal. review (default): a person decides every one. "
+                "auto: a create or update proposal is applied without a person when enough "
+                "distinct users support it, its memory check passed, it names one domain and "
+                "nothing conflicts. Retirements and conflicts always wait for a person. Memory "
+                "checks are not built yet, so auto currently applies nothing."
+            ),
+        },
+        "min_distinct_users": {
+            "kind": "int",
+            "default": 2,
+            "hint": "Under auto: how many different users' conversations must support a proposal. Clamped 1-50.",
+        },
     },
     "wallet": {
         "enabled": {
