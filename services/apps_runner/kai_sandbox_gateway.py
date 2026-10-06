@@ -262,7 +262,7 @@ def _overlay() -> dict[str, Any]:
         parsed = yaml.safe_load(path.read_text()) or {}
     except (OSError, yaml.YAMLError):
         logger.warning("kai-sandbox: could not read %s; keeping the last good settings", path, exc_info=True)
-        _overlay_cache.update(path=path, fingerprint=fingerprint, data=previous)
+        _overlay_cache.update(path=path, fingerprint=None, data=previous)
         return previous
     data = parsed if isinstance(parsed, dict) else {}
     _overlay_cache.update(path=path, fingerprint=fingerprint, data=data)
@@ -1363,7 +1363,8 @@ async def maintain_pool() -> None:
         # are the ones closest to their max age, so the pool keeps the capacity
         # that will last longest. Without this the excess would sit there until
         # age retirement six hours later, well over the ceiling just set.
-        excess = len(alive) + occupying - cfg.warm_pool
+        target = _pool_target(cfg)
+        excess = len(alive) + occupying - target
         for name in alive[:excess] if excess > 0 else []:
             logger.info("kai-sandbox pool: removing spare %s — pool is over its target", _spare_id(name) or name)
             if await asyncio.to_thread(_remove_spare_by_name, name):
@@ -1376,7 +1377,7 @@ async def maintain_pool() -> None:
         # verified — an unresolvable image leaves the id empty, which reads as
         # "do not adopt" rather than "adopt anything".
         _pool_cache.update({"image_id": wanted_image, "spares": alive, "at": now})
-        short = cfg.warm_pool - len(alive) - occupying
+        short = target - len(alive) - occupying
     if short <= 0:
         return
     # Outside the lock: starting a container takes about as long as the create
@@ -1388,7 +1389,7 @@ async def maintain_pool() -> None:
     except Exception:
         logger.warning("kai-sandbox pool: could not start a spare; retrying next pass", exc_info=True)
         return
-    logger.info("kai-sandbox pool: started spare %s (%d of %d)", sandbox_id, cfg.warm_pool - short + 1, cfg.warm_pool)
+    logger.info("kai-sandbox pool: started spare %s (%d of %d)", sandbox_id, target - short + 1, target)
 
 
 def _remove_by_record(rec: Sandbox) -> None:
@@ -1438,6 +1439,13 @@ async def _evict_oldest_paused(cfg: GatewayConfig) -> bool:
         )
         return True
     return False
+
+
+def _pool_target(cfg: GatewayConfig) -> int:
+    cap = cfg.max_total_sandboxes
+    if cap <= 0:
+        return cfg.warm_pool
+    return max(0, min(cfg.warm_pool, cap - len(_registry) - _capacity_holder["pending"]))
 
 
 async def _admit_create(cfg: GatewayConfig) -> _Slot:
@@ -1575,7 +1583,7 @@ async def readyz() -> JSONResponse:
         logger.warning("kai-sandbox readyz: the daemon did not answer a network listing", exc_info=True)
         checks["network"] = False
     ready = all(checks.values())
-    sandboxes = {**_sandbox_counts(), "max_total": cfg.max_total_sandboxes}
+    sandboxes = {**_sandbox_counts(), "spares": len(_pool_cache["spares"] or []), "max_total": cfg.max_total_sandboxes}
     return JSONResponse({"ready": ready, "checks": checks, "sandboxes": sandboxes}, status_code=200 if ready else 503)
 
 

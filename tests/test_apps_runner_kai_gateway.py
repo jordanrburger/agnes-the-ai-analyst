@@ -1087,7 +1087,7 @@ def test_readyz_names_what_a_create_needs(gateway, monkeypatch):
     assert r.status_code == 200 and r.json() == {
         "ready": True,
         "checks": {"api_key": True, "image": True, "network": True},
-        "sandboxes": {"running": 0, "paused": 0, "max_total": gw.DEFAULT_MAX_TOTAL_SANDBOXES},
+        "sandboxes": {"running": 0, "paused": 0, "spares": 0, "max_total": gw.DEFAULT_MAX_TOTAL_SANDBOXES},
     }
     fake.networks.names.clear()
     monkeypatch.setenv("KAI_SANDBOX_IMAGE", "")
@@ -1832,4 +1832,44 @@ def test_readyz_reports_parked_and_running_counts_against_the_cap(gateway, tmp_p
     _set_cap(tmp_path, 9)
     _create_paused(client, fake, time.time() + 10)
     _create(client)
-    assert client.get("/e2b/readyz").json()["sandboxes"] == {"running": 1, "paused": 1, "max_total": 9}
+    assert client.get("/e2b/readyz").json()["sandboxes"] == {"running": 1, "paused": 1, "spares": 0, "max_total": 9}
+
+
+def _spares(fake):
+    return [c for c in fake.containers.by_name.values() if c.name.startswith("agnes-kaisbx-spare-")]
+
+
+def test_warm_spares_stay_within_the_cap(gateway, tmp_path, monkeypatch, shared_credentials):
+    client, fake, *_ = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "3")
+    _set_cap(tmp_path, 3)
+    for _ in range(2):
+        assert _create(client).status_code == 201
+    for _ in range(4):
+        _run(gw.maintain_pool())
+    assert len(_spares(fake)) == 1
+
+
+def test_a_lowered_cap_sheds_warm_spares(gateway, tmp_path, monkeypatch, shared_credentials):
+    client, fake, *_ = gateway
+    monkeypatch.setenv("KAI_SANDBOX_WARM_POOL", "3")
+    for _ in range(3):
+        _run(gw.maintain_pool())
+    assert len(_spares(fake)) == 3
+    _set_cap(tmp_path, 1)
+    _run(gw.maintain_pool())
+    assert len(_spares(fake)) == 1
+    assert _create(client).status_code == 201
+    _run(gw.maintain_pool())
+    assert _spares(fake) == []
+
+
+def test_a_transient_read_failure_does_not_pin_a_stale_cap(gateway, tmp_path, monkeypatch):
+    _set_cap(tmp_path, 7)
+    assert gw._cfg().max_total_sandboxes == 7
+    _set_cap(tmp_path, 9)
+    real_read = Path.read_text
+    monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("denied")))
+    assert gw._cfg().max_total_sandboxes == 7
+    monkeypatch.setattr(Path, "read_text", real_read)
+    assert gw._cfg().max_total_sandboxes == 9
