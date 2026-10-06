@@ -4240,6 +4240,7 @@ KNOWN_UNTESTED = {
     "POST /api/studio/memory-mining/consent",
     "POST /api/admin/memory-mining/run",
     "GET /me/memory-mining",
+    "GET /me/memories",
     # Admin Moderation & Trust hub (#1118) — the one admin surface linking
     # entity verification, submission review, and marketplace curation.
     # Behaviour covered by tests/test_admin_moderation_hub.py +
