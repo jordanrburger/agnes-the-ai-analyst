@@ -129,8 +129,7 @@ def _template_entries_for() -> frozenset[str]:
     of (a data-package reference tree, a docs tree), and those landed in the
     drawer too. So the set is derived from the SAME tree the archive packs
     (``_workspace_template_root``, minus the top-level names the archive
-    itself drops, which never reach the sandbox and so can only be the
-    turn's there) — not from the owner's per-user workspace, which can lag the
+    itself drops) — not from the owner's per-user workspace, which can lag the
     template and carries per-user files. Everything the archive overlays per
     session (skills and memory under ``.claude/``, the rendered
     ``CLAUDE.md``, ``uploads/``) is already in the shipped floor.
@@ -146,7 +145,8 @@ def _template_entries_for() -> frozenset[str]:
     try:
         from app.api import kai as _kai
 
-        return template_workspace_entries(_kai._workspace_template_root()) - _kai._WORKSPACE_EXCLUDED_TOPLEVEL
+        derived = template_workspace_entries(_kai._workspace_template_root()) - _kai._WORKSPACE_EXCLUDED_TOPLEVEL
+        return derived | frozenset(WORKSPACE_LINK_ENTRIES)
     except Exception:
         logger.warning("engine files: template root unreadable, skipping the shipped set only", exc_info=True)
         return frozenset(WORKSPACE_LINK_ENTRIES)

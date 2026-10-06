@@ -70,6 +70,7 @@ class Config:
     parquet_dir: Path
     repo_dir: Path
     venv_python: Path
+    jira_project: str = ""
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -94,7 +95,7 @@ class Config:
             raise ValueError(jira_config.not_configured_message(settings))
 
         raw_dir = Path(os.environ.get("JIRA_DATA_DIR", "/data/src_data/raw/jira"))
-        parquet_dir = Path(os.environ.get("JIRA_PARQUET_DIR", "/data/src_data/parquet/jira"))
+        parquet_dir = jira_config.parquet_dir()
         # REPO_DIR / VENV_PYTHON have no sensible OSS default — operators
         # must export them when running this script outside an editable
         # checkout.
@@ -109,6 +110,7 @@ class Config:
             parquet_dir=parquet_dir,
             repo_dir=repo_dir,
             venv_python=venv_python,
+            jira_project=jira_config.project_key(),
         )
 
 
@@ -168,7 +170,7 @@ class JiraConsistencyChecker:
         grace_cutoff = datetime.now(timezone.utc) - timedelta(minutes=self.GRACE_PERIOD_MINUTES)
 
         # JQL: fetch issues created after cutoff, but not too recent (grace period)
-        jira_project = os.environ.get("JIRA_PROJECT", "")
+        jira_project = self.config.jira_project
         project_clause = f'project = "{jira_project}" AND ' if jira_project else ""
         jql = (
             f"{project_clause}"

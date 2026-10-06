@@ -124,3 +124,21 @@ def test_the_artifact_personas_cite_by_title_and_link_never_by_bare_id():
             assert "`title (vN)`" in text, f"{slug}: the no-link fallback must be title + version"
             assert "never" in text and "bare id" in text, f"{slug}: does not forbid the bare id"
             assert "`title`" in text and "`url`" in text, f"{slug}: does not name the result fields"
+
+
+def test_the_artifact_personas_let_the_server_carry_the_design_system_forward():
+    from app.chat import profiles
+
+    surfaces = []
+    for p in profiles._PROFILES.values():
+        surfaces += [p.claude_md, p.skill_body or ""]
+    joined = "\n".join(surfaces)
+    assert "re-send the head's `design_system`" not in joined
+    assert "re-send its `design_system`" not in joined
+    assert "design_system=…, summary=…" not in joined
+    mentioning = [s for s in surfaces if "`design_system`" in s]
+    assert mentioning, "the artifact personas still explain the design system"
+    for surface in mentioning:
+        assert "base version's `design_system`" in surface or "OMIT `design_system`" in surface or (
+            "Do NOT send `design_system`" in surface
+        )

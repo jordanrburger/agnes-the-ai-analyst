@@ -48,7 +48,9 @@ def connection_statuses(user: dict[str, Any], *, is_admin: bool = False) -> list
     sourced_ids = {t["source_id"] for t in tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=True)}
     caller_is_admin = bool(is_admin)
     sources: list[dict] = []
-    for src in mcp_sources_repo().list_all(enabled_only=True):
+    from src.wallet.access_classify import without_purchased
+
+    for src in without_purchased(mcp_sources_repo().list_all(enabled_only=True)):
         if (src.get("scope") or "shared").lower() != "per_user":
             continue
         is_oauth = (src.get("auth_method") or "").lower() == "oauth"

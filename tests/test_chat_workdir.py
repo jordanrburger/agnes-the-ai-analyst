@@ -436,8 +436,8 @@ class TestUploadsReachTheSession:
         (ws / "uploads" / "shot.png").write_bytes(b"\x89PNG")
         (ws / "uploads" / "other_chats_file.png").write_bytes(b"not for chat_uploads")
         monkeypatch.setattr(
-            "app.chat.sandbox_uploads.visible_upload_names",
-            lambda user_email, chat_id: frozenset({"shot.png"}),
+            "app.chat.sandbox_uploads.visible_upload_paths",
+            lambda user_email, chat_id: {"shot.png": ws / "uploads" / "shot.png"},
         )
 
         sdir = workdir_mgr.prepare_session_dir("u@x", "chat_uploads")
@@ -457,7 +457,7 @@ class TestUploadsReachTheSession:
         workdir_mgr.ensure_user_workdir("u@x")
         ws = workdir_mgr.user_workspace("u@x")
         assert not (ws / "uploads").exists(), "premise: nothing uploaded yet"
-        monkeypatch.setattr("app.chat.sandbox_uploads.visible_upload_names", lambda user_email, chat_id: frozenset())
+        monkeypatch.setattr("app.chat.sandbox_uploads.visible_upload_paths", lambda user_email, chat_id: {})
 
         sdir = workdir_mgr.prepare_session_dir("u@x", "chat_empty_uploads")
 
@@ -474,8 +474,8 @@ class TestUploadsReachTheSession:
         ws = workdir_mgr.user_workspace("u@x")
         visible: set[str] = set()
         monkeypatch.setattr(
-            "app.chat.sandbox_uploads.visible_upload_names",
-            lambda user_email, chat_id: frozenset(visible),
+            "app.chat.sandbox_uploads.visible_upload_paths",
+            lambda user_email, chat_id: {n: ws / "uploads" / n for n in visible},
         )
 
         sdir = workdir_mgr.prepare_session_dir("u@x", "chat_live")
@@ -505,8 +505,8 @@ class TestUploadsReachTheSession:
         sdir.mkdir(parents=True)
         (sdir / "uploads").symlink_to(ws / "uploads")
         monkeypatch.setattr(
-            "app.chat.sandbox_uploads.visible_upload_names",
-            lambda user_email, chat_id: frozenset({"mine.png"}),
+            "app.chat.sandbox_uploads.visible_upload_paths",
+            lambda user_email, chat_id: {"mine.png": ws / "uploads" / "mine.png"},
         )
 
         workdir_mgr.prepare_session_dir("u@x", "chat_legacy")
@@ -528,8 +528,8 @@ class TestUploadsReachTheSession:
         (ws / "uploads").mkdir(exist_ok=True)
         (ws / "uploads" / "report.csv").write_bytes(b"real,data\n1,2\n")
         monkeypatch.setattr(
-            "app.chat.sandbox_uploads.visible_upload_names",
-            lambda user_email, chat_id: frozenset({"report.csv"}),
+            "app.chat.sandbox_uploads.visible_upload_paths",
+            lambda user_email, chat_id: {"report.csv": ws / "uploads" / "report.csv"},
         )
 
         sdir = workdir_mgr.prepare_session_dir("u@x", "chat_forge")
@@ -557,8 +557,8 @@ class TestUploadsReachTheSession:
         (ws / "uploads").mkdir(exist_ok=True)
         (ws / "uploads" / "escape.csv").symlink_to(secret)
         monkeypatch.setattr(
-            "app.chat.sandbox_uploads.visible_upload_names",
-            lambda user_email, chat_id: frozenset({"escape.csv"}),
+            "app.chat.sandbox_uploads.visible_upload_paths",
+            lambda user_email, chat_id: {"escape.csv": ws / "uploads" / "escape.csv"},
         )
 
         sdir = workdir_mgr.prepare_session_dir("u@x", "chat_escape")

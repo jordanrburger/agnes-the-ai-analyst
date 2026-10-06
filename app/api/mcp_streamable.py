@@ -122,6 +122,25 @@ def _headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {access.token}"}
 
 
+def _transport_label() -> str:
+    from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID
+
+    access = get_access_token()
+    client_id = getattr(access, "client_id", None)
+    if client_id == KAI_BROKER_CLIENT_ID:
+        return "kai"
+    if client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID:
+        return "native"
+    return "mcp_streamable"
+
+
+def _admin_gate_closed() -> bool:
+    from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
+
+    access = get_access_token()
+    return getattr(access, "client_id", None) == NATIVE_SANDBOX_BROKER_CLIENT_ID
+
+
 def _current_caller_id() -> str | None:
     """Resolve the current request's caller user id from the verified access
     token, for passthrough tools to forward per-user identity into
@@ -158,8 +177,7 @@ def _current_caller_agent_id() -> str | None:
     one for a passthrough agent's owner. Resolution goes through the one
     shared helper (``app.api.mcp_policy.credential_agent_id``) the REST
     passthrough uses, which also requires the token's subject to own the
-    session's agent. Restricted (agent-session) tokens stay refused on this
-    transport exactly as before — their synthetic ``sub`` owns no agent.
+    session's agent.
     """
     access = get_access_token()
     if access is None or not access.token:
@@ -178,6 +196,36 @@ def _current_caller_agent_id() -> str | None:
     from app.api.mcp_policy import credential_agent_id
 
     return credential_agent_id(str(sub), chat_session_id=str(session_id))
+
+
+def _current_passthrough_caller() -> object | None:
+    access = get_access_token()
+    if access is None or not access.token:
+        return None
+    try:
+        from app.auth.jwt import verify_token
+
+        payload = verify_token(access.token) or {}
+        if payload.get("typ") != "agent_session":
+            sub = payload.get("sub")
+            return str(sub) if sub else None
+        from app.auth.pat_resolver import resolve_token_to_user
+        from app.auth.session_principal import AgentPrincipal
+
+        principal, _ = resolve_token_to_user(None, access.token)
+    except Exception:
+        logger.exception("Streamable MCP: passthrough caller resolution failed")
+        return None
+    return principal if isinstance(principal, AgentPrincipal) else None
+
+
+def _caller_may_remember() -> bool:
+    access = get_access_token()
+    if access is None or not access.token:
+        return False
+    from app.chat import user_memory
+
+    return user_memory.caller_may_remember(f"Bearer {access.token}")
 
 
 def _oauth_client_registration_options() -> ClientRegistrationOptions:
@@ -658,7 +706,9 @@ def _make_streamable_app() -> ASGIApp:
 
     # ── tools ─────────────────────────────────────────────────────────────
     # Shared with the SSE server (mcp_http.py) — see foundation_tools.py.
-    register_foundation_tools(mcp, base_url=_BASE, headers_fn=_headers)
+    register_foundation_tools(
+        mcp, base_url=_BASE, headers_fn=_headers, transport="mcp_streamable", transport_fn=_transport_label
+    )
 
     _register_dynamic_tools(mcp)
 
@@ -696,7 +746,7 @@ def _register_dynamic_tools(mcp: FastMCP) -> None:
     names: list[str] = []
     try:
         names = register_passthrough_tools(
-            mcp, caller_id_fn=_current_caller_id, caller_agent_fn=_current_caller_agent_id
+            mcp, caller_id_fn=_current_passthrough_caller, caller_agent_fn=_current_caller_agent_id
         )
         if names:
             logger.info("Streamable MCP: registered %d passthrough tools", len(names))
@@ -708,13 +758,19 @@ def _register_dynamic_tools(mcp: FastMCP) -> None:
     # time and a runtime grant-resolution error fails closed (see the helper).
     try:
         install_grant_filtered_list_tools(
-            mcp, caller_id_fn=_current_caller_id, passthrough_names=names, caller_agent_fn=_current_caller_agent_id
+            mcp,
+            caller_id_fn=_current_caller_id,
+            passthrough_names=names,
+            caller_agent_fn=_current_caller_agent_id,
+            caller_may_remember_fn=_caller_may_remember,
+            admin_closed_fn=_admin_gate_closed,
+            passthrough_caller_fn=_current_passthrough_caller,
         )
     except Exception:
         logger.exception("Streamable MCP: grant-filtered tools/list install failed")
     # F2c (audit-full-coverage plan, Task 5): one audit row per tool call,
     # shared with the SSE transport via the same wrapper — see its docstring.
     try:
-        install_tool_call_audit(mcp, caller_id_fn=_current_caller_id)
+        install_tool_call_audit(mcp, caller_id_fn=_current_passthrough_caller)
     except Exception:
         logger.exception("Streamable MCP: tool-call audit install failed")

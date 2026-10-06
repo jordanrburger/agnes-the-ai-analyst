@@ -140,7 +140,20 @@ describe('AdminIssuesPage', () => {
     const link = within(rowOf('Export button does nothing')).getByRole('link', {
       name: 'Export button does nothing',
     })
-    expect(link).toHaveAttribute('href', '/_legacy/admin/issues?report=%2342')
+    expect(link).toHaveAttribute('href', '/_legacy/admin/issues?report=i1')
+  })
+
+  it('labels a waiting report as waiting on the reporter and shows a parked send', async () => {
+    mount({
+      'GET /api/admin/issues': () =>
+        json({
+          data: [{ ...OPEN_ONE, status: 'awaiting_customer', external_error: 'tracker rejected' }],
+          count: 1,
+        }),
+    })
+    await screen.findByText('Export button does nothing')
+    expect(screen.getByText('Waiting on reporter')).toBeInTheDocument()
+    expect(screen.getByText('Parked')).toHaveAttribute('title', 'tracker rejected')
   })
 
   it('shows the empty-tab message for a status with no rows', async () => {

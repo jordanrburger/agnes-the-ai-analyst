@@ -147,6 +147,23 @@ def test_visual_diff_embeds_frames_not_author_html():
     assert "allow-same-origin" not in body
 
 
+def test_visual_diff_frames_name_each_other_and_scroll_together():
+    body = pages.visual_diff_page(SHARE, 1, 2)
+    assert f'src="/p/{SHARE}/review/frame?v=1&amp;vs=2"' in body
+    assert f'src="/p/{SHARE}/review/frame?v=2&amp;vs=1"' in body
+    assert '<input type="checkbox" id="vd-scroll-sync" checked>' in body
+    assert '<script src="/_static/visual-diff.js"></script>' in body
+
+
+def test_visual_diff_script_relays_only_between_its_own_frames():
+    js = (Path("app/web/static/artifacts") / "visual-diff.js").read_text()
+    assert "source === frames.older.contentWindow" in js
+    assert "source === frames.newer.contentWindow" in js
+    assert "vd-scroll-sync" in js
+    for forbidden in ("innerHTML", "insertAdjacentHTML", "document.write", "fetch("):
+        assert forbidden not in js
+
+
 def test_pages_escape_author_controlled_text():
     """A title, a note and a design-system name all come from an author, and
     these documents share a host with author-controlled content."""
@@ -1055,9 +1072,11 @@ def test_the_artifact_assets_exist_and_are_the_static_allowlist():
         "gate.js",
         "embed-gate.js",
         "embed-diff.js",
+        "visual-diff.js",
         "review-helper.js",
         "ask-helper.js",
         "review.js",
+        "respond.js",
         "review.css",
         "menu.css",
         "present.js",
@@ -1802,7 +1821,7 @@ def test_ask_helper_shares_the_flatten_logic_with_review_helper():
     same string from both. The two copies must not drift."""
     ask = _code(STATIC / "ask-helper.js")
     review = _code(STATIC / "review-helper.js")
-    for name in ("flatten", "offsetOf", "post"):
+    for name in ("flatten", "offsetOf", "locateLoose", "post"):
         assert _function_body(ask, name) == _function_body(review, name), name
 
 

@@ -384,13 +384,13 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .detail-ask {
     background: var(--ds-assistant-soft);
     border: 1px solid color-mix(in srgb, var(--ds-assistant) 34%, transparent);
-    color: var(--ds-assistant-dark);
+    color: var(--ds-assistant-ink);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .detail-ask:hover {
     background: color-mix(in srgb, var(--ds-assistant) 18%, var(--ds-surface));
     border-color: color-mix(in srgb, var(--ds-assistant) 55%, transparent);
-    color: var(--ds-assistant-dark);
+    color: var(--ds-assistant-ink);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .detail-ask:only-child {
@@ -1729,15 +1729,6 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     text-overflow: ellipsis;
     white-space: nowrap;
     transition: color var(--rdet-motion);
-}
-
-/* The name is a link to the table's own page, and it tints when the pointer is
-   on THE LINK — not when it is anywhere in the row. Row-wide, the tint made a
-   link look armed while the click would actually have opened the accordion. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__name:hover {
-    color: var(--kind);
-    text-decoration: underline;
-    text-underline-offset: 2px;
 }
 
 /* The description gets the full row width on its own line, and two lines of

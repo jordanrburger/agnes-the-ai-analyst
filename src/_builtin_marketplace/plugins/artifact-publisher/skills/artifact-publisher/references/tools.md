@@ -69,6 +69,7 @@ change the role. `level`: `reader`/`read` (default), `commenter`/`contribute`,
 | `instance_audience` | `--audience` | `shared` (default) \| `everyone` | For `instance` visibility: only shared groups and people, or every signed-in user. |
 | `comments_open` | `--comments-open` / `--comments-limited` | bool, default on | Off: only Commenters and Editors may comment. |
 | `comments_visible` | `--comments-visible` / `--comments-private` | bool, default on | Off: each person sees only their own comments; Editors see all. |
+| `form_responses` | `--form-responses` / `--no-form-responses` | bool, default off | On: the document's form can hand a reader's answer to a confirmation window (`Agnes.respond`); saved as a comment with `origin=form`. Independent of `comments_open` and `comments_visible`. |
 | `reader_menu` | `--reader-menu` / `--no-reader-menu` | bool | The reader page's corner menu. Default set by the instance. |
 | `readership_enabled` | `--readership` / `--no-readership` | bool | Record who opens it (`artifact_reads`); readers see a notice. |
 | `presentation` | `--presentation` | `off` \| `available` (default) \| `start` | `start` opens the link in presentation mode; `off` hides the Present menu item. |
@@ -84,7 +85,7 @@ change the role. `level`: `reader`/`read` (default), `commenter`/`contribute`,
 
 | MCP tool | CLI | REST |
 |---|---|---|
-| `artifact_comments` | `agnes artifact comments ID [--status S] [--kind K] [--version N]` | `GET /api/artifacts/{id}/comments` |
+| `artifact_comments` | `agnes artifact comments ID [--status S] [--kind K] [--version N] [--origin comment\|form]` | `GET /api/artifacts/{id}/comments` (`?origin=comment\|form`) |
 | `artifact_comment_get` | `agnes artifact comments ID --thread T` | `GET /api/artifacts/{id}/comments/{tid}` |
 | `artifact_comment` | `agnes artifact comment ID --file notes.md [--title T]` or `--body TEXT --quote Q --version N` | `POST /api/artifacts/{id}/comments` |
 | `artifact_comment_reply` | `agnes artifact comment ID --thread T --body TEXT` | `POST /api/artifacts/{id}/comments/{tid}/replies` |

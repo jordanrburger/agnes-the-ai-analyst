@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import re
+from difflib import SequenceMatcher
 from typing import Any
 
 from src.artifacts import summaries
@@ -18,6 +20,11 @@ MAX_THREADS = 25
 MAX_THREAD_CHARS = 600
 MAX_NOTE_CHARS = 1_000
 MAX_DRAFT_TEXT_CHARS = 2_000
+MAX_RECORDED = 500
+MAX_RECORDED_WITH_STATEMENT = 40
+MAX_RECORDED_STATEMENT_CHARS = 300
+TITLE_MATCH = 0.85
+TITLE_MATCH_SHARED_SOURCE = 0.6
 
 DECISION_SCHEMA: dict = {
     "type": "object",
@@ -49,7 +56,8 @@ SYSTEM_PROMPT = (
     "actually supports: a choice that was made, rejected or postponed, with its reason. For each give a short "
     "title, a one or two sentence statement, the rationale in one or two sentences, the outcome "
     "(accepted, rejected or deferred) and the ids of the comment threads it came from, copied exactly from "
-    "the thread headers. Answer with an empty list when the material shows no decision. No marketing tone."
+    "the thread headers. Decisions listed under already_recorded are on file: never propose them again, "
+    "nor a rewording of them. Answer with an empty list when the material shows no decision. No marketing tone."
 )
 
 
@@ -93,8 +101,54 @@ def _thread_block(thread: dict) -> str:
     return "\n".join(lines)
 
 
-def build_prompt(title: str, number: int, *, note: str, diff: str, document: str, threads: list[dict]) -> str:
+def _recorded_block(recorded: list[dict]) -> str:
+    lines = []
+    for position, row in enumerate(recorded[:MAX_RECORDED]):
+        statement = (
+            str(row.get("statement") or "")[:MAX_RECORDED_STATEMENT_CHARS]
+            if position < MAX_RECORDED_WITH_STATEMENT
+            else ""
+        )
+        lines.append(f"- {row.get('title')}" + (f": {statement}" if statement else ""))
+    return "<already_recorded>\n" + "\n".join(lines) + "\n</already_recorded>"
+
+
+def _normalized(text: Any) -> str:
+    return " ".join(re.findall(r"[^\W_]+", str(text or "").lower()))
+
+
+def drop_recorded(drafts: list[dict], recorded: list[dict]) -> list[dict]:
+    known = [(_normalized(r.get("title")), set(r.get("source_thread_ids") or [])) for r in recorded]
+    kept = []
+    for draft in drafts:
+        title = _normalized(draft["title"])
+        sources = set(draft["source_thread_ids"])
+        duplicate = False
+        for known_title, known_sources in known:
+            if not known_title:
+                continue
+            ratio = SequenceMatcher(None, title, known_title).ratio()
+            if ratio >= TITLE_MATCH or (sources & known_sources and ratio >= TITLE_MATCH_SHARED_SOURCE):
+                duplicate = True
+                break
+        if not duplicate:
+            kept.append(draft)
+    return kept
+
+
+def build_prompt(
+    title: str,
+    number: int,
+    *,
+    note: str,
+    diff: str,
+    document: str,
+    threads: list[dict],
+    recorded: list[dict] | None = None,
+) -> str:
     parts = [f"Document: {title}", f"Version: v{number}"]
+    if recorded:
+        parts.append(_recorded_block(recorded))
     if note:
         parts.append(f"<version_note>\n{note[:MAX_NOTE_CHARS]}\n</version_note>")
     if diff:
@@ -164,6 +218,7 @@ def suggest_decisions(svc: Any, *, actor: dict, artifact_id: str, number: int, t
         document = summaries.document_text(svc, version)
     threads = _relevant_threads(svc, artifact_id, number)
     note = str(version.get("note") or "").strip()
+    recorded = svc.decisions.repo.list(artifact_id)
     if not (note or diff.strip() or threads or document.strip()):
         raise SuggestionUnavailable(409, "nothing_to_suggest", "This version has no note, change or comment to read.")
 
@@ -176,7 +231,7 @@ def suggest_decisions(svc: Any, *, actor: dict, artifact_id: str, number: int, t
         ):
             result = extractor.extract_json(
                 prompt=build_prompt(
-                    str(version.get("title") or ""), number, note=note, diff=diff, document=document, threads=threads
+                    str(version.get("title") or ""), number, note=note, diff=diff, document=document, threads=threads, recorded=recorded
                 ),
                 max_tokens=MAX_OUTPUT_TOKENS,
                 json_schema=DECISION_SCHEMA,
@@ -189,7 +244,8 @@ def suggest_decisions(svc: Any, *, actor: dict, artifact_id: str, number: int, t
         raise SuggestionUnavailable(
             502, "llm_failed", f"The model did not answer ({type(exc).__name__}). Try again in a moment."
         ) from exc
-    return {"version": number, "drafts": clamp_drafts(result, {t["id"] for t in threads})}
+    drafts = drop_recorded(clamp_drafts(result, {t["id"] for t in threads}), recorded)
+    return {"version": number, "drafts": drafts}
 
 
 __all__ = ["clamp_drafts", "suggest_decisions"]

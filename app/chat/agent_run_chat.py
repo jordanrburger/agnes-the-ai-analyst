@@ -320,7 +320,7 @@ def close_chat_run(
     ``acknowledged_at IS NULL`` so this can never overwrite a real
     acknowledgement.
     """
-    from src.agent_runs import ATTENTION_STATUSES
+    from src.agent_runs import ATTENTION_STATUSES, failure_attention_reason
     from src.repositories import RequiresPostgresBackend, agent_runs_repo
 
     counts = usage or {}
@@ -332,6 +332,7 @@ def close_chat_run(
             summary=summary if run.owner_is_chatting else None,
             error_code=error_code,
             error_message=(str(error_message)[:ERROR_MESSAGE_MAX_CHARS] if error_message else None),
+            attention_reason=failure_attention_reason(error_code) if status == "failed" else None,
             tokens_input=counts.get("input_tokens"),
             tokens_output=counts.get("output_tokens"),
             tokens_cache_read=counts.get("cache_read_tokens"),

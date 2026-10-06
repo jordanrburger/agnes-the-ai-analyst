@@ -40,13 +40,14 @@ one.
    the brand), with `markdown_source` and the provenance:
    `artifact_create(html=..., markdown_source=..., design_system="ds_abc123@3")`
    or `agnes artifact create --html page.html --markdown-source page.md --design-system ds_abc123@3`.
-7. **Every later version sends the same `design_system` again**
-   (`artifact_update(..., design_system="ds_abc123@3")` /
-   `--design-system`). A version published without it clears the
-   artifact's design-system provenance. Read the current value from
-   `artifact_get` (`design_system_ref`) or the reader host's `/meta`
-   (`design_system`). If that version no longer exists, tell the user; do
-   not silently switch to the head.
+7. **Later versions keep it without being told.** A version published
+   without `design_system` inherits its base version's (stored as
+   `ds_<id>@<n>`; read it from `artifact_get` → `design_system_ref`).
+   Send a new value only to move to another version or system, and
+   `clear_design_system=true` (CLI `--no-design-system`) only to remove it.
+   If the inherited version no longer exists the publish is refused with
+   `409 design_system_unavailable`: tell the user; do not silently switch
+   to the head.
 
 ### Scripts in the starter
 

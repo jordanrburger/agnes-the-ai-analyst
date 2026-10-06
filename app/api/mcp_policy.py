@@ -146,6 +146,8 @@ class CallerAuthority:
     #: ``user_id`` (co-session: several owners, none authoritative) fails
     #: closed everywhere.
     restricted: bool = False
+    driven_by_non_owner: bool = False
+    driver_user_id: Optional[str] = None
 
 
 def caller_authority(caller: Any) -> CallerAuthority:
@@ -167,6 +169,8 @@ def caller_authority(caller: Any) -> CallerAuthority:
                 is_admin=False,
                 agent_id=caller.agent_id,
                 restricted=True,
+                driven_by_non_owner=not caller.caller_user_id or caller.caller_user_id != caller.owner_user_id,
+                driver_user_id=caller.caller_user_id or None,
             )
         # Co-session: no single owner whose per-user MCP credentials or tool
         # grants could stand in for the session. Fail closed.
@@ -331,9 +335,33 @@ def visible_mcp_source_ids(user_id: Optional[str], source_ids: Iterable[str]) ->
     from app.auth.access import _allowed_ids_for_user
     from app.resource_types import ResourceType
 
+    from src.wallet.access_classify import purchased_source_ids
+
     granted = _allowed_ids_for_user(user_id, ResourceType.MCP_SOURCE.value)
     ungated = _mcp_source_ids_without_any_grant(ids)
-    return frozenset((granted | ungated) & ids)
+    return frozenset((granted | ungated) & ids) - purchased_source_ids()
+
+
+def refuse_purchased_access_source(source_id: str | None, *, user_id: str | None, surface: str) -> None:
+    from fastapi import HTTPException
+
+    from src.audit_helpers import log_safe
+    from src.wallet.access_classify import is_purchased_source
+
+    if is_purchased_source(source_id):
+        log_safe(
+            user_id=user_id,
+            action="wallet.access.generic_mutation_refused",
+            resource=f"mcp_source:{source_id}",
+            params={"surface": surface},
+        )
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "purchased_access_managed",
+                "message": "This MCP source belongs to a Purchased Access and is managed through the wallet.",
+            },
+        )
 
 
 def mcp_source_is_visible_to(user_id: Optional[str], source_id: Optional[str]) -> bool:
@@ -400,6 +428,11 @@ def enforce_passthrough_access(tool: Dict[str, Any], caller: Any) -> None:
             raise SourceNotGranted(
                 f"no grant on source {tool.get('source_id')!r} for your groups",
             )
+    else:
+        from src.wallet.access_classify import is_purchased_source
+
+        if is_purchased_source(tool.get("source_id")):
+            raise SourceNotGranted(f"source {tool.get('source_id')!r} is a Purchased Access")
     check_mutating(tool, is_admin=authority.is_admin, group_ids=group_ids)
     allowed_sources = connection_scope_ids(authority)
     if allowed_sources is not None and tool.get("source_id") not in allowed_sources:
@@ -440,6 +473,41 @@ class PerUserCredentialMissing(Exception):
         else:
             msg = _REMEDY_CLI.format(label=source_label, sid=source_id)
         super().__init__(msg)
+
+
+class OwnerLoginNotLent(PerUserCredentialMissing):
+    def __init__(self, source_label: str, source_id: str):
+        self.source_label = source_label
+        self.source_id = source_id
+        Exception.__init__(
+            self,
+            f"{source_label} signs in with the agent owner's personal login, "
+            "which is not available to people the agent is shared with.",
+        )
+
+
+def uses_personal_login(source: Dict[str, Any]) -> bool:
+    return (source.get("scope") or "shared").lower() == "per_user" or (
+        source.get("auth_method") or ""
+    ).lower() == "oauth"
+
+
+def lends_owner_login(source: Dict[str, Any], agent_id: Optional[str]) -> bool:
+    if not uses_personal_login(source):
+        return False
+    if not agent_id or (source.get("auth_method") or "").lower() == "oauth":
+        return True
+    from src.agent_credentials import agent_mcp_credential
+
+    return not agent_mcp_credential(agent_id, source.get("id"))
+
+
+def forwarding_user_id(authority: CallerAuthority, source: Dict[str, Any]) -> Optional[str]:
+    if not (authority.driven_by_non_owner and uses_personal_login(source)):
+        return authority.user_id
+    if not authority.driver_user_id:
+        raise OwnerLoginNotLent(source_label=source.get("name") or source["id"], source_id=source["id"])
+    return authority.driver_user_id
 
 
 def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
@@ -490,6 +558,8 @@ def enforce_per_user_credential(
     source: Dict[str, Any],
     caller_user_id: Optional[str],
     agent_id: Optional[str] = None,
+    *,
+    driven_by_non_owner: bool = False,
 ) -> None:
     """Fail closed when a ``per_user`` source lacks the caller's own credential.
 
@@ -519,6 +589,8 @@ def enforce_per_user_credential(
     client resolves those only through the caller's OAuth token, so an agent
     credential there would pass the gate and then not be sent.
     """
+    if driven_by_non_owner and lends_owner_login(source, agent_id):
+        raise OwnerLoginNotLent(source_label=source.get("name") or source["id"], source_id=source["id"])
     if (source.get("scope") or "shared").lower() != "per_user":
         return
     if not caller_user_id:

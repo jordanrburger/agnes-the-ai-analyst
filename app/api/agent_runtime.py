@@ -69,8 +69,13 @@ from app.api.chat_session_files import (
     download_file_for_chat,
     list_files_for_chat,
 )
-from app.auth.access import can_access, is_user_admin, require_agent_profiles_enabled
-from app.auth.dependencies import _get_db, get_current_user, require_session_token
+from app.auth.access import (
+    can_access,
+    is_user_admin,
+    require_agent_profiles_enabled,
+    require_wallet_spending_enabled,
+)
+from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
@@ -86,6 +91,7 @@ from src.agent_runs import (
     TRIGGER_KINDS,
     asks_owner,
     cleared_by,
+    failure_attention_reason,
     fix_for,
     needs_attention,
     summarize_answer,
@@ -103,6 +109,7 @@ from src.repositories import (
     llm_usage_repo,
 )
 from src.repositories.agent_runs_pg import MAX_LIMIT as MAX_RUN_LIMIT
+from src.wallet.mandates import MandateRefused, MandateSpec, check_mandate_request
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +143,7 @@ _TURN_FAILED_ERROR_PREFIX = "turn_failed: "
 #: Duplicated from `app/worker/kinds.py::EVALUATOR_UNAVAILABLE_ERROR_PREFIX`, same JSON
 #: body contract again (`code` is `evaluator_unavailable`).
 _EVALUATOR_UNAVAILABLE_ERROR_PREFIX = "evaluator_unavailable: "
+_MANDATE_REFUSED_ERROR_PREFIX = "mandate_refused: "
 
 #: `Retry-After` on a `503 evaluator_unavailable`, and how long that 503 is replayed under an
 #: `Idempotency-Key`. A service fault is not a terminal answer to the request the way a schema
@@ -184,6 +192,7 @@ class AgentResponseRequest(BaseModel):
     #: `create_agent_response` below for the 200-with-`parsed` /
     #: 422-`schema_validation_failed` split.
     response_format: dict[str, Any] | None = None
+    mandate: MandateSpec | None = None
 
     @field_validator("input")
     @classmethod
@@ -393,7 +402,12 @@ def _serialize_error(raw_error: str | None) -> Any:
     falls back to the raw string rather than raising."""
     if raw_error is not None and raw_error.startswith(_CONCURRENCY_CAP_ERROR_PREFIX):
         return {"code": "concurrency_cap", "message": raw_error[len(_CONCURRENCY_CAP_ERROR_PREFIX) :]}
-    for prefix in (_SCHEMA_VALIDATION_ERROR_PREFIX, _TURN_FAILED_ERROR_PREFIX, _EVALUATOR_UNAVAILABLE_ERROR_PREFIX):
+    for prefix in (
+        _SCHEMA_VALIDATION_ERROR_PREFIX,
+        _TURN_FAILED_ERROR_PREFIX,
+        _EVALUATOR_UNAVAILABLE_ERROR_PREFIX,
+        _MANDATE_REFUSED_ERROR_PREFIX,
+    ):
         if raw_error is not None and raw_error.startswith(prefix):
             try:
                 return json.loads(raw_error[len(prefix) :])
@@ -461,6 +475,19 @@ async def create_agent_response(
 #: Token types that mean "a person is driving this right now". Anything
 #: else presenting a valid credential is a program.
 _INTERACTIVE_TOKEN_TYPES = frozenset({"session", "co_session", "agent_session"})
+
+
+def _mandate_refusal(exc: MandateRefused) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)})
+
+
+def _check_run_mandate(request: Request, user: dict, agent: dict, spec: MandateSpec) -> None:
+    require_wallet_spending_enabled()
+    require_human_credential(request, user)
+    try:
+        check_mandate_request(user, spec, agent["id"])
+    except MandateRefused as exc:
+        raise _mandate_refusal(exc) from None
 
 
 def _trigger_kind_for_request(request: Request) -> str:
@@ -624,6 +651,8 @@ def _close_sync_run(
     # `succeeded`: a request that failed (`ok is False`) already has the
     # owner's attention through that status.
     status, attention_reason = unattended_denial_outcome(run_result, "succeeded" if ok else "failed")
+    if status == "failed":
+        attention_reason = failure_attention_reason(str(result_body.get("code") or ""))
     if terminal_status is not None:
         status, attention_reason = terminal_status, None
     attention_tool = unattended_denied_tool(run_result, status)
@@ -670,6 +699,8 @@ async def _create_agent_response_impl(
     # rather than minting (and separately header-setting) its own, which
     # would otherwise land as a second, comma-joined `x-request-id` value.
     request_id = request_id_var.get() or uuid.uuid4().hex
+    if body.mandate is not None:
+        _check_run_mandate(request, user, agent, body.mandate)
 
     raw_body = await request.body()
     request_hash = hashlib.sha256(raw_body).hexdigest()
@@ -752,18 +783,19 @@ async def _create_agent_response_impl(
     # no-op: `close_run` is guarded on the row being non-terminal.
     with _abandon_run_on_dispatch_failure(run_id):
         if body.background:
-            job = jobs_repo().enqueue(
-                JOB_KIND,
-                {
-                    "mode": "fresh",
-                    "owner_user_id": user["id"],
-                    "owner_email": user["email"],
-                    "agent_id": agent["id"],
-                    "prompt": effective_input,
-                    "metadata": metadata,
-                    "response_format": response_format,
-                },
-            )
+            fresh_payload = {
+                "mode": "fresh",
+                "owner_user_id": user["id"],
+                "owner_email": user["email"],
+                "agent_id": agent["id"],
+                "prompt": effective_input,
+                "metadata": metadata,
+                "response_format": response_format,
+            }
+            if body.mandate is not None:
+                fresh_payload["mandate"] = body.mandate.model_dump()
+                fresh_payload["mandate_id"] = uuid.uuid4().hex
+            job = jobs_repo().enqueue(JOB_KIND, fresh_payload)
             status_code = 202
             result_body: dict = {"job_id": job["id"]}
             # `run_id` rides along whenever the row could be opened (Postgres
@@ -788,6 +820,7 @@ async def _create_agent_response_impl(
                 _abandon_run(run_id, "chat_disabled", "chat is not enabled on this process")
                 raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
 
+            mandate_kwargs = {"mandate": body.mandate} if body.mandate is not None else {}
             try:
                 run_result = await run_one_shot(
                     manager,
@@ -796,7 +829,11 @@ async def _create_agent_response_impl(
                     prompt=effective_input,
                     timeout_s=timeout_s,
                     owner_user_id=user["id"],
+                    **mandate_kwargs,
                 )
+            except MandateRefused as exc:
+                _abandon_run(run_id, "mandate_refused", str(exc))
+                raise _mandate_refusal(exc) from None
             except ConcurrencyCapHit as exc:
                 _abandon_run(run_id, "concurrency_cap", str(exc))
                 # Mirrors `app/api/chat.py::create_session`'s 429 for the same

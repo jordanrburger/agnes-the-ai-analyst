@@ -297,9 +297,14 @@ set -a; . <env-file>; set +a
 AGNES_RC_RUN_ID=<run_id> python -m tests.remote._purge
 ```
 
-It deletes the data packages, collections, PATs, users (hard delete) and
-groups (with their grants) whose name or email starts with `rcqa-<run_id>-`,
-lists the prefix again and exits 1 when anything is left. The lead then
+It lists every kind first and deletes nothing when a listing fails. It then
+deletes the artifacts, agents, design systems, knowledge digests, store
+entities, contributed skills, semantic sources and models, metrics, memory
+items (revoked) and domains, data packages, collections, PATs, users (hard
+delete) and groups (with their grants) whose name, slug, title or owner
+starts with `rcqa-<run_id>-`, or with `rcqa_<run_id>_` for the SQL-safe
+metric and semantic-model names. Issue reports cannot be deleted; the tests
+resolve them. It lists the prefix again and exits 1 when anything is left. The lead then
 restores flags to
 `server-config.before.json`, deletes `$RUN/state.json` and
 `$RUN/state.baseline-instance.json`, and records the result

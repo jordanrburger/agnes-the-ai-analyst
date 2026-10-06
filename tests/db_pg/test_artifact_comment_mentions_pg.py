@@ -157,6 +157,45 @@ def test_mentionable_people_are_filtered_by_thread_visibility(env):
     assert {p["user_id"] for p in everyone} == {"bob1", "carol1"}
 
 
+def _share_with_admin(env, level: str | None):
+    users = [
+        {"email": "bob1@test.com", "level": "read"},
+        {"email": "carol1@test.com", "level": "manage"},
+    ]
+    if level:
+        users.append({"email": "admin@test.com", "level": level})
+    r = env["c"].put(f"/api/sharing/artifact/{env['id']}", json={"users": users}, headers=env["owner"])
+    assert r.status_code == 200, r.text
+
+
+def _suggested(env, **params) -> set[str]:
+    url = f"/api/artifacts/{env['id']}/comments/mentionable"
+    rows = env["c"].get(url, params={"q": "admin", **params}, headers=env["owner"]).json()["data"]
+    return {p["user_id"] for p in rows}
+
+
+def test_admin_without_access_of_their_own_is_not_suggested(env):
+    assert _suggested(env) == set()
+
+
+def test_admin_with_a_person_share_is_suggested(env):
+    _share_with_admin(env, "read")
+    assert _suggested(env) == {"admin1"}
+
+
+def test_admin_typed_in_manually_is_still_accepted(env):
+    r = _comment(env, env["owner"], mentions=["admin1"])
+    assert r.status_code == 201, r.text
+
+
+def test_private_thread_suggests_an_admin_only_with_editor_access(env):
+    env["c"].patch(f"/api/artifacts/{env['id']}", json={"comments_visible": False}, headers=env["owner"])
+    _share_with_admin(env, "read")
+    assert _suggested(env) == set()
+    _share_with_admin(env, "manage")
+    assert _suggested(env) == {"admin1"}
+
+
 def test_replies_carry_their_own_deep_link(env):
     thread = _comment(env, env["owner"]).json()
     reply = env["c"].post(
@@ -367,3 +406,13 @@ def test_the_reader_host_payload_carries_names_only():
     assert out["mentions"] == [{"name": "Bob Reader"}]
     assert out["replies"][0]["mentions"] == [{"name": "Carol Editor"}]
     assert "bob1" not in str(out) and "carol1" not in str(out)
+
+
+def test_admin_is_not_suggested_on_an_instance_wide_artifact_without_own_access(env):
+    patched = env["c"].patch(
+        f"/api/artifacts/{env['id']}",
+        json={"visibility": "instance", "instance_audience": "everyone"},
+        headers=env["owner"],
+    )
+    assert patched.status_code == 200, patched.text
+    assert _suggested(env) == set()

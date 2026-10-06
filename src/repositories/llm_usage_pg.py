@@ -181,6 +181,35 @@ class LlmUsagePgRepository:
             )
         return [dict(r) for r in rows]
 
+    def scrub_sessions(self, session_ids: List[str]) -> int:
+        wanted = [s for s in dict.fromkeys(session_ids) if s]
+        if not wanted:
+            return 0
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE llm_usage SET session_id = NULL, user_id = NULL, caller_user_id = NULL "
+                    "WHERE session_id = ANY(:ids)"
+                ),
+                {"ids": wanted},
+            )
+        return result.rowcount or 0
+
+    def scrub_user_identity(self, user_id: str) -> int:
+        if not user_id:
+            return 0
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE llm_usage SET session_id = NULL, "
+                    "user_id = CASE WHEN user_id = :uid THEN NULL ELSE user_id END, "
+                    "caller_user_id = CASE WHEN caller_user_id = :uid THEN NULL ELSE caller_user_id END "
+                    "WHERE user_id = :uid OR caller_user_id = :uid"
+                ),
+                {"uid": user_id},
+            )
+        return result.rowcount or 0
+
     def prune_older_than(self, days: int) -> int:
         """Mirrors ``LlmUsageRepository.prune_older_than``."""
         with self._engine.begin() as conn:

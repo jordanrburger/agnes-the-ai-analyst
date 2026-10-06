@@ -23,7 +23,7 @@ flip is what turns them on for a page.
 
 | Path | What lives there |
 |---|---|
-| `web/spa-routes.json` | The route list. One entry per SPA-capable path: `path`, `spa` (flag), `title`, `chrome`, `guard`, `admin`, `stylesheets`, `section_tabs` (opt-in bool; the server resolves the section's tab strip into the bootstrap for that entry's own path), `detail_back` (a `detail_back()` kind such as `data_package`; the server resolves the detail page's back link, honouring `named_browse_destinations`, into the bootstrap — read it with `detailBackFor`), `legacy` (default `true`; `false` for a page built in React that never had a Jinja rendering, so the gates skip its twin comparison and it needs no `web/mirrors.json` entry). Read by `app/web/spa.py` at import. |
+| `web/spa-routes.json` | The route list. One entry per SPA-capable path: `path`, `spa` (flag), `title`, `chrome`, `guard` (a zero-argument feature switch from `GUARDS`; off redirects to `/`), `access` (a per-user check from `ACCESS` in `app/web/spa.py`, e.g. `wallet` for Admins and Agent Wallet grant holders; a refused user gets `403`), `admin`, `stylesheets`, `section_tabs` (opt-in bool; the server resolves the section's tab strip into the bootstrap for that entry's own path), `detail_back` (a `detail_back()` kind such as `data_package`; the server resolves the detail page's back link, honouring `named_browse_destinations`, into the bootstrap — read it with `detailBackFor`), `legacy` (default `true`; `false` for a page built in React that never had a Jinja rendering, so the gates skip its twin comparison and it needs no `web/mirrors.json` entry). Read by `app/web/spa.py` at import. |
 | `app/web/spa.py` | Shell router: `/path` (when `spa: true`), bootstrap JSON, Vite manifest → `<script>`/`<link>` tags. |
 | `app/web/templates/spa_shell_admin.html`, `spa_shell.html` | The two shells. Never put page copy here. |
 | `web/src/routes/**` | TanStack file routes. `web/src/routeTree.gen.ts` is generated — commit it, never edit it. |
@@ -101,6 +101,15 @@ PR rather than letting it land ungated.
    an `ENTITIES` lookup in `app/web/spa.py` (existence check + the 404 detail
    the Jinja twin already gives); and a `seed` plus a template `path` entry in
    `web/gates/pages.json` so the gates have a concrete id to render against.
+
+   **A splat route** (a path ending in `/$`, TanStack's catch-all, e.g.
+   `/semantic-layer/{slug}/$`) is served as `{_splat:path}` — the same shape
+   as a Jinja `{x:path}` twin, which `anchor_param_routes` matches regardless
+   of the parameter's name. It still declares one `{name}` segment and an
+   entity, and that entity's `EntityLookup` also sets `splat_exists(value,
+   rest, user, query)`: the existence check for the whole path, so a missing
+   object behind an existing parent answers the twin's 404 instead of a 200
+   shell. `tests/test_spa_role_parity.py` needs a seed for the entity.
 7. **Register the mirror.** Append an entry to `web/mirrors.json`: both heads,
    and every file the two share with a note saying what the dependency is.
    `heads.jinja` lists the template first, then every page script only the

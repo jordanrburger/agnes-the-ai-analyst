@@ -1,0 +1,144 @@
+version: '0.2.0.dev0'
+semantic_model:
+  - name: northwind_marketing
+    description: "Northwind Outfitters acquisition funnel: campaigns, web sessions and web leads, modeled by Kestrel Analytics."
+    ai_context:
+      instructions: "Use this model for traffic, campaign and lead-funnel questions. Spend is in EUR."
+      synonyms: ["funnel", "acquisition"]
+      examples: ["What is the bounce rate on mobile?", "Which campaign channel has the best click-through rate?"]
+    datasets:
+      - name: campaigns
+        source: kestrel.campaigns
+        description: "One row per marketing campaign."
+        primary_key: [campaign_id]
+        fields:
+          - name: campaign_id
+            datatype: String
+            expression: {dialects: [{dialect: ANSI_SQL, expression: campaign_id}]}
+          - name: channel
+            datatype: String
+            description: "email, paid_search, paid_social, organic_social, display, affiliate or retargeting."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: channel}]}
+          - name: spend
+            datatype: Decimal
+            description: "Money spent so far, in EUR."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: spend}]}
+          - name: impressions
+            datatype: Integer
+            expression: {dialects: [{dialect: ANSI_SQL, expression: impressions}]}
+          - name: clicks
+            datatype: Integer
+            expression: {dialects: [{dialect: ANSI_SQL, expression: clicks}]}
+          - name: start_date
+            datatype: Date
+            dimension: {is_time: true}
+            expression: {dialects: [{dialect: ANSI_SQL, expression: start_date}]}
+      - name: web_sessions
+        source: kestrel.web_sessions
+        description: "One row per website visit."
+        primary_key: [session_id]
+        ai_context:
+          synonyms: ["visits", "traffic"]
+        fields:
+          - name: session_id
+            datatype: String
+            expression: {dialects: [{dialect: ANSI_SQL, expression: session_id}]}
+          - name: campaign_id
+            datatype: String
+            description: "Attributed campaign, empty for direct traffic."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: campaign_id}]}
+          - name: started_at
+            datatype: DateTime
+            dimension: {is_time: true}
+            expression: {dialects: [{dialect: ANSI_SQL, expression: started_at}]}
+          - name: device_type
+            datatype: String
+            expression: {dialects: [{dialect: ANSI_SQL, expression: device_type}]}
+          - name: is_bounce
+            datatype: Integer
+            description: "1 when the visit ended after one page."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: is_bounce}]}
+      - name: web_leads
+        source: kestrel.web_leads
+        description: "One row per captured lead."
+        primary_key: [lead_id]
+        fields:
+          - name: lead_id
+            datatype: String
+            expression: {dialects: [{dialect: ANSI_SQL, expression: lead_id}]}
+          - name: campaign_id
+            datatype: String
+            expression: {dialects: [{dialect: ANSI_SQL, expression: campaign_id}]}
+          - name: source
+            datatype: String
+            description: "newsletter_signup, contact_form, demo_request, content_download or webinar_registration."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: source}]}
+          - name: status
+            datatype: String
+            description: "new, contacted, qualified, converted or lost."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: status}]}
+          - name: created_at
+            datatype: DateTime
+            dimension: {is_time: true}
+            expression: {dialects: [{dialect: ANSI_SQL, expression: created_at}]}
+    relationships:
+      - name: web_sessions_to_campaigns
+        from: web_sessions
+        to: campaigns
+        from_columns: [campaign_id]
+        to_columns: [campaign_id]
+      - name: web_leads_to_campaigns
+        from: web_leads
+        to: campaigns
+        from_columns: [campaign_id]
+        to_columns: [campaign_id]
+    metrics:
+      - name: session_count
+        description: "Number of website visits."
+        datatype: Integer
+        expression:
+          dialects:
+            - {dialect: ANSI_SQL, expression: "COUNT(*)"}
+        custom_extensions:
+          - vendor_name: AGNES
+            data: '{"dataset": "kestrel.web_sessions"}'
+      - name: bounce_rate
+        description: "Share of visits that ended after one page."
+        datatype: Decimal
+        expression:
+          dialects:
+            - {dialect: ANSI_SQL, expression: "ROUND(AVG(is_bounce), 4)"}
+        custom_extensions:
+          - vendor_name: AGNES
+            data: '{"dataset": "kestrel.web_sessions"}'
+      - name: click_through_rate
+        description: "Clicks per impression across campaigns."
+        datatype: Decimal
+        expression:
+          dialects:
+            - {dialect: ANSI_SQL, expression: "ROUND(SUM(clicks) / SUM(impressions), 4)"}
+        custom_extensions:
+          - vendor_name: AGNES
+            data: '{"dataset": "kestrel.campaigns"}'
+      - name: lead_conversion_rate
+        description: "Share of leads in status converted."
+        datatype: Decimal
+        expression:
+          dialects:
+            - {dialect: ANSI_SQL, expression: "ROUND(COUNT(*) FILTER (WHERE status = 'converted') / COUNT(*), 4)"}
+        custom_extensions:
+          - vendor_name: AGNES
+            data: '{"dataset": "kestrel.web_leads"}'
+    custom_extensions:
+      - vendor_name: AGNES
+        data: |
+          {
+            "glossary": [
+              {"term": "Bounce", "definition": "A web session that ended after a single page view."},
+              {"term": "Click-Through Rate", "definition": "Campaign clicks divided by impressions, weighted by impressions."},
+              {"term": "Qualified Lead", "definition": "A lead that sales confirmed as a fit; the step before converted. Kestrel funnel reference AGNX-4203."},
+              {"term": "Lead Source", "definition": "How a lead was captured: newsletter signup, contact form, demo request, content download or webinar registration."},
+              {"term": "Direct Traffic", "definition": "A web session with no attributed campaign."},
+              {"term": "Retargeting", "definition": "A campaign channel that shows ads to visitors who already browsed the Northwind Outfitters shop."}
+            ]
+          }

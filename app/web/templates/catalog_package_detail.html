@@ -25,6 +25,10 @@
   }
   .pkg-table-row[open] > summary::before { transform: rotate(90deg); }
   .pkg-table-row__name { font-family: var(--ds-font-mono); font-weight: 600; }
+  .pkg-table-open {
+    display: inline-block; margin-top: 4px; font-size: 13px; font-weight: 600;
+    color: var(--ds-primary-dark); text-decoration: underline; text-underline-offset: 2px;
+  }
   .pkg-table-row__desc {
     flex: 1; min-width: 0;
     color: var(--ds-text-secondary); font-size: 12px;
@@ -278,8 +282,7 @@
       <span class="pkg-table-row__glyph" aria-hidden="true">{{ detail.ico('table') }}</span>
       <span class="pkg-table-row__text">
         <span class="pkg-table-row__head">
-          <a class="pkg-table-row__name" href="/catalog/t/{{ t.id }}"
-             onclick="event.stopPropagation();">{{ t.name }}</a>
+          <span class="pkg-table-row__name">{{ t.name }}</span>
           <span class="qm-badge qm-{{ t.query_mode or 'local' }}">{{ t.query_mode or 'local' }}</span>
         </span>
         {% if t.description %}<span class="pkg-table-row__desc">{{ t.description }}</span>{% endif %}
@@ -293,11 +296,7 @@
     </summary>
     {% else %}
     <summary>
-      <span class="pkg-table-row__name" role="link" tabindex="0"
-            data-href="/catalog/t/{{ t.id }}"
-            onclick="event.stopPropagation(); window.location.href=this.dataset.href;"
-            onkeydown="if(event.key==='Enter'||event.key===' '){event.stopPropagation();event.preventDefault();window.location.href=this.dataset.href;}"
-            style="color: var(--kind); text-decoration: none; cursor: pointer;">{{ t.name }}</span>
+      <span class="pkg-table-row__name">{{ t.name }}</span>
       <span class="qm-badge qm-{{ t.query_mode or 'local' }}">{{ t.query_mode or 'local' }}</span>
       {% if t.description %}<span class="pkg-table-row__desc">{{ t.description }}</span>{% endif %}
       <span style="margin-left:auto; font-size:12px; color:var(--ds-text-muted);">
@@ -320,6 +319,7 @@
             {% if t.partition_col %}<dt>Partition</dt><dd><code>{{ t.partition_col }}</code></dd>{% endif %}
             {% if t.history %}<dt>History</dt><dd>{{ t.history }}</dd>{% endif %}
           </dl>
+          <a class="pkg-table-open" href="/catalog/t/{{ t.id }}">Open table page</a>
         </div>
         {% if t.sample_questions %}
         <div class="pkg-table-panel__ask">

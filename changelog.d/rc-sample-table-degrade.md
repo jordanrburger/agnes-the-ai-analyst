@@ -1,0 +1,2 @@
+### Internal
+- The release regression suite no longer errors out every semantic-layer and metric test when one sample table fails to load: each test now checks only the tables it uses and names the file's processing status and reason. The `support_tickets` failures are recorded as known finding NEW-TABLES-3 (a derived table id over 64 characters never gets a query view), replacing the closed race issue #3231 they were filed under. The semantic projection test now expects metrics over a collection table to bind to its view name, as #3284 made them.

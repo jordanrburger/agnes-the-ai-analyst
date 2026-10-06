@@ -23,7 +23,6 @@ from src.observability import otel
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
     monkeypatch.delenv("AGNES_CONFIG_ENDPOINT_LOCKS", raising=False)
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
 
 
 def _auth(token: str) -> dict:

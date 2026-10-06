@@ -56,7 +56,7 @@ mk('fieldset', 'chat-artifact-dock-mode');
 mk('p', 'chat-legacy-companion');
 mk('div', 'chat-artifact-selection');
 const bodyClasses = new Set();
-const document = { body: { dataset: { artifactReaderOrigin: 'https://reader.example.com' }, classList: { toggle: (c, on) => (on ? bodyClasses.add(c) : bodyClasses.delete(c)) } }, createElement: (t) => new El(t) };
+const document = { body: { dataset: { artifactReaderOrigin: 'https://reader.example.com' }, classList: { toggle: (c, on) => (on ? bodyClasses.add(c) : bodyClasses.delete(c)) } }, createElement: (t) => new El(t), get activeElement() { return dockEl.children[0]; } };
 window.document = document;
 window.location = { origin: 'https://agnes.example.com' };
 window.addEventListener = () => {};

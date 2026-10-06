@@ -1,0 +1,36 @@
+import { useEffect, useId, type ReactNode } from 'react'
+
+export interface DialogShellProps {
+  open: boolean
+  title: string
+  body?: ReactNode
+  children?: ReactNode
+  actions: ReactNode
+  onDismiss: () => void
+}
+
+export function DialogShell({ open, title, body, children, actions, onDismiss }: DialogShellProps) {
+  const titleId = useId()
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onDismiss()
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open, onDismiss])
+  return (
+    <div
+      className={'modal-backdrop' + (open ? ' is-open' : '')}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      onClick={(e) => e.target === e.currentTarget && onDismiss()}
+    >
+      <div className="modal-card">
+        <h3 id={titleId}>{title}</h3>
+        {body && <p className="sub">{body}</p>}
+        {children && <div className="tw:flex tw:flex-col tw:gap-3">{children}</div>}
+        <div className="modal-actions">{actions}</div>
+      </div>
+    </div>
+  )
+}

@@ -117,11 +117,12 @@ def reach_of(agent: Dict[str, Any]) -> Dict[str, Any]:
     )
     knowledge = agent.get("knowledge") or []
     plugins = agent.get("plugins") or []
+    connections = agent.get("connections") or []
     narrowed = any(m != "all" for m in modes)
     return {
         "kind": "narrowed" if narrowed else "all",
         "knowledge": len(knowledge),
-        "plugins": len(plugins),
+        "plugins": len(plugins) + len(connections),
     }
 
 
@@ -137,7 +138,7 @@ def build_inventory() -> Dict[str, Any]:
     side reads (tokens, grants) degrades THAT column to "unknown" rather than
     taking the page down — the list of agents is the fact the admin came for.
     """
-    from app.api.agents_builder_shared import _decode, _hydrate_builder_axes
+    from app.api.agents_builder_shared import _connection_ids, _decode, _hydrate_builder_axes
     from src.service_accounts import is_system_identity
     from src.repositories import agents_repo, resource_grants_repo, user_groups_repo, users_repo
 
@@ -220,7 +221,14 @@ def build_inventory() -> Dict[str, Any]:
                     if owner_active
                     else "deactivated"
                 ),
-                "reach": reach_of({**raw, "knowledge": knowledge, "plugins": plugins}),
+                "reach": reach_of(
+                    {
+                        **raw,
+                        "knowledge": knowledge,
+                        "plugins": plugins,
+                        "connections": _connection_ids(scope_by_agent.get(raw["id"], [])),
+                    }
+                ),
                 "shares": shares,
                 "shares_known": grants_known,
                 "live_tokens": live_tokens.get(raw["id"], 0),

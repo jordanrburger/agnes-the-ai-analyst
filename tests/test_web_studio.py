@@ -56,7 +56,7 @@ def test_studio_index_title_carries_instance_name(seeded_app):
     import re
 
     c = seeded_app["client"]
-    resp = c.get("/admin/studio", headers=_auth(seeded_app["admin_token"]))
+    resp = c.get("/_legacy/admin/studio", headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200
     m = re.search(r"<title>(.*?)</title>", resp.text, re.S)
     assert m is not None
@@ -410,7 +410,7 @@ def test_studio_index_lists_every_domain(seeded_app):
     from app.web.studio import STUDIO_DOMAINS
 
     c = seeded_app["client"]
-    resp = c.get("/admin/studio", headers=_auth(seeded_app["analyst_token"]))
+    resp = c.get("/_legacy/admin/studio", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200
     body = resp.text
     for slug, domain in STUDIO_DOMAINS.items():

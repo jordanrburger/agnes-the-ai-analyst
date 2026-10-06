@@ -1680,7 +1680,7 @@ async def upload_files(
 
     * **tier1** (txt, pdf, docx, …) → content-addressed write +
       ``processing_status='pending'``.
-    * **tier2** (png, jpg, tiff, …) → same write + ``'pending'``
+    * **tier2** (png, jpg, gif, webp) → same write + ``'pending'``
       (vision/OCR ingestion deferred to Slice 5).
     * **bundle** (zip) → same write + ``'pending'``; the background task
       unpacks it and ingests every supported member as its own child row
@@ -2872,55 +2872,46 @@ async def preview_file(
 async def raw_file(
     collection_id: str,
     file_id: str,
+    download: bool = False,
     user=Depends(get_current_user),
 ):
-    """Stream a browser-renderable file inline (images + PDF only).
+    """Serve a file's original stored bytes.
 
-    Serves ONLY the closed ``_PREVIEW_INLINE_MEDIA`` set, with the media type
-    taken from that map rather than from anything the uploader controls, plus
-    ``nosniff`` so a mislabelled body can't be re-interpreted as HTML. Any
-    other extension is 415 with a pointer at the text preview — this endpoint
-    is a viewer, not a download route.
+    Images and PDF are returned inline so the preview modal can draw them;
+    every other format, and any file requested with ``download=true``, is
+    returned as an attachment. Both carry ``nosniff``, and the media type
+    comes from the extension with active content (HTML, SVG, XML) pinned to
+    ``application/octet-stream``, never from anything the uploader controls.
+    Same access check as the preview: an unreadable file, or a tiered
+    collection's text for a caller below its top class, is a 404.
     """
     from fastapi.responses import FileResponse
 
+    from app.api.chat_session_files import _attachment_headers, _download_media_type
+
     row = _readable_file_or_404(collection_id, file_id, user)
     if not _document_text_visible(user, collection_id):
-        # Same 404 shape a non-readable file already returns — a caller
-        # below the collection's top audience class gets no signal that the
-        # file exists at all beyond what the (visible) collection listing
-        # already told them.
         raise HTTPException(status_code=404, detail="file_not_found")
     ext = (row.get("file_type") or "").lower()
-    media = _PREVIEW_INLINE_MEDIA.get(ext)
-    if not media:
-        raise HTTPException(
-            status_code=415,
-            detail=(
-                f"no inline preview for '.{ext or 'unknown'}' — "
-                f"GET /api/collections/{collection_id}/files/{file_id}/preview for its text"
-            ),
-        )
     path = _blob_path_or_404(row)
+    display_name = row.get("filename") or "file"
+    inline_media = _PREVIEW_INLINE_MEDIA.get(ext)
+    if inline_media and not download:
+        return FileResponse(
+            path=str(path),
+            media_type=inline_media,
+            headers={
+                "Content-Disposition": f'inline; filename="{_safe_download_name(row)}"',
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, max-age=60",
+                "X-Frame-Options": "SAMEORIGIN",
+                "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'",
+            },
+        )
     return FileResponse(
         path=str(path),
-        media_type=media,
-        headers={
-            # The blob is named `<sha256><ext>` on disk; `inline` keeps it in
-            # the viewer, and the sanitized filename is only a display hint.
-            "Content-Disposition": f'inline; filename="{_safe_download_name(row)}"',
-            "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "private, max-age=60",
-            # The app-wide defaults are `X-Frame-Options: DENY` +
-            # `frame-ancestors 'none'`, which would block the modal's own PDF
-            # iframe — same-origin framing included. Narrow both to SELF (never
-            # wider) for this one response; SecurityHeadersMiddleware applies
-            # its defaults with setdefault, so these win. Images don't need it
-            # (an <img> is not framing), but one rule for the endpoint beats a
-            # per-extension header set.
-            "X-Frame-Options": "SAMEORIGIN",
-            "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'",
-        },
+        media_type=inline_media or _download_media_type(display_name),
+        headers=_attachment_headers(display_name),
     )
 
 
@@ -2931,6 +2922,8 @@ class PublishFileBody(BaseModel):
     title: str | None = None
     visibility: str | None = None
     design_system: str | None = None
+    content_system: str | None = None
+    writing_style: str | None = None
 
 
 @router.post(
@@ -2995,6 +2988,8 @@ def publish_collection_file(
             reader_menu=cfg["reader_menu_default"],
             password=None,
             design_system_ref=body.design_system,
+            content_system_ref=body.content_system,
+            writing_style_ref=body.writing_style,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { test, expect } from '@playwright/test'
 import { loadManifest, loadSpaRoutes, slugForPath, OUTPUT_DIR } from './lib/manifest'
 import { gotoSettled, installClock, installReturningReader, runSeed } from './lib/render'
-import { CONTENT_ROOT, diffStructure, extractStructure } from './lib/structure'
+import { contentRootFor, diffStructure, extractStructure } from './lib/structure'
 
 const manifest = loadManifest()
 const STRUCTURE_DIR = resolve(OUTPUT_DIR, 'structure')
@@ -93,12 +93,13 @@ test.describe('structure: React page matches its Jinja mirror', () => {
 
       const path = await runSeed(page, entry!, manifest)
       const masks = [...manifest.globalMasks, ...entry!.masks]
+      const contentRoot = contentRootFor(route.chrome)
 
       await gotoSettled(page, path, entry!)
-      const react = await extractStructure(page, CONTENT_ROOT, masks)
+      const react = await extractStructure(page, contentRoot, masks)
 
       await gotoSettled(page, `/_legacy${path}`, entry!)
-      const legacy = await extractStructure(page, CONTENT_ROOT, masks)
+      const legacy = await extractStructure(page, contentRoot, masks)
 
       const slug = slugForPath(route.path)
       writeFileSync(
