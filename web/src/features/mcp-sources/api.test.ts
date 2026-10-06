@@ -52,6 +52,7 @@ describe('adoptExistingTool', () => {
       tool_id: 'src__list_issues',
       source_id: 'src',
       original_name: 'list_issues',
+      mode: 'passthrough',
       enabled: false,
     })
     await mcpSourcesApi(createApiClient('t', 'http://localhost')).adoptExistingTool('src', TOOL)
@@ -64,6 +65,7 @@ describe('adoptExistingTool', () => {
       tool_id: 'src__list_issues',
       source_id: 'src',
       original_name: 'list_issues',
+      mode: 'passthrough',
       enabled: true,
     })
     await mcpSourcesApi(createApiClient('t', 'http://localhost')).adoptExistingTool('src', TOOL)
@@ -87,6 +89,20 @@ describe('adoptExistingTool', () => {
     await expect(
       mcpSourcesApi(createApiClient('t', 'http://localhost')).adoptExistingTool('src', TOOL),
     ).rejects.toThrow('different upstream tool')
+    expect(calls.map((c) => c.method)).toEqual(['GET'])
+  })
+
+  it('refuses a disabled materialization tool instead of turning it on', async () => {
+    const calls = stubTool({
+      tool_id: 'src__list_issues',
+      source_id: 'src',
+      original_name: 'list_issues',
+      mode: 'materialize',
+      enabled: false,
+    })
+    await expect(
+      mcpSourcesApi(createApiClient('t', 'http://localhost')).adoptExistingTool('src', TOOL),
+    ).rejects.toThrow('already registered as a materialize tool')
     expect(calls.map((c) => c.method)).toEqual(['GET'])
   })
 })
