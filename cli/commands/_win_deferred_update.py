@@ -240,8 +240,12 @@ def _uv_install(wheel: str, *, config_dir: "str | None" = None,
 
 
 def _canonical_version(version: str) -> str:
-    parts = version.strip().lower().replace("+", ".+.").split(".")
-    return ".".join(str(int(p)) if p.isdigit() else p for p in parts)
+    public, _, local = version.strip().lower().partition("+")
+    release = [str(int(p)) if p.isdigit() else p for p in public.split(".")]
+    while len(release) > 1 and release[-1] == "0":
+        release.pop()
+    parts = [str(int(p)) if p.isdigit() else p for p in local.split(".")] if local else []
+    return ".".join(release) + ("+" + ".".join(parts) if parts else "")
 
 
 def _same_version(actual: str, expected: str) -> bool:

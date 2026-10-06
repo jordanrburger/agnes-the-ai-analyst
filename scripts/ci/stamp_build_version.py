@@ -15,9 +15,7 @@ and nobody's CLI moved for nine days.
 The fix is to make the version that the CLI compares move on its own, on every
 push to `main`, without a PR in the path. `release.yml` already claims a unique,
 monotonic CalVer build id (`YYYY.MM.N`) before it builds; this script appends
-that id to the package version as a PEP 440 **local version segment**:
-
-    0.101.0  +  2026.09.124   ->   0.101.0+2026.9.124
+that id to the package version as a PEP 440 **local version segment**.
 
 Local segments are exactly the right tool: they order the way we need without
 touching the public version's meaning.
