@@ -1465,14 +1465,8 @@ html[data-ui-layout="rail"] .rail-history-all:focus-visible {
     outline-offset: var(--ds-focus-outline-offset);
 }
 
-/* ── Admin ────────────────────────────────────────────────────────────
-   The last section of the bottom zone. The border-top is the one divider
-   inside the nav zones: it marks the shift from using the instance (Library,
-   Agents) to operating it. */
 html[data-ui-layout="rail"] .rail-admin {
     margin-top: 8px;
-    border-top: 1px solid var(--ds-border);
-    padding-top: 8px;
     flex-shrink: 0;
 }
 

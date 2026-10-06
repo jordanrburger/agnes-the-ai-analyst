@@ -1042,7 +1042,7 @@ class TestRailTwoZones:
 
     Top zone   — New chat, then the Pinned + Chats sections.
     (scroll)   — the rest of both lists, inside .rail-history-body.
-    Bottom     — Library · Agents, then Admin behind a divider, then the
+    Bottom     — Library · Agents, then Admin, then the
                  onboarding card, then the profile pinned to the very bottom.
 
     The order is the whole point of the layout, so it is asserted as one
@@ -1095,18 +1095,14 @@ class TestRailTwoZones:
         assert -1 not in positions, [a for a, p in zip(sequence, positions) if p == -1]
         assert positions == sorted(positions), "rail zones are out of order"
 
-    def test_admin_is_the_only_divided_group(self, web_client, admin_cookie, monkeypatch):
-        """Admin carries the divider; Library/Agents and the recents do not —
-        the two zones are separated by the scroll region between them, not by
-        rule lines. Pinned in CSS because that is where the dividers live."""
+    def test_only_the_account_row_is_divided(self, web_client, admin_cookie, monkeypatch):
         css = web_client.get("/static/css/rail.css").text
 
         def block_for(selector):
-            body = css.split(selector, 1)[1].split("}", 1)[0]
-            return body
+            return css.split(selector, 1)[1].split("}", 1)[0]
 
-        assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-admin {')
         assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-account {')
+        assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-admin {'), "Admin sits in the list without a rule above it"
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-user-menu {')
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-history {')
         assert 'html[data-ui-layout="rail"] .rail-nav-browse {' not in css
