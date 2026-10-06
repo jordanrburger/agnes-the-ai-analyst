@@ -2905,8 +2905,8 @@ def _bq_guardrail_inputs(
                         "path": f"bq.{quote_ident(bucket_raw)}.{quote_ident(source_table_raw)}",
                     },
                 )
-            policied = _bq_granted_row_reaching(
-                bq_rows, granted_ids, data_project, bucket_raw, source_table_raw, data_project, policied=True
+            policied = _bq_policied_target(
+                bq_rows, granted_ids, data_project, bucket_raw, source_table_raw, data_project
             )
             if policied is not None:
                 return (
@@ -2986,7 +2986,7 @@ def _bq_guardrail_inputs(
                             "path": f"`{proj}.{ds}.{tbl}`",
                         },
                     )
-                policied = _bq_granted_row_reaching(bq_rows, accessible_set, proj, ds, tbl, data_project, policied=True)
+                policied = _bq_policied_target(bq_rows, accessible_set, proj, ds, tbl, data_project)
                 if policied is not None:
                     return [], [], _bq_path_policied(f"`{proj}.{ds}.{tbl}`", policied, "the direct path")
             bucket = row["bucket"]
@@ -3096,7 +3096,7 @@ def _bq_physical_reference_block(
             return _bq_not_registered(spelled), []
         if not any(str(r.get("id")) in granted for r in matches):
             return {"reason": "bq_path_access_denied", "path": spelled}, []
-        policied = next((r for r in matches if r.get("access_policy_sql") and str(r.get("id")) in granted), None)
+        policied = _bq_policied_target(matches, granted, project, dataset, name, data_project)
         if policied is not None:
             return _bq_path_policied(spelled, policied, "the direct path"), []
         reached.extend(matches)
@@ -3135,6 +3135,22 @@ def _bq_granted_row_reaching(
         ),
         None,
     )
+
+
+def _bq_policied_target(
+    rows: list[dict],
+    granted: set | None,
+    project: str,
+    dataset: str,
+    table: str,
+    data_project: str,
+) -> dict | None:
+    reached = [r for r in rows if _bq_row_reached(r, project, dataset, table, data_project)]
+    if not any(r.get("access_policy_sql") for r in reached):
+        return None
+    return _bq_granted_row_reaching(
+        reached, granted, project, dataset, table, data_project, policied=True
+    ) or _bq_granted_row_reaching(reached, granted, project, dataset, table, data_project)
 
 
 def _bq_path_policied(path: str, row: dict, spelled_as: str) -> dict:

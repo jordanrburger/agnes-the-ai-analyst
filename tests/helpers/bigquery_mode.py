@@ -19,18 +19,13 @@ def set_bigquery_connection_mode(mode: str, *, connection_id: str = "bq-mode", d
 
 
 def register_bigquery_table(table_id, *, name, bucket="fin", source_table=None, query_mode="remote") -> None:
-    from src.db import get_system_db
-    from src.repositories.table_registry import TableRegistryRepository
+    from src.repositories import table_registry_repo
 
-    conn = get_system_db()
-    try:
-        TableRegistryRepository(conn).register(
-            id=table_id,
-            name=name,
-            source_type="bigquery",
-            bucket=bucket,
-            source_table=source_table or name,
-            query_mode=query_mode,
-        )
-    finally:
-        conn.close()
+    table_registry_repo().register(
+        id=table_id,
+        name=name,
+        source_type="bigquery",
+        bucket=bucket,
+        source_table=source_table or name,
+        query_mode=query_mode,
+    )

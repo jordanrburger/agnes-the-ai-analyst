@@ -1082,6 +1082,14 @@ def attach_url_matches(recorded: str | None, projects: BqProjects | None) -> boo
     return parts["billing_project"] == (projects.billing or projects.data)
 
 
+def _configured_bigquery_value(key: str, instance: Mapping[str, Any] | None) -> str:
+    if instance is not None:
+        return str(instance.get(key) or "").strip()
+    from app.instance_config import get_value
+
+    return str(get_value("data_source", "bigquery", key, default="") or "").strip()
+
+
 def bq_projects_for_default_connection(
     row: dict | None, instance: Mapping[str, Any] | None = None
 ) -> BqProjects | None:
@@ -1093,17 +1101,17 @@ def bq_projects_for_default_connection(
     if row is not None:
         config = row.get("config") or {}
         data = str(config.get("project") or "").strip()
-        billing = str(config.get("billing_project") or "").strip() or data
-        return BqProjects(billing=billing, data=data) if data else None
+        if not data:
+            return None
+        billing = (
+            str(config.get("billing_project") or "").strip()
+            or _configured_bigquery_value("billing_project", instance)
+            or data
+        )
+        return BqProjects(billing=billing, data=data)
 
-    if instance is None:
-        from app.instance_config import get_value
-
-        billing = (get_value("data_source", "bigquery", "billing_project", default="") or "").strip()
-        data = (get_value("data_source", "bigquery", "project", default="") or "").strip()
-    else:
-        billing = str(instance.get("billing_project") or "").strip()
-        data = str(instance.get("project") or "").strip()
+    billing = _configured_bigquery_value("billing_project", instance)
+    data = _configured_bigquery_value("project", instance)
     if not data:
         return None
     if not billing:
