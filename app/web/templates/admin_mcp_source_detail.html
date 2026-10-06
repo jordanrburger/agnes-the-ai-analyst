@@ -35,6 +35,7 @@
   .status-connected  { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
   .status-needs-auth { background: var(--ds-accent-warn-bg);    color: var(--ds-accent-warn-ink); }
   .status-needs-setup{ background: var(--ds-accent-info-bg);    color: var(--ds-accent-info-ink); }
+  .status-per-user   { background: var(--ds-accent-info-bg);    color: var(--ds-accent-info-ink); }
   .status-error       { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
   .status-disabled   { background: var(--ds-surface-dim);      color: var(--ds-text-secondary); }
   .src-hero-title { display: inline-flex; align-items: center; gap: 12px; }
@@ -644,6 +645,7 @@
     if (s.url_policy_verdict && s.url_policy_verdict.verdict === 'would_refuse') {
       return { label: 'Error', cls: 'status-error' };
     }
+    if (s.scope === 'per_user' && (s.enabled_tool_count || 0) > 0) return { label: 'Per user', cls: 'status-per-user' };
     const auth = (s.auth_method || '').toLowerCase();
     if (auth === 'bearer' && !s.has_credential) return { label: 'Needs auth', cls: 'status-needs-auth' };
     if ((s.enabled_tool_count || 0) > 0) return { label: 'Connected', cls: 'status-connected' };
