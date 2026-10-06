@@ -17,7 +17,7 @@ def test_the_rail_shows_the_bell_with_a_capped_badge_only_on_postgres(seeded_app
     assert on.status_code == 200
     assert 'id="nav-notifications"' in on.text and 'href="/notifications"' in on.text
     assert 'aria-label="Notifications — 12 unread"' in on.text
-    assert '<span class="rail-i-attn" aria-hidden="true">9+</span>' in on.text
+    assert '<span class="rail-i-attn" data-rail-badge="notifications" aria-hidden="true">9+</span>' in on.text
 
     monkeypatch.setattr(router_mod, "_notifications_unread_count", lambda user: 0)
     quiet = client.get("/dashboard", headers=headers)
@@ -53,3 +53,28 @@ def test_the_page_redirects_home_on_the_duckdb_backend(seeded_app, duckdb_backen
         "/notifications", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False
     )
     assert resp.status_code in (302, 303, 307)
+
+
+def test_the_spa_shell_reads_the_unread_count_off_the_event_loop(seeded_app, monkeypatch):
+    import asyncio
+
+    import app.web.router as router_mod
+    import app.web.spa as spa_mod
+
+    on_loop: list[bool] = []
+
+    def count(user):
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return 3
+
+    monkeypatch.setitem(spa_mod.GUARDS, "notifications", lambda: True)
+    monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
+    monkeypatch.setattr(router_mod, "_notifications_unread_count", count)
+    resp = seeded_app["client"].get("/notifications", headers=_auth(seeded_app["analyst_token"]))
+    assert resp.status_code == 200, resp.text
+    assert 'aria-label="Notifications — 3 unread"' in resp.text
+    assert on_loop and not any(on_loop)

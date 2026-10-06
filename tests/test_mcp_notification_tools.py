@@ -75,3 +75,11 @@ def test_a_refused_caller_gets_an_error_not_data(tools):
             asyncio.run(tools["notifications_list"]())
         with pytest.raises(httpx.HTTPStatusError):
             asyncio.run(tools["notification_mark_read"](all=True))
+
+
+def test_list_forwards_the_cursor(tools):
+    get = AsyncMock(return_value=_resp({"items": [], "next_cursor": None}))
+    with patch("httpx.AsyncClient") as client:
+        client.return_value.__aenter__.return_value.get = get
+        asyncio.run(tools["notifications_list"](before="CUR1"))
+    assert get.call_args.kwargs["params"] == {"limit": 50, "before": "CUR1"}

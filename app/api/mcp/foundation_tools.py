@@ -7228,7 +7228,7 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True, title="List Your Notifications")
-    async def notifications_list(unread: bool = False, limit: int = 50) -> dict:
+    async def notifications_list(unread: bool = False, limit: int = 50, before: str | None = None) -> dict:
         """List your own notification inbox, newest first.
 
         Each item says what happened (``title``, ``body``), why you got it
@@ -7241,6 +7241,7 @@ def register_foundation_tools(
         Args:
             unread: Only unread items.
             limit:  At most this many items (1-200).
+            before: The ``next_cursor`` of the previous page, to read older items.
 
         Returns ``{"items": [{"id", "kind", "title", "body", "url", "reason",
         "target_type", "target_id", "created_at", "read_at"}], "next_cursor"}``.
@@ -7250,6 +7251,8 @@ def register_foundation_tools(
         params: dict[str, Any] = {"limit": max(1, min(int(limit), 200))}
         if unread:
             params["unread"] = "true"
+        if before:
+            params["before"] = before
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/notifications", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)

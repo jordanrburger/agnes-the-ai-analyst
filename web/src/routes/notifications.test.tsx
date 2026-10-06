@@ -73,6 +73,7 @@ function railRow(count: number) {
   if (count) {
     const badge = document.createElement('span')
     badge.className = 'rail-i-attn'
+    badge.setAttribute('data-rail-badge', 'notifications')
     badge.textContent = String(count)
     row.appendChild(badge)
   }

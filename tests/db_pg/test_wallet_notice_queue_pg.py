@@ -611,3 +611,25 @@ def test_a_retried_notice_after_a_failed_email_keeps_one_inbox_item(env, monkeyp
     for uid in ("fin1", "admin1"):
         items = [i for i in notifications_inbox_repo().list_for_user(uid) if i["target_id"] == nid]
         assert len(items) == 1, uid
+
+
+def test_a_halted_scan_keeps_its_upstream_reason_out_of_the_inbox(env, monkeypatch):
+    import app.notifications as notifications
+    from src.repositories import notifications_inbox_repo
+
+    live: list[dict] = []
+    real = notifications.publish_notification
+
+    def spy(user, payload, **kw):
+        live.append(payload)
+        return real(user, payload, **kw)
+
+    monkeypatch.setattr("app.notifications.publish_notification", spy)
+    monkeypatch.setattr("app.auth._common.smtp_configured", lambda: False)
+    reason = "rpc https://node.internal.example:8545 returned 502 for block 991"
+    nid = _notice(env, "halt1", "wallet.scan_halted", {"reason": reason})
+    _deliver(env)
+    [item] = [i for i in notifications_inbox_repo().list_for_user("fin1") if i["target_id"] == nid]
+    assert reason not in (item["body"] or "") and "node.internal" not in (item["body"] or "")
+    assert item["body"].startswith("Reconciliation stopped.")
+    assert any(reason in p.get("message", "") for p in live)

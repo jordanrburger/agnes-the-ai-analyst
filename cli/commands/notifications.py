@@ -22,6 +22,7 @@ def _fail(resp) -> None:
 def notifications_list(
     unread: bool = typer.Option(False, "--unread", help="Only unread notifications"),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="Max notifications"),
+    before: str = typer.Option(None, "--before", help="Cursor printed by the previous page"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
     """List your notifications, newest first.
@@ -31,6 +32,8 @@ def notifications_list(
     params: dict[str, object] = {"limit": limit}
     if unread:
         params["unread"] = "true"
+    if before:
+        params["before"] = before
     resp = api_get("/api/notifications", params=params)
     if resp.status_code != 200:
         _fail(resp)
@@ -50,7 +53,7 @@ def notifications_list(
         if item.get("url"):
             typer.echo(f"    {item['url']}")
     if data.get("next_cursor"):
-        typer.echo("More notifications exist; raise --limit to see them.")
+        typer.echo(f"Older notifications: agnes notifications list --before {data['next_cursor']}")
     typer.echo("Mark one read with: agnes notifications read <id>")
     typer.echo("source: server")
 

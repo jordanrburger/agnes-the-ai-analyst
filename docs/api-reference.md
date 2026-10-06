@@ -6516,8 +6516,8 @@ Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
   meanwhile stay unread. Audited as `notification.read_all`.
 
   Items are kept 90 days. CLI: `agnes notifications list [--unread]
-  [--limit N] [--json]`, `agnes notifications read <id>|--all`. MCP:
-  `notifications_list`, `notification_mark_read`.
+  [--limit N] [--before CURSOR] [--json]`, `agnes notifications read <id>|--all`. MCP:
+  `notifications_list` (with `before` for older pages), `notification_mark_read`.
 
 ### `/api/query` — Data queries
 

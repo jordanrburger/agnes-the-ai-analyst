@@ -33,7 +33,7 @@ You still get the same messages by email, Telegram or Slack where your instance 
 
 ## From the command line or your agent
 
-- `agnes notifications list` lists your notifications, newest first. Add `--unread` for the unread ones, `--limit N` to show more, `--json` for the raw data.
+- `agnes notifications list` lists your notifications, newest first. Add `--unread` for the unread ones, `--limit N` to show more, `--json` for the raw data. When there are older ones it prints the `--before` value that lists the next page.
 - `agnes notifications read <id>` marks one as read; `agnes notifications read --all` marks all of them.
 
 Your own assistant can read the same list through the MCP tools `notifications_list` and `notification_mark_read`. An agent profile's own token cannot read your notifications.

@@ -21,7 +21,7 @@ Things that concern you — access requests on your artifacts, mentions, shares,
 watch answers, schedules that need you — are also kept in your notification
 inbox for 90 days (Postgres-backed servers only):
 ```bash
-agnes notifications list --unread        # newest first; --limit N, --json
+agnes notifications list --unread        # newest first; --limit N, --before CURSOR, --json
 agnes notifications read <id>            # or: agnes notifications read --all
 ```
 Each item has a `reason` (why you got it), a `url` (where to act) and

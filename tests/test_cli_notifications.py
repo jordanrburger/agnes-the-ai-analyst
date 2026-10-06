@@ -91,3 +91,19 @@ def test_a_duckdb_server_is_explained(monkeypatch):
     result = runner.invoke(app, ["notifications", "list"])
     assert result.exit_code == 1
     assert "Postgres" in result.output
+
+
+def test_list_pages_with_before_and_prints_the_next_cursor(monkeypatch):
+    seen: list[dict] = []
+
+    def fake_get(path, **kw):
+        seen.append(kw.get("params") or {})
+        return _resp(200, {"items": [_ITEM], "next_cursor": "CUR2"})
+
+    monkeypatch.setattr(mod, "api_get", fake_get)
+    result = runner.invoke(app, ["notifications", "list", "--before", "CUR1"])
+    assert result.exit_code == 0, result.output
+    assert seen == [{"limit": 50, "before": "CUR1"}]
+    assert "agnes notifications list --before CUR2" in result.output
+    as_json = runner.invoke(app, ["notifications", "list", "--json"])
+    assert json.loads(as_json.output)["next_cursor"] == "CUR2"

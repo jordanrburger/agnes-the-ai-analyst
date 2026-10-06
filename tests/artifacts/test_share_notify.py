@@ -24,6 +24,13 @@ class _FakeArtifactsRepo:
         assert artifact_id == ARTIFACT["id"]
         return self.levels.get(user_id)
 
+    def user_grants_for(self, artifact_id: str) -> list[dict]:
+        return [
+            {"user_id": uid, "level": lvl, "assigned_at": f"2026-10-06T10:00:00+00:00#{uid}"}
+            for uid, lvl in self.levels.items()
+            if lvl
+        ]
+
 
 class _FakeUsersRepo:
     def __init__(self, users: dict[str, dict]):
@@ -214,7 +221,7 @@ def test_each_new_grantee_gets_an_inbox_notice_without_document_content(_wire, m
     assert bob["title"].startswith("Alice Owner shared “Q3 <Plan>” with you as ")
     assert bob["url"] == "https://reader.example.com/p/sid1"
     assert bob["target_type"] == "artifact" and bob["target_id"] == "art1"
-    assert bob["event_key"].startswith("artifact_share:art1:read:")
+    assert bob["event_key"] == "artifact_share:art1:read:2026-10-06T10:00:00+00:00#bob1"
     assert "body" not in bob
 
 
