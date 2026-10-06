@@ -46,7 +46,7 @@ The flow offers:
 | BigQuery | Live queries, no copy |
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
-| SharePoint | Documents become Library collections, scoped per folder |
+| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config) |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Server config](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector; people upload files through the [Library](/library) |
 
@@ -251,6 +251,42 @@ Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
 its feature is switched on.
+
+## Coding-agent session telemetry
+
+{{ brand }} can receive coding-agent sessions (Claude Code, Codex) over
+OpenTelemetry, so they are recorded without anyone uploading a
+transcript. It needs the Postgres app-state backend.
+
+Each session is attributed to an account in one of three ways:
+
+- **Verified**: the client sends it with a person's own token, so the
+  session is theirs.
+- **Claimed**: the client sends it with a shared token (a service
+  account's token) and names an e-mail. The session is attributed to that
+  account on the client's word, until the person's own token or upload
+  for the same session arrives.
+- **Assigned by an admin**: a client identity seen through a shared token
+  (an account id, an e-mail or an install id) has no account yet, and you
+  assign it to one. Its unassigned sessions move to that account.
+
+Permanently deleting an account deletes the telemetry sessions it owns.
+Sessions follow the transcript retention window
+(`retention.session_transcripts_days` in
+[Server config](/admin/server-config)), counted from the last data
+received for a session; raw received batches are kept for 7 days.
+
+### From the CLI (technical)
+
+- `agnes admin telemetry ingest-status`: when the last batch arrived,
+  session counts, and how many sessions are unassigned or claimed.
+- `agnes admin telemetry identities [--unassigned]`: the client
+  identities seen through shared tokens.
+- `agnes admin telemetry assign <identity-id> <e-mail or user id>` and
+  `agnes admin telemetry unassign <identity-id>`.
+
+The same actions are in the admin API under `/api/admin/telemetry/ingest`
+and `/api/admin/telemetry/identities`.
 
 ## After setup: keep an eye on things
 

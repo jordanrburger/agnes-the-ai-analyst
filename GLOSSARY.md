@@ -233,6 +233,10 @@ _Avoid_: Stuck review, paused review
 A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments.
 _Avoid_: Publication, page, report (as the name of the thing)
 
+**Access request**:
+A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
+_Avoid_: Permission request, share request, invite (the owner's side of sharing)
+
 **Artifact Object Store**:
 Where an instance keeps the files of every Artifact: an S3-compatible bucket, a Google Cloud Storage bucket or a directory on the server's disk. Its access keys, when it needs any, are its object store credentials: an admin sets them and Agnes never shows them again.
 _Avoid_: Store (the community marketplace), artifact storage, blob store
@@ -242,8 +246,16 @@ A versioned brand kit for Artifacts: design tokens, role aliases, components, an
 _Avoid_: Theme (that is the Agnes UI's colour scheme), brand kit, template (as the name)
 
 **Content system**:
-A versioned guide to a document's structure and wording: its outline (sections in order, each with the question it answers and a word budget), the method for writing it, its voice and banned phrases, and a checklist. It says how an Artifact is composed and written, as a Design system says how it looks; the two are independent. Built-in ones are referenced as `agnes/<slug>@<n>`, Store ones as `<store item id>@<version>`. An Artifact version records the content system it follows, pinned by digest; a new version keeps its base version's content system unless the publish replaces or removes it. A content system authorises nothing: it shapes the document, never what the agent may do.
-_Avoid_: Template, recipe (an SQL query template), writing style, playbook, document type
+A versioned guide to how an Artifact is written, of one of two kinds: a Document type (structure) or a Writing style (sentences). Together with a Design system, which says how an Artifact looks, they are independent axes: an Artifact can carry one of each. Built-in ones are referenced as `agnes/<slug>@<n>`, Store ones as `<store item id>@<version>`. An Artifact version records the content system it follows, pinned by digest; a new version keeps its base version's content system unless the publish replaces or removes it. A content system authorises nothing: it shapes the document, never what the agent may do.
+_Avoid_: Template, recipe (an SQL query template), playbook
+
+**Document type**:
+The kind of Content system that says how a document is composed: its outline (sections in order, each with the question it answers and a word budget), the method for writing it, its voice and banned phrases, and a checklist. An Artifact version records its document type in `content_system`.
+_Avoid_: Template, content type, format
+
+**Writing style**:
+The kind of Content system that says how a document's sentences are written: the languages it covers, sentence and paragraph length limits, rules, words to avoid with what to use instead, before-and-after examples and a checklist. It owns wording and sentence construction, never structure: it cannot remove a section or relax a budget, and facts, numbers and quotes are preserved. An Artifact version records its writing style in `writing_style`, and a check reports where the text breaks its limits.
+_Avoid_: Tone of voice, house style, style guide, theme (that is a Design system or the Agnes UI colour scheme)
 
 **Decision**:
 A record on one Artifact of something decided about it: what was decided and why, its outcome (accepted, rejected or deferred), who decided and when, and the comments it came from. Editors record Decisions and every reader of the Artifact sees them; a later accepted Decision can replace an earlier one, which then reads as superseded. A Decision is a record beside the document and never changes it.
@@ -277,9 +289,17 @@ _Avoid_: Beta, experiment, feature flag (a UI preview is one page, and the ratin
 A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
 _Avoid_: Tag, ping
 
-## Agents
+## Memory
 
-The agents people talk to — each person's default agent in web chat and the named, scoped agents they configure — and what an agent keeps between conversations.
+What Agnes keeps between conversations, in two separate stores. Corporate Memory is the organization's shared knowledge, reviewed before any agent is given it. A Memory Notebook holds what one agent keeps for the person it works for. Nothing crosses between them on its own: a Memory Note never becomes organizational knowledge without going through Corporate Memory's review, and organizational knowledge is never stored as a note. Where the two disagree on a definition, metric or business rule, the organization's knowledge wins; a note only shapes how answers are presented and what a person focuses on.
+
+**Corporate Memory**:
+The organization's shared knowledge about how to read its data — rules, caveats, known pitfalls — curated and reviewed, and given to every agent that may use it.
+_Avoid_: Knowledge base (alone), shared memory, memory (alone)
+
+**Memory Signal**:
+A sign, found by session analysis in a conversation, that knowledge about the organization was taught, corrected, discovered after a long search, or found missing — stored with a verbatim quote as evidence. Input to Corporate Memory, never delivered to agents on its own.
+_Avoid_: Signal (alone), lesson, insight
 
 **Memory Notebook**:
 An agent's private set of Memory Notes, kept between conversations and used only by that agent; its owner can inspect and curate it. The owner decides whether the agent may write to it: not at all, by proposing notes for approval, or directly.
@@ -296,12 +316,6 @@ _Avoid_: Personalization, profile, chat history, long-term memory
 **Conversation without memory**:
 A conversation the person started with memory off: it loads none of their Memory Notes and the agent proposes none. The choice is made before the first message and cannot change afterwards.
 _Avoid_: Incognito chat, private chat (it is saved like any other), temporary chat
-
-## Corporate Memory
-
-**Memory Signal**:
-A sign, found by session analysis in a conversation, that knowledge about the organization was taught, corrected, discovered after a long search, or found missing — stored with a verbatim quote as evidence. Input to Corporate Memory, never delivered to agents on its own.
-_Avoid_: Signal (alone), lesson, insight
 
 ## Agent Wallet
 
@@ -401,6 +415,22 @@ _Avoid_: Analyst, finance operator
 The pending money a control does not stop — signed Wallet Purchases that can still settle after a freeze, block or revocation.
 _Avoid_: Risk, outstanding amount
 
+## Session Telemetry
+
+Coding-agent sessions Agnes receives over OpenTelemetry.
+
+**Client Identity**:
+Who a coding-agent client says it is — an account id, an e-mail, or an install id — recorded when a session arrives with a shared token. An admin assigns it to an account.
+_Avoid_: user, device
+
+**Claimed Owner**:
+The account a session is attributed to on a client's word (an e-mail sent with a shared token), not on a person's own token. Replaced when the person's own token or upload arrives.
+_Avoid_: verified owner, assumed owner
+
+**Telemetry Token**:
+A token that only the session telemetry endpoint accepts. The only token that may never expire.
+_Avoid_: OTEL key, ingest key
+
 ## Access
 
 Who may reach what in Agnes, and where the groups that decide it come from.
@@ -408,6 +438,18 @@ Who may reach what in Agnes, and where the groups that decide it come from.
 **Group Source**:
 A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace or Okta. It only reads; it never changes the directory.
 _Avoid_: Group sync provider, directory connector, source
+
+## Usage
+
+What a person's sessions consumed and what that is worth.
+
+**Estimated Cost**:
+The dollar value of usage, priced from Agnes's price table for each model. It is an estimate, not a bill, and a subscription is not priced per token.
+_Avoid_: Spend, bill, charge
+
+**Unknown Cost**:
+The cost of usage on a model Agnes has no price for. It is shown as unknown, never as zero, and a total that includes it is marked incomplete (`cost_complete: false`).
+_Avoid_: Free, zero-cost, unpriced estimate
 
 ## CLI
 

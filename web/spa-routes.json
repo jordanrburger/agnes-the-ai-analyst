@@ -56,6 +56,14 @@
       "section_tabs": true
     },
     {
+      "path": "/admin/studio",
+      "spa": false,
+      "title": "Studio",
+      "chrome": "app",
+      "guard": "studio",
+      "admin": false
+    },
+    {
       "path": "/admin/studio/suggestions",
       "spa": false,
       "title": "Studio suggestions",
@@ -137,6 +145,15 @@
       "guard": "artifacts_list_preview",
       "admin": false,
       "legacy": false
+    },
+    {
+      "path": "/artifacts-access",
+      "spa": true,
+      "title": "Request access",
+      "chrome": "app",
+      "admin": false,
+      "legacy": false,
+      "private": true
     },
     {
       "path": "/documentation",

@@ -67,7 +67,7 @@ from app.instance_config import (
 from app.services.journey import mark_journey
 from app.utils import get_store_dir
 from src.audit_helpers import log_safe
-from src.content_systems.schema import selection_description
+from src.content_systems.schema import content_kind, selection_description
 from src.db import get_system_db
 from src.images.variants import ALLOWED_WIDTHS, coerce_width, variant_path
 from src.repositories import (
@@ -595,6 +595,15 @@ def _require_valid_content_system_upload(extracted_root: Path) -> None:
                 "message": issues[0]["hint"],
                 "issues": issues,
             },
+        )
+
+
+def _require_stable_content_kind(previous_root: Path, incoming_root: Path) -> None:
+    issue = content_system_check.kind_change_issue(previous_root, incoming_root)
+    if issue:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "content_system_kind_changed", "message": issue["hint"], "issues": [issue]},
         )
 
 
@@ -3134,7 +3143,9 @@ async def create_content_system(
         file=upload,
         type="skill",
         name=payload["skill"]["name"],
-        description=selection_description(payload["skill"]["title"], payload["skill"]["description"]),
+        description=selection_description(
+            payload["skill"]["title"], payload["skill"]["description"], style=content_kind(payload) == "style"
+        ),
         category=body.category,
         video_url=None,
         title=payload["skill"]["title"],
@@ -3184,7 +3195,9 @@ async def update_content_system(
         file=upload,
         name=payload["skill"]["name"],
         type=None,
-        description=selection_description(payload["skill"]["title"], payload["skill"]["description"]),
+        description=selection_description(
+            payload["skill"]["title"], payload["skill"]["description"], style=content_kind(payload) == "style"
+        ),
         category=body.category,
         video_url=None,
         title=payload["skill"]["title"],
@@ -3989,6 +4002,7 @@ async def _update_entity_locked(
             _validate_and_extract_metadata(entity["type"], scratch)
             _refuse_content_system_from_agent(user, request, uploaded=scratch)
             _require_valid_content_system_upload(scratch)
+            _require_stable_content_kind(_entity_dir(entity_id) / "plugin", scratch)
             # v49 phase-3: read the stored synthetic_name. Entity row was
             # loaded before any rename — `synthetic_name` is the OLD value
             # baked-tree code expects (rename, when present, is applied
@@ -4418,6 +4432,7 @@ async def _restore_version_locked(
                 "version_no": version_no,
             },
         )
+    _require_stable_content_kind(_entity_dir(entity_id) / "plugin", source_dir)
 
     # Copy source → new version dir, run guardrails, swap live.
     # Derive from max(version_history.n) so deferred-promotion blocked
@@ -5527,6 +5542,31 @@ def _require_valid_imported_content_systems(entity_id: str, src_dir: Path, type_
             )
 
 
+def _require_single_imported_content_kind(entity_id: str, src_dir: Path, existing_dir: Path | None) -> None:
+    def version_number(tree: Path) -> int:
+        digits = tree.parent.name[1:]
+        return int(digits) if digits.isdigit() else 0
+
+    history = sorted((src_dir / "versions").glob("v*/plugin"), key=version_number)
+    trees = [*history, src_dir / "plugin"]
+    if existing_dir is not None and existing_dir.exists():
+        trees.insert(0, existing_dir / "plugin")
+    established: str | None = None
+    for tree in trees:
+        kind = content_system_check.payload_kind(tree)
+        if established is None:
+            established = kind
+        elif kind != established:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "content_system_kind_changed",
+                    "entity_id": entity_id,
+                    "message": "A content system keeps one kind across all its versions; this bundle changes it.",
+                },
+            )
+
+
 def _import_one_entry(
     conn: duckdb.DuckDBPyConnection,
     entry: dict,
@@ -5608,6 +5648,7 @@ def _import_one_entry(
         )
     _require_valid_imported_content_systems(entity_id, src_dir, str(entry.get("type") or ""))
     target_dir = _entity_dir(entity_id)
+    _require_single_imported_content_kind(entity_id, src_dir, target_dir if existing else None)
     if existing and target_dir.exists():
         shutil.rmtree(target_dir)
     target_dir.mkdir(parents=True, exist_ok=True)

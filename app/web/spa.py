@@ -127,6 +127,7 @@ class SpaRoute:
     section_tabs: bool = False
     detail_back: str | None = None
     legacy: bool = True
+    private: bool = False
 
 
 _ROUTE_KEYS: Final = frozenset(
@@ -143,6 +144,7 @@ _ROUTE_KEYS: Final = frozenset(
         "section_tabs",
         "detail_back",
         "legacy",
+        "private",
     }
 )
 
@@ -316,6 +318,7 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             section_tabs=_typed(raw, "section_tabs", bool, False, where),
             detail_back=detail_back,
             legacy=_typed(raw, "legacy", bool, True, where),
+            private=_typed(raw, "private", bool, False, where),
         )
         if not route.path.startswith("/"):
             raise ValueError(f"spa-routes.json: path must start with '/': {route.path!r}")
@@ -683,6 +686,9 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
     template = "spa_shell_admin.html" if route.chrome == "admin" else "spa_shell.html"
     response = templates.TemplateResponse(request, template, ctx)
     _set_web_csrf_cookie(response, request, token)
+    if route.private:
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 

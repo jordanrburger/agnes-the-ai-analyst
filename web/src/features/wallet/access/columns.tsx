@@ -109,7 +109,7 @@ export const ACCESS_COLUMNS: Column<FinanceAccess>[] = [
   {
     id: 'funder',
     header: 'Paid from the allowance of',
-    cell: (a) => <PersonName person={fundingPerson(a)} />,
+    cell: (a) => <PersonName person={fundingPerson(a)} detail />,
   },
   { id: 'status', header: 'Status', cell: (a) => <Status a={a} /> },
   {

@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppsRouteImport } from './routes/apps'
+import { Route as ArtifactsAccessRouteImport } from './routes/artifacts-access'
 import { Route as ArtifactsPreviewRouteImport } from './routes/artifacts-preview'
 import { Route as DocumentationRouteImport } from './routes/documentation'
 import { Route as AdminAgentsRouteImport } from './routes/admin/agents'
@@ -33,6 +34,7 @@ import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-
 import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/data-packages/$package_id'
 import { Route as AdminStoreIndexRouteImport } from './routes/admin/store/index'
 import { Route as AdminStoreLintRouteImport } from './routes/admin/store/lint'
+import { Route as AdminStudioIndexRouteImport } from './routes/admin/studio/index'
 import { Route as AdminStudioSuggestionsRouteImport } from './routes/admin/studio/suggestions'
 import { Route as CatalogPSlugRouteImport } from './routes/catalog/p/$slug'
 import { Route as CatalogTTable_idRouteImport } from './routes/catalog/t/$table_id'
@@ -51,6 +53,11 @@ import { Route as AdminStoreSubmissionsSubmission_idRouteImport } from './routes
 const AppsRoute = AppsRouteImport.update({
   id: '/apps',
   path: '/apps',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ArtifactsAccessRoute = ArtifactsAccessRouteImport.update({
+  id: '/artifacts-access',
+  path: '/artifacts-access',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ArtifactsPreviewRoute = ArtifactsPreviewRouteImport.update({
@@ -169,6 +176,11 @@ const AdminStoreLintRoute = AdminStoreLintRouteImport.update({
   path: '/admin/store/lint',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminStudioIndexRoute = AdminStudioIndexRouteImport.update({
+  id: '/admin/studio/',
+  path: '/admin/studio/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AdminStudioSuggestionsRoute = AdminStudioSuggestionsRouteImport.update({
   id: '/admin/studio/suggestions',
   path: '/admin/studio/suggestions',
@@ -248,6 +260,7 @@ const AdminStoreSubmissionsSubmission_idRoute =
 
 export interface FileRoutesByFullPath {
   '/apps': typeof AppsRoute
+  '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
   '/admin/agents': typeof AdminAgentsRoute
@@ -278,6 +291,7 @@ export interface FileRoutesByFullPath {
   '/wallet/purchases/$purchase_id': typeof WalletPurchasesPurchase_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
+  '/admin/studio/': typeof AdminStudioIndexRoute
   '/wallet/allowances/': typeof WalletAllowancesIndexRoute
   '/wallet/mandates/': typeof WalletMandatesIndexRoute
   '/wallet/merchants/': typeof WalletMerchantsIndexRoute
@@ -288,6 +302,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/apps': typeof AppsRoute
+  '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
   '/admin/agents': typeof AdminAgentsRoute
@@ -318,6 +333,7 @@ export interface FileRoutesByTo {
   '/wallet/purchases/$purchase_id': typeof WalletPurchasesPurchase_idRoute
   '/admin/data-packages': typeof AdminDataPackagesIndexRoute
   '/admin/store': typeof AdminStoreIndexRoute
+  '/admin/studio': typeof AdminStudioIndexRoute
   '/wallet/allowances': typeof WalletAllowancesIndexRoute
   '/wallet/mandates': typeof WalletMandatesIndexRoute
   '/wallet/merchants': typeof WalletMerchantsIndexRoute
@@ -329,6 +345,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/apps': typeof AppsRoute
+  '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
   '/admin/agents': typeof AdminAgentsRoute
@@ -359,6 +376,7 @@ export interface FileRoutesById {
   '/wallet/purchases/$purchase_id': typeof WalletPurchasesPurchase_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
+  '/admin/studio/': typeof AdminStudioIndexRoute
   '/wallet/allowances/': typeof WalletAllowancesIndexRoute
   '/wallet/mandates/': typeof WalletMandatesIndexRoute
   '/wallet/merchants/': typeof WalletMerchantsIndexRoute
@@ -371,6 +389,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/apps'
+    | '/artifacts-access'
     | '/artifacts-preview'
     | '/documentation'
     | '/admin/agents'
@@ -401,6 +420,7 @@ export interface FileRouteTypes {
     | '/wallet/purchases/$purchase_id'
     | '/admin/data-packages/'
     | '/admin/store/'
+    | '/admin/studio/'
     | '/wallet/allowances/'
     | '/wallet/mandates/'
     | '/wallet/merchants/'
@@ -411,6 +431,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/apps'
+    | '/artifacts-access'
     | '/artifacts-preview'
     | '/documentation'
     | '/admin/agents'
@@ -441,6 +462,7 @@ export interface FileRouteTypes {
     | '/wallet/purchases/$purchase_id'
     | '/admin/data-packages'
     | '/admin/store'
+    | '/admin/studio'
     | '/wallet/allowances'
     | '/wallet/mandates'
     | '/wallet/merchants'
@@ -451,6 +473,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/apps'
+    | '/artifacts-access'
     | '/artifacts-preview'
     | '/documentation'
     | '/admin/agents'
@@ -481,6 +504,7 @@ export interface FileRouteTypes {
     | '/wallet/purchases/$purchase_id'
     | '/admin/data-packages/'
     | '/admin/store/'
+    | '/admin/studio/'
     | '/wallet/allowances/'
     | '/wallet/mandates/'
     | '/wallet/merchants/'
@@ -492,6 +516,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   AppsRoute: typeof AppsRoute
+  ArtifactsAccessRoute: typeof ArtifactsAccessRoute
   ArtifactsPreviewRoute: typeof ArtifactsPreviewRoute
   DocumentationRoute: typeof DocumentationRoute
   AdminAgentsRoute: typeof AdminAgentsRoute
@@ -522,6 +547,7 @@ export interface RootRouteChildren {
   WalletPurchasesPurchase_idRoute: typeof WalletPurchasesPurchase_idRoute
   AdminDataPackagesIndexRoute: typeof AdminDataPackagesIndexRoute
   AdminStoreIndexRoute: typeof AdminStoreIndexRoute
+  AdminStudioIndexRoute: typeof AdminStudioIndexRoute
   WalletAllowancesIndexRoute: typeof WalletAllowancesIndexRoute
   WalletMandatesIndexRoute: typeof WalletMandatesIndexRoute
   WalletMerchantsIndexRoute: typeof WalletMerchantsIndexRoute
@@ -538,6 +564,13 @@ declare module '@tanstack/react-router' {
       path: '/apps'
       fullPath: '/apps'
       preLoaderRoute: typeof AppsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/artifacts-access': {
+      id: '/artifacts-access'
+      path: '/artifacts-access'
+      fullPath: '/artifacts-access'
+      preLoaderRoute: typeof ArtifactsAccessRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/artifacts-preview': {
@@ -701,6 +734,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminStoreLintRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/studio/': {
+      id: '/admin/studio/'
+      path: '/admin/studio'
+      fullPath: '/admin/studio/'
+      preLoaderRoute: typeof AdminStudioIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/studio/suggestions': {
       id: '/admin/studio/suggestions'
       path: '/admin/studio/suggestions'
@@ -804,6 +844,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   AppsRoute: AppsRoute,
+  ArtifactsAccessRoute: ArtifactsAccessRoute,
   ArtifactsPreviewRoute: ArtifactsPreviewRoute,
   DocumentationRoute: DocumentationRoute,
   AdminAgentsRoute: AdminAgentsRoute,
@@ -834,6 +875,7 @@ const rootRouteChildren: RootRouteChildren = {
   WalletPurchasesPurchase_idRoute: WalletPurchasesPurchase_idRoute,
   AdminDataPackagesIndexRoute: AdminDataPackagesIndexRoute,
   AdminStoreIndexRoute: AdminStoreIndexRoute,
+  AdminStudioIndexRoute: AdminStudioIndexRoute,
   WalletAllowancesIndexRoute: WalletAllowancesIndexRoute,
   WalletMandatesIndexRoute: WalletMandatesIndexRoute,
   WalletMerchantsIndexRoute: WalletMerchantsIndexRoute,

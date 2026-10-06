@@ -2068,3 +2068,34 @@ def test_a_blank_or_unknown_design_system_is_refused_on_the_card(readable, monke
     assert version("acme") == ["'acme' is not a '<design-system>@<version>' reference"]
     assert version("nope@1") == ["no such design system: nope"]
     assert version("acme@9") == ["acme@9 has no version 9"]
+
+
+def test_the_writing_style_is_previewed_as_inherited_replaced_or_cleared(monkeypatch):
+    from tests.content_systems.style_fixtures import install_fake_styles
+
+    install_fake_styles(monkeypatch)
+    styled = {**ARTIFACT, "writing_style_ref": "agnes/plain@1"}
+    monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(styled))
+    monkeypatch.setattr(access, "effective_level", lambda user, artifact: "read")
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"host": "hub.example.com"})
+    monkeypatch.setattr(
+        "src.repositories.artifacts_repo",
+        lambda: MagicMock(get_version=lambda *a: {**_head_row(), "writing_style_ref": "agnes/plain@1"}),
+    )
+    monkeypatch.setattr("src.artifacts.service.service", lambda: MagicMock())
+
+    def _card(args):
+        return ap.build_artifact_preview(
+            "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "markdown": "x", **args}, USER
+        )
+
+    inherited = _card({})["writing_style"]
+    assert inherited["change"] == "inherited" and inherited["new"] == "agnes/plain@1"
+    assert inherited["changed"] is False
+    replaced = _card({"writing_style": "agnes/terse@1"})["writing_style"]
+    assert replaced["change"] == "replaced" and replaced["new"] == "agnes/terse@1" and replaced["changed"] is True
+    cleared = _card({"clear_writing_style": True})["writing_style"]
+    assert cleared["change"] == "cleared" and cleared["new"] is None and cleared["base"] == "agnes/plain@1"
+    assert _card({})["content_system"] is None
+    wrong = _card({"writing_style": "agnes/data-report@1"})
+    assert any("writing" in r or "content_system" in r for r in wrong["refusals"])

@@ -23,6 +23,51 @@
     });
   });
 
+  (function importWorkedExamples() {
+    const btn = $("cs-import-examples");
+    if (!btn) return;
+    const label = btn.textContent;
+    async function message(res, fallback) {
+      try {
+        const body = await res.json();
+        const detail = body && body.detail;
+        if (detail && typeof detail === "object") {
+          return (detail.message || detail.error || fallback) + (detail.hint ? " (" + detail.hint + ")" : "");
+        }
+        if (typeof detail === "string" && detail) return detail;
+      } catch (_) { }
+      return fallback + " (HTTP " + res.status + ")";
+    }
+    btn.addEventListener("click", async function () {
+      btn.disabled = true;
+      btn.textContent = "Importing\u2026";
+      try {
+        const res = await fetch("/api/admin/content-systems/import-examples", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        if (!res.ok) {
+          await window.alertModal(await message(res, "Could not import the worked examples"));
+          return;
+        }
+        const body = await res.json();
+        const parts = [];
+        if ((body.imported || []).length) parts.push("imported " + body.imported.length);
+        if ((body.updated || []).length) parts.push("updated " + body.updated.length);
+        if ((body.conflicts || []).length) parts.push(body.conflicts.length + " left alone because they were changed");
+        toast("success", parts.length ? "Worked examples: " + parts.join(", ") : "Every worked example was already current");
+        window.location.reload();
+      } catch (e) {
+        await window.alertModal("Could not import the worked examples: " + (e && e.message ? e.message : e));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = label;
+      }
+    });
+  })();
+
   (function addDialog() {
     const modal = $("cs-add-modal");
     if (!modal) return;
@@ -63,6 +108,13 @@
     if (toggle) {
       toggle.addEventListener("change", function () { doc.classList.toggle("is-plain", !toggle.checked); });
     }
+  })();
+
+  (function renderShowcase() {
+    const src = $("cs-showcase-src");
+    const doc = $("cs-showcase-doc");
+    if (!src || !doc || !window.AgnesMarkdown) return;
+    doc.innerHTML = window.AgnesMarkdown.render(src.textContent);
   })();
 
   (function tabs() {

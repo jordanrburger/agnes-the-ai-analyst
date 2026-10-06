@@ -556,6 +556,22 @@ async function activityItem(name: string) {
 }
 
 describe('overview lanes', () => {
+  it('orders the sections: money, funding, spend, where it went, recent activity last', async () => {
+    renderAt(PAGE, workspace({ 'GET /api/v1/wallet/overview': () => json(WITH_ACTIVITY) }))
+    await activityItem('Top-up')
+    const order = [
+      'Money in the wallet',
+      'Funding',
+      'Daily spend',
+      'Where the money went',
+      'Recent activity',
+    ]
+    const headings = Array.from(document.querySelectorAll('h2, h3')).map((h) => h.textContent)
+    const indexes = order.map((name) => headings.findIndex((t) => t === name))
+    expect(indexes.every((i) => i >= 0)).toBe(true)
+    expect([...indexes].sort((a, b) => a - b)).toEqual(indexes)
+  })
+
   it('renders activity below the money section without ack or resolve', async () => {
     renderAt(PAGE, workspace({ 'GET /api/v1/wallet/overview': () => json(WITH_ACTIVITY) }))
     const topup = await activityItem('Top-up')

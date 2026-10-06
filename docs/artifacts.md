@@ -166,8 +166,19 @@ reuses it. Without `artifacts_keep_bucket` the bucket leaves the plan (a
 non-empty bucket fails the destroy; an empty one is deleted) and a later
 enable creates a new one with a new random suffix. A running VM keeps its
 `AGNES_ARTIFACTS_*` lines in `.env` (the startup script is `ignore_changes`),
-so also remove them by hand and restart the stack, or replace the VM with
-`terraform apply -replace`.
+so also delete every `AGNES_ARTIFACTS_*` line from `/opt/agnes/.env` (the
+`AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY` / `_SECRET_KEY` pair included) and
+restart the stack, or replace the VM with `terraform apply -replace`. Until
+you do, the app still routes Artifacts and shows its pages, but every read or
+write of an artifact's content fails: the key in `.env` and the bucket grant
+have both been revoked.
+
+The VM is created after the two key secrets and the bucket grant. If a secret
+still had no readable version at boot, the startup script logs
+`WARNING: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY is empty` (or `…_SECRET_KEY`)
+to the boot log instead of writing the empty key unnoticed. An instance whose
+Artifacts key pair is in the vault keeps working, since the vault pair takes
+precedence over the environment; otherwise fix the secret and replace the VM.
 
 ### 2. DNS and TLS (all deployments)
 
@@ -565,6 +576,30 @@ and `--remove-user alice@example.com` (both repeatable), alongside the
 existing `--group`/`--remove`. MCP: `artifact_share`/`artifact_unshare`
 take a `users` argument of emails, and `artifact_share_get` returns the
 direct grants.
+
+### Access requests
+
+A signed-in person who opens a link they cannot read can ask the owner for
+Reader access (`/artifacts-access`, `POST /api/artifacts/access-requests`).
+Existence disclosure is a deliberate decision: the request page confirms the
+artifact exists and shows its title only to a signed-in person who holds the
+current share link. Anonymous visitors and holders of a rotated link get the
+same generic not-found as for an artifact that does not exist.
+
+Lifecycle: `pending` becomes `approved` or `declined` by the owner (or an
+Admin), `resolved` when access arrives by another route, or `cancelled`.
+Approval always grants Reader, never a higher level. There is no withdraw in
+this version.
+
+Limits: the message is at most 1000 characters; a requester may send 150
+requests a day; an owner receives at most 20 notifications a day (further
+requests still queue and show in the panel); a declined requester waits seven
+days before asking again. A deactivated owner's requests go to the Admin
+queue without a push notification.
+
+Surfaces: the owner panel on the artifact page (`#access-requests`),
+`agnes artifact access-requests`, and the MCP tools `artifact_access_requests`
+and `artifact_access_request_decide`.
 
 ## Live data
 
@@ -2290,22 +2325,39 @@ afterwards: rename it, push a new version onto it, fork it, or delete it.
 
 ## Content systems
 
-A content system says how an artifact is composed and written, as a design
-system says how it looks; an artifact can carry one of each. It is a payload
+A content system is one of two kinds. The payload tells them apart: a style
+payload carries `"kind": "style"`, a document-type payload **omits** `kind`
+(an explicit `"kind": "structure"` is rejected, so every payload published
+before the key existed resolves and digests unchanged). Responses report the
+classification as `content_kind` (`structure` or `style`), which is not a
+payload key. A **document type** (`content_kind: structure`) says how an
+artifact is composed; a **writing style** (`content_kind: style`) says how its
+sentences are written; a design system says how it looks. An artifact carries
+at most one of each, in the separate fields `content_system`, `writing_style`
+and `design_system`; a reference sent in the wrong field is `422` with a hint
+naming the right one, and a published content system can never change kind.
+A document type is a payload
 (`content-system.json`, schema 1, at most 8 KB) with a purpose, when to use
 it, an ordered list of sections (each with an id, a title, the question it
 answers, a presence rule and an optional word budget), a writing method, a
 lead budget, voice rules and banned phrases, visual hints, variants and a
+checklist. A writing style payload instead holds a purpose, `languages`,
+`sentence.max_words_in_lists` / `max_words_in_paragraphs`,
+`paragraph.max_sentences`, an `avoid` list of `{text, use}` pairs, `advisory`
+checks (`passive_voice`, `progressive`), `rules`, before/after `examples` and a
 checklist. The schema refuses unknown keys and any Claude Code
 dynamic-context syntax (`` !`…` `` or a line starting with `!`) in every
 field.
 
 **Where they come from.**
 
-- **Built in.** Six starters ship in the image: `design-proposal`,
-  `data-report`, `findings-report`, `strategy-brief`, `living-register` and
-  `runbook`, referenced as `agnes/<slug>@<n>` (five are at v2, `runbook` at
-  v1; every starter carries a worked example under
+- **Built in.** Starters ship in the image. Document types: `design-proposal`,
+  `data-report`, `findings-report`, `strategy-brief`, `living-register`,
+  `runbook`, `company-strategy`, `product-feature` and `e2e-test-plan`;
+  writing styles: `plain-language`, `plain-language-cs`,
+  `simple-technical-english`, `simple-technical-english-strict`,
+  `concise-executive` and `explainer`. Referenced as `agnes/<slug>@<n>` (the first five
+  document types are at v2, the rest at v1; every starter carries a worked example under
   `src/content_systems/starters/examples/<slug>.md`, read through
   `starters.example_markdown`). Their sources are
   `src/content_systems/starters/source/*.yaml` with shared fragments;
@@ -2313,6 +2365,17 @@ field.
   digest-pinned `versions/<slug>/v<n>.json` files and the `artifact-content-systems`
   skill of the built-in `artifact-publisher` plugin. A shipped version is
   never edited or removed; a changed source adds a version.
+- **Worked examples as artifacts.** `POST /api/admin/content-systems/import-examples`
+  (`agnes content-system import-examples`, MCP `content_system_import_examples`)
+  publishes the HTML example of each document type and the writing-style
+  showcase as instance-visible artifacts owned by the admin. Which artifact an
+  example became is recorded in `content_system_example_imports`
+  (`src/repositories/content_system_example_imports_pg.py`); the Content systems
+  gallery and a type's page link "Open the example artifact" when the viewer
+  may open it, a style's page links the showcase at `#style=<slug>`, and an
+  admin sees an **Import worked examples** button while any are missing. A
+  re-import skips unchanged examples, adds a version to one still at its
+  imported version, and leaves alone any artifact that has a later version.
 - **The Store.** A content system is a skill whose tree is exactly one
   `SKILL.md` next to one `content-system.json`. It is published from the
   payload only (`POST /api/store/entities/content-system`, `PUT
@@ -2351,9 +2414,31 @@ An inherited content system that changed (digest mismatch), disappeared or is
 no longer visible to the publisher refuses the publish with `409
 content_system_unavailable`; send a new one or clear it. An unknown or
 unauthorised ref is `422 content_system_invalid`. `artifacts.content_system_ref`
-mirrors the served head's version, like `design_system_ref`. Reader-host
+mirrors the served head's version, like `design_system_ref`. `writing_style`
+(MCP `clear_writing_style=true`, CLI `--writing-style` / `--no-writing-style`)
+follows the same contract with `writing_style_ref` / `writing_style_digest`
+and the error codes `writing_style_invalid` and `writing_style_unavailable`. Reader-host
 `/meta` shows a built-in ref to anyone and a Store ref only to a signed-in
 caller.
+
+### Writing style on a version
+
+`writing_style` on `POST /api/artifacts` and `POST /api/artifacts/{id}/versions`
+is the second slot beside `content_system`, with the same contract: omitted on
+a version inherits the base version's ref after re-verifying its pinned digest,
+a ref resolves it for the caller and stores `writing_style_ref` +
+`writing_style_digest`, `null` (MCP `clear_writing_style=true`, CLI
+`--no-writing-style`) removes it. The two slots are independent. Kind is
+enforced both ways by the same resolution code (`ArtifactsService`'s
+`_resolve_content_slot`): a writing style sent as `content_system` is `422
+content_system_invalid`, a document type sent as `writing_style` is `422
+writing_style_invalid`, and each hint names the right field. An inherited style
+that changed or is gone is `409 writing_style_unavailable`.
+`artifacts.writing_style_ref` mirrors the served head like
+`content_system_ref`, including after the head version is deleted. Reader-host
+`/meta` exposes `writing_style` under the same visibility rule as
+`content_system`. The New artifact dialog offers *Document type*, *Writing
+style* and *Design system*.
 
 ### Reading and checking
 
@@ -2376,6 +2461,29 @@ is `413 content_system_too_large`. The result says "Markdown source checked"
 and is not bound to the published HTML. The checker stores and logs nothing
 about the draft; the generic MCP audit (argument hashes) and chat message
 parts still record tool arguments, as for every tool.
+
+A style check (`check_style`, `src/content_systems/style_check.py`) is
+deterministic too. The ref picks the check by the content system's kind, and
+`language` (REST `language`, CLI `--language`, MCP `language`) is the
+document's language. The checker splits sentences with a fixed segmenter
+(`segmenter_version`) that skips code, URLs, headings, tables, block quotes
+and markers and does not split on abbreviations or decimals; list items use
+the list limit, paragraphs the paragraph limit. It reports
+`sentence_too_long`, `paragraph_too_long` and `avoid_word` (with the style's
+replacement as `suggestion`), and `passive_voice` / `progressive` only when
+the style lists them and `language` is `en`: otherwise they are listed in
+`skipped_checks` (an explicit `cs` stays `effective_language: cs`; no
+`language` is `unknown`). Always pass the document's language when you know it. Findings are
+warnings. Writing styles and document types combine under the precedence rules
+in `src/content_systems/render.py` (`PRECEDENCE_RULES`): facts are preserved,
+the type owns structure and budgets, the style owns sentence wording and wins
+over a type's voice rule, and a style never removes a section.
+
+The built-in showcase is one article rendered in every built-in style
+(`starters.showcase_renditions()`), with a switcher page (`showcase_html()`).
+An admin publishes the worked examples and the showcase as artifacts by
+importing the examples; the import never duplicates an example or overwrites
+one an editor changed.
 
 ## Agents
 
@@ -3628,6 +3736,7 @@ agnes design-system version <ref> bundle.json
 agnes design-system fork <ref> --slug acme-dark --name "My variant"
 agnes design-system delete <ref> [--version N]
 agnes design-system import-examples                        # admin: the shipped starters
+agnes content-system import-examples                       # admin: publish the worked examples as artifacts
 
 agnes admin artifacts usage [--json]
 agnes admin artifacts transfer <id> --to <user-id>

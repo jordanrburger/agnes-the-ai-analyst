@@ -498,6 +498,10 @@ class TestToolRegistration:
             # Triple-surface with GET /api/admin/semantic-coverage +
             # `agnes admin semantic coverage tables`.
             "admin_semantic_coverage",
+            "admin_telemetry_ingest_status",
+            "admin_telemetry_identities",
+            "admin_telemetry_identity_assign",
+            "admin_telemetry_identity_unassign",
             # What each connected source still lacks across all six domains
             # (F4.1), and the tags the report cannot derive. Triple-surface
             # with /api/admin/semantic-model/coverage* + `agnes admin semantic
@@ -782,7 +786,10 @@ class TestToolRegistration:
             "content_system_list",
             "content_system_get",
             "content_system_check",
+            "content_system_import_examples",
             "admin_artifacts_gc",
+            "artifact_access_requests",
+            "artifact_access_request_decide",
             "admin_artifacts_audience",
             "artifact_code_review",
             "admin_artifacts_code_review",

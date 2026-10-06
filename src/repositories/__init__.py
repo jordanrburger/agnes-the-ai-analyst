@@ -242,8 +242,10 @@ __all__ = [
     "data_app_tables_repo",
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
+    "artifact_access_requests_repo",
     "artifact_comments_repo",
     "design_systems_repo",
+    "content_system_example_imports_repo",
     # Artifacts wave 2 (live data, readership, change webhooks) — Postgres-only
     "artifact_data_repo",
     "artifact_reads_repo",
@@ -925,8 +927,17 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_comments": {
         PG: ("src.repositories.artifact_comments_pg", "ArtifactCommentsPgRepository"),
     },
+    "artifact_access_requests": {
+        PG: ("src.repositories.artifact_access_requests_pg", "ArtifactAccessRequestsPgRepository"),
+    },
     "design_systems": {
         PG: ("src.repositories.design_systems_pg", "DesignSystemsPgRepository"),
+    },
+    "content_system_example_imports": {
+        PG: (
+            "src.repositories.content_system_example_imports_pg",
+            "ContentSystemExampleImportsPgRepository",
+        ),
     },
     # Artifacts wave 2 — live-data snapshots, readership and change webhooks
     # (migration 0154_artifacts_live_data) — POSTGRES-ONLY, A3 ratchet:
@@ -1636,6 +1647,11 @@ def artifacts_repo() -> Any:
     return _build("artifacts")
 
 
+def artifact_access_requests_repo() -> Any:
+    """Artifact access requests (PG-only)."""
+    return _build("artifact_access_requests")
+
+
 def artifact_comments_repo() -> Any:
     """Artifact comment threads + replies (PG-only)."""
     return _build("artifact_comments")
@@ -1644,6 +1660,11 @@ def artifact_comments_repo() -> Any:
 def design_systems_repo() -> Any:
     """Design systems + versions (PG-only)."""
     return _build("design_systems")
+
+
+def content_system_example_imports_repo() -> Any:
+    """Which artifact each imported content-system worked example became (PG-only)."""
+    return _build("content_system_example_imports")
 
 
 # Artifacts wave 2 (live data, readership, change webhooks) — POSTGRES-ONLY.

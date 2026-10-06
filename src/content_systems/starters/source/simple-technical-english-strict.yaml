@@ -1,0 +1,60 @@
+payload:
+  schema: 1
+  kind: style
+  skill:
+    name: content-system-simple-technical-english-strict
+    title: Simple technical English (strict)
+    description: The strict flavour of simple technical English, with numbered steps, conditions first and a fixed warning format.
+  purpose: A stricter controlled register inspired by controlled-language practice such as ASD-STE100. It adds numbered procedures, conditions before actions, short noun groups and a fixed warning format. It is not a certified dialect, and nothing in it is a conformance claim.
+  when_to_use: Safety-relevant or error-prone procedures where a reader must act exactly as written, often in a second language.
+  when_not_to_use: Explanations, rationale, strategy and any text that is not an instruction or a statement of fact.
+  languages: [en]
+  sentence:
+    max_words_in_lists: 20
+    max_words_in_paragraphs: 25
+  paragraph:
+    max_sentences: 6
+  avoid:
+    - {text: in order to, use: to}
+    - {text: utilize, use: use}
+    - {text: prior to, use: before}
+    - {text: subsequent to, use: after}
+    - {text: commence, use: start}
+    - {text: terminate, use: stop}
+    - {text: ascertain, use: find out}
+    - {text: in the event that, use: if}
+    - {text: a number of, use: some}
+    - {text: due to the fact that, use: because}
+    - {text: at this point in time, use: now}
+    - {text: ensure, use: make sure}
+    - {text: should, use: must}
+    - {text: may want to, use: can}
+    - {text: approximately, use: about}
+  advisory: [passive_voice, progressive]
+  rules:
+    - Write every procedure as numbered steps with one action in each step.
+    - Start each step with an imperative verb.
+    - Put the condition before the action, as in "If the test fails, stop."
+    - Never use more than three nouns in a row.
+    - Write a warning as a line that starts with WARNING, before the step it applies to.
+    - Write a caution for risk to data or equipment as a line that starts with CAUTION.
+    - Use one word for one thing and never switch to a synonym.
+    - Write "must" for a requirement and "can" for a permission. Do not use "should".
+    - Use the active voice. Name the actor if it is not the reader.
+    - Do not use the progressive tense.
+    - Put the result of a step in its own sentence after the step.
+  examples:
+    - before: The recipients should be verified, and in the event that the list is empty the alert will not be sent.
+      after: If the recipient list is empty, the system does not send the alert. Add at least one recipient.
+    - before: Prior to commencing maintenance, alert suppression is advised.
+      after: "WARNING: Suppress the alert before maintenance starts."
+    - before: Check the data freshness alert delivery log entry timestamp field.
+      after: Open the delivery log. Read the time of the entry.
+    - before: The test message is being sent when the button is pressed.
+      after: Press Send test. The system sends a test message.
+  checklist:
+    - Facts, numbers, conditions and warnings survive the rewrite.
+    - Every procedure is a numbered list with one action per step.
+    - Every condition comes before its action.
+    - Every warning is a WARNING line before the step it applies to.
+    - No requirement is written with "should".

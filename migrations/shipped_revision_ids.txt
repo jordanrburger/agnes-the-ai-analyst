@@ -253,3 +253,9 @@
 0197_client_sessions
 0198_facets_knowledge_signals
 0199_memory_signals
+0200_client_sessions_identity_ix
+0201_wallet_notice_muted_kinds
+0202_claims_audience_unique
+0203_artifact_access_requests
+0204_artifact_writing_styles
+0205_cs_example_imports

@@ -147,6 +147,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     # registered tables with NO valid semantic model at all, regardless of
     # source — distinct from the Keboola-only endpoint above.
     "/api/admin/semantic-coverage": ("admin semantic coverage tables", "admin_semantic_coverage"),
+    "/api/admin/telemetry/ingest": ("admin telemetry ingest-status", "admin_telemetry_ingest_status"),
+    "/api/admin/telemetry/identities": ("admin telemetry identities", "admin_telemetry_identities"),
+    "/api/admin/telemetry/identities/{identity_id}": ("admin telemetry assign", "admin_telemetry_identity_assign"),
     # Cross-domain, cross-source completeness (F4.1) — deliberately a
     # DIFFERENT path from the Keboola-only report above, which it aggregates
     # rather than replaces. The tag/untag mutations are in the cohort, not
@@ -462,6 +465,11 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/versions/{number}": ("artifact delete-version", "artifact_version_delete"),
     "/api/artifacts/{artifact_id}/head": ("artifact head", "artifact_pin_head"),
     "/api/artifacts/{artifact_id}/comments/{thread_id}/replies": ("artifact comment", "artifact_comment_reply"),
+    "/api/artifacts/access-requests": ("artifact access-requests list", "artifact_access_requests"),
+    "/api/artifacts/access-requests/{request_id}/decision": (
+        "artifact access-requests approve",
+        "artifact_access_request_decide",
+    ),
     "/api/artifacts/{artifact_id}/decisions": ("artifact decision list", "artifact_decisions"),
     "/api/artifacts/{artifact_id}/decisions/{decision_id}": ("artifact decision update", "artifact_decision_update"),
     "/api/artifacts/{artifact_id}/versions/{number}/decision-suggestions": (
@@ -483,6 +491,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/design-systems/{ref}/fork": ("design-system fork", "design_system_fork"),
     "/api/design-systems/{ref}/versions/{number}": ("design-system delete", "design_system_delete"),
     "/api/admin/design-systems/import-examples": ("design-system import-examples", "design_system_import_examples"),
+    "/api/admin/content-systems/import-examples": ("content-system import-examples", "content_system_import_examples"),
     # Readers' watches: a user's own delivery channels (CRUD + test) and the
     # artifacts routed into them. One row per PATH; the other verbs on a path
     # ride the same row (GET/POST /api/me/artifact-watch-channels are
@@ -1168,6 +1177,7 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/otlp/v1/{signal}": "machine ingest endpoint for OpenTelemetry exporters; no CLI or MCP surface",
     "/api/ui-previews/{key}": "person-only UI experiment feedback",
     "/api/ui-previews/{key}/feedback": "person-only UI experiment feedback",
     "/api/ui-previews/{key}/visit": "person-only UI experiment feedback",
@@ -1185,6 +1195,9 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/design-systems/examples": (
         "read-only preview for the admin design-systems page; CLI and MCP callers run import-examples, "
         "which is idempotent and reports already-installed slugs under skipped"
+    ),
+    "/api/artifacts/access-requests/mine": (
+        "requester's own browser-flow state for the access-request page; no CLI/MCP by design"
     ),
     "/api/artifacts/{artifact_id}/context": (
         "graph view model for the detail page; the same authorized relations are returned by "
