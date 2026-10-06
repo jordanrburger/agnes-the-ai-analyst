@@ -17,7 +17,7 @@ const innerHtml = {
 
 const lowContrastBadge = {
   selector:
-    "JSXOpeningElement[name.name='Badge'] > JSXAttribute[name.name='color'][value.value='gray']",
+    "JSXOpeningElement[name.name='Badge'] > JSXAttribute[name.name='color'] :matches(Literal[value='gray'], TemplateElement[value.cooked='gray'])",
   message:
     'Badge color="gray" puts white text on #7c8594 (3.7:1, below WCAG AA 4.5:1); use "gray-inverse" for a neutral label, or "gray-darker" for a solid one.',
 }
