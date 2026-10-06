@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -86,6 +87,12 @@ def _rows(engine, table: str, columns: tuple[str, ...], order: str) -> list[dict
     return [dict(r) for r in result]
 
 
+def _utc(value):
+    if isinstance(value, datetime):
+        return value.astimezone(UTC).isoformat()
+    return str(value)
+
+
 def _snapshot(engine) -> dict:
     return json.loads(
         json.dumps(
@@ -94,7 +101,7 @@ def _snapshot(engine) -> dict:
                 "usage_session_summary": _rows(engine, "usage_session_summary", _SUMMARY_COLUMNS, "session_file"),
                 "usage_turns": _rows(engine, "usage_turns", _TURN_COLUMNS, "session_file, turn_uuid"),
             },
-            default=str,
+            default=_utc,
             sort_keys=True,
         )
     )

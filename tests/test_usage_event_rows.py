@@ -77,3 +77,17 @@ def test_the_shared_helper_builds_the_rows_the_file_path_always_built():
         assert json.dumps(actual, default=str) == json.dumps(expected, default=str), path.name
         built += len(actual)
     assert built > 0
+
+
+def test_the_rows_carry_the_lookup_source_and_ref_id():
+    from services.session_processors.usage_lib import usage_event_rows
+
+    rows = []
+    for path in FIXTURES:
+        events = list(iter_events(parse_jsonl(path)))
+        rows += usage_event_rows(
+            events, session_id="s", session_file="u1/x.jsonl", username="a", user_id="u1", lookup=_Lookup()
+        )
+    assert any(r["source"] == "curated" and r["ref_id"] == "myplug" for r in rows)
+    assert any(r["source"] == "flea" and r["ref_id"] is None for r in rows)
+    assert any(r["source"] == "builtin" and r["ref_id"] is None for r in rows)
