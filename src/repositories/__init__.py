@@ -108,6 +108,7 @@ __all__ = [
     "notifications_telegram_repo",
     "notifications_pending_code_repo",
     "notifications_script_repo",
+    "notifications_inbox_repo",
     # Telemetry
     "session_processor_state_repo",
     "observability_views_repo",
@@ -930,6 +931,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_access_requests": {
         PG: ("src.repositories.artifact_access_requests_pg", "ArtifactAccessRequestsPgRepository"),
     },
+    "notifications_inbox": {
+        PG: ("src.repositories.notifications_inbox_pg", "NotificationsInboxPgRepository"),
+    },
     "design_systems": {
         PG: ("src.repositories.design_systems_pg", "DesignSystemsPgRepository"),
     },
@@ -1650,6 +1654,11 @@ def artifacts_repo() -> Any:
 def artifact_access_requests_repo() -> Any:
     """Artifact access requests (PG-only)."""
     return _build("artifact_access_requests")
+
+
+def notifications_inbox_repo() -> Any:
+    """Per-user notification inbox (PG-only)."""
+    return _build("notifications_inbox")
 
 
 def artifact_comments_repo() -> Any:
