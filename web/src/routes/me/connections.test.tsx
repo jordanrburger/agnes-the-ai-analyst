@@ -270,6 +270,20 @@ describe('/me/connections', () => {
     expect(screen.getByText(/Agnes can now call it as you/)).toBeTruthy()
   })
 
+  it('shows a connect error beside a completed connect', async () => {
+    mount({
+      entry: `${PAGE}?connected=gh&connect_error=token_exchange_failed`,
+      banner: {
+        ...NO_BANNER,
+        connected_source: 'gh',
+        connected_name: 'GitHub',
+        connect_error: 'token_exchange_failed',
+      },
+    })
+    expect(await screen.findByText('GitHub')).toBeTruthy()
+    expect(screen.getByText(/Connect failed: token_exchange_failed\./)).toBeTruthy()
+  })
+
   it('focuses the token field of the source named in the URL', async () => {
     mount({ entry: `${PAGE}?source=jira`, sources: [source('gh'), source('jira')] })
     const jira = await card('jira')

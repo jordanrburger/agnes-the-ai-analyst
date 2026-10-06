@@ -36,14 +36,17 @@ export const Route = createFileRoute('/me/connections')({
   component: MyConnectionsRoute,
 })
 
-function Banner({ banner, brand }: { banner: ConnectBanner; brand: string }) {
-  if (banner.connected_source)
-    return (
-      <Note tone="neutral" id="connect-ok">
-        Connected <strong>{banner.connected_name || banner.connected_source}</strong> — {brand} can
-        now call it as you.
-      </Note>
-    )
+function ConnectedNote({ banner, brand }: { banner: ConnectBanner; brand: string }) {
+  if (!banner.connected_source) return null
+  return (
+    <Note tone="neutral" id="connect-ok">
+      Connected <strong>{banner.connected_name || banner.connected_source}</strong> — {brand} can
+      now call it as you.
+    </Note>
+  )
+}
+
+function ErrorNote({ banner }: { banner: ConnectBanner }) {
   if (!banner.connect_error) return null
   const action = banner.retry_source
     ? { label: 'Try again', href: authorizeHref(banner.retry_source), variant: 'primary' as const }
@@ -58,6 +61,15 @@ function Banner({ banner, brand }: { banner: ConnectBanner; brand: string }) {
     <Note tone="warn" id="connect-error" action={action}>
       Connect failed: {banner.connect_error}.
     </Note>
+  )
+}
+
+function Banner({ banner, brand }: { banner: ConnectBanner; brand: string }) {
+  return (
+    <>
+      <ConnectedNote banner={banner} brand={brand} />
+      <ErrorNote banner={banner} />
+    </>
   )
 }
 
