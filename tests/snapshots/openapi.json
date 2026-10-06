@@ -28672,6 +28672,13 @@
             "title": "Is Admin",
             "type": "boolean"
           },
+          "source_credentials": {
+            "items": {
+              "$ref": "#/components/schemas/MySourceCredential"
+            },
+            "title": "Source Credentials",
+            "type": "array"
+          },
           "sources": {
             "items": {
               "$ref": "#/components/schemas/MyConnectionSource"
@@ -28683,6 +28690,7 @@
         "required": [
           "is_admin",
           "sources",
+          "source_credentials",
           "banner"
         ],
         "title": "MyConnectionsResponse",
@@ -28786,6 +28794,66 @@
           "value"
         ],
         "title": "MySecretBody",
+        "type": "object"
+      },
+      "MySourceCredential": {
+        "properties": {
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "connection": {
+            "title": "Connection",
+            "type": "string"
+          },
+          "display_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Key"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "stored": {
+            "title": "Stored",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "connection",
+          "label",
+          "status",
+          "connected",
+          "stored",
+          "required"
+        ],
+        "title": "MySourceCredential",
         "type": "object"
       },
       "MyStackResponse": {
@@ -37736,6 +37804,56 @@
         "title": "SlidePreview",
         "type": "object"
       },
+      "SourceCredentialStatus": {
+        "properties": {
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "connection": {
+            "title": "Connection",
+            "type": "string"
+          },
+          "display_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Key"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "connection",
+          "connected",
+          "status",
+          "required"
+        ],
+        "title": "SourceCredentialStatus",
+        "type": "object"
+      },
       "SourceDetailDTO": {
         "properties": {
           "auth_kind": {
@@ -46511,7 +46629,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.4.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -98812,7 +98930,7 @@
     },
     "/api/me/connections": {
       "get": {
-        "description": "The caller's per-user MCP sources with their connection state, and the\nbanner a finished OAuth connect redirect carries (``connected``,\n``connect_error``, ``retry``). ``connect_error`` is a short code mapped to\nfixed text; ``connected`` is honoured only when the caller holds an OAuth\nconnection for that source.",
+        "description": "The caller's per-user MCP sources with their connection state, and the\nbanner a finished OAuth connect redirect carries (``connected``,\n``connect_error``, ``retry``). ``connect_error`` is a short code mapped to\nfixed text; ``connected`` is honoured only when the caller holds an OAuth\nconnection for that source. ``source_credentials`` lists the caller's own\ndata-source accounts (BigQuery) with their connection state.",
         "operationId": "get_my_connections_api_me_connections_get",
         "parameters": [
           {
@@ -105174,6 +105292,311 @@
         "summary": "Slack Interactivity",
         "tags": [
           "slack"
+        ]
+      }
+    },
+    "/api/source-credentials": {
+      "get": {
+        "description": "Your own source credentials: one entry per connectable source, never token material.\n\n``required`` is true when the source reads with each person's own\ncredential (BigQuery ``enforcement_mode: passthrough``), i.e. when an\nunconnected account is refused.",
+        "operationId": "list_source_credentials_api_source_credentials_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SourceCredentialStatus"
+                  },
+                  "title": "Response List Source Credentials Api Source Credentials Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Source Credentials",
+        "tags": [
+          "source-credentials"
+        ]
+      }
+    },
+    "/api/source-credentials/callback": {
+      "get": {
+        "description": "Google redirects the browser here after consent (or refusal).\n\nA landing page, not a JSON API: every outcome is a 303 to\n``/me/connections`` \u2014 ``?connected=<connection>`` on success, else\n``?connect_error=<code>``. ``error_description`` is accepted and ignored:\nit is attacker-controllable text on a URL anyone can craft.",
+        "operationId": "source_credential_callback_api_source_credentials_callback_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Error"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error_description",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Error Description"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "307": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Source Credential Callback",
+        "tags": [
+          "source-credentials"
+        ]
+      }
+    },
+    "/api/source-credentials/{connection}": {
+      "delete": {
+        "description": "Drop your own credential for ``connection`` and revoke it at Google (best effort).\n\nIdempotent: 204 whether or not a credential was stored. A failed or slow\nrevocation never blocks the delete.",
+        "operationId": "disconnect_source_credential_api_source_credentials__connection__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection",
+            "required": true,
+            "schema": {
+              "title": "Connection",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Disconnect Source Credential",
+        "tags": [
+          "source-credentials"
+        ]
+      }
+    },
+    "/api/source-credentials/{connection}/connect": {
+      "get": {
+        "description": "Start connecting your own account for ``connection``: 302 to Google's consent screen.\n\nA browser navigation (the Connect button on ``/me/connections``, the link\nin a ``credential_missing`` refusal, or the URL ``agnes sources connect``\nprints). Without a session it bounces through login and returns here.\nFailures land back on ``/me/connections`` with a fixed banner code.",
+        "operationId": "connect_source_credential_api_source_credentials__connection__connect_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection",
+            "required": true,
+            "schema": {
+              "title": "Connection",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "next",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Next"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "307": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connect Source Credential",
+        "tags": [
+          "source-credentials"
         ]
       }
     },

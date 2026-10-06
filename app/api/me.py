@@ -492,9 +492,21 @@ class MyConnectBanner(BaseModel):
     retry_source: str
 
 
+class MySourceCredential(BaseModel):
+    connection: str
+    label: str
+    status: str
+    connected: bool
+    stored: bool
+    required: bool
+    display_key: str | None = None
+    updated_at: str | None = None
+
+
 class MyConnectionsResponse(BaseModel):
     is_admin: bool
     sources: list[MyConnectionSource]
+    source_credentials: list[MySourceCredential]
     banner: MyConnectBanner
 
 
@@ -510,12 +522,15 @@ async def get_my_connections(
     banner a finished OAuth connect redirect carries (``connected``,
     ``connect_error``, ``retry``). ``connect_error`` is a short code mapped to
     fixed text; ``connected`` is honoured only when the caller holds an OAuth
-    connection for that source."""
+    connection for that source. ``source_credentials`` lists the caller's own
+    data-source accounts (BigQuery) with their connection state."""
+    from app.api.source_credentials import apply_source_banner, connection_cards
     from app.auth.access import is_user_admin
     from app.services.per_user_connections import connect_banner, connection_statuses
 
     caller_is_admin = is_user_admin(user["id"], conn)
     sources = connection_statuses(user, is_admin=caller_is_admin)
+    source_cards = connection_cards(user)
     banner = connect_banner(
         user,
         sources,
@@ -524,8 +539,10 @@ async def get_my_connections(
         connect_error=connect_error,
         retry=retry,
     )
+    apply_source_banner(banner, source_cards, connected=connected, connect_error=connect_error)
     return MyConnectionsResponse(
         is_admin=caller_is_admin,
         sources=[MyConnectionSource.model_validate(s) for s in sources],
+        source_credentials=[MySourceCredential.model_validate(c) for c in source_cards],
         banner=MyConnectBanner(**banner),
     )
