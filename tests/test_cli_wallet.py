@@ -610,7 +610,7 @@ def _update(*args, current=None, patched=None):
 
 
 def test_update_fetches_the_revision_and_patches_only_what_changed():
-    result, get, patch_ = _update("--task", "Buy hourly weather data", "--amount", "8")
+    result, _get, patch_ = _update("--task", "Buy hourly weather data", "--amount", "8")
     assert result.exit_code == 0, result.output
     assert patch_.call_args.args[0] == f"{_API}/mandates/m1"
     assert patch_.call_args.kwargs["json"] == {
@@ -656,3 +656,4 @@ def test_update_conflict_prints_the_server_code():
     conflict = _resp(409, {"detail": {"code": "mandate_revision_conflict", "message": "reload it"}})
     result, _get, _p = _update("--amount", "8", patched=conflict)
     assert result.exit_code == 1
+    assert "reload it" in result.output

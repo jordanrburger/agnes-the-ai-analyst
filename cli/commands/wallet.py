@@ -11,7 +11,16 @@ from urllib.parse import quote
 import click
 import typer
 
-from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put, error_detail, error_detail_object
+from cli.client import (
+    AgnesTransportError,
+    api_delete,
+    api_get,
+    api_patch,
+    api_post,
+    api_put,
+    error_detail,
+    error_detail_object,
+)
 from cli.query_hints import purchased_access_hint
 
 wallet_app = typer.Typer(help="Agent Wallet: spending mandates for your agents (experimental)", no_args_is_help=True)
