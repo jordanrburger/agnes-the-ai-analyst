@@ -824,9 +824,7 @@ class TestRailChatHistory:
         foot = text.split('class="rail-foot"', 1)[1]
         row_pos = foot.find('class="rail-getstarted"')
         assert row_pos != -1, "the onboarding row belongs in the rail foot"
-        assert foot.find('href="/how-it-works#connect"') < row_pos < foot.find('id="userMenu"'), (
-            "the onboarding row belongs under 'Take Agnes to your tools', above the profile"
-        )
+        assert row_pos < foot.find('class="rail-account"'), "the onboarding row sits above the account row"
         # …and nothing left it behind in the collapsible nav above.
         assert "rail-getstarted" not in text.split('class="rail-foot"', 1)[0]
         # The journey render target moved into the popover — and out of the list.
@@ -917,7 +915,7 @@ class TestRailChatHistory:
         entry_pos = rail.find('id="rail-restart-onboarding"')
         assert -1 < panel_pos < howto_pos < entry_pos
         # …and NOT in the account menu, which is account and identity only now.
-        user_panel = rail.split('id="userMenuPanel"', 1)[1]
+        user_panel = rail.split('id="userMenuPanel"', 1)[1].split('id="railHelpMenu"', 1)[0]
         assert "rail-restart-onboarding" not in user_panel
         # A <button>, not a link — it has no page to navigate to; the handler
         # lives in chat_onboarding.js.
@@ -1087,10 +1085,11 @@ class TestRailTwoZones:
             'id="chat-list"',
             'class="rail-admin"',
             'class="rail-foot"',
+            'class="rail-getstarted',
+            'class="rail-account"',
+            'id="userMenu"',
             'id="railHelpMenu"',
             'href="/how-it-works#connect"',
-            'class="rail-getstarted',
-            'id="userMenu"',
         ]
         positions = [rail.find(anchor) for anchor in sequence]
         assert -1 not in positions, [a for a, p in zip(sequence, positions) if p == -1]
@@ -1107,12 +1106,7 @@ class TestRailTwoZones:
             return body
 
         assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-admin {')
-        # The bottom zone keeps its own divider — drawn on `.rail-help`, the
-        # FIRST of the two rows down there, never between them. Help and the
-        # account are one zone ("you, and getting unstuck"), so one rule line
-        # marks the pair off from the navigation. It sat on `.rail-user-menu`
-        # while that row was the only thing in the zone.
-        assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-help {')
+        assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-account {')
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-user-menu {')
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-history {')
         assert 'html[data-ui-layout="rail"] .rail-nav-browse {' not in css
@@ -1335,81 +1329,47 @@ class TestRailHelpMenuAndAccountMenu:
 
     def _account_panel(self, rail):
         assert 'id="userMenuPanel"' in rail
-        return rail.split('id="userMenuPanel"', 1)[1]
+        return rail.split('id="userMenuPanel"', 1)[1].split('id="railHelpMenu"', 1)[0]
 
-    def test_help_button_sits_in_the_corner_above_the_account(self, web_client, admin_cookie, monkeypatch):
-        """Bottom-left corner, its own row, directly above the account — the
-        slot that is identical at 240px and at 56px. A control whose whole value
-        is being findable without looking cannot move between states."""
+    def test_help_sits_in_the_account_row(self, web_client, admin_cookie, monkeypatch):
         self._enable_chat(web_client, monkeypatch)
         rail = self._rail(web_client, admin_cookie)
-        foot = rail.split('class="rail-foot"', 1)[1]
-        help_pos = foot.find('id="railHelpMenu"')
-        user_pos = foot.find('id="userMenu"')
-        assert help_pos != -1, "the `?` belongs in the rail foot, the zone that survives collapse"
-        assert help_pos < user_pos, "the `?` sits above the account row"
-        # Outside `.rail-collapsible`, like the account row: a help button you
-        # cannot reach while the ≤1024px bar's nav is closed is not a help
-        # button.
-        assert "railHelpMenu" not in rail.split('class="rail-foot"', 1)[0]
-
-    def test_help_is_a_visible_row_above_the_account(self, web_client, admin_cookie, monkeypatch):
-        """Help is a ROW — one click, always visible, on the column's own grid.
-
-        Two earlier shapes are pinned against here because they look like
-        opposite mistakes and were the same one. A 28px circle docked to the
-        bottom-left corner: a labelless icon button this column has no other
-        example of, so no arrangement of it read as deliberate. An item inside
-        the account menu: tidy, and it costs a click while filing support behind
-        an object that is about who you ARE — when the whole point of this zone
-        is that support is the easiest thing in the product to find.
-
-        So: an ordinary `.rail-i`, in the foot, directly above the account."""
-        self._enable_chat(web_client, monkeypatch)
-        rail = self._rail(web_client, admin_cookie)
-
-        foot = rail.split('class="rail-foot"', 1)[1]
-        help_pos = foot.find('id="railHelpMenu"')
-        user_pos = foot.find('id="userMenu"')
-        assert help_pos != -1, "Help belongs in the foot, the zone that survives collapse"
-        assert help_pos < user_pos, "Help sits above the account block"
-
-        # A row with a label, not a naked glyph.
-        trigger = rail.split('id="railHelpTrigger"', 1)[0]
-        assert 'class="rail-i"' in trigger[trigger.rfind("<button"):], "Help must be an ordinary rail row"
-        assert ">Help<" in rail
-
-        # …and NOT tucked inside the account menu.
-        assert "railHelpMenu" not in rail.split('id="userMenuPanel"', 1)[1]
-
+        account = rail.split('class="rail-account"', 1)[1]
+        assert account.find('id="userMenu"') < account.find('id="railHelpMenu"'), "Help is the icon at the end of the account row"
+        assert "railHelpMenu" not in rail.split('class="rail-foot"', 1)[0], "Help lives in the foot, beside the account"
         css = web_client.get("/static/css/rail.css").text
-        assert "rail-help-btn" not in css, "the retired corner button's styling must not survive"
+        collapsed = css.split('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-account {', 1)[1].split("}", 1)[0]
+        assert "flex-direction: column-reverse;" in collapsed, "collapsed, Help sits above the avatar"
+
+    def test_help_is_an_icon_beside_the_account(self, web_client, admin_cookie, monkeypatch):
+        self._enable_chat(web_client, monkeypatch)
+        rail = self._rail(web_client, admin_cookie)
+        trigger = rail.split('id="railHelpTrigger"', 1)[0]
+        assert 'class="rail-i rail-help-trigger"' in trigger[trigger.rfind("<button") :]
+        button = rail.split('id="railHelpTrigger"', 1)[1].split("</button>", 1)[0]
+        assert '<span class="rail-i-label" data-shortcut-text="?">Help</span>' in button, "the icon keeps its accessible name"
+        assert 'class="rail-icon-tip"' in button and 'data-shortcut-text="?"' in button
+        assert "railHelpMenu" not in self._account_panel(rail)
+        css = web_client.get("/static/css/rail.css").text
+        label = css.split('html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-help-trigger .rail-i-label {', 1)[1].split("}", 1)[0]
+        drawer = css.split('html[data-ui-layout="rail"] .rail.is-nav-open .rail-help-trigger .rail-i-label {', 1)[1].split("}", 1)[0]
+        assert "clip-path: inset(50%);" in drawer
+        assert "clip-path: inset(50%);" in label
 
     def test_the_account_zone_has_one_divider_above_the_pair(self, web_client):
-        """Help and the account are one zone ("you, and getting unstuck"), so the
-        rule line goes above the FIRST of the two rows, never between them."""
         css = web_client.get("/static/css/rail.css").text
 
         def block_for(selector):
             return css.split(selector, 1)[1].split("}", 1)[0]
 
-        assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-help {')
+        assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-account {')
+        assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-help {')
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-user-menu {')
 
-    def test_help_says_it_has_nested_items_and_opens_only_on_click(self, web_client, admin_cookie, monkeypatch):
-        """A row that silently holds six items is not obviously a menu: the `›`
-        chevron is what says so.
-
-        It does NOT open on hover. It did for one build, and in real use the
-        hover moved keyboard focus into the menu whenever the pointer crossed
-        the row, closed when the pointer crossed the Admin row on its way to
-        the items, and made Help behave unlike the two disclosures beside it.
-        No rail menu opens on hover — the account menu never did (it holds
-        Logout), and Help now matches it."""
+    def test_help_opens_only_on_click(self, web_client, admin_cookie, monkeypatch):
         self._enable_chat(web_client, monkeypatch)
         rail = self._rail(web_client, admin_cookie)
-        assert 'class="rail-help-chev"' in rail, "the submenu affordance is missing"
-
+        assert 'aria-haspopup="menu"' in rail.split('id="railHelpTrigger"', 1)[1].split(">", 1)[0]
         js = Path("app/web/static/js/rail_menu.js").read_text()
         assert "hoverOpen" not in js, "hover opening is back on a rail menu"
         assert "mouseenter" not in js, "a rail menu listens to the pointer entering it"
@@ -1651,7 +1611,7 @@ class TestRailHelpMenuAndAccountMenu:
         assert ".rail-help-btn:hover .rail-i-label" not in css
         rail = self._rail(web_client, admin_cookie)
         help_row = rail.split('id="railHelpTrigger"', 1)[1].split("</button>", 1)[0]
-        assert '<span class="rail-i-label">Help</span>' in help_row
+        assert '<span class="rail-i-label" data-shortcut-text="?">Help</span>' in help_row
 
     def test_the_tools_link_lives_in_the_help_menu(self, web_client, admin_cookie, monkeypatch):
         self._enable_chat(web_client, monkeypatch)
@@ -3547,7 +3507,8 @@ class TestSidebarShortcutsMenusAndCounts:
         css = web_client.get("/static/css/rail.css").text
         assert "content: attr(data-shortcut-text);" in css
         js = Path("app/web/static/js/rail_toggle.js").read_text()
-        assert 'if (isCollapsed()) toggle.removeAttribute("title");' in js, "a native tooltip would stack on the label"
+        assert 'toggle.removeAttribute("title");' in js and "toggle.title" not in js, "a native tooltip would stack on the label"
+        assert 'class="rail-icon-tip" aria-hidden="true" data-shortcut-label="search"' in rail
 
     def test_row_shortcut_hints_show_only_on_hover(self, web_client, admin_cookie, monkeypatch):
         self._enable_chat(web_client, monkeypatch)
@@ -3611,3 +3572,32 @@ class TestSidebarShortcutsMenusAndCounts:
         assert 'class="rail-i-count rail-admin-waiting" aria-hidden="true">3<' in row
         assert 'aria-label="Content — 3 waiting for you"' in rail
         assert "rail-admin-group__waiting" in rail
+
+    def test_search_sits_beside_the_collapse_button(self, web_client, admin_cookie, monkeypatch):
+        self._enable_chat(web_client, monkeypatch)
+        for path in ("/library", "/admin/users"):
+            rail = self._rail(self._page(web_client, admin_cookie, path))
+            logo_row = rail.split('class="rail-logo-row"', 1)[1].split('id="rail-collapse-toggle"', 1)[0]
+            assert 'class="rail-toggle rail-search-icon" data-search-trigger' in logo_row, path
+            assert 'id="rail-search-trigger"' in rail, "the collapsed strip and the phone bar keep the Search row"
+        css = web_client.get("/static/css/rail.css").text
+        wide = css.split("@media (min-width: 1025px) {", 1)[1].split("\n}\n", 1)[0]
+        assert ".rail:not(.rail-icon-mode):not(.rail-topbar) .rail-search-icon {\n        display: inline-flex;" in wide
+        assert ".rail:not(.rail-icon-mode):not(.rail-topbar) #rail-search-trigger {\n        display: none;" in wide
+        assert ".rail.is-nav-open .rail-search-icon {" in css
+        js = Path("app/web/static/js/global_search.js").read_text()
+        assert 'querySelectorAll("#rail-search-trigger, [data-search-trigger]")' in js
+
+    def test_the_account_row_is_one_quiet_line(self, web_client, admin_cookie, monkeypatch):
+        self._enable_chat(web_client, monkeypatch)
+        rail = self._rail(self._page(web_client, admin_cookie))
+        trigger = rail.split('id="userMenuTrigger"', 1)[1].split("</button>", 1)[0]
+        assert "rail-user-sub" not in trigger, "the email lives in the menu header, not the row"
+        assert 'class="rail-user-chev"' in trigger
+        header = rail.split('class="app-user-menu-header"', 1)[1].split("</div>", 1)[0]
+        assert "admin@test.com" in header, "the menu header still names the account"
+        css = web_client.get("/static/css/rail.css").text
+        name = css.split('html[data-ui-layout="rail"] .rail-user-txt b {', 1)[1].split("}", 1)[0]
+        assert "font-weight: 500;" in name
+        avatar = css.split('html[data-ui-layout="rail"] .rail-user .app-avatar-img {', 1)[1].split("}", 1)[0]
+        assert "width: 24px;" in avatar

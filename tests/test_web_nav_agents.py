@@ -108,9 +108,9 @@ def test_news_link_in_user_dropdown_for_non_admin(seeded_app, monkeypatch):
     # wherever the page exists, a NON-ADMIN can reach it.
     assert 'href="/news">News</a>' in body
     rail = body.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-    help_panel = rail[rail.index('id="railHelpPanel"') : rail.index('id="userMenu"')]
+    help_panel = rail[rail.index('id="railHelpPanel"') :]
     assert 'href="/news"' in help_panel
-    assert 'href="/news"' not in rail[rail.index('id="userMenuPanel"') :]
+    assert 'href="/news"' not in rail[rail.index('id="userMenuPanel"') : rail.index('id="railHelpMenu"')]
 
 
 def test_search_lists_these_pages_for_a_non_admin(seeded_app, monkeypatch):

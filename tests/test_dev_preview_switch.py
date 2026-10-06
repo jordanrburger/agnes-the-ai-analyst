@@ -204,12 +204,9 @@ class TestTakeAgnesToYourTools:
         assert 'id="connect"' in page, "the #connect section is gone — the rail link now goes nowhere"
         assert "Set up your tools" in page
 
-    def test_it_sits_above_the_profile_row(self, rail):
-        assert rail.index(_ROW) < rail.index('id="userMenu"')
-
     def test_it_lives_in_the_help_menu(self, rail):
         row = rail.index(_ROW)
-        assert rail.index('id="railHelpPanel"') < row < rail.index('id="userMenu"')
+        assert rail.index('id="railHelpPanel"') < row
         assert rail.index('<div class="rail-foot">') < row, "it is a Help menu entry, not a sidebar row"
 
     def test_it_is_not_styled_as_a_muted_state(self, rail):

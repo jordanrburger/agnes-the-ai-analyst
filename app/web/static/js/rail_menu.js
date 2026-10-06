@@ -3,8 +3,8 @@
  *
  * Three surfaces, one behaviour, hence one module:
  *
- *   #railHelpMenu   the Help row in the foot, above the account (role=menu)
- *   #userMenu       the account row above it                    (role=menu)
+ *   #railHelpMenu   (role=menu)
+ *   #userMenu       (role=menu)
  *   #nav-chats      the collapsed strip's door to the chat list (popover)
  *
  * WHAT THIS FIXES, beyond wiring the new `?` menu: the account menu has
@@ -470,7 +470,9 @@
       if (e.target.closest && e.target.closest(".cloud-chat-list-link")) setNavOpen(false);
     }, true);
     document.addEventListener("click", function (e) {
-      if (rail.classList.contains("is-nav-open") && !rail.contains(e.target)) setNavOpen(false);
+      if (!rail.classList.contains("is-nav-open") || rail.contains(e.target)) return;
+      if (e.target.closest && e.target.closest("dialog")) return;
+      setNavOpen(false);
     });
     document.addEventListener("keydown", function (e) {
       if (e.key !== "Tab" || !rail.classList.contains("is-nav-open") || e.defaultPrevented) return;

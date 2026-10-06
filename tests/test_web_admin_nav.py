@@ -1381,7 +1381,8 @@ def test_picking_a_chat_closes_the_menu_it_was_picked_from():
     assert ".cloud-chat-list-link" in flyout and "flyout.close(false)" in flyout
     nav = RAIL_MENU_SRC.split("function wirePhoneMenu(rail) {", 1)[1].split("\n  }\n", 1)[0]
     assert ".cloud-chat-list-link" in nav, "on /chat a picked chat opens in place, so the phone menu stayed over it"
-    assert '"Escape"' in nav and "!rail.contains(e.target)" in nav, "the phone menu closes on Escape and an outside tap"
+    assert '"Escape"' in nav and "rail.contains(e.target)) return;" in nav, "the phone menu closes on Escape and an outside tap"
+    assert 'e.target.closest("dialog")) return;' in nav, "a tap inside Search must not close the menu Search was opened from"
 
 
 def test_the_chats_heading_stays_in_view_while_the_list_scrolls():

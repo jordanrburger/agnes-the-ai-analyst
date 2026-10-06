@@ -361,6 +361,11 @@ html[data-ui-layout="rail"] .rail-toggle svg {
     height: 17px;
 }
 
+html[data-ui-layout="rail"] .rail-search-icon,
+html[data-ui-layout="rail"] .rail-icon-tip {
+    display: none;
+}
+
 /* Collapse toggle for the ≤1024px row layout (see the media query below) —
    inert and hidden above it, since the column layout has room for
    everything and nothing to collapse. */
@@ -1475,12 +1480,6 @@ html[data-ui-layout="rail"] .rail:not(.rail-flat) .rail-nav-browse:not(:has(~ .r
     margin-bottom: auto;
 }
 
-html[data-ui-layout="rail"] .rail:not(.rail-flat):has(.rail-admin) .rail-help {
-    margin-top: 0;
-    padding-top: 0;
-    border-top: 0;
-}
-
 html[data-ui-layout="rail"] .rail-i.rail-exit {
     background: transparent;
     color: var(--ds-primary-dark);
@@ -1676,13 +1675,22 @@ html[data-ui-layout="rail"] .rail-foot {
 html[data-ui-layout="rail"] .rail-help {
     position: relative;
     flex-shrink: 0;
-    /* The zone's one rule line, on the FIRST of its two rows rather than
-       between them: Help and the account are one zone ("you, and getting
-       unstuck"), and a line between them would separate things that belong
-       together. */
+}
+
+html[data-ui-layout="rail"] .rail-account {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
     border-top: 1px solid var(--ds-border);
-    padding-top: 8px;
+    padding-top: 6px;
     margin-top: 2px;
+}
+
+html[data-ui-layout="rail"] .rail-account > .rail-user-menu {
+    position: static;
+    flex: 1 1 auto;
+    min-width: 0;
 }
 
 /* The submenu affordance — quiet at rest, full strength while the row is
@@ -1803,11 +1811,6 @@ html[data-ui-layout="rail"] .rail-help-sep {
     background: var(--ds-border);
 }
 
-/* No divider of its own — `.rail-help` directly above draws the one rule line
-   that marks this whole zone (help + account) off from the navigation. A
-   second line here would separate the `?` button from the avatar, which are
-   the two halves of one zone. `position: relative` is what the account menu
-   hangs off. */
 html[data-ui-layout="rail"] .rail-user-menu {
     position: relative;
 }
@@ -1817,11 +1820,8 @@ html[data-ui-layout="rail"] .rail-user {
     align-items: center;
     gap: var(--rail-icon-gap);
     width: 100%;
-    /* A step ABOVE the row ladder and DERIVED from it — this block carries two
-       lines and a 32px avatar, so it cannot be a 34px row, but a hardcoded
-       height is how a column's rhythm stops being one system. */
-    min-height: calc(var(--rail-row-h) + 10px);
-    padding: 6px 8px;
+    min-height: calc(var(--rail-row-h) + 2px);
+    padding: 4px 8px;
     border-radius: 10px;
     border: none;
     background: none;
@@ -1845,14 +1845,14 @@ html[data-ui-layout="rail"] .rail-user:hover {
 html[data-ui-layout="rail"] .rail-user .app-avatar,
 html[data-ui-layout="rail"] .rail-user .app-avatar-img {
     flex-shrink: 0;
-    width: 32px;
-    height: 32px;
+    width: 24px;
+    height: 24px;
     /* Circular, matching the brand ORB at the other end of the column. The
        reference this anatomy comes from uses rounded-square tiles at both ends;
        Agnes's mark is a sphere, so squaring the avatar to copy it would make
        the pair LESS consistent. Take the anatomy, not the radius. */
     border-radius: var(--ds-radius-pill);
-    font-size: 12px;
+    font-size: 10px;
 }
 
 html[data-ui-layout="rail"] .rail-user-txt {
@@ -1878,21 +1878,23 @@ html[data-ui-layout="rail"] .rail-user-name {
 }
 
 html[data-ui-layout="rail"] .rail-user-txt b {
-    font-weight: 600;
-    font-size: 13.5px;
+    font-weight: 500;
+    font-size: 13px;
     color: var(--ds-text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-/* Line two — the email. */
-html[data-ui-layout="rail"] .rail-user-sub {
-    font-size: 11.5px;
+html[data-ui-layout="rail"] .rail:not(.rail-icon-mode) .rail-user-txt {
+    flex: 0 1 auto;
+}
+
+html[data-ui-layout="rail"] .rail-user-chev {
+    flex: 0 0 auto;
+    width: 14px;
+    height: 14px;
     color: var(--ds-text-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 /* The one <button> in the profile menu ("Start over onboarding"). The shared
@@ -2334,6 +2336,82 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
  * breakpoints mutually exclusive sidesteps any need to reason about which
  * one wins on specificity. */
 @media (min-width: 1025px) {
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-account {
+        padding-right: 8px;
+    }
+
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-account > .rail-help {
+        flex: 0 0 26px;
+        width: 26px;
+    }
+
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-help-trigger {
+        max-width: none;
+        width: 26px;
+        height: 26px;
+        min-height: 26px;
+        padding: 0;
+        justify-content: center;
+        border-radius: var(--ds-radius-pill, 999px);
+    }
+
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-help-trigger svg {
+        width: 17px;
+        height: 17px;
+    }
+
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-help-trigger .rail-i-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-logo-row > .rail-logo {
+        margin-right: auto;
+    }
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-search-icon {
+        display: inline-flex;
+    }
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) #rail-search-trigger {
+        display: none;
+    }
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) :is(.rail-toggle, .rail-help-trigger) {
+        position: relative;
+    }
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-toggle, .rail-help-trigger):is(:hover, :focus-visible) > .rail-icon-tip {
+        display: block;
+        position: absolute;
+        right: 0;
+        z-index: var(--rail-z-chip);
+        width: max-content;
+        padding: 5px 9px;
+        border-radius: var(--ds-radius-btn, 9px);
+        background: var(--ds-text-primary);
+        color: var(--ds-text-inverse);
+        box-shadow: var(--ds-shadow-md);
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 1.25;
+        white-space: nowrap;
+        pointer-events: none;
+    }
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) .rail-toggle:is(:hover, :focus-visible) > .rail-icon-tip {
+        top: calc(100% + 6px);
+    }
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) .rail-help-trigger:is(:hover, :focus-visible) > .rail-icon-tip {
+        bottom: calc(100% + 6px);
+    }
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-toggle, .rail-help-trigger):is(:hover, :focus-visible) > .rail-icon-tip[data-shortcut-text]::after {
+        content: attr(data-shortcut-text);
+        margin-left: 8px;
+        font-weight: 400;
+        opacity: .72;
+    }
+}
+
+@media (min-width: 1025px) {
     /* The width transition belongs to BOTH states, not just the collapsed one.
        It used to be declared only on `.rail.rail-icon-mode` below, and a
        transition can only run when the element it is declared on still matches
@@ -2530,7 +2608,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
          .rail-logo          30px orb     -> 4.5px
          .rail-i             18px glyph   -> 10.5px
          .rail-getstarted    28px ring    -> 5.5px
-         .rail-user          36px avatar  -> 1.5px
 
        Verified against the measured `justify-content: center` layout this
        replaces: every icon centred at cx 27.5 before and after. If an icon's
@@ -2566,39 +2643,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         transition: right var(--ds-motion-fast) var(--ds-ease-standard),
                     font-size var(--ds-motion-fast) var(--ds-ease-standard);
     }
-    /* 19.5 - 32/2. It was 1.5px for a 36px avatar; the identity-block pass
-       brought it to 32, and a value left at the old size parks the one round
-       thing in the strip 2px left of nine icons stacked above it. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user { padding-left: 3.5px; }
-    /* Help needs no line of its own: it is a `.rail-i`, so the `.rail-i` value
-       above already centres it. It had one while it was a 28px circle. */
-    /* The onboarding row's own value lives on its existing rule below rather
-       than in a second `.rail-getstarted-btn` block here — it is a `.rail-i`, so
-       it needs to override the 10.5px above on source order, and that rule is
-       already after this one. */
-
-    /* Hold the onboarding row at the height its two-line label gives it, in
-       BOTH states. Everything else in the bottom zone is a single 34px line
-       whose height can't change when its label hides, but this row's label is
-       two lines (title + "N of 5 steps complete") and therefore TALLER than
-       the 28px ring it sits beside — so letting the row size to its content
-       made it 40px collapsed and 46px expanded, and because the bottom zone
-       is pinned to the foot, those 6px slid Library / Agents / Admin upward on
-       every hover. Measured, not theorised: library 639 -> 633, agents
-       676 -> 670, admin 729 -> 723.
-
-       Pinned to the taller (expanded) value rather than the shorter one so
-       the label never has to compress. The cost is 6px of extra breathing
-       room around the ring while collapsed, which is invisible — the ring is
-       centred in it and no border or fill marks the row's bounds. */
-    /* Both overrides are retired with the card. `min-height: 46px` pinned this
-       row to its two-line label's height so the bottom zone would not shift
-       between collapse states; the label is one line now, so the row is
-       `--rail-row-h` like every other and there is nothing to pin. And the ring
-       is the icon column's own width, so the `.rail-i` centring value above
-       already applies — a second value here would put this glyph 5px left of
-       the nine stacked above it. */
-
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user { padding-left: 7.5px; }
     /* Collapsed there is no column to expand INTO — 56px cannot hold a step
        list — so the panel goes back to being a flyout beside the strip, and
        takes its floating chrome back with it. This is the one state where the
@@ -2643,6 +2688,15 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         width: 248px;
     }
     /* The account menu flies out the same way, at the same left edge. */
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-chev {
+        opacity: 0;
+        visibility: hidden;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-account {
+        flex-direction: column-reverse;
+        align-items: stretch;
+        gap: 2px;
+    }
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-menu .app-user-menu-panel {
         left: calc(100% + 14px);
         right: auto;
@@ -3200,6 +3254,15 @@ html[data-ui-layout="rail"] .rail-overflow {
        column reads top to bottom. Its zone rule (border-top, the extra top
        padding) marks off the foot's last group in a column; in a row of
        icons it would draw a line above one item, so both go. */
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-account {
+        display: contents;
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-account > .rail-user-menu {
+        position: relative;
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-user-chev {
+        display: none;
+    }
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-help {
         order: -1;
         flex: 0 0 auto;
@@ -3699,7 +3762,53 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
         animation: rail-drawer-in var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease);
     }
     html[data-ui-layout="rail"] .rail.is-nav-open .rail-logo-row {
-        padding-right: 48px;
+        padding-right: 96px;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open #rail-search-trigger {
+        display: none;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-search-icon {
+        display: inline-flex;
+        position: absolute;
+        top: 12px;
+        right: 60px;
+        width: 40px;
+        height: 40px;
+        border: 1px solid var(--ds-border);
+        border-radius: 9px;
+        background: var(--ds-surface);
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-account > .rail-help {
+        flex: 0 0 36px;
+        width: 36px;
+    }
+
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-help-trigger {
+        max-width: none;
+        width: 36px;
+        height: 36px;
+        min-height: 36px;
+        padding: 0;
+        justify-content: center;
+        border-radius: var(--ds-radius-pill, 999px);
+    }
+
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-help-trigger svg {
+        width: 17px;
+        height: 17px;
+    }
+
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-help-trigger .rail-i-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-search-icon svg {
+        width: 20px;
+        height: 20px;
     }
     html[data-ui-layout="rail"] .rail.is-nav-open .rail-collapse-toggle {
         position: absolute;
@@ -3732,7 +3841,7 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
     html[data-ui-layout="rail"] .rail.is-nav-open :is(.rail-help-panel, .rail-getstarted-panel, .rail-user-menu .app-user-menu-panel) {
         position: fixed;
         top: auto;
-        bottom: 8px;
+        bottom: 60px;
         left: 8px;
         right: auto;
         width: calc(min(320px, 100vw - 48px) - 16px);

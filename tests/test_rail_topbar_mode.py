@@ -260,8 +260,7 @@ class TestTopbarZoneCoverage:
             frozenset({"rail-nav", "rail-nav-browse"}),
             frozenset({"rail-admin"}),
             frozenset({"rail-foot"}),
-            frozenset({"rail-help"}),
-            frozenset({"app-user-menu", "rail-user-menu"}),
+            frozenset({"rail-account"}),
         ):
             assert expected in found, f"zone extractor missed {sorted(expected)}"
         # At least one bare, class-less zone — the inline <script> blocks.

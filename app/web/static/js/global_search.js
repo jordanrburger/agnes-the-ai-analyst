@@ -623,7 +623,7 @@
     }
   });
 
-  document.querySelectorAll("#rail-search-trigger").forEach((trigger) => {
+  document.querySelectorAll("#rail-search-trigger, [data-search-trigger]").forEach((trigger) => {
     trigger.addEventListener("click", open);
   });
 
