@@ -2728,7 +2728,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         bottom: 0;
         width: 248px;
     }
-    /* The account menu flies out the same way, at the same left edge. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-chev {
         opacity: 0;
         visibility: hidden;
@@ -2741,24 +2740,13 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-account > .rail-bell { order: 1; }
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-account > .rail-help { order: 2; }
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-account > .rail-user-menu { order: 3; }
+    /* The account menu flies out the same way, at the same left edge. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-menu .app-user-menu-panel {
         left: calc(100% + 14px);
         right: auto;
         bottom: 0;
     }
 
-    /* ── The chat flyout ────────────────────────────────────────────────────
-       `position: fixed`, not absolute: `.rail-history` is `overflow: hidden`
-       (it is a scroll clip), and an absolutely-positioned child would be cut
-       off at the strip's edge. A fixed child escapes that clip — the rail sets
-       no transform, so nothing between here and the viewport establishes a
-       containing block that would pull it back in.
-
-       `visibility: visible` because the whole region is parked at
-       `visibility: hidden` while collapsed (the rule that keeps the strip
-       inert). The panel opts back in; the section around it stays hidden and
-       keeps holding the column's height, which is exactly the division of
-       labour the wrapper exists for. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open .rail-history-panel {
         position: fixed;
         left: 62px;
