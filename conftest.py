@@ -206,8 +206,17 @@ def partition_fast_lane(
     return kept, dropped
 
 
+_IMPACTED_SELECTION: pytest.StashKey[tuple[list[str] | None, str]] = pytest.StashKey()
+
+
 def _impacted_files(config: pytest.Config) -> tuple[list[str] | None, str]:
     """``(test files, reason)`` for --lane impacted; ``None`` = too broad."""
+    if _IMPACTED_SELECTION not in config.stash:
+        config.stash[_IMPACTED_SELECTION] = _select_impacted_files(config)
+    return config.stash[_IMPACTED_SELECTION]
+
+
+def _select_impacted_files(config: pytest.Config) -> tuple[list[str] | None, str]:
     from scripts.dev.impacted_tests import select
 
     try:

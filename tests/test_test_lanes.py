@@ -222,3 +222,17 @@ class TestImpactedLaneSkipsUnselectedFilesAtCollection:
         monkeypatch.setattr(root_conftest, "_impacted_files", lambda config: pytest.fail("selector consulted"))
         config = _LaneConfig(lane, tree)
         assert root_conftest.pytest_ignore_collect(tree / "tests" / "test_other.py", config) is None
+
+    def test_collection_and_deselection_share_one_selection(self, tree, monkeypatch):
+        calls = []
+
+        def select(config):
+            calls.append(config)
+            return ["tests/test_selected.py"], "1 file"
+
+        monkeypatch.setattr(root_conftest, "_select_impacted_files", select)
+        config = _LaneConfig("impacted", tree)
+        root_conftest.pytest_ignore_collect(tree / "tests" / "test_other.py", config)
+        root_conftest.pytest_ignore_collect(tree / "tests" / "test_selected.py", config)
+        assert root_conftest._impacted_files(config) == (["tests/test_selected.py"], "1 file")
+        assert len(calls) == 1
