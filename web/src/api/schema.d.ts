@@ -33339,6 +33339,8 @@ export interface components {
             event_filter?: unknown[] | null;
             /** Name */
             name: string;
+            /** Payload Filter */
+            payload_filter?: unknown[] | null;
             /** Prompt Template */
             prompt_template: string;
             /** Rate Limit Per Hour */
@@ -42479,6 +42481,10 @@ export interface components {
             last_status?: string | null;
             /** Name */
             name: string;
+            /** Payload Filter */
+            payload_filter: {
+                [key: string]: unknown;
+            }[];
             /** Prompt Template */
             prompt_template: string;
             /** Rate Limit Per Hour */
@@ -42534,6 +42540,10 @@ export interface components {
             last_status?: string | null;
             /** Name */
             name: string;
+            /** Payload Filter */
+            payload_filter: {
+                [key: string]: unknown;
+            }[];
             /** Prompt Template */
             prompt_template: string;
             /** Rate Limit Per Hour */
@@ -42958,6 +42968,8 @@ export interface components {
             event_filter?: unknown[] | null;
             /** Name */
             name?: string | null;
+            /** Payload Filter */
+            payload_filter?: unknown[] | null;
             /** Prompt Template */
             prompt_template?: string | null;
             /** Rate Limit Per Hour */

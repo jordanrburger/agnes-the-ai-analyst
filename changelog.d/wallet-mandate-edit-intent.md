@@ -9,4 +9,4 @@
 - `agnes wallet mandate update` retried after a lost response reports `Already applied (revision N)` and exits 0 when the mandate already holds the requested values; otherwise it prints the current values and asks to re-run. The lookup no longer depends on the mandate being among the newest 500 (`GET /api/v1/wallet/mandates` takes a `mandate_id` filter and a revision conflict carries the current mandate), a mandate that is revoked or expired is reported as no longer active instead of applied, and a stale `expected_revision` always answers `409` rather than `422`.
 
 ### Internal
-- Alembic `0208_wallet_mandate_revision` adds `spending_mandates.revision`; an opt-in real-model evaluation of the intent check lives in `tests/wallet/test_intent_eval.py` (`AGNES_INTENT_EVAL=1`).
+- Alembic `0209_wallet_mandate_revision` adds `spending_mandates.revision`; an opt-in real-model evaluation of the intent check lives in `tests/wallet/test_intent_eval.py` (`AGNES_INTENT_EVAL=1`).
