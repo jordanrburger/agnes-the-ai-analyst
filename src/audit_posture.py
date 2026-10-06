@@ -2457,6 +2457,7 @@ JOB_POSTURE: dict[str, str] = {
     # already writes is the only one, so there is nothing more specific to
     # name (see "Supplements" above).
     "session-facets": "job.run",
+    "client-session-projection": "job.run",
     # next-action-mining (spec 2026-09-16 §3) proposes pending knowledge
     # items through the repository factory and writes no `log_safe` row of
     # its own -- the generic `job.run` row `dispatch_job` writes is the only

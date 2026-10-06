@@ -348,6 +348,17 @@ def ask_usage(
 # ---------------------------------------------------------------------------
 
 
+def _requeue_projections() -> int:
+    from app.worker.kinds_client_session_projection import enqueue_projections
+    from src.repositories import RequiresPostgresBackend, client_sessions_repo
+
+    try:
+        sessions = client_sessions_repo().forget_projections()
+    except RequiresPostgresBackend:
+        return 0
+    return enqueue_projections(sessions)
+
+
 @router.post("/reprocess")
 def reprocess_usage(
     user: dict = Depends(require_admin),
@@ -395,6 +406,11 @@ def reprocess_usage(
         usage_repo().rebuild_rollups(force_30d=True)
     except Exception:
         logger.exception("usage rollup rebuild after reprocess failed; continuing")
+
+    try:
+        counts["projections_requeued"] = _requeue_projections()
+    except Exception:
+        logger.exception("session projection requeue after reprocess failed; continuing")
 
     try:
         audit_repo().log(
