@@ -630,10 +630,10 @@ class ClientSessionsPgRepository:
                 return current
         return self._legacy_key(session_id)
 
-    def retract_files(self, legacy_keys: Sequence[str]) -> list[str]:
+    def retract_files(self, legacy_keys: Sequence[str]) -> tuple[int, list[str]]:
         keys = [key for key in dict.fromkeys(legacy_keys) if key and not key.startswith(_PROJECTION_KEY_PREFIX)]
         if not keys:
-            return []
+            return 0, []
         survivors: list[str] = []
         with self._engine.begin() as conn:
             sessions = conn.execute(
@@ -670,7 +670,7 @@ class ClientSessionsPgRepository:
                     {"n": remaining, "p": row.part, "sid": row.id},
                 )
                 survivors.append(row.id)
-        return survivors
+        return len(sessions), survivors
 
     def claim_projection_in(self, conn: Connection, session_id: str, revision: int) -> bool:
         current = conn.execute(

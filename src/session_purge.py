@@ -187,7 +187,7 @@ def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_c
     for key in keys:
         report.usage_events += _attempt(report, "usage_events", lambda key=key: usage_repo().purge_for_session(key))
     survivors: list[str] = []
-    _attempt(report, "client_sessions", lambda: _retract_from_store(keys, survivors))
+    report.client_sessions += _attempt(report, "client_sessions", lambda: _retract_from_store(keys, survivors))
     for session_id in survivors:
         _reproject(session_id)
     if keep_files_on_failure and report.failed:
@@ -200,8 +200,9 @@ def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_c
 def _retract_from_store(keys: list[str], survivors: list[str]) -> int:
     from src.repositories import client_sessions_repo
 
-    survivors.extend(client_sessions_repo().retract_files(keys))
-    return 0
+    retracted, kept = client_sessions_repo().retract_files(keys)
+    survivors.extend(kept)
+    return retracted
 
 
 def _reproject(session_id: str) -> None:

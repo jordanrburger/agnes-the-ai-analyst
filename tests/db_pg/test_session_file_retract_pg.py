@@ -43,7 +43,7 @@ def test_purging_a_merged_file_leaves_a_telemetry_only_row(pg_factories, tmp_pat
     needle = _file_text(sid)[:20]
     telemetry_only = {e["event_key"] for e in client_sessions_repo().events(sid) if e["source"] == "telemetry"}
     report = session_purge.purge_session_files([KEY])
-    assert not report.failed and not path.exists()
+    assert not report.failed and not path.exists() and report.client_sessions == 1
     session = client_sessions_repo().get(sid)
     assert session["has_file"] is False and session["has_telemetry"] is True
     events = client_sessions_repo().events(sid)
