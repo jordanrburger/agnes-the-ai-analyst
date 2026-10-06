@@ -581,6 +581,8 @@ def is_admin_session(user) -> bool:
     """
     if not user or isinstance(user, PRINCIPAL_TYPES):
         return False
+    if isinstance(user, dict) and user.get("admin_gate_closed"):
+        return False
     if not is_user_admin(user["id"]):
         return False
     from app.auth.elevation import elevation_paused

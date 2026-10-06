@@ -2,15 +2,16 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.auth.dependencies import get_current_user
-from app.auth.session_principal import PRINCIPAL_TYPES
+from app.auth.access import is_user_admin
+from app.auth.dependencies import require_person_credential
+from app.auth.elevation import elevation_paused
 from src.audit_helpers import log_safe
-from src.corporate_memory.curation import curated_domain_ids, may_decide
+from src.corporate_memory.curation import curated_domain_ids
 from src.corporate_memory.review import ReviewError, decide, retire_item
 from src.repositories import improvement_proposals_repo, memory_items_repo
 
@@ -101,13 +102,15 @@ class MemoryDecisionOut(BaseModel):
 
 
 class MemoryProposalDecisionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     decision: Literal["approve", "reject"]
     note: str | None = Field(None, max_length=2000)
     title: str | None = Field(None, max_length=200)
     statement: str | None = Field(None, max_length=4000)
-    entities: list[str] | None = None
+    entities: list[Annotated[str, Field(max_length=200)]] | None = Field(None, max_length=50)
     audience: str | None = Field(None, max_length=200)
-    domain_ids: list[str] | None = None
+    domain_ids: list[Annotated[str, Field(max_length=200)]] | None = Field(None, max_length=50)
 
 
 class MemoryRetireIn(BaseModel):
@@ -127,18 +130,21 @@ class _Reviewer:
         return self.curated is None or bool(set(domain_ids) & self.curated)
 
     def decides(self, domain_ids: Sequence[str]) -> bool:
-        return may_decide(self.user, list(domain_ids))
+        if self.curated is None:
+            return True
+        wanted = set(domain_ids)
+        return bool(wanted) and wanted <= self.curated
 
 
 def _forbidden() -> HTTPException:
     return HTTPException(status_code=403, detail={"error": "not_a_curator"})
 
 
-def _reviewer(user: Any = Depends(get_current_user)) -> _Reviewer:
-    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
-        raise _forbidden()
+def _reviewer(user: dict = Depends(require_person_credential)) -> _Reviewer:
     curated = curated_domain_ids(user)
     if curated is not None and not curated:
+        if elevation_paused(user["id"]) and is_user_admin(user["id"]):
+            raise HTTPException(status_code=403, detail={"error": "admin_elevation_paused"})
         raise _forbidden()
     return _Reviewer(user, curated)
 

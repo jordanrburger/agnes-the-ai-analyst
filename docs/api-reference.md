@@ -6471,9 +6471,20 @@ domains, before and after any edit, are all domains they curate; a proposal with
 no domain is the admins'. PATCH takes `{"decision": "approve" | "reject", "note"?,
 "title"?, "statement"?, "entities"?, "audience"?, "domain_ids"?}` and returns
 `{proposal, item}`; an approval applies the proposal in one transaction, and a
-decided proposal answers `409 proposal_not_open`. Errors are
-`{"detail": {"error": <code>}}`; a caller with no curation, or a restricted
-agent or session credential, gets `403 not_a_curator`.
+decided proposal answers `409 proposal_not_open`. An unknown body field is a
+`422`, and `entities` and `domain_ids` take at most 50 entries. Errors are
+`{"detail": {"error": <code>}}`; a caller with no curation gets
+`403 not_a_curator`, and an admin who paused their admin elevation and holds no
+curation grant gets `403 admin_elevation_paused` (re-enable elevation, or a
+curation grant gives them curator scope while paused).
+
+All six routes need a person's own credential: a browser session or the
+person's own `cli-login` PAT. A credential acting for someone — a web-chat
+runner or brokered chat token, an MCP-OAuth connector token, an agent or
+co-session token, an agent PAT, a delegated PAT, a service account, the
+scheduler's identity, or the `X-StorageApi-Token` header — gets `403` with a
+plain-string `detail` naming the person-credential requirement, even when its
+owner is an admin, so an agent never decides what goes into its own memory.
 
 `GET /api/memory/items` (`status`, `domain_id`, `limit`),
 `GET /api/memory/items/{item_id}` (with its `revisions`) and

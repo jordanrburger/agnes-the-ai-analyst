@@ -324,17 +324,24 @@ class TestMemoryReviewSmoke:
             assert r.json() == {key: []}
 
     def test_unknown_ids(self, seeded_app_both):
-        if seeded_app_both["backend"] == "duckdb":
-            return
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
-        assert c.get("/api/memory/proposals/prop_x", headers=h).status_code == 404
-        assert c.patch("/api/memory/proposals/prop_x", json={"decision": "reject"}, headers=h).status_code == 404
-        assert c.get("/api/memory/items/mem_x", headers=h).status_code == 404
-        assert c.post("/api/memory/items/mem_x/retire", json={}, headers=h).status_code == 404
+        responses = [
+            c.get("/api/memory/proposals/prop_x", headers=h),
+            c.patch("/api/memory/proposals/prop_x", json={"decision": "reject"}, headers=h),
+            c.get("/api/memory/items/mem_x", headers=h),
+            c.post("/api/memory/items/mem_x/retire", json={}, headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 4, [r.text for r in responses]
+            assert {r.json()["error"] for r in responses} == {"requires_postgres_backend"}
+        else:
+            assert [r.status_code for r in responses] == [404] * 4, [r.text for r in responses]
 
     def test_requires_a_curator(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
-        assert c.get("/api/memory/proposals", headers=h).status_code in (403, 501)
+        r = c.get("/api/memory/proposals", headers=h)
+        assert r.status_code == 403, r.text
+        assert r.json()["detail"] == {"error": "not_a_curator"}
 
 
 class TestArtifactsStoreProbeSmoke:
