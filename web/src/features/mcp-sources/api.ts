@@ -151,11 +151,12 @@ export function mcpSourcesApi(api: ApiClient) {
       if (existing.mode !== 'passthrough') {
         throw new Error(`${tool_id} is already registered as a ${existing.mode} tool`)
       }
-      if (existing.enabled) return
+      const becameMutating = !tool.readOnly && !existing.mutating
+      if (existing.enabled && !becameMutating) return
       await unwrap(
         api.PUT('/api/admin/mcp-tools/{tool_id}', {
           params: { path: { tool_id } },
-          body: { enabled: true },
+          body: becameMutating ? { enabled: true, mutating: true } : { enabled: true },
         }),
       )
     },

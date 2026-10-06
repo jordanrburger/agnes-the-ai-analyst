@@ -72,6 +72,36 @@ describe('adoptExistingTool', () => {
     expect(calls.map((c) => c.method)).toEqual(['GET'])
   })
 
+  it('marks a read-only tool mutating when the upstream tool now writes', async () => {
+    const calls = stubTool({
+      tool_id: 'src__list_issues',
+      source_id: 'src',
+      original_name: 'list_issues',
+      mode: 'passthrough',
+      mutating: false,
+      enabled: true,
+    })
+    await mcpSourcesApi(createApiClient('t', 'http://localhost')).adoptExistingTool('src', {
+      ...TOOL,
+      readOnly: false,
+    })
+    expect(calls.map((c) => c.method)).toEqual(['GET', 'PUT'])
+    expect(calls[1]?.body).toEqual({ enabled: true, mutating: true })
+  })
+
+  it('never downgrades a mutating tool to read-only', async () => {
+    const calls = stubTool({
+      tool_id: 'src__list_issues',
+      source_id: 'src',
+      original_name: 'list_issues',
+      mode: 'passthrough',
+      mutating: true,
+      enabled: false,
+    })
+    await mcpSourcesApi(createApiClient('t', 'http://localhost')).adoptExistingTool('src', TOOL)
+    expect(calls[1]?.body).toEqual({ enabled: true })
+  })
+
   it('refuses a tool that belongs to another source', async () => {
     stubTool({ tool_id: 'src__list_issues', source_id: 'other', enabled: true })
     await expect(
