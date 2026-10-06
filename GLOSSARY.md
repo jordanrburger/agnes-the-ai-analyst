@@ -448,7 +448,7 @@ _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
 The conversations a person has with Agnes on the web, in Slack or Telegram, and through the agent API.
 
 **Chat Sandbox**:
-The isolated container an agent works in during one chat: its shell, its files and its tools. A sandbox the chat is not using is paused and kept so the next message resumes it; a paused one still holds its memory, so the number kept on one host is limited, and the one paused longest is removed first.
+The isolated container an agent works in during one chat: its shell, its files and its tools. A sandbox the chat is not using is paused and kept so the next message resumes it; a paused one still holds its memory, so after a while it is stopped, which releases the memory and keeps its files, and the next message starts it again. The number kept on one host is limited, and the one paused longest is removed first.
 _Avoid_: VM, workspace (the workspace is the template a sandbox starts from), container (as the user-facing name)
 
 ## Usage
