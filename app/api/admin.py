@@ -30,6 +30,7 @@ from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
+from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
 from app.switches import SWITCHES
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
@@ -2536,7 +2537,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "theme": "live",  # get_theme_css_overrides() re-reads per render
     "ai": "live",  # every consumer (app/api/memory.py, services/corporate_memory/collector.py, services/session_processors/verification.py, src/knowledge_digests.py) calls load_instance_config().get("ai") fresh per invocation; no LLM client is cached at boot
     "materialize": "live",  # connectors/bigquery/extractor.py::_get_lock_ttl_seconds() re-reads get_value("materialize", "lock_ttl_seconds") on every lock acquire/sweep, not just at import
-    "marketplace": "live",  # its one known key (curators_url) is read fresh per page render in app/web/router.py
+    "marketplace": "live",
     "connectors": "live",  # GET /api/connectors/params reads the overlay fresh per request (its own docstring: "editable at runtime")
     "studio": "live",  # matches its switch — no other known key under this section
     "guardrails": "live",  # matches its switch
@@ -5387,6 +5388,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "(e.g. an internal wiki page listing curators accountable for "
                 "the curated marketplace). Empty → the link is hidden. "
                 "Validated against private-IP allowlist on save (SSRF guard)."
+            ),
+        },
+        "git_cache_max_mb": {
+            "kind": "int",
+            "default": GIT_CACHE_DEFAULT_MAX_MB,
+            "hint": (
+                "Disk budget in MB for the per-caller bare repos served at "
+                "/marketplace.git (DATA_DIR/marketplaces/git-cache). When a new "
+                "repo is built, repos idle for 7 days are removed, then the "
+                "least recently served ones until the cache fits this budget. "
+                "A repo served or built in the last 30 minutes is never removed. "
+                "Read on every sweep; no restart needed."
             ),
         },
     },
