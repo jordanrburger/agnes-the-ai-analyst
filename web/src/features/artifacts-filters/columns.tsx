@@ -26,6 +26,8 @@ export type DetailsFocus = 'tags' | 'sharing'
 export interface FocusRequest {
   focus: DetailsFocus
   seq: number
+  /** The artifact it is for: the drawer may still show the previous one. */
+  id: string
 }
 
 export interface RowContext {
@@ -290,7 +292,7 @@ function MadeByCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
   )
 }
 
-const ACCESS_ICON = {
+export const ACCESS_ICON = {
   only_owner: Lock,
   selected: Users,
   everyone: Building2,

@@ -1,5 +1,6 @@
 import {
   Button,
+  ButtonInline,
   Combobox,
   FormGroup,
   Label,
@@ -468,24 +469,6 @@ export function readerAccessText(
   }
 }
 
-export function ReaderAccess({
-  row,
-  me,
-  groups,
-}: {
-  row: ArtifactRowData
-  me: string | null
-  groups: readonly ShareGroup[]
-}) {
-  const { access, change } = readerAccessText(row, me, groups)
-  return (
-    <div className="tw:flex tw:flex-col tw:gap-2 tw:text-sm">
-      <p style={{ margin: 0, color: T.text }}>{access}</p>
-      <p style={{ margin: 0, color: T.textSecondary }}>{change}</p>
-    </div>
-  )
-}
-
 function useDebounced(value: string, delay: number): string {
   const [debounced, setDebounced] = useState(value)
   useEffect(() => {
@@ -502,12 +485,18 @@ export function ArtifactSharing({
   row,
   me,
   onChanged,
+  inlineUndo = false,
 }: {
   api: FiltersApi
   row: ArtifactRowData
   me: string | null
   onChanged: () => void
+  /** Also show the last change with its Undo inside these controls. In a
+   *  modal dialog the toast's Undo is outside the dialog, so keyboard and
+   *  screen-reader users could not reach it. */
+  inlineUndo?: boolean
 }) {
+  const [lastChange, setLastChange] = useState<{ text: string; undo?: () => void } | null>(null)
   const queryClient = useQueryClient()
   const [error, setError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
@@ -554,14 +543,13 @@ export function ArtifactSharing({
     onMutate: () => setError(null),
     onSuccess: ({ artifactId, next }, { done, undo }) => {
       queryClient.setQueryData(KEYS.shares(artifactId), next)
+      const revert = undo
+        ? () => save.mutate({ artifactId, change: undo, done: 'Change undone' })
+        : undefined
+      setLastChange({ text: done, undo: revert })
       toast.success(done, {
         id: `artifact-sharing-${artifactId}`,
-        action: undo
-          ? {
-              label: 'Undo',
-              onClick: () => save.mutate({ artifactId, change: undo, done: 'Change undone' }),
-            }
-          : undefined,
+        action: revert ? { label: 'Undo', onClick: revert } : undefined,
       })
       onChanged()
     },
@@ -602,21 +590,21 @@ export function ArtifactSharing({
     onSuccess: (_d, { artifactId, action }) => {
       if (!('from' in action)) return
       if (action.undo) {
+        setLastChange({ text: 'Change undone' })
         toast.success('Change undone', { id: `reach-undo-${artifactId}` })
         return
       }
+      const revert = () =>
+        action.from === 'public'
+          ? setConfirmPublic(true)
+          : link.mutate({
+              artifactId,
+              action: { from: action.to, to: action.from, undo: true },
+            })
+      setLastChange({ text: REACH_DONE[action.to], undo: revert })
       toast.success(REACH_DONE[action.to], {
         id: `reach-${artifactId}`,
-        action: {
-          label: 'Undo',
-          onClick: () =>
-            action.from === 'public'
-              ? setConfirmPublic(true)
-              : link.mutate({
-                  artifactId,
-                  action: { from: action.to, to: action.from, undo: true },
-                }),
-        },
+        action: { label: 'Undo', onClick: revert },
       })
     },
     onSettled: () => onChanged(),
@@ -897,6 +885,26 @@ export function ArtifactSharing({
         <FormGroup>
           <FormGroup.Error role="alert">{error}</FormGroup.Error>
         </FormGroup>
+      )}
+      {inlineUndo && lastChange && (
+        <p
+          role="status"
+          className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:text-sm"
+          style={{ margin: 0, color: T.textSecondary }}
+        >
+          {lastChange.text}
+          {lastChange.undo && (
+            <ButtonInline
+              onClick={() => {
+                const undo = lastChange.undo
+                setLastChange(null)
+                undo?.()
+              }}
+            >
+              Undo
+            </ButtonInline>
+          )}
+        </p>
       )}
 
       <ConfirmAction

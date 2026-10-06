@@ -138,6 +138,11 @@ function rowOf(title: string) {
 }
 
 describe('ArtifactsFiltersPage', () => {
+  async function openShare(user: ReturnType<typeof userEvent.setup>, drawer: HTMLElement) {
+    await user.click(await within(drawer).findByRole('button', { name: 'Share' }))
+    return screen.findByRole('dialog', { name: /^Share “/ })
+  }
+
   it('opens on All I can see as one list, sorted by last edited, with a status on every row', async () => {
     mount()
     await screen.findByText('Rough notes')
@@ -381,7 +386,7 @@ describe('ArtifactsFiltersPage', () => {
     await waitFor(() => expect(history.location.search).not.toContain('sel='))
   }, 20_000)
 
-  it('shares from the details: adds a person, changes a group role and removes an admin-added group', async () => {
+  it('shares from the Share dialog: adds a person, changes a group role and removes an admin-added group', async () => {
     const user = userEvent.setup()
     const puts: unknown[] = []
     let state = {
@@ -431,10 +436,11 @@ describe('ArtifactsFiltersPage', () => {
       '/artifacts-filters?sel=s1',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
-    expect(await within(drawer).findByText('Bo Li')).toBeInTheDocument()
-    expect(within(drawer).getByText('Finance')).toBeInTheDocument()
-    expect(within(drawer).getByText('A group you are not in')).toBeInTheDocument()
-    const add = within(drawer).getByPlaceholderText('Search people or groups to add')
+    const share = await openShare(user, drawer)
+    expect(await within(share).findByText('Bo Li')).toBeInTheDocument()
+    expect(within(share).getByText('Finance')).toBeInTheDocument()
+    expect(within(share).getByText('A group you are not in')).toBeInTheDocument()
+    const add = within(share).getByPlaceholderText('Search people or groups to add')
     add.focus()
     await user.keyboard('cy')
     expect(screen.queryByRole('option', { name: 'Everyone' })).not.toBeInTheDocument()
@@ -447,12 +453,12 @@ describe('ArtifactsFiltersPage', () => {
         ],
       }),
     )
-    await user.click(within(drawer).getByRole('combobox', { name: 'Role for Finance' }))
+    await user.click(within(share).getByRole('combobox', { name: 'Role for Finance' }))
     await user.click(await screen.findByRole('option', { name: /Editor/ }))
     await waitFor(() =>
       expect(puts[1]).toEqual({ group_ids: ['g-fin'], levels: { 'g-fin': 'manage' } }),
     )
-    await user.click(within(drawer).getByRole('button', { name: 'Remove A group you are not in' }))
+    await user.click(within(share).getByRole('button', { name: 'Remove A group you are not in' }))
     const confirm = await screen.findByRole('dialog', { name: 'Remove this group?' })
     expect(puts).toHaveLength(2)
     await user.click(within(confirm).getByRole('button', { name: 'Remove group' }))
@@ -501,16 +507,17 @@ describe('ArtifactsFiltersPage', () => {
       '/artifacts-filters?sel=p1',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
-    await user.click(await within(drawer).findByRole('combobox', { name: 'Who can open it' }))
+    const share = await openShare(user, drawer)
+    await user.click(await within(share).findByRole('combobox', { name: 'Who can open it' }))
     await user.click(await screen.findByRole('option', { name: 'Anyone with the link' }))
     const dialog = await screen.findByRole('dialog', { name: 'Make it public?' })
     expect(calls).toEqual([])
     await user.click(within(dialog).getByRole('button', { name: 'Make public' }))
     await waitFor(() => expect(calls).toEqual(['visibility {"visibility":"public"}']))
-    await user.click(await within(drawer).findByRole('button', { name: 'Add password' }))
-    await user.type(within(drawer).getByLabelText('New password'), 'hunter22{Enter}')
+    await user.click(await within(share).findByRole('button', { name: 'Add password' }))
+    await user.type(within(share).getByLabelText('New password'), 'hunter22{Enter}')
     await waitFor(() => expect(calls[1]).toBe('password {"password":"hunter22"}'))
-    expect(await within(drawer).findByText('Asks for a password')).toBeInTheDocument()
+    expect(await within(share).findByText('Asks for a password')).toBeInTheDocument()
   }, 20_000)
 
   it('undoing a change away from public asks again before making it public', async () => {
@@ -552,16 +559,21 @@ describe('ArtifactsFiltersPage', () => {
       '/artifacts-filters?sel=p2',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
-    await user.click(await within(drawer).findByRole('combobox', { name: 'Who can open it' }))
+    const share = await openShare(user, drawer)
+    await user.click(await within(share).findByRole('combobox', { name: 'Who can open it' }))
     await user.click(
       await screen.findByRole('option', { name: 'Only the people and groups below' }),
     )
     await waitFor(() => expect(calls).toHaveLength(1))
     expect(calls[0]).not.toBe('public')
-    const note = await screen.findByText('Only the people and groups below can open it now')
-    const toastBox = note.closest('li') as HTMLElement
-    await user.click(within(toastBox).getByRole('button', { name: 'Undo' }))
+    await screen.findAllByText('Only the people and groups below can open it now')
+    // The toast sits outside the modal dialog, out of reach by keyboard, so the
+    // dialog repeats the last change with its own Undo.
+    const status = within(share).getByRole('status')
+    expect(status).toHaveTextContent('Only the people and groups below can open it now')
+    await user.click(within(status).getByRole('button', { name: 'Undo' }))
     expect(await screen.findByRole('dialog', { name: 'Make it public?' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: /^Share “/ })).toBeInTheDocument()
     expect(calls).toHaveLength(1)
   }, 20_000)
 
@@ -589,11 +601,14 @@ describe('ArtifactsFiltersPage', () => {
       '/artifacts-filters?sel=s1',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
-    await user.click(await within(drawer).findByRole('radio', { name: 'Draft' }))
+    await user.click(await within(drawer).findByRole('button', { name: 'Status: Final' }))
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Draft' }))
     await waitFor(() => expect(patches).toHaveLength(1))
-    expect(within(drawer).getByRole('radio', { name: 'Draft' })).toBeChecked()
-    await user.click(within(drawer).getByRole('radio', { name: 'Final' }))
-    await user.click(within(drawer).getByRole('radio', { name: 'Draft' }))
+    expect(within(drawer).getByRole('button', { name: 'Status: Draft' })).toBeInTheDocument()
+    await user.click(within(drawer).getByRole('button', { name: 'Status: Draft' }))
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Final' }))
+    await user.click(within(drawer).getByRole('button', { name: /^Status:/ }))
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Draft' }))
     release()
     await waitFor(() => expect(patches).toEqual([{ status: 'draft' }]))
   })
@@ -615,21 +630,18 @@ describe('ArtifactsFiltersPage', () => {
       '/artifacts-filters?sel=r9',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
+    expect(await within(drawer).findByText('Selected people')).toBeInTheDocument()
+    expect(within(drawer).queryByRole('button', { name: 'Share' })).not.toBeInTheDocument()
     expect(
-      await within(drawer).findByText('You can open it as a member of Engineering.'),
-    ).toBeInTheDocument()
-    expect(
-      within(drawer).getByText(/Only the owner, Grace Hopper, can change who has access/),
-    ).toBeInTheDocument()
-    expect(
-      within(drawer).queryByPlaceholderText('Search people or groups to add'),
-    ).not.toBeInTheDocument()
+      await within(drawer).findByText(/You can open it as a member of Engineering\./),
+    ).toHaveTextContent(/Only the owner, Grace Hopper, can change who has access/)
+    expect(screen.queryByPlaceholderText('Search people or groups to add')).not.toBeInTheDocument()
     expect(requests.some((r) => new URL(r.url).pathname.startsWith('/api/sharing/artifact'))).toBe(
       false,
     )
   })
 
-  it('opens the details at sharing from the row menu, every time', async () => {
+  it('opens the Share dialog from the row menu, every time', async () => {
     const user = userEvent.setup()
     mount({
       'GET /api/artifacts/f1/versions': () => json({ data: [], head_version: 1 }),
@@ -648,22 +660,26 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Quarterly review')
     await user.click(screen.getByRole('button', { name: 'Actions for Quarterly review' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Share…' }))
-    const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
+    // The drawer opens behind the dialog, which hides it from assistive tech
+    // while the dialog is open.
+    let share = await screen.findByRole('dialog', { name: /^Share “/ })
     await waitFor(() =>
       expect(document.activeElement).toBe(
-        within(drawer).getByPlaceholderText('Search people or groups to add'),
+        within(share).getByPlaceholderText('Search people or groups to add'),
       ),
     )
-    expect(await within(drawer).findByText('Everyone who signs in here')).toBeInTheDocument()
-    ;(document.activeElement as HTMLElement | null)?.blur()
+    expect(await within(share).findByText('Everyone who signs in here')).toBeInTheDocument()
+    await user.click(within(share).getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Share “/ })).toBeNull())
     await user.click(screen.getByRole('button', { name: 'Actions for Quarterly review' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Share…' }))
+    share = await screen.findByRole('dialog', { name: /^Share “/ })
     await waitFor(() =>
       expect(document.activeElement).toBe(
-        within(drawer).getByPlaceholderText('Search people or groups to add'),
+        within(share).getByPlaceholderText('Search people or groups to add'),
       ),
     )
-  })
+  }, 20_000)
 
   it('locks the sharing controls while a change is saving', async () => {
     const user = userEvent.setup()
@@ -696,14 +712,15 @@ describe('ArtifactsFiltersPage', () => {
       '/artifacts-filters?sel=k1',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
-    await user.click(await within(drawer).findByRole('button', { name: 'Remove Finance' }))
+    const share = await openShare(user, drawer)
+    await user.click(await within(share).findByRole('button', { name: 'Remove Finance' }))
     await waitFor(() =>
-      expect(within(drawer).getByPlaceholderText('Search people or groups to add')).toBeDisabled(),
+      expect(within(share).getByPlaceholderText('Search people or groups to add')).toBeDisabled(),
     )
-    expect(within(drawer).getByRole('button', { name: 'Remove Finance' })).toBeDisabled()
+    expect(within(share).getByRole('button', { name: 'Remove Finance' })).toBeDisabled()
     release()
-    await waitFor(() => expect(within(drawer).queryByText('Finance')).not.toBeInTheDocument())
-    expect(within(drawer).getByPlaceholderText('Search people or groups to add')).toBeEnabled()
+    await waitFor(() => expect(within(share).queryByText('Finance')).not.toBeInTheDocument())
+    expect(within(share).getByPlaceholderText('Search people or groups to add')).toBeEnabled()
   })
 
   it('puts the cursor in the tag field when Edit tags is chosen, every time', async () => {
@@ -722,7 +739,7 @@ describe('ArtifactsFiltersPage', () => {
     }
   })
 
-  it('changes comment and reader settings from the details', async () => {
+  it('keeps comment rules in Share and points reader settings to the settings page', async () => {
     const user = userEvent.setup()
     const patches: unknown[] = []
     mount(
@@ -746,12 +763,16 @@ describe('ArtifactsFiltersPage', () => {
       '/artifacts-filters?sel=f1',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
-    await user.click(await within(drawer).findByLabelText(/Count readers/))
-    await waitFor(() => expect(patches).toEqual([{ readership_enabled: true }]))
-    expect(within(drawer).getByRole('combobox', { name: 'Who can comment' })).toBeDisabled()
-    expect(within(drawer).getByText(/Comments are closed while it is final/)).toBeInTheDocument()
-    await user.click(within(drawer).getByRole('radio', { name: 'Draft' }))
-    await waitFor(() => expect(patches[1]).toEqual({ status: 'draft' }))
+    const settingsLink = await within(drawer).findByText('settings page')
+    expect(within(drawer).queryByLabelText(/Count readers/)).not.toBeInTheDocument()
+    expect(settingsLink.closest('a')).toHaveAttribute('href', expect.stringContaining('f1'))
+    const share = await openShare(user, drawer)
+    expect(within(share).getByRole('combobox', { name: 'Who can comment' })).toBeDisabled()
+    expect(within(share).getByText(/Comments are closed while it is final/)).toBeInTheDocument()
+    await user.click(within(share).getByRole('button', { name: 'Done' }))
+    await user.click(within(drawer).getByRole('button', { name: 'Status: Final' }))
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Draft' }))
+    await waitFor(() => expect(patches[0]).toEqual({ status: 'draft' }))
   })
 
   it('changes who can comment on a draft', async () => {
@@ -761,11 +782,20 @@ describe('ArtifactsFiltersPage', () => {
       {
         'GET /api/artifacts': listHandler([
           artifact('d9', 'Working notes', 'draft', {
-            capabilities: { edit: true, share: false, ask_agnes: false },
+            capabilities: { edit: true, share: true, ask_agnes: false },
           }),
         ]),
         'GET /api/artifacts/d9/versions': () => json({ data: [], head_version: 1 }),
         'GET /api/sharing/groups': () => json([]),
+        'GET /api/sharing/artifact/d9': () =>
+          json({
+            resource_type: 'artifact',
+            resource_id: 'd9',
+            visibility: 'private',
+            group_ids: [],
+            levels: {},
+            users: [],
+          }),
         'PATCH /api/artifacts/*': async (req) => {
           patches.push(await req.json())
           return json({})
@@ -774,9 +804,30 @@ describe('ArtifactsFiltersPage', () => {
       '/artifacts-filters?sel=d9',
     )
     const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
-    await user.click(await within(drawer).findByRole('combobox', { name: 'Who can comment' }))
+    const share = await openShare(user, drawer)
+    await user.click(await within(share).findByRole('combobox', { name: 'Who can comment' }))
     await user.click(await screen.findByRole('option', { name: 'Only Commenters and Editors' }))
     await waitFor(() => expect(patches[0]).toEqual({ comments_open: false }))
+  })
+
+  it('sends an editor who cannot share to the settings page for comment rules', async () => {
+    mount(
+      {
+        'GET /api/artifacts': listHandler([
+          artifact('e1', 'Team notes', 'draft', {
+            capabilities: { edit: true, share: false, ask_agnes: false },
+          }),
+        ]),
+        'GET /api/artifacts/e1/versions': () => json({ data: [], head_version: 1 }),
+        'GET /api/sharing/groups': () => json([]),
+      },
+      '/artifacts-filters?sel=e1',
+    )
+    const drawer = await screen.findByRole('complementary', { name: 'Artifact details' })
+    const link = await within(drawer).findByText('settings page')
+    expect(within(drawer).queryByRole('button', { name: 'Share' })).not.toBeInTheDocument()
+    expect(link.closest('p')).toHaveTextContent(/^Comment rules, reader counts and Ask Agnes/)
+    expect(link.closest('a')).toHaveAttribute('href', expect.stringContaining('e1'))
   })
 
   it('shows the open comments in the details, with the quoted passage', async () => {

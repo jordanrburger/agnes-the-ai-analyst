@@ -529,6 +529,7 @@ export function ArtifactsFiltersPage({
     setChecked(new Set())
   }, [scopeKey])
   const [focusRequest, setFocusRequest] = useState<FocusRequest | undefined>()
+  const focusSeq = useRef(0)
   const selectedFromList = search.sel ? loaded.find((r) => r.id === search.sel) : undefined
   const one = useQuery({
     queryKey: KEYS.one(search.sel ?? ''),
@@ -543,7 +544,12 @@ export function ArtifactsFiltersPage({
     staleTime: 30_000,
   })
   const showDetails = (row: ArtifactRowData, focus?: DetailsFocus) => {
-    setFocusRequest((prev) => (focus ? { focus, seq: (prev?.seq ?? 0) + 1 } : prev))
+    // A running count, so a cleared request never reuses a number a drawer
+    // has already handled.
+    if (focus) {
+      focusSeq.current += 1
+      setFocusRequest({ focus, seq: focusSeq.current, id: row.id })
+    }
     patch({ sel: row.id })
   }
   const focusDrawerOnOpen = useRef(false)
@@ -1029,6 +1035,7 @@ export function ArtifactsFiltersPage({
         row={selectedRow}
         me={me}
         focusRequest={focusRequest}
+        onFocusHandled={() => setFocusRequest(undefined)}
         api={api}
         versions={versions.data?.data}
         tagCounts={tags}

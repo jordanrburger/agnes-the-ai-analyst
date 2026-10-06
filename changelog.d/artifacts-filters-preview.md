@@ -64,6 +64,17 @@
   New button on the artifact tabs is now New artifact; design systems are
   created from their own tab.
 
+- **A calmer details panel on `/artifacts-filters`.** The title leads, with
+  the summary under it and a pencil to rename that shows on hover (always on
+  touch). Properties are single quiet lines: Status opens a small Draft or
+  Final menu, and Access reads like "Only you" or "Anyone with the link". The
+  actions are icons beside a Share button. Sharing and who can comment move
+  into a Share dialog, opened from Share, from Access or from a row's Share…,
+  which repeats each change with its Undo so the keyboard can reach it.
+  Comments and versions sit together under Activity. Counting readers, Ask
+  Agnes and comment visibility live on the full settings page, which the panel
+  links to.
+
 ### Changed
 - The banner on `/artifacts` now offers both new pages as "Design A"
   (`/artifacts-preview`) and "Design B" (`/artifacts-filters`), each carrying

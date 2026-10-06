@@ -133,54 +133,53 @@ watch the eye sits on a filled background; select it again to stop.
 
 ## Details beside the list
 
-Select a row to see its details beside the list without leaving it. The bar
-at the top opens the artifact in a new tab, watches it (**Watch** turns into
-**Watching** while you do) and, under **⋯**, copies its link or moves it to
-the trash. The expand button beside the close button opens its details page,
-which is also where its settings are if you can change them. Below come the title (rename it if
-you can edit it), the version and when it was last edited, and the summary.
+Select a row to see its details beside the list without leaving it. At the
+top sit **Share** (if you can share it), then icons that open the artifact in
+a new tab, watch it, and under **⋯** copy its link or move it to the trash.
+The expand icon opens its full details page, which is also where its settings
+are if you can change them. Below come the title and the summary. To rename
+it, select the pencil that appears beside the title (always shown on a touch
+screen) or double-click the title.
 
-Then one line per property: **Status** (switch between draft and final),
-**Owner**, the agent that made it, **Data** (static or live, and for live data
-whether each reader sees their own), when it was created, and **Your tags**.
-Remove a tag with its ×, and **Undo** brings it back; **Add tag** opens a list
-of the tags you use, most used first, with a check beside the ones on this
-artifact. Select a tag to put it on or take it off. Typing narrows the list to
-tags not on it yet, so Enter adds the first match, and **Create tag** at the
-end of the list makes a new one. Only you see your tags.
+Then one line per property: **Status** (select it to switch between draft and
+final), **Access** (who can open it), **Owner**, the agent that made it if an
+agent did, **Tags**, **Data** (static or live, and for live data whether each
+reader sees their own) and **Edited**, with the current version. Remove a tag
+with its ×, and **Undo** brings it back; **Add tag** opens a list of the tags
+you use, most used first, with a check beside the ones on this artifact.
+Select a tag to put it on or take it off. Typing narrows the list to tags not
+on it yet, so Enter adds the first match, and **Create tag** at the end of the
+list makes a new one. Only you see your tags.
 
-**Access** is where the owner, or an admin, decides who can open the
-artifact. **Who can open it** chooses between only the people and groups
-listed, everyone signed in to {{ brand }}, or anyone with the link; making it
-public asks you first, and a public link can ask for a password. Changing who
-can open it, or the people and groups below, says what it did and can be
-undone. Under
-**People and groups**, add a person or one of your groups and give each one a
-role: **Reader** opens it, **Commenter** also comments, **Editor** also changes
-it and its settings. While everyone who can open it may comment, a Reader can
-comment too, and the panel says so. Every change can be undone from the
-message that confirms it. A group an admin added that you are not in shows as
-such; you can remove it, after confirming, but not change it. If you are not
-the owner, you see how you got access and who can change it.
+**Share**, or selecting **Access**, opens a dialog where the owner, or an
+admin, decides who can open the artifact. **Who can open it** chooses between
+only the people and groups listed, everyone signed in to {{ brand }}, or anyone
+with the link; making it public asks you first, and a public link can ask for
+a password. Under **People and groups**, add a person or one of your groups
+and give each one a role: **Reader** opens it, **Commenter** also comments,
+**Editor** also changes it and its settings. While everyone who can open it may
+comment, a Reader can comment too, and the dialog says so. Each change says
+what it did, in the dialog and in a message, and both offer **Undo**. A group
+an admin added that you are not in shows as such; you can remove it, after
+confirming, but not change it. **Who can comment** (everyone who can open it,
+or only Commenters and Editors) is in the same dialog. A final artifact takes
+no new comments, so that choice is locked until you reopen it as a draft. If
+you cannot share it, **Access** says how you got access and who can change it.
 
-**Comments** shows the latest open comments, with the passage each one is
-about, a link to reply, and a link to review mode for the rest. If you can
-edit the artifact, you choose there who can comment (everyone who can open
-it, or only Commenters and Editors) and whether everyone sees all comments.
-A final artifact takes no new comments, so the choice is locked until you
-reopen it as a draft.
-**For readers** counts how many people open it and lets readers ask
-{{ brand }} about it where your instance offers that. **Versions** lists the
-latest versions. Presentation, reminders, webhooks and the details of live
-data stay on the full settings page; its **Artifacts** link brings you back to
-the same list with the details still open.
+**Activity** shows the latest open comments, with the passage each one is
+about, a link to reply and a link to review mode for the rest, then the latest
+versions. Counting readers, letting readers ask {{ brand }} about it, whether
+everyone sees all comments (and, if you can edit but not share, who can
+comment), presentation, reminders, webhooks and the details of live data are
+on the full settings page; its **Artifacts** link brings you back to the same
+list with the details still open.
 
 Press Escape or the close button to hide the details. On a narrow screen the
 details slide in over the list.
 
 The **⋯** menu on a row offers the same actions as the details, plus **Edit tags…**, which
-opens the details with the tag list ready, and **Share…**, which opens them at
-**Access**. **Add tag…** on the bar for ticked rows uses the same
+opens the details with the tag list ready, and **Share…**, which opens the
+**Share** dialog with the people search ready. **Add tag…** on the bar for ticked rows uses the same
 tag list. While you filter by tags, those tags are shown first on every row.
 
 ## Working on several at once
