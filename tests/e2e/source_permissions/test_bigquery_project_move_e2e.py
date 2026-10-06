@@ -32,28 +32,23 @@ def _controller_token() -> str:
 
 
 def _register(project: str) -> None:
-    from src.db import get_system_db
-    from src.repositories.table_registry import TableRegistryRepository
+    from src.repositories import table_registry_repo
 
-    conn = get_system_db()
-    try:
-        repo = TableRegistryRepository(conn)
-        for name, dataset, table, bq_fqn in (
-            (BASE_TABLE, "src_audit", "audit_log", None),
-            (VIEW, "dv_restricted", "v_audit_log", None),
-            (PINNED_VIEW, "dv_mixed", "v_orders_mixed", f"{project}.dv_mixed.v_orders_mixed"),
-        ):
-            repo.register(
-                id=f"bq.{dataset}.{table}",
-                name=name,
-                source_type="bigquery",
-                bucket=dataset,
-                source_table=table,
-                query_mode="remote",
-                bq_fqn=bq_fqn,
-            )
-    finally:
-        conn.close()
+    repo = table_registry_repo()
+    for name, dataset, table, bq_fqn in (
+        (BASE_TABLE, "src_audit", "audit_log", None),
+        (VIEW, "dv_restricted", "v_audit_log", None),
+        (PINNED_VIEW, "dv_mixed", "v_orders_mixed", f"{project}.dv_mixed.v_orders_mixed"),
+    ):
+        repo.register(
+            id=f"bq.{dataset}.{table}",
+            name=name,
+            source_type="bigquery",
+            bucket=dataset,
+            source_table=table,
+            query_mode="remote",
+            bq_fqn=bq_fqn,
+        )
 
 
 @pytest.fixture
