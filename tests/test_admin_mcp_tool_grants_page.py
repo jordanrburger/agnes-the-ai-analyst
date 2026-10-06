@@ -53,6 +53,28 @@ def test_mcp_tool_entity_lookup_reads_the_tool_registry(seeded_app):
     assert lookup.not_found == "mcp_tool_not_found"
 
 
+def test_the_canonical_path_serves_the_spa_shell_and_legacy_keeps_the_jinja_page(seeded_app):
+    tool_id = mk_mcp_tool()
+    h = {**_auth(seeded_app["admin_token"]), "Accept": "text/html"}
+    spa = seeded_app["client"].get(f"/admin/mcp-tools/{tool_id}/grants", headers=h)
+    legacy = seeded_app["client"].get(f"/_legacy/admin/mcp-tools/{tool_id}/grants", headers=h)
+    assert spa.status_code == legacy.status_code == 200
+    assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text
+    assert 'id="agnes-spa"' not in legacy.text
+    assert 'id="group-list"' in legacy.text
+    assert 'id="group-list"' not in spa.text
+
+
+def test_the_spa_shell_is_refused_to_a_non_admin(seeded_app):
+    tool_id = mk_mcp_tool()
+    resp = seeded_app["client"].get(
+        f"/admin/mcp-tools/{tool_id}/grants",
+        headers={**_auth(seeded_app["analyst_token"]), "Accept": "text/html"},
+        follow_redirects=False,
+    )
+    assert resp.status_code in (302, 303, 403)
+
+
 def test_the_page_shows_existing_grants_from_an_endpoint_that_serves_them(seeded_app):
     from pathlib import Path
 

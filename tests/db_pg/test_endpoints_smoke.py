@@ -2825,7 +2825,9 @@ class TestLibraryConnectionsSmoke:
 
         page = client.get("/connections/src_smoke_tracker", headers=headers)
         assert page.status_code == 200, page.text
-        assert "smoke_create_task" in page.text
+        legacy = client.get("/_legacy/connections/src_smoke_tracker", headers=headers)
+        assert legacy.status_code == 200, legacy.text
+        assert "smoke_create_task" in legacy.text
 
         missing = client.get("/connections/no-such-source", headers=headers)
         assert missing.status_code == 404

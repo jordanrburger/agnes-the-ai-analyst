@@ -151,10 +151,13 @@ export async function extractStructure(
       )
       candidates.forEach((el) => {
         if (isMasked(el) || !isVisible(el)) return
-        const role = el.tagName === 'A' ? 'link' : isField(el) ? 'field' : 'button'
+        const ariaCheckbox = el.getAttribute('role') === 'checkbox'
+        const role = el.tagName === 'A' ? 'link' : isField(el) || ariaCheckbox ? 'field' : 'button'
         const action: Action = { role, name: nameOf(el) }
         if (role === 'link') action.href = hrefOf(el)
-        if (role === 'field') {
+        if (ariaCheckbox) {
+          action.kind = 'checkbox'
+        } else if (role === 'field') {
           // `.type` normalises a missing or unknown type to `text`, as the browser does.
           action.kind = el instanceof HTMLInputElement ? el.type : el.tagName.toLowerCase()
         }
