@@ -11022,3 +11022,61 @@ class TestCancelShardChildrenIsPerJob:
 
         assert jobs.cancelled == ["j0", "j2"]
         assert counts["jobs_cancelled"] == 2 and counts["jobs_failed"] == 1
+
+
+class TestIngestorDatabaseBound:
+    class _RecordingSources:
+        def __init__(self) -> None:
+            self.seen: list[int] = []
+
+        def resolve(self, collection_id, stable_id):
+            from src import db_pg
+
+            self.seen.append(db_pg._statement_bound_ms.get())
+            return None
+
+    def _ingestor(self) -> tuple[Any, "TestIngestorDatabaseBound._RecordingSources"]:
+        sources = self._RecordingSources()
+        ingestor = crawler._Ingestor.__new__(crawler._Ingestor)
+        ingestor._sources_repo = sources
+        return ingestor, sources
+
+    def test_rename_and_delete_run_under_the_item_bound(self, monkeypatch):
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 7)
+        ingestor, sources = self._ingestor()
+
+        assert ingestor.rename(collection_id="c", stable_id="graph:1", path="p", filename="f.md") is False
+        assert ingestor.delete("c", "graph:1") is False
+
+        assert sources.seen == [7000, 7000]
+
+    def test_ingest_runs_under_the_item_bound(self, monkeypatch):
+        from src import db_pg, file_storage
+
+        seen: list[int] = []
+
+        def _store(*args, **kwargs):
+            seen.append(db_pg._statement_bound_ms.get())
+            raise RuntimeError("stop")
+
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 9)
+        monkeypatch.setattr(file_storage, "store_corpus_bytes", _store)
+        ingestor, _ = self._ingestor()
+
+        with pytest.raises(RuntimeError):
+            ingestor.ingest(
+                collection_id="c", stable_id="graph:1", path="p", filename="f.md", markdown="x", source_sha256="0" * 64
+            )
+
+        assert seen == [9000]
+
+    def test_the_bound_ends_with_the_call_and_zero_disables_it(self, monkeypatch):
+        from src import db_pg
+
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 0)
+        ingestor, sources = self._ingestor()
+
+        ingestor.delete("c", "graph:1")
+
+        assert sources.seen == [0]
+        assert db_pg._statement_bound_ms.get() == 0
