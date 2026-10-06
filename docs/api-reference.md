@@ -1452,6 +1452,7 @@ the owner route does.
 - /api/admin/agents
 - /api/admin/agents/{agent_id}
 - /api/admin/agents/{agent_id}/revoke-tokens
+- /api/admin/agents/{agent_id}/sharing-history
 
 ### `/api/admin/sessions` — Session management (admin)
 
@@ -5210,6 +5211,7 @@ Artifacts are never granted through `POST /api/admin/grants`
 
 - /api/sharing/groups
 - /api/sharing/{resource_type}/{resource_id}
+- /api/sharing/{resource_type}/{resource_id}/declines/seen
 
   **`artifact` — sharing with people.** For `artifact` only, the PUT also takes
   `users: [{email, level}]`, the desired end state of the direct (per-person)
