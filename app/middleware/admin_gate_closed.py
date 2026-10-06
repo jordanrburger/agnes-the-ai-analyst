@@ -5,13 +5,14 @@ from typing import Optional
 from app.auth.admin_gate import close_for_request, reset_for_request
 
 _AUTHORIZATION = b"authorization"
-_BEARER = b"bearer "
 
 
 def _bearer(scope) -> Optional[str]:
+    from app.auth.dependencies import bearer_token
+
     for name, value in scope.get("headers") or ():
-        if name == _AUTHORIZATION and value[: len(_BEARER)].lower() == _BEARER:
-            return value[len(_BEARER) :].strip().decode("latin-1")
+        if name == _AUTHORIZATION:
+            return bearer_token(value.decode("latin-1"))
     return None
 
 

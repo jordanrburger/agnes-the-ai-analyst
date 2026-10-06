@@ -686,3 +686,15 @@ def test_a_token_without_the_claim_leaves_the_admin_gate_open(seeded_app):
 
     assert _closed_subject(seeded_app["admin_token"]) is None
     assert _closed_subject("not-a-jwt") is None
+
+
+def test_the_bearer_scheme_is_read_the_same_way_by_the_gate_and_by_authentication(seeded_app):
+    from app.api import kai as kai_mod
+
+    client = seeded_app["client"]
+    token = kai_mod._mint_mcp_access_token(_native_session("admin@test.com"), native_sandbox=True)
+    for scheme in ("Bearer", "bearer", "BEARER"):
+        me = client.get("/api/me", headers={"Authorization": f"{scheme} {token}"}).json()
+        assert me["is_admin"] is False
+    own = client.get("/api/me", headers={"Authorization": f"bearer {seeded_app['admin_token']}"}).json()
+    assert own["is_admin"] is True
