@@ -684,3 +684,28 @@ def test_expiry_webhook_whose_settings_changed_since_is_dropped(repo, queued_exp
         conn.execute(sa.text(change + " WHERE id = 'p1'"))
     _run_artifact_webhook_deliver(payload)
     assert posted == []
+
+
+def test_each_recipient_gets_an_inbox_notice_even_when_email_fails(repo, svc, sent, monkeypatch):
+    inbox: list[tuple[str, dict]] = []
+    monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload: inbox.append((user, payload)))
+
+    def _boom(*a, **k):
+        raise RuntimeError("smtp down")
+
+    monkeypatch.setattr("app.auth._common.send_smtp_email", _boom)
+    _run(repo, svc, DEADLINE - timedelta(days=14))
+    (notice,) = _notices(repo)
+    assert inbox == [
+        (
+            "owner",
+            {
+                "kind": "artifact_expiry",
+                "title": "“Q3 <plan>” expires on 2026-10-09",
+                "url": "/artifacts/p1#lifecycle",
+                "event_key": f"artifact_expiry:{notice['id']}",
+                "target_type": "artifact",
+                "target_id": "p1",
+            },
+        )
+    ]

@@ -560,6 +560,7 @@ class WalletService:
                 },
                 now=self._clock(),
                 settings=_reservation_settings(),
+                expected_mandate_revision=mandate["revision"],
                 **access_fence,
             )
             if not created:

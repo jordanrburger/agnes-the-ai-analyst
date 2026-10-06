@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as ArtifactsAccessRouteImport } from './routes/artifacts-access'
 import { Route as ArtifactsPreviewRouteImport } from './routes/artifacts-preview'
 import { Route as DocumentationRouteImport } from './routes/documentation'
+import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as AdminAgentsRouteImport } from './routes/admin/agents'
 import { Route as AdminDatabaseRouteImport } from './routes/admin/database'
 import { Route as AdminIssuesRouteImport } from './routes/admin/issues'
@@ -25,6 +26,7 @@ import { Route as AgentsSchedulesRouteImport } from './routes/agents/schedules'
 import { Route as AppsIndexRouteImport } from './routes/apps/index'
 import { Route as ArtifactsDesignSystemsRouteImport } from './routes/artifacts/design-systems'
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
+import { Route as MeConnectionsRouteImport } from './routes/me/connections'
 import { Route as MeIssuesRouteImport } from './routes/me/issues'
 import { Route as MeMemoriesRouteImport } from './routes/me/memories'
 import { Route as MeMemoryMiningRouteImport } from './routes/me/memory-mining'
@@ -68,6 +70,11 @@ const ArtifactsPreviewRoute = ArtifactsPreviewRouteImport.update({
 const DocumentationRoute = DocumentationRouteImport.update({
   id: '/documentation',
   path: '/documentation',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const NotificationsRoute = NotificationsRouteImport.update({
+  id: '/notifications',
+  path: '/notifications',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminAgentsRoute = AdminAgentsRouteImport.update({
@@ -133,6 +140,11 @@ const ArtifactsDesignSystemsRoute = ArtifactsDesignSystemsRouteImport.update({
 const ConnectionsSource_idRoute = ConnectionsSource_idRouteImport.update({
   id: '/connections/$source_id',
   path: '/connections/$source_id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MeConnectionsRoute = MeConnectionsRouteImport.update({
+  id: '/me/connections',
+  path: '/me/connections',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MeIssuesRoute = MeIssuesRouteImport.update({
@@ -292,6 +304,7 @@ export interface FileRoutesByFullPath {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
+  '/notifications': typeof NotificationsRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/database': typeof AdminDatabaseRoute
   '/admin/issues': typeof AdminIssuesRoute
@@ -304,6 +317,7 @@ export interface FileRoutesByFullPath {
   '/agents/schedules': typeof AgentsSchedulesRoute
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
+  '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
@@ -339,6 +353,7 @@ export interface FileRoutesByTo {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
+  '/notifications': typeof NotificationsRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/database': typeof AdminDatabaseRoute
   '/admin/issues': typeof AdminIssuesRoute
@@ -351,6 +366,7 @@ export interface FileRoutesByTo {
   '/agents/schedules': typeof AgentsSchedulesRoute
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
+  '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
@@ -387,6 +403,7 @@ export interface FileRoutesById {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
+  '/notifications': typeof NotificationsRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/database': typeof AdminDatabaseRoute
   '/admin/issues': typeof AdminIssuesRoute
@@ -399,6 +416,7 @@ export interface FileRoutesById {
   '/agents/schedules': typeof AgentsSchedulesRoute
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
+  '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
@@ -436,6 +454,7 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/artifacts-preview'
     | '/documentation'
+    | '/notifications'
     | '/admin/agents'
     | '/admin/database'
     | '/admin/issues'
@@ -448,6 +467,7 @@ export interface FileRouteTypes {
     | '/agents/schedules'
     | '/artifacts/design-systems'
     | '/connections/$source_id'
+    | '/me/connections'
     | '/me/issues'
     | '/me/memories'
     | '/me/memory-mining'
@@ -483,6 +503,7 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/artifacts-preview'
     | '/documentation'
+    | '/notifications'
     | '/admin/agents'
     | '/admin/database'
     | '/admin/issues'
@@ -495,6 +516,7 @@ export interface FileRouteTypes {
     | '/agents/schedules'
     | '/artifacts/design-systems'
     | '/connections/$source_id'
+    | '/me/connections'
     | '/me/issues'
     | '/me/memories'
     | '/me/memory-mining'
@@ -530,6 +552,7 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/artifacts-preview'
     | '/documentation'
+    | '/notifications'
     | '/admin/agents'
     | '/admin/database'
     | '/admin/issues'
@@ -542,6 +565,7 @@ export interface FileRouteTypes {
     | '/agents/schedules'
     | '/artifacts/design-systems'
     | '/connections/$source_id'
+    | '/me/connections'
     | '/me/issues'
     | '/me/memories'
     | '/me/memory-mining'
@@ -578,6 +602,7 @@ export interface RootRouteChildren {
   ArtifactsAccessRoute: typeof ArtifactsAccessRoute
   ArtifactsPreviewRoute: typeof ArtifactsPreviewRoute
   DocumentationRoute: typeof DocumentationRoute
+  NotificationsRoute: typeof NotificationsRoute
   AdminAgentsRoute: typeof AdminAgentsRoute
   AdminDatabaseRoute: typeof AdminDatabaseRoute
   AdminIssuesRoute: typeof AdminIssuesRoute
@@ -590,6 +615,7 @@ export interface RootRouteChildren {
   AgentsSchedulesRoute: typeof AgentsSchedulesRoute
   ArtifactsDesignSystemsRoute: typeof ArtifactsDesignSystemsRoute
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
+  MeConnectionsRoute: typeof MeConnectionsRoute
   MeIssuesRoute: typeof MeIssuesRoute
   MeMemoriesRoute: typeof MeMemoriesRoute
   MeMemoryMiningRoute: typeof MeMemoryMiningRoute
@@ -643,6 +669,13 @@ declare module '@tanstack/react-router' {
       path: '/documentation'
       fullPath: '/documentation'
       preLoaderRoute: typeof DocumentationRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/notifications': {
+      id: '/notifications'
+      path: '/notifications'
+      fullPath: '/notifications'
+      preLoaderRoute: typeof NotificationsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/agents': {
@@ -734,6 +767,13 @@ declare module '@tanstack/react-router' {
       path: '/connections/$source_id'
       fullPath: '/connections/$source_id'
       preLoaderRoute: typeof ConnectionsSource_idRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/me/connections': {
+      id: '/me/connections'
+      path: '/me/connections'
+      fullPath: '/me/connections'
+      preLoaderRoute: typeof MeConnectionsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/me/issues': {
@@ -946,6 +986,7 @@ const rootRouteChildren: RootRouteChildren = {
   ArtifactsAccessRoute: ArtifactsAccessRoute,
   ArtifactsPreviewRoute: ArtifactsPreviewRoute,
   DocumentationRoute: DocumentationRoute,
+  NotificationsRoute: NotificationsRoute,
   AdminAgentsRoute: AdminAgentsRoute,
   AdminDatabaseRoute: AdminDatabaseRoute,
   AdminIssuesRoute: AdminIssuesRoute,
@@ -958,6 +999,7 @@ const rootRouteChildren: RootRouteChildren = {
   AgentsSchedulesRoute: AgentsSchedulesRoute,
   ArtifactsDesignSystemsRoute: ArtifactsDesignSystemsRoute,
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
+  MeConnectionsRoute: MeConnectionsRoute,
   MeIssuesRoute: MeIssuesRoute,
   MeMemoriesRoute: MeMemoriesRoute,
   MeMemoryMiningRoute: MeMemoryMiningRoute,

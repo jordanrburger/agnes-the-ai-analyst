@@ -467,7 +467,7 @@ def test_run_sync_nothing_due_no_completed_notification(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(
         "app.services.sync_notifier.publish_notification",
-        lambda user, payload: calls.append((user, payload)),
+        lambda user, payload, **kw: calls.append((user, payload)),
     )
 
     sync_mod._run_sync()
@@ -508,7 +508,7 @@ def test_run_sync_two_synced_tables_fire_one_event_with_count(tmp_path, monkeypa
     )
     monkeypatch.setattr(
         "app.services.sync_notifier.publish_notification",
-        lambda user, payload: calls.append((user, payload)),
+        lambda user, payload, **kw: calls.append((user, payload)),
     )
 
     sync_mod._run_sync()

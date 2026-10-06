@@ -775,6 +775,7 @@ def _notify_admins_of_pending_items(new_pending_count: int) -> None:
         if not admin_group:
             return
         members = user_group_members_repo().list_members_for_group(admin_group["id"])
+        event_key = f"corporate_memory_pending:{datetime.now(timezone.utc).isoformat()}"
         message = (
             "1 new knowledge item awaiting review"
             if new_pending_count == 1
@@ -792,6 +793,8 @@ def _notify_admins_of_pending_items(new_pending_count: int) -> None:
                         "message": message,
                         "new_pending_count": new_pending_count,
                         "url": "/admin/corporate-memory",
+                        "body": message,
+                        "event_key": event_key,
                     },
                 )
             except Exception:

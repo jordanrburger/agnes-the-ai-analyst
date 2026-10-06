@@ -9,7 +9,6 @@ from tests.remote._ui import (
     ANALYST,
     ANON,
     BLOCKING_IMPACTS,
-    HSCROLL_TOLERANCE_PX,
     KNOWN_AXE,
     PAGES,
     PageAudit,
@@ -17,6 +16,7 @@ from tests.remote._ui import (
     UiRunner,
     UiSetupError,
     create_admin_persona,
+    hscroll_message,
     load_axe_source,
     matrix_id,
     page_matrix,
@@ -94,10 +94,10 @@ def test_no_failed_requests(audit: PageAudit):
 
 
 @pytest.mark.parametrize("audit", MATRIX, ids=MATRIX_IDS, indirect=True)
-def test_no_horizontal_scroll(audit: PageAudit):
+def test_no_horizontal_scroll(audit: PageAudit, remote_config):
     hscroll = audit.hscroll
     assert hscroll is not None, "UI: horizontal scroll width was not measured"
-    assert hscroll <= HSCROLL_TOLERANCE_PX, f"UI: the page scrolls {hscroll}px sideways"
+    assert hscroll <= remote_config.ui_hscroll_tolerance_px, hscroll_message(audit, remote_config.ui_hscroll_offenders)
 
 
 @pytest.mark.parametrize("audit", MATRIX, ids=MATRIX_IDS, indirect=True)

@@ -42,7 +42,7 @@ def test_long_answer_turn_completes(analyst_a, remote_config):
                 except (TypeError, json.JSONDecodeError):
                     continue
                 frames.append(frame)
-                if not sent and frame.get("type") == "runner_ready":
+                if not sent and frame.get("type") == "ready":
                     ws.send(
                         json.dumps(
                             {
@@ -60,7 +60,7 @@ def test_long_answer_turn_completes(analyst_a, remote_config):
     types = [f.get("type") for f in frames]
     errors = [{k: f.get(k) for k in ("kind", "message")} for f in frames if f.get("type") == "error"]
     answer = next((f.get("content") or "" for f in reversed(frames) if f.get("type") == "assistant_message"), "")
-    assert "runner_ready" in types, f"C4-001: the chat runner never became ready; frame_types={sorted(set(types))}"
+    assert "ready" in types, f"C4-001: the chat session never became ready; frame_types={sorted(set(types))}"
     assert "done" in types, f"C4-001: the turn did not finish within {remote_config.stream_timeout_s}s"
     completed = not errors and EXPECTED_TAIL in answer.lower()
     assert completed, (
