@@ -91,6 +91,7 @@ default turn, which names the others.
 | `wall`             | six CONSECUTIVE calls, three failing, before the first sentence — the #1974 shape: the tool-call group, the failure diagnosis on the header line, and an internal endpoint that must stay text |
 | `table`            | a 400-row result, to see the preview cap and the "show all rows" route |
 | `fail`             | a tool that fails with `tool-output-error` — red card, its error on the header line |
+| `notconnected`     | a tool that fails because the person has not connected their own account to a per-person connection — the failed step carries a **Connect …** link to `/me/connections` |
 | `approval`         | a `tool-approval-request`; the turn blocks until you Allow or Deny |
 | `askuser`          | an `AskUserQuestion` round-trip — the engine parks it on the approval channel and the provider must draw a QUESTION card, not an approval card (#2151); the turn resumes on your answer and ends with a `builder_patch` trailer |
 | `builder`          | the agent builder's turn shape: prose, then the `builder_patch` trailer, then `next_actions`, split across deltas — type it on `/agents` to watch the configuration panel fill in from a streamed reply |

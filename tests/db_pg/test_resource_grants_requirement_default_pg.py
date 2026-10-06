@@ -119,6 +119,10 @@ def test_cutover_from_a_pre_0206_source_carries_a_null_tier_as_available(pg_engi
     source = sa.create_engine(source_url)
     try:
         command.upgrade(_alembic_config(source_url.render_as_string(hide_password=False)), BEFORE_REVISION)
+        import src.models  # noqa: F401
+        from src.db_pg import Base
+
+        Base.metadata.create_all(source, checkfirst=True)
         with source.begin() as conn:
             conn.execute(
                 sa.text(
