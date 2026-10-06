@@ -609,23 +609,27 @@ NOT replay an already-doomed item under either rule — only `force_reprocess`
 does — so a plain "Retry failed" click never re-burns hours replaying the
 same doomed documents; combine it with "Re-process everything" to force them.
 
-**One stuck step fails one document, never the shard
+**A download that never finishes fails one document, never the shard
 (`extraction.crawler.item_timeout_s`).** The per-item time bound used to cover
-only the conversion child, so a download that kept trickling bytes, or an
-ingest blocked on the database or the object store, held its item forever: the
-shard sat on a single file for hours with no checkpoint while its job kept
+only the conversion child, and the download's own 120 s timeout applies per
+read, so a response that kept trickling bytes held its item forever: the shard
+sat on a single file for hours with no checkpoint while its job kept
 heartbeating, the parent run could never finalize, and a webhook-triggered
 crawl was refused as long as that run stayed open. The same setting now also
-caps the whole per-item path (download, hash, convert, anonymize, ingest). The
-ceiling is `item_timeout_s` plus the size-scaled conversion budget
-(`item_timeout_s` + 20 s per MB, capped at 30 minutes), so a large document
-still gets the conversion time it needs; when it expires the item is counted
-as an error with reason `item_timeout`, queued in the retry backlog with
-`error_class: timeout` (so three timeouts against an unchanged cTag make it
-doomed, per the rule above), and the shard moves on and checkpoints. The step
-that was running is abandoned rather than interrupted, since a blocked thread
-cannot be cancelled. `0` disables the bound and restores the old behaviour,
-including running the ingest on the crawl's own thread at concurrency 1.
+caps each item's whole download, retries and backoff included, at the
+size-scaled conversion budget (`item_timeout_s` + 20 s per MB, capped at
+30 minutes). When it expires the download is cancelled and its temp file
+removed, the item is counted as a `download_failed` error and stays in the
+retry backlog with `error_class: download_error` (which never becomes doomed),
+and the shard moves on and checkpoints. `0` disables the bound.
+
+The bound stops at the download on purpose. Hashing, conversion, anonymization
+and ingest run synchronously, on a worker thread or on the crawl's own thread
+at concurrency 1, and a thread cannot be cancelled, only abandoned. An
+abandoned thread would keep its conversion slot's pipe, could still write a
+document after a later delete of the same item, and would leave a delete
+unconfirmed while the delta cursor moved past it. Conversion keeps its own
+bound, the child-process kill described above.
 
 **A resync or an admin-requested backlog replay is consumed once per job,
 not once per byte-identical payload.** A worker recreated mid-run reclaims
