@@ -458,6 +458,23 @@ def test_the_agent_owner_driving_a_grantees_session_marks_it_foreign(env, monkey
     assert by_pat == []
 
 
+def test_the_agent_owner_driving_a_grantees_session_made_private_meanwhile_is_refused(env, monkeypatch):
+    from app.api import agent_sessions
+    from src.source_access.refusals import SourceAccessRefusal
+
+    session_id, _grantee_token = _grantee_session(env, monkeypatch)
+
+    def _refuse(sid):
+        raise SourceAccessRefusal("session_private", session_id=sid)
+
+    monkeypatch.setattr(agent_sessions, "mark_driven_by_foreign_principal", _refuse)
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/messages", json={"input": "hi"}, headers=_auth(env["owner_token"])
+    )
+    assert r.status_code == 403, r.text
+    assert "session_private" in r.text
+
+
 def test_the_owner_driving_their_own_session_stays_a_person(env, monkeypatch):
     from app.api import agent_sessions
 
@@ -570,18 +587,26 @@ def test_the_owner_driving_a_session_of_a_same_email_case_variant_is_foreign(env
     assert foreign == [session_id]
 
 
-def test_mark_driven_by_foreign_principal_escalates_through_the_repository(monkeypatch):
+@pytest.mark.parametrize("admitted", [True, False])
+def test_mark_driven_by_foreign_principal_escalates_through_the_repository(monkeypatch, admitted):
+    from src.source_access.refusals import SourceAccessRefusal
+
     calls: list[tuple] = []
 
     class _Repo:
-        def escalate_origin(self, session_id, origin, *, keep):
-            calls.append((session_id, origin, keep))
-            return True
+        def escalate_origin(self, session_id, origin, *, keep, unless_private=False):
+            calls.append((session_id, origin, keep, unless_private))
+            return admitted
 
     monkeypatch.setattr("src.repositories.chat_session_repo", lambda: _Repo())
-    so.mark_driven_by_foreign_principal("s1")
-    [(sid, origin, keep)] = calls
-    assert (sid, origin) == ("s1", "foreign_driver")
+    if admitted:
+        so.mark_driven_by_foreign_principal("s1")
+    else:
+        with pytest.raises(SourceAccessRefusal) as exc:
+            so.mark_driven_by_foreign_principal("s1", "u1")
+        assert exc.value.reason == "session_private"
+    [(sid, origin, keep, unless_private)] = calls
+    assert (sid, origin, unless_private) == ("s1", "foreign_driver", True)
     assert set(keep) == so.REFUSED_ORIGINS
     assert "foreign_driver" in so.ORIGINS
 

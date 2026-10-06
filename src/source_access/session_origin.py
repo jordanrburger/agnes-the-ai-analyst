@@ -160,8 +160,13 @@ def mark_driven_by_agent_pat(session_id: str) -> None:
     _escalate(session_id, "agent_pat")
 
 
-def mark_driven_by_foreign_principal(session_id: str) -> None:
-    _escalate(session_id, "foreign_driver")
+def mark_driven_by_foreign_principal(session_id: str, user_id: str | None = None) -> None:
+    from src.repositories import chat_session_repo
+
+    if not chat_session_repo().escalate_origin(
+        session_id, "foreign_driver", keep=tuple(sorted(REFUSED_ORIGINS)), unless_private=True
+    ):
+        raise SourceAccessRefusal("session_private", user_id=user_id, session_id=session_id)
 
 
 def _escalate(session_id: str, origin: str) -> None:

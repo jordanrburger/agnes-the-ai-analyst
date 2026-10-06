@@ -99,6 +99,7 @@ from src.repositories import (
 )
 from src.session_purge import PurgeReport, purge_chat_sessions
 from src.source_access import session_audience
+from src.source_access.refusals import SourceAccessRefusal
 from src.source_access.session_origin import mark_driven_by_foreign_principal, origin_for_request
 
 logger = logging.getLogger(__name__)
@@ -3737,7 +3738,11 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     if composed is None:
                         continue
                     if drives_for_someone_else:
-                        await asyncio.to_thread(mark_driven_by_foreign_principal, session_id)
+                        try:
+                            await asyncio.to_thread(mark_driven_by_foreign_principal, session_id)
+                        except SourceAccessRefusal:
+                            await ws.close(code=4403, reason="session_private")
+                            return
                     await _deliver_user_msg(
                         ws, mgr, session_id, composed, sender_email=participant_email, client_msg_id=client_msg_id
                     )

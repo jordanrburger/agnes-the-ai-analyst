@@ -511,10 +511,12 @@ class ChatRepository:
                 pass  # no such table on this backend
             return bool(self._conn.execute(parent_sql, [chat_id]).fetchall())
 
-    def escalate_origin(self, chat_id: str, origin: str, *, keep: tuple[str, ...]) -> bool:
+    def escalate_origin(
+        self, chat_id: str, origin: str, *, keep: tuple[str, ...], unless_private: bool = False
+    ) -> bool:
         if self._sessions_pg is not None:
-            return self._sessions_pg.escalate_origin(chat_id, origin, keep=keep)
-        return False
+            return self._sessions_pg.escalate_origin(chat_id, origin, keep=keep, unless_private=unless_private)
+        return unless_private
 
     def claim_private(
         self,

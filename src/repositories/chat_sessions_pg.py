@@ -482,7 +482,11 @@ class ChatSessionPgRepository:
             )
         return True
 
-    def escalate_origin(self, chat_id: str, origin: str, *, keep: tuple[str, ...]) -> bool:
+    def escalate_origin(
+        self, chat_id: str, origin: str, *, keep: tuple[str, ...], unless_private: bool = False
+    ) -> bool:
+        if unless_private:
+            return self._escalate_unless_private(chat_id, origin, keep=keep)
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
@@ -492,6 +496,23 @@ class ChatSessionPgRepository:
                 {"origin": origin, "id": chat_id, "keep": list(keep)},
             )
             return (result.rowcount or 0) > 0
+
+    def _escalate_unless_private(self, chat_id: str, origin: str, *, keep: tuple[str, ...]) -> bool:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions SET origin = CASE WHEN origin = ANY(:keep) THEN origin ELSE :origin END "
+                    "WHERE id = :id AND private_since IS NULL RETURNING id"
+                ),
+                {"id": chat_id, "origin": origin, "keep": list(keep)},
+            ).first()
+            if row is not None:
+                return True
+            private = conn.execute(
+                sa.text("SELECT 1 FROM chat_sessions WHERE id = :id AND private_since IS NOT NULL"),
+                {"id": chat_id},
+            ).first()
+        return private is None
 
     @staticmethod
     def _private_eligibility(t: str, *, parent_clause: bool = True) -> str:
