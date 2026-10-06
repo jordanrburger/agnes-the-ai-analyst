@@ -11,7 +11,8 @@
   from then on only the starter can read, drive, share or join it: the agent's
   owner and agent PATs get `404 session_not_found` on `/api/v1/sessions/{id}`
   and its artifacts, invite, join and fork answer `403 session_private`, run
-  history stores no summary of the answer, and the conversation corpus export
+  history stores no summary of the answer and no structured outcome
+  (`response_format`), and the conversation corpus export
   and session facets leave it out. A read in a session that cannot be private
   (shared or co-driven conversations, someone else's shared agent, Slack
   channel threads) is refused `403 session_not_private`; inviting someone into
@@ -25,7 +26,9 @@
   `/api/v1/sessions/{id}` routes, and `GET /api/chat/sessions` leaves the
   private session out of the list.
   A web co-drive participant's turn marks the session `foreign_driver`, as the
-  API drive path does. Audit action `source_access.session_private`. Agent
+  API drive path does; marking a session that became private meanwhile is
+  refused (`403 session_private`, the WebSocket closes `4403
+  session_private`), so a drive racing the first read never runs in it. Audit action `source_access.session_private`. Agent
   memory notebooks and artifacts an agent publishes from the rows can still
   carry them to others and are not refused in this release.
 - **View-as never reads as the viewed-as person.** The view-as actor travels

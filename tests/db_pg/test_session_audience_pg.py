@@ -208,6 +208,59 @@ def test_a_concurrent_invite_and_delegated_read_never_both_win(repo, first):
     assert not (final.origin == "shared" and final.private_since is not None)
 
 
+def test_a_foreign_drive_of_a_private_session_is_refused_and_keeps_it_private(repo):
+    from src.source_access.session_origin import mark_driven_by_foreign_principal
+
+    s = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    _claim(s.id)
+    with pytest.raises(SourceAccessRefusal) as exc:
+        mark_driven_by_foreign_principal(s.id, "u_p")
+    assert exc.value.reason == "session_private"
+    final = repo.get_session(s.id)
+    assert (final.origin, final.private_since is not None) == ("session", True)
+
+
+@pytest.mark.parametrize("first", ["drive", "read"])
+def test_a_concurrent_foreign_drive_and_delegated_read_never_both_win(repo, first):
+    from src.source_access.session_origin import mark_driven_by_foreign_principal
+
+    s = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    outcome: dict[str, str] = {}
+
+    def _drive():
+        try:
+            mark_driven_by_foreign_principal(s.id, "u_p")
+            outcome["drive"] = "won"
+        except SourceAccessRefusal:
+            outcome["drive"] = "refused"
+
+    def _read():
+        try:
+            _claim(s.id)
+            outcome["read"] = "won"
+        except SourceAccessRefusal:
+            outcome["read"] = "refused"
+
+    holder = repo.engine.connect()
+    tx = holder.begin()
+    if first == "drive":
+        holder.execute(sa.text("UPDATE chat_sessions SET origin = 'foreign_driver' WHERE id = :id"), {"id": s.id})
+        racer = threading.Thread(target=_read)
+    else:
+        holder.execute(sa.text("UPDATE chat_sessions SET private_since = now() WHERE id = :id"), {"id": s.id})
+        racer = threading.Thread(target=_drive)
+    racer.start()
+    time.sleep(0.5)
+    assert racer.is_alive()
+    tx.commit()
+    holder.close()
+    racer.join(10)
+    assert not racer.is_alive()
+    assert list(outcome.values()) == ["refused"]
+    final = repo.get_session(s.id)
+    assert not (final.origin == "foreign_driver" and final.private_since is not None)
+
+
 def test_the_corpus_walks_leave_private_sessions_out(repo):
     from datetime import UTC, datetime, timedelta
 
@@ -367,10 +420,45 @@ def test_only_a_claimed_session_withholds_its_run_summary(repo, monkeypatch):
         close_agent_run_for_job(
             {"id": f"job_{sid}", "kind": "agent_response"},
             "completed",
-            result={"answer": "rows: 42", "session_id": sid},
+            result={"answer": "rows: 42", "session_id": sid, "parsed": {"rows": 42}},
         )
 
     assert [c["summary"] for c in calls] == [None, "rows: 42"]
+    assert [c["outcome"] for c in calls] == [None, {"rows": 42}]
+    assert [c["session_id"] for c in calls] == [claimed.id, open_session.id]
+
+
+def test_only_a_claimed_session_withholds_its_sync_run_summary_and_outcome(repo, monkeypatch):
+    from app.api import agent_runtime as runtime
+
+    calls: list[dict] = []
+
+    class FakeRuns:
+        def close_run(self, run_id, status, **kw):
+            calls.append({"status": status, **kw})
+            return True
+
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: FakeRuns())
+    monkeypatch.setattr(runtime, "measured_cost_usd", lambda *a: None)
+    claimed = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    open_session = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    _claim(claimed.id)
+
+    for sid in (claimed.id, open_session.id):
+        runtime._close_sync_run(
+            f"run_{sid}",
+            {"id": "agent_1"},
+            {"answer": "rows: 42", "chat_id": sid},
+            {"input": 1, "output": 2},
+            200,
+            {},
+            outcome={"rows": 42},
+        )
+
+    assert [c["status"] for c in calls] == ["succeeded", "succeeded"]
+    assert [c["summary"] for c in calls] == [None, "rows: 42"]
+    assert [c["outcome"] for c in calls] == [None, {"rows": 42}]
+    assert [c["tokens_input"] for c in calls] == [1, 1]
 
 
 def test_a_read_refused_for_a_missing_credential_leaves_the_session_shareable(repo, pg_engine, monkeypatch):

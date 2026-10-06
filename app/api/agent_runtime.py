@@ -658,17 +658,16 @@ def _close_sync_run(
     if terminal_status is not None:
         status, attention_reason = terminal_status, None
     attention_tool = unattended_denied_tool(run_result, status)
+    private = session_audience.is_private(run_result.get("chat_id"))
     _run_repo_best_effort(
         "close_run",
         close_run_with_outcome_fallback,
         agent_runs_repo().close_run,
         run_id,
         status,
-        summary=summarize_answer(run_result.get("answer"))
-        if ok and not session_audience.is_private(run_result.get("chat_id"))
-        else None,
+        summary=summarize_answer(run_result.get("answer")) if ok and not private else None,
         session_id=run_result.get("chat_id"),
-        outcome=outcome,
+        outcome=None if private else outcome,
         attention_reason=attention_reason,
         attention_tool=attention_tool,
         error_code=None if ok else str(result_body.get("code") or "response_not_returned"),

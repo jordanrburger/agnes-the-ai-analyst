@@ -291,13 +291,14 @@ def close_agent_run_for_job(
         attention_tool = unattended_denied_tool(result, run_status)
 
         cost = measured_cost_usd((job.get("payload_json") or {}).get("agent_id"), session_id)
+        private = session_audience.is_private(session_id)
         closed = close_run_with_outcome_fallback(
             repo.close_by_job_id,
             job["id"],
             run_status,
-            summary=None if session_audience.is_private(session_id) else summarize_answer(result.get("answer")),
+            summary=None if private else summarize_answer(result.get("answer")),
             session_id=session_id,
-            outcome=outcome,
+            outcome=None if private else outcome,
             attention_reason=attention_reason,
             attention_tool=attention_tool,
             error_code=error_code,
