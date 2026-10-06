@@ -160,18 +160,6 @@
       "shared": []
     },
     {
-      "route": "/admin/agents",
-      "heads": {
-        "jinja": [
-          "app/web/templates/admin_agents.html",
-          "app/web/static/js/filter_toolbar.js",
-          "app/web/static/css/filter_toolbar.css"
-        ],
-        "react": ["web/src/routes/admin/agents.tsx", "web/src/features/admin-agents/"]
-      },
-      "shared": []
-    },
-    {
       "route": "/admin/studio",
       "heads": {
         "jinja": ["app/web/templates/admin_studio_index.html"],
