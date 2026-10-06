@@ -68,11 +68,12 @@ def test_a_cutover_from_a_source_without_the_columns_copies_and_verifies(pg_engi
     from alembic import command
 
     from scripts.db_state_migrator import alembic_upgrade_head, copy_pg_to_pg, verify_pg_row_counts
+    from src.sql_ident import quote_ident
 
     source_db = f"src_{uuid.uuid4().hex[:12]}"
     admin = pg_engine.execution_options(isolation_level="AUTOCOMMIT")
     with admin.connect() as conn:
-        conn.execute(sa.text(f'CREATE DATABASE "{source_db}"'))
+        conn.execute(sa.text(f"CREATE DATABASE {quote_ident(source_db)}"))
     source_url = pg_engine.url.set(database=source_db)
     source = sa.create_engine(source_url)
     try:
@@ -91,4 +92,4 @@ def test_a_cutover_from_a_source_without_the_columns_copies_and_verifies(pg_engi
     finally:
         source.dispose()
         with admin.connect() as conn:
-            conn.execute(sa.text(f'DROP DATABASE IF EXISTS "{source_db}" WITH (FORCE)'))
+            conn.execute(sa.text(f"DROP DATABASE IF EXISTS {quote_ident(source_db)} WITH (FORCE)"))
