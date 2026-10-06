@@ -20,13 +20,17 @@ completes.
 
 ## Editing a mandate
 
-`agnes wallet mandate update <id>` changes the task, amount, per-purchase cap
-or expiry of an active mandate, with the same person-only token as create. It
-is being added alongside the web builder's Edit action; if the command is not
-in the user's CLI yet, revoke and create again, or use the web builder. A
-purchase signed before the edit is unaffected. After a task edit the next
-purchase is checked against the new task. Describe this to the user; do not
-run it for them.
+`agnes wallet mandate update <id> [--task ...] [--amount ...] [--cap ... | --no-cap]
+[--expires-in-days N] [--expected-revision N]` changes the task, amount,
+per-purchase cap or expiry of an active mandate, with the same person-only token
+as create; the web builder's Edit action does the same. A purchase signed before
+the edit is unaffected, and the next purchase is checked against the new task.
+The server refuses an edit when the mandate changed since it was read
+(`mandate_revision_conflict`: reload and edit again), when a purchase on it is
+being paid (`purchase_in_flight`: retry in a moment), when the new amount is
+below what is already spent or on its way to being paid (`amount_below_usage`),
+and when the task is interface text rather than a task (`task_is_placeholder`).
+Describe this to the user; do not run it for them.
 
 ## Writing a good task
 

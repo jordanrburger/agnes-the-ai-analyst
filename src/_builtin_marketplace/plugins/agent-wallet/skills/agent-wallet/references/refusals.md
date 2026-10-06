@@ -19,8 +19,8 @@ in `error` (`refusal` inside a purchase outcome).
 | `purchase_released` | This key's purchase was released before payment | Retry with a new idempotency key |
 | `intent_rejected` | The purchase check found the purchase does not fit the mandate's task | Say what the task covers; ask the person to edit the task (`agnes wallet mandate update`) or buy something it covers |
 | `intent_check_unavailable` | The purchase check could not run, so it fails closed | Retry later |
-| `mandate_task_not_actionable` | The mandate's task authorizes nothing (a label or a question) | Ask the person to rewrite the task (web builder, or edit/revoke and create) |
-| `mandate_changed` | The mandate was edited while this purchase was being checked | Read `wallet_status` again and repeat the purchase |
+| `mandate_task_not_actionable` | The mandate's task authorizes nothing (a label or a question) | Ask the person to rewrite the task (web builder, or `agnes wallet mandate update <id> --task ...`) |
+| `mandate_changed` | The mandate was edited while this purchase was being checked | Nothing was paid; read `wallet_status` again and repeat the purchase |
 | `request_too_large`, `idempotency_conflict` | Over the size limit, or the key was reused with a different request | Shrink the request or use a new key |
 | `discovery_unavailable` | The service catalog is not synced yet | Use a URL you already know, or try later |
 | `use_buy_access` | The URL is sold as prepaid access | Use `wallet_buy_access` |

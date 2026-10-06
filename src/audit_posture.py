@@ -2568,6 +2568,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "wallet_access_overview": "wallet.access.finance.read",
     "wallet_paid_fetch": "wallet.purchase",
     "wallet_status": "wallet.status.read",
+    "wallet_my_purchases": "wallet.history.read",
     "wallet_discover": "wallet.discover.read",
     "wallet_buy_access": "wallet.access.buy",
     "wallet_access_list": "wallet.access.read",

@@ -77,6 +77,7 @@ def _buy(env, user="owner1", agent="ag_a", amount=USD, settle=True, sign=True, u
         funding_user_id=user,
         idempotency_key=uuid.uuid4().hex,
         amount=amount,
+        expected_mandate_revision=None,
         fields={
             "method": "GET",
             "url": url,
