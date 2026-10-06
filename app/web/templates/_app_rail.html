@@ -206,7 +206,7 @@
     </div>
 
     <button type="button" class="rail-collapse-toggle{% if can_notifications and notifications_unread_count %} has-unread{% endif %}" id="rail-collapse-toggle"
-            aria-expanded="false" aria-controls="rail-collapsible" aria-label="Menu">
+            aria-expanded="false" aria-controls="rail-collapsible" aria-label="Menu{% if can_notifications and notifications_unread_count %} — unread notifications{% endif %}">
         <svg class="rail-collapse-toggle-open" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
         <svg class="rail-collapse-toggle-close" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
     </button>
@@ -1159,6 +1159,7 @@
 {% if can_mcp_connector_ui %}{{ _sp('Connect editor', '/mcp-connect', 'Account', 'mcp token editor') }}{% endif %}
 {% if can_artifacts %}{{ _sp('My watches', '/me/artifact-watches', 'Account', 'notifications following subscriptions') }}{% endif %}
 {% if can_notifications %}{{ _sp('Notifications', '/notifications', 'Account', 'inbox alerts mentions access requests shares unread') }}{% endif %}
+{% if can_user_memory %}{{ _sp('What Agnes remembers', '/me/memories', 'Account', 'memory facts about me remembered') }}{% endif %}
 {{ _sp('Take ' ~ instance_brand_short ~ ' to your tools', '/how-it-works#connect', 'Help', 'mcp cli claude code connect integrate') }}
 {{ _sp('How ' ~ instance_brand_short ~ ' works', '/how-it-works', 'Help', 'tour guide onboarding') }}
 {{ _sp('Documentation', '/documentation', 'Help', 'help docs guide manual') }}

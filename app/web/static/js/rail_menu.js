@@ -455,7 +455,7 @@
       if (open) document.documentElement.style.setProperty("--rail-bar-h", rail.offsetHeight + "px");
       rail.classList.toggle("is-nav-open", open);
       toggle.setAttribute("aria-expanded", open ? "true" : "false");
-      toggle.setAttribute("aria-label", open ? "Close menu" : "Menu");
+      toggle.setAttribute("aria-label", open ? "Close menu" : toggle.classList.contains("has-unread") ? "Menu — unread notifications" : "Menu");
       if (!open) closeAll();
     }
     var onWidthChange = function (e) {

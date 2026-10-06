@@ -93,6 +93,7 @@ def test_the_bell_sits_in_the_account_row_between_the_name_and_help(seeded_app, 
     assert account.index('id="userMenu"') < account.index('id="nav-notifications"') < account.index('id="railHelpMenu"')
     assert "nav-notifications" not in rail.split('class="rail-foot"', 1)[0], "the bell is not a row in the main list"
     assert 'class="rail-collapse-toggle has-unread"' in rail, "the closed phone bar shows that something is unread"
+    assert 'aria-label="Menu — unread notifications"' in rail, "screen readers hear the dot too"
 
     monkeypatch.setattr(router_mod, "_notifications_unread_count", lambda user: 0)
     quiet = seeded_app["client"].get("/dashboard", headers=_auth(seeded_app["analyst_token"])).text
