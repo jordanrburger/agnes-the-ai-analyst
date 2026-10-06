@@ -7,7 +7,7 @@ import pytest
 
 pytest.importorskip("mcp", reason="mcp package not installed")
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES, register_foundation_tools
 
@@ -24,7 +24,7 @@ _BODY = [
 
 
 def _tool():
-    mcp = FastMCP("test")
+    mcp = MCPServer("test")
     register_foundation_tools(mcp, base_url="http://internal", headers_fn=lambda: {"Authorization": "Bearer tok"})
     return mcp._tool_manager.get_tool("source_credentials_status")
 
