@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 
 import pytest
@@ -94,3 +95,53 @@ def test_grant_created_without_a_requirement_reaches_the_members_stack(seeded_ap
     resolver = StackResolver()
     assert {e.id for e in resolver.browse("analyst1", ResourceType.DATA_PACKAGE)} >= {created, ensured}
     assert {e.id for e in resolver.stack("analyst1", ResourceType.DATA_PACKAGE)} >= {created, ensured}
+
+
+def test_substitute_default_materialises_a_string_literal():
+    from scripts.migrate_duckdb_to_pg.tasks import _substitute_default
+
+    assert _substitute_default(None, "'available'") == "available"
+    assert _substitute_default(None, "'available'::character varying") == "available"
+    assert _substitute_default(None, "'it''s'") == "it's"
+    assert _substitute_default("required", "'available'") == "required"
+
+
+def test_cutover_from_a_pre_0206_source_carries_a_null_tier_as_available(pg_engine):
+    from alembic import command
+
+    from scripts.db_state_migrator import alembic_upgrade_head, copy_pg_to_pg
+
+    source_db = f"src_{uuid.uuid4().hex[:12]}"
+    admin = pg_engine.execution_options(isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        conn.execute(sa.text(f'CREATE DATABASE "{source_db}"'))
+    source_url = pg_engine.url.set(database=source_db)
+    source = sa.create_engine(source_url)
+    try:
+        command.upgrade(_alembic_config(source_url.render_as_string(hide_password=False)), BEFORE_REVISION)
+        with source.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO user_groups (id, name, is_system, created_by) VALUES ('g1', 'Team', FALSE, 'a')"
+                )
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO resource_grants (id, group_id, resource_type, resource_id) "
+                    "VALUES ('r-null', 'g1', 'marketplace_plugin', 'mkt/one')"
+                )
+            )
+
+        target_url = pg_engine.url.render_as_string(hide_password=False)
+        alembic_upgrade_head(target_url)
+        copy_pg_to_pg(source_url.render_as_string(hide_password=False), target_url)
+
+        with pg_engine.connect() as conn:
+            assert (
+                conn.execute(sa.text("SELECT requirement FROM resource_grants WHERE id = 'r-null'")).scalar()
+                == "available"
+            )
+    finally:
+        source.dispose()
+        with admin.connect() as conn:
+            conn.execute(sa.text(f'DROP DATABASE IF EXISTS "{source_db}" WITH (FORCE)'))
