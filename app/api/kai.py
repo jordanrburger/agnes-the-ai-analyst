@@ -823,11 +823,7 @@ def _mint_mcp_access_token(session_id: str) -> str:
     already exercises with the identical token. The same narrowed path is
     taken for an all-'all' agent whose session user is NOT its owner (a
     Slack channel binding: the mentioner), mirroring ``_mint_identity_jwt``'s
-    owner-mismatch branch. One shape this transport cannot express remains:
-    dynamic passthrough tools whose source is ``scope='per_user'`` resolve
-    the caller off the JWT's ``sub``, which an agent-session token
-    deliberately does not carry — those fail closed for agent sessions, as
-    they do for every restricted principal on the streamable surface.
+    owner-mismatch branch.
 
     **A co-session is still refused, not resolved to the owner.** Its live
     participant grant-intersection has an equivalent token
