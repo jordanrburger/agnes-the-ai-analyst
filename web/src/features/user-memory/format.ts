@@ -13,7 +13,7 @@ export function budgetLine(active: MemoryRow[]): string {
   const noun = active.length === 1 ? 'note' : 'notes'
   return (
     `${active.length} ${noun} · ${chars.toLocaleString('en')} of 24 000 characters used. ` +
-    'When the limit is reached, the oldest notes stop being loaded.'
+    'When the limit is reached, notes that no longer fit stop being loaded.'
   )
 }
 

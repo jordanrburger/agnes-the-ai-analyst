@@ -247,6 +247,44 @@ describe('UserMemoriesPage', () => {
     expect(await (await group('Active')).findByText('Reports in CZK')).toBeInTheDocument()
   })
 
+  it('keeps a note typed while the previous one was being added', async () => {
+    const user = userEvent.setup()
+    let release: () => void = () => undefined
+    mount({
+      overrides: {
+        [`POST ${MEMORIES}`]: async (req) => {
+          const body = (await req.json()) as { content: string }
+          await new Promise<void>((resolve) => {
+            release = resolve
+          })
+          return json(note('m-new', 'active', body.content), 201)
+        },
+      },
+    })
+    const box = await screen.findByRole('textbox', { name: 'Add a note' })
+    await user.type(box, 'Use CZK')
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+    await user.clear(box)
+    await user.type(box, 'Prefer weekly reports')
+    release()
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === 'GET' && c.path === MEMORIES).length).toBeGreaterThan(
+        1,
+      ),
+    )
+    expect(box).toHaveValue('Prefer weekly reports')
+  })
+
+  it('says notes are kept without asking when the agent saves them automatically', async () => {
+    mount({ mode: 'auto' })
+    expect(
+      await screen.findByText(
+        'Agnes keeps notes about you during a conversation without asking. You can edit or remove them below.',
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('counts only active notes in the footer', async () => {
     mount({
       rows: [
@@ -258,7 +296,7 @@ describe('UserMemoriesPage', () => {
     })
     expect(
       await screen.findByText(
-        '2 notes · 12 of 24 000 characters used. When the limit is reached, the oldest notes stop being loaded.',
+        '2 notes · 12 of 24 000 characters used. When the limit is reached, notes that no longer fit stop being loaded.',
       ),
     ).toBeInTheDocument()
   })
@@ -333,7 +371,13 @@ describe('UserMemoriesPage', () => {
         data: [{ id: 'shared', is_default: true, owner_user_id: '2', memory_write_mode: 'auto' }],
       },
     })
-    expect(await screen.findByText(/Nothing remembered yet/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Agnes starts remembering after your first conversation/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Start a conversation' })).toHaveAttribute(
+      'href',
+      '/chat',
+    )
     expect(screen.queryByRole('switch', { name: 'Remember things about me' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Add' })).toBeNull()
     expect(calls.filter((c) => c.method === 'POST' || c.method === 'PUT')).toEqual([])

@@ -12,7 +12,7 @@ import {
 import { BudgetLine, noteColumns } from '../../features/user-memory/columns'
 import { EditNoteDialog } from '../../features/user-memory/EditNoteDialog'
 import { budgetLine, failureText } from '../../features/user-memory/format'
-import { MemoryControls } from '../../features/user-memory/MemoryControls'
+import { MemoryControls, StartConversationLink } from '../../features/user-memory/MemoryControls'
 import {
   ConfirmAction,
   IndexPage,
@@ -24,6 +24,9 @@ import {
 } from '../../patterns'
 
 const KEY = ['user-memory'] as const
+
+const NO_AGENT_TEXT =
+  'Agnes starts remembering after your first conversation. Come back here afterwards to add notes or turn this off.'
 
 const EMPTY_TEXT =
   'Nothing remembered yet. Notes Agnes suggests in your conversations, and notes you add, appear here.'
@@ -134,7 +137,7 @@ function UserMemoriesRoute() {
   ) : agent.isError ? (
     <StateView state="failed" message={'Failed to load: ' + failureText(agent.error)} />
   ) : !agent.data ? (
-    <StateView state="empty" message={EMPTY_TEXT} />
+    <StateView state="empty" message={NO_AGENT_TEXT} action={<StartConversationLink />} />
   ) : (
     <>
       {pending.length > 0 && (
@@ -172,6 +175,7 @@ function UserMemoriesRoute() {
         agent.data ? (
           <MemoryControls
             remembering={(agent.data.memory_write_mode ?? 'propose') !== 'off'}
+            automatic={agent.data.memory_write_mode === 'auto'}
             savingSetting={setMode.isPending}
             onRememberingChange={(on) => setMode.mutate(on ? 'propose' : 'off')}
             adding={add.isPending}
@@ -181,7 +185,7 @@ function UserMemoriesRoute() {
       }
       notice={
         overBudget ? (
-          <Note tone="warn">Some older notes are over the limit and are not loaded.</Note>
+          <Note tone="warn">Some notes are over the limit and are not loaded.</Note>
         ) : undefined
       }
       sections={sections}

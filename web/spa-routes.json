@@ -208,7 +208,8 @@
       "title": "What Agnes remembers about you",
       "chrome": "app",
       "guard": "chat_user_memory",
-      "admin": false
+      "admin": false,
+      "private": true
     },
     {
       "path": "/connections/{source_id}",

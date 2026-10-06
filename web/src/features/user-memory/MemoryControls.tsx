@@ -3,9 +3,12 @@ import { useId, useState } from 'react'
 
 const ON_TEXT = 'Agnes may suggest notes during a conversation. Nothing is kept until you save it.'
 const OFF_TEXT = "Agnes won't suggest notes or use the ones below."
+const AUTO_TEXT =
+  'Agnes keeps notes about you during a conversation without asking. You can edit or remove them below.'
 
 export interface MemoryControlsProps {
   remembering: boolean
+  automatic: boolean
   savingSetting: boolean
   onRememberingChange: (on: boolean) => void
   adding: boolean
@@ -14,6 +17,7 @@ export interface MemoryControlsProps {
 
 export function MemoryControls({
   remembering,
+  automatic,
   savingSetting,
   onRememberingChange,
   adding,
@@ -26,8 +30,9 @@ export function MemoryControls({
 
   const submit = () => {
     if (text === '' || adding) return
-    onAdd(text).then(
-      () => setDraft(''),
+    const submitted = text
+    onAdd(submitted).then(
+      () => setDraft((current) => (current.trim() === submitted ? '' : current)),
       () => undefined,
     )
   }
@@ -47,7 +52,9 @@ export function MemoryControls({
           <Label htmlFor={switchId}>Remember things about me</Label>
           <span className="tw:text-sm tw:text-muted-foreground">{remembering ? 'On' : 'Off'}</span>
         </div>
-        <p className="tw:text-sm tw:text-muted-foreground">{remembering ? ON_TEXT : OFF_TEXT}</p>
+        <p className="tw:text-sm tw:text-muted-foreground">
+          {remembering ? (automatic ? AUTO_TEXT : ON_TEXT) : OFF_TEXT}
+        </p>
       </div>
       <div className="tw:flex tw:flex-col tw:gap-2">
         <Label htmlFor={noteId}>Add a note</Label>
@@ -72,5 +79,13 @@ export function MemoryControls({
         </div>
       </div>
     </div>
+  )
+}
+
+export function StartConversationLink() {
+  return (
+    <Button asChild variant="primary" size="small">
+      <a href="/chat">Start a conversation</a>
+    </Button>
   )
 }
