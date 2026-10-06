@@ -228,8 +228,6 @@ def _decide_without_refresh(
     if not want.needs_refresh(row):
         return row
     if not row.get("refresh_token"):
-        if want.still_valid(row):
-            return row
         raise SourceAccessRefusal("credential_expired", connection=connection_key, user_id=user_id)
     revoked = _cooldown(key, int(row["generation"]))
     if revoked:

@@ -111,11 +111,14 @@ def test_credential_refusal_propagates_untouched(wired, monkeypatch):
     def _missing(user_id, connection_key="bigquery"):
         raise SourceAccessRefusal("credential_missing", user_id=user_id)
 
+    claims: list[str | None] = []
     monkeypatch.setattr(sa_bq, "get_valid_access_token", _missing)
+    monkeypatch.setattr(sa_bq, "claim_private", lambda session_id, person: claims.append(session_id))
     with pytest.raises(SourceAccessRefusal) as ei:
-        sa_bq.user_bq_access(_user("u1"), session_id=None)
+        sa_bq.user_bq_access(_user("u1"), session_id="s1")
     assert ei.value.reason == "credential_missing"
     assert ei.value.user_id == "u1"
+    assert claims == []
 
 
 def test_unconfigured_bigquery_is_not_configured_error(wired, monkeypatch):

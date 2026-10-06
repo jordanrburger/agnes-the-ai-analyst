@@ -438,14 +438,14 @@ def test_every_delegated_read_names_its_chat_session_explicitly():
         assert any(kw.arg == "session_id" for kw in call.keywords), f"{path}:{call.lineno} omits session_id="
 
 
-def test_the_session_is_claimed_private_before_the_token_is_fetched():
+def test_the_session_is_claimed_private_once_the_token_is_in_hand():
     source = (REPO_ROOT / "connectors/bigquery/delegated.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
     fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "user_bq_access")
     claim = _calls_named(fn, "claim_private")
     token = _calls_named(fn, "get_valid_access_token")
     assert claim and token
-    assert claim[0].lineno < token[0].lineno
+    assert token[0].lineno < claim[0].lineno
     run = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "run_user_query_to_arrow")
     reclaim = _calls_named(run, "claim_private")
     fetch = _calls_named(run, "to_arrow")

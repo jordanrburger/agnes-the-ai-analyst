@@ -8,7 +8,7 @@ import threading
 import time
 from collections.abc import Callable, Coroutine
 from typing import Any, TypeVar
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from authlib.jose import JsonWebKey, JsonWebToken
 
@@ -24,6 +24,7 @@ GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
 GOOGLE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke"
 GOOGLE_OIDC_METADATA_URL = "https://accounts.google.com/.well-known/openid-configuration"
+GOOGLE_JWKS_HOST = "www.googleapis.com"
 GOOGLE_ID_TOKEN_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
 DATA_SCOPE = "https://www.googleapis.com/auth/cloud-platform.read-only"
 DATA_SCOPES = ("openid", "email", DATA_SCOPE)
@@ -134,14 +135,31 @@ def revoke(token: str) -> bool:
     return ok
 
 
+def _is_google_jwks_uri(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError:
+        return False
+    return (
+        parts.scheme == "https"
+        and parts.hostname == GOOGLE_JWKS_HOST
+        and parts.username is None
+        and parts.password is None
+        and port in (None, 443)
+    )
+
+
 def _fetch_google_jwks() -> dict[str, Any]:
     async def call() -> dict[str, Any]:
         async with build_oauth_http_client(timeout=_JWKS_TIMEOUT_SEC) as client:
             metadata = await client.get(GOOGLE_OIDC_METADATA_URL)
             metadata.raise_for_status()
             jwks_uri = metadata.json().get("jwks_uri")
-            if not isinstance(jwks_uri, str) or not jwks_uri.startswith("https://"):
-                raise ValueError("Google's OpenID metadata names no https jwks_uri")
+            if not _is_google_jwks_uri(jwks_uri):
+                raise ValueError("Google's OpenID metadata names no https jwks_uri on Google's key host")
             resp = await client.get(jwks_uri)
             resp.raise_for_status()
             doc = resp.json()

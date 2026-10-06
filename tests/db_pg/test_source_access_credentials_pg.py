@@ -385,10 +385,19 @@ def test_no_refresh_token_and_lapsed_access_token_refuses_expired(env):
     assert google.calls == 0
 
 
-def test_no_refresh_token_but_still_valid_returns_it(env):
+def test_no_refresh_token_that_outlives_the_read_returns_it(env):
+    repo, google, _ = env
+    _save(repo, refresh=None, expires_in=int(credentials.handout_lifetime_s()) + 120)
+    assert credentials.get_valid_access_token("u1", CONN) == ("at-1", 1)
+    assert google.calls == 0
+
+
+def test_no_refresh_token_that_lapses_before_the_read_deadline_refuses_expired(env):
     repo, google, _ = env
     _save(repo, refresh=None, expires_in=30)
-    assert credentials.get_valid_access_token("u1", CONN) == ("at-1", 1)
+    r = _refusal()
+    assert r.reason == "credential_expired"
+    assert "connect_url" in r.to_detail()
     assert google.calls == 0
 
 
