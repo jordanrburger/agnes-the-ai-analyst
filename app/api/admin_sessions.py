@@ -2403,10 +2403,6 @@ def transcript(
             stored_turns = _stored_session_turns(username, session_file)
         if stored_turns is None:
             if exc.status_code == 404 and chat_freshness is not None:
-                # 404 says "this does not exist". When the session store never
-                # answered we cannot say that, so a lookup failure goes out as a
-                # retryable 503 instead — the caller should come back, not go
-                # hunting for a typo in a correct id.
                 status = 503 if chat_freshness.lookup_failed else 404
                 raise HTTPException(
                     status_code=status,
