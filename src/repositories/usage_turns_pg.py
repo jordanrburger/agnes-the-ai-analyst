@@ -52,6 +52,7 @@ _INSERT_COLUMNS: Sequence[str] = (
     "cache_creation_tokens",
     "occurred_at",
     "processor_version",
+    "agent",
 )
 
 #: Defaults for the columns a caller may legitimately not know. They mirror
@@ -69,6 +70,7 @@ _INSERT_DEFAULTS: dict[str, Any] = {
     "cache_creation_tokens": 0,
     "occurred_at": None,
     "processor_version": 0,
+    "agent": None,
 }
 
 #: Rows per INSERT statement. Postgres caps a statement at 65535 bound
@@ -168,6 +170,34 @@ class UsageTurnsPgRepository:
                 },
             ).fetchall()
             inserted = self._insert(conn, kept)
+        return {"inserted": inserted, "removed": len(removed), "elsewhere": sorted(elsewhere)}
+
+    def replace_for_session_file_in(
+        self,
+        conn: sa.Connection,
+        session_file: str,
+        rows: Iterable[dict[str, Any]],
+        *,
+        surface: str,
+        user_id: str | None = None,
+    ) -> dict[str, Any]:
+        materialized = [dict(r) for r in rows]
+        for row in materialized:
+            if row.get("session_file") != session_file or not row.get("turn_uuid"):
+                raise ValueError(f"every row must carry a 'turn_uuid' and session_file={session_file!r}")
+            if row.get("surface", _INSERT_DEFAULTS["surface"]) != surface:
+                raise ValueError(f"every row must be on surface {surface!r}")
+        elsewhere: set[str] = set()
+        if user_id is not None:
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"usage_turns:{user_id}"})
+            elsewhere = self._recorded_elsewhere(
+                conn, session_file, [row["turn_uuid"] for row in materialized], user_id=user_id, surface=surface
+            )
+        removed = conn.execute(
+            sa.text("DELETE FROM usage_turns WHERE session_file = :session_file RETURNING 1"),
+            {"session_file": session_file},
+        ).fetchall()
+        inserted = self._insert(conn, [row for row in materialized if row["turn_uuid"] not in elsewhere])
         return {"inserted": inserted, "removed": len(removed), "elsewhere": sorted(elsewhere)}
 
     def turns_recorded_elsewhere(

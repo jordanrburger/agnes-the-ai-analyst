@@ -118,3 +118,18 @@ def test_the_file_path_writes_exactly_the_golden_rows(pg_instance, tmp_path):
     snapshot = _snapshot(pg_instance)
     assert snapshot["usage_events"] and snapshot["usage_turns"] and len(snapshot["usage_session_summary"]) == 5
     assert snapshot == json.loads(GOLDEN.read_text())
+
+
+def _count(engine, sql: str) -> int:
+    with engine.connect() as conn:
+        return conn.execute(sa.text(sql)).scalar_one()
+
+
+def test_processing_a_file_twice_keeps_every_row_and_sets_no_origin_or_agent(pg_instance, tmp_path):
+    _process_all(tmp_path)
+    first = _snapshot(pg_instance)
+    _process_all(tmp_path)
+    assert _snapshot(pg_instance) == first == json.loads(GOLDEN.read_text())
+    assert _count(pg_instance, "SELECT count(*) FROM usage_session_summary WHERE origin IS NOT NULL") == 0
+    assert _count(pg_instance, "SELECT count(*) FROM usage_turns WHERE agent IS NOT NULL") == 0
+    assert _count(pg_instance, "SELECT count(*) FROM usage_session_summary WHERE username IS NULL") == 0
