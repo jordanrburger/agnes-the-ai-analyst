@@ -25234,6 +25234,11 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "enabled_tool_count": {
+            "default": 0,
+            "title": "Enabled Tool Count",
+            "type": "integer"
+          },
           "env": {
             "additionalProperties": {
               "type": "string"
@@ -25241,6 +25246,11 @@
             "default": {},
             "title": "Env",
             "type": "object"
+          },
+          "has_credential": {
+            "default": false,
+            "title": "Has Credential",
+            "type": "boolean"
           },
           "has_vault_secret": {
             "default": false,

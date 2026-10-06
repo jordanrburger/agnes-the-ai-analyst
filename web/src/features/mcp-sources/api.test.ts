@@ -28,6 +28,46 @@ describe('create', () => {
   })
 })
 
+describe('adoptExistingTool', () => {
+  const TOOL = { name: 'list_issues', description: null, inputSchema: null, readOnly: true }
+
+  function stubTool(existing: Record<string, unknown>) {
+    const calls: { method: string; url: string; body: unknown }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: Request) => {
+        const body = input.method === 'PUT' ? await input.json() : null
+        calls.push({ method: input.method, url: input.url, body })
+        return new Response(JSON.stringify(existing), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }),
+    )
+    return calls
+  }
+
+  it('turns a disabled tool of the same source back on', async () => {
+    const calls = stubTool({ tool_id: 'src__list_issues', source_id: 'src', enabled: false })
+    await mcpSourcesApi(createApiClient('t', 'http://localhost')).adoptExistingTool('src', TOOL)
+    expect(calls.map((c) => c.method)).toEqual(['GET', 'PUT'])
+    expect(calls[1]?.body).toEqual({ enabled: true })
+  })
+
+  it('leaves an enabled tool of the same source alone', async () => {
+    const calls = stubTool({ tool_id: 'src__list_issues', source_id: 'src', enabled: true })
+    await mcpSourcesApi(createApiClient('t', 'http://localhost')).adoptExistingTool('src', TOOL)
+    expect(calls.map((c) => c.method)).toEqual(['GET'])
+  })
+
+  it('refuses a tool that belongs to another source', async () => {
+    stubTool({ tool_id: 'src__list_issues', source_id: 'other', enabled: true })
+    await expect(
+      mcpSourcesApi(createApiClient('t', 'http://localhost')).adoptExistingTool('src', TOOL),
+    ).rejects.toThrow('already registered on another source')
+  })
+})
+
 describe('connectionReason', () => {
   it.each([
     [

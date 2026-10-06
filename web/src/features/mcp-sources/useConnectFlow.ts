@@ -329,6 +329,8 @@ export function useConnectFlow({ client, brand, notify, onChanged, onClose }: Co
         } catch (e) {
           if (stale()) return
           if (e instanceof ApiError && e.status === 409 && e.detail === 'tool_id_exists') {
+            await client.adoptExistingTool(id, tool)
+            if (stale()) return
             attempted += 1
             continue
           }

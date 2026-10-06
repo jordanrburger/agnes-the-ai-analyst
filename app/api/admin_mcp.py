@@ -34,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import os
 import re
 import uuid
 from pathlib import Path
@@ -605,6 +606,8 @@ class MCPSourceSummary(BaseModel):
     vault_secret_updated_at: str | None = None
     url_policy_verdict: UrlPolicyVerdict | None = None
     tool_count: int = 0
+    enabled_tool_count: int = 0
+    has_credential: bool = False
     created_at: str | None = None
     updated_at: str | None = None
     purchased_access_id: str | None = None
@@ -614,12 +617,20 @@ class MCPSourceSummary(BaseModel):
     catalog_icon_name: str | None = None
 
 
+def _has_credential(row: dict[str, Any], *, has_vault_secret: bool) -> bool:
+    if has_vault_secret or (row.get("scope") or "shared") == "per_user":
+        return True
+    env_name = row.get("auth_secret_env")
+    return bool(env_name) and bool(os.environ.get(env_name))
+
+
 def _serialize_source(
     row: dict[str, Any],
     *,
     has_vault_secret: bool = False,
     vault_secret_updated_at: str | None = None,
     tool_count: int = 0,
+    enabled_tool_count: int = 0,
     possible_duplicate: bool = False,
     catalog_match: dict[str, Any] | None = None,
     purchased_access_id: str | None = None,
@@ -653,6 +664,8 @@ def _serialize_source(
         "has_vault_secret": has_vault_secret,
         "vault_secret_updated_at": vault_secret_updated_at,
         "tool_count": tool_count,
+        "enabled_tool_count": enabled_tool_count,
+        "has_credential": _has_credential(row, has_vault_secret=has_vault_secret),
         "possible_duplicate": possible_duplicate,
         "catalog_slug": catalog_match["slug"] if catalog_match else None,
         "catalog_icon_name": catalog_match["name"] if catalog_match else None,
@@ -1096,18 +1109,24 @@ async def list_mcp_sources(
     rows = repo.list_all(enabled_only=enabled_only)
     secrets = shared_secrets_repo()
     tool_counts: dict[str, int] = {}
+    enabled_tool_counts: dict[str, int] = {}
     for t in tool_registry_repo().list_all():
         tool_counts[t["source_id"]] = tool_counts.get(t["source_id"], 0) + 1
+        if t.get("enabled", True):
+            enabled_tool_counts[t["source_id"]] = enabled_tool_counts.get(t["source_id"], 0) + 1
     from src.wallet.access_classify import purchased_access_by_source
 
     purchased = purchased_access_by_source()
     normalized_urls = [mcp_catalog.normalize_endpoint(r.get("url")) for r in rows]
-    dup_counts = Counter(u for u in normalized_urls if u)
+    dup_counts = Counter(
+        u for u in (mcp_catalog.normalize_endpoint(r.get("url")) for r in repo.list_all()) if u
+    )
     return [
         _serialize_source(
             r,
             has_vault_secret=secrets.has(r["id"]),
             tool_count=tool_counts.get(r["id"], 0),
+            enabled_tool_count=enabled_tool_counts.get(r["id"], 0),
             possible_duplicate=dup_counts.get(normalized_urls[i], 0) > 1,
             catalog_match=mcp_catalog.match_catalog_entry(r.get("url")),
             purchased_access_id=purchased.get(r["id"]),
@@ -1150,6 +1169,7 @@ async def get_mcp_source(
         has_vault_secret=secrets.has(source_id),
         vault_secret_updated_at=secrets.get_updated_at(source_id),
         tool_count=len(tools),
+        enabled_tool_count=sum(1 for t in tools if t.get("enabled", True)),
         possible_duplicate=possible_duplicate,
         catalog_match=mcp_catalog.match_catalog_entry(src.get("url")),
         purchased_access_id=purchased_access_by_source().get(source_id),
@@ -1414,11 +1434,13 @@ async def update_mcp_source(
         },
         params_before={"before": before},
     )
+    fresh_tools = tool_registry_repo().list_for_source(source_id) if fresh else []
     return (
         _serialize_source(
             fresh,
             has_vault_secret=shared_secrets_repo().has(source_id),
-            tool_count=len(tool_registry_repo().list_for_source(source_id)),
+            tool_count=len(fresh_tools),
+            enabled_tool_count=sum(1 for t in fresh_tools if t.get("enabled", True)),
         )
         if fresh
         else {"id": source_id}
