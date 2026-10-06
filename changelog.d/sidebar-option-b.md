@@ -92,6 +92,15 @@
   chat page.
 
 ### Fixed
+- Pinning, renaming or archiving a chat from the sidebar while **Chats** is
+  open now updates that page's list too, instead of only after a reload.
+- After pinning, renaming or archiving from a chat's ⋮ menu, keyboard focus
+  returns to that chat's menu button (or the **Chats** heading when the chat
+  left the list) instead of being lost.
+- On phones and tablets the top bar stays on screen while the page scrolls,
+  and **Admin** stays in view in the open menu under a long chat list.
+- While an admin views a page as someone else, the banner no longer covers
+  the top of the sidebar.
 - The menu button on phones and tablets now opens for people without chat
   access; it did nothing for them, and Help and the account were inside it.
 - An open chat no longer shows as a blank page on phones and tablets.

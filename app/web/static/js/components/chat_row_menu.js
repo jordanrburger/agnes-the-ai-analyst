@@ -173,13 +173,15 @@
       item.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
+        const from = openTrigger;
+        const inRail = !!(from && from.closest(".rail"));
         // Close BEFORE running: the action re-renders the list (and may open a
         // modal), and a menu still anchored to a row that no longer exists
         // would hang over the new one.
         close(false);
         Promise.resolve(action.run()).catch(() => {
           /* callers surface their own errors (toast on /chat, silent on the rail) */
-        });
+        }).then(() => returnFocus(from, inRail));
       });
       el.appendChild(item);
     }
@@ -203,6 +205,25 @@
     if (first) first.focus();
   }
 
+  function returnFocus(from, inRail) {
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    if (from && from.isConnected) {
+      from.focus();
+      return;
+    }
+    const sid = from && from.dataset.sessionId;
+    const twin = sid
+      ? Array.from(document.querySelectorAll(".chat-rowmenu-btn")).find((b) => b.dataset.sessionId === sid)
+      : null;
+    if (twin) {
+      twin.focus();
+      return;
+    }
+    const heading = inRail ? document.getElementById("rail-chats-toggle") : null;
+    if (heading && heading.tabIndex >= 0) heading.focus();
+  }
+
   /** Build the ⋮ button for one row. `session` is the row's session object
    *  (`{id, title, pinned, archived}`); the callbacks do the actual work and own
    *  their own error reporting + re-render. */
@@ -218,6 +239,7 @@
     // aria-label below stays the accessible name.
     btn.setAttribute("data-tip", "More actions");
     btn.innerHTML = KEBAB_SVG;
+    if (opts.session && opts.session.id) btn.dataset.sessionId = String(opts.session.id);
 
     // Read `opts.session` at OPEN time, never at build time. The two rail
     // renderers rebuild every row after every action, so a snapshot worked for

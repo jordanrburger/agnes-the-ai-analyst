@@ -348,6 +348,10 @@
     railSectionsSync();
   }
 
+  function announceChange(change) {
+    document.dispatchEvent(new CustomEvent("agnes:chat-session-changed", { detail: change }));
+  }
+
   async function setPinned(id, pinned) {
     try {
       await api(`/api/chat/sessions/${id}/pin`, {
@@ -357,6 +361,7 @@
     } catch (_) {
       return; // silent on the rail — no toast surface off /chat
     }
+    announceChange({ id, pinned });
     await load(); // re-fetch so the row moves into (or out of) the Pinned group
   }
 
@@ -382,6 +387,7 @@
     } catch (_) {
       return; // silent on the rail — no toast surface off /chat
     }
+    announceChange({ id: s.id, title });
     await load();
   }
 
@@ -407,6 +413,7 @@
     } catch (_) {
       return; // silent on the rail — no toast surface off /chat
     }
+    announceChange({ id, archived: true });
     await load();
   }
 

@@ -1606,11 +1606,9 @@ class TestChatsPageScript:
         page already goes through (archive, restore, pin, unpin, rename, delete,
         and every bulk equivalent), rather than being bolted onto each one."""
         page = PAGE_JS.read_text(encoding="utf-8")
-        fn = page[page.index("function afterMutation()") : page.index("// ---- Feedback for one row's action")]
+        fn = page[page.index("function afterMutation(source)") : page.index("// ---- Feedback for one row's action")]
         assert "window.railChatHistory.reload()" in fn
-        # Guarded, because /chats renders for callers whose rail has no history
-        # section at all — a missing hook must not break the mutation itself.
-        assert "if (window.railChatHistory && window.railChatHistory.reload)" in fn
+        assert "if (source !== FROM_RAIL && window.railChatHistory && window.railChatHistory.reload)" in fn
 
         rail = RAIL_JS.read_text(encoding="utf-8")
         assert "window.railChatHistory = Object.assign(" in rail, "merged, so railChatSections survives"
@@ -1909,3 +1907,32 @@ class TestRailWorkingSet:
     # inside the conversation region — deliberately, since a way out cannot
     # live in the one part of the rail that collapse hides. That row is pinned
     # by tests/test_ui_layout_theme.py::TestRailChatsDestination.
+
+
+def test_a_sidebar_change_reaches_the_chats_list_in_place():
+    from pathlib import Path
+
+    static = Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js"
+    rail = (static / "rail_history.js").read_text()
+    for change in ("announceChange({ id, pinned })", "announceChange({ id: s.id, title })", "announceChange({ id, archived: true })"):
+        assert change in rail, change
+    page = (static / "chats_page.js").read_text()
+    listener = page.split('document.addEventListener("agnes:chat-session-changed"', 1)[1].split("});", 1)[0]
+    assert "setRowPinned(row, change.pinned)" in listener
+    assert "setRowTitle(row, change.title)" in listener
+    assert "setRowArchived(row, true)" in listener
+    assert "afterMutation(FROM_RAIL)" in listener, "settle the page without bouncing the change back to the rail"
+    assert "source !== FROM_RAIL && window.railChatHistory" in page
+
+
+def test_a_row_menu_action_hands_focus_back():
+    from pathlib import Path
+
+    menu = (Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js" / "components" / "chat_row_menu.js").read_text()
+    assert "}).then(() => returnFocus(from, inRail));" in menu
+    ret = menu.split("function returnFocus(from, inRail) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "active !== document.body) return;" in ret, "never steal focus the user already moved"
+    assert "from.isConnected" in ret
+    assert "b.dataset.sessionId === sid" in ret, "a re-rendered row is found again by its conversation"
+    assert 'getElementById("rail-chats-toggle")' in ret, "an archived row hands focus to the Chats heading"
+    assert "btn.dataset.sessionId = String(opts.session.id)" in menu
