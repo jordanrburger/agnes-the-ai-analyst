@@ -34,6 +34,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from app.worker.registry import job_max_attempts
 from src.artifacts import watches as w
 
 logger = logging.getLogger(__name__)
@@ -132,6 +133,7 @@ def dispatch_agent_run(
             "response_format": None,
         },
         idempotency_key=idempotency_key,
+        max_attempts=job_max_attempts(AGENT_JOB_KIND, {"mode": "fresh"}),
     )
     if job.get("deduped"):
         return {"job_id": job["id"], "run_id": None}  # its run row was opened with it

@@ -334,6 +334,15 @@ def _last_assistant_message(manager, chat_id: str) -> Optional[str]:
     return None
 
 
+def _turn_already_ended(sink: HeadlessSink, live: Any) -> bool:
+    if any(frame.get("type") == "done" for frame in sink.frames):
+        return False
+    if live is not None:
+        return not live.turn_in_flight
+    ready = next((frame for frame in reversed(sink.frames) if frame.get("type") == "ready"), None)
+    return ready is not None and not ready.get("turn_in_flight", True)
+
+
 async def await_completion(
     manager,
     *,
@@ -360,7 +369,7 @@ async def await_completion(
     wait out the full job timeout for a frame that already happened. Right
     after attaching, this checks ``LiveSession.turn_in_flight`` (via
     ``manager.list_live()``); if the turn is not in flight and the sink
-    collected nothing, the answer is read straight from persisted storage
+    has seen no ``done`` frame, the answer is read straight from persisted storage
     (:func:`_last_assistant_message`) instead of waiting. The same fallback
     also covers the (rarer) case where the wait genuinely timed out but the
     turn actually completed in the interim.
@@ -372,7 +381,7 @@ async def await_completion(
     await manager.attach(chat_id, sink, is_primary=False)
 
     live = next((entry for entry in manager.list_live() if entry.chat_id == chat_id), None)
-    if live is not None and not live.turn_in_flight and not sink.frames:
+    if _turn_already_ended(sink, live):
         answer = _last_assistant_message(manager, chat_id)
         error_kind = getattr(live, "turn_error_kind", None)
         if isinstance(error_kind, str) and error_kind and not answer:
@@ -410,7 +419,13 @@ async def await_completion(
     if timed_out and not sink.answer:
         fallback = _last_assistant_message(manager, chat_id)
         if fallback:
-            return {"chat_id": chat_id, "answer": fallback, "timed_out": False, **_unattended_fields(live)}
+            return {
+                "chat_id": chat_id,
+                "answer": fallback,
+                "timed_out": False,
+                "error": sink.error,
+                **_unattended_fields(live),
+            }
     return {
         "chat_id": chat_id,
         "answer": sink.answer,
