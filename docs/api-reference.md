@@ -3374,9 +3374,11 @@ purchases. Answers `501 requires_postgres_backend` on DuckDB.
 have I bought?": the caller's own Wallet Purchases, newest first, matched on
 the purchase's immutable funding user so history stays after a Spending
 Mandate expires or is revoked. Read-only and not money-capable, so it accepts
-an interactive session, a person's PAT of any surface (including the
+an interactive session, a person's own user PAT of any surface (including the
 stack-surface login PAT) and an ordinary chat session's own identity (the
-session owner's history). Any agent run, whatever the agent's scope mode, sees
+session owner's history). A connector (MCP-OAuth or headless-MCP) or sandbox
+credential bound to no conversation is `403 wallet_history_not_available`;
+it never defaults to the person view. Any agent run, whatever the agent's scope mode, sees
 only what that agent bought for the run's funding user (`scope.kind` is
 `agent`); only a session not bound to an agent gets the person view. Asking
 for another agent is `403 wallet_history_agent_scope`. A durable agent PAT is refused (`401`, the
@@ -3394,11 +3396,12 @@ paid; outstanding exposure is held by a purchase not yet settled or released.
 Each purchase has `payment_state` and `delivery_outcome` as separate fields
 (a settled payment is not proof the goods arrived), `amount_usd`, `purpose`,
 `agent`, `mandate_id`, `merchant`, `kind` and timestamps. `resource_url` has
-its query string and credentials removed; no signature, credential, request or
+its query string, credentials and secret-looking path segments removed; no signature, credential, request or
 response body is returned. `merchant`, `purpose` and `resource_url` are
 untrusted text (`untrusted_fields`). Pages are keyset-paged: pass `next_cursor`
 back as `cursor` with the same filters; a cursor reused under other filters or
-by another caller is `422 invalid_cursor`. CLI `agnes wallet purchases`, MCP
+by another caller is `422 invalid_cursor`. CLI `agnes wallet purchases`
+(`--cursor`, `--all`), MCP
 tool `wallet_my_purchases`.
 
 - /api/v1/wallet/my/purchases

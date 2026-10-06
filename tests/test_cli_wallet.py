@@ -673,6 +673,50 @@ def test_purchases_json_and_agent_scope_label():
     assert json.loads(raw.output)["scope"]["kind"] == "agent"
 
 
+def _page(n, next_cursor=None):
+    row = dict(PURCHASES_PAGE["purchases"][0], purchase_id=f"p{n}")
+    return {**PURCHASES_PAGE, "purchases": [row], "next_cursor": next_cursor, "last_page": next_cursor is None}
+
+
+def test_purchases_cursor_is_sent_and_next_page_command_is_printed():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, _page(1, "CUR2"))) as get:
+        result = runner.invoke(
+            app, ["wallet", "purchases", "--cursor", "CUR1", "--status", "settled", "--agent", "ag1", "--limit", "5"]
+        )
+    assert get.call_args.kwargs["params"]["cursor"] == "CUR1"
+    assert "next_cursor: CUR2" in result.output
+    assert "agnes wallet purchases --cursor CUR2" in result.output
+    assert "--status settled" in result.output and "--agent ag1" in result.output and "--limit 5" in result.output
+
+
+def test_purchases_json_includes_next_cursor():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, _page(1, "CUR2"))):
+        raw = runner.invoke(app, ["wallet", "purchases", "--json"])
+    assert json.loads(raw.output)["next_cursor"] == "CUR2"
+
+
+def test_purchases_all_pages_with_filters_preserved_and_merges_rows():
+    pages = [_resp(200, _page(1, "C2")), _resp(200, _page(2, "C3")), _resp(200, _page(3))]
+    with patch("cli.commands.wallet.api_get", side_effect=pages) as get:
+        result = runner.invoke(app, ["wallet", "purchases", "--all", "--status", "settled", "--json"])
+    assert result.exit_code == 0, result.output
+    calls = [c.kwargs["params"] for c in get.call_args_list]
+    assert [c.get("cursor") for c in calls] == [None, "C2", "C3"]
+    assert all(c["status"] == "settled" for c in calls)
+    body = json.loads(result.output)
+    assert [p["purchase_id"] for p in body["purchases"]] == ["p1", "p2", "p3"]
+    assert body["next_cursor"] is None and body["last_page"] is True
+
+
+def test_purchases_all_is_capped_and_hands_back_the_cursor():
+    pages = [_resp(200, _page(i, f"C{i + 1}")) for i in range(1, 40)]
+    with patch("cli.commands.wallet.api_get", side_effect=pages) as get:
+        result = runner.invoke(app, ["wallet", "purchases", "--all", "--max-total", "3", "--json"])
+    assert get.call_count == 3
+    body = json.loads(result.output)
+    assert len(body["purchases"]) == 3 and body["next_cursor"] == "C4" and body["last_page"] is False
+
+
 def test_purchases_error_exits_nonzero():
     resp = _resp(404, {"detail": {"kind": "wallet_disabled"}})
     with patch("cli.commands.wallet.api_get", return_value=resp):
