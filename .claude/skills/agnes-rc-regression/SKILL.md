@@ -297,9 +297,13 @@ only. No test module reads either variable itself.
 A race test waits for the observable state the race needs (for example a
 file in `processing`, or an upload and a delete whose requests overlapped)
 and skips when it cannot reach it, never passes without it. Every table a
-sad-path test can leave behind is unregistered at teardown through
-`_sadpath.track_tables`, which removes only registry rows whose bucket is,
-or whose derived id names, a collection the test created.
+sad-path test can leave behind is removed at teardown through
+`_sadpath.track_tables`. A collection-owned table cannot be unregistered
+(`409 collection_owned_table`), and one orphaned under a deleted collection
+has no file left to delete, so it enqueues the `collections-purge` job for
+each collection the test created that still owns a table, waits until those
+rows are gone, and reports a matching row registered under any other
+collection instead of touching it.
 
 ### What stays manual
 

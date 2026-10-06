@@ -26,6 +26,8 @@ REFUSED_STATUSES = (400, 403, 404, 409, 410, 422)
 DENIED_STATUSES = (403, 404)
 PROCESSING = "processing"
 REPORT_PATH = "docs/report.md"
+MOVE_TEST_PREFIX = "test_sp_coll_"
+MOVE_CASE_LEN = 3
 
 
 def _collection(admin, seeder, remote_config, suffix: str) -> str:
@@ -273,9 +275,10 @@ def test_sp_coll_088_delete_collection_while_ingesting_leaves_no_table(admin, se
 
 
 @pytest.fixture
-def move_pair(admin, seeder, remote_config, personas):
-    source = _collection(admin, seeder, remote_config, "mv-a")
-    target = _collection(admin, seeder, remote_config, "mv-b")
+def move_pair(request, admin, seeder, remote_config, personas):
+    case = request.node.originalname.removeprefix(MOVE_TEST_PREFIX)[:MOVE_CASE_LEN]
+    source = _collection(admin, seeder, remote_config, f"mv{case}-a")
+    target = _collection(admin, seeder, remote_config, f"mv{case}-b")
     cc.grant(admin, seeder, seeder.group_id(GROUP_A), "collection", source)
     cc.grant(admin, seeder, seeder.group_id(GROUP_B), "collection", target)
     return source, target

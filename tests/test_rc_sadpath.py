@@ -166,18 +166,23 @@ def test_collection_table_ids_touch_nothing_without_owners():
 
 
 class _RegistryClient:
-    def __init__(self, rows: list[dict], delete_status: int = 204) -> None:
+    def __init__(self, rows: list[dict], job_status: int = 202, purges: bool = True) -> None:
         self.rows = rows
-        self.delete_status = delete_status
-        self.deleted: list[str] = []
+        self.job_status = job_status
+        self.purges = purges
+        self.jobs: list[dict] = []
 
     def get(self, path: str) -> httpx.Response:
         assert path == sadpath.REGISTRY_PATH
         return httpx.Response(200, json={"tables": self.rows}, request=httpx.Request("GET", f"https://rc.test{path}"))
 
-    def delete(self, path: str) -> httpx.Response:
-        self.deleted.append(path.rsplit("/", 1)[-1])
-        return httpx.Response(self.delete_status, request=httpx.Request("DELETE", f"https://rc.test{path}"))
+    def post(self, path: str, json: dict) -> httpx.Response:
+        assert path == sadpath.JOBS_PATH
+        self.jobs.append(json)
+        if self.job_status == 202 and self.purges:
+            corpus_id = json["payload"]["corpus_id"]
+            self.rows = [t for t in self.rows if t.get("bucket") != corpus_id]
+        return httpx.Response(self.job_status, json={}, request=httpx.Request("POST", f"https://rc.test{path}"))
 
 
 class _Seeder:
@@ -188,23 +193,52 @@ class _Seeder:
         self.cleanups.append((label, action))
 
 
-def test_track_tables_unregisters_only_the_collections_tables():
-    admin, seeder = _RegistryClient(ROWS), _Seeder()
-    sadpath.track_tables(admin, seeder, "c2")
+def _fast_config(monkeypatch) -> None:
+    cfg = dataclasses.replace(load_config(), view_wait_s=0.0, poll_interval_s=0.0)
+    monkeypatch.setattr(sadpath, "get_config", lambda: cfg)
+
+
+def test_track_tables_purges_only_the_collections_tables(monkeypatch):
+    _fast_config(monkeypatch)
+    admin, seeder = _RegistryClient(list(ROWS)), _Seeder()
+    sadpath.track_tables(admin, seeder, "c1", "c2")
     assert len(seeder.cleanups) == 1
     seeder.cleanups[0][1]()
-    assert admin.deleted == ["collection_c1_moved_bbbb2222"]
+    assert admin.jobs == [
+        {"kind": sadpath.PURGE_JOB_KIND, "payload": {"corpus_id": "c1"}},
+        {"kind": sadpath.PURGE_JOB_KIND, "payload": {"corpus_id": "c2"}},
+    ]
+    assert [t.get("id") for t in admin.rows] == ["collection_c10_other_dddd4444", "sales"]
 
 
-def test_track_tables_accepts_an_already_removed_table():
-    admin, seeder = _RegistryClient(ROWS, delete_status=404), _Seeder()
+def test_track_tables_does_nothing_when_no_table_is_left(monkeypatch):
+    _fast_config(monkeypatch)
+    admin, seeder = _RegistryClient([{"id": "sales", "bucket": "in.c-main"}]), _Seeder()
     sadpath.track_tables(admin, seeder, "c10")
     seeder.cleanups[0][1]()
-    assert admin.deleted == ["collection_c10_other_dddd4444"]
+    assert admin.jobs == []
 
 
-def test_track_tables_reports_a_failed_unregister():
-    admin, seeder = _RegistryClient(ROWS, delete_status=500), _Seeder()
+def test_track_tables_never_purges_a_collection_it_did_not_create(monkeypatch):
+    _fast_config(monkeypatch)
+    admin, seeder = _RegistryClient(list(ROWS)), _Seeder()
+    sadpath.track_tables(admin, seeder, "c3")
+    with pytest.raises(SeedError, match="collection_c3_report_cccc3333: registered under 'c1'"):
+        seeder.cleanups[0][1]()
+    assert admin.jobs == []
+
+
+def test_track_tables_reports_a_refused_purge_job(monkeypatch):
+    _fast_config(monkeypatch)
+    admin, seeder = _RegistryClient(list(ROWS), job_status=400), _Seeder()
+    sadpath.track_tables(admin, seeder, "c10")
+    with pytest.raises(SeedError, match="collections-purge c10"):
+        seeder.cleanups[0][1]()
+
+
+def test_track_tables_reports_a_table_the_purge_left(monkeypatch):
+    _fast_config(monkeypatch)
+    admin, seeder = _RegistryClient(list(ROWS), purges=False), _Seeder()
     sadpath.track_tables(admin, seeder, "c10")
     with pytest.raises(SeedError, match="collection_c10_other_dddd4444"):
         seeder.cleanups[0][1]()

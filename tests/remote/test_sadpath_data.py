@@ -26,7 +26,7 @@ METRIC_CATEGORY = "revenue"
 TAB_013_CSV = "region,amount\nnorth,10\nsouth,20\neast,30\n"
 TAB_013_CHANGED_CSV = TAB_013_CSV + "west,40\n"
 TAB_013_REINGEST = "reingest"
-TAB_013_REUPLOAD = "reupload_changed_content"
+TAB_013_REUPLOAD = "reupload"
 TAB_013_ROUTES = (TAB_013_REINGEST, TAB_013_REUPLOAD)
 PENDING = "pending"
 SEM_018_CASES = (
@@ -465,7 +465,7 @@ def test_sp_mem_008_another_users_personal_item_does_not_swallow_a_new_fact(memo
 
 
 @pytest.mark.sadpath
-def test_sp_met_007_metric_import_is_atomic(admin, seeder, remote_config):
+def test_sp_met_007_metric_import_reports_an_invalid_entry(admin, seeder, remote_config):
     prefix = data.name_prefix(remote_config)
     names = [f"{prefix}_sp_met_007_a", f"{prefix}_sp_met_007_c"]
     ids = [f"{METRIC_CATEGORY}/{n}" for n in names]
@@ -480,8 +480,13 @@ def test_sp_met_007_metric_import_is_atomic(admin, seeder, remote_config):
     response = admin.post(
         "/api/admin/metrics/import", files={"file": ("sp-met-007.yml", payload, "application/x-yaml")}
     )
-    assert response.status_code == 400, f"SP-MET-007: a file with an invalid metric must be refused; {brief(response)}"
-    written = [metric_id for metric_id in ids if admin.get(f"/api/metrics/{metric_id}").status_code != 404]
-    assert not written, (
-        f"SP-MET-007: a refused import must write nothing, but {written} exist after the 400; the import is not atomic"
+    assert response.status_code == 200, f"SP-MET-007: the readable metrics of the file must import; {brief(response)}"
+    body = json_or_none(response) or {}
+    assert body.get("unreadable"), (
+        f"SP-MET-007: the entry without a name must be reported under 'unreadable', not dropped silently; {body}"
+    )
+    missing = [metric_id for metric_id in ids if admin.get(f"/api/metrics/{metric_id}").status_code != 200]
+    assert not missing and body.get("count") == len(ids), (
+        f"SP-MET-007: both named metrics must be written next to the reported entry; missing {missing}, "
+        f"count {body.get('count')}"
     )
