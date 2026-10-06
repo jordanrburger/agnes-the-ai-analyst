@@ -70,6 +70,9 @@ def test_artifact_tools_registered():
         "artifact_webhook_test",
         "design_system_list",
         "design_system_get",
+        "content_system_list",
+        "content_system_get",
+        "content_system_check",
         "admin_artifacts_gc",
         "admin_artifacts_audience",
         "artifact_code_review",
@@ -581,8 +584,6 @@ class TestArtifactQueriesBundle:
         assert posted["queries"] == queries
 
     def test_update_sends_design_system(self):
-        """A version without ``design_system`` clears the artifact's
-        provenance, so the MCP path must be able to carry it like REST/CLI."""
         mod = _import_mod()
         data = {"number": 2, "state": "live"}
 
@@ -603,6 +604,53 @@ class TestArtifactQueriesBundle:
             _run(mod.artifact_update("pub1", 1, markdown="# v2"))
 
         assert "design_system" not in mock_post.call_args[1]["json"]
+
+    def test_update_clears_design_system_with_an_explicit_null(self):
+        mod = _import_mod()
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp({"number": 2}, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_update("pub1", 1, markdown="# v2", clear_design_system=True))
+
+        posted = mock_post.call_args[1]["json"]
+        assert "design_system" in posted and posted["design_system"] is None
+
+    def test_update_refuses_both_a_design_system_and_a_clear(self):
+        mod = _import_mod()
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp({"number": 2}, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            with pytest.raises(ValueError):
+                _run(mod.artifact_update("pub1", 1, markdown="# v2", design_system="corp@2", clear_design_system=True))
+        mock_post.assert_not_called()
+
+
+    def test_update_sends_keeps_or_clears_the_writing_style(self):
+        mod = _import_mod()
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp({"number": 2}, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_update("pub1", 1, markdown="# v2"))
+            assert "writing_style" not in mock_post.call_args[1]["json"]
+            _run(mod.artifact_update("pub1", 1, markdown="# v2", writing_style="agnes/plain@1"))
+            assert mock_post.call_args[1]["json"]["writing_style"] == "agnes/plain@1"
+            _run(mod.artifact_update("pub1", 1, markdown="# v2", clear_writing_style=True))
+            posted = mock_post.call_args[1]["json"]
+            assert "writing_style" in posted and posted["writing_style"] is None
+            with pytest.raises(ValueError):
+                _run(mod.artifact_update("pub1", 1, markdown="# v2", writing_style="agnes/plain@1", clear_writing_style=True))
+
+    def test_create_sends_the_writing_style(self):
+        mod = _import_mod()
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp({"id": "pub1"}, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_create(markdown="# v1", writing_style="agnes/plain@1"))
+        assert mock_post.call_args[1]["json"]["writing_style"] == "agnes/plain@1"
 
 
 # ── artifact_data / artifact_refresh ─────────────────────────────────────────
@@ -1104,6 +1152,7 @@ _NEW_TOOLS = (
     "design_system_fork",
     "design_system_delete",
     "design_system_import_examples",
+    "content_system_import_examples",
     "admin_artifacts_usage",
     "admin_artifacts_transfer",
 )
@@ -1191,6 +1240,14 @@ _ROUTE_CASES = [
             "title": "T",
         },
     ),
+    (
+        "artifact_settings",
+        (REF,),
+        {"form_responses": True},
+        "patch",
+        "/api/artifacts/P1",
+        {"form_responses": True},
+    ),
     ("artifact_password", (REF,), {"password": "s3cret"}, "put", "/api/artifacts/P1/password", {"password": "s3cret"}),
     ("artifact_rotate_link", (REF,), {}, "post", "/api/artifacts/P1/rotate-link", None),
     ("artifact_restore", (REF,), {}, "post", "/api/artifacts/P1/restore", None),
@@ -1248,6 +1305,7 @@ _ROUTE_CASES = [
         {"slug": "acme-dark", "name": "Acme dark"},
     ),
     ("design_system_import_examples", (), {}, "post", "/api/admin/design-systems/import-examples", None),
+    ("content_system_import_examples", (), {}, "post", "/api/admin/content-systems/import-examples", None),
     ("admin_artifacts_usage", (), {}, "get", "/api/admin/artifacts/usage", None),
     (
         "admin_artifacts_transfer",
@@ -1527,6 +1585,25 @@ def test_list_passes_sort_and_live_filter():
     _result, client = _call("artifact_list", sort="opens", has_live_data=True, responses={"get": {"data": []}})
     params = client.get.call_args[1]["params"]
     assert params["sort"] == "opens" and params["has_live_data"] is True
+
+
+def test_list_passes_agent_filters():
+    _result, client = _call(
+        "artifact_list", agent="a1", made_by_agents=True, watching=True, responses={"get": {"data": []}}
+    )
+    params = client.get.call_args[1]["params"]
+    assert params["agent"] == "a1" and params["made_by_agents"] is True and params["watching"] is True
+
+
+def test_facets_forwards_filters_and_returns_body():
+    body = {"total": 0, "status": {"draft": 0, "final": 0, "trashed": 0}}
+    result, client = _call(
+        "artifact_facets", view="mine", q="x", keyword="security", agent="a1", responses={"get": body}
+    )
+    assert client.get.call_args[0][0].endswith("/api/artifacts/facets")
+    params = client.get.call_args[1]["params"]
+    assert params == {"view": "mine", "q": "x", "keyword": "security", "agent": "a1"}
+    assert result == body
 
 
 def test_audience_without_groups_or_clear_reads():

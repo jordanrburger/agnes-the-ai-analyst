@@ -1,6 +1,14 @@
 import { Button } from '@keboola/design'
 
-export function DesignSystemsToolbar({ count, onNew }: { count: number; onNew: () => void }) {
+export function DesignSystemsToolbar({
+  count,
+  contentSystemsCount,
+  onNew,
+}: {
+  count: number
+  contentSystemsCount: number | null
+  onNew: () => void
+}) {
   return (
     <div className="pub-toolbar">
       <div className="pub-toolbar__tabs">
@@ -15,6 +23,16 @@ export function DesignSystemsToolbar({ count, onNew }: { count: number; onNew: (
             aria-selected="true"
           >
             Design systems ({count})
+          </a>
+          <a
+            className="tab-strip__item"
+            href="/artifacts/content-systems"
+            role="tab"
+            aria-selected="false"
+          >
+            {contentSystemsCount === null
+              ? 'Content systems'
+              : `Content systems (${contentSystemsCount})`}
           </a>
         </nav>
       </div>

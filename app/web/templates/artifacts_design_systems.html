@@ -30,6 +30,7 @@
     {{ ds.tabs(items=[
          {'label': 'Artifacts', 'href': '/artifacts', 'active': False},
          {'label': 'Design systems (' ~ (design_systems | length) ~ ')', 'href': '/artifacts/design-systems', 'active': True},
+         {'label': 'Content systems (' ~ content_systems_count ~ ')', 'href': '/artifacts/content-systems', 'active': False},
        ], aria_label='Artifacts sections') }}
   </div>
   <div class="pub-toolbar__actions">
@@ -100,6 +101,13 @@
 <div id="ds-new-modal" class="modal-backdrop modal-overlay pub-dialog" role="dialog" aria-modal="true" aria-labelledby="ds-new-title">
   <div class="modal-card" data-preserve-newlines="1">
     <h3 id="ds-new-title">New design system</h3>
+    <p class="sub">A design system is best built with an AI agent: Claude Code, Codex or the {{ config.INSTANCE_NAME }} chat. Give it your brand guidelines or your codebase and it drafts the tokens and components.</p>
+    <label class="ds-drawer__label" for="ds-new-ai-prompt">Prompt to give your agent</label>
+    <textarea id="ds-new-ai-prompt" class="csg-prompt" rows="5" readonly>Build an Agnes design system from our brand guidelines and our codebase. Follow the artifact-publisher skill, create it with agnes design-system create, then push the bundle as a version with agnes design-system version &lt;slug&gt; bundle.json (POST /api/design-systems/{ref}/versions).</textarea>
+    <div class="modal-actions">
+      {{ ds.button('Copy prompt', variant='primary', id='ds-new-ai-copy', attrs='data-copy-target="ds-new-ai-prompt"') }}
+    </div>
+    <h4 class="csg-or">Or create an empty one</h4>
     <p class="sub">Creates an empty design system. Push a bundle version onto it afterwards.</p>
     <p class="pub-dialog__err" id="ds-new-err" hidden></p>
     {{ ds.drawer_field(id='ds-new-slug', label='Slug', placeholder='acme-brand',
@@ -116,4 +124,5 @@
 
 {% block scripts %}
 <script src="{{ static_url('js/artifacts.js') }}" defer></script>
+<script src="{{ static_url('js/artifacts_content_systems.js') }}" defer></script>
 {% endblock %}

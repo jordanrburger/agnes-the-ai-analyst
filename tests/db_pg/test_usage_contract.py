@@ -3181,3 +3181,141 @@ def test_a_session_on_two_unpriced_models_is_counted_once(usage_repo):
     unpriced = ["mystery-a", "mystery-b"] if backend == "pg" else ["claude-opus-4-7"]
 
     assert repo.sessions_cost_basis_counts(filters, unpriced)["default_priced_sessions"] == 1
+
+
+def _seed_ranking_audit(repo, conn, backend, *, user_id, resource, ts, result="success", action="query.local"):
+    import uuid as _uuid
+
+    row_id = str(_uuid.uuid4())
+    if backend == "duckdb":
+        conn.execute(
+            "INSERT INTO audit_log (id, timestamp, user_id, action, resource, result) VALUES (?, ?, ?, ?, ?, ?)",
+            [row_id, ts, user_id, action, resource, result],
+        )
+    else:
+        with repo._engine.begin() as c:
+            c.execute(
+                sa.text(
+                    "INSERT INTO audit_log (id, timestamp, user_id, action, resource, result) "
+                    "VALUES (:id, :ts, :uid, :action, :resource, :result)"
+                ),
+                {"id": row_id, "ts": ts, "uid": user_id, "action": action, "resource": resource, "result": result},
+            )
+
+
+def test_table_usage_ranking_is_per_caller_windowed_and_ranked_by_success(usage_repo):
+    repo, conn, backend = usage_repo
+    start = datetime(2026, 9, 1, 12, 0, tzinfo=UTC)
+    since, until = start - timedelta(days=90), start
+
+    def seed(**kw):
+        _seed_ranking_audit(repo, conn, backend, **kw)
+
+    for hours, result in ((1, "success"), (2, "success"), (3, "error.sql")):
+        seed(user_id="alice", resource="table:orders", ts=start - timedelta(hours=hours), result=result)
+    seed(user_id="alice", resource="table:sessions", ts=start - timedelta(hours=4))
+    seed(user_id="bob", resource="table:sessions", ts=start - timedelta(hours=5))
+    seed(user_id="bob", resource="table:sessions", ts=start - timedelta(hours=6), action="query.remote")
+    seed(user_id="alice", resource="table:late", ts=start + timedelta(minutes=1))
+    seed(user_id="alice", resource="table:old", ts=start - timedelta(days=91))
+    seed(user_id="alice", resource="adhoc", ts=start - timedelta(hours=1))
+    seed(user_id="alice", resource="table:snap", ts=start - timedelta(hours=1), action="snapshot.create")
+
+    mine = repo.table_usage_ranking(since=since, until=until, user_id="alice")
+    assert [(r["table_id"], r["queries"], r["failed"]) for r in mine] == [("orders", 3, 1), ("sessions", 1, 0)]
+
+    everyone = repo.table_usage_ranking(since=since, until=until)
+    assert [(r["table_id"], r["queries"]) for r in everyone] == [("sessions", 3), ("orders", 3)]
+
+    assert repo.table_usage_ranking(since=since, until=until, user_id="nobody") == []
+
+
+def test_table_usage_ranking_folds_spellings_onto_the_registry_id_inside_a_half_open_window(usage_repo):
+    repo, conn, backend = usage_repo
+    start = datetime(2026, 9, 1, 12, 0, tzinfo=UTC)
+    since, until = start - timedelta(days=90), start
+    _seed_registered_table(repo, backend, conn, "orders_eu", bucket="sales", source_table="orders")
+
+    def seed(resource, ts):
+        _seed_ranking_audit(repo, conn, backend, user_id="alice", resource=resource, ts=ts)
+
+    seed("table:orders_eu", start - timedelta(hours=1))
+    seed("table:ORDERS_EU", start - timedelta(hours=2))
+    seed("table:bq.sales.orders", start - timedelta(hours=3))
+    seed("table:sales.orders", start - timedelta(hours=4))
+    seed("table:orders_eu", since)
+    seed("table:orders_eu", until)
+    seed("table:elsewhere.orders", start - timedelta(hours=5))
+
+    ranked = repo.table_usage_ranking(since=since, until=until, user_id="alice")
+
+    assert [(r["table_id"], r["queries"], r["registered"]) for r in ranked] == [
+        ("orders_eu", 5, True),
+        ("elsewhere.orders", 1, False),
+    ]
+
+
+def test_session_keys_for_user_matches_the_user_and_their_directories(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="u-1/a.jsonl", username="a@x", session_id="sid-a", user_id="u-1", started_at=now)
+    _seed_summary(repo, session_file="alice/old.jsonl", username="alice", session_id="sid-old", started_at=now)
+    _seed_summary(repo, session_file="alice_b/x.jsonl", username="alice_b", session_id="sid-x", started_at=now)
+    _seed_summary(repo, session_file="u-2/b.jsonl", username="b@x", session_id="sid-b", user_id="u-2", started_at=now)
+
+    _seed_summary(repo, session_file="u-1/B.jsonl", username="a@x", session_id="sid-B", user_id="u-1", started_at=now)
+
+    assert repo.session_keys_for_user("u-1") == [("u-1/B.jsonl", "sid-B"), ("u-1/a.jsonl", "sid-a")]
+    assert repo.session_keys_for_user("u-1", ["alice"]) == [
+        ("alice/old.jsonl", "sid-old"),
+        ("u-1/B.jsonl", "sid-B"),
+        ("u-1/a.jsonl", "sid-a"),
+    ]
+
+
+def test_session_ids_claimed_by_other_files_ignores_the_files_being_purged(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="u-1/a.jsonl", username="a@x", session_id="shared", started_at=now)
+    _seed_summary(repo, session_file="u-1/b.jsonl", username="a@x", session_id="shared", started_at=now)
+    _seed_summary(repo, session_file="u-1/c.jsonl", username="a@x", session_id="alone", started_at=now)
+
+    assert repo.session_ids_claimed_by_other_files(["shared", "alone", "unknown"], ["u-1/a.jsonl", "u-1/c.jsonl"]) == {
+        "shared"
+    }
+    assert repo.session_ids_claimed_by_other_files(["shared"], ["u-1/a.jsonl", "u-1/b.jsonl"]) == set()
+    assert repo.session_ids_claimed_by_other_files(["alone"], []) == {"alone"}
+    assert repo.session_ids_claimed_by_other_files([], ["u-1/a.jsonl"]) == set()
+
+
+def test_purge_for_user_removes_that_users_events_and_summaries_only(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="u-1/a.jsonl", username="a@x", user_id="u-1", started_at=now)
+    _seed_summary(repo, session_file="u-2/b.jsonl", username="b@x", user_id="u-2", started_at=now)
+    _seed_event(repo, event_id="e1", username="a@x", session_file="u-1/a.jsonl", occurred_at=now, user_id="u-1")
+    _seed_event(repo, event_id="e2", username="b@x", session_file="u-2/b.jsonl", occurred_at=now, user_id="u-2")
+    repo.emit_server_event(event_type="stack.subscribe", user_id="u-1", username="a@x")
+
+    assert repo.purge_for_user("u-1") == 2
+
+    assert repo.count_events() == 1
+    assert repo.get_session_summary("u-1/a.jsonl") is None
+    assert repo.get_session_summary("u-2/b.jsonl") is not None
+
+
+def test_purge_for_session_counts_the_events_it_removed(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="u-1/a.jsonl", username="a@x", user_id="u-1", started_at=now)
+    _seed_summary(repo, session_file="u-1/b.jsonl", username="a@x", user_id="u-1", started_at=now)
+    _seed_event(repo, event_id="e1", username="a@x", session_file="u-1/a.jsonl", occurred_at=now)
+    _seed_event(repo, event_id="e2", username="a@x", session_file="u-1/a.jsonl", occurred_at=now, tool_name="Edit")
+    _seed_event(repo, event_id="e3", username="a@x", session_file="u-1/b.jsonl", occurred_at=now)
+
+    assert repo.purge_for_session("u-1/a.jsonl") == 2
+    assert repo.purge_for_session("u-1/a.jsonl") == 0
+
+    assert repo.count_events() == 1
+    assert repo.get_session_summary("u-1/a.jsonl") is None
+    assert repo.get_session_summary("u-1/b.jsonl") is not None

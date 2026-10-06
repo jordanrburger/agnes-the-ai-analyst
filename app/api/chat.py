@@ -18,7 +18,8 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import exc as sa_exc
 from starlette.websockets import WebSocketState
 
-from app.auth.access import require_resource_access
+from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_chat
+from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db
 from app.chat import inbound
 from app.chat.agent_display import (
@@ -60,6 +61,7 @@ from app.chat.profile_context import (
 )
 from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, get_profile
 from app.chat.replay import GapReplayGate, replay_since
+from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
 from app.chat.session_status import read_session_status, status_channel
 from app.chat.skills_catalog import (
     BUNDLED_TEMPLATE_DIR,
@@ -70,6 +72,7 @@ from app.chat.skills_catalog import (
 from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import read_turn
 from app.chat.types import Surface
+from app.chat.user_memory import chat_user_memory_available
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.cursor import (
@@ -94,6 +97,7 @@ from src.repositories import (
     use_pg,
     user_journey_repo,
 )
+from src.session_purge import PurgeReport, purge_chat_sessions
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -108,14 +112,6 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 # client" rule; the traceback goes to the server log instead.
 _DELIVERY_FAILED_MESSAGE = "Your message could not be delivered. Please try again."
 _DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
-
-
-# Cloud chat is an RBAC resource: denied to everyone by default, granted to a
-# group on /admin/access. Every chat endpoint depends on this gate (the WS
-# stream is covered transitively — its ticket is only mintable through the
-# gated create/reissue endpoints). Admins short-circuit via god-mode. The
-# resource is a singleton, so the path template is the fixed id "chat".
-require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
 
 
 def chat_is_available(app: Any) -> bool:
@@ -272,6 +268,8 @@ class CreateSessionBody(BaseModel):
     #: ``POST /api/v1/agents/{slug}/sessions`` uses); web chat was simply never
     #: wired to it, which is why agents could be configured but not used.
     agent_slug: str | None = None
+    memory_off: bool = False
+    attach_upload_ids: list[str] = Field(default_factory=list, max_length=8)
     #: A draft SKILL to make invokable in this session only — what backs the
     #: /skills builder's Preview. The skills catalog reports what is on disk
     #: in the session's project scope, so previewing a skill that exists
@@ -469,6 +467,7 @@ async def create_session(
                 detail={"kind": "profile_context_invalid", "hint": str(first.get("msg", ""))[:200]},
             ) from exc
     agent_id = _resolve_agent_id(body.agent_slug, user)
+    carried = uploads_for_new_chat(user, body.attach_upload_ids)
     try:
         s = await mgr.create_session(
             user_email=user["email"],
@@ -480,9 +479,11 @@ async def create_session(
             preview_skill=body.preview_skill.model_dump() if body.preview_skill else None,
             profile_context=context_text,
             profile_context_json=bound.binding.as_dict() if bound is not None else None,
+            memory_off=bool(body.memory_off) and chat_user_memory_available(),
         )
     except ConcurrencyCapHit as exc:
         raise _concurrency_cap_http(exc) from exc
+    attached = attach_uploads_to_new_chat(user["email"], carried, s.id) if carried else []
     ticket = _issue_ticket(s.id, user["email"])
     audit_params: dict[str, Any] = {"surface": body.surface}
     if body.profile:
@@ -523,6 +524,8 @@ async def create_session(
         # The composer's agent picker needs this to label a session it did not
         # itself create.
         "agent_id": s.agent_id,
+        "memory_off": bool(getattr(s, "memory_off", False) or False),
+        "attached_upload_ids": attached,
         "subject": subject,
         **({"artifact_chat": artifact_chat} if artifact_chat is not None else {}),
         "ws_ticket": ticket,
@@ -749,6 +752,7 @@ def _session_row(
         # See create_session: lets a REOPENED artifact-discuss conversation
         # show the same "Discussing" line it opened with. None otherwise.
         "subject": subject_of(s) if subject_of is not None else None,
+        "memory_off": bool(getattr(s, "memory_off", False) or False),
     }
     bound = _companion_bound_version(s)
     if bound is not None:
@@ -1293,6 +1297,7 @@ async def open_in_full_chat(
         logger.warning("open-in-full-chat copy failed for %s; removing %s", chat_id, s.id, exc_info=True)
         try:
             await asyncio.to_thread(repo.hard_delete_session, s.id)
+            await asyncio.to_thread(purge_chat_sessions, [s.id], user["id"])
         except Exception:
             logger.exception("open-in-full-chat: could not remove the partial copy %s", s.id)
         raise HTTPException(status_code=503, detail={"error": "copy_failed"}) from exc
@@ -1309,7 +1314,14 @@ class PinSessionBody(BaseModel):
     pinned: bool
 
 
-@router.put("/sessions/{chat_id}/pin")
+class SessionPinnedResponse(BaseModel):
+    """``PUT /api/chat/sessions/{chat_id}/pin``: the session's new pin state."""
+
+    id: str
+    pinned: bool
+
+
+@router.put("/sessions/{chat_id}/pin", response_model=SessionPinnedResponse)
 async def set_session_pinned(
     chat_id: str,
     body: PinSessionBody,
@@ -1358,7 +1370,14 @@ class RenameSessionBody(BaseModel):
     title: str
 
 
-@router.put("/sessions/{chat_id}/title")
+class SessionRenamedResponse(BaseModel):
+    """``PUT /api/chat/sessions/{chat_id}/title``: the session's new title."""
+
+    id: str
+    title: str
+
+
+@router.put("/sessions/{chat_id}/title", response_model=SessionRenamedResponse)
 async def rename_session(
     chat_id: str,
     body: RenameSessionBody,
@@ -2039,7 +2058,15 @@ class ArchiveSessionBody(BaseModel):
     archived: bool
 
 
-@router.put("/sessions/{chat_id}/archived")
+class SessionArchivedResponse(BaseModel):
+    """``PUT /api/chat/sessions/{chat_id}/archived``: the session's new
+    lifecycle state — the Chats page's Archive/Restore action."""
+
+    id: str
+    archived: bool
+
+
+@router.put("/sessions/{chat_id}/archived", response_model=SessionArchivedResponse)
 async def set_session_archived(
     chat_id: str,
     body: ArchiveSessionBody,
@@ -2142,14 +2169,26 @@ async def delete_session_permanently(
     # an operator has on a sandbox that is still running, so deleting it
     # turns a retryable failure into an orphan nobody can find. The caller
     # gets a typed, retryable refusal instead of a silent half-delete.
-    torn_down, why = await _kill_quietly(request, chat_id, reason="user_delete", confirm=True)
+    torn_down, why = await _kill_quietly(request, chat_id, reason=PERMANENT_DELETE_KILL_REASON, confirm=True)
     if not torn_down:
         raise _teardown_failed(why, operation="deleted")
     if not repo.hard_delete_session(chat_id, require_archived=require_archived):
         # The row was archived when we looked and is not any more: a restore
         # landed during the teardown above. The delete refused itself.
         raise HTTPException(409, detail=dict(_NOT_ARCHIVED_DETAIL))
-    log_safe(user_id=user["id"], action="chat.session.delete", resource=f"session:{chat_id}")
+    report = PurgeReport()
+    try:
+        report = await asyncio.to_thread(purge_chat_sessions, [chat_id], user["id"])
+    except Exception:
+        logger.exception("permanent delete: purging what was derived from %s failed", chat_id)
+        report.failed.append("session_purge")
+    log_safe(
+        user_id=user["id"],
+        action="chat.session.delete",
+        resource=f"session:{chat_id}",
+        params=report.as_params(),
+        result="error" if report.failed else "success",
+    )
 
 
 def _chat_config_for_delivery(request: Request):
@@ -2523,12 +2562,33 @@ def _own_client_msg_id(m: Any, user: dict) -> str | None:
     return getattr(m, "client_msg_id", None)
 
 
+def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
+    from app.api.chat_session_files import _OUTPUTS_PREFIX, _harvested_rows
+    from app.chat.artifact_harvest import sanitize_filename
+
+    by_turn: dict[str, list[dict]] = {}
+    for row in _harvested_rows(chat_id):
+        turn_id = row.get("turn_id")
+        if not turn_id:
+            continue
+        name = sanitize_filename(str(row.get("filename") or ""))
+        by_turn.setdefault(turn_id, []).append(
+            {
+                "path": f"{_OUTPUTS_PREFIX}{name}",
+                "name": name,
+                "size_bytes": int(row.get("size_bytes") or 0),
+            }
+        )
+    return by_turn
+
+
 def _message_row(
     m: Any,
     user: dict,
     prior_tool_calls: list[Any] | None = None,
     prior_tool_results: list[Any] | None = None,
     artifact_cache: ArtifactResolver | None = None,
+    files_by_turn: dict[str, list[dict]] | None = None,
 ) -> dict:
     return {
         "id": m.id,
@@ -2573,6 +2633,7 @@ def _message_row(
             if m.role == "assistant"
             else {}
         ),
+        **({"files": files_by_turn.get(m.turn_id, [])} if m.role == "assistant" and files_by_turn is not None else {}),
     }
 
 
@@ -2585,6 +2646,7 @@ def _message_rows(
     history_rows: list[Any] | None = None,
     subject_ref: str | None = None,
     stamp_artifacts: bool = True,
+    files_by_turn: dict[str, list[dict]] | None = None,
 ) -> list[dict]:
     """One row per message, oldest first, each assistant row's `sources`
     verdict checked against every EARLIER assistant message's tool activity
@@ -2622,7 +2684,7 @@ def _message_rows(
     artifact_cache = ArtifactResolver(user)
     out: list[dict] = []
     for m in rows:
-        out.append(_message_row(m, user, prior_tool_calls, prior_tool_results, artifact_cache))
+        out.append(_message_row(m, user, prior_tool_calls, prior_tool_results, artifact_cache, files_by_turn))
         extend_tool_history(m, prior_tool_calls, prior_tool_results)
     last_assistant = next((row for row in reversed(out) if row.get("role") == "assistant"), None)
     if stamp_artifacts and last_assistant is not None:
@@ -2719,6 +2781,7 @@ async def list_messages(
     if not paged:
         # The historical bare array keeps the repository's own default
         # slice — it is the web reload's payload, deliberately bounded.
+        files_by_turn = await asyncio.to_thread(_files_by_turn, chat_id)
         seed_tool_calls: list[Any] = []
         seed_tool_results: list[Any] = []
         if after_id:
@@ -2744,6 +2807,7 @@ async def list_messages(
                 seed_tool_results,
                 history_rows=list(reversed(recent)),
                 subject_ref=_artifact_subject_ref(s),
+                files_by_turn=files_by_turn,
             )
         rows = repo.list_messages(chat_id)
         return await asyncio.to_thread(
@@ -2752,6 +2816,7 @@ async def list_messages(
             user,
             history_rows=_artifact_history(repo, chat_id, rows),
             subject_ref=_artifact_subject_ref(s),
+            files_by_turn=files_by_turn,
         )
     try:
         # KEYSET, not offset (Devin Review on #2529, round 3): the cursor

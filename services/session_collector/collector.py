@@ -25,10 +25,13 @@ import logging
 import os
 import shutil
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Iterator
 
+from app.instance_config import get_session_transcripts_retention_days
 from app.logging_config import setup_logging
+from src.session_purge import transcript_expired
 
 # Central storage for session transcripts
 TARGET_BASE = Path("/data/user_sessions")
@@ -94,6 +97,14 @@ def copy_session_file(source: Path, target: Path, dry_run: bool = False) -> bool
         return False
 
 
+def _past_retention(source: Path, retention_days: int) -> bool:
+    try:
+        modified = datetime.fromtimestamp(source.stat().st_mtime, UTC)
+    except OSError:
+        return False
+    return transcript_expired(modified, retention_days)
+
+
 def collect_user_sessions(username: str, user_home: Path, dry_run: bool = False) -> tuple[int, int]:
     """Collect all session files for a user.
 
@@ -102,9 +113,14 @@ def collect_user_sessions(username: str, user_home: Path, dry_run: bool = False)
     target_dir = TARGET_BASE / username
     copied = 0
     skipped = 0
+    retention_days = get_session_transcripts_retention_days()
 
     for session_file in find_session_files(user_home):
         target_path = target_dir / session_file.name
+
+        if _past_retention(session_file, retention_days):
+            skipped += 1
+            continue
 
         if copy_session_file(session_file, target_path, dry_run=dry_run):
             copied += 1

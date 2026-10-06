@@ -66,7 +66,7 @@ function AdminIssuesRoute() {
         error: issues.error,
       }}
       body={{
-        columns: issueColumns(showCategory),
+        columns: issueColumns(showCategory, { basePath: '/_legacy/admin/issues' }),
         rowKey: (r: IssueQueueRow) => r.id,
         tableExtraClassName: 'iss-table',
         messages: {

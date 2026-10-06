@@ -7,6 +7,7 @@ import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
 import type { DesignSystem } from '../../features/artifacts-design-systems/types'
+import { AI_PROMPT } from '../../features/artifacts-design-systems/NewDesignSystemPanel'
 
 const PILOT = '/artifacts/design-systems'
 
@@ -78,6 +79,15 @@ function mount({
     json({ data: rows, reader_host_configured: readerHostConfigured }),
   )
   handlers.set('GET /api/admin/design-systems/examples', () => json({ data: examples }))
+  handlers.set('GET /api/content-systems', () =>
+    json({
+      content_systems: [
+        { ref: 'starter/report' },
+        { ref: 'starter/memo' },
+        { ref: 'starter/plain' },
+      ],
+    }),
+  )
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -121,6 +131,32 @@ describe('DesignSystemsRoute', () => {
       'true',
     )
     expect(screen.getByRole('tab', { name: 'Artifacts' })).toHaveAttribute('href', '/artifacts')
+    expect(await screen.findByRole('tab', { name: 'Content systems (3)' })).toHaveAttribute(
+      'href',
+      '/artifacts/content-systems',
+    )
+  })
+
+  it('keeps the Content systems tab when its count fails to load', async () => {
+    mount({ overrides: { 'GET /api/content-systems': () => json({ detail: 'boom' }, 500) } })
+    await screen.findByText('Acme brand')
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'GET' && c.path === '/api/content-systems')).toBe(true),
+    )
+    expect(screen.getByRole('tab', { name: 'Content systems' })).toBeInTheDocument()
+  })
+
+  it('offers the AI prompt in the New design system panel and copies it', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    mount()
+    await screen.findByText('Acme brand')
+    await userEvent.click(screen.getByRole('button', { name: 'New design system' }))
+    expect(screen.getByText(/the Acme Analyst chat/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Prompt to give your agent')).toHaveValue(AI_PROMPT)
+    await userEvent.click(screen.getByRole('button', { name: 'Copy prompt' }))
+    expect(writeText).toHaveBeenCalledWith(AI_PROMPT)
+    await screen.findByText('Prompt copied')
   })
 
   it('shows the empty state when there are no design systems', async () => {

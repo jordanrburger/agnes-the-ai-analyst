@@ -91,6 +91,8 @@ class FakeArtifactsRepo:
         created_by_agent_id=None,
         created_by_context=None,
         design_system_ref=None,
+        content_system_ref=None,
+        writing_style_ref=None,
     ) -> dict:
         pub_id = self._new_id("pub_")
         row = {
@@ -115,9 +117,12 @@ class FakeArtifactsRepo:
             "next_version": 1,
             "comments_open": comments_open,
             "comments_visible": comments_visible,
+            "form_responses": False,
             "reader_menu": reader_menu,
             "reader_menu_hidden": list(reader_menu_hidden or []),
             "design_system_ref": design_system_ref,
+            "content_system_ref": content_system_ref,
+            "writing_style_ref": writing_style_ref,
             "created_at": _now(),
             "updated_at": _now(),
         }
@@ -263,6 +268,11 @@ class FakeArtifactsRepo:
         queries_hash=None,
         summary=None,
         keywords=None,
+        design_system_ref_state=None,
+        content_system_ref=None,
+        content_system_digest=None,
+        writing_style_ref=None,
+        writing_style_digest=None,
     ) -> None:
         self._versions[(artifact_id, number)] = {
             "summary": summary,
@@ -285,6 +295,11 @@ class FakeArtifactsRepo:
             "source_bytes": 0,
             "html_sha256": None,
             "design_system_ref": design_system_ref,
+            "design_system_ref_state": design_system_ref_state or ("resolved" if design_system_ref else None),
+            "content_system_ref": content_system_ref,
+            "content_system_digest": content_system_digest,
+            "writing_style_ref": writing_style_ref,
+            "writing_style_digest": writing_style_digest,
             "reserved_at": _now(),
             "finalized_at": None,
         }
@@ -327,6 +342,9 @@ class FakeArtifactsRepo:
             raise KeyError(f"{artifact_id}@v{number}")
         return dict(row)
 
+    def lock_design_system_version(self, conn, design_system_id: str, number: int) -> bool:
+        return True
+
     def recompute_head(self, conn, artifact_id: str) -> int | None:
         pub = self._pubs[artifact_id]
         live = [v["number"] for (pid, _n), v in self._versions.items() if pid == artifact_id and v["state"] == "live"]
@@ -337,6 +355,9 @@ class FakeArtifactsRepo:
             if head is None:
                 pub["head_mode"] = "latest"
         pub["head_version"] = head
+        pub["design_system_ref"] = self._versions[(artifact_id, head)].get("design_system_ref") if head else None
+        pub["content_system_ref"] = self._versions[(artifact_id, head)].get("content_system_ref") if head else None
+        pub["writing_style_ref"] = self._versions[(artifact_id, head)].get("writing_style_ref") if head else None
         return head
 
     # -- quota counters -----------------------------------------------------
@@ -387,7 +408,16 @@ class FakeCommentsRepo:
         return f"{prefix}{self._next_id}"
 
     def create_thread(
-        self, *, artifact_id, version_number, selector, body, title=None, author_user_id=None, mention_user_ids=()
+        self,
+        *,
+        artifact_id,
+        version_number,
+        selector,
+        body,
+        title=None,
+        author_user_id=None,
+        mention_user_ids=(),
+        origin="comment",
     ) -> dict:
         thread_id = self._new_id("pct_")
         row = {
@@ -396,6 +426,7 @@ class FakeCommentsRepo:
             "version_number": version_number,
             "selector": selector,
             "kind": "passage" if selector else "document",
+            "origin": origin,
             "title": title,
             "body": body,
             "author_user_id": author_user_id,
@@ -416,7 +447,7 @@ class FakeCommentsRepo:
         return dict(row) if row else None
 
     def list_threads(
-        self, artifact_id: str, *, version_number=None, status=None, kind=None, author_user_id=None
+        self, artifact_id: str, *, version_number=None, status=None, kind=None, author_user_id=None, origin=None
     ) -> list[dict]:
         return [
             dict(t)
@@ -425,6 +456,7 @@ class FakeCommentsRepo:
             and (version_number is None or t["version_number"] == version_number)
             and (status is None or t["status"] == status)
             and (kind is None or t["kind"] == kind)
+            and (origin is None or t["origin"] == origin)
             and (author_user_id is None or t["author_user_id"] == author_user_id)
         ]
 
@@ -707,6 +739,45 @@ def test_password_on_a_public_artifact_sets_and_reports_active(
     assert body["has_password"] is True and body["password_active"] is True
 
 
+
+def test_create_with_a_writing_style_and_the_kind_is_enforced_both_ways(client: TestClient, auth_headers, monkeypatch):
+    from tests.content_systems.style_fixtures import install_fake_styles
+
+    plain, _ = install_fake_styles(monkeypatch)
+    ok = client.post("/api/artifacts", json={"markdown": "# Q3", "writing_style": plain}, headers=auth_headers)
+    assert ok.status_code == 201, ok.text
+    wrong_slot = client.post("/api/artifacts", json={"markdown": "# Q3", "content_system": plain}, headers=auth_headers)
+    assert wrong_slot.status_code == 422
+    assert wrong_slot.json()["detail"]["error"] == "content_system_invalid"
+    assert "writing_style" in wrong_slot.json()["detail"]["hint"]
+    wrong_kind = client.post(
+        "/api/artifacts", json={"markdown": "# Q3", "writing_style": "agnes/data-report@1"}, headers=auth_headers
+    )
+    assert wrong_kind.status_code == 422
+    assert wrong_kind.json()["detail"]["error"] == "writing_style_invalid"
+    assert "content_system" in wrong_kind.json()["detail"]["hint"]
+
+
+def test_a_version_omitting_the_writing_style_keeps_it_and_null_clears_it(client: TestClient, auth_headers, monkeypatch):
+    from tests.content_systems.style_fixtures import install_fake_styles
+
+    plain, _ = install_fake_styles(monkeypatch)
+    created = client.post("/api/artifacts", json={"markdown": "# Q3", "writing_style": plain}, headers=auth_headers)
+    artifact_id = created.json()["id"]
+    kept = client.post(
+        f"/api/artifacts/{artifact_id}/versions", json={"markdown": "# Q4", "base_version": 1}, headers=auth_headers
+    )
+    assert kept.status_code == 201, kept.text
+    assert kept.json()["writing_style_ref"] == plain
+    cleared = client.post(
+        f"/api/artifacts/{artifact_id}/versions",
+        json={"markdown": "# Q5", "base_version": 2, "writing_style": None},
+        headers=auth_headers,
+    )
+    assert cleared.status_code == 201, cleared.text
+    assert cleared.json()["writing_style_ref"] is None
+
+
 # ---------------------------------------------------------------------------
 # additional coverage
 # ---------------------------------------------------------------------------
@@ -939,7 +1010,8 @@ def test_admin_usage_is_typed_501_on_duckdb_backend(seeded_app):
     assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
 
 
-def test_design_systems_list_is_typed_501_on_duckdb_backend(seeded_app):
+def test_design_systems_list_is_typed_501_on_duckdb_backend(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     r = seeded_app["client"].get(
         "/api/design-systems", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"}
     )
@@ -986,10 +1058,13 @@ def test_a_new_comment_names_its_artifact_and_links_to_the_thread(client: TestCl
     assert reply.json()["artifact_title"] == created_pub["title"]
     assert reply.json()["url"] == f"{created_pub['url']}/review#rv-reply-{reply.json()['id']}"
 
-    # A listed or fetched thread is unchanged: the pointer is a creation-time
-    # convenience, not a new column.
     one = client.get(f"/api/artifacts/{pid}/comments/{thread['id']}", headers=auth_headers).json()
-    assert "url" not in one and "artifact_title" not in one
+    assert "artifact_title" not in one
+    assert one["url"] == thread["url"]
+    assert one["replies"][0]["url"] == reply.json()["url"]
+    listed = client.get(f"/api/artifacts/{pid}/comments", headers=auth_headers).json()["data"][0]
+    assert listed["url"] == thread["url"]
+    assert listed["replies"][0]["url"] == reply.json()["url"]
 
 
 def test_a_published_version_already_names_its_artifact(client: TestClient, auth_headers, created_pub):

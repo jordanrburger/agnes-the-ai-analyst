@@ -20,6 +20,7 @@ import { ApiError } from '../../api/errors'
 
 const LIST_QUERY_KEY = ['design-systems'] as const
 const EXAMPLES_QUERY_KEY = ['design-systems', 'examples'] as const
+const CONTENT_SYSTEMS_COUNT_KEY = ['content-systems', 'count'] as const
 
 export const Route = createFileRoute('/artifacts/design-systems')({
   component: DesignSystemsRoute,
@@ -40,6 +41,10 @@ function DesignSystemsRoute() {
   const isAdmin = bootstrap.user.is_admin
 
   const list = useQuery({ queryKey: LIST_QUERY_KEY, queryFn: client.list })
+  const contentSystems = useQuery({
+    queryKey: CONTENT_SYSTEMS_COUNT_KEY,
+    queryFn: client.countContentSystems,
+  })
   const examples = useQuery({
     queryKey: EXAMPLES_QUERY_KEY,
     queryFn: client.listExamples,
@@ -93,7 +98,13 @@ function DesignSystemsRoute() {
         title: 'Design systems',
         subtitle: 'Versioned token and component bundles an Artifact can render against.',
       }}
-      tabs={<DesignSystemsToolbar count={rows.length} onNew={openPanel} />}
+      tabs={
+        <DesignSystemsToolbar
+          count={rows.length}
+          contentSystemsCount={contentSystems.data ?? null}
+          onNew={openPanel}
+        />
+      }
       notice={
         showStarterCallout ? (
           <StarterSystemsCallout
@@ -142,6 +153,10 @@ function DesignSystemsRoute() {
         }}
         busy={create.isPending}
         error={createError}
+        instanceName={bootstrap.instance.name}
+        onCopied={(ok) =>
+          toast(ok ? 'Prompt copied' : 'Could not copy the prompt', ok ? 'success' : 'error')
+        }
         onSubmit={(values) => create.mutate({ values, session: panelSession.current })}
       />
       <ToastStack toasts={toasts} />

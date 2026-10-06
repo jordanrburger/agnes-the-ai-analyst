@@ -104,6 +104,7 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from app.api.admin_sharepoint import _require_sharepoint_enabled
 from app.auth.access import require_admin
 from src.audit_helpers import log_safe
 
@@ -1090,13 +1091,18 @@ def _fleet_row_cost(run: Optional[Dict[str, Any]], facts_ingest_usage: Dict[str,
     }
 
 
+def _require_admin_with_sharepoint(user: dict = Depends(require_admin)) -> dict:
+    _require_sharepoint_enabled()
+    return user
+
+
 @router.get("/extraction/runs")
 def fleet_extraction_runs(
     active: bool = Query(False, description="Only connections with a currently running run (the default scope)"),
     show_all: bool = Query(
         False, alias="all", description="Every SharePoint connection, running or not — wins over `active`"
     ),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(_require_admin_with_sharepoint),
 ):
     """One row per SharePoint connection — the fleet dashboard for an
     operator running several crawls at once: is it on pace, is anything
@@ -3054,7 +3060,7 @@ def _extraction_config_rows(connection: Optional[Dict[str, Any]] = None) -> List
             note=(
                 "a real ceiling on one run: at expiry the crawl stops, persists its state and the "
                 "job fails. Nothing already ingested is lost and the next run resumes from the "
-                "persisted deltaLinks/cTags, so a timeout costs re-work, never coverage. 0 = unbounded."
+                "persisted deltaLinks/cTags, so a timeout costs re-work, never coverage."
             ),
         ),
         _config_row(

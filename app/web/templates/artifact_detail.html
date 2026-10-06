@@ -41,6 +41,7 @@
 {% block head_extra %}
 <link rel="stylesheet" href="{{ static_url('css/drawer.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/artifact_watch.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/artifact_context.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/artifact_decisions.css') }}">
 {% import "macros/_detail.html" as detail with context %}
 {{ detail.styles() }}
@@ -48,26 +49,6 @@
    `ds.drawer_select` wraps its control in. See artifacts.html (the Artifacts list template). #}
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 <style>
-  /* Link block — the raw and review URLs, each copyable. Page-local because
-     no shared "copyable URL row" component exists yet: `ds.code_chip` is a
-     dark terminal block for shell commands, which is the wrong register for
-     a link somebody is about to paste into an email. */
-  .pd-links-group + .pd-links-group { margin-top: var(--ds-space-3, 12px); }
-  .pd-links-group__title { margin: 0 0 4px; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
-  .pd-links-items, .pd-links-results { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-  .pd-links-item { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .pd-links-item__title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pd-links-item__meta { flex: 0 0 auto; font-size: 12px; color: var(--ds-text-muted); }
-  .pd-links-add { margin-top: var(--ds-space-3, 12px); display: flex; flex-direction: column; gap: 6px; }
-  .pd-links { display: flex; flex-direction: column; gap: 8px; }
-  .pd-link { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .pd-link__label { flex: 0 0 auto; width: 104px; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
-  .pd-link__url {
-    flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    font-family: var(--ds-font-mono); font-size: 12.5px;
-    color: var(--ds-text-primary); background: var(--ds-surface-sunken);
-    border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); padding: 6px 10px;
-  }
   /* Sticky title bar. The header scrolls away with the settings sections;
      once it is out of view this bar keeps the name and the Open / Copy
      link / Share actions pinned to the top. `height: 0` on the sticky
@@ -88,7 +69,7 @@
     font-weight: var(--font-semibold); color: var(--ds-text-primary);
   }
   .pd-stickybar__actions { flex: 0 0 auto; display: flex; gap: 8px; }
-  @media (max-width: 640px) { .pd-stickybar__actions .pd-copy { display: none; } }
+  @media (max-width: 640px) { .pd-stickybar__actions .pd-split { display: none; } }
   /* A settings strip: every control labelled above itself and the same
      width, so the row reads as one form rather than as loose widgets of
      assorted sizes. */
@@ -391,6 +372,14 @@
     .pd-access__members { display: none; }
     .pd-access .pd-access__add input { max-width: none; }
   }
+  .pd-ar__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+  .pd-ar__row { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-md, 8px); background: var(--ds-surface); }
+  .pd-ar__who { font-weight: 600; color: var(--ds-text); }
+  .pd-ar__email { font-weight: 400; color: var(--ds-text-muted); }
+  .pd-ar__when { font-size: 12px; color: var(--ds-text-muted); }
+  .pd-ar__msg { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ds-text); }
+  .pd-ar__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pd-ar__error { margin: 0; font-size: 13px; color: var(--ds-danger); }
 </style>
 {% endblock %}
 
@@ -453,6 +442,44 @@
 {% endif %}
 {% set _menu %}{% if _menu_items %}{{ detail.menu(_menu_items) }}{% endif %}{% endset %}
 
+{% set share_links = [
+  {'label': 'Reader', 'url': pub.url},
+  {'label': 'Review', 'url': pub.review_url},
+  {'label': 'Presentation', 'url': pub.url ~ '#present'},
+  {'label': 'Raw', 'url': pub.raw_url},
+] if pub.url else [] %}
+
+<div class="pd-stickybar" id="pd-stickybar" inert>
+  <div class="pd-stickybar__inner">
+    <span class="pd-stickybar__title">{{ pub.title }}</span>
+    <span class="pd-stickybar__actions">
+      {% if pub.url %}
+      <a class="btn btn-primary btn-sm" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
+      <span class="pd-split">
+        <button type="button" class="btn btn-secondary btn-sm pd-copy pd-split__main" data-copy="{{ pub.url }}">Copy link</button>
+        <button type="button" class="btn btn-secondary btn-sm pd-split__caret" aria-haspopup="menu" aria-expanded="false" aria-label="More links to copy">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <ul class="pd-split__menu" role="menu" hidden>
+          {% for link in share_links %}
+          <li role="none"><button type="button" role="menuitem" class="pd-copy" data-copy="{{ link.url }}">Copy {{ link.label | lower }} link</button></li>
+          {% endfor %}
+        </ul>
+      </span>
+      {% endif %}
+      {% if ask_url %}
+      <a class="btn btn-secondary btn-sm" href="{{ ask_url }}">Ask {{ instance_brand_short or 'Agnes' }}</a>
+      {% endif %}
+      {% if can_manage and pub.status == 'trashed' %}
+      <button type="button" class="btn btn-primary btn-sm" data-pd-restore>Restore from trash</button>
+      {% endif %}
+      {% if can_owner and pub.status != 'trashed' %}
+      <a class="btn btn-secondary btn-sm" href="#pd-access" data-access-jump>Share</a>
+      {% endif %}
+    </span>
+  </div>
+</div>
+
 {% call detail.hero(
      kind='file', glyph='doc', name=pub.title, compact=True,
      type_label='Artifact', menu=_menu|trim,
@@ -464,7 +491,17 @@
      `{{ }}` interpolation (`ds.button`'s `attrs=` renders `| safe`). #}
   {% if pub.url %}
   <a class="btn btn-primary" id="pd-open" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
-  <button type="button" class="btn btn-secondary pd-copy" id="pd-copy-link" data-copy="{{ pub.url }}">Copy link</button>
+  <span class="pd-split" id="pd-copy-split">
+    <button type="button" class="btn btn-secondary pd-copy pd-split__main" id="pd-copy-link" data-copy="{{ pub.url }}">Copy link</button>
+    <button type="button" class="btn btn-secondary pd-split__caret" id="pd-copy-caret" aria-haspopup="menu" aria-expanded="false" aria-controls="pd-copy-menu" aria-label="More links to copy">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <ul class="pd-split__menu" id="pd-copy-menu" role="menu" hidden>
+      {% for link in share_links %}
+      <li role="none"><button type="button" role="menuitem" class="pd-copy" data-copy="{{ link.url }}">Copy {{ link.label | lower }} link</button></li>
+      {% endfor %}
+    </ul>
+  </span>
   {% endif %}
   {# "Ask Agnes" (spec §5.7): the companion page, the same link the reader
      menu offers, under the same guard (router: `ask_url`). Same tab. #}
@@ -480,30 +517,6 @@
   <a class="btn btn-secondary" href="#pd-access" data-access-jump>Share</a>
   {% endif %}
 {% endcall %}
-
-{# Compact copy of the header's name + actions, shown only while the header
-   itself is scrolled out of view (js/artifacts.js). `inert` keeps its
-   buttons out of the tab order while it is hidden. #}
-<div class="pd-stickybar" id="pd-stickybar" inert>
-  <div class="pd-stickybar__inner">
-    <span class="pd-stickybar__title">{{ pub.title }}</span>
-    <span class="pd-stickybar__actions">
-      {% if pub.url %}
-      <a class="btn btn-primary btn-sm" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
-      <button type="button" class="btn btn-secondary btn-sm pd-copy" data-copy="{{ pub.url }}">Copy link</button>
-      {% endif %}
-      {% if ask_url %}
-      <a class="btn btn-secondary btn-sm" href="{{ ask_url }}">Ask {{ instance_brand_short or 'Agnes' }}</a>
-      {% endif %}
-      {% if can_manage and pub.status == 'trashed' %}
-      <button type="button" class="btn btn-primary btn-sm" data-pd-restore>Restore from trash</button>
-      {% endif %}
-      {% if can_owner and pub.status != 'trashed' %}
-      <a class="btn btn-secondary btn-sm" href="#pd-access" data-access-jump>Share</a>
-      {% endif %}
-    </span>
-  </div>
-</div>
 
 <div class="artifact-detail-page" data-pub-id="{{ pub.id }}" data-pub-level="{{ level }}"
      data-reader-url="{{ pub.url or '' }}" data-head-version="{{ pub.head_version or '' }}">
@@ -616,6 +629,7 @@
       <datalist id="pd-people-add-options"></datalist>
       {{ ds.button('Add person', variant='secondary', size='sm', id='pd-people-add') }}
     </div>
+    <p class="pd-err" id="pd-people-err" role="alert" hidden></p>
     <p class="pd-note">A person added here gets Reader access; change the role before saving.</p>
   </div>
   {% endif %}
@@ -657,9 +671,12 @@
            hint='Off: only Commenters and Editors may comment.') }}
       {{ ds.drawer_checkbox(id='pd-access-comments-visible', label='Comments are visible to everyone who can open it', checked=pub.comments_visible,
            hint='Off: each person sees only their own comments; Editors see all.') }}
+      {{ ds.drawer_checkbox(id='pd-access-form-responses', label='The document may ask readers to send answers', checked=pub.form_responses,
+           hint='On: the document can offer a send button; the reader confirms every answer, which is stored as a comment.') }}
       {% else %}
       <p class="pd-access__value">{{ 'Anyone who can open it may comment' if pub.comments_open else 'Only Commenters and Editors may comment' }}</p>
       <p class="pd-note">{{ 'Comments are visible to everyone who can open it.' if pub.comments_visible else 'Each person sees only their own comments; Editors see all.' }}</p>
+      <p class="pd-note">{{ 'The document may ask readers to send answers.' if pub.form_responses else 'The document cannot ask readers to send answers.' }}</p>
       {% endif %}
     </div>
   </div>
@@ -790,6 +807,7 @@
        data-suggest-available="{{ 'true' if decisions_card.suggest_available else 'false' }}"
        data-head-version="{{ pub.head_version or '' }}">
     <p class="pd-decisions__intro">What was decided about this artifact, by whom and why. Decisions are a record beside the versions: they can be added after it is final, and never change the document.</p>
+    <div id="pd-decisions-body">
     {% if not decisions_card.data %}
     {{ detail.empty('No decisions recorded yet.', icon='check') }}
     {% else %}
@@ -845,6 +863,7 @@
       {% endfor %}
     </ul>
     {% endif %}
+    </div>
 
     {% if decisions_card.can_write %}
     <div class="pd-form-row pd-decisions__toolbar">
@@ -984,43 +1003,59 @@
   </div>
 {{ detail.section_close() }}
 
-{{ detail.section_open('Links', icon='link', id='pd-links-section', collapse='artifact-connections',
-     status='related, references and referenced by') }}
-  <div id="pd-links-panel" data-artifact-id="{{ pub.id }}" data-can-manage="{{ 'true' if can_manage and pub.status != 'trashed' else 'false' }}">
+{{ detail.section_open('Knowledge map', icon='network', id='pd-connections-section', collapse='artifact-connections',
+     status='related artifacts, references and decisions') }}
+  <div class="pd-connections" id="pd-connections" data-view="map">
+    <div class="pd-context__seg" id="pd-connections-view" role="group" aria-label="Knowledge map view">
+      <button type="button" data-view="map" aria-pressed="true">Map</button>
+      <button type="button" data-view="list" aria-pressed="false">List</button>
+    </div>
+  <div class="pd-context" id="pd-context-panel" data-artifact-id="{{ pub.id }}" data-context-url="/api/artifacts/{{ pub.id }}/context" data-cytoscape-url="{{ static_url('vendor/cytoscape.min.js') }}">
+    <div class="pd-context__stage" id="pd-context-stage" hidden>
+      <div class="pd-context__canvaswrap">
+        <div class="pd-context__canvas" id="pd-context-canvas" role="img" aria-label="Map of artifacts connected to this one"></div>
+        <div class="pd-context__zoom">
+          <button type="button" id="pd-context-zoom-in" aria-label="Zoom in">+</button>
+          <button type="button" id="pd-context-zoom-out" aria-label="Zoom out">&minus;</button>
+          <button type="button" id="pd-context-zoom-fit" aria-label="Fit to view">&#9633;</button>
+        </div>
+      </div>
+      <div class="pd-context__side" id="pd-context-side"></div>
+    </div>
+    <div class="pd-context__legend pd-context__legend--row" id="pd-context-legend" aria-label="Map legend" hidden></div>
+    <p class="pd-note" id="pd-context-empty" hidden>No connections yet — add a related artifact or link to one from the document.</p>
+    <p class="pd-note" id="pd-context-status" role="status"></p>
+  </div>
+  <div id="pd-links-panel" hidden data-artifact-id="{{ pub.id }}" data-can-manage="{{ 'true' if can_manage and pub.status != 'trashed' else 'false' }}">
     <div id="pd-links-list"></div>
     <p class="pd-note" id="pd-links-status" role="status"></p>
     {% if can_manage and pub.status != 'trashed' %}
     <div class="pd-links-add">
-      <input type="search" id="pd-links-search" placeholder="Find an artifact to link…" aria-label="Find an artifact to link as related" autocomplete="off">
-      <ul class="pd-links-results" id="pd-links-results"></ul>
+      <svg class="pd-links-add__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5" stroke-linecap="round"/></svg>
+      <input type="search" id="pd-links-search" role="combobox" aria-expanded="false" aria-controls="pd-links-results" aria-autocomplete="list" placeholder="Add a related artifact…" aria-label="Find an artifact to link as related" autocomplete="off">
+      <ul class="pd-links-results" id="pd-links-results" role="listbox" aria-label="Matching artifacts" hidden></ul>
     </div>
     {% endif %}
+  </div>
   </div>
 {{ detail.section_close() }}
 
 {% if pub.url %}
-{{ detail.section_open('Other links', icon='link', id='pd-links', collapse='artifact-links', status='raw, review and presentation links', collapsed=True) }}
-  <div class="pd-links">
-    <div class="pd-link">
-      <span class="pd-link__label">Raw</span>
-      <span class="pd-link__url">{{ pub.raw_url }}</span>
-      <button type="button" class="btn btn-secondary btn-sm pd-copy" data-copy="{{ pub.raw_url }}">Copy</button>
-    </div>
-    <div class="pd-link">
-      <span class="pd-link__label">Review</span>
-      <span class="pd-link__url">{{ pub.review_url }}</span>
-      <button type="button" class="btn btn-secondary btn-sm pd-copy" data-copy="{{ pub.review_url }}">Copy</button>
-    </div>
-    {# Opens straight into presentation mode (`#present`), whatever the
-       Presentation setting in For readers says — even `off` only hides the
-       reader-menu item, the fragment still enters. #}
-    <div class="pd-link">
-      <span class="pd-link__label">Presentation</span>
-      <span class="pd-link__url">{{ pub.url }}#present</span>
-      <a class="btn btn-secondary btn-sm" href="{{ pub.url }}#present" target="_blank" rel="noopener">Open ↗</a>
-      <button type="button" class="btn btn-secondary btn-sm pd-copy" data-copy="{{ pub.url }}#present">Copy</button>
-    </div>
-  </div>
+{{ detail.section_open('Links to share', icon='share', id='pd-links', collapse='artifact-links', status='where this artifact can be opened: reader, review, presentation, raw', collapsed=True) }}
+  <ul class="pd-share">
+    {% for link in share_links %}
+    <li class="pd-share__row">
+      <span class="pd-share__label">{{ link.label }}</span>
+      <span class="pd-share__url" title="{{ link.url }}">{{ link.url }}</span>
+      <button type="button" class="pd-iconbtn pd-copy" data-copy="{{ link.url }}" aria-label="Copy {{ link.label | lower }} link" title="Copy">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h9" stroke-linecap="round"/></svg>
+      </button>
+      <a class="pd-iconbtn" href="{{ link.url }}" target="_blank" rel="noopener" aria-label="Open {{ link.label | lower }} link" title="Open">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 01-2 2H6a2 2 0 01-2-2V8a2 2 0 012-2h4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
 {{ detail.section_close() }}
 {% endif %}
 
@@ -1347,6 +1382,24 @@
 {{ detail.section_close() }}
 {% endif %}
 
+{% if can_owner and pub.status != 'trashed' %}
+{{ detail.section_open('Access requests', icon='user', id='access-requests', hidden=True) }}
+  <ul class="pd-ar__list" id="pd-ar-list" data-artifact-id="{{ pub.id }}"></ul>
+  <template id="pd-ar-template">
+    <li class="pd-ar__row">
+      <div class="pd-ar__who"><span data-ar-name></span> <span class="pd-ar__email" data-ar-email></span></div>
+      <div class="pd-ar__when" data-ar-when></div>
+      <p class="pd-ar__msg" data-ar-message></p>
+      <div class="pd-ar__actions">
+        <button type="button" class="btn btn-primary btn-sm" data-ar-approve>Approve as Reader</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-ar-decline>Decline</button>
+      </div>
+      <p class="pd-ar__error" data-ar-error hidden></p>
+    </li>
+  </template>
+{{ detail.section_close() }}
+{% endif %}
+
 {# ── Access analytics (wave 2 Task 5, spec §3) ───────────────────────────
    Manage-only. The recording switch, what recording means, four read-outs
    and one row per reader — all filled by JS from `GET …/reads`. #}
@@ -1597,5 +1650,88 @@
 <script src="{{ static_url('js/artifacts.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_watch.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_links.js') }}" defer></script>
+<script src="{{ static_url('js/artifact_connections.js') }}" defer></script>
+<script src="{{ static_url('js/artifact_copy_menu.js') }}" defer></script>
+<script src="{{ static_url('js/artifact_context.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_decisions.js') }}" defer></script>
+{% if can_owner and pub.status != 'trashed' %}
+<script>
+(function () {
+  var section = document.getElementById('access-requests');
+  var list = document.getElementById('pd-ar-list');
+  var template = document.getElementById('pd-ar-template');
+  if (!section || !list || !template) return;
+  var base = '/api/artifacts/access-requests';
+
+  function relative(iso) {
+    var then = new Date(iso);
+    if (isNaN(then.getTime())) return '';
+    var seconds = Math.round((Date.now() - then.getTime()) / 1000);
+    var units = [['day', 86400], ['hour', 3600], ['minute', 60]];
+    for (var i = 0; i < units.length; i++) {
+      if (seconds >= units[i][1]) {
+        var n = Math.floor(seconds / units[i][1]);
+        return n + ' ' + units[i][0] + (n === 1 ? '' : 's') + ' ago';
+      }
+    }
+    return 'just now';
+  }
+
+  function syncVisibility() {
+    section.hidden = list.children.length === 0;
+    if (!section.hidden && window.location.hash === '#access-requests') {
+      section.scrollIntoView();
+    }
+  }
+
+  function decide(row, id, verb, buttons) {
+    var error = row.querySelector('[data-ar-error]');
+    error.hidden = true;
+    buttons.forEach(function (b) { b.disabled = true; });
+    fetch(base + '/' + encodeURIComponent(id) + '/decision', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: verb }),
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not save the decision (' + r.status + ').');
+        row.remove();
+        syncVisibility();
+      });
+    }).catch(function (err) {
+      error.textContent = err.message || 'Could not save the decision.';
+      error.hidden = false;
+      buttons.forEach(function (b) { b.disabled = false; });
+    });
+  }
+
+  function render(item) {
+    var row = template.content.firstElementChild.cloneNode(true);
+    var requester = item.requester || {};
+    row.querySelector('[data-ar-name]').textContent = requester.name || requester.email || '';
+    row.querySelector('[data-ar-email]').textContent = requester.name && requester.email ? requester.email : '';
+    row.querySelector('[data-ar-when]').textContent = relative(item.created_at);
+    var message = row.querySelector('[data-ar-message]');
+    message.textContent = item.message || '';
+    message.hidden = !item.message;
+    var approve = row.querySelector('[data-ar-approve]');
+    var decline = row.querySelector('[data-ar-decline]');
+    approve.addEventListener('click', function () { decide(row, item.id, 'approve', [approve, decline]); });
+    decline.addEventListener('click', function () { decide(row, item.id, 'decline', [approve, decline]); });
+    return row;
+  }
+
+  fetch(base + '?artifact_id=' + encodeURIComponent(list.dataset.artifactId), { credentials: 'same-origin' })
+    .then(function (r) { return r.ok ? r.json() : { items: [] }; })
+    .then(function (data) {
+      (data.items || []).filter(function (i) { return i.status === 'pending'; }).forEach(function (item) {
+        list.appendChild(render(item));
+      });
+      syncVisibility();
+    })
+    .catch(function () {});
+})();
+</script>
+{% endif %}
 {% endblock %}

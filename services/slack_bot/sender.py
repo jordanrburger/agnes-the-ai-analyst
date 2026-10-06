@@ -126,17 +126,24 @@ async def update_message(channel: str, ts: str, text: str, blocks: list[dict]) -
         logger.warning("chat.update failed: %s", data.get("error"))
 
 
-async def post_channel_message(channel: str, text: str) -> None:
+async def post_channel_message(
+    channel: str, text: str, *, unfurl_links: bool | None = None, unfurl_media: bool | None = None
+) -> None:
     """Public, non-threaded channel post (Share-to-channel promotion)."""
     token = slack_secret("SLACK_BOT_TOKEN")
     if not token:
         logger.error("SLACK_BOT_TOKEN missing — cannot post")
         return
+    payload: dict = {"channel": channel, "text": text}
+    if unfurl_links is not None:
+        payload["unfurl_links"] = unfurl_links
+    if unfurl_media is not None:
+        payload["unfurl_media"] = unfurl_media
     async with httpx.AsyncClient(timeout=10) as client:
         await client.post(
             "https://slack.com/api/chat.postMessage",
             headers={"Authorization": f"Bearer {token}"},
-            json={"channel": channel, "text": text},
+            json=payload,
         )
 
 

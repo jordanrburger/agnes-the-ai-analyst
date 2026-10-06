@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Planner 0.9.4 acceptance run: 12 scenarios from stale feed to fallback, pass only if no high defect stays open</title>
+<style>
+:root{color-scheme:light dark;--bg:#fbfaf7;--fg:#1d1c1a;--mu:#5e5a52;--ln:#ddd8cc;--cd:#ffffff;--ac:#1f5fbf;--ac2:#b8500a;--acs:#e9f0fc;--wr:#fdf1e6}
+@media (prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#ecebe8;--mu:#a6a39b;--ln:#34373d;--cd:#1b1e24;--ac:#82b1ff;--ac2:#ffa561;--acs:#1c2a40;--wr:#33261a}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:880px;margin:0 auto;padding:56px 24px 110px}
+h1{font-size:clamp(1.7rem,4.2vw,2.5rem);line-height:1.18;letter-spacing:-.022em;margin:0 0 .6em;padding-top:22px;border-top:6px solid var(--ac);text-wrap:balance}
+h2{font-size:1.45rem;line-height:1.3;letter-spacing:-.012em;margin:2.6em 0 .7em;padding-top:1.1em;border-top:1px solid var(--ln)}
+h3{font-size:1.1rem;margin:2em 0 .6em;padding:.35em .7em;background:var(--acs);border-left:4px solid var(--ac);border-radius:0 6px 6px 0}
+p{margin:.9em 0}
+.fiction{font-style:italic;color:var(--mu);font-size:.9rem;border-left:3px solid var(--ln);padding-left:.8em;margin:0 0 1.2em}
+.meta{font-size:.84rem;color:var(--mu);margin:0 0 1.4em}
+.lead{font-size:1.12rem;line-height:1.6;background:var(--acs);border-left:5px solid var(--ac);border-radius:0 10px 10px 0;padding:1em 1.2em;margin:0 0 1.6em}
+nav.toc{display:flex;flex-wrap:wrap;gap:.4em .5em;margin:0 0 2.2em;padding:0;font-size:.82rem}
+nav.toc a{color:var(--ac);text-decoration:none;border:1px solid var(--ln);border-radius:99px;padding:.15em .8em;background:var(--cd)}
+nav.toc a:hover,nav.toc a:focus{border-color:var(--ac);text-decoration:underline}
+a{color:var(--ac)}
+ul,ol{padding-left:1.4em}
+li{margin:.45em 0}
+ol li::marker{font-weight:700;color:var(--ac)}
+code{font:.86em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--acs);padding:.1em .35em;border-radius:4px}
+pre{background:var(--cd);border:1px solid var(--ln);border-radius:8px;padding:1em;overflow-x:auto;font:.82rem/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+pre code{background:none;padding:0}
+.tw{overflow-x:auto;margin:1.3em 0;border:1px solid var(--ln);border-radius:10px;background:var(--cd)}
+table{border-collapse:collapse;width:100%;font-size:.88rem;min-width:520px}
+table.wide{min-width:980px}
+th,td{padding:.55em .85em;border-bottom:1px solid var(--ln);vertical-align:top;text-align:left}
+th{background:var(--acs);font-weight:650}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:nth-child(even){background:color-mix(in srgb,var(--acs) 35%,transparent)}
+table[data-col="3"] th:nth-child(3),table[data-col="3"] td:nth-child(3){border-left:2px solid var(--ac);border-right:2px solid var(--ac)}
+table[data-col="3"] th:nth-child(3)::after{content:" (recommended)";font-weight:500;color:var(--mu)}
+figure{margin:2em 0;padding:18px 18px 14px;background:var(--cd);border:1px solid var(--ln);border-radius:14px}
+figure svg{width:100%;height:auto;display:block}
+figcaption{font-size:.86rem;color:var(--mu);margin-top:.9em;line-height:1.55}
+figcaption strong{color:var(--fg)}
+figcaption .tx{display:block;margin-top:.35em}
+details{margin-top:.8em;font-size:.86rem}
+summary{cursor:pointer;color:var(--ac)}
+svg text{fill:var(--fg);font:13px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+svg .tm{fill:var(--mu)}
+svg .tb{font-weight:700}
+svg .ts{font-size:11px}
+svg .tl{font-size:15px;font-weight:700}
+svg .grid{stroke:var(--ln);stroke-width:1}
+svg .ax{stroke:var(--mu);stroke-width:1.2}
+svg .zero{stroke:var(--fg);stroke-width:1.5;stroke-dasharray:5 4}
+svg .s1{stroke:var(--ac);fill:var(--ac)}
+svg .s2{stroke:var(--ac2);fill:var(--ac2)}
+svg .l1{stroke:var(--ac);stroke-width:3;fill:none}
+svg .l2{stroke:var(--ac2);stroke-width:3;fill:none;stroke-dasharray:8 5}
+svg .box{fill:var(--bg);stroke:var(--fg);stroke-width:1.5}
+svg .boxa{fill:var(--acs);stroke:var(--ac);stroke-width:2}
+svg .boxw{fill:var(--wr);stroke:var(--ac2);stroke-width:2}
+svg .dbl{fill:none;stroke:var(--ac2);stroke-width:2}
+svg .dash{fill:var(--bg);stroke:var(--fg);stroke-width:1.5;stroke-dasharray:5 3}
+svg .arr{stroke:var(--fg);stroke-width:1.8;fill:none}
+svg .arrh{fill:var(--fg)}
+svg .pbg{fill:var(--cd)}
+svg .pln{stroke:var(--fg);stroke-width:2}
+svg .pdt{fill:var(--fg)}
+svg .out{stroke:var(--fg);stroke-width:1.4}
+svg .bar1{fill:var(--ac)}
+svg .bad{fill:var(--ac2)}
+svg .badge{fill:var(--fg)}
+svg text.badget{fill:var(--bg);font-size:11px;font-weight:700}
+svg text.onbar{fill:#fff;font-weight:700}
+@media print{body{background:#fff}}
+</style>
+</head>
+<body>
+<main>
+<article>
+<h1>Planner 0.9.4 acceptance run: 12 scenarios from stale feed to fallback, pass only if no high defect stays open</h1>
+<p class="fiction"><em>Copper Finch Meals and every number here are fictional; this is a worked example of <code>agnes/e2e-test-plan@1</code>.</em></p>
+<p class="meta">Reader: the test lead, the testers and the Head of Dispatch, who approves. Owner: Quality Review. Status: approved for the run. Updated 6 Oct 2026; evidence as of 5 Oct 2026.</p>
+<p class="lead">Validate planner 0.9.4 with console build 2.9 on staging in 12 scenarios, 20 to 23 Oct 2026. Pass means every P1 scenario passes and no high defect is open; the criteria are fixed now.</p>
+<nav class="toc" aria-label="Sections"><a href="#objective">Objective</a><a href="#setup">Test environment</a><a href="#data">Test data</a><a href="#coverage">Coverage</a><a href="#scenarios">Scenarios</a><a href="#failures">Failure and recovery cases</a><a href="#execution">Execution and evidence</a><a href="#exit">Exit criteria</a><a href="#appendix">Appendix</a></nav>
+<!-- cs:objective -->
+<h2 id="objective">Objective</h2>
+<p>The run decides whether North and Harbor may enter the shadow week on 26 Oct. It covers findings F-01 (stale plan), F-02 (loaded parcel moves) and F-04 (fallback hard to find) from the findings report, end to end from a dispatcher's console to the van list. Not tested: the driver app, the traffic vendor's internals, the seven static-mode depots, load at 5,000 orders an hour, and restart during a refresh. F-03 awaits reproduction (register item P-03).</p>
+<!-- cs:setup -->
+<h2 id="setup">Test environment</h2>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Item"><table><thead><tr><th scope="col">Item</th><th scope="col">Value</th><th scope="col">Real or simulated</th></tr></thead><tbody><tr><td>Planner</td><td>0.9.4, hourly mode on</td><td>Real</td></tr><tr><td>Console</td><td>Build 2.9</td><td>Real</td></tr><tr><td>Traffic feed</td><td>Stub with switches for timeout, 45-second delay and recovery</td><td>Simulated; the vendor sandbox was unavailable for the 0.9.3 review</td></tr><tr><td>Static plan job</td><td>The 05:00 job, run on the evening before</td><td>Real</td></tr><tr><td>Accounts</td><td><code>qa-dispatcher</code>, <code>qa-shift-lead</code>, <code>qa-head</code></td><td>Test accounts, one per role</td></tr><tr><td>Configuration</td><td>Staleness threshold 20 minutes; escalation after 10 minutes</td><td>Set per the feature spec</td></tr></tbody></table></div>
+<p>Check before the first scenario: the planner reports version 0.9.4, the console footer reads 2.9, and the feed stub answers a health call within 2 seconds.</p>
+<!-- cs:data -->
+<h2 id="data">Test data</h2>
+<p>One fixture, "Harbor-400": 400 synthetic orders across 8 vans, generated from the pilot's delivery windows with names and addresses replaced by random values. No real customer data enters staging. Source: the generator script in the test repository at the tag <code>e2e-0.9.4</code>.</p>
+<p><strong>Isolation.</strong> Staging has no other users during the run.</p>
+<p><strong>Reset.</strong> Before each scenario, reload Harbor-400 and the 05:00 static plan, clear manual edits and set the feed stub to "healthy". Reset takes about 3 minutes.</p>
+<p><strong>Teardown.</strong> After the last scenario, delete accounts, disable the stub and archive the evidence folder.</p>
+<!-- cs:coverage -->
+<h2 id="coverage">Coverage</h2>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Risk or requirement"><table><thead><tr><th scope="col">Risk or requirement</th><th scope="col">P</th><th scope="col">Scenarios</th></tr></thead><tbody><tr><td>R1 Stale plan shown as current (F-01)</td><td>P1</td><td>S-01, S-02, S-03</td></tr><tr><td>R2 Loaded parcel moves on refresh (F-02)</td><td>P1</td><td>S-04, S-05</td></tr><tr><td>R3 Fallback hard to find (F-04)</td><td>P1</td><td>S-06, S-07</td></tr><tr><td>R4 Static plan missing</td><td>P2</td><td>S-08</td></tr><tr><td>R5 Banner ignored</td><td>P2</td><td>S-09</td></tr><tr><td>R6 Wrong person switches plan</td><td>P1</td><td>S-10</td></tr><tr><td>R7 Duplicate or repeated switch</td><td>P2</td><td>S-11</td></tr><tr><td>R8 Return to hourly mode</td><td>P2</td><td>S-12</td></tr><tr><td>R9 Real vendor feed latency</td><td>P2</td><td>Gap: sandbox unavailable</td></tr></tbody></table></div>
+<p>Takeaway: R1 to R3 each have at least two scenarios, R6 has one, and R9 has none, so the run says nothing about it. Text equivalent: the table.</p>
+<figure><svg viewBox="0 0 700 372" role="img" aria-labelledby="p13t p13e"><title id="p13t">Coverage matrix of risks against scenarios</title><desc id="p13e">Nine risks against twelve scenarios; R6 has one scenario and R9 has none.</desc><defs><pattern id="p13h" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="pbg" width="8" height="8"/><line class="pln" x1="0" y1="0" x2="0" y2="8"/></pattern><pattern id="p13d" width="7" height="7" patternUnits="userSpaceOnUse"><rect class="pbg" width="7" height="7"/><circle class="pdt" cx="3.5" cy="3.5" r="1.4"/></pattern><pattern id="p13x" width="8" height="8" patternUnits="userSpaceOnUse"><rect class="pbg" width="8" height="8"/><path class="pln" d="M0 0L8 8M8 0L0 8" style="stroke-width:1.4"/></pattern><marker id="p13a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="arrh" d="M0 0L10 5L0 10z"/></marker></defs><text x="297.0" y="34" class="ts tb" text-anchor="middle"><tspan x="297.0" dy="0">S-01</tspan></text><text x="331.0" y="34" class="ts tb" text-anchor="middle"><tspan x="331.0" dy="0">S-02</tspan></text><text x="365.0" y="34" class="ts tb" text-anchor="middle"><tspan x="365.0" dy="0">S-03</tspan></text><text x="399.0" y="34" class="ts tb" text-anchor="middle"><tspan x="399.0" dy="0">S-04</tspan></text><text x="433.0" y="34" class="ts tb" text-anchor="middle"><tspan x="433.0" dy="0">S-05</tspan></text><text x="467.0" y="34" class="ts tb" text-anchor="middle"><tspan x="467.0" dy="0">S-06</tspan></text><text x="501.0" y="34" class="ts tb" text-anchor="middle"><tspan x="501.0" dy="0">S-07</tspan></text><text x="535.0" y="34" class="ts tb" text-anchor="middle"><tspan x="535.0" dy="0">S-08</tspan></text><text x="569.0" y="34" class="ts tb" text-anchor="middle"><tspan x="569.0" dy="0">S-09</tspan></text><text x="603.0" y="34" class="ts tb" text-anchor="middle"><tspan x="603.0" dy="0">S-10</tspan></text><text x="637.0" y="34" class="ts tb" text-anchor="middle"><tspan x="637.0" dy="0">S-11</tspan></text><text x="671.0" y="34" class="ts tb" text-anchor="middle"><tspan x="671.0" dy="0">S-12</tspan></text><line class="grid" x1="8" y1="44" x2="688" y2="44"/><text x="8" y="65" class="ts" text-anchor="start"><tspan x="8" dy="0">R1 Stale plan shown as current</tspan></text><text x="272" y="65" class="ts tb" text-anchor="end"><tspan x="272" dy="0">P1</tspan></text><path class="badge" d="M297.0 51.0l9 9l-9 9l-9 -9z"/><path class="badge" d="M331.0 51.0l9 9l-9 9l-9 -9z"/><path class="badge" d="M365.0 51.0l9 9l-9 9l-9 -9z"/><line class="grid" x1="8" y1="76" x2="688" y2="76"/><text x="8" y="97" class="ts" text-anchor="start"><tspan x="8" dy="0">R2 Loaded parcel moves on refresh</tspan></text><text x="272" y="97" class="ts tb" text-anchor="end"><tspan x="272" dy="0">P1</tspan></text><path class="badge" d="M399.0 83.0l9 9l-9 9l-9 -9z"/><path class="badge" d="M433.0 83.0l9 9l-9 9l-9 -9z"/><line class="grid" x1="8" y1="108" x2="688" y2="108"/><text x="8" y="129" class="ts" text-anchor="start"><tspan x="8" dy="0">R3 Fallback hard to find</tspan></text><text x="272" y="129" class="ts tb" text-anchor="end"><tspan x="272" dy="0">P1</tspan></text><path class="badge" d="M467.0 115.0l9 9l-9 9l-9 -9z"/><path class="badge" d="M501.0 115.0l9 9l-9 9l-9 -9z"/><line class="grid" x1="8" y1="140" x2="688" y2="140"/><text x="8" y="161" class="ts" text-anchor="start"><tspan x="8" dy="0">R4 Static plan missing</tspan></text><text x="272" y="161" class="ts tb" text-anchor="end"><tspan x="272" dy="0">P2</tspan></text><circle cx="535.0" cy="156.0" r="7" class="badge"/><line class="grid" x1="8" y1="172" x2="688" y2="172"/><text x="8" y="193" class="ts" text-anchor="start"><tspan x="8" dy="0">R5 Banner ignored</tspan></text><text x="272" y="193" class="ts tb" text-anchor="end"><tspan x="272" dy="0">P2</tspan></text><circle cx="569.0" cy="188.0" r="7" class="badge"/><line class="grid" x1="8" y1="204" x2="688" y2="204"/><text x="8" y="225" class="ts" text-anchor="start"><tspan x="8" dy="0">R6 Wrong person switches plan</tspan></text><text x="272" y="225" class="ts tb" text-anchor="end"><tspan x="272" dy="0">P1</tspan></text><path class="badge" d="M603.0 211.0l9 9l-9 9l-9 -9z"/><line class="grid" x1="8" y1="236" x2="688" y2="236"/><text x="8" y="257" class="ts" text-anchor="start"><tspan x="8" dy="0">R7 Duplicate or repeated switch</tspan></text><text x="272" y="257" class="ts tb" text-anchor="end"><tspan x="272" dy="0">P2</tspan></text><circle cx="637.0" cy="252.0" r="7" class="badge"/><line class="grid" x1="8" y1="268" x2="688" y2="268"/><text x="8" y="289" class="ts" text-anchor="start"><tspan x="8" dy="0">R8 Return to hourly mode</tspan></text><text x="272" y="289" class="ts tb" text-anchor="end"><tspan x="272" dy="0">P2</tspan></text><circle cx="671.0" cy="284.0" r="7" class="badge"/><line class="grid" x1="8" y1="300" x2="688" y2="300"/><text x="8" y="321" class="ts" text-anchor="start"><tspan x="8" dy="0">R9 Real vendor feed latency</tspan></text><text x="272" y="321" class="ts tb" text-anchor="end"><tspan x="272" dy="0">P2</tspan></text><rect x="282" y="304" width="404" height="24" rx="4" class="dash"/><text x="484" y="321" class="ts tb" text-anchor="middle"><tspan x="484" dy="0">Gap: sandbox unavailable, no scenario</tspan></text><line class="grid" x1="8" y1="332" x2="688" y2="332"/><path class="badge" d="M20 346l9 9l-9 9l-9 -9z"/><text x="36" y="362" class="ts" text-anchor="start"><tspan x="36" dy="0">Covers a P1 risk</tspan></text><circle cx="180" cy="357" r="7" class="badge"/><text x="194" y="362" class="ts" text-anchor="start"><tspan x="194" dy="0">Covers a P2 risk</tspan></text></svg><figcaption><strong>Takeaway:</strong> R9 has no scenario and the run says nothing about it; R1, R2 and R3 each have at least two.<span class="tx">Text equivalent: R1 Stale plan shown as current (P1): S-01, S-02, S-03. R2 Loaded parcel moves on refresh (P1): S-04, S-05. R3 Fallback hard to find (P1): S-06, S-07. R4 Static plan missing (P2): S-08. R5 Banner ignored (P2): S-09. R6 Wrong person switches plan (P1): S-10. R7 Duplicate or repeated switch (P2): S-11. R8 Return to hourly mode (P2): S-12. R9 Real vendor feed latency (P2): gap, sandbox unavailable.</span></figcaption></figure>
+<!-- cs:scenarios -->
+<h2 id="scenarios">Scenarios</h2>
+<div class="tw" role="region" tabindex="0" aria-label="Table: ID"><table><thead><tr><th scope="col">ID</th><th scope="col">Preconditions</th><th scope="col">Actions</th><th scope="col">Expected, observable</th></tr></thead><tbody><tr><td>S-01</td><td>Hourly mode, feed blocked</td><td>Wait for the refresh due at 11:00</td><td>Banner "Plan stale since 11:00" shows by 11:20</td></tr><tr><td>S-02</td><td>S-01 repeated</td><td>Run S-01 ten times</td><td>Banner shows by 11:20 in 10 of 10 runs</td></tr><tr><td>S-03</td><td>Feed delayed 45 seconds</td><td>Run one refresh</td><td>No banner; plan marked current</td></tr><tr><td>S-04</td><td>One van loaded, a driver added</td><td>Trigger a refresh</td><td>The loaded parcel stays on its van; no van list shows it twice</td></tr><tr><td>S-05</td><td>As S-04</td><td>Run 20 forced refreshes</td><td>The parcel never changes van</td></tr><tr><td>S-06</td><td>Banner showing, <code>qa-dispatcher</code></td><td>Select "Use static plan" in the banner</td><td>Dialog names the discarded edits; after confirming, "Static plan (05:00) with manual edits" within 30 seconds</td></tr><tr><td>S-07</td><td>Ten dispatchers, console unfamiliar</td><td>Timed walk-through from banner to static plan</td><td>At least 9 finish within 2 minutes</td></tr><tr><td>S-08</td><td>05:00 plan deleted</td><td>Select "Use static plan"</td><td>"05:00 plan not found. Last manual plan shown."</td></tr><tr><td>S-09</td><td>Banner unanswered</td><td>Wait 10 minutes</td><td>Banner shows on the <code>qa-shift-lead</code> console</td></tr><tr><td>S-10</td><td>Switch attempted without approval in the depot channel</td><td>Select "Use static plan"</td><td>Dialog blocks confirmation and names the shift lead</td></tr><tr><td>S-11</td><td>Static plan active</td><td>Select "Use static plan" again</td><td>No second switch; message "Already on static plan"</td></tr><tr><td>S-12</td><td>Static plan active, feed healthy 30 minutes</td><td>Select "Enable hourly mode"</td><td>Plan age under 10 minutes at the next refresh</td></tr></tbody></table></div>
+<!-- cs:failures -->
+<h2 id="failures">Failure and recovery cases</h2>
+<ul><li><strong>Denial.</strong> <code>qa-dispatcher</code> tries to change the threshold. Expected: "Only the Head of Dispatch may change this." Induce: use the dispatcher account on the settings page.</li><li><strong>Interruption.</strong> The console connection drops after confirmation but before the message appears. Expected: after reconnection the console shows the true state, static plan active, never a half-switched state. Induce: block the console port for 20 seconds.</li><li><strong>Retry.</strong> The switch fails twice. Expected: "Could not switch. Call platform on-call." and no change of plan. Induce: stop the console service for 40 seconds.</li><li><strong>Duplication.</strong> Two dispatchers confirm the switch at the same moment. Expected: one switch, one log line, and the second sees "Already on static plan". Induce: two sessions, confirmations within 2 seconds.</li><li><strong>Recovery.</strong> The feed returns while the static plan is active. Expected: the depot stays on static until a dispatcher chooses hourly mode (S-12). Induce: set the stub to healthy.</li></ul>
+<!-- cs:execution -->
+<h2 id="execution">Execution and evidence</h2>
+<div class="tw" role="region" tabindex="0" aria-label="Table: Group"><table><thead><tr><th scope="col">Group</th><th scope="col">Owner</th><th scope="col">Dates</th></tr></thead><tbody><tr><td>S-01 to S-05, failure cases</td><td>Test lead</td><td>20 to 21 Oct 2026</td></tr><tr><td>S-06 to S-12</td><td>Tester, with Dispatch training lead for S-07</td><td>22 to 23 Oct 2026</td></tr></tbody></table></div>
+<p>Evidence per scenario: a screen recording, the console log extract with timestamps and the van list before and after. Defects go in the register as P-numbers with a severity: <strong>High</strong>, customers would receive late or wrong orders and no operator is warned; <strong>Medium</strong>, wrong orders in limited volume or a workaround is needed; <strong>Low</strong>, recovery is slower. A defect found twice is one record.</p>
+<!-- cs:exit -->
+<h2 id="exit">Exit criteria</h2>
+<p>Fixed on 6 Oct 2026, before the run, and not revised afterwards.</p>
+<ul><li>All P1 scenarios pass: S-01, S-02, S-04 to S-07 and S-10.</li><li>S-02 passes 10 of 10 and S-05 passes 20 of 20; a single failure fails the scenario.</li><li>No High defect is open; Medium defects have an owner and a date.</li><li>P2 scenarios that do not run are listed as untested, never counted as passed.</li></ul>
+<p>Approver: Head of Dispatch. If the run fails, shadow week moves to the first Monday after the retest passes.</p>
+<!-- cs:appendix -->
+<h2 id="appendix">Appendix</h2>
+<p><strong>Sign-off template.</strong> Run date, build versions, scenarios passed, failed, blocked and untested, open defects by severity, approver's name and decision, and the date of the decision.</p>
+<p><strong>Sources.</strong> F-01 to F-04, findings report on planner 0.9.3. Register items P-01 to P-04 and P-09. Design proposal on guarded re-planning, acceptance tests AT-1 to AT-3, here S-02, S-05 and S-07.</p>
+</article>
+</main>
+</body>
+</html>

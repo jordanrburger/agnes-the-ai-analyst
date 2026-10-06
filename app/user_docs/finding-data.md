@@ -51,11 +51,13 @@ Admins grant each package at one of two levels:
 - **Automatic**: the package is always copied to the computer of anyone who uses the {{ brand }} CLI. Only an admin can change this.
 - **Optional**: you can use it now. If you use the CLI, click **Keep a local copy** on the package page to have it copied to your computer as well, or **Remove local copy** to stop.
 
+A package marked **Coming soon** is not published yet, so it cannot be copied to your computer until an admin publishes it.
+
 This choice only matters if you work with {{ brand }} from the command line or Claude Code, and it only affects speed, not access. In the web chat, your data is queried on the server either way.
 
 ## Table detail pages
 
-To open a table, open its data package in the Library and click the table name. A table page shows:
+To open a table, open its data package in the Library, expand the table's row and choose **Open table page**. A table page shows:
 
 - **Columns**: names, types, and whether a column can be empty. A **masked** label means an access policy hides that column's values from you.
 - **Preview data**: a small sample of real rows.
@@ -79,10 +81,11 @@ With live (`remote`) tables, the question you ask is what counts:
 
 - Give a time range and the columns you care about ("last 30 days, by country"). Don't ask for "everything".
 - Very large scans are stopped by a safety cap. If that happens, narrow the question and try again. The agent can also take a filtered snapshot and work from that.
+- Refer to a live table by its name from the catalog. A query that names a warehouse table by its own path (`dataset.table`) only runs when that path is a registered table you have access to; otherwise it is refused, and a table with an access policy is only available under its catalog name.
 
 ## Files and the knowledge graph
 
-Files in a collection each have their own page: open the collection in the [Library](/library) and click the file. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:
+Files in a collection each have their own page: open the collection in the [Library](/library) and click the file. To get the original file back, exactly as it was uploaded, use the download icon beside it in the collection or the **Download** button on its page; from a terminal, `agnes collections download <collection> <file>` saves it to disk. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:
 
 - the things the file mentions (clients, engagements, people and so on, depending on your instance), grouped by type, each with the values this file states
 - the relationships the file states, such as which client an engagement is for
@@ -92,7 +95,15 @@ Everything in this section comes from this file alone. When another document you
 
 If there is nothing to show, the section says so, and why when it can: the file has not been read yet, extraction will be retried, the file had no readable text, or extraction failed. A file that is an exact copy of another document says so, and its facts appear on that document instead. Files you upload yourself into an ordinary collection are usually not read into the graph; their page then has no such section.
 
+The file list of a collection also says, under a file, when processing did not cover all of it. A spreadsheet or CSV is loaded as a table rather than read as text, so collection search finds it by its name only and its contents are queried as a table; a workbook with several sheets becomes one table per sheet, and a sheet that could not be loaded is named. An e-mail lists the attachments it skipped. An image that is still waiting says whether no vision model is configured or its last call failed. A scanned PDF with no text layer says so, because reading it needs OCR.
+
 The section shows only what you are allowed to see. If a file was shared with you on its own, you see what that file says, but nothing from the other files in its collection. Some rows may then read **Unnamed**, when the graph cannot tell which name this particular file used.
+
+Some collections from a connected source keep their facts at several access levels, for example a full version and a redacted one. You then see the most detailed version your level allows. A higher level also sees facts that were written only for the levels below it, but a lower level never sees a version written for a level above it.
+
+### Spreadsheets and CSV files as tables
+
+A spreadsheet or CSV file uploaded to a collection becomes a table you can query. Anyone the table is granted to, and the person who uploaded the file, can query it under the name the catalog shows for it, in the chat or with `agnes query`. Access policies apply to it like to any other table.
 
 ## When a table is missing
 

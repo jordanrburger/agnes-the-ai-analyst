@@ -34,7 +34,11 @@
 .index-card__body > .dsg-card__foot { margin-top: 10px; }
 .dsg-card__owner { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 24ch; }
 
-.pub-dialog .modal-card { width: min(480px, 94vw); }
+.pub-dialog .modal-card { width: min(560px, 94vw); max-height: 90vh; overflow-y: auto; }
+.pub-dialog .ds-drawer__hint { margin: 5px 0 0; font-size: 11.5px; color: var(--ds-text-muted); }
+.pub-dialog .ds-drawer__field input, .pub-dialog .ds-drawer__field textarea { width: 100%; box-sizing: border-box; }
+.csg-prompt { width: 100%; font-family: inherit; font-size: 13px; line-height: 1.5; padding: 10px; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--radius-lg); resize: vertical; }
+.csg-or { margin: 18px 0 10px; padding-top: 14px; border-top: 1px solid var(--ds-border); font-size: 14px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
 .pub-dialog__err { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); border-radius: var(--ds-radius-btn); padding: 8px 10px; margin: 0 0 12px; font-size: 13px; }
 .pub-dialog .ds-drawer__field { margin-bottom: 14px; }
 @media (prefers-reduced-motion: reduce) { .dsg-card { transition: none; } }

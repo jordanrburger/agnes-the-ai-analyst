@@ -104,6 +104,9 @@ class _FakeRunner:
         self.stop_calls.append((slug, mode))
         return {"container": "stopped", "ready": False}
 
+    def status(self, slug):
+        return {"container": "running", "ready": True}
+
 
 @pytest.fixture
 def fake_runner(monkeypatch):
