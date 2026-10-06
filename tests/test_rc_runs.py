@@ -67,6 +67,8 @@ def test_the_committed_chain_loads():
     assert chain.steps[-1].job == "Semaphore"
     freeze = chain.step("rc-freeze")
     assert (freeze.job, freeze.job_step) == ("Freeze tonight's candidate", "Start the fleet candidate cut")
+    assert freeze.missed == "no candidate was handed to fleet"
+    assert chain.step("rc-cut").missed is None
     with pytest.raises(runs.RunsError, match="no step"):
         chain.step("nope")
 
@@ -103,6 +105,10 @@ def test_the_committed_chain_loads():
         (
             "gate_jobs: []\nbaseline: {id: b, repo: agnes, workflow: b.yml}\nchain: [{id: a, repo: agnes, workflow: a.yml, job: J, job_step: ''}]\n",
             "'job_step' must be a non-empty string",
+        ),
+        (
+            "gate_jobs: []\nbaseline: {id: b, repo: agnes, workflow: b.yml}\nchain: [{id: a, repo: agnes, workflow: a.yml, missed: ' '}]\n",
+            "'missed' must be a non-empty string",
         ),
     ],
 )
@@ -436,3 +442,89 @@ def test_cli_without_a_token_fails_clearly(monkeypatch, capsys):
     )
     assert code == runs.EXIT_ERROR
     assert "TOKEN holds no token" in capsys.readouterr().out
+
+
+GATE = ["Clock gate"]
+
+
+def test_view_jobs_names_the_failed_job_and_step():
+    view = runs.view_jobs(_freeze_jobs("failure"), GATE)
+    assert view == runs.JobsView(
+        in_window=True, gate_only=False, failed_job=FREEZE_STEP.job, failed_step=FREEZE_STEP.job_step
+    )
+
+
+def test_view_jobs_tells_a_clock_gate_skip_from_a_run_the_gate_let_in():
+    skipped = [{"name": "Clock gate", "conclusion": "success"}, {"name": FREEZE_STEP.job, "conclusion": "skipped"}]
+    assert runs.view_jobs(skipped, GATE) == runs.JobsView(
+        in_window=False, gate_only=True, failed_job="", failed_step=""
+    )
+    gate_failed = [{"name": "Clock gate", "conclusion": "failure", "steps": [{"name": "Ask", "conclusion": "failure"}]}]
+    assert runs.view_jobs(gate_failed, GATE) == runs.JobsView(
+        in_window=False, gate_only=False, failed_job="Clock gate", failed_step="Ask"
+    )
+    assert runs.view_jobs([{"name": "Cut", "conclusion": "success"}], GATE).gate_only is False
+
+
+@pytest.mark.parametrize(
+    ("status", "conclusion", "failed"),
+    [
+        ("completed", "failure", True),
+        ("completed", "cancelled", True),
+        ("completed", "timed_out", True),
+        ("completed", "success", False),
+        ("completed", "skipped", False),
+        ("in_progress", "", False),
+    ],
+)
+def test_a_run_counts_as_failed_only_when_it_finished_red(status, conclusion, failed):
+    info = runs.RunInfo(
+        id=1,
+        url="u",
+        created_at=datetime(2026, 10, 5, 22, 41, tzinfo=UTC),
+        status=status,
+        conclusion=conclusion,
+        night=date(2026, 10, 6),
+        event="schedule",
+        worked=False,
+    )
+    assert info.failed is failed
+
+
+def test_night_runs_records_where_each_run_failed_and_which_only_passed_the_gate():
+    github = FakeGitHub(
+        {
+            "rc-freeze.yml": [
+                _run(21, "2026-10-05T22:41:00Z", conclusion="failure"),
+                _run(22, "2026-10-06T02:05:00Z"),
+                _run(23, "2026-10-06T02:25:00Z", status="in_progress", conclusion=None),
+            ]
+        },
+        {
+            21: _freeze_jobs("failure"),
+            22: [{"name": "Clock gate", "conclusion": "success"}, {"name": FREEZE_STEP.job, "conclusion": "skipped"}],
+        },
+    )
+    found = runs.night_runs(
+        github, repo="o/r", step=FREEZE_STEP, gate_jobs=GATE, night=date(2026, 10, 6), tz=PRAGUE, offset_hours=3
+    )
+    by_id = {info.id: info for info in found}
+    assert (by_id[21].failed, by_id[21].in_window, by_id[21].failed_job, by_id[21].failed_step) == (
+        True,
+        True,
+        FREEZE_STEP.job,
+        FREEZE_STEP.job_step,
+    )
+    assert (by_id[22].failed, by_id[22].gate_only, by_id[22].worked) == (False, True, False)
+    assert (by_id[23].failed, by_id[23].gate_only) == (False, False)
+
+
+def test_night_runs_reads_the_jobs_of_a_failed_run_of_a_step_without_a_job():
+    github = FakeGitHub(
+        {"rc-cut.yml": [_run(31, "2026-10-05T22:45:00Z", conclusion="failure")]},
+        {31: [{"name": "Cut", "conclusion": "failure", "steps": [{"name": "Tag", "conclusion": "failure"}]}]},
+    )
+    found = runs.night_runs(
+        github, repo="o/f", step=STEP, gate_jobs=GATE, night=date(2026, 10, 6), tz=PRAGUE, offset_hours=3
+    )
+    assert [(info.failed_job, info.failed_step, info.worked) for info in found] == [("Cut", "Tag", False)]

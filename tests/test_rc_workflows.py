@@ -185,3 +185,22 @@ def test_telemetry_gets_per_test_rows_only_after_its_own_scan_passed():
     assert inputs["report-path"] == "tests-artifact/junit.xml"
     assert inputs["artifacts-safe"] == "${{ steps.report_scan.outputs.status == 'clean' }}"
     assert "hashFiles" not in json.dumps(steps[telemetry])
+
+
+def _rc_run_scripts():
+    for path in sorted(WORKFLOWS.glob("rc-*.yml")):
+        for key, job in _workflow(path.name)["jobs"].items():
+            for step in job.get("steps", []):
+                if "run" in step:
+                    yield f"{path.name}:{key}:{step.get('name')}", step["run"].replace("\\\n", " ")
+
+
+def test_the_rc_workflows_are_scanned():
+    assert {name.split(":")[0] for name, _ in _rc_run_scripts()} >= {"rc-freeze.yml", *NAMES}
+
+
+def test_no_cross_repo_gh_workflow_run_without_a_ref():
+    for name, script in _rc_run_scripts():
+        for call in re.findall(r"gh workflow run[^\n;|&]*", script):
+            if "--repo" in call or "-R " in call:
+                assert "--ref" in call, f"{name}: {call}"

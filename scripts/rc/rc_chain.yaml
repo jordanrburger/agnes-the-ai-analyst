@@ -13,6 +13,7 @@ chain:
     workflow: rc-freeze.yml
     job: Freeze tonight's candidate
     job_step: Start the fleet candidate cut
+    missed: no candidate was handed to fleet
   - id: rc-cut
     repo: fleet
     workflow: rc-cut.yml

@@ -337,10 +337,31 @@ def test_a_winter_no_merge_night_ignores_the_daily_release_push(tmp_path, monkey
 
 
 @pytest.mark.parametrize(
-    ("cut", "done"),
-    [("success", True), ("failure", False), ("skipped", False)],
+    ("cut", "done", "described"),
+    [
+        ("success", True, ""),
+        (
+            "failure",
+            False,
+            (
+                "rc-freeze: 1 run inside the window failed at 'Start the fleet candidate cut' "
+                "(latest: https://github.com/x/actions/runs/2); no candidate was handed to fleet. Failed runs: "
+                "ended failure at 'Start the fleet candidate cut' in job 'Freeze tonight's candidate' "
+                "(https://github.com/x/actions/runs/2)"
+            ),
+        ),
+        (
+            "skipped",
+            False,
+            (
+                "rc-freeze: 1 run inside the window failed (latest: https://github.com/x/actions/runs/2); "
+                "no candidate was handed to fleet. Failed runs: ended failure in job 'Freeze tonight's candidate' "
+                "(https://github.com/x/actions/runs/2)"
+            ),
+        ),
+    ],
 )
-def test_a_freeze_counts_once_it_started_the_cut_even_if_it_went_red_later(tmp_path, monkeypatch, cut, done):
+def test_a_freeze_counts_once_it_started_the_cut_even_if_it_went_red_later(tmp_path, monkeypatch, cut, done, described):
     freeze = {**_run(2, "2026-10-01T22:37:00Z", event="schedule"), "conclusion": "failure"}
     agnes = FakeGitHub(
         {
@@ -377,10 +398,7 @@ def test_a_freeze_counts_once_it_started_the_cut_even_if_it_went_red_later(tmp_p
         assert "The chain stopped at rc-cut." in text
     else:
         assert "The chain stopped at rc-freeze." in text
-        assert (
-            "rc-freeze: the run ended failure before the step 'Start the fleet candidate cut' of its job "
-            "'Freeze tonight's candidate' succeeded (https://github.com/x/actions/runs/2)"
-        ) in text
+        assert f"- {described}\n" in text
 
 
 def test_cli_without_the_fleet_token_fails_clearly(tmp_path, monkeypatch, capsys):
@@ -396,3 +414,132 @@ def test_cli_without_the_fleet_token_fails_clearly(tmp_path, monkeypatch, capsys
     )  # fmt: skip
     assert code == wd.EXIT_ERROR
     assert "FLEET_TOKEN holds no token" in capsys.readouterr().out
+
+
+AGNES_RUNS = "https://github.com/keboola/agnes-the-ai-analyst/actions/runs"
+FAILED_FREEZES = (
+    (37384021164, "2026-10-05T22:41:00Z"),
+    (37385603806, "2026-10-05T23:02:00Z"),
+    (37388260417, "2026-10-05T23:37:00Z"),
+    (37389849838, "2026-10-05T23:58:00Z"),
+    (37391375469, "2026-10-06T00:19:00Z"),
+)
+GATE_SKIP = (37402413815, "2026-10-06T02:05:00Z")
+
+
+def _agnes_run(run_id, created, conclusion):
+    return {
+        **_run(run_id, created, title="RC freeze (scheduled)", event="schedule"),
+        "html_url": f"{AGNES_RUNS}/{run_id}",
+        "conclusion": conclusion,
+    }
+
+
+def _dispatch_refused_job():
+    return {
+        "name": "Freeze tonight's candidate",
+        "conclusion": "failure",
+        "steps": [
+            {"name": "Resolve the build behind the channel tag", "conclusion": "success"},
+            {"name": "Keep the candidate", "conclusion": "success"},
+            {"name": "Start the fleet candidate cut", "conclusion": "failure"},
+        ],
+    }
+
+
+def _gate_skip_jobs():
+    return [
+        {"name": "Clock gate", "conclusion": "success"},
+        {"name": "Freeze tonight's candidate", "conclusion": "skipped", "steps": []},
+    ]
+
+
+def _watch(tmp_path, monkeypatch, freeze_runs, freeze_jobs):
+    agnes = FakeGitHub(
+        {
+            "rc-baseline.yml": [_run(1, "2026-10-05T20:07:00Z", event="schedule")],
+            "rc-freeze.yml": freeze_runs,
+        },
+        {
+            1: [
+                {"name": "Clock gate", "conclusion": "success"},
+                {"name": "Run tests/remote on qa-baseline", "conclusion": "success"},
+            ],
+            **freeze_jobs,
+        },
+    )
+    monkeypatch.setenv("AGNES_TOKEN", "a")
+    monkeypatch.setenv("FLEET_TOKEN", "f")
+    monkeypatch.setattr(runs, "GitHub", lambda api_url, token, timeout_s: agnes if token == "a" else FakeGitHub({}, {}))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "gh_out"))
+    summary, slack_out = tmp_path / "summary.md", tmp_path / "slack.json"
+    code = wd.main(
+        [
+            "--chain", str(CHAIN_PATH), "--night", "2026-10-06", "--tz", "Europe/Prague", "--night-offset-hours", "3",
+            "--agnes-repo", REPOS["agnes"], "--fleet-repo", REPOS["fleet"], "--api-url", "https://api.github.com",
+            "--server-url", "https://github.com", "--agnes-token-env", "AGNES_TOKEN", "--fleet-token-env", "FLEET_TOKEN",
+            "--timeout-s", "5", "--run-url", "https://github.com/x/actions/runs/99",
+            "--summary-out", str(summary), "--slack-out", str(slack_out),
+        ]
+    )  # fmt: skip
+    assert code == 0
+    return summary.read_text(), json.loads(slack_out.read_text())
+
+
+def test_last_nights_five_refused_dispatches_are_named_not_the_later_gate_skip(tmp_path, monkeypatch):
+    freeze_runs = [_agnes_run(run_id, created, "failure") for run_id, created in FAILED_FREEZES]
+    freeze_runs.append(_agnes_run(*GATE_SKIP, "success"))
+    freeze_jobs = {
+        run_id: [{"name": "Clock gate", "conclusion": "success"}, _dispatch_refused_job()]
+        for run_id, _ in FAILED_FREEZES
+    }
+    freeze_jobs[GATE_SKIP[0]] = _gate_skip_jobs()
+    text, payload = _watch(tmp_path, monkeypatch, freeze_runs, freeze_jobs)
+    assert "The chain stopped at rc-freeze." in text
+    line = next(line for line in text.splitlines() if line.startswith("- rc-freeze:"))
+    assert line.startswith(
+        "- rc-freeze: 5 runs inside the window failed at 'Start the fleet candidate cut' "
+        f"(latest: {AGNES_RUNS}/37391375469); no candidate was handed to fleet. Failed runs: "
+    )
+    for run_id, _ in FAILED_FREEZES:
+        assert (
+            f"ended failure at 'Start the fleet candidate cut' in job 'Freeze tonight's candidate' "
+            f"({AGNES_RUNS}/{run_id})"
+        ) in line
+    assert str(GATE_SKIP[0]) not in line
+    assert "ended success" not in text
+    assert f"{AGNES_RUNS}/37391375469" in json.dumps(payload)
+
+
+def test_a_night_of_clock_gate_skips_says_no_run_inside_the_window_happened(tmp_path, monkeypatch):
+    skips = [(37400000001, "2026-10-05T20:53:00Z"), GATE_SKIP]
+    text, _ = _watch(
+        tmp_path,
+        monkeypatch,
+        [_agnes_run(run_id, created, "success") for run_id, created in skips],
+        {run_id: _gate_skip_jobs() for run_id, _ in skips},
+    )
+    assert "The chain stopped at rc-freeze." in text
+    assert (
+        "- rc-freeze: no run inside the window happened; 2 runs of rc-freeze.yml in "
+        f"keboola/agnes-the-ai-analyst tonight stopped at the clock gate (latest: {AGNES_RUNS}/{GATE_SKIP[0]})\n"
+    ) in text
+
+
+def test_a_run_that_started_the_cut_still_wins_over_earlier_failures(tmp_path, monkeypatch):
+    first, second = FAILED_FREEZES[0], FAILED_FREEZES[1]
+    started = _dispatch_refused_job()
+    started["steps"][-1]["conclusion"] = "success"
+    started["steps"].append({"name": "Summarize", "conclusion": "failure"})
+    text, _ = _watch(
+        tmp_path,
+        monkeypatch,
+        [_agnes_run(*first, "failure"), _agnes_run(*second, "failure"), _agnes_run(*GATE_SKIP, "success")],
+        {
+            first[0]: [{"name": "Clock gate", "conclusion": "success"}, _dispatch_refused_job()],
+            second[0]: [{"name": "Clock gate", "conclusion": "success"}, started],
+            GATE_SKIP[0]: _gate_skip_jobs(),
+        },
+    )
+    assert f"- rc-freeze: done ({AGNES_RUNS}/{second[0]})\n" in text
+    assert "The chain stopped at rc-cut." in text

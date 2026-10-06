@@ -21,6 +21,7 @@ OK = "ok"
 FAILED = "failed"
 RUNNING = "running"
 MISSING = "missing"
+GATED = "gated"
 UNREADABLE = "unreadable"
 
 
@@ -47,6 +48,8 @@ class StepState:
     status: str
     run: runs.RunInfo | None = None
     detail: str = ""
+    failures: tuple[runs.RunInfo, ...] = ()
+    gated: int = 0
 
 
 @dataclass(frozen=True)
@@ -79,6 +82,11 @@ def state_of(
     newest = max(relevant, key=lambda run: run.created_at)
     if newest.status != "completed":
         return StepState(step, repo, RUNNING, newest)
+    failures = tuple(sorted((run for run in relevant if run.failed), key=lambda run: run.created_at, reverse=True))
+    if failures:
+        return StepState(step, repo, FAILED, failures[0], failures=failures)
+    if all(run.gate_only for run in relevant):
+        return StepState(step, repo, GATED, newest, gated=len(relevant))
     return StepState(step, repo, FAILED, newest)
 
 
@@ -110,6 +118,14 @@ def describe(state: StepState, workflow_url: str) -> str:
         return f"{step.id}: no run of {where} for tonight ({workflow_url})"
     if state.status == RUNNING:
         return f"{step.id}: the run is still {state.run.status} ({state.run.url})"
+    if state.status == GATED:
+        noun = "run" if state.gated == 1 else "runs"
+        return (
+            f"{step.id}: no run inside the window happened; {state.gated} {noun} of {where} tonight "
+            f"stopped at the clock gate (latest: {state.run.url})"
+        )
+    if state.failures:
+        return describe_failures(state)
     if step.job_step is not None:
         return (
             f"{step.id}: the run ended {state.run.conclusion or 'without a conclusion'} before the step "
@@ -120,6 +136,27 @@ def describe(state: StepState, workflow_url: str) -> str:
     if state.run.conclusion == "success":
         return f"{step.id}: the run only passed its clock gate and did no work ({state.run.url})"
     return f"{step.id}: the run ended {state.run.conclusion or 'without a conclusion'} ({state.run.url})"
+
+
+def _failed_at(run: runs.RunInfo) -> str:
+    if run.failed_step and run.failed_job:
+        return f" at '{run.failed_step}' in job '{run.failed_job}'"
+    if run.failed_job:
+        return f" in job '{run.failed_job}'"
+    return ""
+
+
+def describe_failures(state: StepState) -> str:
+    failures = state.failures
+    noun = "run" if len(failures) == 1 else "runs"
+    where = "inside the window" if all(run.in_window for run in failures) else "tonight"
+    steps = {run.failed_step for run in failures}
+    at = f" at '{failures[0].failed_step}'" if len(steps) == 1 and failures[0].failed_step else ""
+    text = f"{state.step.id}: {len(failures)} {noun} {where} failed{at} (latest: {failures[0].url})"
+    if state.step.missed:
+        text += f"; {state.step.missed}"
+    tried = "; ".join(f"ended {run.conclusion}{_failed_at(run)} ({run.url})" for run in failures)
+    return f"{text}. Failed runs: {tried}"
 
 
 def lines(report: Report, workflow_urls: Mapping[str, str]) -> list[str]:

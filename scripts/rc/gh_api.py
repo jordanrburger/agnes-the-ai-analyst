@@ -42,6 +42,18 @@ class GitHub:
         self._open = opener
 
     def get(self, path: str, params: dict[str, str | int] | None = None) -> dict[str, Any]:
+        data = self._read(path, params)
+        if not isinstance(data, dict):
+            raise GitHubError(f"GitHub answered a non-object for {path}")
+        return data
+
+    def get_list(self, path: str, params: dict[str, str | int] | None = None) -> list[dict[str, Any]]:
+        data = self._read(path, params)
+        if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+            raise GitHubError(f"GitHub answered no list of objects for {path}")
+        return data
+
+    def _read(self, path: str, params: dict[str, str | int] | None) -> Any:
         query = f"?{urllib.parse.urlencode(params)}" if params else ""
         request = urllib.request.Request(
             f"{self._api}{path}{query}",
@@ -58,8 +70,6 @@ class GitHub:
             raise GitHubStatusError(exc.code, path) from None
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             raise GitHubError(f"GitHub could not be read for {path} ({type(exc).__name__})") from None
-        if not isinstance(data, dict):
-            raise GitHubError(f"GitHub answered a non-object for {path}")
         return data
 
     def pages(self, path: str, key: str, params: dict[str, str | int]) -> list[dict[str, Any]]:

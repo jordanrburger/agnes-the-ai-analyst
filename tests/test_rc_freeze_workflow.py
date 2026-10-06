@@ -98,12 +98,26 @@ def test_a_freeze_counts_as_done_once_it_started_the_fleet_cut():
     assert env["RC_WORK_STEP"] == _freeze_steps()[-1]["name"]
 
 
-def test_a_failed_dispatch_names_the_fleet_workflow_and_fails():
+DISPATCH_CALL = (
+    'if ! answer="$(gh api --method POST "repos/${FLEET_REPO}/actions/workflows/${RC_CUT_WORKFLOW}/dispatches"'
+)
+
+
+def test_a_failed_dispatch_names_the_fleet_workflow_shows_what_gh_said_and_fails():
     script = _freeze_steps()[-1]["run"]
-    assert script.index('if ! gh workflow run "${RC_CUT_WORKFLOW}"') < script.index(
-        "::error::could not start ${RC_CUT_WORKFLOW} in ${FLEET_REPO}"
-    )
-    assert "exit 1" in script.split("::error::could not start", 1)[1]
+    assert script.index(DISPATCH_CALL) < script.index("::error::could not start ${RC_CUT_WORKFLOW} in ${FLEET_REPO}")
+    error = script.split("::error::could not start", 1)[1]
+    assert '2>&1)"; then' in script
+    assert "gh said: ${answer//$'\\n'/ }" in error.splitlines()[0]
+    assert "exit 1" in error
+
+
+def test_fleet_is_dispatched_through_the_rest_endpoint_on_a_configured_ref():
+    script = _freeze_steps()[-1]["run"]
+    assert DISPATCH_CALL in script
+    assert '-f ref="${RC_CUT_REF}"' in script
+    assert WORKFLOW["env"]["RC_CUT_REF"] == "main"
+    assert "gh workflow run" not in script
 
 
 def test_a_manual_run_names_its_night_and_checks_it():
@@ -159,10 +173,10 @@ def test_fleet_is_dispatched_last_with_exactly_its_inputs_and_the_chain_token():
     dispatch = steps[-1]
     assert dispatch["env"]["GH_TOKEN"] == "${{ secrets.RC_CHAIN_TO_FLEET }}"
     script = dispatch["run"]
-    assert 'gh workflow run "${RC_CUT_WORKFLOW}" --repo "${FLEET_REPO}"' in script
-    assert set(re.findall(r"-f (\w+)=", script)) == FLEET_RC_CUT_REQUIRED_INPUTS
+    assert DISPATCH_CALL in script
+    assert set(re.findall(r'-f "inputs\[(\w+)\]=', script)) == FLEET_RC_CUT_REQUIRED_INPUTS
     shapes_checked_at = script.index("scripts/rc/candidate.py check")
-    sent_at = script.index("gh workflow run")
+    sent_at = script.index("gh api")
     assert shapes_checked_at < sent_at
     assert WORKFLOW["env"]["FLEET_REPO"] == "keboola/agnes-fleet"
     assert WORKFLOW["env"]["RC_CUT_WORKFLOW"] == "rc-cut.yml"
@@ -182,6 +196,7 @@ def test_permissions_are_minimal():
     assert WORKFLOW["permissions"] == {"contents": "read"}
     assert JOBS["gate"]["permissions"] == {"contents": "read", "actions": "read"}
     assert JOBS["freeze"]["permissions"] == {"contents": "read", "packages": "read"}
+    assert JOBS["alert"]["permissions"] == {"contents": "read", "actions": "read", "checks": "read"}
 
 
 def test_inputs_and_secrets_reach_shells_only_through_the_environment():
@@ -207,3 +222,27 @@ def test_checkouts_keep_no_credentials():
 
 def test_one_freeze_at_a_time():
     assert WORKFLOW["concurrency"] == {"group": "rc-freeze", "cancel-in-progress": False}
+
+
+def test_a_failed_freeze_alerts_but_a_clock_gate_skip_does_not():
+    alert = JOBS["alert"]
+    assert set(alert["needs"]) == {"gate", "freeze"}
+    assert alert["if"] == (
+        "always() && needs.gate.outputs.run == 'true' "
+        "&& (needs.freeze.result == 'failure' || needs.freeze.result == 'cancelled')"
+    )
+    assert alert["env"]["NIGHT"] == "${{ needs.gate.outputs.night }}"
+    assert alert["env"]["RC_FREEZE_JOB"] == JOBS["freeze"]["name"]
+
+
+def test_the_alert_reuses_the_slack_helper_with_the_semaphore_webhook():
+    write, send = JOBS["alert"]["steps"][1:]
+    assert "python3 scripts/rc/freeze_alert.py" in write["run"]
+    assert write["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert '--slack-out "${RESULTS}/alert.json"' in write["run"]
+    assert send["env"] == {"RC_SEMAPHORE_SLACK_WEBHOOK": "${{ secrets.RC_SEMAPHORE_SLACK_WEBHOOK }}"}
+    assert send["run"] == (
+        'python3 scripts/rc/slack_message.py --payload "${RESULTS}/alert.json" '
+        '--webhook-env RC_SEMAPHORE_SLACK_WEBHOOK --timeout-s "${RC_SLACK_TIMEOUT_S}"'
+    )
+    assert "if" not in send

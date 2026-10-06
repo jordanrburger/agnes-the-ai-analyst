@@ -25,7 +25,9 @@ env:
   RC_SOURCE_CHANNEL: rapid
   FLEET_REPO: keboola/agnes-fleet
   RC_CUT_WORKFLOW: rc-cut.yml
+  RC_CUT_REF: main
   RC_GITHUB_TIMEOUT_S: "30"
+  RC_SLACK_TIMEOUT_S: "30"
   RC_ARTIFACT_RETENTION_DAYS: "30"
   RESULTS: rc-freeze
 
@@ -130,10 +132,46 @@ jobs:
           set -euo pipefail
           python3 scripts/rc/candidate.py check --night "${CANDIDATE_NIGHT}" --tag "${CANDIDATE_TAG}" \
             --digest "${CANDIDATE_DIGEST}" --commit "${CANDIDATE_COMMIT}"
-          if ! gh workflow run "${RC_CUT_WORKFLOW}" --repo "${FLEET_REPO}" \
-            -f night="${CANDIDATE_NIGHT}" -f candidate_tag="${CANDIDATE_TAG}" \
-            -f candidate_digest="${CANDIDATE_DIGEST}" -f candidate_commit="${CANDIDATE_COMMIT}"; then
-            echo "::error::could not start ${RC_CUT_WORKFLOW} in ${FLEET_REPO}: it has to exist on that repository's default branch and RC_CHAIN_TO_FLEET has to be allowed to run it; nothing was handed to fleet for night ${CANDIDATE_NIGHT}"
+          if ! answer="$(gh api --method POST "repos/${FLEET_REPO}/actions/workflows/${RC_CUT_WORKFLOW}/dispatches" \
+            -f ref="${RC_CUT_REF}" -f "inputs[night]=${CANDIDATE_NIGHT}" -f "inputs[candidate_tag]=${CANDIDATE_TAG}" \
+            -f "inputs[candidate_digest]=${CANDIDATE_DIGEST}" -f "inputs[candidate_commit]=${CANDIDATE_COMMIT}" 2>&1)"; then
+            echo "::error::could not start ${RC_CUT_WORKFLOW} in ${FLEET_REPO}: it has to exist on ${RC_CUT_REF} of that repository and RC_CHAIN_TO_FLEET has to be allowed to run it; nothing was handed to fleet for night ${CANDIDATE_NIGHT}; gh said: ${answer//$'\n'/ }"
             exit 1
           fi
-          echo "- started \`${RC_CUT_WORKFLOW}\` in \`${FLEET_REPO}\`" >> "${GITHUB_STEP_SUMMARY}"
+          echo "- started \`${RC_CUT_WORKFLOW}\` on \`${RC_CUT_REF}\` in \`${FLEET_REPO}\`" >> "${GITHUB_STEP_SUMMARY}"
+
+  alert:
+    name: Tell Slack the freeze failed
+    needs: [gate, freeze]
+    if: always() && needs.gate.outputs.run == 'true' && (needs.freeze.result == 'failure' || needs.freeze.result == 'cancelled')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    env:
+      NIGHT: ${{ needs.gate.outputs.night }}
+      RC_FREEZE_JOB: Freeze tonight's candidate
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Write the alert
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RESULTS}"
+          python3 scripts/rc/freeze_alert.py --repo "${GITHUB_REPOSITORY}" --run-id "${GITHUB_RUN_ID}" \
+            --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            --job "${RC_FREEZE_JOB}" --night "${NIGHT}" --api-url "${GITHUB_API_URL}" --token-env GH_TOKEN \
+            --timeout-s "${RC_GITHUB_TIMEOUT_S}" --slack-out "${RESULTS}/alert.json"
+
+      - name: Send the alert to Slack
+        env:
+          RC_SEMAPHORE_SLACK_WEBHOOK: ${{ secrets.RC_SEMAPHORE_SLACK_WEBHOOK }}
+        run: >-
+          python3 scripts/rc/slack_message.py --payload "${RESULTS}/alert.json"
+          --webhook-env RC_SEMAPHORE_SLACK_WEBHOOK --timeout-s "${RC_SLACK_TIMEOUT_S}"

@@ -24,6 +24,7 @@ EXIT_ERROR = 2
 NIGHT_IN_NAME = re.compile(r"\bnight=(\d{4}-\d{2}-\d{2})\b")
 REPO_KEYS = ("agnes", "fleet")
 PER_PAGE = 100
+FAILED_CONCLUSIONS = ("failure", "cancelled", "timed_out", "startup_failure")
 
 
 class RunsError(Exception):
@@ -46,6 +47,7 @@ class Step:
     job_step: str | None = None
     event: str | None = None
     optional: bool = False
+    missed: str | None = None
 
 
 @dataclass(frozen=True)
@@ -71,6 +73,14 @@ class RunInfo:
     night: date
     event: str
     worked: bool
+    in_window: bool = False
+    gate_only: bool = False
+    failed_job: str = ""
+    failed_step: str = ""
+
+    @property
+    def failed(self) -> bool:
+        return self.status == "completed" and self.conclusion in FAILED_CONCLUSIONS
 
 
 def parse_time(text: str) -> datetime:
@@ -106,6 +116,8 @@ def _step(data: Any, where: str) -> Step:
     for key in ("job", "event"):
         if data.get(key) is not None and not isinstance(data[key], str):
             raise RunsError(f"{where}: {key!r} must be a string")
+    if data.get("missed") is not None and (not isinstance(data["missed"], str) or not data["missed"].strip()):
+        raise RunsError(f"{where}: 'missed' must be a non-empty string")
     if data.get("job_step") is not None:
         if not isinstance(data["job_step"], str) or not data["job_step"]:
             raise RunsError(f"{where}: 'job_step' must be a non-empty string")
@@ -121,6 +133,7 @@ def _step(data: Any, where: str) -> Step:
         job_step=data.get("job_step"),
         event=data.get("event"),
         optional=data.get("optional", False),
+        missed=data.get("missed"),
     )
 
 
@@ -168,6 +181,36 @@ def did_work(run: dict[str, Any], jobs: Sequence[dict[str, Any]], step: Step, ga
     if step.job is not None:
         return any(job.get("name") == step.job and job.get("conclusion") == "success" for job in jobs)
     return any(job.get("name") not in gate_jobs and job.get("conclusion") == "success" for job in jobs)
+
+
+@dataclass(frozen=True)
+class JobsView:
+    in_window: bool
+    gate_only: bool
+    failed_job: str
+    failed_step: str
+
+
+def view_jobs(jobs: Sequence[dict[str, Any]], gate_jobs: Sequence[str]) -> JobsView:
+    gated = any(job.get("name") in gate_jobs for job in jobs)
+    work = [job for job in jobs if job.get("name") not in gate_jobs]
+    failed = next((job for job in jobs if job.get("conclusion") in FAILED_CONCLUSIONS), None)
+    failed_step = ""
+    if failed is not None:
+        failed_step = next(
+            (
+                str(entry.get("name") or "")
+                for entry in failed.get("steps") or []
+                if entry.get("conclusion") in FAILED_CONCLUSIONS
+            ),
+            "",
+        )
+    return JobsView(
+        in_window=gated and any(job.get("conclusion") not in (None, "skipped") for job in work),
+        gate_only=gated and failed is None and all(job.get("conclusion") == "skipped" for job in work),
+        failed_job=str(failed.get("name") or "") if failed is not None else "",
+        failed_step=failed_step,
+    )
 
 
 def absent_without_job(step: Step) -> bool:
@@ -256,14 +299,14 @@ def night_runs(
             continue
         if step.event is not None and run.get("event") != step.event:
             continue
-        worked = False
+        jobs: list[dict[str, Any]] = []
         if absent_without_job(step):
             jobs = github.run_jobs(repo, int(run["id"]))
             if not any(job.get("name") == step.job for job in jobs):
                 continue
-            worked = did_work(run, jobs, step, gate_jobs)
-        elif needs_jobs(run, step):
-            worked = did_work(run, github.run_jobs(repo, int(run["id"])), step, gate_jobs)
+        elif run.get("status") == "completed":
+            jobs = github.run_jobs(repo, int(run["id"]))
+        view = view_jobs(jobs, gate_jobs)
         runs.append(
             RunInfo(
                 id=int(run["id"]),
@@ -273,7 +316,11 @@ def night_runs(
                 conclusion=str(run.get("conclusion") or ""),
                 night=night,
                 event=str(run.get("event") or ""),
-                worked=worked,
+                worked=did_work(run, jobs, step, gate_jobs),
+                in_window=view.in_window,
+                gate_only=view.gate_only,
+                failed_job=view.failed_job,
+                failed_step=view.failed_step,
             )
         )
     runs.sort(key=lambda info: info.created_at, reverse=True)
