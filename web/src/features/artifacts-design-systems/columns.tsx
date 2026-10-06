@@ -26,18 +26,18 @@ export function DesignSystemBadges({ row }: { row: DesignSystem }) {
   return (
     <div className="tw:flex tw:shrink-0 tw:flex-wrap tw:items-center tw:gap-1.5">
       {row.head_version ? (
-        <Badge variant="pill" color="green">
+        <Badge variant="pill" color="green-inverse">
           v{row.head_version}
         </Badge>
       ) : (
-        <Badge variant="pill" color="amber">
+        <Badge variant="pill" color="amber-inverse">
           no version yet
         </Badge>
       )}
       {row.forked_from && (
         <Badge
           variant="pill"
-          color="gray"
+          color="gray-inverse"
           title={`Forked from ${row.forked_from.slug}@${row.forked_from.version}`}
         >
           forked
