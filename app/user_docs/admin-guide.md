@@ -302,8 +302,21 @@ or unassigned.
   session count until its identity is assigned. Assigning it moves it to
   the account within a minute.
 - Totals of telemetry sessions include the model calls of subagents; the
-  Tokens tooltip shows their share. An uploaded Claude Code session does not
-  include them, so the two are not directly comparable.
+  Tokens tooltip shows their share. A session that was only uploaded as a
+  Claude Code transcript does not include them, so the two are not directly
+  comparable.
+- A session that arrives both as telemetry and as an uploaded transcript is
+  listed once, as **Uploaded + telemetry**, whichever comes first. The
+  uploaded transcript wins for what it contains, and telemetry adds what the
+  transcript lacks, such as subagent model calls; for Codex the uploaded
+  transcript replaces the telemetry rows. When telemetry came through a
+  proxy that hides request ids, the transcript's model calls replace the
+  ones telemetry recorded for the same session.
+- When the telemetry and the transcript of one session belong to two
+  different verified accounts (a shared machine), they stay two rows. A
+  transcript whose name is not its session's own, such as a resumed session
+  or a subagent file, is also processed on its own. `agnes admin telemetry
+  ingest-status` counts such sessions as duplicate summaries.
 - The **Source** filter, and `agnes admin sessions list --source upload` or
   `--source telemetry`, narrow the page to one origin.
 - Deleting a telemetry session, through retention or by deleting the

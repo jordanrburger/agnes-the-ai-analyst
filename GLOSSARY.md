@@ -439,6 +439,10 @@ _Avoid_: surface, channel
 A telemetry session sent with a shared token whose client identity has no account yet. Admins see it; it counts toward no user until the identity is assigned.
 _Avoid_: anonymous session, orphan session
 
+**Merged Session**:
+A session that reached the instance both as telemetry and as an uploaded transcript and is listed once. The transcript wins for what it contains; telemetry adds what it lacks.
+_Avoid_: duplicate session, combined session
+
 ## Access
 
 Who may reach what in Agnes, and where the groups that decide it come from.

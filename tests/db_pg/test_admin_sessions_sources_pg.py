@@ -117,3 +117,36 @@ def test_a_saved_view_may_filter_on_telemetry(populated):
         json={"name": "telemetry only", "filters": {"source": "telemetry"}},
     )
     assert r.status_code in (200, 201), r.text
+
+
+def test_a_merged_session_is_one_row_labelled_telemetry_plus_upload(populated):
+    from src import db_pg
+    from services.session_processors.telemetry_merge import merge_file_into_store
+    from src.session_telemetry.projection import project_session
+    from tests.session_telemetry_fixtures import transcript_lines
+
+    engine = db_pg.get_engine()
+    analyst = {"id": "analyst1", "email": "analyst@test.com", "kind": "human"}
+    _ingest_and_project(engine, "claude_subagent_tool", analyst)
+    sid = "1ebb6a15-81a1-4d05-91af-2f48c14ed36d"
+    key = f"analyst1/{sid}.jsonl"
+    with engine.connect() as conn:
+        store_id = conn.execute(sa.text("select id from client_sessions where client_session_id = :s"), {"s": sid}).scalar_one()
+    before = _get(populated, "list", limit=200)["total"]
+    assert merge_file_into_store(key, f"{sid}.jsonl", "analyst1", transcript_lines("claude_subagent_tool")) is not None
+    project_session(store_id)
+    listing = _get(populated, "list", limit=200)
+    row = {r["session_file"]: r for r in listing["rows"]}[key]
+    assert listing["total"] == before
+    assert (row["source"], row["client"], row["identity"]) == ("telemetry+upload", "claude_code", "verified")
+    assert row["subagent_tokens"] > 0
+    assert key in {r["session_file"] for r in _get(populated, "list", source="telemetry", limit=200)["rows"]}
+    assert key not in {r["session_file"] for r in _get(populated, "list", source="upload", limit=200)["rows"]}
+
+
+def test_the_page_labels_a_merged_session():
+    from pathlib import Path
+
+    page = (Path(__file__).resolve().parents[2] / "app" / "web" / "templates" / "admin_sessions.html").read_text()
+    assert "'telemetry+upload': 'Uploaded + telemetry'" in page
+    assert "startsWith('telemetry')" in page
