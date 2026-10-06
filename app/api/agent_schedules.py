@@ -595,6 +595,7 @@ def _enqueue_schedule_job(
             # read-back half: the validated answer this produces lands in
             # agent_runs.outcome_json.
             "response_format": response_format,
+            "origin": "schedule",
         },
         idempotency_key=idempotency_key,
     )

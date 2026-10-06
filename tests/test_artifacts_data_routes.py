@@ -848,3 +848,15 @@ def test_a_live_data_document_without_the_reader_menu_still_carries_the_status_b
     assert "reader-menu.js" not in body
     assert 'src="/_static/status-bar.js"' in body
     assert 'src="/_static/agnes-artifact.js"' in body
+
+
+def test_a_view_as_data_token_carries_the_view_as_actor_to_the_read(data_client, reader_state, live):
+    from src.source_access.principal import is_view_as
+
+    live.mode = "viewer"
+    reader_state["artifact"]["data_mode"] = "viewer"
+    view_as = _token(reader_state["artifact"], read_only=True)
+    assert data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(view_as)).status_code == 200
+    own = _token(reader_state["artifact"])
+    assert data_client.post(f"/p/{SHARE}/data/refresh", headers=_auth(own)).status_code == 200
+    assert [is_view_as(v) for v in live.viewer_runs] == [True, False]

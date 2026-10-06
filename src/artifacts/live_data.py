@@ -57,6 +57,7 @@ from typing import Any
 
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import Manifest, parse_manifest, validate_manifest
+from src.source_access import bq_references
 
 log = logging.getLogger(__name__)
 
@@ -273,6 +274,8 @@ class LiveDataService:
                 f"this artifact has no query named {name!r}",
                 hint="GET /p/{share_id}/data lists the queries this artifact publishes",
             )
+        if mode == "viewer" and viewer is not None:
+            self.refuse_view_as_passthrough(artifact, viewer)
         if mode == "viewer":
             cached = self._viewer_cached(artifact, viewer) if viewer else None
             if cached is None or viewer is None:
@@ -429,7 +432,8 @@ class LiveDataService:
             key = self._object_key(pid, query.name, generation=generation, run=run)
             prior = previous.get(query.name)
             try:
-                result = self._run(query, identity)
+                with bq_references.collect_source_bases() as bases:
+                    result = self._run(query, identity, shared_identity=True)
                 payload = self._payload(query.name, result, generation)
                 self._assert_result_size(payload)
             except Exception as exc:  # one failing query never fails the rest
@@ -453,6 +457,7 @@ class LiveDataService:
                         "truncated": bool((prior or {}).get("truncated")),
                         "last_error": message,
                         "succeeded": False,
+                        "source_bases": (prior or {}).get("source_bases"),
                     }
                 )
                 continue
@@ -472,6 +477,7 @@ class LiveDataService:
                     "truncated": bool(result.truncated),
                     "last_error": None,
                     "succeeded": True,
+                    "source_bases": self._result_record(bases, query.sql),
                 }
             )
 
@@ -535,9 +541,10 @@ class LiveDataService:
             "refreshed": True,
         }
 
-    def refresh_viewer(self, artifact: dict, *, viewer: dict) -> dict:
-        """Run every query AS ``viewer`` and cache it for that viewer alone."""
+    def refresh_viewer(self, artifact: dict, *, viewer: dict, http_request: Any = None) -> dict:
         self._require_mode(artifact, "viewer")
+        self.refuse_view_as_passthrough(artifact, viewer)
+        self.require_person_session(artifact, viewer, http_request)
         if not self.manifest(artifact).queries:
             raise _no_queries()
         pid = artifact["id"]
@@ -583,7 +590,8 @@ class LiveDataService:
                 )
                 continue
             try:
-                result = self._run(query, viewer)
+                with bq_references.collect_source_bases() as bases:
+                    result = self._run(query, viewer, http_request=http_request)
                 entry = {
                     "columns": list(result.columns),
                     "rows": [list(r) for r in result.rows],
@@ -600,7 +608,11 @@ class LiveDataService:
                 # those are bookkeeping, and the cap must mean the same result
                 # size in both modes whatever tables a query happens to read.
                 self._assert_result_size(json.dumps(entry, allow_nan=False).encode("utf-8"))
-                entry.update(expires_at=expires_at, **dependencies)
+                entry.update(
+                    expires_at=expires_at,
+                    source_bases=self._result_record(bases, query.sql, tables=dependencies.get("tables")),
+                    **dependencies,
+                )
             except Exception as exc:
                 message = self._error_text(exc)
                 log.warning("artifacts: viewer query %s of %s failed: %s", query.name, pid, message)
@@ -655,6 +667,23 @@ class LiveDataService:
             "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
             "refreshed": True,
         }
+
+    def refuse_view_as_passthrough(self, artifact: dict, viewer: Any) -> None:
+        from src.source_access.principal import is_view_as, refuse_view_as
+
+        if is_view_as(viewer) and self._reads_passthrough_bigquery(artifact):
+            raise refuse_view_as(viewer)
+
+    def require_person_session(self, artifact: dict, viewer: Any, http_request: Any) -> None:
+        if http_request is None:
+            return
+        from app.auth.session_binding import request_chat_session_id
+        from src.source_access.session_origin import assert_session_reads_as_person
+
+        if request_chat_session_id(http_request, viewer) is None:
+            return
+        if self._reads_passthrough_bigquery(artifact):
+            assert_session_reads_as_person(http_request, viewer)
 
     def _shared_bigquery_refused(self, artifact: dict) -> bool:
         return self._reads_passthrough_bigquery(artifact)
@@ -724,12 +753,14 @@ class LiveDataService:
     # internals
     # ------------------------------------------------------------------
 
-    def _run(self, query: Any, user: dict) -> Any:
+    def _run(self, query: Any, user: dict, *, shared_identity: bool = False, http_request: Any = None) -> Any:
         result = self.runner.run(
             query.sql,
             user=user,
             max_rows=min(int(query.max_rows), int(self.limits.get("max_rows_per_query", query.max_rows))),
             timeout_s=int(self.limits.get("query_timeout_s", 60)),
+            shared_identity=shared_identity,
+            http_request=http_request,
         )
         # Normalized ONCE, here, so the size check, the stored object, the
         # viewer cache and the reader's JSON response all encode the same
@@ -1131,6 +1162,15 @@ class LiveDataService:
         wanted = {str(t) for t in tables}
         return [r for r in self.catalog.list_all() if str(r.get("id") or "") in wanted]
 
+    def _result_record(self, bases: Any, sql: str, *, tables: Any = None) -> Any:
+        from src.source_access.stored_results import result_record
+
+        if not isinstance(tables, list):
+            tables = self._sql_tables(sql)
+        if tables is None:
+            return None
+        return result_record(bases, self._table_rows(tables))
+
     def _stored_withheld(self, gate: Any, record: Any, tables: Any) -> bool:
         if not isinstance(tables, list):
             return gate.withholds(record, bigquery_sourced=True)
@@ -1357,6 +1397,7 @@ def _viewer_carry_forward(
         "expires_at": prior.get("expires_at"),
         "tables": prior.get("tables"),
         "policies": prior.get("policies"),
+        "source_bases": prior.get("source_bases"),
     }
 
 

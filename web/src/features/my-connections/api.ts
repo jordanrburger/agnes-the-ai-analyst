@@ -5,6 +5,7 @@ import { unwrap } from '../../api/errors'
 export type MyConnections = components['schemas']['MyConnectionsResponse']
 export type ConnectionSource = components['schemas']['MyConnectionSource']
 export type ConnectBanner = components['schemas']['MyConnectBanner']
+export type SourceCredential = components['schemas']['MySourceCredential']
 export type ConnectParams = { connected?: string; connect_error?: string; retry?: string }
 
 export type TestOutcome = { ok: boolean; message: string }
@@ -27,6 +28,12 @@ export function myConnectionsApi(api: ApiClient) {
         .response.status,
     removeSecret: async (id: string): Promise<number> =>
       (await api.DELETE('/api/mcp/sources/{source_id}/my-secret', source(id))).response.status,
+    disconnectSourceCredential: async (connection: string): Promise<number> =>
+      (
+        await api.DELETE('/api/source-credentials/{connection}', {
+          params: { path: { connection } },
+        })
+      ).response.status,
     disconnect: async (id: string): Promise<number> =>
       (await api.DELETE('/api/mcp/sources/{source_id}/oauth/connection', source(id))).response
         .status,

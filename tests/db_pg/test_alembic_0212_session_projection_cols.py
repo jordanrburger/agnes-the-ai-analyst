@@ -6,7 +6,7 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0211_wallet_scan_failure"
+_PREV = "0205_merge_stored_result_bases"
 _THIS = "0212_session_projection_cols"
 
 

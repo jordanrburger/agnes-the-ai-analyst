@@ -4,7 +4,7 @@ import pytest
 
 from tests.helpers.bq_references import fake_service_dry_run
 from tests.source_access import test_service_bq_references as _refs
-from tests.source_access.passthrough_fixture import _auth, assert_reads_unavailable
+from tests.source_access.passthrough_fixture import _auth
 from tests.source_access.test_service_bq_references import PROJECT, UE_REF, _register
 
 mixed = _refs.mixed
@@ -54,10 +54,11 @@ def test_a_service_row_over_a_same_named_table_in_another_project_reads_as_servi
     assert any("bigquery_query(" in s for s in cross_project.analytics.fetched)
 
 
-def test_the_passthrough_row_is_not_mixed_because_another_project_has_a_same_named_table(cross_project):
+def test_the_passthrough_row_is_not_refused_because_another_project_has_a_same_named_table(cross_project):
     r = cross_project.client.post("/api/query", json={"sql": "SELECT * FROM ue"}, headers=_auth(cross_project.token))
 
-    assert_reads_unavailable(r)
+    assert r.status_code == 200, r.text
+    assert [c["bq"].user_id for c in cross_project.runner.calls] == ["admin1"]
 
 
 def test_an_analyst_granted_only_the_cross_project_row_never_sees_the_passthrough_name(cross_project, monkeypatch):
