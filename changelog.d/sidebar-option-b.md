@@ -43,9 +43,14 @@
   checklist there.
 - The Library's **Artifacts** group is now called **Files**, so it is no
   longer confused with published Artifacts.
-- Your account at the foot of the sidebar no longer carries an **Admin**
-  badge, so your full name fits. The account menu still says you are an
-  admin.
+- **Your account is one quiet line.** The account at the foot of the
+  sidebar shows a smaller avatar and your name, without the email or an
+  **Admin** badge; the account menu still shows both. **Help** is now the
+  **?** button at the end of that line instead of a row of its own, and sits
+  above your avatar when the sidebar is collapsed.
+- **Search sits beside the collapse button** at the top of the sidebar, in
+  admin mode too. The collapsed sidebar keeps it under New chat, and the
+  phone menu shows it next to its close button.
 
 ### Added
 - **Start a new chat from the keyboard.** `Ctrl+Shift+O` (`Shift+Cmd+O` on a
@@ -56,7 +61,7 @@
   with items waiting for an admin, such as Submissions or Corporate memory,
   shows how many, and a closed section shows the total of its pages. The
   numbers are the same "Needs you" counts as the admin overview.
-- **Search everything from one place.** The **Search** row in the sidebar, or
+- **Search everything from one place.** **Search** in the sidebar, or
   Ctrl+K (Cmd+K on a Mac) on any page, finds pages, conversations, artifacts,
   agents, Library items, and tables, metrics and documents, and admins also
   find every admin page. The top row always offers to ask Agnes the typed text

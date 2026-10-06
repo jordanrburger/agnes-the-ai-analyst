@@ -147,7 +147,7 @@ its pages.
 
 ### The Help menu
 
-The **Help** row in the navigation opens a menu with everything for getting
+The **Help** button (**?**) beside your account opens a menu with everything for getting
 unstuck. Press `?` anywhere to open it (except while you
 are typing):
 
