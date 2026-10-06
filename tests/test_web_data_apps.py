@@ -915,3 +915,19 @@ def test_list_page_shows_last_deployed_and_a_details_link(web_env):
     assert "Last deployed" in resp.text
     assert str(stamp).replace("T", " ")[:16] in resp.text
     assert 'href="/apps/detail/wslist">Details<' in resp.text
+
+
+def test_detail_wide_tables_stack_into_cards_on_mobile(web_env):
+    _create_app_row(slug="mobilecards", owner_id="owner1", state="running")
+    page = web_env["client"].get("/apps/detail/mobilecards", headers=_auth(web_env["owner_pat"])).text
+    assert page.count('class="dda-table dda-table--stack"') == 3
+    for label in ("Preview", "Path", "Type", "Size", "Uploaded", "Name", "Updated"):
+        assert f'"data-label": "{label}"' in page, label
+    assert 'class: "dda-actions-cell"' in page
+    assert ".dda-table--stack td > * { min-width: 0; overflow-wrap: anywhere; }" in page
+
+
+def test_detail_table_wrapper_contains_its_screen_reader_text(web_env):
+    _create_app_row(slug="srclip", owner_id="owner1", state="running")
+    page = web_env["client"].get("/apps/detail/srclip", headers=_auth(web_env["owner_pat"])).text
+    assert ".dda-table-wrap { position: relative; overflow-x: auto;" in page

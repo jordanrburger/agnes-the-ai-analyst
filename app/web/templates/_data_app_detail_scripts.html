@@ -601,9 +601,9 @@
           onclick: () => deleteSecret(item.name)
         });
         body.append(el("tr", null,
-          el("td", null, el("code", { class: "dda-code", text: item.name })),
-          el("td", { class: "nowrap" }, formatTime(item.updated_at)),
-          el("td", null, el("div", { class: "dda-row-actions" }, replace, remove))));
+          el("td", { "data-label": "Name" }, el("code", { class: "dda-code", text: item.name })),
+          el("td", { class: "nowrap", "data-label": "Updated" }, formatTime(item.updated_at)),
+          el("td", { class: "dda-actions-cell" }, el("div", { class: "dda-row-actions" }, replace, remove))));
       });
     }
     loaders.secrets = loadSecrets;
@@ -865,12 +865,12 @@
         const copy = el("button", { type: "button", class: "btn btn-secondary btn-sm", text: "Copy URL", "aria-label": "Copy URL of " + file.path, onclick: (event) => copyText(absolute, event.currentTarget) });
         const remove = el("button", { type: "button", class: "btn btn-secondary btn-sm", text: "Delete", "aria-label": "Delete " + file.path, onclick: () => deleteFile(file) });
         filesList.append(el("tr", null,
-          el("td", null, thumbnail(file)),
-          el("td", null, el("code", { class: "dda-code", text: file.path })),
-          el("td", null, file.content_type),
-          el("td", { class: "num nowrap" }, formatBytes(file.size_bytes)),
-          el("td", null, file.uploaded_by || "—", el("div", { class: "dda-hint" }, formatTime(file.uploaded_at))),
-          el("td", null, el("div", { class: "dda-row-actions" }, copy, remove))));
+          el("td", { "data-label": "Preview" }, thumbnail(file)),
+          el("td", { "data-label": "Path" }, el("code", { class: "dda-code", text: file.path })),
+          el("td", { "data-label": "Type" }, file.content_type),
+          el("td", { class: "num nowrap", "data-label": "Size" }, formatBytes(file.size_bytes)),
+          el("td", { "data-label": "Uploaded" }, el("span", null, file.uploaded_by || "—", el("div", { class: "dda-hint" }, formatTime(file.uploaded_at)))),
+          el("td", { class: "dda-actions-cell" }, el("div", { class: "dda-row-actions" }, copy, remove))));
       });
     }
     loaders.files = loadFiles;
