@@ -1092,3 +1092,78 @@ def test_a_cursor_far_behind_catches_up_across_runs(env):
         runs += 1
         assert runs <= 7
     assert runs == 7
+
+
+def test_a_bounded_catch_up_after_a_range_refusal_is_not_a_failure(env):
+    rpc = CappedRpc(finalized=1_000, cap=250)
+    _run_rpc(rpc)
+    rpc.finalized = 1_000 + 10_000
+    report = _run_rpc(rpc)
+    assert report.failures == []
+    wallet = _wallet(env)
+    assert wallet["scan_cursor_block"] == 1_000 + 2_500
+    assert wallet["scan_failure"] is None
+
+
+def _fail_events_after_first_window(monkeypatch, chain):
+    from src.wallet import reconcile
+
+    real_events = chain.events
+    calls = []
+
+    def flaky(*args, **kwargs):
+        calls.append(1)
+        if len(calls) > 1:
+            raise reconcile.ChainUnavailable("eth_getLogs: HTTPStatusError")
+        return real_events(*args, **kwargs)
+
+    monkeypatch.setattr(chain, "events", flaky)
+    return calls
+
+
+def test_partial_progress_does_not_restart_a_failure_streak(env, monkeypatch):
+    from src.wallet import reconcile
+
+    monkeypatch.setattr(reconcile, "MAX_SCAN_BLOCKS", 5)
+    chain = env["chain"]
+    _run(env)
+    start = _wallet(env)["scan_cursor_block"]
+    for number in range(start + 1, start + 41):
+        if number not in chain.blocks:
+            chain.add_block(number)
+    first = datetime.now(UTC)
+    calls = _fail_events_after_first_window(monkeypatch, chain)
+    _run(env, now=first)
+    calls.clear()
+    _run(env, now=first + timedelta(minutes=1))
+    wallet = _wallet(env)
+    assert wallet["scan_cursor_block"] == start + 10
+    assert wallet["scan_failure"] == "provider_unavailable"
+    assert wallet["scan_failed_at"] == first
+
+
+def test_an_ingest_error_after_a_committed_window_records_the_failure(env, monkeypatch):
+    from src.wallet import reconcile
+
+    monkeypatch.setattr(reconcile, "MAX_SCAN_BLOCKS", 5)
+    chain = env["chain"]
+    _run(env)
+    start = _wallet(env)["scan_cursor_block"]
+    for number in range(start + 1, start + 21):
+        if number not in chain.blocks:
+            chain.add_block(number)
+    real_ingest = type(env["repo"]).ingest_scan
+    calls = []
+
+    def flaky(self, **kwargs):
+        calls.append(1)
+        if len(calls) > 1:
+            raise RuntimeError("database went away")
+        return real_ingest(self, **kwargs)
+
+    monkeypatch.setattr(type(env["repo"]), "ingest_scan", flaky)
+    report = _run(env)
+    assert [f["wallet_id"] for f in report.failures] == [env["wallet"]["id"]]
+    wallet = _wallet(env)
+    assert wallet["scan_cursor_block"] == start + 5
+    assert wallet["scan_failure"] == "other"

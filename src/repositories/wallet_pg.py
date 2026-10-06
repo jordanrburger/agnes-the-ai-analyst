@@ -1610,6 +1610,7 @@ class WalletPgRepository:
         plan: Callable[[Any, str], tuple[list[JournalEntry], list[NoticeDraft]]],
         now: datetime | None = None,
         to_time: datetime | None = None,
+        caught_up: bool = True,
     ) -> ScanResult | None:
         with self._engine.begin() as conn:
             siblings = {
@@ -1670,9 +1671,10 @@ class WalletPgRepository:
                 sa.text(
                     "UPDATE wallets SET scan_cursor_block = :b, scan_cursor_hash = :h, scan_cursor_time = :t,"
                     " updated_at = CURRENT_TIMESTAMP, scan_checked_at = COALESCE(:now, CURRENT_TIMESTAMP),"
-                    " scan_failure = NULL, scan_failed_at = NULL WHERE id = :id"
+                    " scan_failure = CASE WHEN :caught_up THEN NULL ELSE scan_failure END,"
+                    " scan_failed_at = CASE WHEN :caught_up THEN NULL ELSE scan_failed_at END WHERE id = :id"
                 ),
-                {"b": to_block, "h": to_hash, "t": to_time, "now": now, "id": wallet_id},
+                {"b": to_block, "h": to_hash, "t": to_time, "now": now, "id": wallet_id, "caught_up": caught_up},
             )
         return ScanResult(inserted=inserted, journal_kinds=tuple(kinds), notices=notices)
 

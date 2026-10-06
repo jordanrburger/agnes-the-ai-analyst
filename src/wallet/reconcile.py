@@ -27,6 +27,7 @@ MAX_SCAN_ROUNDS = 10
 MAX_LOG_WINDOWS_PER_RUN = 20
 MAX_DATED_BLOCKS = 100
 ASSUMED_BLOCK_SECONDS = 2
+KEEP_PACE_BLOCKS_PER_RUN = 2 * 60 // ASSUMED_BLOCK_SECONDS
 CLOCK_SKEW_MARGIN_S = 300
 EXPLAINING_STATES = ("signed", "settled")
 
@@ -159,7 +160,7 @@ def _reconcile_wallet(
     except Exception as exc:
         raise _scan_failed(exc, wallet, position[0]) from None
     if scan_error is not None:
-        if cursor.number > wallet["scan_cursor_block"]:
+        if cursor.number > (wallet["scan_cursor_block"] or -1):
             try:
                 _resolve_signed(repo, chain, wallet, cursor, now, report)
             except Exception:
@@ -236,7 +237,7 @@ def _scan(
     report: ReconcileReport,
     *,
     initialized: bool,
-) -> tuple[Block, ChainUnavailable | None]:
+) -> tuple[Block, Exception | None]:
     finalized = chain.finalized_block()
     if (
         cursor.number >= finalized.number
@@ -250,15 +251,26 @@ def _scan(
         if cursor.number >= finalized.number:
             break
         try:
-            span, to_number, events = _events_within_reach(chain, wallet, cursor.number, finalized.number, span, budget)
+            reach = _events_within_reach(chain, wallet, cursor.number, finalized.number, span, budget)
+            if reach is None:
+                break
+            span, to_number, events = reach
             dated_blocks = {e.block_number for e in events}
             if len(dated_blocks) >= MAX_DATED_BLOCKS:
                 to_number = max(dated_blocks)
             to_block = finalized if to_number == finalized.number else chain.block(to_number)
         except ChainUnavailable as exc:
             return cursor, exc
-        cursor = _ingest(repo, wallet, cursor, to_block, events, now, report)
-    if budget.refused and cursor.number < finalized.number:
+        try:
+            cursor = _ingest(
+                repo, wallet, cursor, to_block, events, now, report, caught_up=to_block.number == finalized.number
+            )
+        except ScanContended:
+            raise
+        except Exception as exc:
+            logger.exception("wallet-reconcile: ingesting a scan window of wallet %s failed", wallet["id"])
+            return cursor, exc
+    if budget.refused and cursor.number < finalized.number and span * MAX_SCAN_ROUNDS < KEEP_PACE_BLOCKS_PER_RUN:
         return cursor, ProviderCapacityInsufficient(f"provider accepts at most {span} block(s) per query")
     return cursor, None
 
@@ -268,18 +280,20 @@ class _WindowBudget:
     left: int
     refused: bool = False
 
-    def spend(self) -> None:
+    def spend(self) -> bool:
         if self.left <= 0:
-            raise ProviderCapacityInsufficient("window budget spent")
+            return False
         self.left -= 1
+        return True
 
 
 def _events_within_reach(
     chain: ChainClient, wallet: dict[str, Any], after: int, finalized: int, span: int, budget: _WindowBudget
-) -> tuple[int, int, list[ChainEvent]]:
+) -> tuple[int, int, list[ChainEvent]] | None:
     while True:
         to_number = min(finalized, after + span)
-        budget.spend()
+        if not budget.spend():
+            return None
         try:
             events = chain.events(wallet["asset"], wallet["address"], after + 1, to_number, max_blocks=MAX_DATED_BLOCKS)
         except ChainRangeRefused:
@@ -300,6 +314,8 @@ def _ingest(
     events: list[ChainEvent],
     now: datetime,
     report: ReconcileReport,
+    *,
+    caught_up: bool,
 ) -> Block:
     ours = repo.purchase_nonces(wallet["id"], EXPLAINING_STATES)
     explained = {e.tx_hash for e in events if e.kind == "authorization_used" and e.nonce and e.nonce.lower() in ours}
@@ -314,6 +330,7 @@ def _ingest(
         plan=partial(_postings, wallet["id"], explained=explained),
         now=now,
         to_time=_block_time(to_block),
+        caught_up=caught_up,
     )
     if result is None:
         raise ScanContended("scan cursor moved concurrently")
