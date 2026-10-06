@@ -83,7 +83,6 @@ function ControlledExclusive({
       facet={facet}
       value={value}
       variant={variant}
-      controls="suggestion-list"
       onChange={(next) => {
         setValue(next)
         onChange(next)

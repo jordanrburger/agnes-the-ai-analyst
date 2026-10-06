@@ -39,7 +39,6 @@ const WithShell: Decorator = (Story, context) => {
           </div>
         </main>
       </div>
-      <div data-agnes-spa-portal className="tailwindcss-preflight" />
     </QueryClientProvider>
   )
 }
