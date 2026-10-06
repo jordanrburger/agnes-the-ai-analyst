@@ -29,7 +29,7 @@ implemented; see ``app/api/mcp_policy.py`` and ``app/api/mcp_user_secrets.py``).
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -39,6 +39,7 @@ from app.api.mcp_policy import (
     CallerAuthority,
     GrantDenied,
     MutatingNotAllowed,
+    OwnerLoginNotLent,
     PerUserCredentialMissing,
     RateLimited,
     SourceUrlRefused,
@@ -50,10 +51,12 @@ from app.api.mcp_policy import (
     credential_agent_id,
     enforce_passthrough_access,
     enforce_per_user_credential,
+    enforce_personal_sign_in,
     enforce_source_url_runtime_policy,
-    forwarding_user_id,
-    lends_owner_login,
+    sign_in_plan,
     redact_response,
+    user_may_use_tool,
+    uses_personal_login,
     visible_mcp_source_ids,
 )
 from app.auth.access import _user_group_ids
@@ -87,6 +90,7 @@ class PassthroughToolDTO(BaseModel):
     #: tool's ``readOnlyHint`` (issue #2161), the same way the server
     #: transports do at registration.
     mutating: bool = False
+    sign_in: Literal["shared", "personal", "personal_oauth"] = "shared"
 
 
 class InvokeRequest(BaseModel):
@@ -120,7 +124,13 @@ class SourceDetailDTO(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-def _to_dto(tool: dict[str, Any], source_name: str) -> PassthroughToolDTO:
+def source_sign_in(source: dict[str, Any] | None) -> str:
+    if not source or not uses_personal_login(source):
+        return "shared"
+    return "personal_oauth" if (source.get("auth_method") or "").lower() == "oauth" else "personal"
+
+
+def _to_dto(tool: dict[str, Any], source_name: str, sign_in: str = "shared") -> PassthroughToolDTO:
     input_schema = tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else None
     return PassthroughToolDTO(
         tool_id=tool["tool_id"],
@@ -130,14 +140,18 @@ def _to_dto(tool: dict[str, Any], source_name: str) -> PassthroughToolDTO:
         description=tool.get("description"),
         input_schema=input_schema,
         mutating=bool(tool.get("mutating")),
+        sign_in=sign_in,
     )
 
 
-def _lends_owner_login(source: dict[str, Any], agent_id: str | None) -> bool:
+def _driver_may_see(tool: dict[str, Any], source: dict[str, Any], authority: CallerAuthority) -> bool:
     try:
-        return lends_owner_login(source, agent_id)
+        user_id, uses_driver_login = sign_in_plan(source, authority)
     except AgentCredentialUnavailable:
-        return True
+        return False
+    if user_id is None:
+        return False
+    return not uses_driver_login or user_may_use_tool(tool, user_id)
 
 
 def _visible_passthrough_tools(user: Any) -> list[dict[str, Any]]:
@@ -184,7 +198,7 @@ def _visible_passthrough_tools(user: Any) -> list[dict[str, Any]]:
         rows = [t for t in rows if t.get("source_id") in visible_sources]
     if authority.driven_by_non_owner:
         sources = {s["id"]: s for s in mcp_sources_repo().list_all()}
-        rows = [t for t in rows if not _lends_owner_login(sources.get(t.get("source_id")) or {}, authority.agent_id)]
+        rows = [t for t in rows if _driver_may_see(t, sources.get(t.get("source_id")) or {}, authority)]
     allowed_sources = connection_scope_ids(authority)
     if allowed_sources is None:
         return rows
@@ -286,15 +300,15 @@ async def list_passthrough_tools(
     agent_id = _resolve_agent_or_503(user, request)
     authority = agent_call_authority(user, agent_id)
     # Index sources once so each tool can resolve its source name cheaply.
-    source_names: dict[str, str] = {s["id"]: s["name"] for s in mcp_sources_repo().list_all(enabled_only=True)}
+    sources: dict[str, dict[str, Any]] = {s["id"]: s for s in mcp_sources_repo().list_all(enabled_only=True)}
     out: list[PassthroughToolDTO] = []
     for tool in _visible_passthrough_tools(authority):
-        source_name = source_names.get(tool["source_id"])
-        if source_name is None:
+        source = sources.get(tool["source_id"])
+        if source is None:
             # Source disabled or absent — skip silently, matches the
             # behavior of ``tools_generator.register_passthrough_tools``.
             continue
-        out.append(_to_dto(tool, source_name))
+        out.append(_to_dto(tool, source["name"], source_sign_in(source)))
     return out
 
 
@@ -411,10 +425,18 @@ async def invoke_passthrough_tool(
     # stored credential, else the forward would connect anonymously and degrade
     # to an opaque upstream auth error.
     try:
-        forward_user_id = forwarding_user_id(authority, source)
-        enforce_per_user_credential(
-            source, forward_user_id, agent_id=agent_id, driven_by_non_owner=authority.driven_by_non_owner
+        sign_in_user = enforce_personal_sign_in(tool, source, authority)
+    except (OwnerLoginNotLent, GrantDenied, MutatingNotAllowed) as exc:
+        log_safe(
+            user_id=authority.user_id,
+            action="mcp.passthrough_denied",
+            resource=f"mcp_tool:{tool_id}",
+            result="denied",
+            params={"reason": type(exc).__name__},
         )
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    try:
+        enforce_per_user_credential(source, sign_in_user, agent_id=agent_id)
     except PerUserCredentialMissing as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
@@ -423,7 +445,7 @@ async def invoke_passthrough_tool(
             source,
             tool["original_name"],
             arguments=body.arguments,
-            caller_user_id=forward_user_id,
+            caller_user_id=sign_in_user,
             caller_agent_id=agent_id,
         )
     except SourceUrlRefused as exc:
@@ -452,7 +474,13 @@ async def invoke_passthrough_tool(
             "tool_id": tool_id,
             "is_error": result.is_error,
             # Which credential rode — agent|user|shared|env|none, never the value.
-            "credential": credential_origin(source, caller_user_id=forward_user_id, caller_agent_id=agent_id),
+            "credential": credential_origin(source, caller_user_id=sign_in_user, caller_agent_id=agent_id),
+            **({"signed_in_as": sign_in_user} if sign_in_user != authority.user_id else {}),
+            **(
+                {"driven_by": authority.driver_user_id}
+                if authority.driven_by_non_owner and authority.driver_user_id
+                else {}
+            ),
             **({"agent_id": agent_id} if agent_id else {}),
         },
     )

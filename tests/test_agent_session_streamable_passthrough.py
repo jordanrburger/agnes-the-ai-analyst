@@ -265,11 +265,13 @@ def test_a_deactivated_account_loses_passthrough_tools_despite_a_live_token(seed
     upstream.assert_not_awaited()
 
 
-def test_shared_agent_hides_and_refuses_sources_that_use_the_owners_personal_login(seeded_app, monkeypatch):
+def test_shared_agent_hides_and_refuses_sources_kept_to_the_owner(seeded_app, monkeypatch):
+    import app.api.mcp_policy as policy
     from app.api.mcp.tools_generator import _allowed_passthrough_names, _forward_with_gates
 
     seed = _seed(uuid.uuid4().hex[:8])
     personal = _add_personal_login_tool(seed)
+    monkeypatch.setattr(policy, "agent_sign_in_modes", lambda agent_id: {personal["source_id"]: "owner_only"})
     _, token = _agent_session(seed)
     monkeypatch.setattr(ms, "get_access_token", lambda: _Access(token))
     principal = ms._current_passthrough_caller()
@@ -301,9 +303,12 @@ def test_owner_driving_their_own_narrowed_agent_keeps_personal_login_sources(see
     assert personal["exposed"] in _allowed_passthrough_names(principal)
 
 
-def test_rest_passthrough_applies_the_same_personal_login_gate_to_a_shared_agent(seeded_app):
+def test_rest_passthrough_applies_the_same_personal_login_gate_to_a_shared_agent(seeded_app, monkeypatch):
+    import app.api.mcp_policy as policy
+
     seed = _seed(uuid.uuid4().hex[:8])
     personal = _add_personal_login_tool(seed)
+    monkeypatch.setattr(policy, "agent_sign_in_modes", lambda agent_id: {personal["source_id"]: "owner_only"})
     _, token = _agent_session(seed)
     client = seeded_app["client"]
     hdr = {"Authorization": f"Bearer {token}"}

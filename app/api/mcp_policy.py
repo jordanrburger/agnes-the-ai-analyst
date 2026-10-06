@@ -148,6 +148,18 @@ class CallerAuthority:
     restricted: bool = False
     driven_by_non_owner: bool = False
     driver_user_id: Optional[str] = None
+    sign_in_modes: Tuple[Tuple[str, str], ...] = ()
+
+    @property
+    def rate_limit_user_id(self) -> Optional[str]:
+        if self.driven_by_non_owner and self.driver_user_id:
+            return self.driver_user_id
+        return self.user_id
+
+    def sign_in_mode(self, source_id: Optional[str]) -> str:
+        from src.repositories.agent_connection_sign_ins_pg import EACH_PERSON
+
+        return dict(self.sign_in_modes).get(source_id or "", EACH_PERSON)
 
 
 def caller_authority(caller: Any) -> CallerAuthority:
@@ -164,13 +176,17 @@ def caller_authority(caller: Any) -> CallerAuthority:
         return caller
     if isinstance(caller, PRINCIPAL_TYPES):
         if isinstance(caller, AgentPrincipal):
+            driven_by_non_owner = not caller.caller_user_id or caller.caller_user_id != caller.owner_user_id
             return CallerAuthority(
                 user_id=caller.owner_user_id or None,
                 is_admin=False,
                 agent_id=caller.agent_id,
                 restricted=True,
-                driven_by_non_owner=not caller.caller_user_id or caller.caller_user_id != caller.owner_user_id,
+                driven_by_non_owner=driven_by_non_owner,
                 driver_user_id=caller.caller_user_id or None,
+                sign_in_modes=tuple(sorted(agent_sign_in_modes(caller.agent_id).items()))
+                if driven_by_non_owner
+                else (),
             )
         # Co-session: no single owner whose per-user MCP credentials or tool
         # grants could stand in for the session. Fail closed.
@@ -178,6 +194,20 @@ def caller_authority(caller: Any) -> CallerAuthority:
     user_id = caller.get("id") if isinstance(caller, dict) else caller
     user_id = str(user_id) if user_id else None
     return CallerAuthority(user_id=user_id, is_admin=bool(user_id) and is_user_admin(user_id))
+
+
+def agent_sign_in_modes(agent_id: Optional[str]) -> dict[str, str]:
+    if not agent_id:
+        return {}
+    from src.repositories import RequiresPostgresBackend, agent_connection_sign_ins_repo
+
+    try:
+        return agent_connection_sign_ins_repo().modes_for_agent(str(agent_id))
+    except RequiresPostgresBackend:
+        return {}
+    except Exception:
+        logger.warning("agent_sign_in_modes: agent %s lookup failed; each person signs in", agent_id, exc_info=True)
+        return {}
 
 
 def agent_call_authority(caller: Any, agent_id: Optional[str]) -> CallerAuthority:
@@ -441,7 +471,7 @@ def enforce_passthrough_access(tool: Dict[str, Any], caller: Any) -> None:
         )
     # An unresolved caller never reaches here (fails closed on grant above), so
     # the rate-bucket key always carries a real user id for identified callers.
-    check_rate_limit(tool_id, authority.user_id or "", tool.get("rate_limit_pm"))
+    check_rate_limit(tool_id, authority.rate_limit_user_id or "", tool.get("rate_limit_pm"))
 
 
 # Remedy message templates. Web-first when a public URL is configured so a
@@ -452,6 +482,13 @@ _REMEDY_WEB = (
     "You are not connected to {label!r}. Open {base}/me/connections?source={sid} and add your token, then try again."
 )
 _REMEDY_CLI = "You are not connected to {label!r}. Run `agnes mcp my-secret set {sid}` to connect your own account."
+_REMEDY_WEB_OAUTH = (
+    "You are not connected to {label!r}. Open {base}/me/connections?source={sid}, choose "
+    '"Connect with {label}" to sign in with your own account, then try again.'
+)
+_REMEDY_CLI_OAUTH = (
+    "You are not connected to {label!r}. Run `agnes mcp connect {sid}` to sign in with your own account."
+)
 
 
 class PerUserCredentialMissing(Exception):
@@ -464,14 +501,16 @@ class PerUserCredentialMissing(Exception):
     id-based page lookup and leak into browser history / referrers.
     """
 
-    def __init__(self, source_label: str, source_id: str):
+    def __init__(self, source_label: str, source_id: str, *, oauth: bool = False):
         self.source_label = source_label
         self.source_id = source_id
         base = get_public_url()
         if base:
-            msg = _REMEDY_WEB.format(label=source_label, base=base, sid=source_id)
+            template = _REMEDY_WEB_OAUTH if oauth else _REMEDY_WEB
+            msg = template.format(label=source_label, base=base, sid=source_id)
         else:
-            msg = _REMEDY_CLI.format(label=source_label, sid=source_id)
+            template = _REMEDY_CLI_OAUTH if oauth else _REMEDY_CLI
+            msg = template.format(label=source_label, sid=source_id)
         super().__init__(msg)
 
 
@@ -502,12 +541,50 @@ def lends_owner_login(source: Dict[str, Any], agent_id: Optional[str]) -> bool:
     return not agent_mcp_credential(agent_id, source.get("id"))
 
 
+def sign_in_plan(source: Dict[str, Any], authority: CallerAuthority) -> Tuple[Optional[str], bool]:
+    from src.repositories.agent_connection_sign_ins_pg import OWNER, OWNER_ONLY
+
+    if not authority.driven_by_non_owner or not uses_personal_login(source):
+        return authority.user_id, False
+    mode = authority.sign_in_mode(source.get("id"))
+    if mode == OWNER:
+        return authority.user_id, False
+    if not lends_owner_login(source, authority.agent_id):
+        return authority.driver_user_id, False
+    if mode == OWNER_ONLY:
+        return None, False
+    return authority.driver_user_id, True
+
+
 def forwarding_user_id(authority: CallerAuthority, source: Dict[str, Any]) -> Optional[str]:
-    if not (authority.driven_by_non_owner and uses_personal_login(source)):
-        return authority.user_id
-    if not authority.driver_user_id:
+    user_id, _ = sign_in_plan(source, authority)
+    if not user_id:
         raise OwnerLoginNotLent(source_label=source.get("name") or source["id"], source_id=source["id"])
-    return authority.driver_user_id
+    return user_id
+
+
+def user_may_use_tool(tool: Dict[str, Any], user_id: Optional[str]) -> bool:
+    if not user_id:
+        return False
+    from app.auth.access import _user_group_ids
+    from src.repositories import tool_registry_repo
+
+    group_ids = list(_user_group_ids(user_id))
+    return tool_registry_repo().is_granted_to_groups(tool.get("tool_id"), group_ids) and mcp_source_is_visible_to(
+        user_id, tool.get("source_id")
+    )
+
+
+def enforce_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authority: CallerAuthority) -> Optional[str]:
+    user_id = forwarding_user_id(authority, source)
+    _, uses_driver_login = sign_in_plan(source, authority)
+    if uses_driver_login:
+        if not user_may_use_tool(tool, user_id):
+            raise GrantDenied(f"no grant on tool {tool.get('tool_id')!r} for your groups")
+        from app.auth.access import _user_group_ids
+
+        check_mutating(tool, is_admin=False, group_ids=list(_user_group_ids(user_id)))
+    return user_id
 
 
 def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
@@ -607,6 +684,7 @@ def enforce_per_user_credential(
             raise PerUserCredentialMissing(
                 source_label=source.get("name") or source["id"],
                 source_id=source["id"],
+                oauth=True,
             )
         return
 

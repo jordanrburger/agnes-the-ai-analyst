@@ -99,14 +99,15 @@ async def _forward_with_gates(
         from app.api.mcp_policy import (
             GrantDenied,
             MutatingNotAllowed,
+            OwnerLoginNotLent,
             PerUserCredentialMissing,
             RateLimited,
             agent_call_authority,
             credential_agent_id,
             enforce_passthrough_access,
             enforce_per_user_credential,
+            enforce_personal_sign_in,
             enforce_source_url_runtime_policy,
-            forwarding_user_id,
         )
         from src.repositories import mcp_sources_repo, tool_registry_repo
         from src.repositories.tool_registry import PASSTHROUGH
@@ -126,7 +127,6 @@ async def _forward_with_gates(
             raise RuntimeError(str(exc)) from exc
         caller_is_admin = authority.is_admin
         forward_user_id = authority.user_id
-        driven_by_non_owner = authority.driven_by_non_owner
         # Re-fetch the source row fresh too (not the one captured at
         # registration time), so an admin disabling the source or flipping its
         # scope/credentials takes effect immediately — matching the REST
@@ -144,10 +144,11 @@ async def _forward_with_gates(
         # per_user source without the caller's own credential fails closed with
         # an actionable message rather than an opaque upstream auth error.
         try:
-            forward_user_id = forwarding_user_id(authority, source)
-            enforce_per_user_credential(
-                source, forward_user_id, agent_id=caller_agent_id, driven_by_non_owner=driven_by_non_owner
-            )
+            forward_user_id = enforce_personal_sign_in(fresh, source, authority)
+        except (OwnerLoginNotLent, GrantDenied, MutatingNotAllowed) as exc:
+            raise RuntimeError(str(exc)) from exc
+        try:
+            enforce_per_user_credential(source, forward_user_id, agent_id=caller_agent_id)
         except PerUserCredentialMissing as exc:
             raise RuntimeError(str(exc)) from exc
         pii = fresh.get("pii_fields")
@@ -654,9 +655,11 @@ def install_tool_call_audit(
         from src.audit_helpers import hash_args, identity_for_audit, log_safe
 
         set_client_kind("mcp")
+        driven_by = None
         try:
             caller = caller_id_fn() if caller_id_fn else None
             caller_user_id = caller if caller is None or isinstance(caller, str) else identity_for_audit(caller)[0]
+            driven_by = getattr(caller, "caller_user_id", None)
         except Exception:
             caller_user_id = None
         if not caller_user_id:
@@ -675,7 +678,11 @@ def install_tool_call_audit(
                 user_id=caller_user_id,
                 action="mcp.tool_call",
                 resource=f"mcp_tool:{name}",
-                params={"tool": name, "args_hash": hash_args(arguments)},
+                params={
+                    "tool": name,
+                    "args_hash": hash_args(arguments),
+                    **({"driven_by": driven_by} if driven_by and driven_by != caller_user_id else {}),
+                },
                 result=result_marker,
                 duration_ms=int((time.perf_counter() - started) * 1000),
             )
