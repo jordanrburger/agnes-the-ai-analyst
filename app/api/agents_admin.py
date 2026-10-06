@@ -52,11 +52,13 @@ from src.repositories import (
     agent_memories_repo,
     agent_runs_repo,
     agent_schedules_repo,
+    agent_connection_sign_ins_repo,
     agent_triggers_repo,
     agent_webhooks_repo,
     agents_repo,
     audit_repo,
     resource_grants_repo,
+    use_pg,
     users_repo,
 )
 
@@ -154,6 +156,7 @@ class CreateAgentRequest(BaseModel):
     #: `/agents` builder router used (behaviour only, see
     #: `app.api.agents_builder_shared._template_prefill`).
     template_entity_id: str | None = None
+    sign_in_modes: dict[str, str] | None = None
 
 
 class UpdateAgentRequest(BaseModel):
@@ -170,6 +173,7 @@ class UpdateAgentRequest(BaseModel):
     tables_mode: str | None = None
     memory_mode: str | None = None
     memory_write_mode: str | None = None
+    sign_in_modes: dict[str, str] | None = None
     # --- Builder-shape projections (Task C1.1), see CreateAgentRequest.
     instructions: str | None = None
     role: str | None = None
@@ -342,6 +346,7 @@ def _serialize(
     owner_names: dict[str, dict[str, Any]] | None = None,
     auth: AuthContext | None = None,
     schedule_counts: dict[str, int] | None = None,
+    sign_in_modes: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Wire shape for one agent row.
 
@@ -377,6 +382,8 @@ def _serialize(
         if out.get(key) is not None:
             out[key] = str(out[key])
     out["instructions"] = out.get("system_prompt") or ""
+    modes_by_agent = sign_in_modes if sign_in_modes is not None else _sign_in_modes_by_agent([out["id"]])
+    out["sign_in_modes"] = modes_by_agent.get(out["id"], {})
     # The card's "· N schedules". The list endpoint hands in one batched
     # count for the whole page (`schedule_counts`); a single-row read counts
     # its one agent, so a card re-rendered from `GET /agents/{id}` after a
@@ -533,6 +540,40 @@ def _is_token_live(token: dict[str, Any]) -> bool:
     return datetime.now(UTC) <= expires_at
 
 
+def _sign_in_modes_by_agent(agent_ids: list[str]) -> dict[str, dict[str, str]]:
+    try:
+        return agent_connection_sign_ins_repo().modes_for_agents(agent_ids)
+    except RequiresPostgresBackend:
+        return {}
+
+
+def _validated_sign_in_modes(requested: dict[str, str] | None) -> dict[str, str] | None:
+    if requested is None:
+        return None
+    from src.repositories.agent_connection_sign_ins_pg import EACH_PERSON, SIGN_IN_MODES
+
+    bad_modes = sorted({m for m in requested.values() if m not in SIGN_IN_MODES})
+    if bad_modes:
+        raise _err(400, "invalid_sign_in_mode", f"sign-in mode must be one of {sorted(SIGN_IN_MODES)}: {bad_modes}")
+    modes = {sid: mode for sid, mode in sorted(requested.items()) if mode != EACH_PERSON}
+    if not use_pg():
+        if modes:
+            raise RequiresPostgresBackend("per-connection sign-in modes")
+        return None
+    from app.api.mcp_policy import uses_personal_login
+    from src.repositories import mcp_sources_repo
+
+    sources = {s["id"]: s for s in mcp_sources_repo().list_all()}
+    bad = [sid for sid in modes if sid not in sources or not uses_personal_login(sources[sid])]
+    if bad:
+        raise _err(
+            400,
+            "not_a_personal_sign_in",
+            f"only a connection that signs in with each person's own login has a sign-in mode: {bad}",
+        )
+    return modes
+
+
 def _load_agent(
     agent_id: str,
     user: dict,
@@ -643,6 +684,7 @@ async def create_agent(
     from app.api.agents_builder_shared import _validated_connections
 
     _validated_connections(payload.connections, user["id"])
+    sign_in_modes = _validated_sign_in_modes(payload.sign_in_modes)
 
     agent_id = str(uuid.uuid4())
     try:
@@ -692,8 +734,16 @@ async def create_agent(
         agent_id, payload.knowledge or [], payload.plugins or [], user["id"], connections=payload.connections
     )
 
+    if sign_in_modes:
+        agent_connection_sign_ins_repo().replace(agent_id, sign_in_modes, user["id"])
+
     row = repo.get_by_id(agent_id)
-    _audit(user["id"], "agent.create", agent_id, {"slug": slug})
+    _audit(
+        user["id"],
+        "agent.create",
+        agent_id,
+        {"slug": slug, "sign_in_modes": sign_in_modes or {}},
+    )
     # Same "Create your first agent" onboarding step the retired /agents
     # builder router marked (Task C1.2) — v1 create had never marked it, so
     # an agent built through the (now sole) v1 path counts toward it too.
@@ -764,6 +814,7 @@ async def list_agents(
     # block, so a PAT caller's cards agree with each other on why they can't
     # manage an agent from here.
     auth = build_auth_context(user)
+    modes_by_agent = _sign_in_modes_by_agent([r["id"] for r in rows])
     return {
         "data": [
             _serialize(
@@ -774,6 +825,7 @@ async def list_agents(
                 owner_names=owner_names,
                 auth=auth,
                 schedule_counts=schedules_by_agent,
+                sign_in_modes=modes_by_agent,
             )
             for r in rows
         ],
@@ -872,6 +924,7 @@ async def update_agent(
     # other fields. Keeps this guard live so a future field added to the
     # request model without a matching _UPDATABLE_FIELDS entry fails loudly
     # instead of silently reaching `agents_repo().update()`.
+    sign_in_modes = _validated_sign_in_modes(updates.pop("sign_in_modes", None))
     bad = set(updates) - _UPDATABLE_FIELDS
     if bad:
         raise _err(400, "invalid_field", f"cannot update field(s): {sorted(bad)}")
@@ -928,6 +981,10 @@ async def update_agent(
         from app.api.agents_builder_shared import _validated_connections
 
         _validated_connections(supplied["connections"], user["id"])
+
+    if sign_in_modes is not None and sign_in_modes != _sign_in_modes_by_agent([agent_id]).get(agent_id, {}):
+        agent_connection_sign_ins_repo().replace(agent_id, sign_in_modes, user["id"])
+        _audit(user["id"], "agent.update", agent_id, {"fields": ["sign_in_modes"], "sign_in_modes": sign_in_modes})
 
     if updates:
         agents_repo().update(agent_id, **updates)
@@ -1180,6 +1237,11 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
             "agent.delete cascade: agent_credentials is Postgres-only; nothing to delete for agent %s",
             agent_id,
         )
+
+    try:
+        agent_connection_sign_ins_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
 
 
 @router.put("/{agent_id}/scope")

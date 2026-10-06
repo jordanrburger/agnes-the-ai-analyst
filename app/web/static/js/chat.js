@@ -10755,8 +10755,34 @@ function _buildToolCard({ tool, args, status, state, result, isError, approval }
   if (status !== "running" && result !== undefined) {
     const body = _renderToolResultPreview(result, tool, wrapIsError);
     if (body) wrap.appendChild(body);
+    if (wrapIsError) _addConnectAction(wrap, result);
   }
   return wrap;
+}
+
+const _NOT_CONNECTED_RE = /You are not connected to '([^']+)'\..*?\/me\/connections\?source=([A-Za-z0-9_.:-]+)/;
+
+function _notConnectedTarget(result) {
+  const text = _unwrapMcpEnvelope(result);
+  if (typeof text !== "string") return null;
+  const m = _NOT_CONNECTED_RE.exec(text);
+  return m ? { label: m[1], sourceId: m[2] } : null;
+}
+
+function _addConnectAction(wrap, result) {
+  const target = _notConnectedTarget(result);
+  const head = wrap.querySelector(".cloud-chat-tool-head");
+  if (!target || !head || head.querySelector(".cloud-chat-tool-connect")) return;
+  const link = document.createElement("a");
+  link.className = "cloud-chat-tool-connect";
+  link.href = "/me/connections?source=" + encodeURIComponent(target.sourceId);
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.textContent = "Connect " + target.label;
+  link.addEventListener("click", (e) => e.stopPropagation());
+  const anchor = head.querySelector(".cloud-chat-tool-meta") || head.querySelector(".cloud-chat-tool-chevron");
+  if (anchor) head.insertBefore(link, anchor);
+  else head.appendChild(link);
 }
 
 // ---------- Tool-call groups ----------------------------------------------
@@ -11064,6 +11090,7 @@ function renderToolCallEnd(frame) {
   }
   const body = _renderToolResultPreview(result, toolName, isError);
   if (body) wrap.appendChild(body);
+  if (isError) _addConnectAction(wrap, result);
 
   // The group header counts running / failed off its cards, so it has to be
   // recomputed the moment one of them settles.

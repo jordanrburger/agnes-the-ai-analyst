@@ -21,7 +21,9 @@ def _alembic_config(db_url: str):
 def test_a_source_without_payload_filter_copies_and_verifies(pg_engine):
     from alembic import command
 
+    import src.models  # noqa: F401
     from scripts.db_state_migrator import alembic_upgrade_head, copy_pg_to_pg, verify_pg_row_counts
+    from src.db_pg import Base
 
     source_db = f"src_{uuid.uuid4().hex[:12]}"
     admin = pg_engine.execution_options(isolation_level="AUTOCOMMIT")
@@ -32,6 +34,7 @@ def test_a_source_without_payload_filter_copies_and_verifies(pg_engine):
     try:
         source_str = source_url.render_as_string(hide_password=False)
         command.upgrade(_alembic_config(source_str), SOURCE_REVISION)
+        Base.metadata.create_all(source, checkfirst=True)
         with source.connect() as conn:
             source_cols = {c["name"] for c in sa.inspect(conn).get_columns("agent_triggers")}
         assert "payload_filter" not in source_cols

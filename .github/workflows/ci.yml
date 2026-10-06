@@ -293,6 +293,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Regenerate API types and run the full check
         run: pnpm gen:api && pnpm check
+      - name: Patterns Storybook builds
+        run: pnpm build-storybook
       - name: Generated files are committed and current
         run: |
           if ! git diff --exit-code -- src/api/schema.d.ts src/routeTree.gen.ts; then
