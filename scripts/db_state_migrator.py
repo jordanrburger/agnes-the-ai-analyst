@@ -601,6 +601,22 @@ def _json_dumps_for_jsonb(value):
 #: at a time, not the entire table). Matches the DuckDB-path chunk size.
 PG_TO_PG_BATCH_SIZE = 500
 
+DERIVED_STATE_TABLES = frozenset({"bigquery_enforcement_epoch"})
+
+
+def rotate_bigquery_enforcement_epoch(engine) -> None:
+    import sqlalchemy as sa
+
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO bigquery_enforcement_epoch (id, token, epoch) "
+                "VALUES (1, gen_random_uuid()::text, 1) "
+                "ON CONFLICT (id) DO UPDATE SET token = EXCLUDED.token, "
+                "epoch = bigquery_enforcement_epoch.epoch + 1"
+            )
+        )
+
 
 def copy_pg_to_pg(
     source_url: str,
@@ -683,9 +699,11 @@ def copy_pg_to_pg(
     target = _bounded_engine(target_url)
     rows_total = 0
     tables_migrated = 0
-    all_tables = list(Base.metadata.sorted_tables)
+    all_tables = [t for t in Base.metadata.sorted_tables if t.name not in DERIVED_STATE_TABLES]
     total_tables = len(all_tables)
     try:
+        source_schema = sa.inspect(source)
+        source_tables = set(source_schema.get_table_names())
         for i, table in enumerate(all_tables):
             tname = table.name
             if writer is not None:
@@ -693,7 +711,10 @@ def copy_pg_to_pg(
                     writer.update_table_progress(tname, i, total_tables)
                 except Exception:
                     pass
-            cols = [c.name for c in table.columns]
+            if tname not in source_tables:
+                continue
+            source_cols = {c["name"] for c in source_schema.get_columns(tname)}
+            cols = [c.name for c in table.columns if c.name in source_cols]
             pk_cols = _PK_COLUMNS.get(tname, ["id"])
             array_cols = _array_columns_for(tname)
             default_cols = _not_null_columns_with_default(tname)
@@ -707,9 +728,9 @@ def copy_pg_to_pg(
             # ``.all()`` would defeat the streaming and is what H4
             # flagged.
             with source.connect() as src_conn:
-                stmt = sa.text(f"SELECT {', '.join(quote_ident(c) for c in cols)} FROM " + quote_ident(tname)).execution_options(
-                    yield_per=PG_TO_PG_BATCH_SIZE
-                )
+                stmt = sa.text(
+                    f"SELECT {', '.join(quote_ident(c) for c in cols)} FROM " + quote_ident(tname)
+                ).execution_options(yield_per=PG_TO_PG_BATCH_SIZE)
                 result = src_conn.execute(stmt)
                 batch: list[dict] = []
                 for r in result:
@@ -731,6 +752,7 @@ def copy_pg_to_pg(
                 writer.update_table_progress(all_tables[-1].name, total_tables, total_tables)
             except Exception:
                 pass
+        rotate_bigquery_enforcement_epoch(target)
     finally:
         source.dispose()
         target.dispose()
@@ -820,6 +842,8 @@ def verify_pg_row_counts(source_url: str, target_url: str) -> list[dict]:
     try:
         for table in Base.metadata.sorted_tables:
             tname = table.name
+            if tname in DERIVED_STATE_TABLES:
+                continue
             try:
                 with source.connect() as c:
                     src_count = c.execute(sa.text(f"SELECT COUNT(*) FROM {quote_ident(tname)}")).scalar()
