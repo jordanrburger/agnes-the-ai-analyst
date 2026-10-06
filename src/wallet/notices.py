@@ -12,6 +12,12 @@ from src.wallet.units import atomic_to_usd
 logger = logging.getLogger(__name__)
 
 GRANT_RECIPIENTS: dict[str, Any] = {"grant": "wallet"}
+INBOX_NEUTRAL_BODIES: dict[str, str] = {
+    "wallet.scan_halted": (
+        "Reconciliation stopped. Nothing is released and new Wallet Purchases are refused until it resumes;"
+        " open the Agent Wallet for the details."
+    ),
+}
 WALLET_GRANT_ID = "default"
 WALLET_NOTICE_GRANT_IDS = (WALLET_GRANT_ID, "finance-investigate", "finance-read")
 DELIVERY_BATCH = 100
@@ -278,7 +284,19 @@ def _send(repo: Any, notice: dict[str, Any], holders: dict[str, dict[str, Any]])
             continue
         if user["id"] not in delivered:
             try:
-                publish_notification(user["id"], {"kind": notice["kind"], "title": title, "message": message})
+                publish_notification(
+                    user["id"],
+                    {
+                        "kind": notice["kind"],
+                        "title": title,
+                        "message": message,
+                        "body": INBOX_NEUTRAL_BODIES.get(notice["kind"], message),
+                        "url": "/wallet",
+                        "event_key": f"wallet_notice:{notice['id']}",
+                        "target_type": "wallet_notice",
+                        "target_id": notice["id"],
+                    },
+                )
             except Exception:
                 logger.exception("wallet notice %s could not reach user %s", notice["id"], user["id"])
                 complete = False

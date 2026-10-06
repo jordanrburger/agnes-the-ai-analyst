@@ -443,6 +443,18 @@ _Avoid_: anonymous session, orphan session
 A session that reached the instance both as telemetry and as an uploaded transcript and is listed once. The transcript wins for what it contains; telemetry adds what it lacks.
 _Avoid_: duplicate session, combined session
 
+## Notifications
+
+What Agnes tells a person about events that concern them.
+
+**Notification**:
+A short note telling one person that something concerning them happened, why they got it, and where to act. It describes the event and never quotes the content behind it; reading it resolves nothing.
+_Avoid_: Alert, message, inbox item
+
+**Notification inbox**:
+A person's own list of Notifications, newest first, with what they have not read yet. Only that person sees it, an agent acting for them cannot, and it keeps Notifications for a limited time; the page where the work lives stays the record.
+_Avoid_: Activity feed, notification center, notification backlog
+
 ## Access
 
 Who may reach what in Agnes, and where the groups that decide it come from.
@@ -454,6 +466,18 @@ _Avoid_: Group sync provider, directory connector, source
 **Sign-in Mode**:
 How one of a shared agent's connections signs in when someone other than its owner chats with the agent, for a connection where each person signs in with their own login: each person with their own sign-in (the default), with the owner's sign-in, or only for the owner. A connection with one login for everyone, and a token stored for the agent itself, have no Sign-in Mode.
 _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
+
+## MCP
+
+External Model Context Protocol servers whose tools Agnes offers to its people.
+
+**MCP Source**:
+One registered link from this instance to one external MCP server, with the credentials it signs in with and the tools it offers. An admin registers it; people reach its tools through grants, and see the same thing as a connection in the Library and under My connections. Two MCP Sources that point at the same endpoint are flagged as possible duplicates and never merged automatically.
+_Avoid_: MCP integration, connector, data source
+
+**MCP Catalog**:
+The curated list of well-known MCP servers an admin can connect from, each with its endpoint and sign-in method already filled in. It lists servers; connecting one creates an MCP Source.
+_Avoid_: Marketplace, directory, registry, store
 
 ## Chat
 
