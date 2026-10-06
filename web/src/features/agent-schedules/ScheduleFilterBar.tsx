@@ -64,9 +64,13 @@ const SHOW_ORDER: {
 const ALL_AGENTS = '__all__'
 
 function agentItems(schedules: ScheduleRow[]): SelectItem[] {
-  const names = [...new Set(schedules.map((s) => s.agent_name || s.agent_slug || s.agent_id))]
-  names.sort((a, b) => a.localeCompare(b))
-  return [{ value: ALL_AGENTS, label: 'All agents' }, ...names.map((n) => ({ value: n, label: n }))]
+  const labels = new Map<string, string>()
+  for (const s of schedules) {
+    if (!labels.has(s.agent_id)) labels.set(s.agent_id, s.agent_name || s.agent_slug || s.agent_id)
+  }
+  const agents = [...labels].map(([value, label]) => ({ value, label }))
+  agents.sort((a, b) => a.label.localeCompare(b.label))
+  return [{ value: ALL_AGENTS, label: 'All agents' }, ...agents]
 }
 
 export interface ScheduleFilterBarProps {

@@ -94,8 +94,8 @@ describe('applyAgentSelection', () => {
     expect(applyAgentSelection(rows, [])).toEqual(rows)
   })
   it('keeps only the selected agents', () => {
-    const rows = [row({ id: 's1', agent_name: 'Ada' }), row({ id: 's2', agent_name: 'Bea' })]
-    expect(applyAgentSelection(rows, ['Bea']).map((r) => r.id)).toEqual(['s2'])
+    const rows = [row({ id: 's1', agent_id: 'a1' }), row({ id: 's2', agent_id: 'a2' })]
+    expect(applyAgentSelection(rows, ['a2']).map((r) => r.id)).toEqual(['s2'])
   })
 })
 

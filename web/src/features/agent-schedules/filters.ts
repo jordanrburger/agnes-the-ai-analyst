@@ -48,7 +48,7 @@ export function applyAgentSelection(
   selection: readonly string[],
 ): ScheduleRow[] {
   if (selection.length === 0) return rows
-  return rows.filter((s) => selection.includes(agentKey(s)))
+  return rows.filter((s) => selection.includes(s.agent_id))
 }
 
 const lastRunAt = (s: ScheduleRow) => s.last_run?.started_at ?? s.last_run_at ?? ''

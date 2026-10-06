@@ -74,14 +74,14 @@ describe('ScheduleFilterBar', () => {
     )
     await userEvent.click(screen.getByRole('combobox', { name: 'Filter by agent' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Bea' }))
-    expect(onAgentSelectionChange).toHaveBeenLastCalledWith(['Bea'])
+    expect(onAgentSelectionChange).toHaveBeenLastCalledWith(['a2'])
   })
 
   it('maps All agents to an empty selection', async () => {
     const onAgentSelectionChange = vi.fn()
     mount(
       [row({ id: 's1', agent_id: 'a1' }), row({ id: 's2', agent_id: 'a2', agent_name: 'Bea' })],
-      { agentSelection: ['Bea'], onAgentSelectionChange },
+      { agentSelection: ['a2'], onAgentSelectionChange },
     )
     await userEvent.click(screen.getByRole('combobox', { name: 'Filter by agent' }))
     await userEvent.click(await screen.findByRole('option', { name: 'All agents' }))
