@@ -481,11 +481,19 @@ def _outcome_filter_terms(store: Any | None, *, outcome: str | None, category: s
 
 
 def _row_provenance(rows: list[dict]) -> tuple[dict[str, dict], dict[str, dict]]:
-    files = [d["session_file"] for d in rows if d.get("session_file")]
+    files = [
+        d["session_file"]
+        for d in rows
+        if d.get("session_file")
+        and not (
+            d.get("session_id") is not None
+            and d["session_file"].rsplit("/", 1)[-1] == f"chat-{d['session_id']}.jsonl"
+        )
+    ]
     stored = [d["session_file"] for d in rows if d.get("origin") and d.get("session_file")]
     try:
         turns = usage_turns_repo().session_facts(files) if files else {}
-    except (RequiresPostgresBackend, AttributeError):
+    except RequiresPostgresBackend:
         turns = {}
     try:
         owners = client_sessions_repo().owners_by_legacy_key(stored) if stored else {}
