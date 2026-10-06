@@ -701,9 +701,8 @@ def copy_pg_to_pg(
     tables_migrated = 0
     all_tables = [t for t in Base.metadata.sorted_tables if t.name not in DERIVED_STATE_TABLES]
     total_tables = len(all_tables)
+    source_inspector = sa.inspect(source)
     try:
-        source_schema = sa.inspect(source)
-        source_tables = set(source_schema.get_table_names())
         for i, table in enumerate(all_tables):
             tname = table.name
             if writer is not None:
@@ -711,9 +710,9 @@ def copy_pg_to_pg(
                     writer.update_table_progress(tname, i, total_tables)
                 except Exception:
                     pass
-            if tname not in source_tables:
+            if not source_inspector.has_table(tname):
                 continue
-            source_cols = {c["name"] for c in source_schema.get_columns(tname)}
+            source_cols = {c["name"] for c in source_inspector.get_columns(tname)}
             cols = [c.name for c in table.columns if c.name in source_cols]
             pk_cols = _PK_COLUMNS.get(tname, ["id"])
             array_cols = _array_columns_for(tname)
@@ -839,10 +838,20 @@ def verify_pg_row_counts(source_url: str, target_url: str) -> list[dict]:
     diffs: list[dict] = []
     source = _bounded_engine(source_url)
     target = _bounded_engine(target_url)
+    source_inspector = sa.inspect(source)
+    target_inspector = sa.inspect(target)
     try:
         for table in Base.metadata.sorted_tables:
             tname = table.name
             if tname in DERIVED_STATE_TABLES:
+                continue
+            if not source_inspector.has_table(tname) and target_inspector.has_table(tname):
+                with target.connect() as c:
+                    stale_rows = c.execute(sa.text(f"SELECT COUNT(*) FROM {quote_ident(tname)}")).scalar()
+                if stale_rows:
+                    diffs.append(
+                        {"table": tname, "kind": "row_count", "source_rows": 0, "target_rows": int(stale_rows)}
+                    )
                 continue
             try:
                 with source.connect() as c:
@@ -884,7 +893,8 @@ def verify_pg_row_counts(source_url: str, target_url: str) -> list[dict]:
 
             # Counts match — verify non-PK content via sampled hash.
             pk_cols = _PK_COLUMNS.get(tname, ["id"])
-            non_pk_cols = [c.name for c in table.columns if c.name not in pk_cols]
+            source_cols = {c["name"] for c in source_inspector.get_columns(tname)}
+            non_pk_cols = [c.name for c in table.columns if c.name not in pk_cols and c.name in source_cols]
             src_hash = _content_hash_sample(source, tname, pk_cols, non_pk_cols)
             tgt_hash = _content_hash_sample(target, tname, pk_cols, non_pk_cols)
             if src_hash != tgt_hash:

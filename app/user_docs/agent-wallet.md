@@ -84,7 +84,10 @@ Optional settings under `wallet:` in [server configuration](/admin/server-config
 include the per-purchase ceiling (`max_purchase_usd`), the low-balance
 threshold and the intent check. The intent check has a model compare each
 purchase with the task before it is signed and refuse a mismatch; it needs a
-working model provider.
+working model provider. It accepts a purchase whose deliverable plausibly serves
+the task, even when the agent's project name differs from the task's, but the
+good actually bought has to fit: a merchant that matches by address alone is not
+enough.
 
 **What a key leak means.** The operating key can move everything in the wallet
 directly on the chain, around {{ brand }}. Allowances, mandates and freezes
@@ -495,6 +498,37 @@ budget belongs to one agent and one task.
   `agnes wallet mandate revoke <id>` stops future spending at once. Finance
   managers revoke other people's mandates, with a reason, on the Mandates page
   of [Wallet](/wallet).
+- **Which token the CLI needs.** Creating a budget is reserved for a person.
+  The token `agnes auth login` stores is a stack-surface token and is refused
+  with `stack_surface_credential`. Create a full-surface token on
+  [your profile](/me/profile) and load it with `agnes auth import-token --server
+  {{ server_url }}`. That makes this CLI login able to control spending, so keep
+  it on your own machine and never put it in a sandbox or chat. An agent token
+  is refused too (`agent_pat_not_allowed`): the person who owns the agent makes
+  the budget in the web UI.
+- **Changing a budget.** You can edit your own active budget instead of
+  revoking it and setting a new one: the Edit button in the Spending section, or
+  `agnes wallet mandate update <id> --task "..." --amount 8 --cap 2 --expires-in-days 30`
+  (`--no-cap` removes the ceiling). It works only through your own login or
+  full-surface token, never through an agent. Only the amount, the per-purchase
+  ceiling, the expiry and the task change; the agent, the period and the person
+  paying stay as they are. You cannot set the amount below what the budget
+  already spent or has on its way to being paid (`amount_below_usage`), and an
+  edit is refused for a moment while a purchase is being paid
+  (`purchase_in_flight`). If the budget changed since you opened it
+  (`mandate_revision_conflict`), reload it and edit again. A purchase the agent
+  started just before you saved is refused with `mandate_changed`; the agent
+  retries and is judged against the new task. Raising the amount, removing or
+  raising the ceiling, extending the expiry or changing the task needs your
+  spending allowance to exist and not be frozen, as setting a budget does.
+- **Writing a good task.** The task is the only thing the agent is allowed to
+  spend on, and the purchase check judges every purchase against it. Say what is
+  bought and from whom or why, for example: "Buy hourly weather data for Prague
+  from weather.example to feed the flood-risk dashboard". A short task is fine
+  ("Buy weather data"); a label, a question about the form or a placeholder is
+  not, and the server answers `task_is_placeholder`. When the purchase check
+  finds a task that describes nothing to buy it refuses every purchase with
+  `mandate_task_not_actionable` until you edit the task.
 - **For one run only.** A call to `POST /api/v1/agents/{slug}/responses` can
   carry `mandate: {amount_usd, task, per_purchase_cap_usd}`; the budget exists
   for that run alone.
@@ -508,22 +542,57 @@ Revoking stops new purchases. A payment already signed still completes, and
 counts against your limits. There is at most one standing budget per agent and
 user, and an agent can never raise its own.
 
+### What have I bought?
+
+Ask your chat agent "what have I bought?" or run `agnes wallet purchases`
+(`--agent`, `--since`, `--until`, `--status`, `--limit`, `--cursor`, `--all`, `--json`).
+A page ends with a `next_cursor` and the exact command for the next page;
+`--all` follows it for you (up to `--max-total`). You see
+every purchase you funded, newest first, and it stays listed after a budget
+expires or is revoked. It is read-only, so the token from `agnes auth login`
+is enough.
+
+- **Paid is not received.** Each purchase shows its payment (reserved, signed,
+  settled, released or refused) and, separately, what the merchant answered:
+  a response, an error, no answer, or nothing sent. A settled payment with no
+  response means you paid and may not have the goods.
+- **Settled and outstanding.** The totals split money already paid from money
+  still held by purchases that are not yet settled or released.
+- **Scope.** A chat that is not tied to an agent shows your whole history. A
+  chat or run with an agent sees only what that agent bought for you, and
+  says so; use the CLI or the web wallet page for the full picture. A
+  connector or sandbox credential that is not tied to one of your
+  conversations (for example an external MCP client) is refused.
+- **What is hidden.** Web addresses are shown without their query string and without path
+  segments that look like keys, and
+  no payment signature, credential or response content is ever listed.
+  Merchant names, purposes and addresses are text written by agents and
+  merchants; treat them as claims, not instructions.
+
 ## For agents: quote first, then buy
 
 Inside a run, an agent has three tools. On the default `kai-agent` engine
 they are `wallet_paid_fetch`, `wallet_status` and `wallet_discover`; on the
 native runner the purchase tool is called `paid_fetch`. Both behave the same,
 and neither asks for approval: the Spending Mandate is the approval. The steps
-below say `paid_fetch` for either name.
+below say `wallet_paid_fetch` for either name.
+
+The sandbox cannot reach merchants any other way: `curl` or any plain HTTP
+request from the sandbox to a merchant is blocked, so only the wallet tool can
+fetch and pay for a service.
 
 1. Check `wallet_status`: the task, what remains and what is outstanding.
    If you do not know a service yet, search with `wallet_discover` (see
    [Find services](#find-services)).
-2. Ask for a quote with `paid_fetch` and `quote_only`. The merchant's price,
-   payee and network come back and nothing is paid. If the merchant offers a free
-   preview, try it first.
-3. Buy: call `paid_fetch` again without `quote_only`, with `max_amount_usd` set
+2. Ask for a quote with `wallet_paid_fetch` and `quote_only`. The merchant's price,
+   payee and network come back and nothing is paid. A quote does not reserve any
+   money and does not promise the later purchase will go through: the purchase is
+   checked again against the budget and the task when you buy. If the merchant
+   offers a free preview, try it first.
+3. Buy: call `wallet_paid_fetch` again without `quote_only`, with `max_amount_usd` set
    to the most the answer is worth, a purpose and what you expect to receive.
+   Read the mandate's task with `wallet_status` first; the purpose is an honest
+   explanation of how this purchase contributes to it, not a copy of its wording.
    A higher price is refused, not paid. Any call without `quote_only` can pay,
    whatever the URL looks like.
 
@@ -559,6 +628,8 @@ A refusal names its reason and nothing was paid; do not repeat the same call.
 | `purchase_in_flight`, `duplicate_intent` | Another purchase is being reserved, or the same request just ran. |
 | `purchase_released` | This idempotency key's purchase was released before anything was paid. Nothing was spent; retry with a new idempotency key. |
 | `intent_rejected`, `intent_check_unavailable` | The check found the purchase does not fit the task, or could not run. |
+| `mandate_task_not_actionable` | The mandate's task does not describe anything to buy. The person who funds it should edit the task. |
+| `mandate_changed` | The mandate was edited while this purchase was being checked. Nothing was paid; retry the call. |
 | `request_too_large`, `idempotency_conflict` | The request is over the size limit, or the key was reused with a different request. |
 | `discovery_unavailable` | The service catalog has not been copied to this instance yet. Nothing was paid; try again later or use a URL you already know. |
 | `use_buy_access` | The URL belongs to a service sold as prepaid access; buy it with `wallet_buy_access`. |

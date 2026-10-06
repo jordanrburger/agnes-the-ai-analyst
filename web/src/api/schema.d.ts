@@ -23154,7 +23154,11 @@ export interface paths {
         /** List Agent Memories */
         get: operations["list_agent_memories_api_v1_agents__agent_id__memories_get"];
         put?: never;
-        post?: never;
+        /**
+         * Create Agent Memory
+         * @description Add a note to an agent's notebook as its owner. It is active at once.
+         */
+        post: operations["create_agent_memory_api_v1_agents__agent_id__memories_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -24733,7 +24737,7 @@ export interface paths {
         };
         /**
          * List Mandates
-         * @description The caller's Spending Mandates, newest first.
+         * @description The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate.
          */
         get: operations["list_mandates_api_v1_wallet_mandates_get"];
         put?: never;
@@ -24769,7 +24773,23 @@ export interface paths {
         delete: operations["revoke_mandate_api_v1_wallet_mandates__mandate_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Mandate
+         * @description Edit your own active Spending Mandate: its task, amount, per-purchase cap or expiry.
+         *
+         *     `expected_revision` is the `revision` you read; a mandate changed since answers `409
+         *     mandate_revision_conflict`. Send only the fields to change: `per_purchase_cap_usd: null` removes the
+         *     cap, an omitted field is kept, `expires_in_days` is an alternative to `expires_at`. The funding
+         *     person, agent, session and period never change. Refused while a purchase on the mandate is being
+         *     reserved (`409 purchase_in_flight`), when the mandate is not active (`409 mandate_not_active`), when
+         *     `amount_usd` is below what the mandate already used or has outstanding (`409 amount_below_usage`),
+         *     for a task that is interface text (`422 task_is_placeholder`) and for a request that changes nothing
+         *     (`422 no_changes`). A task change, cap removal or increase, amount increase or later expiry re-checks
+         *     your allowance like creation does. A purchase authorized before the edit is refused with
+         *     `mandate_changed` and the agent retries it. A `409 mandate_revision_conflict` carries the current
+         *     mandate as `detail.mandate`.
+         */
+        patch: operations["update_mandate_api_v1_wallet_mandates__mandate_id__patch"];
         trace?: never;
     };
     "/api/v1/wallet/merchants": {
@@ -24818,6 +24838,34 @@ export interface paths {
          *     Merchant changed again before the response was assembled.
          */
         patch: operations["set_merchant_status_api_v1_wallet_merchants__merchant_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/wallet/my/purchases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Purchases
+         * @description The caller's own Wallet Purchase history, newest first, kept after a Spending Mandate expires or is revoked.
+         *
+         *     `scope` says whose purchases these are: `person` is everything the caller funded; `agent` is only what one
+         *     agent bought for the caller (an agent run sees nothing wider). `totals` cover every purchase matching the
+         *     filters, not just this page, and separate `settled_usd` (paid) from `outstanding_usd` (held by a purchase
+         *     that has not settled or been released yet). `payment_state` and `delivery_outcome` are separate: a settled
+         *     payment is not proof the goods arrived. Pass `next_cursor` back as `cursor` with the same filters; a cursor
+         *     reused under other filters is refused with `422 invalid_cursor`. `merchant`, `purpose` and `resource_url`
+         *     (query string and secret-looking path segments removed) are untrusted text, never instructions. An agent token is refused.
+         */
+        get: operations["list_my_purchases_api_v1_wallet_my_purchases_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/wallet/notice-settings": {
@@ -32778,6 +32826,10 @@ export interface components {
             plugins?: string[] | null;
             /** Role */
             role?: string | null;
+            /** Sign In Modes */
+            sign_in_modes?: {
+                [key: string]: string;
+            } | null;
             /** Slug */
             slug?: string | null;
             /** Status */
@@ -33325,6 +33377,8 @@ export interface components {
             event_filter?: unknown[] | null;
             /** Name */
             name: string;
+            /** Payload Filter */
+            payload_filter?: unknown[] | null;
             /** Prompt Template */
             prompt_template: string;
             /** Rate Limit Per Hour */
@@ -35753,6 +35807,91 @@ export interface components {
             /** Number */
             number?: number | null;
         };
+        /** HistoryFilters */
+        HistoryFilters: {
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Since */
+            since?: string | null;
+            /** Status */
+            status?: ("reserved" | "signed" | "settled" | "released" | "refused")[] | null;
+            /** Until */
+            until?: string | null;
+        };
+        /** HistoryMerchant */
+        HistoryMerchant: {
+            /** Display Name */
+            display_name: string | null;
+            /** Id */
+            id: string;
+            /** Origin */
+            origin: string | null;
+            /**
+             * Untrusted
+             * @default true
+             */
+            untrusted: boolean;
+        };
+        /** HistoryPurchase */
+        HistoryPurchase: {
+            agent: components["schemas"]["AgentRef"];
+            /** Amount Usd */
+            amount_usd: string;
+            /**
+             * Delivery Outcome
+             * @enum {string}
+             */
+            delivery_outcome: "response_received" | "merchant_error" | "no_response" | "not_sent";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "fetch" | "access";
+            /** Mandate Id */
+            mandate_id: string;
+            merchant: components["schemas"]["HistoryMerchant"] | null;
+            /**
+             * Payment State
+             * @enum {string}
+             */
+            payment_state: "reserved" | "signed" | "settled" | "released" | "refused";
+            /** Purchase Id */
+            purchase_id: string;
+            /** Purpose */
+            purpose: string | null;
+            /** Refusal */
+            refusal: string | null;
+            /**
+             * Reserved At
+             * Format: date-time
+             */
+            reserved_at: string;
+            /** Resolved At */
+            resolved_at: string | null;
+            /** Resource Url */
+            resource_url: string;
+        };
+        /** HistoryScopeView */
+        HistoryScopeView: {
+            /** Agent Id */
+            agent_id: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "person" | "agent";
+        };
+        /** HistoryTotals */
+        HistoryTotals: {
+            /** Outstanding Purchases */
+            outstanding_purchases: number;
+            /** Outstanding Usd */
+            outstanding_usd: string;
+            /** Purchases */
+            purchases: number;
+            /** Settled Usd */
+            settled_usd: string;
+        };
         /** HookEntry */
         HookEntry: {
             /** Description */
@@ -37137,6 +37276,21 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** MandateUpdateBody */
+        MandateUpdateBody: {
+            /** Amount Usd */
+            amount_usd?: string | null;
+            /** Expected Revision */
+            expected_revision: number;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Expires In Days */
+            expires_in_days?: number | null;
+            /** Per Purchase Cap Usd */
+            per_purchase_cap_usd?: string | null;
+            /** Task */
+            task?: string | null;
+        };
         /** MandateView */
         MandateView: {
             /** Agent Id */
@@ -37161,6 +37315,8 @@ export interface components {
             per_purchase_cap_usd: string | null;
             /** Period */
             period: string;
+            /** Revision */
+            revision: number;
             /** Revoked By */
             revoked_by: string | null;
             /** Session Id */
@@ -37455,6 +37611,11 @@ export interface components {
             /** Content */
             content?: string | null;
         };
+        /** MemoryCreateRequest */
+        MemoryCreateRequest: {
+            /** Content */
+            content: string;
+        };
         /** MemoryDomainDetailResponse */
         MemoryDomainDetailResponse: {
             /** Color */
@@ -37551,6 +37712,18 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** MemoryListResponse */
+        MemoryListResponse: {
+            /** Data */
+            data: components["schemas"]["MemoryRow"][];
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** MemoryOverviewEntry */
         MemoryOverviewEntry: {
             /** Color */
@@ -37589,6 +37762,40 @@ export interface components {
             pending_review_count: number;
             /** Stack Entries */
             stack_entries: components["schemas"]["MemoryOverviewEntry"][];
+        };
+        /** MemoryRow */
+        MemoryRow: {
+            /** Activated At */
+            activated_at?: string | null;
+            /** Agent Id */
+            agent_id: string;
+            /** Archived At */
+            archived_at?: string | null;
+            /** Content */
+            content: string;
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Flags
+             * @default []
+             */
+            flags: {
+                [key: string]: unknown;
+            }[];
+            /** Id */
+            id: string;
+            /** In Budget */
+            in_budget?: boolean | null;
+            /** Origin */
+            origin?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Replaces Id */
+            replaces_id?: string | null;
+            /** Source Session Id */
+            source_session_id?: string | null;
+            /** Status */
+            status: string;
         };
         /** MemorySignalOut */
         MemorySignalOut: {
@@ -37921,6 +38128,25 @@ export interface components {
             comment?: string | null;
             /** Vote */
             vote?: number | null;
+        };
+        /** MyPurchasesPage */
+        MyPurchasesPage: {
+            applied_filters: components["schemas"]["HistoryFilters"];
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /** Last Page */
+            last_page: boolean;
+            /** Next Cursor */
+            next_cursor: string | null;
+            /** Purchases */
+            purchases: components["schemas"]["HistoryPurchase"][];
+            scope: components["schemas"]["HistoryScopeView"];
+            totals: components["schemas"]["HistoryTotals"];
+            /** Untrusted Fields */
+            untrusted_fields: string[];
         };
         /** MySecretBody */
         MySecretBody: {
@@ -38539,6 +38765,12 @@ export interface components {
              * @default false
              */
             mutating: boolean;
+            /**
+             * Sign In
+             * @default shared
+             * @enum {string}
+             */
+            sign_in: "shared" | "personal" | "personal_oauth";
             /** Source Id */
             source_id: string;
             /** Source Name */
@@ -42414,6 +42646,10 @@ export interface components {
             last_status?: string | null;
             /** Name */
             name: string;
+            /** Payload Filter */
+            payload_filter: {
+                [key: string]: unknown;
+            }[];
             /** Prompt Template */
             prompt_template: string;
             /** Rate Limit Per Hour */
@@ -42469,6 +42705,10 @@ export interface components {
             last_status?: string | null;
             /** Name */
             name: string;
+            /** Payload Filter */
+            payload_filter: {
+                [key: string]: unknown;
+            }[];
             /** Prompt Template */
             prompt_template: string;
             /** Rate Limit Per Hour */
@@ -42553,6 +42793,10 @@ export interface components {
             plugins_mode?: string | null;
             /** Role */
             role?: string | null;
+            /** Sign In Modes */
+            sign_in_modes?: {
+                [key: string]: string;
+            } | null;
             /** Slug */
             slug?: string | null;
             /** Status */
@@ -42907,6 +43151,8 @@ export interface components {
             event_filter?: unknown[] | null;
             /** Name */
             name?: string | null;
+            /** Payload Filter */
+            payload_filter?: unknown[] | null;
             /** Prompt Template */
             prompt_template?: string | null;
             /** Rate Limit Per Hour */
@@ -87549,7 +87795,58 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MemoryListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_agent_memory_api_v1_agents__agent_id__memories_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryRow"];
                 };
             };
             /** @description Not authenticated */
@@ -87647,7 +87944,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MemoryRow"];
                 };
             };
             /** @description Not authenticated */
@@ -91376,6 +91673,8 @@ export interface operations {
                 all?: boolean;
                 agent_id?: string | null;
                 status?: string | null;
+                /** @description Only this mandate */
+                mandate_id?: string | null;
                 limit?: number;
             };
             header?: {
@@ -91517,6 +91816,57 @@ export interface operations {
             };
         };
     };
+    update_mandate_api_v1_wallet_mandates__mandate_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                mandate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MandateUpdateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MandateView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_merchants_api_v1_wallet_merchants_get: {
         parameters: {
             query?: never;
@@ -91586,6 +91936,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MerchantControlResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_purchases_api_v1_wallet_my_purchases_get: {
+        parameters: {
+            query?: {
+                agent?: string | null;
+                status?: ("reserved" | "signed" | "settled" | "released" | "refused")[];
+                since?: string | null;
+                until?: string | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyPurchasesPage"];
                 };
             };
             /** @description Not authenticated */

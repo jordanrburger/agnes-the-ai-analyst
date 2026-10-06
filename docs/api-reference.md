@@ -1673,8 +1673,9 @@ support-bundle snapshot that feeds the server section of `agnes doctor`:
 verdict), `retrieval` (`hybrid`/`lexical_only`, the latter a loud
 `warning`), `sync` (per-source rollup with the most recent failures),
 `disk`, `process`, `kai_sandboxes` (the local chat sandbox gateway's
-`{status, running, paused, max_total}` read from its `/e2b/readyz`: `ok`,
-`warning` once running plus paused reaches `chat.kai_max_total_sandboxes`,
+`{status, running, paused, stopped, max_total}` read from its `/e2b/readyz`:
+`ok`, `warning` once running, paused and stopped together reach
+`chat.kai_max_total_sandboxes`,
 `info` when no gateway key is configured or the sidecar cannot be reached),
 `support_mirror` (whether issue reports leave this
 instance, and the `AGNES_SUPPORT_*` variables that stop them if not —
@@ -3129,6 +3130,14 @@ drawn from it. Amounts are decimal USD strings (at most 6 decimals). Writes need
 a human credential (an interactive session or your own full-surface PAT); an
 agent or stack-surface credential gets 403. Creating a mandate is off (404) while
 the `wallet` switch is off; listing and revoking keep working. Never MCP-exposed.
+The 403 `detail` is `{code, message}` and the code names the credential:
+`stack_surface_credential` (a stack-surface PAT such as the one `agnes auth login`
+stores; the message says to create a full-surface token on the profile page and
+load it with `agnes auth import-token`), `agent_pat_not_allowed`,
+`restricted_principal_not_allowed`, `sandbox_credential_not_allowed` (the last
+three never suggest a stronger token), `credential_surface_not_allowed`,
+`storage_token_not_allowed` and `service_token_not_allowed`. Session-only routes
+answer `interactive_session_required` with the same `{code, message}` shape.
 `PUT /allowances/{user_id}` takes a user id or an email (`404 user_not_found`
 when neither matches) and `{daily_usd, monthly_usd, frozen, frozen_reason?}`;
 freezing a person who is not frozen yet needs `frozen_reason` (`422
@@ -3145,7 +3154,27 @@ before and after the change, each with its own `as_of`. `GET /allowances` (manag
 reservation date in UTC. `DELETE /mandates/{mandate_id}` (optional `reason`
 query parameter) is for the mandate's own Funding User; a manager revoking
 someone else's mandate gets `403 finance_revocation_required` and uses the
-finance revocation below. Answers `501 requires_postgres_backend` on DuckDB.
+finance revocation below. `PATCH /mandates/{mandate_id}` edits the caller's own
+active mandate with the same human-credential gate as creating one (never MCP):
+the body holds the `expected_revision` the caller read (every mandate carries a
+`revision`, starting at 1 and rising by one per edit) and only the fields to change
+among `task`, `amount_usd`, `per_purchase_cap_usd` (`null` removes the cap, an
+omitted field is kept), `expires_at` or `expires_in_days`. The funding person, agent,
+session and period never change. A mandate edited since answers `409
+mandate_revision_conflict` whose `detail.mandate` is the current mandate; a purchase being reserved on it `409
+purchase_in_flight` (retry in a moment); a mandate that is not active `409
+mandate_not_active`; an amount below the settled usage (lifetime, or the current
+UTC month for a monthly mandate) plus every unresolved purchase `409
+amount_below_usage`. `422` codes: `task_required`, `task_is_placeholder` (the task
+is interface text), `task_too_long`, `invalid_amount` (the resulting cap would exceed the
+amount), `expires_in_the_past`, `invalid_field` and `no_changes`. A task change, a
+removed or raised cap, a raised amount or a later expiry re-checks the allowance as
+creation does (`403 allowance_missing`, `403 allowance_frozen`). The edit is audited as
+`wallet.mandate.updated` with the before and after limits and revisions, never the
+task text. A purchase whose intent check ran before the edit is refused with
+`mandate_changed` and the agent retries it. Both `POST /mandates` and the edit refuse a
+task that is only interface text (`422 task_is_placeholder`). Answers `501
+requires_postgres_backend` on DuckDB.
 
 `GET /finance/mandates` (manager or Finance Reader; `status`
 `active|revoked|expired`, `user_id`, `agent_id`, `cursor`, `limit` 1..200
@@ -3371,7 +3400,9 @@ asset, resource}` with nothing reserved, signed or paid (audited as
 comes back unpaid as usual. Repeating an `idempotency_key` with the same
 request returns the stored result instead of paying again. Every refusal is
 `402 {error, detail}` with `error` naming the reason (`wallet_disabled`,
-`no_active_mandate`, `mandate_exhausted`, `over_max_amount`, ...); malformed
+`no_active_mandate`, `mandate_exhausted`, `over_max_amount`, `mandate_changed`,
+`mandate_task_not_actionable` (the intent check found the mandate's task describes
+nothing to buy; its funding person edits the task), ...); malformed
 input is `422 invalid_request`, an unreachable merchant `502
 merchant_unreachable`, an unreachable chain `503 chain_unavailable`, and any
 other failure `503 purchase_failed` with no detail. `GET
@@ -3380,6 +3411,44 @@ purchases. Answers `501 requires_postgres_backend` on DuckDB.
 
 - /api/v1/wallet/purchases
 - /api/v1/wallet/status
+
+### `/api/v1/wallet/my/purchases` - Your purchase history
+
+`GET /my/purchases?agent=&status=&since=&until=&cursor=&limit=` answers "what
+have I bought?": the caller's own Wallet Purchases, newest first, matched on
+the purchase's immutable funding user so history stays after a Spending
+Mandate expires or is revoked. Read-only and not money-capable, so it accepts
+an interactive session, a person's own user PAT of any surface (including the
+stack-surface login PAT) and an ordinary chat session's own identity (the
+session owner's history). A connector (MCP-OAuth or headless-MCP) or sandbox
+credential bound to no conversation is `403 wallet_history_not_available`;
+it never defaults to the person view. Any agent run, whatever the agent's scope mode, sees
+only what that agent bought for the run's funding user (`scope.kind` is
+`agent`); only a session not bound to an agent gets the person view. Asking
+for another agent is `403 wallet_history_agent_scope`. A durable agent PAT is refused (`401`, the
+agent-PAT route allowlist; the resolver also answers `403
+wallet_history_agent_token`), as is a co-drive or data-app credential
+(`403 wallet_history_not_available`). Answers `404 wallet_disabled` while the
+`wallet` switch is off and `501 requires_postgres_backend` on DuckDB.
+
+The response carries `scope` (`{"kind": "person"}` or `{"kind": "agent",
+"agent_id": ...}`) so an agent-scoped answer is never presented as the whole
+history, `totals` (`purchases`, `settled_usd`, `outstanding_usd`,
+`outstanding_purchases`) computed over every purchase matching the filters and
+from the same snapshot as the page, and `purchases`. Settled spend is money
+paid; outstanding exposure is held by a purchase not yet settled or released.
+Each purchase has `payment_state` and `delivery_outcome` as separate fields
+(a settled payment is not proof the goods arrived), `amount_usd`, `purpose`,
+`agent`, `mandate_id`, `merchant`, `kind` and timestamps. `resource_url` has
+its query string, credentials and secret-looking path segments removed; no signature, credential, request or
+response body is returned. `merchant`, `purpose` and `resource_url` are
+untrusted text (`untrusted_fields`). Pages are keyset-paged: pass `next_cursor`
+back as `cursor` with the same filters; a cursor reused under other filters or
+by another caller is `422 invalid_cursor`. CLI `agnes wallet purchases`
+(`--cursor`, `--all`), MCP
+tool `wallet_my_purchases`.
+
+- /api/v1/wallet/my/purchases
 
 ### `/api/v1/wallet/access` - Purchased Access
 
@@ -6940,6 +7009,8 @@ and `GET /api/v1/agents/{agent_id}` are grant-aware (owner ∪ shared into one
 of the caller's groups via `/api/sharing/agent/{id}`); a grant conveys *use*
 only — mutations and token issuance stay owner-or-admin.
 
+On a row the caller does not own, `slug` carries the agent's id (the owner's slug is only unique inside the owner's namespace) and the additive `owner_slug` carries the real slug so a client can match what a person sees in the web UI; own rows and the admin-manageable system agents have no `owner_slug`.
+
 Every row returned by `GET`/`POST`/`PUT /api/v1/agents*` (list, detail,
 create, update) carries an additive `card` key — `app.agents_model.
 build_agent_card`'s projection of "what does this agent's status card show"
@@ -6974,9 +7045,13 @@ Owner-facing inspect/approve/archive/delete over an agent's private memory noteb
 
 `PATCH /api/v1/agents/{agent_id}/memories/{memory_id}` — `{action: "approve" | "archive" | "revert", content?: string}` → `200` (the updated memory, same shape as a `GET` row). `approve` flips a `pending` row to `active` (no-op if it isn't currently `pending` — mirrors `agent_memories_repo().approve`'s semantics); `archive` moves any row to `archived`. An unrecognized `action` is `400 {"code": "invalid_action"}`. `content` is accepted only with `approve`: the note is stored with that text (as sent, not trimmed) in the same write that activates it and retires a note it replaces. `content` with any other action is `400 content_not_allowed`; `approve` with `content` on a note that is not `pending` is `409 memory_not_pending`; blank text is `400 empty_content`; text over the instance's note size limit is `413 memory_too_large`. The audit row of an edited approval carries `edited` and `content_length`, never the text. `revert` takes an `active` note back to `pending` (clearing `activated_at`) and, in the same write, makes the note it replaced `active` again only when that note is still archived, belongs to the same agent, and was retired by this note's approval; `revert` of a note that is not `active` is `409 memory_not_active`.
 
+`POST /api/v1/agents/{agent_id}/memories` — `{content: string}` → `201` (the new memory, same shape as a `GET` row). The owner adds a note that is `active` at once, with `origin: "stated"`. The same size limit and `flags` apply as for any note: blank text is `400 empty_content`, text over the limit is `413 memory_too_large`. Audited as `agent.memory.create` (with `content_length`, never the text).
+
+`PATCH` also accepts `edit` and `restore`. `edit` requires `content` and replaces the text of an `active` note (`400 content_required` without it, `409 memory_not_active` for any other status). `restore` brings an `archived` note back to `active` (`409 memory_not_archived` for any other status); when a newer note has replaced it, the answer is `409 memory_superseded`.
+
 `DELETE /api/v1/agents/{agent_id}/memories/{memory_id}` — `204`.
 
-Mirrored by `agnes agent memory list [--status pending|active|archived] [--json]`, `agnes agent memory approve [--content TEXT]/archive/revert <slug> <memory_id>`, and `agnes agent memory delete <slug> <memory_id> [--yes]` (V1c Task 7). No MCP analogue, permanently — see `tests/test_documentation_api_triple_surface.py`'s `_AGENT_MEMORY_ADMIN_REASON`.
+Mirrored by `agnes agent memory list [--status pending|active|archived] [--json]`, `agnes agent memory approve [--content TEXT]/archive/revert/restore <slug> <memory_id>`, `agnes agent memory add <slug> <text>`, `agnes agent memory edit <slug> <memory_id> <text>`, and `agnes agent memory delete <slug> <memory_id> [--yes]` (V1c Task 7). No MCP analogue, permanently — see `tests/test_documentation_api_triple_surface.py`'s `_AGENT_MEMORY_ADMIN_REASON`.
 
 - /api/v1/agents/{agent_id}/memories
 - /api/v1/agents/{agent_id}/memories/{memory_id}
@@ -7035,6 +7110,8 @@ CLI: `agnes agent credential list <slug> [--json]`, `agnes agent credential set 
 ### `/api/v1/agents/{slug}/responses` and `/api/v1/jobs/{job_id}` — Agent-as-API runtime (one-shot)
 
 `POST /api/v1/agents/{slug}/responses` — one-shot request/response over an owner's agent. `{input: str (required), background?: bool, timeout_s?: int = 120 (clamped 1..600), metadata?: dict, response_format?: {"type": "json_schema", "schema": {...}}, mandate?: {amount_usd: str, task: str, per_purchase_cap_usd?: str}}` → `200 {answer, session_id, response_id, usage, agent_config_hash, request_id}` when the turn completes within `timeout_s`, or `202 {job_id, run_id?}` when `background: true` was requested OR the sync wait outran `timeout_s` (the run itself is never killed — only the wait is bounded; a timed-out sync call degrades to a background job that resumes waiting on the SAME session instead of re-sending the prompt). A turn that ended on an engine error with nothing answered (the engine refused it, the runner crashed, a budget cap such as `run_budget_exhausted`) is `502 {code, message, session_id, usage}` — `code` is the error's kind — and its run is recorded `failed`, the same as the background path; it is never a `200` with an empty `answer`. With `response_format: {"type": "json_schema", "schema": {...}}` the schema is appended to the prompt as an instruction, and the collected answer is parsed as JSON (a ```json fence around it is tolerated) and validated against the schema: a valid answer is a `200` that also carries `parsed`, and anything else — not JSON, not matching, or a schema that cannot be evaluated — is `422 {code: "schema_validation_failed", message, session_id, usage, raw_answer}`. The turn has already spent its tokens, so the answer and usage come back with the failure, the `422` is replayed under an `Idempotency-Key` like any other terminal response, and a background job fails with the same error (`GET /api/v1/jobs/{job_id}` → `error`). If the evaluator ITSELF fails (it cannot start, it crashes, or too many evaluations are already waiting) that is no verdict on your schema: the answer is `503 {code: "evaluator_unavailable", message, session_id, usage, raw_answer}` with a `Retry-After`, the run is recorded `failed` with its usage, the `503` is replayed under an `Idempotency-Key` for three seconds only (not for the day a real response is, and shorter than the `Retry-After`, so a client that waits as told reaches a working evaluator), and a background job fails under the same `code`, its `error` carrying the same body. Inside the request the model turn is never re-run for it: what is retried, up to three times, is the check. A retry by the client is a new request and runs the turn again, which is why the paid `raw_answer` comes back with the `503`. The schema is the caller's, so it is never evaluated in the API process: it runs in a separate process that is held to 5 seconds of CPU time (a bound that does not move with the host's load; the wall clock, 30 seconds, is only a backstop for a starved process) and caps its own memory, and a schema that has not finished within that, or that outgrows the memory allowance — a catastrophic `pattern` against a near-match answer, a `$ref` chain that fans out — is the same `422` with a `message` that names what ran out, instead of a stalled server. A `$ref` that points outside the schema (a URL or a `file:` path) is never fetched or read and is reported the same way (`response_format schema could not be evaluated`); references inside the schema (`#/$defs/…`, `$anchor`, `$id`) resolve as usual. `run_id` is present whenever the `agent_runs` row could be opened (Postgres app-state only, A3 ratchet — absent on a DuckDB-backed instance) and gives a non-admin caller a handle on the run itself: `GET /api/v1/agents/{slug}/runs/{run_id}` (below) is owner-or-runnable-grantee scoped, unlike the admin-only generic `GET /api/jobs/{job_id}` (issue #2493). It reports the run's status, usage, cost and attention state — the ANSWER comes from the owner-scoped `GET /api/v1/jobs/{job_id}` / `agent_job_get` below, which is the only surface that returns the full result. Callable with either an interactive session token or an agent PAT scoped to this exact agent (403 `agent_pat_wrong_agent` otherwise); requires the same `ResourceType.CHAT` grant the web chat UI does. Supports an `Idempotency-Key` header (scoped to the caller+agent): a replay with an identical request body returns the original response verbatim; a replay with a different body under the same key is `409 idempotency_key_reuse`. **`mandate`** (experimental Agent Wallet, Postgres only) gives this one run a Spending Mandate funded by the caller: it is bound to the run's session after the session exists and before the prompt is sent, and expires one hour after the run's timeout. A request carrying it needs the `wallet` switch on (`404 {kind: "wallet_disabled"}` otherwise) and a human credential, an interactive session or the caller's own full-surface PAT (`403` for an agent PAT, a stack-surface PAT or a sandbox identity); requests without it accept the same credentials as before. The amounts, the caller's Spending Allowance (present, not frozen), the right to run the agent and an active wallet are checked before anything runs, as `{code, message}` errors (`422 invalid_amount`, `403 allowance_missing`, `403 allowance_frozen`, `409 wallet_not_provisioned`); a refusal when the mandate is bound sends no prompt and is the same error on the synchronous path, or a failed job with `error: {code, message}` in the background. A background job that is picked up again after a worker crash does not create a second mandate.
+
+The CLI wraps both: `agnes agent ask <slug> --background` (always sends an `Idempotency-Key`, prints `job_id`/`run_id`) and `agnes agent job <job_id> [--wait] [--timeout N]`. A slug of a shared agent is resolved by the CLI through `GET /api/v1/agents`; the runtime routes themselves resolve a grantee only by id.
 
 `GET /api/v1/jobs/{job_id}` — owner-scoped read of a background/degraded job (`404` unless the caller owns it). Maps internal job status to `queued|in_progress|completed|failed` — a job whose turn ended on an engine error with no answer is `failed`, its `error` a structured `{code, message, session_id, usage}` (`code` is the engine error's kind) and its webhook `job.failed`; a `completed` job's `result` carries the same `{answer, session_id, usage}` shape the synchronous 200 response does — this is the endpoint that returns the ANSWER after a degrade. Mirrors the `agent_job_get` MCP tool — a single, non-blocking status/result read (the non-admin counterpart to `admin_job_get`, which reads the separate admin-only worker queue instead). CLI (`agnes agent ask`) polls it directly. The `202`'s `run_id` is a handle on the run ROW, not a second answer path: `GET /api/v1/agents/{slug}/runs/{run_id}` (below) reports the run's status, usage, cost and attention state and keeps the answer only as a capped `summary` — `outcome` stays null for an `agent_response` run that carried no `response_format`, since `close_agent_run_for_job` writes the summary and the usage rather than the full result; a run that did carry one (the request's, or its schedule's) and completes with an answer (`succeeded`, or `needs_attention` when an unattended turn auto-denied a tool call) keeps the schema-validated answer there.
 
@@ -7237,15 +7314,15 @@ CLI: `agnes agent schedule list` (no slug). MCP: `agent_schedules`.
 
 Design doc: `docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md` §C. A trigger lets an external system start one unattended run of an agent by POSTing a signed webhook. Postgres-only (A3): on the DuckDB app-state backend every management route answers `501 {"error": "requires_postgres_backend"}`. Guide with GitHub and Linear setup: `docs/agents.md` → *Inbound triggers*.
 
-Trigger row shape: `{id, agent_id, name, verifier, event_filter, prompt_template, enabled, rate_limit_per_hour, last_fired_at, last_status, created_at, updated_at, created_by, fire_url}` — never the secret.
+Trigger row shape: `{id, agent_id, name, verifier, event_filter, payload_filter, prompt_template, enabled, rate_limit_per_hour, last_fired_at, last_status, created_at, updated_at, created_by, fire_url}` — never the secret.
 
 Management — owner only (another owner's agent is `404 agent_not_found`); every write needs an interactive session token (`require_session_token` refuses every PAT flavor), the two `GET`s also accept a user PAT:
 
 `GET /api/v1/agents/{slug}/triggers` — `200 {data: [<trigger>], has_more, next_cursor}`.
 
-`POST /api/v1/agents/{slug}/triggers` — `{name, verifier: "agnes"|"github"|"linear", prompt_template, event_filter?: [str] = [], rate_limit_per_hour?: int = 60, enabled?: bool = true, secret?: str}` → `201` `<trigger>` plus `secret` — **shown exactly once**. `secret` may be supplied only for `github`/`linear` (where the provider generates or the admin types it, 16–512 chars); otherwise Agnes generates 32 random bytes (hex). The secret is stored encrypted with the instance vault key. `prompt_template` is a Jinja2 template rendered in a sandbox with `payload` (the parsed JSON body), `event`, `delivery_id` and `trigger` (the trigger name); every interpolated value is wrapped in `<untrusted_external_content>…</untrusted_external_content>` and the rendered prompt is capped at 32 KiB. An `event_filter` entry matches an event exactly, or — without a `.` — every action of that type (`Comment` matches `Comment.create`); `[]` accepts all. `422 {"code": ...}` for `invalid_name`, `invalid_verifier`, `invalid_prompt_template` (syntax error, or an underscore attribute such as `__class__`), `invalid_event_filter`, `invalid_rate_limit` (1–10000), `secret_not_allowed`, `invalid_secret`; `400 trigger_limit` (20 per agent); `409 trigger_name_taken`; `409 vault_key_not_configured`.
+`POST /api/v1/agents/{slug}/triggers` — `{name, verifier: "agnes"|"github"|"linear", prompt_template, event_filter?: [str] = [], payload_filter?: [str | condition] = [], rate_limit_per_hour?: int = 60, enabled?: bool = true, secret?: str}` → `201` `<trigger>` plus `secret` — **shown exactly once**. `secret` may be supplied only for `github`/`linear` (where the provider generates or the admin types it, 16–512 chars); otherwise Agnes generates 32 random bytes (hex). The secret is stored encrypted with the instance vault key. `prompt_template` is a Jinja2 template rendered in a sandbox with `payload` (the parsed JSON body), `event`, `delivery_id` and `trigger` (the trigger name); every interpolated value is wrapped in `<untrusted_external_content>…</untrusted_external_content>` and the rendered prompt is capped at 32 KiB. An `event_filter` entry matches an event exactly, or — without a `.` — every action of that type (`Comment` matches `Comment.create`); `[]` accepts all. `payload_filter` is a list of at most 10 conditions on the delivery's JSON body, ALL of which must hold; each is either an object `{path, op, value?}` or the text form `"<path> <op> [<value>]"` (the value is the rest of the line, parsed as JSON when it parses, otherwise a plain string; for `in` a non-JSON value is split on commas). Responses always return the object form. `path` is dot-separated segments of letters, digits, `_` or `-` (at most 16 segments, 200 characters); a segment ending in `[]` maps over a list (`data.labels[].name`). `op` is one of `eq`, `ne`, `in` (value is a list), `contains` (list member or string substring), `not_contains` (false when the path is missing), `exists`, `missing` (the last two take no value). A delivery that fails the event filter or the payload filter is answered `202 {"status": "ignored"}`, starts no run and does not count toward the rate limit. `422 {"code": ...}` for `invalid_name`, `invalid_verifier`, `invalid_prompt_template` (syntax error, or an underscore attribute such as `__class__`), `invalid_event_filter`, `invalid_payload_filter` (the message names the bad condition), `invalid_rate_limit` (1–10000), `secret_not_allowed`, `invalid_secret`; `400 trigger_limit` (20 per agent); `409 trigger_name_taken`; `409 vault_key_not_configured`.
 
-`PATCH /api/v1/agents/{slug}/triggers/{trigger_id}` — any subset of `{name, prompt_template, event_filter, rate_limit_per_hour, enabled}` → `200` `<trigger>`. Same validation. `404 trigger_not_found`.
+`PATCH /api/v1/agents/{slug}/triggers/{trigger_id}` — any subset of `{name, prompt_template, event_filter, payload_filter, rate_limit_per_hour, enabled}` (`payload_filter: []` removes every condition) → `200` `<trigger>`. Same validation. `404 trigger_not_found`.
 
 `DELETE /api/v1/agents/{slug}/triggers/{trigger_id}` — `204`; the fire URL answers `404` from then on.
 

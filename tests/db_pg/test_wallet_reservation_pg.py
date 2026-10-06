@@ -84,6 +84,7 @@ def _reserve(
         },
         now=now,
         settings=settings,
+        expected_mandate_revision=None,
     )
     return row
 
@@ -470,6 +471,7 @@ def test_reservation_rejects_unknown_fields(repo, wallet, merchant):
             fields={"method": "GET", "url": "u", "request_sha256": "s", "state": "settled"},
             now=NOW,
             settings=SETTINGS,
+            expected_mandate_revision=None,
         )
 
 
@@ -550,6 +552,7 @@ def test_reserve_reports_whether_it_inserted(repo, wallet, merchant):
         "fields": fields,
         "now": NOW,
         "settings": SETTINGS,
+        "expected_mandate_revision": None,
     }
     first, created = repo.reserve_purchase(**args)
     again, created_again = repo.reserve_purchase(**args)

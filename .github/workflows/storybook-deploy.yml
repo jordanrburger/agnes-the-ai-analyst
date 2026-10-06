@@ -1,0 +1,62 @@
+name: Patterns Storybook deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "app/web/static/style-custom.css"
+      - "app/web/static/css/**"
+      - ".github/workflows/storybook-deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: storybook-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_STORYBOOK_PROJECT_ID }}
+      VERCEL_CLI_VERSION: "62.4.0"
+    steps:
+      - name: Deploy credentials present
+        id: creds
+        run: |
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "::notice::Patterns Storybook deploy skipped: set secret VERCEL_TOKEN and variables VERCEL_ORG_ID and VERCEL_STORYBOOK_PROJECT_ID."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+        working-directory: .
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.creds.outputs.ready == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: steps.creds.outputs.ready == 'true'
+        with:
+          node-version: 22
+      - name: Enable pnpm
+        if: steps.creds.outputs.ready == 'true'
+        run: corepack enable && corepack prepare pnpm@11.9.0 --activate
+      - name: Install
+        if: steps.creds.outputs.ready == 'true'
+        run: pnpm install --frozen-lockfile
+      - name: Build Storybook
+        if: steps.creds.outputs.ready == 'true'
+        run: pnpm build-storybook
+      - name: Deploy to Vercel
+        if: steps.creds.outputs.ready == 'true'
+        run: npx --yes "vercel@${VERCEL_CLI_VERSION}" deploy storybook-static --prod --yes
