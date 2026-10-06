@@ -279,11 +279,17 @@
   }
 
   function syncChatsBadge() {
-    const chats = document.getElementById("nav-chats");
-    if (!chats) return;
     const n = attentionCount(statusByChat);
-    if (n > 0) chats.dataset.attention = String(n);
-    else delete chats.dataset.attention;
+    for (const id of ["nav-chats", "rail-chats-toggle"]) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      if (n > 0) el.dataset.attention = String(n);
+      else delete el.dataset.attention;
+    }
+    const toggle = document.getElementById("rail-chats-toggle");
+    if (!toggle) return;
+    if (n > 0) toggle.setAttribute("aria-label", "Chats, " + n + (n === 1 ? " needs" : " need") + " you");
+    else toggle.removeAttribute("aria-label");
   }
 
   function redecorate(chatId) {

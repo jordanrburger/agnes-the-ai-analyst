@@ -111,7 +111,10 @@ Search and a menu button; the menu opens over the page and
 holds everything else, Help and your account included.
 
 Your conversations are listed in the navigation too, pinned ones first, with a
-thin line between them and the most recent ones.
+thin line between them and the most recent ones. Up to twenty are listed;
+**View all**, beside the **Chats** heading, opens every conversation. Choose
+the heading to fold the list away, and again to bring it back; the navigation
+remembers which you chose.
 
 Press `Ctrl+Shift+O` (`Shift+Cmd+O` on a Mac) on any page to start a new chat,
 even while you are typing. **Keyboard shortcuts** in the Help menu lists every

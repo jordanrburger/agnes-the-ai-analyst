@@ -4381,7 +4381,7 @@ let _sessionsCache = [];
  *  rail whose recent list is five rows on /library and unbounded on /chat is
  *  one list with two contradictory contracts. Keep the two in step.
  *  Topnav is unaffected — its conversations column is full-height and uncapped. */
-const RAIL_RECENT_LIMIT = 10;
+const RAIL_RECENT_LIMIT = 20;
 
 /** A conversation the caller never started: a scheduled run, or one agent
  *  delegating a sub-request to another. Both create a REAL session owned by

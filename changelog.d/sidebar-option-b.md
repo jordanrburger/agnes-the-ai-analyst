@@ -1,8 +1,11 @@
 ### Changed
 - **The sidebar is reorganized around what you do most.** New chat, Search,
   Artifacts, Agents and Library now sit at the top, followed by one **Chats**
-  list of up to ten conversations, pinned ones first and recent ones after
-  them, with **View all** for the rest. Admin, Help, the
+  list of up to twenty conversations, pinned ones first and recent ones after
+  them, with **View all** for the rest. The **Chats** heading folds the list
+  away and remembers it; while it is folded, a dot beside the heading still
+  shows when a conversation needs you. With a mouse, **View all** appears when
+  you point at the heading; on touch screens it is always shown. Admin, Help, the
   onboarding row and your account stay at the bottom. "Take Agnes to your
   tools" moved from a sidebar row into the **Help** menu.
 - **Admin is now a mode of the sidebar instead of a second column.** Choosing

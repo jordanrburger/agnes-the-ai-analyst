@@ -168,11 +168,11 @@ def test_both_renderers_call_the_pin_endpoint_with_put():
 # --- A pin can never be hidden ------------------------------------------
 
 
-def test_pins_and_recents_share_one_ten_row_budget():
+def test_pins_and_recents_share_one_twenty_row_budget():
     js = _read(RAIL_JS)
     assert "li.hidden" not in js, "the cap is a class the stylesheet hides, not per-row hidden"
     assert "new MutationObserver" not in js, "the truncation observer must stay retired"
-    assert "const RAIL_RECENT_LIMIT = 10;" in js
+    assert "const RAIL_RECENT_LIMIT = 20;" in js
     assert "for (const s of dated.slice(0, RAIL_RECENT_LIMIT))" in js
     cap = js.split("function capChats() {", 1)[1].split("\n  }\n", 1)[0]
     assert cap.index('"pinned-chat-list"') < cap.index('"chat-list"'), "pins come first in the budget"

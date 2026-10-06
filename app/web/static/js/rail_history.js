@@ -53,7 +53,7 @@
   // handful of rows and the pins — and an uncapped scroll box full of a hundred
   // titles actively works against it, because it reads as the only list there
   //
-  const RAIL_RECENT_LIMIT = 10;
+  const RAIL_RECENT_LIMIT = 20;
 
   // ---- Onboarding card popover ("Set up Agnes") -----------------------
   // Reveals on hover via CSS, but ALSO opens on click and stays pinned, with
@@ -148,6 +148,22 @@
   // the chrome). Published unconditionally so load order between the two scripts
   // cannot matter: chat.js guards the call.
   window.railChatSections = { sync: railSectionsSync };
+
+  const chatsToggle = document.getElementById("rail-chats-toggle");
+  const chatsSection = document.getElementById("rail-chats");
+  if (chatsToggle && chatsSection) {
+    chatsToggle.addEventListener("click", () => {
+      if (chatsToggle.closest(".rail-icon-mode") && window.matchMedia("(min-width: 1025px)").matches) return;
+      const collapsed = !chatsSection.classList.contains("is-collapsed");
+      chatsSection.classList.toggle("is-collapsed", collapsed);
+      chatsToggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      try {
+        if (collapsed) localStorage.setItem("agnes.rail.chats.collapsed", "1");
+        else localStorage.removeItem("agnes.rail.chats.collapsed");
+      } catch (_) {}
+      syncHistoryFade();
+    });
+  }
   // Apply the persisted state before any rows arrive, so a collapsed section
   // never flashes open on load.
   railSectionsSync();

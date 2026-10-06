@@ -514,7 +514,8 @@
         <div class="rail-history-panel" id="rail-history-panel">
             <div class="rail-history-body" id="rail-history-body">
                 <section class="rail-chatsec" id="rail-chats">
-                    <div class="rail-chatsec-hd"><h2 class="rail-chatsec-title">Chats</h2><a class="rail-history-all" href="/chats"{% if _path.startswith('/chats') %} aria-current="page"{% endif %}>View all</a></div>
+                    <div class="rail-chatsec-hd"><h2 class="rail-chatsec-title"><button type="button" class="rail-chatsec-toggle" id="rail-chats-toggle" aria-expanded="true" aria-controls="rail-chats-body">Chats<svg class="rail-chatsec-chev" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></h2><a class="rail-history-all" href="/chats"{% if _path.startswith('/chats') %} aria-current="page"{% endif %}>View all</a></div>
+                    <script>try{if(localStorage.getItem('agnes.rail.chats.collapsed')==='1'){document.getElementById('rail-chats').classList.add('is-collapsed');document.getElementById('rail-chats-toggle').setAttribute('aria-expanded','false');}}catch(e){}</script>
                     <div class="rail-chatsec-body" id="rail-chats-body">
                         <ul id="pinned-chat-list" class="cloud-chat-list" role="list" aria-label="Pinned"></ul>
                         <ul id="chat-list" class="cloud-chat-list" role="list" aria-label="Recent"></ul>

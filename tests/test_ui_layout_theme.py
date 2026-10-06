@@ -932,7 +932,8 @@ class TestRailChatHistory:
         rail = text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
         assert 'id="rail-pinned"' not in rail
         assert rail.count('class="rail-chatsec-title"') == 1
-        assert '<div class="rail-chatsec-hd"><h2 class="rail-chatsec-title">Chats</h2><a class="rail-history-all"' in rail, "View all sits beside the heading, not inside it"
+        assert '<div class="rail-chatsec-hd"><h2 class="rail-chatsec-title"><button type="button" class="rail-chatsec-toggle" id="rail-chats-toggle" aria-expanded="true" aria-controls="rail-chats-body">Chats<svg class="rail-chatsec-chev"' in rail
+        assert '</button></h2><a class="rail-history-all"' in rail, "View all sits beside the heading, not inside it"
         chats = rail.split('id="rail-chats"', 1)[1].split("</section>", 1)[0]
         assert '<a class="rail-history-all" href="/chats">View all</a>' in chats
         assert (
@@ -941,7 +942,7 @@ class TestRailChatHistory:
             < chats.find('id="chat-list"')
             < chats.find('id="cloud-chat-empty-state"')
         )
-        for gone in ('id="rail-pinned-toggle"', 'id="rail-chats-toggle"', "rail-chatsec-caret", "rail-history-all--pinned"):
+        for gone in ('id="rail-pinned-toggle"', "rail-chatsec-caret", "rail-history-all--pinned"):
             assert gone not in rail, gone
 
     def test_the_zone_labels_pinned_and_recent(self, web_client, admin_cookie, monkeypatch):
@@ -949,7 +950,6 @@ class TestRailChatHistory:
         assert 'html[data-ui-layout="rail"] .rail-chatsec-hd {' in css
         for gone in (
             'html[data-ui-layout="rail"] .rail-chatsec-caret {',
-            "rail-chatsec.is-collapsed",
             "rail-chatsec-hd-wrap",
             "rail-chatsec-count",
         ):
@@ -977,7 +977,35 @@ class TestRailChatHistory:
         assert "letter-spacing: 0" in block
         assert "font-weight: 600" in block
 
-    def test_sections_have_no_collapse_state_to_persist(self, web_client, admin_cookie, monkeypatch):
+    def test_the_chats_section_collapses_and_remembers_it(self, web_client, admin_cookie, monkeypatch):
+        self._enable_chat(web_client, monkeypatch)
+        rail = web_client.get("/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+        hd = rail.split('class="rail-chatsec-hd"', 1)[1].split('<div class="rail-chatsec-body"', 1)[0]
+        assert "localStorage.getItem('agnes.rail.chats.collapsed')==='1'" in hd
+        assert "document.getElementById('rail-chats').classList.add('is-collapsed')" in hd, "the saved state applies before the rows paint"
+        js = web_client.get("/static/js/rail_history.js").text
+        wire = js.split('const chatsToggle = document.getElementById("rail-chats-toggle");', 1)[1].split("\n  }\n", 1)[0]
+        assert 'localStorage.setItem("agnes.rail.chats.collapsed", "1")' in wire
+        assert 'setAttribute("aria-expanded"' in wire
+        assert 'closest(".rail-icon-mode") && window.matchMedia("(min-width: 1025px)").matches' in wire, "the strip's chat panel always lists the chats"
+        status_js = web_client.get("/static/js/chat_session_status.js").text
+        assert '["nav-chats", "rail-chats-toggle"]' in status_js, "a closed Chats heading still says a chat needs you"
+        assert '"Chats, " + n' in status_js, "and says it to a screen reader too"
+        css = web_client.get("/static/css/rail.css").text
+        assert 'html[data-ui-layout="rail"] .rail-chatsec.is-collapsed .rail-chatsec-body {\n    display: none;' in css
+        assert ".rail-chatsec.is-collapsed .rail-chatsec-toggle[data-attention]::after {" in css
+        desktop = css.split("@media (min-width: 1025px) {", 1)[1]
+        assert ".rail.rail-icon-mode .rail-chatsec.is-collapsed .rail-chatsec-body {\n        display: block;" in desktop
+
+    def test_view_all_and_the_chevron_reveal_on_hover_only_with_a_mouse(self, web_client):
+        css = web_client.get("/static/css/rail.css").text
+        hover = css.split("@media (hover: hover) and (pointer: fine) {", 1)[1].split("\n}\n", 1)[0]
+        assert '.rail-history-all:not([aria-current])' in hover and "opacity: 0;" in hover
+        assert ".rail-chatsec-hd:has(:focus-visible) .rail-history-all" in hover, "keyboard focus reveals it too"
+        narrow = css[css.index("@media (max-width: 1024px)") :]
+        assert ".rail.is-nav-open :is(.rail-chatsec-toggle, .rail-history-all) {\n        min-height: 36px;" in narrow
+
+    def test_sections_keep_one_owner(self, web_client, admin_cookie, monkeypatch):
         """There is ONE owner for the section chrome — rail_history.js, loaded on
         every rail page INCLUDING /chat (where chat.js owns only the rows, and
         calls in through window.railChatSections) — and exactly one thing left for
@@ -995,23 +1023,20 @@ class TestRailChatHistory:
         assert "pinned-chat-list" in js
         sync = js.split("function railSectionsSync() {", 1)[1].split("\n  }\n", 1)[0]
         assert 'rowsIn("pinned-chat-list") > 0) empty.hidden = true' in sync, "an all-pinned list must not also say it is empty"
-        # No persisted open/closed state, and no disclosure wiring.
-        assert "agnes.rail.chatsec." not in js, "there is no collapse state to persist"
-        for gone in ("isSecOpen", "rail-pinned-toggle", "rail-chats-toggle", "is-collapsed"):
-            assert gone not in js, f"the disclosure is retired ({gone})"
-        css = web_client.get("/static/css/rail.css").text
-        assert "rail-chatsec.is-collapsed" not in css
+        assert "agnes.rail.chatsec." not in js, "only the one Chats section has a saved state"
+        for gone in ("isSecOpen", "rail-pinned-toggle"):
+            assert gone not in js, gone
 
-    def test_the_sidebar_shows_ten_chats_pins_first(self, web_client):
+    def test_the_sidebar_shows_twenty_chats_pins_first(self, web_client):
         js = web_client.get("/static/js/rail_history.js").text
-        assert "const RAIL_RECENT_LIMIT = 10;" in js
+        assert "const RAIL_RECENT_LIMIT = 20;" in js
         cap = js.split("function capChats() {", 1)[1].split("\n  }\n", 1)[0]
         assert cap.index('"pinned-chat-list"') < cap.index('"chat-list"'), "pins spend the budget first"
         assert "RAIL_RECENT_LIMIT" in cap
         for gone in ("more pinned", "syncPinFade", "keepActivePinInView"):
             assert gone not in js, "one list: no separate pin scroll, fade or link"
         chat_js = web_client.get("/static/js/chat.js").text
-        assert "const RAIL_RECENT_LIMIT = 10;" in chat_js, "keep the two renderers in step"
+        assert "const RAIL_RECENT_LIMIT = 20;" in chat_js, "keep the two renderers in step"
         css = web_client.get("/static/css/rail.css").text
         assert ".cloud-chat-list li[data-id].is-over-limit {\n    display: none;" in css
         assert 'html[data-ui-layout="rail"] .rail-history #pinned-chat-list {' not in css

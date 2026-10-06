@@ -1062,6 +1062,74 @@ html[data-ui-layout="rail"] .rail-chatsec-title {
     color: inherit;
 }
 
+html[data-ui-layout="rail"] .rail-chatsec-toggle {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 24px;
+    margin-left: -6px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+    color: inherit;
+    cursor: pointer;
+}
+
+html[data-ui-layout="rail"] .rail-chatsec-toggle:hover {
+    color: var(--ds-text-secondary);
+}
+
+html[data-ui-layout="rail"] .rail-chatsec-toggle:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: var(--ds-focus-outline-offset);
+}
+
+html[data-ui-layout="rail"] .rail-chatsec-chev {
+    width: 12px;
+    height: 12px;
+    flex: 0 0 auto;
+    transition: transform var(--ds-motion-fast) var(--ds-ease-standard);
+}
+
+html[data-ui-layout="rail"] .rail-chatsec.is-collapsed .rail-chatsec-chev {
+    transform: rotate(-90deg);
+}
+
+html[data-ui-layout="rail"] .rail-chatsec.is-collapsed .rail-chatsec-body {
+    display: none;
+}
+
+html[data-ui-layout="rail"] .rail-chatsec.is-collapsed .rail-chatsec-toggle[data-attention]::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    margin-left: 2px;
+    border-radius: 50%;
+    background: var(--ds-accent-warn-ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    html[data-ui-layout="rail"] .rail-history-all,
+    html[data-ui-layout="rail"] .rail-chatsec-chev {
+        transition: opacity var(--ds-motion-fast) var(--ds-ease-standard), transform var(--ds-motion-fast) var(--ds-ease-standard);
+    }
+    html[data-ui-layout="rail"] .rail-chatsec:not(.is-collapsed) .rail-chatsec-chev,
+    html[data-ui-layout="rail"] .rail-history-all:not([aria-current]) {
+        opacity: 0;
+    }
+    html[data-ui-layout="rail"] .rail-chatsec-hd:hover .rail-chatsec-chev,
+    html[data-ui-layout="rail"] .rail-chatsec-hd:has(:focus-visible) .rail-chatsec-chev,
+    html[data-ui-layout="rail"] .rail-chatsec-hd:hover .rail-history-all,
+    html[data-ui-layout="rail"] .rail-chatsec-hd:has(:focus-visible) .rail-history-all {
+        opacity: 1;
+    }
+}
+
 html[data-ui-layout="rail"] .rail-chatsec-hd {
     position: sticky;
     top: 0;
@@ -2829,6 +2897,18 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open #rail-history-panel .rail-history-all {
         display: none;
     }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-chatsec.is-collapsed .rail-chatsec-body {
+        display: block;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-chatsec-toggle {
+        pointer-events: none;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-chatsec-chev {
+        display: none;
+    }
+    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-chatsec-toggle[data-attention]::after {
+        content: none;
+    }
 
     /* The scroll body is sized by the RAIL's free space in the column — `flex:
        1 1 0`, i.e. "take exactly what the column leaves you". In the flyout
@@ -3884,6 +3964,9 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
     }
     html[data-ui-layout="rail"] .rail.is-nav-open :is(.rail-help-item, .rail-user-menu .app-user-menu-item) {
         min-height: 40px;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open :is(.rail-chatsec-toggle, .rail-history-all) {
+        min-height: 36px;
     }
     html[data-ui-layout="rail"] .rail.is-nav-open .rail-account > .rail-bell {
         order: 1;
