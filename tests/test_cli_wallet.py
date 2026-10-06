@@ -1,5 +1,6 @@
 import json
 import re
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -18,7 +19,7 @@ MANDATE = {
     "amount_usd": "5",
     "period": "none",
     "per_purchase_cap_usd": None,
-    "expires_at": "2026-10-09T00:00:00Z",
+    "expires_at": "2099-10-09T00:00:00Z",
     "status": "active",
     "revoked_by": None,
     "created_at": "2026-10-02T00:00:00Z",
@@ -613,3 +614,153 @@ def test_cli_access_usage_rejects_unknown_group_by_and_renders_validation_errors
 def test_cli_access_call_help_names_the_lost_connection_exit():
     result = runner.invoke(app, ["wallet", "access", "call", "--help"])
     assert "exit 3" in result.output
+
+
+def _update(*args, current=None, patched=None):
+    listing = _resp(200, [dict(MANDATE, revision=4)] if current is None else current)
+    with (
+        patch("cli.commands.wallet.api_get", return_value=listing) as get,
+        patch("cli.commands.wallet.api_patch", return_value=patched or _resp(200, dict(MANDATE, revision=5))) as patch_,
+    ):
+        result = runner.invoke(app, ["wallet", "mandate", "update", "m1", *args])
+    return result, get, patch_
+
+
+def test_update_fetches_the_revision_and_patches_only_what_changed():
+    result, _get, patch_ = _update("--task", "Buy hourly weather data", "--amount", "8")
+    assert result.exit_code == 0, result.output
+    assert patch_.call_args.args[0] == f"{_API}/mandates/m1"
+    assert patch_.call_args.kwargs["json"] == {
+        "task": "Buy hourly weather data",
+        "amount_usd": "8",
+        "expected_revision": 4,
+    }
+    assert "revision 5" in result.output
+
+
+def test_update_no_cap_sends_an_explicit_null():
+    result, _get, patch_ = _update("--no-cap")
+    assert result.exit_code == 0, result.output
+    assert patch_.call_args.kwargs["json"] == {"per_purchase_cap_usd": None, "expected_revision": 4}
+
+
+def test_update_explicit_revision_skips_the_lookup():
+    result, get, patch_ = _update("--cap", "2", "--expected-revision", "9", "--expires-in-days", "30")
+    assert result.exit_code == 0, result.output
+    get.assert_not_called()
+    assert patch_.call_args.kwargs["json"] == {
+        "per_purchase_cap_usd": "2",
+        "expires_in_days": 30,
+        "expected_revision": 9,
+    }
+
+
+def test_update_rejects_cap_with_no_cap_and_empty_edits():
+    both, _g, patch_ = _update("--cap", "1", "--no-cap")
+    assert both.exit_code == 1 and "either --cap or --no-cap" in both.output
+    empty, _g, _p = _update()
+    assert empty.exit_code == 1 and "nothing to change" in empty.output
+    patch_.assert_not_called()
+
+
+def test_update_unknown_mandate_in_my_list_fails():
+    result, _get, patch_ = _update("--amount", "8", current=[])
+    assert result.exit_code == 1
+    patch_.assert_not_called()
+
+
+CONFLICT = _resp(409, {"detail": {"code": "mandate_revision_conflict", "message": "reload it"}})
+
+
+def _conflict(*args, current):
+    result, get, patch_ = _update("--expected-revision", "4", *args, current=[current], patched=CONFLICT)
+    return result, get, patch_
+
+
+def test_update_conflict_whose_values_already_match_is_reported_as_applied():
+    applied = dict(MANDATE, revision=5, amount_usd="8.00", task="Buy hourly weather data", per_purchase_cap_usd="2")
+    result, get, patch_ = _conflict(
+        "--amount", "8", "--task", "  Buy hourly weather data ", "--cap", "2", current=applied
+    )
+    assert result.exit_code == 0, result.output
+    assert "Already applied (revision 5)" in result.output
+    get.assert_called_once()
+    patch_.assert_called_once()
+
+
+def test_update_conflict_json_prints_the_current_mandate():
+    applied = dict(MANDATE, revision=5, amount_usd="8")
+    result, _get, _p = _conflict("--amount", "8", "--json", current=applied)
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["revision"] == 5
+
+
+def test_update_conflict_with_no_cap_matches_a_removed_cap():
+    applied = dict(MANDATE, revision=6, per_purchase_cap_usd=None)
+    result, _get, _p = _conflict("--no-cap", current=applied)
+    assert result.exit_code == 0, result.output
+    assert "Already applied (revision 6)" in result.output
+
+
+def test_update_conflict_with_different_values_shows_the_current_ones_and_fails():
+    other = dict(MANDATE, revision=5, amount_usd="9", task="somebody else's task")
+    result, _get, _p = _conflict("--amount", "8", current=other)
+    assert result.exit_code == 1
+    assert "revision 5" in result.output and "somebody else's task" in result.output
+    assert "Re-run" in result.output
+    assert "Already applied" not in result.output
+
+
+def test_update_conflict_on_expiry_matches_within_an_hour_only():
+    soon = (datetime.now(UTC) + timedelta(days=30, minutes=-10)).isoformat()
+    later = (datetime.now(UTC) + timedelta(days=20)).isoformat()
+    matched, _g, _p = _conflict("--expires-in-days", "30", current=dict(MANDATE, revision=5, expires_at=soon))
+    assert matched.exit_code == 0 and "Already applied" in matched.output
+    missed, _g, _p = _conflict("--expires-in-days", "30", current=dict(MANDATE, revision=5, expires_at=later))
+    assert missed.exit_code == 1
+
+
+def test_update_looks_the_mandate_up_by_id_not_by_scanning_the_list():
+    _result, get, _p = _update("--amount", "8")
+    assert get.call_args.kwargs["params"] == {"mandate_id": "m1", "limit": 1}
+
+
+def test_update_lookup_ignores_rows_of_other_mandates():
+    result, _get, patch_ = _update("--amount", "8", current=[dict(MANDATE, id="m2", revision=3)])
+    assert result.exit_code == 1
+    patch_.assert_not_called()
+
+
+def test_update_conflict_uses_the_mandate_the_server_embedded_without_a_lookup():
+    applied = dict(MANDATE, revision=5, amount_usd="8")
+    body = _resp(409, {"detail": {"code": "mandate_revision_conflict", "mandate": applied}})
+    result, get, _p = _update("--expected-revision", "4", "--amount", "8", patched=body)
+    assert result.exit_code == 0, result.output
+    assert "Already applied (revision 5)" in result.output
+    get.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "current",
+    [
+        dict(MANDATE, revision=5, amount_usd="8", status="revoked"),
+        dict(MANDATE, revision=5, amount_usd="8", expires_at="2020-01-01T00:00:00Z"),
+    ],
+)
+def test_update_conflict_on_an_inactive_mandate_is_not_reported_as_applied(current):
+    result, _get, _p = _conflict("--amount", "8", current=current)
+    assert result.exit_code == 1
+    assert "no longer active" in result.output
+    assert "Already applied" not in result.output
+
+
+def test_update_conflict_when_the_mandate_vanished_fails():
+    result, _get, _p = _update("--expected-revision", "4", "--amount", "8", current=[], patched=CONFLICT)
+    assert result.exit_code == 1
+
+
+def test_update_other_errors_still_print_the_server_message():
+    refused = _resp(409, {"detail": {"code": "purchase_in_flight", "message": "retry in a moment"}})
+    result, _get, _p = _update("--expected-revision", "4", "--amount", "8", patched=refused)
+    assert result.exit_code == 1
+    assert "retry in a moment" in result.output

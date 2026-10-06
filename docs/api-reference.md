@@ -3110,7 +3110,27 @@ before and after the change, each with its own `as_of`. `GET /allowances` (manag
 reservation date in UTC. `DELETE /mandates/{mandate_id}` (optional `reason`
 query parameter) is for the mandate's own Funding User; a manager revoking
 someone else's mandate gets `403 finance_revocation_required` and uses the
-finance revocation below. Answers `501 requires_postgres_backend` on DuckDB.
+finance revocation below. `PATCH /mandates/{mandate_id}` edits the caller's own
+active mandate with the same human-credential gate as creating one (never MCP):
+the body holds the `expected_revision` the caller read (every mandate carries a
+`revision`, starting at 1 and rising by one per edit) and only the fields to change
+among `task`, `amount_usd`, `per_purchase_cap_usd` (`null` removes the cap, an
+omitted field is kept), `expires_at` or `expires_in_days`. The funding person, agent,
+session and period never change. A mandate edited since answers `409
+mandate_revision_conflict` whose `detail.mandate` is the current mandate; a purchase being reserved on it `409
+purchase_in_flight` (retry in a moment); a mandate that is not active `409
+mandate_not_active`; an amount below the settled usage (lifetime, or the current
+UTC month for a monthly mandate) plus every unresolved purchase `409
+amount_below_usage`. `422` codes: `task_required`, `task_is_placeholder` (the task
+is interface text), `task_too_long`, `invalid_amount` (the resulting cap would exceed the
+amount), `expires_in_the_past`, `invalid_field` and `no_changes`. A task change, a
+removed or raised cap, a raised amount or a later expiry re-checks the allowance as
+creation does (`403 allowance_missing`, `403 allowance_frozen`). The edit is audited as
+`wallet.mandate.updated` with the before and after limits and revisions, never the
+task text. A purchase whose intent check ran before the edit is refused with
+`mandate_changed` and the agent retries it. Both `POST /mandates` and the edit refuse a
+task that is only interface text (`422 task_is_placeholder`). Answers `501
+requires_postgres_backend` on DuckDB.
 
 `GET /finance/mandates` (manager or Finance Reader; `status`
 `active|revoked|expired`, `user_id`, `agent_id`, `cursor`, `limit` 1..200
@@ -3336,7 +3356,9 @@ asset, resource}` with nothing reserved, signed or paid (audited as
 comes back unpaid as usual. Repeating an `idempotency_key` with the same
 request returns the stored result instead of paying again. Every refusal is
 `402 {error, detail}` with `error` naming the reason (`wallet_disabled`,
-`no_active_mandate`, `mandate_exhausted`, `over_max_amount`, ...); malformed
+`no_active_mandate`, `mandate_exhausted`, `over_max_amount`, `mandate_changed`,
+`mandate_task_not_actionable` (the intent check found the mandate's task describes
+nothing to buy; its funding person edits the task), ...); malformed
 input is `422 invalid_request`, an unreachable merchant `502
 merchant_unreachable`, an unreachable chain `503 chain_unavailable`, and any
 other failure `503 purchase_failed` with no detail. `GET

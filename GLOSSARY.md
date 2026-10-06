@@ -328,7 +328,7 @@ A user's daily and monthly limit on what agents may spend on their behalf.
 _Avoid_: Quota, budget (alone)
 
 **Spending Mandate**:
-The amount, task, expiry and optional per-purchase cap a user gives an agent or one run; the whole authorization to spend.
+The amount, task, expiry and optional per-purchase cap a user gives an agent or one run; the whole authorization to spend. Only its person edits it, and every edit raises its revision.
 _Avoid_: Grant, approval, budget (alone)
 
 **Funding User**:

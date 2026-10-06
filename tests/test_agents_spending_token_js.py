@@ -174,3 +174,83 @@ def test_structured_credential_refusal_shows_its_message():
     )
     assert "Ask the person to do it in the web UI." in out["html"]
     assert "Something went wrong" not in out["html"]
+
+
+_MANDATE = (
+    "const m = { id: 'm1', agent_id: 'ag1', session_id: null, status: 'active', amount_usd: '5', period: 'none',"
+    " per_purchase_cap_usd: '1', expires_at: '2026-12-01T00:00:00Z', task: 'buy data', revision: 3 };"
+    "reply = (url, init) => init.method === 'PATCH' ? { ok: true, status: 200, body: Object.assign({}, m, JSON.parse(init.body), { revision: 4 }) }"
+    " : { ok: true, status: 200, body: [m] };"
+)
+
+
+def test_mandate_offers_edit_instead_of_revoke_and_recreate():
+    out = _run(
+        _MANDATE + "const a = agent(); await window.AgentSpending.open(a); await tick();"
+        "out.html = window.AgentSpending.sectionHtml(a, 7, false);"
+    )
+    assert "data-sp-edit-open" in out["html"]
+    assert "revoke it and set a new one" not in out["html"]
+    assert "data-sp-revoke" in out["html"]
+
+
+def test_edit_sends_only_changed_fields_with_the_revision_it_read():
+    out = _run(
+        _MANDATE + "const a = agent(); await window.AgentSpending.open(a); await tick();"
+        "fire('click', { 'data-sp-edit-open': '' }); "
+        "window.AgentSpending.sectionHtml(a, 7, false);"
+        "fire('input', { 'data-sp-edit-field': 'amount' }, '8');"
+        "fire('input', { 'data-sp-edit-field': 'cap' }, '');"
+        "fire('click', { 'data-sp-edit-save': '' }); await tick();"
+        "out.call = calls.filter((c) => c.method === 'PATCH')[0];"
+        "out.html = window.AgentSpending.sectionHtml(a, 7, false);"
+    )
+    assert out["call"]["url"] == "/api/v1/wallet/mandates/m1"
+    assert out["call"]["body"] == {"expected_revision": 3, "amount_usd": "8", "per_purchase_cap_usd": None}
+    assert "$8" in out["html"] and "data-sp-edit-save" not in out["html"]
+
+
+def test_edit_with_no_changes_does_not_call_the_server():
+    out = _run(
+        _MANDATE + "const a = agent(); await window.AgentSpending.open(a); await tick();"
+        "fire('click', { 'data-sp-edit-open': '' }); "
+        "fire('click', { 'data-sp-edit-save': '' }); await tick();"
+        "out.patches = calls.filter((c) => c.method === 'PATCH').length;"
+    )
+    assert out["patches"] == 0
+
+
+def test_revision_conflict_reloads_the_mandate_and_keeps_the_message():
+    out = _run(
+        _MANDATE + "let patched = false;"
+        "reply = (url, init) => init.method === 'PATCH' ? { ok: false, status: 409, body: { detail: { code: 'mandate_revision_conflict' } } }"
+        " : { ok: true, status: 200, body: [Object.assign({}, m, { amount_usd: '9', revision: 5 })] };"
+        "const a = agent(); await window.AgentSpending.open(a); await tick();"
+        "fire('click', { 'data-sp-edit-open': '' }); "
+        "fire('input', { 'data-sp-edit-field': 'amount' }, '8');"
+        "fire('click', { 'data-sp-edit-save': '' }); await tick(); await tick();"
+        "out.html = window.AgentSpending.sectionHtml(a, 7, false);"
+    )
+    assert "$9" in out["html"]
+    assert "changed since you opened it" in out["html"]
+    assert "data-sp-edit-save" not in out["html"]
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        r"=>",
+        r"\w\?\.[\w\[(]",
+        r"\?\?",
+        r"(^|[\s;(])(let|const)\s",
+        r"`",
+        r"(^|[\s;(])(async|await)\s",
+        r"\.\.\.\w",
+        r"\|\|=|&&=",
+    ],
+)
+def test_spending_script_stays_at_the_syntax_level_of_older_browsers(pattern):
+    import re
+
+    source = JS.read_text()
+    assert re.search(pattern, source, re.MULTILINE) is None
