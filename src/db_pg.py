@@ -212,6 +212,13 @@ def bounded_statements(timeout_ms: int) -> Iterator[None]:
         _statement_bound_ms.reset(token)
 
 
+STATEMENT_BOUND_SQLSTATES = frozenset({"55P03", "57014"})
+
+
+def exceeded_statement_bound(exc: BaseException) -> bool:
+    return getattr(getattr(exc, "orig", exc), "sqlstate", None) in STATEMENT_BOUND_SQLSTATES
+
+
 def _apply_statement_bound(conn: sa.Connection) -> None:
     timeout_ms = _statement_bound_ms.get()
     if timeout_ms > 0:

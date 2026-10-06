@@ -5320,6 +5320,7 @@ async def _process_item(
     calls are inline, i.e. the pre-parallel path exactly.
     """
     from src.ingest.convert import ERROR_CLASS_DOWNLOAD_ERROR, ERROR_CLASS_INGEST_ERROR, ERROR_CLASS_OTHER
+    from src.db_pg import exceeded_statement_bound
 
     name = str(item.get("name") or "")
     stable_id = f"graph:{item['id']}"
@@ -5685,7 +5686,7 @@ async def _process_item(
                 target=target,
                 item=item,
                 path=path,
-                error_class=ERROR_CLASS_INGEST_ERROR,
+                error_class=ERROR_CLASS_OTHER if exceeded_statement_bound(exc) else ERROR_CLASS_INGEST_ERROR,
                 detail=detail,
                 content_sha=prepared.source_sha256,
             )

@@ -11132,6 +11132,46 @@ class TestIngestorDatabaseBound:
 
         assert seen == [9000]
 
+    def test_a_database_wait_past_the_bound_is_retried_every_run_and_never_doomed(self, crawl_env, monkeypatch):
+        import sqlalchemy as sa
+
+        class _Cancelled(Exception):
+            sqlstate = "57014"
+
+        outcome = {"fail": True}
+
+        class _BlockedIngestor(FakeIngestor):
+            def ingest(self, **kwargs):
+                if outcome["fail"]:
+                    raise sa.exc.OperationalError("UPDATE corpus_files", {}, _Cancelled("canceling statement"))
+                return super().ingest(**kwargs)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if str(request.url).endswith("/content"):
+                return _content_response()
+            if "t=1" in str(request.url):
+                return httpx.Response(200, json={"value": [], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
+            return httpx.Response(200, json={"value": [_file_item()], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
+
+        monkeypatch.setattr(crawler, "_Ingestor", _BlockedIngestor)
+        _install_graph(monkeypatch, handler)
+        connection = _connection([_drive_scope()])
+
+        for attempt in (1, 2, 3, 4):
+            report = _run(connection, monkeypatch)
+            assert report["errors"] == 1
+            assert report.get("skipped_doomed", 0) == 0
+            entry = _state(crawl_env)["failed_items"]["graph:item1"]
+            assert entry["error_class"] == "other"
+            assert entry["attempts"] == attempt
+
+        outcome["fail"] = False
+        report = _run(connection, monkeypatch)
+
+        assert report["errors"] == 0
+        assert "graph:item1" in _state(crawl_env)["ctags"]
+        assert "graph:item1" not in (_state(crawl_env).get("failed_items") or {})
+
     def test_the_bound_ends_with_the_call_and_zero_disables_it(self, monkeypatch):
         from src import db_pg
 

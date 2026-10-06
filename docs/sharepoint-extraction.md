@@ -664,10 +664,13 @@ lock_timeout` and `SET LOCAL statement_timeout` at `item_timeout_s` (300 s by
 default, `0` disables). A lock wait on `corpus_files` or a statement that
 runs past the bound is cancelled by the server. Its transaction rolls back,
 so nothing is half-written. An ingest then fails as `ingest_failed` and stays
-in the retry backlog. A rename is skipped and checked again next run. A
+in the retry backlog with `error_class: other`, which never becomes doomed,
+because a database wait says nothing about the document itself. A rename is skipped and checked again next run. A
 delete fails its shard rather than advancing past an unconfirmed delete.
 Cancellation (`57014`) and lock-timeout (`55P03`) errors are not in the
-transient family above, so they are not retried within the run. The bound
+transient family above, so they are not retried within the run. Waiting for
+a pooled connection happens before a transaction begins, so it is bounded
+by the pool's own checkout timeout (30 s by default), not by this setting. The bound
 is a per-call context (`src.db_pg.bounded_statements`), so no other
 Postgres caller in the process is affected. On the DuckDB app-state backend
 it has no effect.

@@ -4,6 +4,6 @@
   their Postgres transactions with a lock and statement timeout equal to
   `extraction.crawler.item_timeout_s` (default 300 s, `0` disables). A
   blocked write is cancelled and rolled back: the document fails as
-  `ingest_failed` and is retried on the next run instead of holding its
-  shard open. Other Postgres work in the process is unaffected. See
+  `ingest_failed` and is retried on every later run (it is never marked
+  doomed) instead of holding its shard open. Other Postgres work in the process is unaffected. See
   `docs/sharepoint-extraction.md`.
