@@ -32,7 +32,7 @@ def _tool():
 def test_tool_is_a_read_only_foundation_tool():
     assert "source_credentials_status" in FOUNDATION_TOOL_NAMES
     tool = _tool()
-    assert tool.annotations is not None and tool.annotations.readOnlyHint is True
+    assert tool.annotations is not None and tool.annotations.read_only_hint is True
 
 
 def test_tool_returns_the_status_json():
