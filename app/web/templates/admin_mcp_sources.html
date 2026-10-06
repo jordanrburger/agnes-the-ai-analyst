@@ -174,7 +174,7 @@ function renderSources() {
     const status = window.McpStatus.sourceStatus(s);
     tr.innerHTML = `
       <td>
-        <span class="mcp-name-cell"><a class="mcp-name" href="/admin/mcp-sources/${encodeURIComponent(s.id)}">${esc(s.name || s.id)}</a></span>
+        <span class="mcp-name-cell"><a class="mcp-name" href="/admin/mcp-sources/${encodeURIComponent(s.id)}">${esc(s.name || s.id)}</a>${s.possible_duplicate ? `<span class="mcp-dup-badge" title="Another source points at the same endpoint">Possible duplicate</span>` : ""}</span>
       </td>
       <td><span class="transport-pill transport-${esc(s.transport || "stdio")}">${esc(s.transport || "stdio")}</span></td>
       <td><span class="mcp-endpoint" title="${esc(s.url || s.command || "")}">${endpoint}</span></td>
