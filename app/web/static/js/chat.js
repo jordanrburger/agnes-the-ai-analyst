@@ -3904,7 +3904,14 @@ function _renderUserNote(el, note) {
     outcome.setAttribute("role", "status");
     outcome.setAttribute("tabindex", "-1");
     main.appendChild(outcome);
-    if (note.state === "saved") _appendUserNoteFlags(main, note, "");
+    if (note.state === "saved") {
+      _appendUserNoteFlags(main, note, "");
+      const all = document.createElement("a");
+      all.className = "cloud-chat-note-link";
+      all.setAttribute("href", "/me/memories");
+      all.textContent = "See all notes";
+      main.appendChild(all);
+    }
   } else {
     const editing = note.state === "editing";
     const heading =
