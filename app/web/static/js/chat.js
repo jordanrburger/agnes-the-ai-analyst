@@ -3904,7 +3904,14 @@ function _renderUserNote(el, note) {
     outcome.setAttribute("role", "status");
     outcome.setAttribute("tabindex", "-1");
     main.appendChild(outcome);
-    if (note.state === "saved") _appendUserNoteFlags(main, note, "");
+    if (note.state === "saved") {
+      _appendUserNoteFlags(main, note, "");
+      const all = document.createElement("a");
+      all.className = "cloud-chat-note-link";
+      all.setAttribute("href", "/me/memories");
+      all.textContent = "See all notes";
+      main.appendChild(all);
+    }
   } else {
     const editing = note.state === "editing";
     const heading =
@@ -7261,9 +7268,10 @@ function handleFrame(frame) {
       // with the shareable URL dropped on the floor.
       if (_userNoteToolResult(frame)) break;
       const result = _unwrapPreviewToolResult(frame.result);
-      if (_isPreviewDirective(result)) {
+      const trackedPreviewCall = !!frame.tool_use_id && _previewToolCallIds.has(frame.tool_use_id);
+      if (trackedPreviewCall && _isPreviewDirective(result)) {
         handlePreviewDirective(result);
-        if (frame.tool_use_id) _previewToolCallIds.delete(frame.tool_use_id);
+        _previewToolCallIds.delete(frame.tool_use_id);
         break;
       }
       // A preview tool whose result isn't a directive (a raised error, or the
@@ -9214,9 +9222,17 @@ function _becomesAToolCard(tool) {
   return tool !== "AskUserQuestion" && !_isPreviewTool(tool);
 }
 
+const _ACTIVITY_LABELS = {
+  starting: () => "Getting the agent ready…",
+  thinking: () => "Thinking…",
+  tool_input: (tool) => `${_toolLabel(tool, null)}…`,
+};
+
 function noteActivityHint(frame) {
-  const tool = frame && frame.kind === "tool_input" && typeof frame.tool === "string" ? frame.tool : "";
-  _activityHint = tool && _becomesAToolCard(tool) ? tool : null;
+  const kind = frame && Object.hasOwn(_ACTIVITY_LABELS, frame.kind) ? frame.kind : null;
+  const tool = frame && typeof frame.tool === "string" ? frame.tool : "";
+  const announced = kind === "tool_input" ? Boolean(tool) && _becomesAToolCard(tool) : kind !== null;
+  _activityHint = announced ? { kind, tool } : null;
   _syncThinkingLabel();
 }
 
@@ -9227,7 +9243,7 @@ function clearActivityHint() {
 }
 
 function _activityLabel() {
-  return _activityHint ? `${_toolLabel(_activityHint, null)}…` : "Thinking…";
+  return _activityHint ? _ACTIVITY_LABELS[_activityHint.kind](_activityHint.tool) : "Thinking…";
 }
 
 function _syncThinkingLabel() {
@@ -10728,8 +10744,34 @@ function _buildToolCard({ tool, args, status, state, result, isError, approval }
   if (status !== "running" && result !== undefined) {
     const body = _renderToolResultPreview(result, tool, wrapIsError);
     if (body) wrap.appendChild(body);
+    if (wrapIsError) _addConnectAction(wrap, result);
   }
   return wrap;
+}
+
+const _NOT_CONNECTED_RE = /You are not connected to '([^']+)'\..*?\/me\/connections\?source=([A-Za-z0-9_.:-]+)/;
+
+function _notConnectedTarget(result) {
+  const text = _unwrapMcpEnvelope(result);
+  if (typeof text !== "string") return null;
+  const m = _NOT_CONNECTED_RE.exec(text);
+  return m ? { label: m[1], sourceId: m[2] } : null;
+}
+
+function _addConnectAction(wrap, result) {
+  const target = _notConnectedTarget(result);
+  const head = wrap.querySelector(".cloud-chat-tool-head");
+  if (!target || !head || head.querySelector(".cloud-chat-tool-connect")) return;
+  const link = document.createElement("a");
+  link.className = "cloud-chat-tool-connect";
+  link.href = "/me/connections?source=" + encodeURIComponent(target.sourceId);
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.textContent = "Connect " + target.label;
+  link.addEventListener("click", (e) => e.stopPropagation());
+  const anchor = head.querySelector(".cloud-chat-tool-meta") || head.querySelector(".cloud-chat-tool-chevron");
+  if (anchor) head.insertBefore(link, anchor);
+  else head.appendChild(link);
 }
 
 // ---------- Tool-call groups ----------------------------------------------
@@ -11037,6 +11079,7 @@ function renderToolCallEnd(frame) {
   }
   const body = _renderToolResultPreview(result, toolName, isError);
   if (body) wrap.appendChild(body);
+  if (isError) _addConnectAction(wrap, result);
 
   // The group header counts running / failed off its cards, so it has to be
   // recomputed the moment one of them settles.

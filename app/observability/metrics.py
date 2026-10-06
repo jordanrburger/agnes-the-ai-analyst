@@ -340,6 +340,23 @@ def _bounded_reason(reason: str) -> str:
     return reason
 
 
+notification_inbox_write_failures_total = Counter(
+    "agnes_notification_inbox_write_failures_total",
+    "Notifications whose inbox write failed; the live publish still ran.",
+    ["kind", "role", "replica"],
+    registry=REGISTRY,
+)
+
+
+def record_notification_inbox_failure(kind: str) -> None:
+    try:
+        notification_inbox_write_failures_total.labels(
+            kind=_bounded_reason(kind), role=role_label(), replica=_REPLICA_ID
+        ).inc()
+    except Exception:
+        logger.exception("metrics: record_notification_inbox_failure failed (non-fatal)")
+
+
 def record_job_claim(kind: str) -> None:
     """Record one successful `claim_next()` off the queue. Never raises."""
     try:

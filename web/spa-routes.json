@@ -41,7 +41,7 @@
     },
     {
       "path": "/admin/mcp-tools/{tool_id}/grants",
-      "spa": false,
+      "spa": true,
       "title": "Tool grants",
       "chrome": "admin",
       "admin": true,
@@ -49,7 +49,7 @@
     },
     {
       "path": "/admin/agents",
-      "spa": false,
+      "spa": true,
       "title": "Agents",
       "chrome": "admin",
       "admin": true,
@@ -123,6 +123,22 @@
       "stylesheets": ["css/admin_tokens.css"]
     },
     {
+      "path": "/agents/schedules",
+      "spa": false,
+      "title": "Schedules",
+      "chrome": "app",
+      "guard": "agent_profiles",
+      "admin": false
+    },
+    {
+      "path": "/artifacts/design-systems",
+      "spa": false,
+      "title": "Design systems",
+      "chrome": "app",
+      "guard": "artifacts",
+      "admin": false
+    },
+    {
       "path": "/admin/sync",
       "spa": false,
       "title": "Sync",
@@ -145,6 +161,15 @@
       "guard": "artifacts_list_preview",
       "admin": false,
       "legacy": false
+    },
+    {
+      "path": "/artifacts-access",
+      "spa": true,
+      "title": "Request access",
+      "chrome": "app",
+      "admin": false,
+      "legacy": false,
+      "private": true
     },
     {
       "path": "/documentation",
@@ -177,12 +202,40 @@
       "admin": false
     },
     {
+      "path": "/notifications",
+      "spa": true,
+      "legacy": false,
+      "title": "Notifications",
+      "chrome": "app",
+      "admin": false,
+      "private": true
+    },
+    {
+      "path": "/me/memories",
+      "spa": true,
+      "legacy": false,
+      "title": "What Agnes remembers about you",
+      "chrome": "app",
+      "guard": "chat_user_memory",
+      "access": "user_memory",
+      "admin": false,
+      "private": true
+    },
+    {
+      "path": "/me/connections",
+      "spa": true,
+      "title": "My connections",
+      "chrome": "app",
+      "admin": false
+    },
+    {
       "path": "/connections/{source_id}",
-      "spa": false,
+      "spa": true,
       "title": "Connection",
       "chrome": "app",
       "admin": false,
-      "entity": "mcp_source"
+      "entity": "mcp_source",
+      "detail_back": "mcp_source"
     },
     {
       "path": "/admin/semantic-sources",
@@ -336,6 +389,22 @@
       "access": "wallet_settings",
       "admin": false,
       "legacy": false
+    },
+    {
+      "path": "/semantic-layer/{slug}/$",
+      "spa": false,
+      "title": "Semantic object",
+      "chrome": "app",
+      "admin": false,
+      "entity": "semantic_model"
+    },
+    {
+      "path": "/apps/detail/{slug}",
+      "spa": false,
+      "title": "Data app",
+      "chrome": "app",
+      "admin": false,
+      "entity": "data_app"
     }
   ]
 }

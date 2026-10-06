@@ -689,6 +689,7 @@ from app.api.semantic_models import router as semantic_models_router
 from app.api.metadata import router as metadata_router
 from app.api.query_hybrid import router as query_hybrid_router
 from app.api.artifacts import router as artifacts_router
+from app.api.artifacts_access_requests import router as artifacts_access_requests_router
 from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_watches import router as artifact_watches_router
@@ -699,6 +700,7 @@ from app.api.artifacts_usage_telemetry_admin import router as artifacts_usage_te
 from app.api.artifacts_store_credentials_admin import router as artifacts_store_credentials_admin_router
 from app.api.design_systems import router as design_systems_router, admin_router as design_systems_admin_router
 from app.api.content_systems import router as content_systems_router
+from app.api.content_system_examples import router as content_system_examples_router
 from app.api.cli_artifacts import router as cli_artifacts_router
 from app.api.llms_txt import router as llms_txt_router
 from app.api.cli_auth import router as cli_auth_router
@@ -739,6 +741,7 @@ from app.api.admin_wallet_secrets import router as admin_wallet_secrets_router
 from app.api.wallet_access import router as wallet_access_router
 from app.api.wallet_finance import router as wallet_finance_router
 from app.api.wallet_finance_access import router as wallet_finance_access_router
+from app.api.wallet_history import router as wallet_history_router
 from app.api.wallet_mandates import router as wallet_mandates_router
 from app.api.wallet_notice_settings import router as wallet_notice_settings_router
 from app.api.wallet_purchases import router as wallet_purchases_router
@@ -853,6 +856,7 @@ from app.api.chat_copresence import router as chat_copresence_router
 from app.api.slack import router as slack_router
 from app.api.admin_chat import router as admin_chat_router
 from app.api.notifications_ws import router as notifications_ws_router
+from app.api.notifications_inbox import router as notifications_inbox_router
 from app.api.broker import router as broker_router
 from app.api.kai import router as kai_router
 from app.instance_config import get_slack_transport
@@ -1542,6 +1546,13 @@ async def lifespan(app):
             logger.warning("BQ config check: %s", warning)
     except Exception:
         logger.exception("BQ startup config validation crashed (non-fatal)")
+
+    try:
+        from src.orchestrator import queue_bigquery_attach_rewrite_if_drifted
+
+        queue_bigquery_attach_rewrite_if_drifted()
+    except Exception:
+        logger.exception("BigQuery extract drift check at startup failed (non-fatal)")
 
     # Microsoft Entra ID: a tenant that fails the single-tenant check leaves
     # the provider unavailable (the login button silently disappears), and an
@@ -3067,6 +3078,10 @@ def create_app() -> FastAPI:
 
     app.add_middleware(ViewAsReadOnlyMiddleware)
 
+    from app.middleware.admin_gate_closed import AdminGateClosedMiddleware
+
+    app.add_middleware(AdminGateClosedMiddleware)
+
     # Refuse an oversized Artifacts write body before it is buffered (the
     # `max_html_bytes` check only runs after the JSON is parsed).
     from app.middleware.artifacts_body_limit import ArtifactsBodyLimitMiddleware
@@ -3434,6 +3449,7 @@ def create_app() -> FastAPI:
     app.include_router(wallet_finance_router)
     app.include_router(wallet_notice_settings_router)
     app.include_router(wallet_purchases_router)
+    app.include_router(wallet_history_router)
     app.include_router(wallet_reports_router)
     app.include_router(wallet_access_router)
     app.include_router(wallet_finance_access_router)
@@ -3570,6 +3586,7 @@ def create_app() -> FastAPI:
     # Artifacts (spec 2026-09-15, plan Task 6) -- PG-only, same
     # registration shape as issues_router just above: unconditional, the
     # PG-only repos answer the typed 501 on a DuckDB-backed instance.
+    app.include_router(artifacts_access_requests_router)
     app.include_router(artifacts_router)
     app.include_router(artifact_comments_router)
     app.include_router(artifact_decisions_router)
@@ -3577,6 +3594,7 @@ def create_app() -> FastAPI:
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)
     app.include_router(content_systems_router)
+    app.include_router(content_system_examples_router)
     app.include_router(artifacts_admin_router)
     app.include_router(artifacts_usage_telemetry_admin_router)
     app.include_router(artifacts_store_credentials_admin_router)
@@ -3617,6 +3635,7 @@ def create_app() -> FastAPI:
     app.include_router(slack_router)
     app.include_router(admin_chat_router)
     app.include_router(notifications_ws_router)
+    app.include_router(notifications_inbox_router)
     app.include_router(broker_router)
     app.include_router(kai_router)
 

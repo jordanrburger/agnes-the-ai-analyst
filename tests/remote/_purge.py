@@ -112,9 +112,15 @@ def _unavailable(response: httpx.Response, codes: tuple[tuple[int, str], ...]) -
     return (response.status_code, code) in codes
 
 
-def _kind_rows(admin: RemoteClient, path: str, params: dict[str, object] | None = None, key: str | None = None) -> list:
+def _kind_rows(
+    admin: RemoteClient,
+    path: str,
+    params: dict[str, object] | None = None,
+    key: str | None = None,
+    codes: tuple[tuple[int, str], ...] = KIND_UNAVAILABLE,
+) -> list:
     response = admin.get(path, params=params)
-    return [] if _unavailable(response, KIND_UNAVAILABLE) else _parsed(response, path, key)
+    return [] if _unavailable(response, codes) else _parsed(response, path, key)
 
 
 def _capped(rows: list, limit: int, path: str) -> list:
@@ -171,7 +177,11 @@ def _agents(admin: RemoteClient, prefix: str) -> list[Resource]:
 
 
 def _design_systems(admin: RemoteClient, prefix: str) -> list[Resource]:
-    rows = _capped(_kind_rows(admin, DESIGN_SYSTEMS_PATH, key="data"), DESIGN_SYSTEMS_LIMIT, DESIGN_SYSTEMS_PATH)
+    rows = _capped(
+        _kind_rows(admin, DESIGN_SYSTEMS_PATH, key="data", codes=ARTIFACTS_UNAVAILABLE),
+        DESIGN_SYSTEMS_LIMIT,
+        DESIGN_SYSTEMS_PATH,
+    )
     return [
         Resource(f"design system {row.get('slug')} ({row['id']})", f"{DESIGN_SYSTEMS_PATH}/{row['id']}")
         for row in rows

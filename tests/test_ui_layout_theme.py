@@ -1335,7 +1335,9 @@ class TestRailHelpMenuAndAccountMenu:
         assert "railHelpMenu" not in rail.split('class="rail-foot"', 1)[0], "Help lives in the foot, beside the account"
         css = web_client.get("/static/css/rail.css").text
         collapsed = css.split('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-account {', 1)[1].split("}", 1)[0]
-        assert "flex-direction: column-reverse;" in collapsed, "collapsed, Help sits above the avatar"
+        assert "flex-direction: column;" in collapsed
+        assert ".rail.rail-icon-mode .rail-account > .rail-help { order: 2; }" in css
+        assert ".rail.rail-icon-mode .rail-account > .rail-user-menu { order: 3; }" in css, "collapsed, Help sits above the avatar"
 
     def test_help_is_an_icon_beside_the_account(self, web_client, admin_cookie, monkeypatch):
         self._enable_chat(web_client, monkeypatch)

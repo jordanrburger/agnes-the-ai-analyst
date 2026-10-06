@@ -13,7 +13,7 @@ import math
 import os
 import re
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -21,6 +21,7 @@ from typing import Any, Literal, NamedTuple
 
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app import support_config
@@ -427,6 +428,42 @@ def _validate_ai_section(sections: dict[str, dict[str, Any]]) -> None:
                 "This allowlist is default-closed: unset allows nothing."
             ),
         },
+    )
+
+
+def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:
+    server = sections.get("server")
+    if not isinstance(server, dict) or "public_url" not in server:
+        return
+    value = server.get("public_url")
+    if not isinstance(value, str) or not value.strip():
+        return
+    if not _is_public_origin(value.strip()):
+        raise HTTPException(
+            status_code=422,
+            detail="server.public_url must be this instance's origin: http:// or https://, a host and an "
+            "optional port, with no path, query, fragment or user info (e.g. https://data.acme.com), "
+            "or empty to unset",
+        )
+
+
+def _is_public_origin(value: str) -> bool:
+    try:
+        parsed = _urlparse(value)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme in ("http", "https")
+        and bool(host)
+        and port != 0
+        and parsed.username is None
+        and parsed.password is None
+        and parsed.path in ("", "/")
+        and not parsed.params
+        and not parsed.query
+        and not parsed.fragment
     )
 
 
@@ -1825,6 +1862,8 @@ _EXTRACTION_TIMEOUT_MAX = 86400  # 24h
 # checkpoints; longer than 24h defeats the point of the signal).
 _EXTRACTION_STALL_AFTER_MIN = 60
 _EXTRACTION_STALL_AFTER_MAX = 86400  # 24h
+_EXTRACTION_WEBHOOK_MIN_INTERVAL_MIN = 0
+_EXTRACTION_WEBHOOK_MIN_INTERVAL_MAX = 86400
 # `extraction.crawler.concurrency` bounds — the SAME clamp the crawler applies
 # (`connectors.sharepoint.crawler._MAX_CONCURRENCY`), pinned by
 # `tests/test_admin_server_config_extraction_section.py` rather than imported:
@@ -2003,6 +2042,19 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                 detail=(
                     f"extraction.stall_after_s must be between {_EXTRACTION_STALL_AFTER_MIN} and "
                     f"{_EXTRACTION_STALL_AFTER_MAX} (got {stall_after_s})"
+                ),
+            )
+
+    webhook_min_interval_s = patch.get("webhook_min_interval_s")
+    if webhook_min_interval_s is not None:
+        if not isinstance(webhook_min_interval_s, int) or isinstance(webhook_min_interval_s, bool):
+            raise HTTPException(status_code=422, detail="extraction.webhook_min_interval_s must be an integer")
+        if not (_EXTRACTION_WEBHOOK_MIN_INTERVAL_MIN <= webhook_min_interval_s <= _EXTRACTION_WEBHOOK_MIN_INTERVAL_MAX):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"extraction.webhook_min_interval_s must be between {_EXTRACTION_WEBHOOK_MIN_INTERVAL_MIN} and "
+                    f"{_EXTRACTION_WEBHOOK_MIN_INTERVAL_MAX} (got {webhook_min_interval_s})"
                 ),
             )
 
@@ -2776,6 +2828,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read live per request by the broker; no restart needed."
             ),
         },
+        "foundation_mcp_enabled": {
+            "kind": "bool",
+            "default": _flag_default("chat", "foundation_mcp_enabled", True),
+            "hint": (
+                "ON by default: the docker chat sandbox reaches the HTTP foundation "
+                "MCP tools as server `agnes-foundation`. Turning it OFF stops new "
+                "sessions from getting the server or its ticket and makes the "
+                "broker route answer 404 for running ones. Read live; no restart "
+                "needed."
+            ),
+        },
         # The three per-sender limits `enforce_sender_limits`
         # (app/chat/manager.py) applies before a message is accepted. They
         # were the section's documented "configurable in /admin/server-config"
@@ -2860,6 +2923,38 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "— and a value below 1 is refused here (turning chat off is "
                 "chat.enabled). On the docker provider the host-wide "
                 "chat.docker_max_total_sandboxes ceiling still applies on top."
+            ),
+        },
+        "kai_max_total_sandboxes": {
+            "kind": "int",
+            "default": _chat_config_default("kai_max_total_sandboxes"),
+            "hint": (
+                "Instance-wide ceiling on the sandboxes the local sandbox gateway "
+                "(chat.provider kai-agent on the docker sandbox backend) keeps on "
+                "this host, running and paused together; each can hold up to its "
+                "memory limit (1 GB by default) even while paused. Creating one "
+                "past the ceiling removes the least-recently-paused sandbox "
+                "first, and its files with it; a running sandbox is never "
+                "removed, so when all of them are running the new chat is "
+                "refused. Lowering it trims the surplus within seconds. 0 "
+                "disables the ceiling. Read by the apps-runner sidecar on every "
+                "pass, so a save applies without a restart. Has no effect on the "
+                "E2B backend or the docker provider "
+                "(chat.docker_max_total_sandboxes)."
+            ),
+        },
+        "kai_stop_paused_after_s": {
+            "kind": "int",
+            "default": _chat_config_default("kai_stop_paused_after_s"),
+            "hint": (
+                "Seconds a paused sandbox of the local sandbox gateway stays "
+                "paused before it is stopped. A paused sandbox keeps its memory; "
+                "a stopped one releases it and keeps its files, and the chat's "
+                "next turn starts it again (a container start, about a second, "
+                "instead of an unpause). Default 3600. 0 keeps sandboxes paused "
+                "until they are removed. Read by the apps-runner sidecar on every "
+                "pass, so a save applies without a restart. Has no effect on the "
+                "E2B backend or the docker provider."
             ),
         },
     },
@@ -3677,6 +3772,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "in every other number this dashboard shows. Must be between 60 and 86400 "
                 "(24h). A `stalled` run can be force-cancelled from either surface — see "
                 "POST /api/admin/sharepoint/extraction/runs/{run_id}/cancel."
+            ),
+        },
+        "webhook_min_interval_s": {
+            "kind": "int",
+            "default": 300,
+            "hint": (
+                "Minimum spacing, in seconds, between webhook-triggered crawls of one SharePoint "
+                "connection. A Graph change notification that can touch one of the connection's "
+                "scopes starts a crawl after a short debounce; while the previous webhook-triggered "
+                "crawl is still inside this interval the new one is deferred to the end of it, "
+                "never dropped. 0 keeps only the debounce. Must be between 0 and 86400 (24h). "
+                "The scheduled sweep (extraction.schedule) is unaffected."
             ),
         },
         "crawler": {
@@ -4627,7 +4734,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         # Cosmetic only; rarely missing.
     },
     "server": {
-        # TLS / hostname knobs are mostly env-side; nothing to surface here.
+        "public_url": {
+            "kind": "string",
+            "hint": (
+                "Absolute base URL of this instance (e.g. https://data.acme.com). "
+                "Needed for the MCP catalog's OAuth 'Connect' flow to build a "
+                "redirect_uri, Slack deep links, and artifact/data-app links where "
+                "there is no inbound request to derive the host from. Empty → those "
+                "degrade to a root-relative path or fail with a named 409, per surface."
+            ),
+        },
     },
     "auth": {
         "allowed_domain": {
@@ -5753,9 +5869,25 @@ _REPOINT_SAMPLE_SIZE = 5
 
 
 def _effective_config_after(config_path: Path, sections: dict[str, dict[str, Any]]) -> dict:
-    import copy
+    return _effective_config_for_overlay(
+        _deep_merge(_read_overlay_leniently(config_path), {s: p for s, p in sections.items() if isinstance(p, dict)})
+    )
 
+
+def _read_overlay_leniently(config_path: Path) -> dict:
     import yaml
+
+    overlay: dict = {}
+    if config_path.exists():
+        try:
+            overlay = yaml.safe_load(config_path.read_text()) or {}
+        except Exception:  # noqa: BLE001
+            overlay = {}
+    return overlay if isinstance(overlay, dict) else {}
+
+
+def _effective_config_for_overlay(overlay: dict) -> dict:
+    import copy
 
     from app import instance_config as runtime_config
     from app.config_env_refs import resolve_overlay_env_refs
@@ -5766,16 +5898,7 @@ def _effective_config_after(config_path: Path, sections: dict[str, dict[str, Any
         base = _load_static() or {}
     except Exception:  # noqa: BLE001
         base = {}
-    overlay: dict = {}
-    if config_path.exists():
-        try:
-            overlay = yaml.safe_load(config_path.read_text()) or {}
-        except Exception:  # noqa: BLE001
-            overlay = {}
-    if not isinstance(overlay, dict):
-        overlay = {}
-    patched_overlay = _deep_merge(overlay, {s: p for s, p in sections.items() if isinstance(p, dict)})
-    effective = runtime_config._deep_merge(base, resolve_overlay_env_refs(patched_overlay))
+    effective = runtime_config._deep_merge(base, resolve_overlay_env_refs(overlay))
     return runtime_config._apply_config_endpoint_locks(copy.deepcopy(effective))
 
 
@@ -6462,8 +6585,9 @@ def _refuse_locked_switch_sections(sections: dict[str, dict[str, Any]], unknown:
 
 
 @router.post("/server-config")
-async def update_server_config(
+def update_server_config(
     request: ServerConfigUpdateRequest,
+    background: BackgroundTasks,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -6519,6 +6643,8 @@ async def update_server_config(
     _validate_endpoint_locks_in_patch(request.sections)
     _validate_ai_section(request.sections)
     _validate_ai_vertex_model_regions(request.sections)
+
+    _validate_server_section(request.sections)
 
     # SSRF protection — same gate the /configure wizard applies to
     # keboola_url, but here it covers any URL-bearing field reachable via
@@ -6583,10 +6709,7 @@ async def update_server_config(
     _validate_observability_section(scrubbed_sections)
     _validate_data_apps_section(scrubbed_sections)
     _validate_wallet_section(scrubbed_sections)
-    # A network call with a 30 s budget: off the event loop.
-    from starlette.concurrency import run_in_threadpool
-
-    await run_in_threadpool(_probe_artifacts_code_review_model, scrubbed_sections, user)
+    _probe_artifacts_code_review_model(scrubbed_sections, user)
 
     # Serialize read-modify-write across concurrent admin saves. Without the
     # lock, two saves would each read the same overlay snapshot, merge their
@@ -6605,6 +6728,7 @@ async def update_server_config(
         # including any update that landed from a concurrent caller before
         # we acquired the lock.
         reset_cache()
+        projects_before = resolved_bigquery_projects()
         before = _load_current_instance_yaml()
 
         # Field-level danger gate, INSIDE the lock and before any write, on the
@@ -6665,6 +6789,7 @@ async def update_server_config(
         # is out of scope — the restart banner tells the operator to bounce.
         reset_cache()
         after = _load_current_instance_yaml()
+    rebuild_bigquery_extract_if_projects_moved(background, projects_before)
 
     # Saving the usage-telemetry config resumes a paused flush (spec
     # 2026-09-26 §2 "Pipeline") — the admin has just looked at it. Best-effort.
@@ -7527,9 +7652,9 @@ def _normalize_bq_source_table(req: "RegisterTableRequest") -> None:
     if len(parts) == 2 and parts[0] == bucket and parts[1]:
         bare = parts[1]
     elif len(parts) == 3 and parts[1] == bucket and parts[2]:
-        from app.instance_config import get_value
+        from connectors.bigquery.access import bigquery_data_project
 
-        project_id = get_value("data_source", "bigquery", "project", default="") or ""
+        project_id = bigquery_data_project()
         if project_id and parts[0] != project_id:
             raise HTTPException(
                 status_code=400,
@@ -7588,9 +7713,9 @@ def _validate_bigquery_register_payload(req: "RegisterTableRequest") -> None:
                     "with no leading/trailing whitespace"
                 ),
             )
-        from app.instance_config import get_value
+        from connectors.bigquery.access import bigquery_data_project
 
-        project_id = get_value("data_source", "bigquery", "project", default="") or ""
+        project_id = bigquery_data_project()
         if not project_id:
             raise HTTPException(
                 status_code=400,
@@ -7700,9 +7825,9 @@ def _validate_bigquery_register_payload(req: "RegisterTableRequest") -> None:
     # (Decision: no per-table project field). Validate the format here so
     # we surface a config issue at registration rather than at first
     # rebuild, where the operator no longer has a request to look at.
-    from app.instance_config import get_value
+    from connectors.bigquery.access import bigquery_data_project
 
-    project_id = get_value("data_source", "bigquery", "project", default="")
+    project_id = bigquery_data_project()
     if not project_id:
         raise HTTPException(
             status_code=400,
@@ -8382,6 +8507,10 @@ class ConfigureRequest(BaseModel):
     confirm_connection_change: bool = False
 
 
+def _configured_bigquery_block(request: ConfigureRequest) -> dict:
+    return {"project": request.bigquery_project, "location": request.bigquery_location or "us"}
+
+
 @router.get("/discover-tables")
 async def discover_tables(
     user: dict = Depends(require_admin),
@@ -9012,6 +9141,33 @@ def _schedule_bq_materialize(background: BackgroundTasks) -> bool:
     return True
 
 
+_UNRESOLVED_BIGQUERY_PROJECTS = object()
+
+
+def resolved_bigquery_projects() -> object:
+    try:
+        from connectors.bigquery.access import bigquery_projects
+
+        return bigquery_projects()
+    except Exception:
+        logger.exception("BigQuery projects unresolvable; treating the next save as a project move")
+        return _UNRESOLVED_BIGQUERY_PROJECTS
+
+
+def rebuild_bigquery_extract_if_projects_moved(background: BackgroundTasks, before: object) -> bool:
+    from src.db import invalidate_bigquery_attach_url_cache
+
+    invalidate_bigquery_attach_url_cache()
+    if before is not _UNRESOLVED_BIGQUERY_PROJECTS and resolved_bigquery_projects() == before:
+        return False
+    try:
+        _schedule_bq_materialize(background)
+    except Exception:
+        logger.exception("Could not schedule the BigQuery extract rebuild after a project move")
+        return False
+    return True
+
+
 def _run_bigquery_materialize_with_timeout(
     background: BackgroundTasks,
 ) -> dict[str, Any]:
@@ -9346,6 +9502,8 @@ def register_table(
     # policy save holding the lock can no longer land a revision between
     # this purge and the row it is clearing the way for.
     with _access_policy_write_lock(table_id):
+        if repo.get(table_id):
+            raise HTTPException(status_code=409, detail=f"Table '{table_id}' already registered")
         try:
             _orphaned = access_policy_revisions_repo().delete_for_table(table_id)
             if _orphaned:
@@ -9798,9 +9956,9 @@ def register_table_precheck(
             detail=(f"google-cloud-bigquery not installed; install the bigquery extras to use BQ precheck ({e})"),
         ) from e
 
-    from app.instance_config import get_value
+    from connectors.bigquery.access import bigquery_data_project
 
-    project_id = get_value("data_source", "bigquery", "project", default="")
+    project_id = bigquery_data_project()
     dataset = (request.bucket or "").strip()
     source_table = (request.source_table or "").strip()
     fq = f"{project_id}.{dataset}.{source_table}"
@@ -9973,7 +10131,9 @@ def _canonical_physical_identifiers(row: dict[str, Any]) -> tuple:
     default_namespace = ""
 
     if engine == "bq":
-        default_namespace = (get_value("data_source", "bigquery", "project", default="") or "").strip()
+        from connectors.bigquery.access import bigquery_data_project
+
+        default_namespace = bigquery_data_project()
         bq_fqn = (row.get("bq_fqn") or "").strip()
         if bq_fqn:
             parts = bq_fqn.split(".")
@@ -10590,6 +10750,12 @@ def _access_policy_write_lock(table_id: str):
         return contextlib.nullcontext()
 
 
+@contextlib.contextmanager
+def _locked_registry_row(table_id: str) -> Iterator[dict | None]:
+    with _access_policy_write_lock(table_id):
+        yield table_registry_repo().get(table_id)
+
+
 def _norm_policy_text(value: str | None) -> str | None:
     """Fold the two ways "no value" arrives for an access-policy text field
     into one, so a comparison against the stored row does not read a
@@ -10727,9 +10893,8 @@ async def update_table(
     # deliberately left open but the frozen app-state backend's own contract
     # — it is single-process/single-writer — and the A3 ratchet says not to
     # extend it.
-    with _access_policy_write_lock(table_id):
+    with _locked_registry_row(table_id) as existing:
         repo = table_registry_repo()
-        existing = repo.get(table_id)
         if not existing:
             raise HTTPException(status_code=404, detail="Table not found")
         if (existing.get("source_type") or "") == "collection" and request.source_type not in (None, "collection"):
@@ -13439,8 +13604,7 @@ async def unregister_table(
     # contend — a replacement registration can sync between the verdict and
     # the delete — so it retakes this lock per candidate key rather than
     # riding this one, which covers only `table_id` (#2606).
-    with _access_policy_write_lock(table_id):
-        existing = repo.get(table_id)
+    with _locked_registry_row(table_id) as existing:
         if not existing:
             raise HTTPException(status_code=404, detail="Table not found")
 
@@ -13633,8 +13797,9 @@ async def unregister_table(
 
 
 @router.post("/configure")
-async def configure_instance(
+def configure_instance(
     request: ConfigureRequest,
+    background: BackgroundTasks,
     user: dict = Depends(require_admin),
 ):
     """Configure data source and instance settings via API.
@@ -13710,8 +13875,8 @@ async def configure_instance(
     # row `instance.configure` reports at the end of this handler.
     changed_keys: set = set()
 
-    # Same serialization + corrupt-overlay handling as POST /server-config.
     with _overlay_write_lock:
+        projects_before = resolved_bigquery_projects()
         overlay: dict = {}
         if config_path.exists():
             try:
@@ -13736,12 +13901,7 @@ async def configure_instance(
         if request.data_source == "keboola":
             repoint_patch = {"keboola": {"stack_url": request.keboola_url, "token_env": "KEBOOLA_STORAGE_TOKEN"}}
         elif request.data_source == "bigquery":
-            repoint_patch = {
-                "bigquery": {
-                    "project": request.bigquery_project,
-                    "location": request.bigquery_location or "us",
-                }
-            }
+            repoint_patch = {"bigquery": _configured_bigquery_block(request)}
         if repoint_patch:
             from app.instance_config import reset_cache as _reset_config_cache
 
@@ -13780,10 +13940,7 @@ async def configure_instance(
                 "token_env": "KEBOOLA_STORAGE_TOKEN",
             }
         elif request.data_source == "bigquery":
-            overlay["data_source"]["bigquery"] = {
-                "project": request.bigquery_project,
-                "location": request.bigquery_location or "us",
-            }
+            overlay["data_source"]["bigquery"] = _configured_bigquery_block(request)
 
         # Seed an ai: block on first-time setup so LLM-driven services
         # (corporate_memory, verification_detector) can boot without manual
@@ -13880,6 +14037,7 @@ async def configure_instance(
     from app.instance_config import reset_cache
 
     reset_cache()
+    rebuild_bigquery_extract_if_projects_moved(background, projects_before)
 
     # Changed key NAMES only — never values (secret-bearing keys/config
     # content never enters an audit record).
@@ -14208,24 +14366,21 @@ def _discover_and_register_tables(
     repo = table_registry_repo()
     registered = 0
     errors = 0
+    raced = 0
     table_names = []
 
     for entry in plan["new"]:
         try:
-            repo.register(
-                id=entry["table_id"],
-                name=entry["name"],
-                source_type="keboola",
-                bucket=entry["bucket"],
-                source_table=entry["source_table"],
-                # Keboola goes through Storage API export-async via the
-                # materialized path (NULL source_query = full table). The
-                # legacy `local` mode for Keboola was retired in v26 and
-                # would no-op here anyway.
-                query_mode="materialized",
-                registered_by=user_email,
-                description=f"Auto-discovered from Keboola: {entry['full_id']}",
-            )
+            with _locked_registry_row(entry["table_id"]) as existing:
+                if existing is not None:
+                    logger.warning(
+                        "Auto-discover skipped %s: a %s row was registered under that id after the plan was built",
+                        entry["table_id"],
+                        existing.get("source_type"),
+                    )
+                    raced += 1
+                    continue
+                _register_discovered_keboola_table(repo, entry, user_email)
             registered += 1
             table_names.append(entry["table_id"])
         except Exception as e:
@@ -14242,7 +14397,7 @@ def _discover_and_register_tables(
 
     return {
         "registered": registered,
-        "skipped": len(plan["existing_match"]),
+        "skipped": len(plan["existing_match"]) + raced,
         "errors": errors + len(plan["invalid"]),
         "drifted": len(plan["existing_drift"]),
         "tables": table_names,
@@ -14253,8 +14408,21 @@ def _discover_and_register_tables(
     }
 
 
+def _register_discovered_keboola_table(repo, entry: dict, user_email: str) -> None:
+    repo.register(
+        id=entry["table_id"],
+        name=entry["name"],
+        source_type="keboola",
+        bucket=entry["bucket"],
+        source_table=entry["source_table"],
+        query_mode="materialized",
+        registered_by=user_email,
+        description=f"Auto-discovered from Keboola: {entry['full_id']}",
+    )
+
+
 @router.post("/discover-and-register")
-async def discover_and_register(
+def discover_and_register(
     dry_run: bool = False,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -15486,7 +15654,7 @@ async def admin_override_store_submission(
 
     from app.api.store import _notify_submitter
 
-    _notify_submitter(sub, decision="overridden", note=body.reason)
+    await run_in_threadpool(_notify_submitter, sub, decision="overridden", note=body.reason)
     return {"ok": True, "submission_id": submission_id, "entity_id": entity_id}
 
 
@@ -15899,7 +16067,7 @@ async def admin_delete_store_submission(
         },
     )
 
-    _notify_submitter(sub, decision="deleted")
+    await run_in_threadpool(_notify_submitter, sub, decision="deleted")
 
 
 # ---------------------------------------------------------------------------
@@ -16084,7 +16252,8 @@ async def run_retention_prune(
     ``web_journeys``, ``session_transcripts`` (the transcript files of
     the session store, each removed together with the rows derived from it),
     ``client_sessions`` (sessions received over OTLP or uploaded, with their
-    events) and ``telemetry_batches`` (raw OTLP request bodies).
+    events), ``telemetry_batches`` (raw OTLP request bodies) and
+    ``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).
 
     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
@@ -16117,7 +16286,7 @@ async def run_retention_prune(
         get_sync_history_retention_days,
         get_web_journey_retention_days,
     )
-    from src.audit_retention import TELEMETRY_BATCH_RETENTION_DAYS, run_retention_sweep
+    from src.audit_retention import NOTIFICATION_RETENTION_DAYS, TELEMETRY_BATCH_RETENTION_DAYS, run_retention_sweep
 
     windows = {
         "sync_history": get_sync_history_retention_days(),
@@ -16129,6 +16298,7 @@ async def run_retention_prune(
         "session_transcripts": get_session_transcripts_retention_days(),
         "client_sessions": get_session_transcripts_retention_days(),
         "telemetry_batches": TELEMETRY_BATCH_RETENTION_DAYS,
+        "notifications": NOTIFICATION_RETENTION_DAYS,
     }
     result = await run_in_threadpool(run_retention_sweep, windows)
 

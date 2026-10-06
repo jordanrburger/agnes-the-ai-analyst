@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-import httpx
+import httpx2
 import jsonschema
 
 from src.wallet import access_adapters
@@ -279,7 +279,7 @@ async def execute(
     *,
     access_id: str | None = None,
     reported_transport: str | None = None,
-    inner: httpx.AsyncBaseTransport | None = None,
+    inner: httpx2.AsyncBaseTransport | None = None,
     finance_test: bool = False,
 ) -> AccessCallResult:
     from connectors.mcp.client import call_tool_async

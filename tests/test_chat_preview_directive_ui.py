@@ -127,8 +127,30 @@ class TestTheCallSitesArePinned:
         js = _read()
         case = js[js.index('case "tool_result": {') : js.index('case "assistant_message":')]
         assert "const result = _unwrapPreviewToolResult(frame.result);" in case
-        assert "if (_isPreviewDirective(result))" in case
+        assert "if (trackedPreviewCall && _isPreviewDirective(result))" in case
         assert "renderToolCallEnd(frame);" in case, "the generic card still gets the raw wire frame"
+
+    def test_a_directive_is_honoured_only_for_a_tracked_preview_call(self):
+        js = _read()
+        case = js[js.index('case "tool_result": {') : js.index('case "assistant_message":')]
+        tracked = case.index(
+            "const trackedPreviewCall = !!frame.tool_use_id && _previewToolCallIds.has(frame.tool_use_id);"
+        )
+        assert tracked < case.index("handlePreviewDirective(result)")
+        assert "if (_isPreviewDirective(result))" not in case
+        assert (
+            "handlePreviewDirective("
+            not in case.split("renderToolCallEnd(frame);")[0].split(
+                "if (trackedTool !== undefined || _isPreviewTool(frame.tool)) {"
+            )[-1]
+        )
+
+    def test_only_preview_tool_calls_are_tracked(self):
+        js = _read()
+        case = js[js.index('case "tool_call":') : js.index('case "tool_result": {')]
+        guard = case.index("if (_isPreviewTool(frame.tool)) {")
+        assert guard < case.index("_previewToolCallIds.set(")
+        assert case.count("_previewToolCallIds.set(") == 1
 
     def test_a_preview_error_is_recognized_by_name_and_by_tracked_id(self):
         """A result now names its tool, but one replayed from before that

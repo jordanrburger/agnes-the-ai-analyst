@@ -457,6 +457,26 @@ def _agent_attention_count(user: dict | None) -> int:
         return 0
 
 
+def _notifications_nav_enabled(user: dict | None) -> bool:
+    if not user:
+        return False
+    from src.repositories import use_pg
+
+    return use_pg()
+
+
+def _notifications_unread_count(user: dict | None) -> int:
+    if not _notifications_nav_enabled(user):
+        return 0
+    try:
+        from src.repositories import notifications_inbox_repo
+
+        return int(notifications_inbox_repo().unread_count(user["id"]))
+    except Exception:
+        logger.warning("rail: notification unread count failed", exc_info=True)
+        return 0
+
+
 def _data_apps_nav_enabled() -> bool:
     """Whether the "Apps" primary-nav entry should render. Registered as a
     Jinja global (like `static_url` above) rather than threaded through
@@ -489,6 +509,12 @@ def _artifacts_nav_enabled() -> bool:
         return False
 
 
+def _chat_user_memory_nav_enabled(user: dict | None) -> bool:
+    from app.chat.user_memory import user_memory_page_visible
+
+    return user_memory_page_visible(user, resync=False)
+
+
 def _issue_reporting_available() -> bool:
     """Whether the "Report a problem" rail/user-menu entry and dialog should
     render.
@@ -511,6 +537,12 @@ def _issue_reporting_available() -> bool:
     except Exception:
         pg = False
     return bool(switch_value("issue_reports")) and pg
+
+
+def _artifacts_enabled() -> bool:
+    from app.instance_config import artifacts_config
+
+    return bool(artifacts_config().get("enabled"))
 
 
 def _support_tracker_categorizes() -> bool:
@@ -1970,6 +2002,11 @@ async def mcp_connect_page(
     return templates.TemplateResponse(request, "mcp_connect.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/me/connections",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/me/connections", response_class=HTMLResponse)
 async def me_connections_page(
     request: Request,
@@ -1984,34 +2021,18 @@ async def me_connections_page(
     vault-backed per-user secrets table — same card, a Connect/Disconnect
     button in place of the paste-field (template branches on
     ``s.auth_kind``)."""
-    from app.services.per_user_connections import connection_statuses
-    from src.repositories import mcp_sources_repo, mcp_user_oauth_tokens_repo
+    from app.services.per_user_connections import connect_banner, connection_statuses
 
     caller_is_admin = is_user_admin(user["id"], conn)
-    # The same assembly /agents/schedules reads to warn about a lapsed
-    # connection before a run hits it — see app/services/per_user_connections.
     sources = connection_statuses(user, is_admin=caller_is_admin)
-    from app.api.mcp_oauth_connect import CONNECT_ERROR_FALLBACK, CONNECT_ERROR_MESSAGES
-
-    error_code = request.query_params.get("connect_error") or ""
-    connected = request.query_params.get("connected") or ""
-    connected_name = ""
-    if connected:
-        if mcp_user_oauth_tokens_repo().get(connected, user["id"]) is None:
-            connected = ""
-        else:
-            src_row = mcp_sources_repo().get(connected)
-            # Show the human name, not a UUID (UX round on #1130).
-            connected_name = (src_row or {}).get("name") or connected
-    # `retry` names the source a failed connect can be retried against —
-    # rendered as a one-click "Try again" link. Validated against the cards
-    # the caller can actually authorize against, NOT merely the listed ones:
-    # since this page started showing a card for a stored-but-ungranted
-    # source, "listed" stopped implying "connectable", and retrying a
-    # not_granted failure would just fail again.
-    retry = request.query_params.get("retry") or ""
-    if not error_code or retry not in {s["id"] for s in sources if s["can_act"]}:
-        retry = ""
+    banner = connect_banner(
+        user,
+        sources,
+        is_admin=caller_is_admin,
+        connected=request.query_params.get("connected") or "",
+        connect_error=request.query_params.get("connect_error") or "",
+        retry=request.query_params.get("retry") or "",
+    )
     ctx = _build_context(
         request,
         user=user,
@@ -2019,19 +2040,7 @@ async def me_connections_page(
         is_admin=caller_is_admin,
         connect_sources=sources,
         highlight_source=request.query_params.get("source") or "",
-        connected_source=connected,
-        connected_name=connected_name,
-        connect_error=CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else "",
-        # `retry` (the authorize URL) is useless for this one code — the
-        # authorize call would just 303 right back with the same error, since
-        # nothing about retrying changes whether a client is registered. An
-        # admin gets a link to the fix instead; a non-admin already has the
-        # fixed "contact your admin" message and no action of their own to
-        # take, so no link renders for them.
-        connect_error_admin_fix_source=(
-            retry if error_code == "client_registration_missing" and caller_is_admin else ""
-        ),
-        retry_source=retry if error_code != "client_registration_missing" else "",
+        **banner,
     )
     return templates.TemplateResponse(request, "me_connections.html", ctx)
 
@@ -3660,6 +3669,11 @@ def _connection_statuses_or_none(user: dict) -> list[dict] | None:
         return None
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/agents/schedules",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/agents/schedules", response_class=HTMLResponse)
 async def agents_activity_page(
     request: Request,
@@ -3678,6 +3692,16 @@ async def agents_activity_page(
     already the answer rather than a spinner over a fetch. Run history for one
     schedule loads on demand when a row is opened (`agent_schedules.js`), which
     is the only part that is worth a round trip.
+
+    A React build exists for this page (`web/src/routes/agents/schedules.tsx`)
+    but its `web/spa-routes.json` entry stays `spa: false`, so this Jinja
+    handler is still what answers `/agents/schedules` in production; the
+    `/_legacy` mirror above is the pre-flip parity target every other route in
+    the manifest already carries (`test_spa_role_parity.py` forces every
+    manifest entry to `spa: True` and diffs it against this same handler).
+    Redirect is an explicit 302, matching the SPA shell's own guard
+    (`GUARDS["agent_profiles"]`, `app/web/spa.py`) rather than
+    `RedirectResponse`'s 307 default, so the two twins' status codes agree.
     """
     if not get_agent_profiles_enabled():
         return RedirectResponse("/", status_code=302)
@@ -6596,6 +6620,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
         # DuckDB-backed instance shows no button rather than one that 501s.
         "can_report_issue": _issue_reporting_available(),
+        "can_user_memory": _chat_user_memory_nav_enabled(user),
         # "My agents" nav entry visibility — instance-level toggle, mirrors
         # can_studio (the hard gate lives on the /agents route + the API
         # routers, this only hides the entry point).
@@ -6609,6 +6634,8 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # (agent profiles off, `agent_runs` unavailable, or the read failing) —
         # a badge that cannot be trusted to be right is worse than none.
         "agent_attention_count": _agent_attention_count(user),
+        "can_notifications": _notifications_nav_enabled(user),
+        "notifications_unread_count": _notifications_unread_count(user),
         # MCP connector surface visibility (#1024), same reason as
         # can_agent_profiles above — set independently here so it survives on
         # every _chrome_ctx page too.
@@ -6771,6 +6798,11 @@ async def data_apps_list_page(
     )
 
 
+@apps_web_router.get(
+    f"{LEGACY_MIRROR_PREFIX}/apps/detail/{{slug}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @apps_web_router.get("/apps/detail/{slug}", response_class=HTMLResponse)
 async def data_app_detail_page(
     slug: str,
@@ -11645,7 +11677,27 @@ async def admin_mcp_source_detail_page(
     user: dict = Depends(require_admin),
 ):
     """Detail page for a single MCP source — config, introspect, curation."""
-    ctx = _build_context(request, user=user, source_id=source_id)
+    from app.api.mcp_oauth_connect import CONNECT_ERROR_FALLBACK, CONNECT_ERROR_MESSAGES
+
+    error_code = request.query_params.get("connect_error") or ""
+    just_connected = False
+    if request.query_params.get("connected"):
+        from src.repositories import mcp_user_oauth_tokens_repo
+
+        just_connected = mcp_user_oauth_tokens_repo().get(source_id, user["id"]) is not None
+    if error_code == "client_registration_missing":
+        connect_error = "no OAuth client is registered for this source yet — register one below, then reconnect"
+    elif error_code == "public_url_unset":
+        connect_error = "no public URL is configured for this server — set one at /admin/server-config, then reconnect"
+    else:
+        connect_error = CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else ""
+    ctx = _build_context(
+        request,
+        user=user,
+        source_id=source_id,
+        connect_error=connect_error,
+        just_connected=just_connected,
+    )
     return templates.TemplateResponse(request, "admin_mcp_source_detail.html", ctx)
 
 
@@ -15049,6 +15101,10 @@ def artifacts_handoff(
     if artifact is None or artifact.get("status") == "trashed":
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     if reader_level(user, artifact) is None:
+        from src.artifacts import access_requests as _access_requests
+
+        if _access_requests.request_eligible(artifact, user):
+            return RedirectResponse(url=f"/artifacts-access?share={quote(share, safe='')}", status_code=302)
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
 
     # The view-as ticket cookie is `SameSite=Strict`, so it never rides the
@@ -15666,7 +15722,9 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
 
     from src.content_systems.resolve import list_available
 
-    content_systems = list_available(_content_system_viewer(user), limit=_ALL_CONTENT_SYSTEMS)
+    viewer = _content_system_viewer(user)
+    content_systems = list_available(viewer, content_kind="structure", limit=_ALL_CONTENT_SYSTEMS)
+    writing_styles = list_available(viewer, content_kind="style", limit=_ALL_CONTENT_SYSTEMS)
     return templates.TemplateResponse(
         request,
         "artifacts.html",
@@ -15708,6 +15766,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             "design_systems": design_systems,
             "design_systems_count": len(design_systems),
             "content_systems": content_systems,
+            "writing_styles": writing_styles,
             "default_visibility": cfg.get("default_visibility"),
             "external_access": cfg.get("external_access"),
             "host": cfg.get("host"),
@@ -15715,6 +15774,11 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/artifacts/design-systems",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/artifacts/design-systems", response_class=HTMLResponse)
 async def artifacts_design_systems_page(request: Request, user: dict = Depends(get_current_user)):
     """`/artifacts/design-systems` — the versioned token/component
@@ -15785,6 +15849,7 @@ def _content_system_cards(user: dict) -> list[dict]:
         example_title = next(
             (line[2:].strip() for line in (example or "").splitlines() if line.startswith("# ")), None
         )
+        is_style = found.content_kind == "style"
         cards.append(
             {
                 "ref": found.ref,
@@ -15792,10 +15857,17 @@ def _content_system_cards(user: dict) -> list[dict]:
                 "example_title": example_title,
                 "title": found.title,
                 "builtin": builtin,
+                "content_kind": found.content_kind,
                 "purpose": payload["purpose"],
                 "when_to_use": payload.get("when_to_use"),
                 "when_not_to_use": payload.get("when_not_to_use"),
-                "sections": payload["sections"],
+                "sections": [] if is_style else payload["sections"],
+                "languages": payload.get("languages", []) if is_style else [],
+                "max_words_in_lists": payload.get("sentence", {}).get("max_words_in_lists") if is_style else None,
+                "max_words_in_paragraphs": (
+                    payload.get("sentence", {}).get("max_words_in_paragraphs") if is_style else None
+                ),
+                "max_sentences": payload.get("paragraph", {}).get("max_sentences") if is_style else None,
             }
         )
     return cards
@@ -15810,14 +15882,27 @@ async def artifacts_content_systems_page(request: Request, user: dict = Depends(
 
     from app.api.artifacts import _service
 
+    from app.api.content_system_examples import example_link_for, missing_example_slugs
+    from app.artifacts.access import human_id
+    from app.auth.access import is_user_admin
+
     svc = _service()
     cards = _content_system_cards(user)
+    for card in cards:
+        card["example_url"] = (
+            example_link_for(card["link"], user) if card["builtin"] and card["content_kind"] != "style" else None
+        )
+    is_admin = is_user_admin(human_id(user))
     return templates.TemplateResponse(
         request,
         "artifacts_content_systems.html",
         {
             **_chrome_ctx(request, user),
+            "is_page_admin": is_admin,
+            "missing_examples": missing_example_slugs() if is_admin else [],
             "content_systems": cards,
+            "document_types": [c for c in cards if c["content_kind"] != "style"],
+            "writing_styles": [c for c in cards if c["content_kind"] == "style"],
             "content_systems_count": len(cards),
             "design_systems_count": len(svc.design_systems.list()),
         },
@@ -15832,7 +15917,7 @@ async def artifacts_content_system_detail_page(ref: str, request: Request, user:
         return RedirectResponse(url="/", status_code=302)
 
     from app.api.artifacts import _service
-    from src.content_systems import resolve, starters
+    from src.content_systems import render, resolve, starters
 
     svc = _service()
     viewer = _content_system_viewer(user)
@@ -15851,20 +15936,31 @@ async def artifacts_content_system_detail_page(ref: str, request: Request, user:
     if found.kind == "starter":
         builtin_slug = found.ref.split("/", 1)[1].split("@", 1)[0]
         latest_ref = next((s.ref for s in starters.latest_versions() if s.slug == builtin_slug), None)
-    show_example = builtin_slug is not None and latest_ref == found.ref
+    is_style = found.content_kind == "style"
+    show_example = builtin_slug is not None and latest_ref == found.ref and not is_style
+    from app.api.content_system_examples import example_link_for
+
+    example_url = example_link_for(builtin_slug, user) if show_example else None
+    showcase_url = example_link_for("showcase", user) if is_style and builtin_slug else None
+    showcase = starters.showcase_renditions().get(builtin_slug) if is_style and builtin_slug else None
     return templates.TemplateResponse(
         request,
         "artifacts_content_system_detail.html",
         {
             **_chrome_ctx(request, user),
             "cs": found.payload,
+            "is_style": is_style,
+            "showcase": showcase,
+            "precedence_rules": render.PRECEDENCE_RULES,
             "ref": found.ref,
             "title": found.title,
             "builtin": found.kind == "starter",
             "publisher": found.header.publisher,
             "provenance": found.header.provenance,
             "example": starters.example_markdown(builtin_slug) if show_example else None,
-            "latest_ref": latest_ref if builtin_slug and not show_example else None,
+            "example_url": example_url,
+            "showcase_url": f"{showcase_url}#style={builtin_slug}" if showcase_url else None,
+            "latest_ref": latest_ref if builtin_slug and latest_ref != found.ref else None,
             "latest_link": builtin_slug,
             "design_systems_count": len(svc.design_systems.list()),
             "content_systems_count": len(_content_system_cards(user)),

@@ -50,6 +50,11 @@
   above your avatar when the sidebar is collapsed. The account menu opens
   above your name, across the sidebar, and lists **My reports** too when
   issue reporting is on.
+- **Notifications is a bell beside your account** instead of a row in the
+  list: it sits between your name and **?**, carries the unread count, and
+  tops the stack above **?** and your avatar when the sidebar is collapsed.
+  On phones and tablets a dot on the menu button shows there is something
+  unread.
 - **Search sits beside the collapse button** at the top of the sidebar, in
   admin mode too. The collapsed sidebar keeps it under New chat, and the
   phone menu shows it next to its close button.

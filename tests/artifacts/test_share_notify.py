@@ -24,6 +24,13 @@ class _FakeArtifactsRepo:
         assert artifact_id == ARTIFACT["id"]
         return self.levels.get(user_id)
 
+    def user_grants_for(self, artifact_id: str) -> list[dict]:
+        return [
+            {"user_id": uid, "level": lvl, "assigned_at": f"2026-10-06T10:00:00+00:00#{uid}"}
+            for uid, lvl in self.levels.items()
+            if lvl
+        ]
+
 
 class _FakeUsersRepo:
     def __init__(self, users: dict[str, dict]):
@@ -198,3 +205,32 @@ def test_send_user_chat_not_linked_when_no_link_exists(monkeypatch):
     monkeypatch.setattr(watches, "telegram_chat_id", lambda _u: None)
     monkeypatch.setattr(watches, "slack_user_id", lambda _u: None)
     assert share_notify.send_user_chat("bob1", "hi") == "not_linked"
+
+
+def test_each_new_grantee_gets_an_inbox_notice_without_document_content(_wire, monkeypatch):
+    sent, levels, _ = _wire
+    inapp: list[tuple[str, dict]] = []
+    monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload: inapp.append((user, payload)))
+    levels["dave1"] = None
+    diff = GrantDiff(added=[("bob1", "read")], raised=[("carol1", "manage")], lowered=[], removed=[("dave1", "read")])
+    notify_new_grantees(ARTIFACT, diff, sharer=SHARER)
+
+    assert sorted(u for u, _ in inapp) == ["bob1", "carol1"]
+    bob = dict(inapp)["bob1"]
+    assert bob["kind"] == "artifact_share"
+    assert bob["title"].startswith("Alice Owner shared “Q3 <Plan>” with you as ")
+    assert bob["url"] == "https://reader.example.com/p/sid1"
+    assert bob["target_type"] == "artifact" and bob["target_id"] == "art1"
+    assert bob["event_key"] == "artifact_share:art1:read:2026-10-06T10:00:00+00:00#bob1"
+    assert "body" not in bob
+
+
+def test_an_inbox_failure_does_not_stop_the_email(_wire, monkeypatch):
+    sent, *_ = _wire
+
+    def boom(*a, **k):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr("app.notifications.publish_notification", boom)
+    notify_new_grantees(ARTIFACT, GrantDiff(added=[("bob1", "read")], raised=[], lowered=[], removed=[]), sharer=SHARER)
+    assert [e[0] for e in sent["emails"]] == ["bob@test.com"]

@@ -155,6 +155,20 @@ def _prune_telemetry_batches(days: int, repo: Any | None = None) -> int:
     return repo.drop_batches_before((datetime.now(UTC) - timedelta(days=days)).date()) if repo is not None else 0
 
 
+NOTIFICATION_RETENTION_DAYS = 90
+
+
+def _prune_notifications(days: int, repo: Any | None = None) -> int:
+    if repo is None:
+        from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+        try:
+            repo = notifications_inbox_repo()
+        except RequiresPostgresBackend:
+            return 0
+    return repo.prune_older_than(days)
+
+
 def _prune_session_transcripts(days: int, repo: Optional[Any] = None) -> Any:
     from src.session_purge import purge_expired_transcripts
 
@@ -180,6 +194,7 @@ _TRAIL_PRUNERS: Dict[str, Callable[..., int]] = {
     "session_transcripts": _prune_session_transcripts,
     "telemetry_batches": _prune_telemetry_batches,
     "client_sessions": _prune_client_sessions,
+    "notifications": _prune_notifications,
 }
 
 

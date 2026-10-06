@@ -778,6 +778,33 @@ def test_spawn_runner_env_forwards_configured_brand(manager: ChatManager, tmp_pa
     assert env["AGNES_INSTANCE_BRAND_SHORT"] == "Acme IQ"
 
 
+@pytest.mark.parametrize("switch_on", [True, False])
+def test_spawn_runner_env_withholds_the_foundation_server_only_when_the_switch_is_off(
+    manager: ChatManager, tmp_path, monkeypatch, switch_on
+):
+    monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
+    monkeypatch.setattr("app.chat.manager.foundation_mcp_enabled", lambda: switch_on)
+
+    captured = {}
+
+    async def fake_spawn(**kw):
+        captured.update(kw)
+        return FakeHandle()
+
+    manager._provider.spawn = fake_spawn
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        sess = manager._repo.get_session(s.id)
+        await manager._spawn_runner(sess, tmp_path)
+
+    asyncio.run(_run())
+
+    assert ("AGNES_FOUNDATION_MCP" in captured["env"]) is (not switch_on)
+    if not switch_on:
+        assert captured["env"]["AGNES_FOUNDATION_MCP"] == "0"
+
+
 def test_provider_resume_env_forwards_configured_brand(manager: ChatManager, monkeypatch):
     """Same forwarding for the resume env dict — a rebuilt handle must not
     lose the configured brand either."""
@@ -3602,8 +3629,9 @@ def test_spawn_pushes_ticket_frame(manager: ChatManager, monkeypatch):
     ticket_frames = [f for f in frames if f.get("type") == "ticket_push"]
     assert ticket_frames, f"expected a ticket_push frame on stdin; got {frames}"
     assert ticket_frames[0]["main"] and ticket_frames[0]["mcp"] and ticket_frames[0]["data_apps"]
+    assert ticket_frames[0]["foundation_mcp"]
     scopes = {scope for (_sid, scope) in fake_tickets.minted}
-    assert scopes == {"main", "mcp", "data_apps"}
+    assert scopes == {"main", "mcp", "data_apps", "foundation_mcp"}
 
 
 def test_resume_pushes_fresh_ticket_before_messages(tmp_path, monkeypatch):
@@ -3647,7 +3675,7 @@ def test_resume_pushes_fresh_ticket_before_messages(tmp_path, monkeypatch):
             f"expected the FIRST stdin frame after resume to be ticket_push; got {frames}"
         )
         scopes = {scope for (_sid, scope) in fake_tickets.minted}
-        assert scopes == {"main", "mcp", "data_apps"}
+        assert scopes == {"main", "mcp", "data_apps", "foundation_mcp"}
         assert fake_tickets.revoked == [s.id]
 
         await mgr.kill(s.id, reason="test_done")

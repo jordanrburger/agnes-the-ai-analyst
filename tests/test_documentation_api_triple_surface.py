@@ -42,6 +42,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     # tools landed (see test_library_not_exempt_now_that_its_mcp_tools_exist).
     "/api/metrics": ("catalog", "metrics_list"),
     "/api/metrics/{metric_id}": ("catalog", "metric_get"),
+    "/api/notifications": ("notifications list", "notifications_list"),
+    "/api/notifications/unread-count": ("notifications list", "notifications_list"),
+    "/api/notifications/{notification_id}/read": ("notifications read", "notification_mark_read"),
+    "/api/notifications/read-all": ("notifications read", "notification_mark_read"),
     # Ask Agnes in Artifacts, phase 1 (spec 2026-09-27): an agent's read
     # surface over one artifact's document text and its live-data query
     # results (Task 2 REST, Task 3 MCP, Task 4 CLI).
@@ -68,6 +72,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/wallet/finance/access/usage": ("admin wallet access usage", "wallet_access_overview"),
     "/api/v1/wallet/purchases": ("wallet buy", "wallet_paid_fetch"),
     "/api/v1/wallet/status": ("wallet status", "wallet_status"),
+    "/api/v1/wallet/my/purchases": ("wallet purchases", "wallet_my_purchases"),
     "/api/v1/wallet/services": ("wallet discover", "wallet_discover"),
     "/api/v1/wallet/access": ("wallet access list", "wallet_access_list"),
     "/api/v1/wallet/access/{access_id}/sharing": ("wallet access share", "wallet_access_share"),
@@ -465,6 +470,11 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/versions/{number}": ("artifact delete-version", "artifact_version_delete"),
     "/api/artifacts/{artifact_id}/head": ("artifact head", "artifact_pin_head"),
     "/api/artifacts/{artifact_id}/comments/{thread_id}/replies": ("artifact comment", "artifact_comment_reply"),
+    "/api/artifacts/access-requests": ("artifact access-requests list", "artifact_access_requests"),
+    "/api/artifacts/access-requests/{request_id}/decision": (
+        "artifact access-requests approve",
+        "artifact_access_request_decide",
+    ),
     "/api/artifacts/{artifact_id}/decisions": ("artifact decision list", "artifact_decisions"),
     "/api/artifacts/{artifact_id}/decisions/{decision_id}": ("artifact decision update", "artifact_decision_update"),
     "/api/artifacts/{artifact_id}/versions/{number}/decision-suggestions": (
@@ -486,6 +496,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/design-systems/{ref}/fork": ("design-system fork", "design_system_fork"),
     "/api/design-systems/{ref}/versions/{number}": ("design-system delete", "design_system_delete"),
     "/api/admin/design-systems/import-examples": ("design-system import-examples", "design_system_import_examples"),
+    "/api/admin/content-systems/import-examples": ("content-system import-examples", "content_system_import_examples"),
     # Readers' watches: a user's own delivery channels (CRUD + test) and the
     # artifacts routed into them. One row per PATH; the other verbs on a path
     # ride the same row (GET/POST /api/me/artifact-watch-channels are
@@ -569,9 +580,7 @@ def test_cli_subcommands_registered():
             last = i == len(tokens) - 1
             if tok in commands:
                 # A command consumes the rest of the path only if it IS the rest.
-                if last:
-                    return True
-                return False
+                return last
             if tok in groups:
                 group_info = groups[tok]
                 # A path may END on a group only when that group is itself
@@ -1190,6 +1199,9 @@ _EXEMPT: dict[str, str] = {
         "read-only preview for the admin design-systems page; CLI and MCP callers run import-examples, "
         "which is idempotent and reports already-installed slugs under skipped"
     ),
+    "/api/artifacts/access-requests/mine": (
+        "requester's own browser-flow state for the access-request page; no CLI/MCP by design"
+    ),
     "/api/artifacts/{artifact_id}/context": (
         "graph view model for the detail page; the same authorized relations are returned by "
         "`artifact_links` / `agnes artifact connections`"
@@ -1532,8 +1544,8 @@ _EXEMPT: dict[str, str] = {
         "exemption in CONTRIBUTING.md"
     ),
     "/api/v1/wallet/mandates/{mandate_id}": (
-        "Spending Mandate revoke — CLI-reachable via `agnes wallet mandate "
-        "revoke`, never MCP-exposed: spending authority; never MCP, per the "
+        "Spending Mandate edit and revoke — CLI-reachable via `agnes wallet mandate "
+        "update|revoke`, never MCP-exposed: spending authority; never MCP, per the "
         "standing 'spending-authority writes are human-only' exemption in "
         "CONTRIBUTING.md"
     ),
@@ -1774,6 +1786,12 @@ _EXEMPT: dict[str, str] = {
         "re-opens first-login email attach for that user (an auth-trust "
         "mutation), and is admin recovery tooling, not analyst tooling"
     ),
+    "/api/me/connections": (
+        "web-page-only read backing the /me/connections SPA migration — the "
+        "per-source state is CLI-reachable via `agnes mcp my-secret status` "
+        "and testable via the `my_secret_test` MCP tool; the redirect banner "
+        "fields only mean something to the page an OAuth callback lands on"
+    ),
     "/api/me/external-identity": (
         "the caller's own external-identity linkage — CLI-reachable via the "
         "`agnes whoami` linked-identity line, deliberately never MCP-exposed "
@@ -2006,6 +2024,15 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/mcp-sources/builder/turn": _MCP_BUILDER_TURN_REASON,
     "/api/semantic-models/builder/turn": _SEMANTIC_MODEL_BUILDER_TURN_REASON,
     "/api/admin/mcp-sources/preview-introspect": _MCP_PREVIEW_INTROSPECT_REASON,
+    "/api/admin/mcp-catalog": (
+        "the MCP sources admin page's own catalog-of-cards data (#2828) — a "
+        "static list of popular MCP servers merged with which are already "
+        "connected. An analyst has no use for a curated 'servers we could "
+        "connect' list (they cannot register sources at all — that's admin-"
+        "only), and an agent reaching it would learn nothing it can act on. "
+        "Connecting itself still goes through the existing, already-"
+        "classified /api/admin/mcp-sources create/secret/oauth endpoints."
+    ),
     "/api/admin/share-requests": _SHARE_REQUESTS_ADMIN_REASON,
     "/api/admin/share-requests/{request_id}": _SHARE_REQUESTS_ADMIN_REASON,
     "/api/admin/store/verification-requests": (
@@ -2918,6 +2945,7 @@ _EXEMPT: dict[str, str] = {
     "/api/broker/anthropic/{subpath}": _BROKER_REASON,
     "/api/broker/agnes-api": _BROKER_REASON,
     "/api/broker/agnes-mcp": _BROKER_REASON,
+    "/api/broker/agnes-foundation": _BROKER_REASON,
     "/api/broker/otlp/v1/{signal}": _BROKER_REASON,
     # Embedded kai-agent turn engine host wiring (app/api/kai.py). Both routes
     # are handshake/credential surfaces for the engine, not analyst features:

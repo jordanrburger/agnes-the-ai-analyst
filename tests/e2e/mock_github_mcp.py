@@ -26,7 +26,7 @@ import os
 import threading
 from typing import Any
 
-from mcp.server.fastmcp import Context, FastMCP
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -34,16 +34,7 @@ from starlette.responses import JSONResponse
 _LOCK = threading.Lock()
 _CALLS: list[dict[str, Any]] = []
 
-mcp = FastMCP(
-    "mock-github",
-    host="0.0.0.0",
-    port=int(os.environ.get("MOCK_MCP_PORT", "8765")),
-    # The server is dialed by service name inside the compose network, so the
-    # SDK's localhost-only Host check would refuse every call.
-    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
-    stateless_http=True,
-    json_response=True,
-)
+mcp = MCPServer("mock-github")
 
 
 def _record(ctx: Context, tool: str, arguments: dict[str, Any]) -> int:
@@ -89,4 +80,11 @@ async def _health(_request: Request) -> JSONResponse:
 
 
 if __name__ == "__main__":
-    mcp.run(transport="streamable-http")
+    mcp.run(
+        transport="streamable-http",
+        host="0.0.0.0",
+        port=int(os.environ.get("MOCK_MCP_PORT", "8765")),
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+        stateless_http=True,
+        json_response=True,
+    )

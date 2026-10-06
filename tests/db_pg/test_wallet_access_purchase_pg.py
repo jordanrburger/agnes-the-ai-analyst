@@ -638,6 +638,7 @@ def _reserve_access(repo, world, cred, *, token, key=None, now=None):
         now=now or datetime.now(UTC),
         settings=ReservationSettings(duplicate_window_s=600, max_purchase_atomic=10 * USD, reserved_lease_s=60),
         access_operation_token=token,
+        expected_mandate_revision=None,
     )
 
 

@@ -77,9 +77,11 @@ from app.api.broker_vertex import (
     validate_vertex_target,
     vertex_upstream_base,
 )
-from app.auth.access import is_user_admin, mint_agent_session_jwt, mint_co_session_jwt, require_admin
+from app.auth.access import mint_agent_session_jwt, mint_co_session_jwt, require_admin
 from app.auth.dependencies import require_session_token
 from app.auth.jwt import create_access_token
+from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+from app.chat.config import foundation_mcp_enabled
 from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
 from app.chat.turn_usage import add_turn_timing, add_turn_usage
 from src.net import ssrf_safe_client
@@ -614,7 +616,7 @@ def _require_scope(row: Dict[str, Any], *scopes: str) -> None:
         raise HTTPException(status_code=401, detail="ticket_scope_mismatch")
 
 
-def _mint_identity_jwt(session_id: str) -> str:
+def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> str:
     """Mint the JWT the replayed request runs under, for the ticket's session.
 
     - **Co-session**: mint a ``co_session`` JWT (``mint_co_session_jwt``). It
@@ -641,7 +643,7 @@ def _mint_identity_jwt(session_id: str) -> str:
       mentioning user's own authority instead of the agent's.
     - **Solo session, no narrowing agent**: resolve the owner via the
       dual-backend chat-session + users lookup and mint an ordinary
-      identity JWT (unchanged legacy/no-agent path).
+      identity JWT.
 
     All three carry ``chat_session_id`` so ``execute_query``'s per-session
     BigQuery budget accounting works identically to a direct call.
@@ -684,11 +686,10 @@ def _mint_identity_jwt(session_id: str) -> str:
     # off — it ignores the claim without that scope. The pre-broker solo token
     # (`mint_session_jwt`) carried it; keep it so the scan-budget cap still
     # applies to brokered solo sessions. (security review on #849)
-    return create_access_token(
-        user_id=user["id"],
-        email=user["email"],
-        extra_claims={"scope": "chat", "chat_session_id": session_id},
-    )
+    extra_claims: dict[str, Any] = {"scope": "chat", "chat_session_id": session_id}
+    if admin_gate_closed:
+        extra_claims[ADMIN_GATE_CLOSED_CLAIM] = True
+    return create_access_token(user_id=user["id"], email=user["email"], extra_claims=extra_claims)
 
 
 async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -> httpx.Response:
@@ -773,7 +774,7 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
         except Exception:
             pass
 
-    jwt_token = _mint_identity_jwt(row["session_id"])
+    jwt_token = _mint_identity_jwt(row["session_id"], admin_gate_closed=not is_admin_route)
     transport = httpx.ASGITransport(app=request.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://broker-replay") as client:
         return await client.request(
@@ -880,6 +881,24 @@ async def agnes_mcp(request: Request, row: Dict[str, Any] = Depends(require_brok
     return _to_response(resp)
 
 
+@router.post("/agnes-foundation")
+async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(require_broker_ticket)) -> Response:
+    """Forward the native sandbox's Streamable-HTTP MCP request to Agnes's foundation MCP server.
+
+    Gated on the ``foundation_mcp`` ticket scope, which no other broker route
+    accepts. The request runs as the chat's own identity (a restricted
+    ``AgentPrincipal`` for a scope-limited agent session) with every
+    ``require_admin`` route closed to it.
+    """
+    _require_scope(row, "foundation_mcp")
+    if not foundation_mcp_enabled():
+        raise HTTPException(status_code=404, detail="foundation_mcp_disabled")
+    from app.api import kai as kai_host
+
+    token = await asyncio.to_thread(kai_host._mint_mcp_access_token, row["session_id"], native_sandbox=True)
+    return await kai_host._forward_mcp_request(request, token)
+
+
 # Sandboxed data-apps authoring is confined to this prefix — the ticket's
 # `data_apps` scope grants replay access to the data-apps control-plane API
 # only, never the wider `/api/*` surface `agnes-api`/`agnes-mcp` expose.
@@ -961,8 +980,8 @@ async def data_apps_git_broker(
     call.
 
     Authorization is layered, not replaced: this route pins the slug to an app
-    the ticket's owner may reach, and the git surface then applies its own
-    owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
+    the session's user owns, admin or not, and the git surface then applies
+    its own owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
     (an app repo is a scaffold, not a monorepo); a genuinely large push is a
     reason to revisit, not a reason to stream today.
     """
@@ -974,7 +993,7 @@ async def data_apps_git_broker(
     app_row = data_apps_repo().get_by_slug(slug)
     if app_row is None:
         raise HTTPException(status_code=404, detail="data_app_not_found")
-    if app_row.get("owner_user_id") != user["id"] and not is_user_admin(user["id"]):
+    if app_row.get("owner_user_id") != user["id"]:
         try:
             audit_repo().log(
                 action="broker_data_apps_git_rejected",
@@ -1282,6 +1301,19 @@ def _upstream_error_type(body: Optional[bytes]) -> Optional[str]:
     return name if _ERROR_TYPE_TOKEN.fullmatch(name) else None
 
 
+_LOGGABLE_MODEL = re.compile(r"[A-Za-z0-9._@:/-]{1,128}")
+
+
+def _loggable_model(value: Any) -> str:
+    return value if isinstance(value, str) and _LOGGABLE_MODEL.fullmatch(value) else "unknown"
+
+
+_STREAM_ENDED_BY_ERROR_TYPE = {
+    "client": "stream_client_disconnect",
+    "upstream": "stream_upstream_ended",
+}
+
+
 def _record_completion(
     *,
     context: LlmCallContext,
@@ -1295,6 +1327,8 @@ def _record_completion(
     error: Optional[BaseException] = None,
     response_truncated: bool = False,
     upstream_error_type: Optional[str] = None,
+    stream_ended_by: Optional[str] = None,
+    bytes_forwarded: Optional[int] = None,
 ) -> Optional[LlmCallRecord]:
     """Build, price and buffer the ``llm_calls`` row for one completion.
 
@@ -1310,7 +1344,8 @@ def _record_completion(
     """
     try:
         trace_id, span_id = _otel.span_ids(span) if span is not None else (None, None)
-        failed = error is not None or (status_code is not None and status_code >= 400)
+        stream_error_type = summary.stream_error_type
+        failed = error is not None or (status_code is not None and status_code >= 400) or stream_error_type is not None
         # A STREAM that never reached a stop reason -- the client walked
         # away, the upstream cut the connection mid-answer -- returned a
         # perfectly good HTTP 200, so a status derived from the status code
@@ -1320,6 +1355,17 @@ def _record_completion(
         # non-streaming call (only `text/event-stream` sets it), so nothing
         # but a real interrupted stream can land here.
         incomplete = not failed and summary.stream_complete is False
+        incomplete_error_type = _STREAM_ENDED_BY_ERROR_TYPE.get(stream_ended_by, "stream_incomplete")
+        if stream_error_type is not None or incomplete:
+            logger.warning(
+                "broker: streamed completion cut (provider=%s, model=%s, bytes_forwarded=%s, "
+                "classification=%s, upstream_error_type=%s)",
+                "gcp.vertex_ai" if upstream == "vertex" else "anthropic",
+                _loggable_model((usage or {}).get("model") or summary.model or model_requested),
+                bytes_forwarded,
+                incomplete_error_type,
+                stream_error_type,
+            )
         if status_code == 200 and not usage:
             # A 200 from the Messages API always carries usage, so "none
             # parsed" means the body did not read as one — and the row below
@@ -1351,9 +1397,9 @@ def _record_completion(
                 # made every refusal look alike: 154 rows on one instance
                 # all reading `400`, with the reason discarded.
                 else (
-                    (upstream_error_type or str(status_code))
+                    (upstream_error_type or stream_error_type or str(status_code))
                     if failed
-                    else ("stream_incomplete" if incomplete else None)
+                    else (incomplete_error_type if incomplete else None)
                 )
             ),
             http_status=status_code,
@@ -2197,7 +2243,13 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         turn_session_id = row.get("session_id") if is_completion else None
         collect_usage = (agent_row is not None or turn_session_id is not None) and resp.status_code == 200
         collected = bytearray()
-        state: dict[str, Any] = {"overflow": False, "first_byte_at": None, "exhausted": False}
+        state: dict[str, Any] = {
+            "overflow": False,
+            "first_byte_at": None,
+            "exhausted": False,
+            "upstream_failed": False,
+            "bytes_forwarded": 0,
+        }
         # The bounded edges kept for EVERY streamed completion regardless of
         # the full mirror's own overflow state: a 64 KiB append-only head and
         # a 64 KiB rolling tail (whole chunks, so the cap is approximate, not
@@ -2220,6 +2272,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 async for chunk in resp.aiter_bytes():
                     if state["first_byte_at"] is None:
                         state["first_byte_at"] = time.perf_counter()
+                    state["bytes_forwarded"] += len(chunk)
                     if mirror_body:
                         if len(head) < _SSE_EDGE_BYTES:
                             head.extend(chunk[: _SSE_EDGE_BYTES - len(head)])
@@ -2237,6 +2290,9 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 # the client consumed all of it — a drop on either side
                 # leaves this False and the timing below unrecorded.
                 state["exhausted"] = True
+            except httpx.HTTPError:
+                state["upstream_failed"] = True
+                raise
             finally:
                 # Returns the connection to the shared pool; the client stays open.
                 await resp.aclose()
@@ -2296,6 +2352,8 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                         # from the tail's own `message_delta` instead.
                         summary.stop_reason = usage.get("stop_reason")
                         summary.stream_complete = bool(usage.get("stop_reason"))
+                    if state["overflow"]:
+                        summary.stream_error_type = _otel.sse_error_type(b"".join(tail))
                     record = _record_completion(
                         context=completion_context,
                         span=otel_span,
@@ -2306,6 +2364,8 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                         latency_ms=int((time.monotonic() - forward_started) * 1000),
                         summary=summary,
                         response_truncated=state["overflow"],
+                        stream_ended_by="upstream" if state["exhausted"] or state["upstream_failed"] else "client",
+                        bytes_forwarded=state["bytes_forwarded"],
                     )
                 if turn_session_id and resp.status_code == 200 and state["exhausted"]:
                     # Independent of the usage parse above (an over-long
