@@ -52,6 +52,7 @@ def _seed(tag: str) -> dict:
     tools.add_grant(tool_id, group["id"])
     return {
         "owner_id": owner_id,
+        "owner_email": owner_email,
         "caller_id": caller_id,
         "caller_email": caller_email,
         "source_id": source_id,
@@ -60,7 +61,28 @@ def _seed(tag: str) -> dict:
     }
 
 
-def _agent_session(seed: dict, *, connections_mode: str = "all") -> tuple[str, str]:
+def _add_personal_login_tool(seed: dict) -> dict:
+    tag = uuid.uuid4().hex[:8]
+    source_id = f"personal_{tag}"
+    mcp_sources_repo().upsert(
+        id=source_id, name=f"personal-{tag}", transport="stdio", command="/bin/true", args=[], scope="per_user"
+    )
+    tool_id = f"personal-{tag}.read"
+    tools = tool_registry_repo()
+    tools.upsert(
+        tool_id=tool_id,
+        source_id=source_id,
+        original_name="read",
+        exposed_name=f"read_{tag}",
+        mode=PASSTHROUGH,
+        description="signs in with each user's own login",
+    )
+    for group_id in user_group_members_repo().list_groups_for_user(seed["owner_id"]):
+        tools.add_grant(tool_id, group_id)
+    return {"source_id": source_id, "tool_id": tool_id, "exposed": f"read_{tag}"}
+
+
+def _agent_session(seed: dict, *, connections_mode: str = "all", driver_email: str | None = None) -> tuple[str, str]:
     from app.auth.access import mint_agent_session_jwt
 
     agent_id = str(uuid.uuid4())
@@ -75,7 +97,7 @@ def _agent_session(seed: dict, *, connections_mode: str = "all") -> tuple[str, s
         memory_mode="all",
     )
     session = chat_session_repo().create_session(
-        user_email=seed["caller_email"], surface=Surface.WEB, agent_id=agent_id
+        user_email=driver_email or seed["caller_email"], surface=Surface.WEB, agent_id=agent_id
     )
     return agent_id, mint_agent_session_jwt(session.id)
 
@@ -241,3 +263,90 @@ def test_a_deactivated_account_loses_passthrough_tools_despite_a_live_token(seed
     with _upstream() as upstream, pytest.raises(RuntimeError):
         _forward(seed, seed["owner_id"])
     upstream.assert_not_awaited()
+
+
+def test_shared_agent_hides_and_refuses_sources_that_use_the_owners_personal_login(seeded_app, monkeypatch):
+    from app.api.mcp.tools_generator import _allowed_passthrough_names, _forward_with_gates
+
+    seed = _seed(uuid.uuid4().hex[:8])
+    personal = _add_personal_login_tool(seed)
+    _, token = _agent_session(seed)
+    monkeypatch.setattr(ms, "get_access_token", lambda: _Access(token))
+    principal = ms._current_passthrough_caller()
+
+    listed = _allowed_passthrough_names(principal)
+    assert personal["exposed"] not in listed
+    assert seed["exposed"] in listed
+    assert personal["exposed"] in _allowed_passthrough_names(seed["owner_id"])
+    source = mcp_sources_repo().get(personal["source_id"])
+    with _upstream() as upstream, pytest.raises(RuntimeError, match="not available to people the agent is shared with"):
+        asyncio.run(
+            _forward_with_gates(
+                source=source, original_name="read", arguments={}, caller=principal, tool_id=personal["tool_id"]
+            )
+        )
+    upstream.assert_not_awaited()
+
+
+def test_owner_driving_their_own_narrowed_agent_keeps_personal_login_sources(seeded_app, monkeypatch):
+    from app.api.mcp.tools_generator import _allowed_passthrough_names
+
+    seed = _seed(uuid.uuid4().hex[:8])
+    personal = _add_personal_login_tool(seed)
+    _, token = _agent_session(seed, driver_email=seed["owner_email"])
+    monkeypatch.setattr(ms, "get_access_token", lambda: _Access(token))
+    principal = ms._current_passthrough_caller()
+
+    assert principal.caller_user_id == seed["owner_id"]
+    assert personal["exposed"] in _allowed_passthrough_names(principal)
+
+
+def test_rest_passthrough_applies_the_same_personal_login_gate_to_a_shared_agent(seeded_app):
+    seed = _seed(uuid.uuid4().hex[:8])
+    personal = _add_personal_login_tool(seed)
+    _, token = _agent_session(seed)
+    client = seeded_app["client"]
+    hdr = {"Authorization": f"Bearer {token}"}
+
+    listed = client.get("/api/mcp/passthrough/tools", headers=hdr)
+    assert listed.status_code == 200, listed.text
+    tool_ids = {t["tool_id"] for t in listed.json()}
+    assert personal["tool_id"] not in tool_ids
+    assert seed["tool_id"] in tool_ids
+    forward = AsyncMock(side_effect=AssertionError("must not forward"))
+    with patch("app.api.mcp_passthrough.call_tool_async", new=forward):
+        refused = client.post(
+            f"/api/mcp/passthrough/tools/{personal['tool_id']}/call", headers=hdr, json={"arguments": {}}
+        )
+    assert refused.status_code == 403, refused.text
+    assert "not available to people the agent is shared with" in refused.text
+    forward.assert_not_awaited()
+
+
+def test_an_agent_principal_with_an_unknown_driver_counts_as_driven_by_a_non_owner():
+    from app.api.mcp_policy import caller_authority
+    from app.auth.session_principal import AgentPrincipal
+
+    def principal(caller_user_id):
+        return AgentPrincipal(
+            session_id="s",
+            agent_id="a",
+            owner_user_id="owner",
+            owner_email="owner@test.com",
+            intersection={},
+            caller_user_id=caller_user_id,
+        )
+
+    assert caller_authority(principal(None)).driven_by_non_owner is True
+    assert caller_authority(principal("someone")).driven_by_non_owner is True
+    assert caller_authority(principal("owner")).driven_by_non_owner is False
+
+
+def test_personal_login_sources_are_per_user_or_oauth():
+    from app.api.mcp_policy import uses_personal_login
+
+    assert uses_personal_login({"scope": "per_user"})
+    assert uses_personal_login({"scope": "per_user", "auth_method": "oauth"})
+    assert uses_personal_login({"auth_method": "oauth"})
+    assert not uses_personal_login({"scope": "shared", "auth_method": "bearer"})
+    assert not uses_personal_login({})

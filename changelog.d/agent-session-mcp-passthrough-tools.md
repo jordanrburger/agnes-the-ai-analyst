@@ -16,3 +16,8 @@
   token issued before the deactivation.** The tool list and every tool call
   now check that the account is still active, rather than trusting the token
   until it expires.
+- **A shared agent no longer lends its owner's personal logins.** Someone
+  chatting with an agent shared with them sees none of the tools of an MCP
+  server that signs in with each person's own login (`per_user` or OAuth),
+  and a call to one is refused. The owner keeps those tools in their own
+  chats with the agent; servers with a shared login are unaffected.

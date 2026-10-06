@@ -124,6 +124,7 @@ async def _forward_with_gates(
             raise RuntimeError(str(exc)) from exc
         caller_is_admin = authority.is_admin
         forward_user_id = authority.user_id
+        driven_by_non_owner = authority.driven_by_non_owner
         # Re-fetch the source row fresh too (not the one captured at
         # registration time), so an admin disabling the source or flipping its
         # scope/credentials takes effect immediately — matching the REST
@@ -141,7 +142,9 @@ async def _forward_with_gates(
         # per_user source without the caller's own credential fails closed with
         # an actionable message rather than an opaque upstream auth error.
         try:
-            enforce_per_user_credential(source, forward_user_id, agent_id=caller_agent_id)
+            enforce_per_user_credential(
+                source, forward_user_id, agent_id=caller_agent_id, driven_by_non_owner=driven_by_non_owner
+            )
         except PerUserCredentialMissing as exc:
             raise RuntimeError(str(exc)) from exc
         pii = fresh.get("pii_fields")

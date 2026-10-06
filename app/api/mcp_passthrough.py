@@ -52,6 +52,7 @@ from app.api.mcp_policy import (
     enforce_per_user_credential,
     enforce_source_url_runtime_policy,
     redact_response,
+    uses_personal_login,
     visible_mcp_source_ids,
 )
 from app.auth.access import _user_group_ids
@@ -172,6 +173,9 @@ def _visible_passthrough_tools(user: Any) -> list[dict[str, Any]]:
         # anything until they deliberately narrow a specific source.
         visible_sources = visible_mcp_source_ids(authority.user_id, {t.get("source_id") for t in rows})
         rows = [t for t in rows if t.get("source_id") in visible_sources]
+    if authority.driven_by_non_owner:
+        personal = {s["id"] for s in mcp_sources_repo().list_all() if uses_personal_login(s)}
+        rows = [t for t in rows if t.get("source_id") not in personal]
     allowed_sources = connection_scope_ids(authority)
     if allowed_sources is None:
         return rows
@@ -398,7 +402,9 @@ async def invoke_passthrough_tool(
     # stored credential, else the forward would connect anonymously and degrade
     # to an opaque upstream auth error.
     try:
-        enforce_per_user_credential(source, authority.user_id, agent_id=agent_id)
+        enforce_per_user_credential(
+            source, authority.user_id, agent_id=agent_id, driven_by_non_owner=authority.driven_by_non_owner
+        )
     except PerUserCredentialMissing as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 

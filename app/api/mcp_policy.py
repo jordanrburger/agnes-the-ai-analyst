@@ -146,6 +146,7 @@ class CallerAuthority:
     #: ``user_id`` (co-session: several owners, none authoritative) fails
     #: closed everywhere.
     restricted: bool = False
+    driven_by_non_owner: bool = False
 
 
 def caller_authority(caller: Any) -> CallerAuthority:
@@ -167,6 +168,7 @@ def caller_authority(caller: Any) -> CallerAuthority:
                 is_admin=False,
                 agent_id=caller.agent_id,
                 restricted=True,
+                driven_by_non_owner=not caller.caller_user_id or caller.caller_user_id != caller.owner_user_id,
             )
         # Co-session: no single owner whose per-user MCP credentials or tool
         # grants could stand in for the session. Fail closed.
@@ -471,6 +473,23 @@ class PerUserCredentialMissing(Exception):
         super().__init__(msg)
 
 
+class OwnerLoginNotLent(PerUserCredentialMissing):
+    def __init__(self, source_label: str, source_id: str):
+        self.source_label = source_label
+        self.source_id = source_id
+        Exception.__init__(
+            self,
+            f"{source_label} signs in with the agent owner's personal login, "
+            "which is not available to people the agent is shared with.",
+        )
+
+
+def uses_personal_login(source: Dict[str, Any]) -> bool:
+    return (source.get("scope") or "shared").lower() == "per_user" or (
+        source.get("auth_method") or ""
+    ).lower() == "oauth"
+
+
 def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
     """True iff the caller's ``mcp_user_oauth_tokens`` row is absent, OR
     present but expired with no refresh token to renew it at call time
@@ -519,6 +538,8 @@ def enforce_per_user_credential(
     source: Dict[str, Any],
     caller_user_id: Optional[str],
     agent_id: Optional[str] = None,
+    *,
+    driven_by_non_owner: bool = False,
 ) -> None:
     """Fail closed when a ``per_user`` source lacks the caller's own credential.
 
@@ -548,6 +569,8 @@ def enforce_per_user_credential(
     client resolves those only through the caller's OAuth token, so an agent
     credential there would pass the gate and then not be sent.
     """
+    if driven_by_non_owner and uses_personal_login(source):
+        raise OwnerLoginNotLent(source_label=source.get("name") or source["id"], source_id=source["id"])
     if (source.get("scope") or "shared").lower() != "per_user":
         return
     if not caller_user_id:

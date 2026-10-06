@@ -171,9 +171,9 @@ everything under **Data & resources** as something the people you share it
 with may get answers from.
 
 The same goes for **Capabilities**: when someone chats with an agent you
-shared, its connections reach the tools you may use there. On a system you
-signed in to yourself, those tools act with your login, so a tool that changes
-data there changes it as you.
+shared, its connections reach the tools you may use there — except a
+connection that signs in with your personal login. Those stay yours: the
+people you share the agent with neither see nor use them.
 
 ## Agent memory
 
