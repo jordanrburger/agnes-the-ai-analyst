@@ -63,11 +63,11 @@ _PROJECTED_TABLES = (
 _DUPLICATE_SUMMARIES_SQL = """
 with candidates as (
     select session_file, session_id as match_key from usage_session_summary
-    where regexp_replace(session_file, '^.*/', '') <> 'chat-' || session_id || '.jsonl'
+    where regexp_replace(session_file, '^.*/', '') is distinct from 'chat-' || session_id || '.jsonl'
     union all
     select session_file, regexp_replace(regexp_replace(session_file, '^.*/', ''), '\\.jsonl$', '')
     from usage_session_summary
-    where regexp_replace(session_file, '^.*/', '') <> 'chat-' || session_id || '.jsonl'
+    where regexp_replace(session_file, '^.*/', '') is distinct from 'chat-' || session_id || '.jsonl'
 )
 select count(distinct s.id) from client_sessions s
 join candidates c on c.match_key = s.client_session_id

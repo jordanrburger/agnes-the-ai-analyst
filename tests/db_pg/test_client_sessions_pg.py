@@ -947,3 +947,15 @@ def test_two_summaries_matching_one_store_session_count_once(repo, pg_engine_wit
                 {"k": key, "s": sid},
             )
     assert repo.ingest_status()["duplicate_summaries"] == 1
+
+
+def test_a_summary_matches_by_file_stem_alone(repo, pg_engine_with_schema):
+    repo.append(_turn("stem"), source="telemetry", received_at=T0)
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into usage_session_summary (session_file, session_id, username, processor_version) "
+                "values ('u1/stem.jsonl', 'unrelated', 'a@x', 13)"
+            )
+        )
+    assert repo.ingest_status()["duplicate_summaries"] == 1
