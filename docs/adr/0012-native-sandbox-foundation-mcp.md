@@ -27,13 +27,16 @@ The forwarded request runs as the chat's own user, with the identity the
 `agnes-api` replay already gives it (`scope=chat`, stack data surface): a
 scope-limited agent session or an all-`'all'` agent whose session user is not
 its owner runs as the live `AgentPrincipal`, a co-session is refused. One
-thing differs from the kai path: every `require_admin` route is closed to the
-brokered token. The native broker has never replayed an admin mutation for a
-sandbox, whoever the user is; the tools call REST directly and would
-otherwise reach those routes under an admin's own identity, with the
-`admin_*` family behind them. The closure is a claim on the minted token that
-`require_admin` reads, so it covers every route that depends on it, not a list
-of tool names.
+thing differs from the kai path: the brokered token carries no admin
+authority at all. The native broker has never replayed an admin mutation for
+a sandbox, whoever the user is; the tools call REST directly and would
+otherwise reach admin-gated routes, admin checks inside ordinary routes, and
+the Admin group's god-mode on grants under an admin's own identity. The
+closure is a claim on the minted token. A middleware reads it at the start of
+every request that carries the token and narrows the two choke points every
+admin check is built from, `is_user_admin` and `elevation_paused`, for that
+token's subject only, the same way a read-only view-as narrows them.
+`require_admin` also refuses the claim directly.
 
 ## Considered Options
 
@@ -69,7 +72,9 @@ of tool names.
 - A docker agent sees most tools twice, as `mcp__agnes__<tool>` and
   `mcp__agnes-foundation__<tool>`. The stdio copy is the older and stays; the
   duplication is not removed here.
-- An `admin_*` tool in a docker chat answers `403 Admin access required` for an
-  admin too. An admin acts through the web UI or the CLI outside the sandbox.
+- An admin's docker chat agent acts as a non-admin: `admin_*` tools answer
+  `403 Admin access required`, `whoami` reports no admin, and resources reach
+  it only through the admin's other groups' grants. An admin acts through the
+  web UI or the CLI outside the sandbox.
 - The wallet's reported transport (`X-Agnes-Transport`) labels this client
   `native`, as it does the runner's own wallet tools.

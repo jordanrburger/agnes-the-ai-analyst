@@ -647,3 +647,42 @@ def test_an_admin_gate_that_cannot_be_resolved_reads_as_closed():
     assert _admin_gate_is_closed(lambda: False) is False
     assert _admin_gate_is_closed(lambda: True) is True
     assert _admin_gate_is_closed(_boom) is True
+
+
+def test_the_brokered_token_reads_as_no_admin_anywhere_not_only_on_require_admin_routes(seeded_app):
+    from app.api import kai as kai_mod
+
+    client = seeded_app["client"]
+    own = client.get("/api/me", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}).json()
+    assert own["is_admin"] is True
+
+    token = kai_mod._mint_mcp_access_token(_native_session("admin@test.com"), native_sandbox=True)
+    me = client.get("/api/me", headers={"Authorization": f"Bearer {token}"}).json()
+    assert me["is_admin"] is False
+    assert me["admin_elevated"] is False
+
+
+def test_the_admin_closure_is_subject_scoped_and_ends_with_the_request(seeded_app):
+    from app.auth.access import is_user_admin
+    from app.auth.admin_gate import close_for_request, reset_for_request
+    from app.auth.elevation import elevation_paused
+    from src.repositories import users_repo
+
+    admin_id = users_repo().get_by_email("admin@test.com")["id"]
+    other_id = users_repo().get_by_email("analyst@test.com")["id"]
+    assert is_user_admin(admin_id) is True
+    token = close_for_request(admin_id)
+    try:
+        assert is_user_admin(admin_id) is False
+        assert elevation_paused(admin_id) is True
+        assert elevation_paused(other_id) is False
+    finally:
+        reset_for_request(token)
+    assert is_user_admin(admin_id) is True
+
+
+def test_a_token_without_the_claim_leaves_the_admin_gate_open(seeded_app):
+    from app.middleware.admin_gate_closed import _closed_subject
+
+    assert _closed_subject(seeded_app["admin_token"]) is None
+    assert _closed_subject("not-a-jwt") is None

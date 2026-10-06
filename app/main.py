@@ -3069,6 +3069,10 @@ def create_app() -> FastAPI:
 
     app.add_middleware(ViewAsReadOnlyMiddleware)
 
+    from app.middleware.admin_gate_closed import AdminGateClosedMiddleware
+
+    app.add_middleware(AdminGateClosedMiddleware)
+
     # Refuse an oversized Artifacts write body before it is buffered (the
     # `max_html_bytes` check only runs after the JSON is parsed).
     from app.middleware.artifacts_body_limit import ArtifactsBodyLimitMiddleware

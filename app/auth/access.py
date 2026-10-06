@@ -188,9 +188,10 @@ def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None
     asked about somebody ELSE (an admin page listing who is an admin) still
     gets its true answer.
     """
+    from app.auth.admin_gate import is_admin_closed_subject
     from app.auth.view_as import is_narrowed_subject
 
-    if is_narrowed_subject(user_id):
+    if is_narrowed_subject(user_id) or is_admin_closed_subject(user_id):
         return False
     admin_id = _get_group_id_by_name(SYSTEM_ADMIN_GROUP, conn=conn)
     if admin_id is None:
