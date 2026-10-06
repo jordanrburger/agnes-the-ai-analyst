@@ -102,7 +102,7 @@ def test_behaviour_flags():
         "issue_resolve": False,
     }
     for name, read_only in expect_read_only.items():
-        assert tools[name].annotations.readOnlyHint is read_only, name
+        assert tools[name].annotations.read_only_hint is read_only, name
 
 
 # ---------------------------------------------------------------------------

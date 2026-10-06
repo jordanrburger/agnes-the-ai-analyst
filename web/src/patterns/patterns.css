@@ -113,7 +113,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 6px;
+  margin-bottom: 16px;
   font-size: 13px;
   font-weight: 600;
   color: var(--ds-text-secondary);
@@ -123,6 +123,34 @@
 .page-header--plain .page-header__back:hover {
   color: var(--ds-primary);
   text-decoration: underline;
+}
+
+.page-header--plain .page-header__eyebrow {
+  margin-bottom: 6px;
+}
+
+.page-header--plain .page-header__subtitle {
+  margin-top: 8px;
+}
+
+.detail-page > .page-header--plain {
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--ds-border);
+}
+
+.index-page .data-table tbody td {
+  vertical-align: middle;
+}
+
+.index-page .data-table .index-page__name {
+  color: var(--ds-primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.index-page .data-table .index-page__name:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .detail-page__cols {

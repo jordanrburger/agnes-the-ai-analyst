@@ -360,3 +360,34 @@ def test_every_note_counts_when_all_fit(active_notes):
 def test_the_count_asks_for_the_right_agents_notes(active_notes):
     um._notes_a_new_conversation_would_load("agent-42")
     assert active_notes.asked == ["agent-42"]
+
+
+def test_the_memories_page_is_visible_only_with_memory_on_and_chat_access(monkeypatch):
+    import app.auth.access as access
+    import app.chat.user_memory as um_mod
+
+    user = {"id": "u1", "email": "a@example.com"}
+    monkeypatch.setattr(um_mod, "chat_user_memory_available", lambda: True)
+    monkeypatch.setattr(access, "can_access", lambda user_id, rtype, rid, conn=None: rtype == "chat")
+    assert um_mod.user_memory_page_visible(user) is True
+
+    monkeypatch.setattr(access, "can_access", lambda user_id, rtype, rid, conn=None: False)
+    assert um_mod.user_memory_page_visible(user) is False
+
+    monkeypatch.setattr(access, "can_access", lambda user_id, rtype, rid, conn=None: True)
+    monkeypatch.setattr(um_mod, "chat_user_memory_available", lambda: False)
+    assert um_mod.user_memory_page_visible(user) is False
+    assert um_mod.user_memory_page_visible(None) is False
+
+
+def test_the_memories_page_resyncs_groups_like_the_chat_does_and_the_menu_does_not(monkeypatch):
+    import app.auth.access as access
+    import app.chat.user_memory as um_mod
+
+    user = {"id": "u1", "email": "a@example.com"}
+    monkeypatch.setattr(um_mod, "chat_user_memory_available", lambda: True)
+    monkeypatch.setattr(access, "can_access", lambda user_id, rtype, rid, conn=None: False)
+    monkeypatch.setattr(access, "has_resource_access", lambda u, rtype, rid: True)
+
+    assert um_mod.user_memory_page_visible(user) is True
+    assert um_mod.user_memory_page_visible(user, resync=False) is False

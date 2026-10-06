@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo } from 'react'
-import { dataAppsApi } from '../features/data-apps-index/api'
-import { dataAppColumns } from '../features/data-apps-index/columns'
-import { IndexPage } from '../patterns'
+import { dataAppsApi } from '../../features/data-apps-index/api'
+import { dataAppColumns } from '../../features/data-apps-index/columns'
+import { IndexPage } from '../../patterns'
 
 const SUBTITLE =
   'Hosted web apps deployed from a git repo, plus linked apps running elsewhere (e.g. Keboola). ' +
@@ -29,7 +29,7 @@ const NO_APPS_MESSAGE = (
   </>
 )
 
-export const Route = createFileRoute('/apps')({
+export const Route = createFileRoute('/apps/')({
   component: DataAppsIndexRoute,
 })
 

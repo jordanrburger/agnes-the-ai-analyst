@@ -20,9 +20,9 @@ from __future__ import annotations
 
 from typing import Optional
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
-mcp = FastMCP(
+mcp = MCPServer(
     "mock-crm",
     instructions=(
         "Mock CRM MCP server for Universal MCP POC. "
