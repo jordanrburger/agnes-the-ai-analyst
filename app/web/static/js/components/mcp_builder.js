@@ -152,6 +152,25 @@
 
   /* ── Server calls ──────────────────────────────────────────────────── */
 
+  var CHECK_REASONS = [
+    [/\b401\b|unauthori[sz]ed/i, 'The server rejected the credentials (401 Unauthorized).'],
+    [/\b403\b|forbidden/i, 'The server refused access (403 Forbidden).'],
+    [/\b404\b|not found/i, 'The server has nothing at that address (404 Not Found). Check the URL.'],
+    [/nodename nor servname|name or service not known|getaddrinfo|temporary failure in name resolution/i,
+      'That host name does not resolve. Check the URL for typos.'],
+    [/ConnectError|connection refused|ConnectTimeout|timed out/i,
+      'Could not reach the server. Check the URL and that the server is running.'],
+  ];
+
+  function checkFailure(raw) {
+    if (!raw) return 'Could not reach the server.';
+    var detail = String(raw).replace(/^introspect_failed:\s*/, '');
+    for (var i = 0; i < CHECK_REASONS.length; i++) {
+      if (CHECK_REASONS[i][0].test(detail)) return CHECK_REASONS[i][1] + ' (' + detail + ')';
+    }
+    return detail;
+  }
+
   function readJson(r) {
     return r.json().catch(function () { return {}; }).then(function (j) {
       if (!r.ok) {
@@ -491,7 +510,7 @@
           draft.name = toIdentifier(String(draft.url).replace(/^https?:\/\//, '').split('/')[0]);
         }
       })
-      .catch(function (e) { checkErr = e.message || 'Could not reach the server.'; })
+      .catch(function (e) { checkErr = checkFailure(e.message); })
       .then(function () { checking = false; render(); });
   }
 
