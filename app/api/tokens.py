@@ -7,10 +7,10 @@ from typing import Optional, List
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
-from app.auth.dependencies import require_session_token, get_current_user, _get_db
+from app.auth.dependencies import require_session_token, require_person_credential, get_current_user, _get_db
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import TELEMETRY_SCOPE
 
@@ -42,6 +42,10 @@ class CreateTokenRequest(BaseModel):
     # (catalog/query follow the owner's stack even for admins; the value is
     # inert for non-admins, whose read surface is stack-scoped regardless).
     surface: str = "all"
+
+
+class CreateTelemetryTokenRequest(BaseModel):
+    device: str = Field(min_length=1, max_length=60, pattern=r"^[ -~]+$")
 
 
 class CreateTokenResponse(BaseModel):
@@ -206,6 +210,32 @@ async def create_token(
         "token.create",
         result.id,
         {"name": payload.name, "scope": payload.scope, "surface": payload.surface},
+    )
+    return result
+
+
+@router.post("/telemetry", response_model=CreateTokenResponse, status_code=201)
+async def create_telemetry_token(
+    payload: CreateTelemetryTokenRequest,
+    user: dict = Depends(require_person_credential),
+):
+    name = f"telemetry \u00b7 {payload.device.strip()}"
+    repo = access_token_repo()
+    replaced = 0
+    for row in repo.list_for_user(user["id"], include_revoked=False):
+        if row["name"] == name:
+            repo.revoke(row["id"])
+            replaced += 1
+    result = mint_pat(
+        user["id"],
+        user["email"],
+        CreateTokenRequest(name=name, scope=TELEMETRY_SCOPE, expires_in_days=None),
+    )
+    log_safe(
+        user_id=user["id"],
+        action="token.create",
+        resource=f"token:{result.id}",
+        params={"name": name, "scope": TELEMETRY_SCOPE, "replaced": replaced},
     )
     return result
 

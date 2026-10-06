@@ -5729,6 +5729,19 @@ the `403` as "skip the `.env`", and the connector-gws skill falls back to
 its interactive setup. `POST /cli/auth/rescope-surface` applies the same
 rule.
 
+### `POST /auth/tokens/telemetry` — telemetry-only token
+
+`POST /auth/tokens/telemetry` with `{"device": "<1-60 printable characters>"}`
+mints a `telemetry`-scoped personal access token for the caller and returns
+`201` with the usual token response (`expires_at` is `null`; the token is shown
+once). The scope reaches only the OTLP ingest endpoints, so a leaked copy
+cannot read data. Minting again for the same device revokes the earlier active
+token named `telemetry · <device>`. Only a signed-in person's own session or
+personal access token may call it: a telemetry token, a service account or any
+other credential gets `401`/`403`. Audited as `token.create` with
+`{name, scope: "telemetry", replaced}`. CLI: `agnes telemetry enable`; no MCP
+tool by design, since minting a credential is never MCP-exposed.
+
 ### `/api/data-apps` — Hosted data apps control plane
 
 Control-plane REST for hosted user web apps (`data_apps` registry, v96) — a
