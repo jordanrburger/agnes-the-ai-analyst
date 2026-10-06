@@ -281,6 +281,11 @@
   background: var(--ds-surface);
 }
 
+.fbar-exclusive-cards__opt[data-state='off']:not(:disabled):hover {
+  border-color: color-mix(in srgb, var(--ds-primary) 50%, var(--ds-border));
+  background: color-mix(in srgb, var(--ds-primary) 5%, var(--ds-surface));
+}
+
 .fbar-exclusive-cards__opt[data-state='on'] {
   border-color: var(--ds-primary);
   background: color-mix(in srgb, var(--ds-primary) 10%, var(--ds-surface));
