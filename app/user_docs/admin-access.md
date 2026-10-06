@@ -165,6 +165,11 @@ agnes admin table-policy preview <table> --as alice@example.com
 
 `--requirement required` is **Automatic**. Leave it out for **Optional**.
 
+Run these from your own terminal. Your chat agent works without admin
+rights: it can read admin lists such as `agnes admin group list` or
+`agnes admin grant list`, but it cannot make admin changes, and it sees data
+only through the grants of your other groups.
+
 ## Best practices
 
 - **Grant to groups, not people.** Even for one person, create a group
