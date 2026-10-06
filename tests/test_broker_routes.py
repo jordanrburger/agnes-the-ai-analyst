@@ -313,6 +313,32 @@ def test_admin_read_route_replayed_for_admin(broker_app, e2e_env):
     assert r2.status_code == 200, r2.text
 
 
+def test_admin_identity_replays_with_admin_closed_outside_admin_reads(broker_app, e2e_env):
+    tok = _seed_admin_session("broker_admin_closed@test.com", "broker_admin_closed1")
+
+    r = _replay_via_broker(broker_app, tok, "GET", "/api/me")
+    assert r.status_code == 200, r.text
+    assert r.json()["is_admin"] is False
+
+    r2 = _replay_via_broker(broker_app, tok, "GET", "/api/users")
+    assert r2.status_code == 200, r2.text
+
+
+def test_identity_jwt_carries_the_admin_closure_unless_opened(broker_app, e2e_env):
+    from app.api.broker import _mint_identity_jwt
+    from app.auth.jwt import verify_token
+    from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+
+    conn = get_system_db()
+    UserRepository(conn).create(id="broker_claim1", email="broker_claim@test.com", name="Claim User")
+    conn.close()
+    session = chat_session_repo().create_session(user_email="broker_claim@test.com", surface=Surface.WEB)
+
+    assert verify_token(_mint_identity_jwt(session.id)).get(ADMIN_GATE_CLOSED_CLAIM) is True
+    opened = verify_token(_mint_identity_jwt(session.id, admin_gate_closed=False))
+    assert ADMIN_GATE_CLOSED_CLAIM not in opened
+
+
 def test_admin_read_route_still_requires_admin_downstream(broker_app, e2e_env):
     """The broker adds no privilege on the read path: a NON-admin identity's
     GET replay reaches the route and gets the route's own require_admin 403
