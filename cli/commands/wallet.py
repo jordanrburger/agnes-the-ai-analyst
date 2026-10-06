@@ -145,7 +145,7 @@ def _already_applied(body: dict[str, Any], current: dict) -> bool:
     ):
         return False
     if "expires_in_days" in body:
-        expires = datetime.fromisoformat(str(current["expires_at"]).replace("Z", "+00:00"))
+        expires = datetime.fromisoformat(str(current["expires_at"]))
         wanted_at = datetime.now(UTC) + timedelta(days=body["expires_in_days"])
         if abs(expires - wanted_at) > timedelta(hours=1):
             return False
