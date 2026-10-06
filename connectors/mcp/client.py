@@ -900,13 +900,6 @@ async def _open_session(
 ) -> AsyncIterator[ClientSession]:
     """Open an MCP session for the given source row (see mcp_sources schema).
 
-    Routes to one of three SDK transports based on ``source['transport']``:
-
-    * ``stdio`` — ``mcp.client.stdio.stdio_client`` with the command/args.
-    * ``http``  — ``mcp.client.streamable_http.streamable_http_client``
-      (MCP 2025-03-26+; the recommended transport for new servers).
-    * ``sse``   — ``mcp.client.sse.sse_client`` (legacy HTTP+SSE).
-
     ``caller_user_id`` is propagated through to the secret lookup so
     sources with ``scope='per_user'`` resolve the analyst's own token.
     """

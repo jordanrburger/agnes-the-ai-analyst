@@ -280,7 +280,7 @@ def passthrough_annotations(mutating: Any) -> ToolAnnotations:
     so the two surfaces cannot drift.
     """
     is_mutating = bool(mutating)
-    return ToolAnnotations(readOnlyHint=not is_mutating, destructiveHint=is_mutating)
+    return ToolAnnotations(read_only_hint=not is_mutating, destructive_hint=is_mutating)
 
 
 _FALLBACK_OWNED: weakref.WeakKeyDictionary[Any, set[str]] = weakref.WeakKeyDictionary()
@@ -503,6 +503,10 @@ def _chat_session_hidden_tool_names(caller_may_remember_fn: Optional[Callable[[]
     return set(CHAT_SESSION_TOOL_NAMES)
 
 
+_TOOLS_LIST_FILTER_ATTR = "_agnes_tools_list_filter"
+_UNAUDITED_CALL_TOOL_ATTR = "_agnes_unaudited_call_tool"
+
+
 def install_grant_filtered_list_tools(
     mcp_instance: MCPServer,
     caller_id_fn: Optional[Callable[[], Optional[str]]] = None,
@@ -535,8 +539,6 @@ def install_grant_filtered_list_tools(
     to the empty set and the *entire* known universe is dropped (never the
     unfiltered list). If ``passthrough_names`` is omitted we snapshot it once
     here at install time.
-
-    Call this AFTER ``register_passthrough_tools``.
     """
     base_list_tools = mcp_instance.list_tools
 
@@ -604,6 +606,10 @@ def install_grant_filtered_list_tools(
             return result
         return result.model_copy(update={"tools": _visible(result.tools)})
 
+    previous_filter = mcp_instance.__dict__.get(_TOOLS_LIST_FILTER_ATTR)
+    if previous_filter in mcp_instance.middleware:
+        mcp_instance.middleware.remove(previous_filter)
+    mcp_instance.__dict__[_TOOLS_LIST_FILTER_ATTR] = _filter_tools_list_response
     mcp_instance.middleware.append(_filter_tools_list_response)
     return _filtered_list_tools
 
@@ -614,14 +620,6 @@ def install_tool_call_audit(
 ) -> Callable[..., Any]:
     """Wrap every ``tools/call`` request with one ``mcp.tool_call`` audit
     row (F2c — audit-full-coverage plan, Task 5).
-
-    Wraps the server's ``call_tool`` — the ONE dispatch point every tool invocation (foundation or
-    passthrough) passes through on BOTH transports (SSE:
-    ``app/api/mcp_http.py``, Streamable-HTTP: ``app/api/mcp_streamable.py``),
-    so this is the single place a wrapper belongs instead of instrumenting
-    ~80 individual tool bodies. Call once per transport, right after
-    ``register_passthrough_tools``/``install_grant_filtered_list_tools`` —
-    the exact call sites are each transport's ``_register_dynamic_tools``.
 
     Emits ``params={"tool": name, "args_hash": hash_args(arguments)}`` —
     never the raw arguments, which may carry SQL text, filter values, or
@@ -649,7 +647,7 @@ def install_tool_call_audit(
     writing one under ``user_id=None``, matching the fallback middleware's
     own unauthenticated-skip rule (Task 2).
     """
-    base_call_tool = mcp_instance.call_tool
+    base_call_tool = mcp_instance.__dict__.setdefault(_UNAUDITED_CALL_TOOL_ATTR, mcp_instance.call_tool)
 
     async def _audited_call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
         from src.audit_context import set_client_kind

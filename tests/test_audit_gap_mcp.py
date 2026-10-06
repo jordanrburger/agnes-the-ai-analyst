@@ -97,6 +97,38 @@ def test_tool_call_dispatch_wrapper_logs_one_row(seeded_app):
     assert row["duration_ms"] is not None and row["duration_ms"] >= 15, row["duration_ms"]
 
 
+def test_installing_the_audit_twice_still_writes_one_row_per_call(seeded_app):
+    from mcp.server.mcpserver import MCPServer
+
+    from app.api.mcp.tools_generator import install_tool_call_audit
+    from src.repositories import audit_repo
+
+    mcp = MCPServer("test-dispatch-twice", instructions="t")
+
+    @mcp.tool()
+    async def echo(x: int) -> int:
+        return x
+
+    install_tool_call_audit(mcp, caller_id_fn=lambda: "audit-gap-twice")
+    install_tool_call_audit(mcp, caller_id_fn=lambda: "audit-gap-twice")
+    asyncio.run(mcp.call_tool("echo", {"x": 1}))
+
+    rows, _ = audit_repo().query(action="mcp.tool_call", user_id="audit-gap-twice", limit=5)
+    assert len(rows) == 1
+
+
+def test_installing_the_tools_list_filter_twice_keeps_one_filter(seeded_app):
+    from mcp.server.mcpserver import MCPServer
+
+    from app.api.mcp.tools_generator import install_grant_filtered_list_tools
+
+    mcp = MCPServer("test-list-filter-twice", instructions="t")
+    before = len(mcp.middleware)
+    install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: None, passthrough_names=[])
+    install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: None, passthrough_names=[])
+    assert len(mcp.middleware) == before + 1
+
+
 def test_tool_call_dispatch_wrapper_times_and_marks_a_failing_tool(seeded_app):
     """A tool that raises still leaves its row — after the call, with the
     measured duration and an ``error`` result — and the exception propagates

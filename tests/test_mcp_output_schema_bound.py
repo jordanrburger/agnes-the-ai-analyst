@@ -56,9 +56,6 @@ _ORDINARY = {
 
 @pytest.fixture(autouse=True, scope="module")
 def _the_sdk_still_calls_the_hook_we_override():
-    """`BoundedClientSession` is dead code the day the SDK stops calling `validate_tool_result` from
-    `call_tool` (or renames what it caches), and the hostile tests below would then evaluate their
-    schemas in THIS process, for minutes. Say so before any of them runs."""
     from mcp import ClientSession
 
     wired = "self.validate_tool_result(" in inspect.getsource(ClientSession.call_tool)
