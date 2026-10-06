@@ -50,6 +50,8 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
   {
     id: 'transport',
     header: 'Transport',
+    className: 'mcp-col-transport',
+    headClassName: 'mcp-col-transport',
     cell: (s) => (
       <span className={'transport-pill transport-' + (s.transport || 'stdio')}>
         {s.transport || 'stdio'}

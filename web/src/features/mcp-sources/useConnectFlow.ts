@@ -34,7 +34,9 @@ const SERVER_CONFIG_LINK: ErrorLink = {
   href: '/admin/server-config',
 }
 
-export type Notify = (message: string, kind: 'success' | 'error') => void
+export type NoticeKind = 'success' | 'warning' | 'error'
+
+export type Notify = (message: string, kind: NoticeKind) => void
 
 export interface ConnectFlowDeps {
   client: McpSourcesApi
@@ -48,18 +50,30 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 const withoutTrailingDot = (text: string) => text.replace(/[.\s]+$/, '')
 
-function unfinishedNotice(phase: ConnectPhase): string | null {
+function unfinishedNotice(phase: ConnectPhase): { text: string; kind: NoticeKind } | null {
   if (phase.kind === 'curation') {
-    return `${phase.entry.name} was added with no tools turned on. Open it from the list to choose tools.`
+    return {
+      text: `${phase.entry.name} was added with no tools turned on. Open it from the list to choose tools.`,
+      kind: 'warning',
+    }
   }
   if (phase.kind === 'grant') {
-    return `${phase.entry.name} is connected, but no group can use it yet. Open it from the list to give access.`
+    return {
+      text: `${phase.entry.name} is connected, but no group can use it yet. Open it from the list to give access.`,
+      kind: 'warning',
+    }
   }
   if (phase.kind === 'oauth-done') {
-    return `${phase.entry.name} is set up. Each person connects their own account.`
+    return {
+      text: `${phase.entry.name} is set up. Each person connects their own account.`,
+      kind: 'success',
+    }
   }
   if (phase.kind === 'form' || phase.kind === 'oauth-manual') {
-    return `${phase.entry.name} was added but can't connect yet. Open it from the list to finish setting it up, or remove it.`
+    return {
+      text: `${phase.entry.name} was added but can't connect yet. Open it from the list to finish setting it up, or remove it.`,
+      kind: 'warning',
+    }
   }
   return null
 }
@@ -162,7 +176,7 @@ export function useConnectFlow({ client, brand, notify, onChanged, onClose }: Co
         }
       } else {
         const notice = unfinishedNotice(from)
-        if (notice) notify(notice, 'success')
+        if (notice) notify(notice.text, notice.kind)
       }
       await onChanged()
     },
