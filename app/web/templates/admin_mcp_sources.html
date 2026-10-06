@@ -169,6 +169,7 @@ function renderSources() {
       : (s.url ? esc(s.url) : "<span style='color:var(--ds-text-muted)'>—</span>");
     const enabled = s.enabled !== false;
     const toolCount = (typeof s.tool_count === "number") ? s.tool_count : 0;
+    const status = sourceStatus(s, enabled, toolCount);
     tr.innerHTML = `
       <td>
         <a class="mcp-name" href="/admin/mcp-sources/${encodeURIComponent(s.id)}">${esc(s.name || s.id)}</a>
@@ -177,7 +178,7 @@ function renderSources() {
       <td><span class="mcp-endpoint" title="${esc(s.url || s.command || "")}">${endpoint}</span></td>
       <td>${toolCount > 0 ? `<span class="tool-count">${toolCount}</span>` : `<span style="color:var(--ds-text-muted)">0</span>`}</td>
       <td>
-        <span class="status-pill ${enabled ? "status-enabled" : "status-disabled"}">${enabled ? "Enabled" : "Disabled"}</span>
+        <span class="status-pill status-${status.tone}">${status.label}</span>
         ${s.has_vault_secret ? `<span class="secret-pill" title="A vault-stored secret is set for this source">vault</span>` : ""}
       </td>
       <td>
@@ -190,6 +191,16 @@ function renderSources() {
     `;
     tbody.appendChild(tr);
   }
+}
+
+function sourceStatus(s, enabled, toolCount) {
+  if (!enabled) return { label: "Disabled", tone: "disabled" };
+  if (s.url_policy_verdict && s.url_policy_verdict.verdict === "would_refuse") return { label: "Error", tone: "error" };
+  const auth = (s.auth_method || "").toLowerCase();
+  if (auth === "bearer" && !s.has_vault_secret) return { label: "Needs auth", tone: "warning" };
+  if (toolCount > 0) return { label: "Connected", tone: "enabled" };
+  if (auth === "oauth") return { label: "Needs auth", tone: "warning" };
+  return { label: "Needs setup", tone: "info" };
 }
 
 document.getElementById("mcp-search").addEventListener("input", (e) => {

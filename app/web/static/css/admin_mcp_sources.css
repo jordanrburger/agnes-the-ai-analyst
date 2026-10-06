@@ -40,6 +40,9 @@
   }
   .status-enabled  { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
   .status-disabled { background: var(--ds-surface-dim);      color: var(--ds-text-secondary); }
+  .status-warning  { background: var(--ds-accent-warn-bg);    color: var(--ds-accent-warn-ink); }
+  .status-info     { background: var(--ds-accent-info-bg);    color: var(--ds-accent-info-ink); }
+  .status-error    { background: var(--ds-accent-danger-bg);  color: var(--ds-accent-danger-ink); }
 
   .secret-pill {
     display: inline-block; padding: 2px 8px; border-radius: 999px;
