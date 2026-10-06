@@ -47,9 +47,13 @@ async function finish(fx: ConnectEffects, message: string) {
   await fx.onChanged()
 }
 
-export async function leave(fx: ConnectEffects, state: ConnectState, closePanel: boolean) {
+export async function leave(
+  fx: ConnectEffects,
+  state: ConnectState,
+  closePanel: boolean,
+  discard: boolean,
+) {
   const { sourceId: id, phase: from } = state
-  const discard = isAbandonable(state)
   fx.reset()
   if (closePanel) fx.onClose()
   if (id === null) return
@@ -74,17 +78,17 @@ export async function dismiss(fx: ConnectEffects, state: ConnectState) {
     fx.dispatch({ type: 'leaving', leaving: true })
     return
   }
-  await leave(fx, state, true)
+  await leave(fx, state, true, isAbandonable(state))
 }
 
 export async function discard(fx: ConnectEffects, state: ConnectState) {
   if (state.busy) return
-  await leave(fx, state, true)
+  await leave(fx, state, true, isAbandonable(state))
 }
 
 export async function settle(fx: ConnectEffects, state: ConnectState) {
   if (state.phase.kind === 'browse' && state.sourceId === null) return
-  await leave(fx, state, false)
+  await leave(fx, state, false, false)
 }
 
 async function createSource(

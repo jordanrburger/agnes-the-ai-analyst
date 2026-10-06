@@ -884,7 +884,7 @@ describe('closing the panel', () => {
     expect(client.introspect).not.toHaveBeenCalled()
   })
 
-  it('treats leaving through the address bar like any other way out', async () => {
+  it('keeps a half-made source when the panel is closed from the address bar, and says it is unfinished', async () => {
     const detail = {
       manual_client: true,
       message: 'oauth_discovery_failed: no registration_endpoint',
@@ -894,13 +894,20 @@ describe('closing the panel', () => {
         throw new ApiError(JSON.stringify(detail), 502, [], detail)
       }),
     })
-    const { setOpen } = mount(client)
+    const { notify, onChanged, setOpen } = mount(client)
     await openForm('Linear')
     await click('Set up sign-in')
     await screen.findByText('Linear: enter OAuth client details')
 
     setOpen(false)
-    await waitFor(() => expect(client.remove).toHaveBeenCalledWith('new-id'))
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith(
+        expect.stringContaining("Linear was added but can't connect yet"),
+        'success',
+      ),
+    )
+    expect(client.remove).not.toHaveBeenCalled()
+    expect(onChanged).toHaveBeenCalled()
     setOpen(true)
     expect(await screen.findByRole('button', { name: 'Connect Linear' })).toBeInTheDocument()
   })

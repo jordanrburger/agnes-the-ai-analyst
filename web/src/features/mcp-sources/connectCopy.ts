@@ -96,5 +96,8 @@ export function unfinishedNotice(phase: ConnectPhase): string | null {
     return `${phase.entry.name} is connected, but no group can use it yet. Open it from the list to give access.`
   }
   if (phase.kind === 'oauth-done') return setUpNotice(phase.entry.name)
+  if (phase.kind === 'form' || phase.kind === 'oauth-manual') {
+    return `${phase.entry.name} was added but can't connect yet. Open it from the list to finish setting it up, or remove it.`
+  }
   return null
 }

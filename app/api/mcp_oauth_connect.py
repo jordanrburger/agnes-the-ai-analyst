@@ -258,7 +258,7 @@ async def oauth_connect_callback(
     if state:
         try:
             _peek = verify_connect_state(state)
-            early_origin, early_source_id = _peek["origin"], _peek["source_id"]
+            early_origin, early_source_id = _return_origin(_peek["origin"], user), _peek["source_id"]
         except ConnectStateInvalid:
             pass
 
@@ -287,7 +287,7 @@ async def oauth_connect_callback(
         logger.info("mcp oauth callback state invalid: %s", exc)
         return _err_redirect("state_invalid", origin=early_origin, source_id=early_source_id)
 
-    origin = state_data["origin"]
+    origin = _return_origin(state_data["origin"], user)
 
     # Single-use: a second callback for the same nonce (replay, or a user
     # who double-clicks "authorize") gets None and a generic error.
@@ -390,6 +390,14 @@ async def oauth_connect_callback(
     if origin == "admin":
         return RedirectResponse(url=f"/admin/mcp-sources/{quote(source_id)}?connected=1", status_code=303)
     return RedirectResponse(url=f"/me/connections?connected={quote(source_id)}", status_code=303)
+
+
+def _return_origin(origin: str, user: dict) -> str:
+    from app.auth.access import is_admin_session
+
+    if origin == "admin" and not is_admin_session(user):
+        return "connections"
+    return origin
 
 
 @router.delete("/sources/{source_id}/oauth/connection", status_code=204)
