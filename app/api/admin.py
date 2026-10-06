@@ -430,6 +430,42 @@ def _validate_ai_section(sections: dict[str, dict[str, Any]]) -> None:
     )
 
 
+def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:
+    server = sections.get("server")
+    if not isinstance(server, dict) or "public_url" not in server:
+        return
+    value = server.get("public_url")
+    if not isinstance(value, str) or not value.strip():
+        return
+    if not _is_public_origin(value.strip()):
+        raise HTTPException(
+            status_code=422,
+            detail="server.public_url must be this instance's origin: http:// or https://, a host and an "
+            "optional port, with no path, query, fragment or user info (e.g. https://data.acme.com), "
+            "or empty to unset",
+        )
+
+
+def _is_public_origin(value: str) -> bool:
+    try:
+        parsed = _urlparse(value)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme in ("http", "https")
+        and bool(host)
+        and port != 0
+        and parsed.username is None
+        and parsed.password is None
+        and parsed.path in ("", "/")
+        and not parsed.params
+        and not parsed.query
+        and not parsed.fragment
+    )
+
+
 def _refuse_ambiguous_model_regions(before: dict, sections: dict[str, dict[str, Any]]) -> None:
     patch_ai = sections.get("ai")
     patch_vertex = patch_ai.get("vertex") if isinstance(patch_ai, dict) else None
@@ -4697,7 +4733,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         # Cosmetic only; rarely missing.
     },
     "server": {
-        # TLS / hostname knobs are mostly env-side; nothing to surface here.
+        "public_url": {
+            "kind": "string",
+            "hint": (
+                "Absolute base URL of this instance (e.g. https://data.acme.com). "
+                "Needed for the MCP catalog's OAuth 'Connect' flow to build a "
+                "redirect_uri, Slack deep links, and artifact/data-app links where "
+                "there is no inbound request to derive the host from. Empty → those "
+                "degrade to a root-relative path or fail with a named 409, per surface."
+            ),
+        },
     },
     "auth": {
         "allowed_domain": {
@@ -6597,6 +6642,8 @@ def update_server_config(
     _validate_endpoint_locks_in_patch(request.sections)
     _validate_ai_section(request.sections)
     _validate_ai_vertex_model_regions(request.sections)
+
+    _validate_server_section(request.sections)
 
     # SSRF protection — same gate the /configure wizard applies to
     # keboola_url, but here it covers any URL-bearing field reachable via

@@ -8,7 +8,10 @@ export interface SidePanelProps {
   subtitle?: ReactNode
   children: ReactNode
   footer?: ReactNode
+  size?: 'default' | 'wide'
 }
+
+const WIDE_STYLE = { width: 'min(46rem, 100vw)' } as const
 
 function spaPortalContainer(): HTMLElement | undefined {
   if (typeof document === 'undefined') return undefined
@@ -21,6 +24,7 @@ export function SidePanel({
   subtitle,
   children,
   footer,
+  size = 'default',
 }: SidePanelProps) {
   const openerRef = useRef<HTMLElement | null>(null)
   const wasOpenRef = useRef(open)
@@ -35,6 +39,7 @@ export function SidePanel({
       <Sheet.Content
         side="right"
         container={spaPortalContainer()}
+        style={size === 'wide' ? WIDE_STYLE : undefined}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           openerRef.current?.focus()
