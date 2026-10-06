@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -294,3 +296,107 @@ def test_a_second_quarantine_never_overwrites_the_first(tmp_path, monkeypatch):
     assert first != second
     assert (tmp_path / first / "adhoc.parquet").read_bytes() == b"first"
     assert (tmp_path / second / "adhoc.parquet").read_bytes() == b"second"
+
+
+def _package_manifest(entry: dict) -> dict:
+    manifest = _without_new_keys(_manifest(passthrough=False))
+    manifest["tables"]["mat"].update({"hash": "h_mat_rebuilt", "stored_withheld": True})
+    manifest["withheld_stored"] = ["bq.fin.mat", "mat"]
+    manifest["data_packages"] = [{"slug": "fin", "tables": [entry]}]
+    return manifest
+
+
+def _seed_package_copy(workspace) -> dict:
+    data_dir = workspace / ".claude" / "data"
+    shared = data_dir / "_shared" / "bq.fin.mat.parquet"
+    ref = data_dir / "fin" / "mat.parquet"
+    shared.parent.mkdir(parents=True)
+    ref.parent.mkdir(parents=True)
+    shared.write_bytes(PARQUET)
+    ref.write_bytes(PARQUET)
+    row = {
+        "table_id": "bq.fin.mat",
+        "md5": "h_mat",
+        "shared_path": str(shared),
+        "ref_path": str(ref),
+        "strategy": "copy",
+    }
+    (workspace / ".claude" / "sync_state.json").write_text(json.dumps({"data_packages": {"fin": {"mat": row}}}))
+    return row
+
+
+def test_a_withheld_package_table_is_not_fetched_and_its_typed_copy_stays_tracked(tmp_path, monkeypatch):
+    row = _seed_package_copy(tmp_path)
+    entry = {
+        "id": "bq.fin.mat",
+        "name": "mat",
+        "hash": "h_mat_rebuilt",
+        "md5": "h_mat_rebuilt",
+        "query_mode": "materialized",
+        "server_only": False,
+        "stored_withheld": True,
+    }
+    state = {"manifest": _package_manifest(entry), "refused": ["bq.fin.mat"]}
+    _serve(monkeypatch, state)
+
+    result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+    assert not any("bq.fin.mat" in path for path in state.get("downloads", []))
+    assert result.errors == []
+    assert result.stack_sync.data_packages.errors == []
+    assert Path(row["shared_path"]).read_bytes() == PARQUET
+    assert Path(row["ref_path"]).read_bytes() == PARQUET
+    stack_state = json.loads((tmp_path / ".claude" / "sync_state.json").read_text())
+    assert stack_state["data_packages"]["fin"]["mat"] == row
+
+
+def test_a_passthrough_id_equal_to_another_tables_name_keeps_that_tables_copy(tmp_path, monkeypatch):
+    _seed_local_copies(tmp_path)
+    manifest = _manifest(passthrough=False)
+    manifest["tables"]["bq_orders"] = {
+        "hash": "",
+        "rows": 0,
+        "size_bytes": 0,
+        "query_mode": "remote",
+        "server_only": False,
+        "source_passthrough": True,
+    }
+    manifest["source_passthrough"] = {"bigquery": ["kb_orders", "bq_orders"]}
+    snap_dir = tmp_path / "user" / "snapshots"
+    _snapshot(snap_dir, "bq_slice", "bq_orders")
+    _serve(monkeypatch, {"manifest": manifest})
+
+    result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+    assert (tmp_path / "server" / "parquet" / "kb_orders.parquet").exists()
+    assert "kb_orders" in get_sync_state(workspace=tmp_path).get("tables", {})
+    assert read_meta(snap_dir, "kb_slice") is not None
+    assert read_meta(snap_dir, "bq_slice") is None
+    assert "kb_orders" not in result.passthrough_removed
+    assert "kb_slice" not in result.passthrough_removed
+
+
+def test_a_snapshot_replaced_while_another_process_holds_the_lock_is_kept(tmp_path, monkeypatch):
+    import contextlib
+
+    from cli.lib import pull
+
+    snap_dir = tmp_path / "user" / "snapshots"
+    _snapshot(snap_dir, "report", "ue")
+    real_lock = pull.snapshot_lock
+
+    @contextlib.contextmanager
+    def _lock_after_a_concurrent_replace(path):
+        if read_meta(snap_dir, "report").table_id == "ue":
+            _snapshot(snap_dir, "report", "kb_orders")
+        with real_lock(path):
+            yield
+
+    monkeypatch.setattr(pull, "snapshot_lock", _lock_after_a_concurrent_replace)
+    _serve(monkeypatch, {"manifest": _passthrough_ue_manifest()})
+
+    result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+    assert read_meta(snap_dir, "report").table_id == "kb_orders"
+    assert (snap_dir / "report.parquet").exists()
+    assert "report" not in result.passthrough_removed

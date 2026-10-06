@@ -1,46 +1,4 @@
 --------------------------- MODULE StoredResultsPull ---------------------------
-(***************************************************************************)
-(* A materialized (service) BigQuery table M whose SQL reads base table b, *)
-(* the read-time stored-result gate, the manifest and `agnes pull` on one  *)
-(* analyst laptop.                                                         *)
-(*                                                                         *)
-(* Action -> code                                                          *)
-(*   MatStart    app/api/sync.py _run_materialized_pass (no record is      *)
-(*               cleared any more), then extractor.py materialize_query:   *)
-(*               assert_service_statement refuses when b reads as          *)
-(*               passthrough; a refused or failed run keeps the record    *)
-(*   MatPublish  extractor.py: lineage.before_publish writes old U new     *)
-(*               (stored_results.MaterializedLineage; a failed write       *)
-(*               aborts), then atomic_publish_finalize, both under the     *)
-(*               table's materialize lock. With no earlier record the      *)
-(*               union is no record (_record_union(None, new) is None):    *)
-(*               the old parquet's lineage is unknown, so it stays         *)
-(*               withheld until MatRecord                                  *)
-(*   MatRecord   lineage.after_publish narrows the record to new (a failed *)
-(*               write keeps old U new: over-withholds)                    *)
-(*   MatFail     BigQuery error, timeout, in-flight skip                   *)
-(*   Served      stored_results.materialized_verdict: gate inactive ->     *)
-(*               serve; else serve iff the record names no passthrough     *)
-(*               base                                                      *)
-(*   Pull        server: sync.py _bigquery_passthrough_marks and           *)
-(*               _bigquery_stored_marks mark source_passthrough only for   *)
-(*               a table whose copy holds passthrough data, a withheld one *)
-(*               stored_withheld; an unreadable mode                       *)
-(*               (EnforcementUnresolvable) or a failed table section       *)
-(*               answers 503 and the client                                *)
-(*               reconciles nothing. client: cli/lib/pull.py               *)
-(*               _remove_passthrough_local_copies deletes marked copies,   *)
-(*               moves unattributed snapshots aside on the first pull that *)
-(*               sees a passthrough table (_quarantine_snapshots), and     *)
-(*               latches bigquery_passthrough_seen                         *)
-(*   CreateX     the analyst makes a --from-query snapshot of another      *)
-(*               source (Snowflake, Databricks, Keboola): never BigQuery   *)
-(*                                                                         *)
-(* Fixed (the code now): ClearBeforeRun, FailClosedManifest,               *)
-(* DeleteOnWithheld = FALSE; RecordBeforePublish, SeenLatch = TRUE.        *)
-(* Before the fix: the opposite of each (the EXPECT configurations).       *)
-(* UserSeesPassthrough is the analyst's view, not a code switch.           *)
-(***************************************************************************)
 EXTENDS Naturals
 
 CONSTANTS ClearBeforeRun, RecordBeforePublish, FailClosedManifest,
@@ -132,18 +90,10 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
-\* Confidentiality: M is never served while its base reads as passthrough.
 StoredSafe == Served => ~ptBase
-\* Availability: once M has had a lineage record, a built M over a
-\* service-only base is always served. Before the first record (the first
-\* run after deploy, or one whose narrowing write failed) it is withheld.
 HealthyServed == (built /\ ~ptBase /\ everRecorded) => Served
-\* The unconditional form, which the code does not give (first-run window).
 HealthyServedAlways == (built /\ ~ptBase) => Served
-\* A pull never deletes the local copy of a table holding no passthrough data.
 NoSpuriousLocalDelete == ~spuriousDelete
-\* Unattributed snapshots are purged only when the user really sees passthrough.
 NoPurgeWithoutPassthrough == ~purgeWithoutPt
-\* The one-off purge of unattributed snapshots happens at most once.
 NoRepeatPurge == ~repeatPurge
 ===============================================================================

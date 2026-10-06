@@ -2329,18 +2329,22 @@ class ManifestUnavailable(Exception):
 def _quarantine_snapshots(snap_dir: Path, names: list[str]) -> tuple[list[str], str | None]:
     if not names:
         return [], None
+    with snapshot_lock(snap_dir):
+        return _move_to_quarantine(snap_dir, names)
+
+
+def _move_to_quarantine(snap_dir: Path, names: list[str]) -> tuple[list[str], str | None]:
     target: Path | None = None
     moved: list[str] = []
-    with snapshot_lock(snap_dir):
-        for name in names:
-            files = [p for p in (snap_dir / f"{name}.parquet", snap_dir / f"{name}.meta.json") if p.exists()]
-            if not files:
-                continue
-            if target is None:
-                target = _new_quarantine_dir(snap_dir / PASSTHROUGH_QUARANTINE_DIR)
-            for path in files:
-                shutil.move(str(path), str(target / path.name))
-            moved.append(name)
+    for name in names:
+        files = [p for p in (snap_dir / f"{name}.parquet", snap_dir / f"{name}.meta.json") if p.exists()]
+        if not files:
+            continue
+        if target is None:
+            target = _new_quarantine_dir(snap_dir / PASSTHROUGH_QUARANTINE_DIR)
+        for path in files:
+            shutil.move(str(path), str(target / path.name))
+        moved.append(name)
     if target is None:
         return [], None
     return moved, str(target.relative_to(snap_dir.parent.parent))
@@ -2373,12 +2377,15 @@ def _remove_passthrough_local_copies(
     local_state["bigquery_passthrough_seen"] = seen_before or bool(keys)
     if not keys:
         return [], [], None
-    keys.update(tid for tid, info in server_tables.items() if info.get("source_passthrough"))
+    stems = {tid for tid, info in server_tables.items() if info.get("source_passthrough")}
+    passthrough_ids, other_ids = _manifest_passthrough_split(manifest)
+    other_ids.update(tid for tid in server_tables if tid not in stems)
+    snapshot_keys = (keys | stems | passthrough_ids) - other_ids
     removed: set[str] = set()
     if parquet_dir.exists():
         for path in list(parquet_dir.iterdir()):
             stem = path.stem if path.is_file() and path.suffix == ".parquet" else path.name
-            if stem not in keys or stem.startswith(".staging-"):
+            if stem not in stems or stem.startswith(".staging-"):
                 continue
             if path.is_dir():
                 shutil.rmtree(path, ignore_errors=True)
@@ -2386,24 +2393,34 @@ def _remove_passthrough_local_copies(
                 path.unlink(missing_ok=True)
             local_tables.pop(stem, None)
             removed.add(stem)
+    if not snap_dir.exists():
+        return sorted(removed), [], None
     known = set(server_tables) | _manifest_table_keys(manifest)
-    doomed: list[str] = []
-    untraceable: list[str] = []
-    for meta in list_snapshots(snap_dir):
-        if meta.table_id in keys or meta.policy_table_id in keys:
-            doomed.append(meta.name)
-        elif first_passthrough_pull and meta.table_id not in known:
-            untraceable.append(meta.name)
-    if doomed:
-        from cli.snapshot_meta import delete_snapshot
+    from cli.snapshot_meta import delete_snapshot
 
-        with snapshot_lock(snap_dir):
-            for name in doomed:
-                if delete_snapshot(snap_dir, name):
-                    removed.add(name)
-    moved, quarantine = _quarantine_snapshots(snap_dir, sorted(untraceable))
+    with snapshot_lock(snap_dir):
+        untraceable: list[str] = []
+        for meta in list_snapshots(snap_dir):
+            if meta.table_id in snapshot_keys or meta.policy_table_id in snapshot_keys:
+                if delete_snapshot(snap_dir, meta.name):
+                    removed.add(meta.name)
+            elif first_passthrough_pull and meta.table_id not in known:
+                untraceable.append(meta.name)
+        moved, quarantine = _move_to_quarantine(snap_dir, sorted(untraceable))
     removed.update(moved)
     return sorted(removed), sorted(moved), quarantine
+
+
+def _manifest_passthrough_split(manifest: dict) -> tuple[set[str], set[str]]:
+    passthrough: set[str] = set()
+    other: set[str] = set()
+    entries = list(manifest.get("direct_tables") or [])
+    for pkg in manifest.get("data_packages") or []:
+        entries.extend(pkg.get("tables") or [])
+    for entry in entries:
+        keys = {str(entry[k]) for k in ("id", "name") if entry.get(k)}
+        (passthrough if entry.get("source_passthrough") else other).update(keys)
+    return passthrough, other
 
 
 def _manifest_table_keys(manifest: dict) -> set[str]:

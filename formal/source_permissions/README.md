@@ -86,8 +86,31 @@ code.
 
 A materialized table built under the service account from one BigQuery base
 table, the read-time stored-result gate, the manifest and `agnes pull` on one
-laptop that also holds a snapshot of another source. The header maps each
-action to the code.
+laptop that also holds a snapshot of another source.
+
+| Action | Code |
+|---|---|
+| `MatStart` | `app/api/sync.py::_run_materialized_pass` (no record is cleared any more), then `connectors/bigquery/extractor.py::materialize_query`: `assert_service_statement` refuses when the base reads as passthrough; a refused or failed run keeps the record |
+| `MatPublish` | `extractor.py`: `lineage.before_publish` writes old ∪ new (`src/source_access/stored_results.py::MaterializedLineage`; a failed write aborts), then `atomic_publish_finalize`, both under the table's materialize lock. With no earlier record the union is no record (`_record_union(None, new) is None`): the old parquet's lineage is unknown, so it stays withheld until `MatRecord` |
+| `MatRecord` | `lineage.after_publish` narrows the record to new (a failed write keeps old ∪ new: over-withholds) |
+| `MatFail` | a BigQuery error, a timeout, an in-flight skip |
+| `Served` | `stored_results.materialized_verdict`: gate inactive → serve; else serve iff the record names no passthrough base |
+| `Pull` | server: `app/api/sync.py::_bigquery_passthrough_marks` and `_bigquery_stored_marks` mark `source_passthrough` only for a table whose copy holds passthrough data, a withheld one `stored_withheld`; an unreadable mode (`EnforcementUnresolvable`) or a failed table section answers 503 and the client reconciles nothing. Client: `cli/lib/pull.py::_remove_passthrough_local_copies` deletes the marked copies (a flat parquet by its manifest key, a snapshot by its source id, classified and acted on under one `snapshot_lock`), moves unattributed snapshots aside on the first pull that sees a passthrough table, and latches `bigquery_passthrough_seen`; `cli/lib/pull_sync.py::_server_table_skip` neither fetches nor prunes a `stored_withheld` typed copy |
+| `CreateX` | the analyst makes a `--from-query` snapshot of another source (Snowflake, Databricks, Keboola), never BigQuery |
+
+The fixed code is `ClearBeforeRun`, `FailClosedManifest`, `DeleteOnWithheld`
+= `FALSE` and `RecordBeforePublish`, `SeenLatch` = `TRUE`; the `EXPECT`
+configurations set the pre-fix opposite of each. `UserSeesPassthrough` is the
+analyst's view, not a code switch.
+
+| Invariant | Meaning |
+|---|---|
+| `StoredSafe` | the table is never served while its base reads as passthrough |
+| `HealthyServed` | once the table has had a lineage record, a built table over a service-only base is always served; before the first record (the first run after deploy, or one whose narrowing write failed) it is withheld |
+| `HealthyServedAlways` | the unconditional form, which the code does not give (the first-run window) |
+| `NoSpuriousLocalDelete` | a pull never deletes the local copy of a table holding no passthrough data |
+| `NoPurgeWithoutPassthrough` | unattributed snapshots are purged only when the analyst really sees passthrough |
+| `NoRepeatPurge` | the one-off purge of unattributed snapshots happens at most once |
 
 | Config | Verdict | What it pins |
 |---|---|---|

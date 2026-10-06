@@ -11,7 +11,8 @@
   `passthrough_quarantine`. A `materialized` table withheld only for lack of
   a lineage record, or whose record cannot be read, is marked
   `stored_withheld` (`withheld_stored` at the top level) and not
-  `server_only`: pull stops downloading it and keeps the local copy, and an
+  `server_only`: pull stops downloading it, in a data package or direct
+  table too, and keeps the local copy, and an
   older CLI keeps it too (its download is refused and the pull exits
   non-zero until the CLI updates).
 - **`GET /api/sync/manifest` answers `503 manifest_unavailable`** (with
