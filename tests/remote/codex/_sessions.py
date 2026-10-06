@@ -5,6 +5,7 @@ import json
 import time
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -241,3 +242,35 @@ def global_enable(driver, seconds: float = 120):
         if LOCK_BUSY not in done.stdout + done.stderr or time.monotonic() >= deadline:
             return done
         time.sleep(5)
+
+
+DEAD_PROXY = "http://127.0.0.1:9"
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]", "::1")
+PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
+
+
+def go_offline(driver, base_url: str) -> None:
+    if (urlsplit(base_url).hostname or "").lower() in LOCAL_HOSTS:
+        pytest.skip(f"{base_url} is a local address; an outage cannot be simulated with a dead proxy")
+    for name in PROXY_VARS:
+        driver.env[name] = DEAD_PROXY
+    driver.env["NO_PROXY"] = driver.env["no_proxy"] = "127.0.0.1,localhost"
+
+
+def swap_token(driver, pat: str) -> None:
+    token = driver.home / ".config" / "agnes" / "token.json"
+    data = json.loads(token.read_text(encoding="utf-8"))
+    data["access_token"] = pat
+    token.write_text(json.dumps(data), encoding="utf-8")
+
+
+def mint_pat(seeder, persona_key: str, name: str) -> tuple[str, str]:
+    try:
+        session = seeder.client(persona_key, credential="session")
+    except Exception as exc:  # noqa: BLE001
+        pytest.skip(f"persona {persona_key} has no web session to mint a throwaway PAT: {exc}")
+    response = session.post("/auth/tokens", json={"name": name, "expires_in_days": 1})
+    if response.status_code != 201:
+        pytest.skip(f"could not mint a throwaway PAT for {persona_key}: HTTP {response.status_code}")
+    body = response.json()
+    return body["token"], body["id"]
