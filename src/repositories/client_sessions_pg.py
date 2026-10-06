@@ -53,14 +53,26 @@ _ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key
 VERIFIED_SOURCES = frozenset({"token", "upload"})
 CLAIMED_SOURCES = frozenset({"management", "client"})
 ASSIGNED_SOURCES = frozenset({"admin"})
-_PROJECTED_TABLES = ("usage_turns", "usage_events", "usage_session_summary")
-_DUPLICATE_SUMMARIES_SQL = (
-    "select count(*) from client_sessions s where exists (select 1 from usage_session_summary u "
-    "where u.session_file is distinct from s.legacy_key "
-    "and regexp_replace(u.session_file, '^.*/', '') is distinct from 'chat-' || u.session_id || '.jsonl' "
-    "and (u.session_id = s.client_session_id "
-    "or regexp_replace(u.session_file, '^.*/', '') = s.client_session_id || '.jsonl'))"
+_PROJECTED_TABLES = (
+    "usage_turns",
+    "usage_events",
+    "usage_session_summary",
+    "session_annotations",
+    "session_processor_state",
 )
+_DUPLICATE_SUMMARIES_SQL = """
+with candidates as (
+    select session_file, session_id as match_key from usage_session_summary
+    where regexp_replace(session_file, '^.*/', '') <> 'chat-' || session_id || '.jsonl'
+    union all
+    select session_file, regexp_replace(regexp_replace(session_file, '^.*/', ''), '\\.jsonl$', '')
+    from usage_session_summary
+    where regexp_replace(session_file, '^.*/', '') <> 'chat-' || session_id || '.jsonl'
+)
+select count(distinct s.id) from client_sessions s
+join candidates c on c.match_key = s.client_session_id
+where c.session_file is distinct from s.legacy_key
+"""
 
 
 @dataclass(frozen=True)

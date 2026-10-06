@@ -785,6 +785,13 @@ def _projected(engine, key: str) -> None:
             ),
             {"k": key},
         )
+        conn.execute(sa.text("insert into session_annotations (session_file) values (:k)"), {"k": key})
+        conn.execute(
+            sa.text(
+                "insert into session_processor_state (processor_name, session_file, username) values ('p', :k, 'a@x')"
+            ),
+            {"k": key},
+        )
         conn.execute(
             sa.text("insert into usage_turns (id, session_file, turn_uuid) values (:i, :k, 't1')"),
             {"i": f"turn-{key}", "k": key},
@@ -802,7 +809,13 @@ def _projected_count(engine, key: str) -> int:
     with engine.connect() as conn:
         return sum(
             conn.execute(sa.text(f"select count(*) from {t} where session_file = :k"), {"k": key}).scalar_one()
-            for t in ("usage_session_summary", "usage_turns", "usage_events")
+            for t in (
+                "usage_session_summary",
+                "usage_turns",
+                "usage_events",
+                "session_annotations",
+                "session_processor_state",
+            )
         )
 
 
@@ -858,8 +871,8 @@ def test_prune_deletes_the_projected_rows_of_the_sessions_it_removes(repo, pg_en
     _projected(pg_engine_with_schema, "u1/upload.jsonl")
     assert repo.prune_sessions(1, now=T0) == 1
     assert _projected_count(pg_engine_with_schema, "telemetry/dead.jsonl") == 0
-    assert _projected_count(pg_engine_with_schema, "telemetry/live.jsonl") == 3
-    assert _projected_count(pg_engine_with_schema, "u1/upload.jsonl") == 3
+    assert _projected_count(pg_engine_with_schema, "telemetry/live.jsonl") == 5
+    assert _projected_count(pg_engine_with_schema, "u1/upload.jsonl") == 5
 
 
 def test_purge_owner_deletes_the_projected_rows_of_the_owners_sessions(repo, pg_engine_with_schema):
@@ -874,7 +887,7 @@ def test_purge_owner_deletes_the_projected_rows_of_the_owners_sessions(repo, pg_
         _projected(pg_engine_with_schema, f"telemetry/{name}.jsonl")
     assert repo.purge_owner("u-gone") == 1
     assert _projected_count(pg_engine_with_schema, "telemetry/p1.jsonl") == 0
-    assert _projected_count(pg_engine_with_schema, "telemetry/p2.jsonl") == 3
+    assert _projected_count(pg_engine_with_schema, "telemetry/p2.jsonl") == 5
 
 
 def test_ingest_status_counts_a_session_that_also_has_an_uploaded_summary(repo, pg_engine_with_schema):
@@ -918,3 +931,19 @@ def test_search_content_returns_the_first_matching_event_per_session(repo):
     assert repo.search_content(["telemetry/q1.jsonl"], "DON") == {"telemetry/q1.jsonl": ("response", "done")}
     assert repo.search_content(["telemetry/q1.jsonl"], "50%_") == {}
     assert repo.search_content([], "done") == {}
+    assert repo.search_content(["telemetry/q1.jsonl"], "%") == {}
+    assert repo.search_content(["telemetry/q1.jsonl"], "_") == {}
+
+
+def test_two_summaries_matching_one_store_session_count_once(repo, pg_engine_with_schema):
+    repo.append(_turn("twice"), source="telemetry", received_at=T0)
+    with pg_engine_with_schema.begin() as conn:
+        for key, sid in (("u1/twice.jsonl", "other"), ("u2/x.jsonl", "twice")):
+            conn.execute(
+                sa.text(
+                    "insert into usage_session_summary (session_file, session_id, username, processor_version) "
+                    "values (:k, :s, 'a@x', 13)"
+                ),
+                {"k": key, "s": sid},
+            )
+    assert repo.ingest_status()["duplicate_summaries"] == 1
