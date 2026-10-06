@@ -15,6 +15,13 @@ const innerHtml = {
   message: 'Render JSX; untrusted HTML goes through the server-side sanitiser, never innerHTML.',
 }
 
+const lowContrastBadge = {
+  selector:
+    "JSXOpeningElement[name.name='Badge'] > JSXAttribute[name.name='color'][value.value='gray']",
+  message:
+    'Badge color="gray" puts white text on #7c8594 (3.7:1, below WCAG AA 4.5:1); use "gray-inverse" for a neutral label, or "gray-darker" for a solid one.',
+}
+
 const designSystemInstead = {
   select: 'field.SelectField or MultiComboboxField',
   input: 'TextInput, field.CheckboxField or field.SwitchField',
@@ -79,15 +86,17 @@ export default defineConfig([
   },
   {
     files: ['src/routes/**/*.tsx', 'src/patterns/**/*.tsx', 'src/features/**/*.tsx'],
-    rules: { 'no-restricted-syntax': ['error', innerHtml] },
+    rules: { 'no-restricted-syntax': ['error', innerHtml, lowContrastBadge] },
   },
   {
     files: ['src/routes/**/*.{ts,tsx}', 'src/features/**/*.{ts,tsx}'],
     ignores: ['**/*.test.{ts,tsx}', ...nativeElementFiles],
-    rules: { 'no-restricted-syntax': ['error', innerHtml, ...nativeElements, ...pageCss] },
+    rules: {
+      'no-restricted-syntax': ['error', innerHtml, lowContrastBadge, ...nativeElements, ...pageCss],
+    },
   },
   {
     files: nativeElementFiles,
-    rules: { 'no-restricted-syntax': ['error', innerHtml, ...pageCss] },
+    rules: { 'no-restricted-syntax': ['error', innerHtml, lowContrastBadge, ...pageCss] },
   },
 ])
