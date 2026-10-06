@@ -125,7 +125,7 @@ def chromium():
     pw.stop()
 
 
-def test_the_browser_probe_reports_only_outermost_unclipped_offenders(chromium) -> None:
+def test_the_browser_probe_reports_unclipped_offenders_and_descendants_reaching_further(chromium) -> None:
     context = chromium.new_context(viewport=PHONE)
     try:
         page = context.new_page()
