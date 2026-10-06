@@ -337,6 +337,10 @@ _Avoid_: Impersonation, user mode, pass-through
 A person's own credential for a data source, granted through the source's consent screen and held by Agnes to read on that person's behalf under Passthrough. A person connects, reconnects and disconnects it themselves.
 _Avoid_: User token, personal token (that is a personal access token), source login
 
+**Session Origin**:
+The kind of credential that started a chat conversation, or later drove it: a person, a person's own token, a schedule, an agent API key, a channel-wide Slack thread, or someone other than its starter. It only ever moves toward refused, and decides whether Passthrough reads may run in the conversation.
+_Avoid_: Session source, channel
+
 ## Agent Wallet
 
 **Agent Wallet**:
@@ -402,6 +406,14 @@ _Avoid_: Success, result, delivery status
 **Wallet Reconciliation**:
 Proving the Agent Wallet's ledger against the chain for a period: opening balance plus deposits, minus settled and unexplained outflows, plus or minus adjustments, gives the closing balance, dated by the chain and compared with the balance the chain reports.
 _Avoid_: Balance check, audit
+
+**Checked Through**:
+The chain time of the last block Wallet Reconciliation has read. Wallet Reconciliation is current only while both this and the last run are recent; a run that read some blocks but is still behind the chain is not current.
+_Avoid_: Last scanned, synced until
+
+**Scan Failure**:
+Why the latest Wallet Reconciliation run could not finish, as a stable code (the provider refused the query range, the provider is too limited to keep up, the provider is unavailable, no provider is configured, or an internal error), never the provider's own message. It stays set until a run finishes and keeps the time of the first failure in a row.
+_Avoid_: RPC error, sync error
 
 **Unreconciled Difference**:
 The chain balance minus the ledger balance, given only while Wallet Reconciliation is current; pending purchases and deposits not read yet make it non-zero without any money being lost.

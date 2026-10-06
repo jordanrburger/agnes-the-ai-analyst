@@ -57,6 +57,16 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/source-credentials": (
+        "source_user_credentials_repo() is PG-only (0184_source_user_credentials, source-native "
+        "permissions Phase 1, A3 ratchet) -- DuckDB has no implementation to resolve; see "
+        "src/repositories/source_user_credentials_pg.py"
+    ),
+    "GET /api/source-credentials/callback": (
+        "the Google connect callback consumes a source_oauth_flows row (PG-only, "
+        "0184_source_user_credentials, A3 ratchet); the gate resolves before the missing "
+        "code/state is reported, so DuckDB answers 501 where Postgres redirects to the banner"
+    ),
     "GET /api/notifications": "reads `notifications`, a PG-only table (0210_notifications, A3 ratchet)",
     "GET /api/notifications/unread-count": "reads `notifications`, a PG-only table (0210_notifications, A3 ratchet)",
     "GET /api/admin/telemetry/ingest": (

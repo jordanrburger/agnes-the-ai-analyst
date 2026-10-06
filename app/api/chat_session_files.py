@@ -107,6 +107,7 @@ from src.audit_helpers import log_safe
 from src.images.thumbnail import AnimatedImage, ImageTooLarge, ThumbnailError, make_thumbnail
 from src.object_store import object_store
 from src.repositories import agent_artifacts_repo
+from src.source_access import session_audience
 
 logger = logging.getLogger(__name__)
 
@@ -643,7 +644,7 @@ def _owned_session_and_row_or_404(request: Request, chat_id: str, user: object) 
     if repo is None:
         raise HTTPException(status_code=503, detail={"kind": "chat_disabled"})
     s = repo.get_session(chat_id)
-    if s is None or s.user_email != user["email"]:
+    if s is None or s.user_email != user["email"] or session_audience.hidden_under_view_as(s, user):
         raise HTTPException(status_code=404)
     return user, s
 

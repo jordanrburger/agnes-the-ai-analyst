@@ -154,7 +154,9 @@ def dry_run_of(job: Any) -> DryRun:
 
 
 def _is_service_access(bq: Any) -> bool:
-    return bq is not None
+    from connectors.bigquery.delegated import UserBqAccess
+
+    return not isinstance(bq, UserBqAccess)
 
 
 def service_dry_run(

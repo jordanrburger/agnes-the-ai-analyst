@@ -29,6 +29,7 @@ class FakeObjectStore:
         self.put_file_calls: List[Tuple[str, str, str]] = []
         self.put_bytes_calls: List[Tuple[str, bytes, str]] = []
         self.presign_calls: List[Tuple[str, int]] = []
+        self.deleted_keys: List[str] = []
         # Failure injection — set before exercising the target code path.
         self.fail_head_md5 = False
         self.fail_put_file = False
@@ -65,3 +66,9 @@ class FakeObjectStore:
 
     def last_modified(self, key: str) -> datetime | None:
         return self.modified.get(key) if key in self.objects else None
+
+    def delete_object(self, key: str) -> None:
+        self.deleted_keys.append(key)
+        self.objects.pop(key, None)
+        self.metadata.pop(key, None)
+        self.modified.pop(key, None)

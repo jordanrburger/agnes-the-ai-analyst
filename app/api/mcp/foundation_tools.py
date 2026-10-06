@@ -658,6 +658,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # task 7). Triple-surface with GET /api/me + `agnes whoami` (top-level
     # alias of `agnes auth whoami`).
     "whoami",
+    "source_credentials_status",
     # Unified Library — read/write parity with `agnes library list|show|
     # add|remove` and GET/POST/DELETE /api/library* (spec §5.1-§5.2,
     # desktop/web IA parity task 13). `stack_browse`/`marketplace_search`
@@ -2036,7 +2037,11 @@ def register_foundation_tools(
         (a subset of pending, not an addition); `chain`: `balance_usd`, `error`
         and `observed_at` (a separate live read, null when unknown);
         `reconciliation`: `status`, `checked_at`, `cursor_block`,
-        `halted_reason`; `settled_today_usd`/`settled_month_usd` by
+        `halted_reason`, `checked_through` (time of the last block read),
+        `failure` (why the last scan failed: `provider_refused_range`,
+        `provider_capacity_insufficient`, `provider_unavailable`,
+        `not_configured` or `other`; null after a successful scan) and
+        `failed_at`; `settled_today_usd`/`settled_month_usd` by
         reservation date (`period_basis`), `timezone` UTC; `last_deposit`;
         `low_balance_threshold_usd`; `action_items` (live conditions, then
         every unresolved notice of a condition or an investigation, any age)
@@ -2149,7 +2154,10 @@ def register_foundation_tools(
         `reconciled_through` reaches its end; until then its figures are "to
         date"); `recorded_basis_entries` counts entries dated only by when
         they were recorded. `current` is the position now with its own
-        `as_of`, the reconciliation lag and the last reconciled block.
+        `as_of`, the reconciliation lag and the last reconciled block, with
+        `checked_through` (time of that block), `scan_failure` (why the last
+        scan failed, a short code, null after a successful scan) and
+        `scan_failed_at`.
         `unreconciled_difference_usd` (chain minus ledger) is null unless
         reconciliation is current, with the reason in
         `unreconciled_difference_unknown_reason`; pending purchases and
@@ -3915,6 +3923,29 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True)
+    async def source_credentials_status() -> dict:
+        """Whether YOUR own account is connected for each data source that reads as you.
+
+        When BigQuery runs in passthrough mode every read uses the asking
+        person's own Google credential, and a query from someone who has not
+        connected is refused with ``credential_missing``. Call this to check
+        before (or after) such a refusal.
+
+        Returns ``{"sources": [{"connection", "connected", "status",
+        "display_key", "updated_at", "required"}]}`` — ``status`` is
+        ``active`` / ``expired`` / ``not_connected``, ``display_key`` the
+        connected account's email, ``required`` whether the source refuses
+        unconnected readers. Never returns token material. To connect, the
+        person opens the ``connect_url`` from a refusal (or runs
+        ``agnes sources connect bigquery``) in their own browser; a tool
+        cannot do it for them.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/source-credentials", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return {"sources": r.json()}
 
     @tool(read_only=True)
     async def whoami() -> dict:

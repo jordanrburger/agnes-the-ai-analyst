@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { myConnectionsApi, type ConnectBanner } from '../../features/my-connections/api'
 import { authorizeHref, ConnectionCard } from '../../features/my-connections/ConnectionCard'
+import { SourceCredentialCard } from '../../features/my-connections/SourceCredentialCard'
 import { failureText } from '../../features/user-memory/format'
 import { IndexPage, Note, StateView } from '../../patterns'
 
@@ -109,7 +110,16 @@ function MyConnectionsRoute() {
     <StateView state="failed" message={'Failed to load: ' + failureText(list.error)} />
   ) : (
     <>
-      {list.data.sources.length === 0 ? (
+      {list.data.source_credentials.map((credential) => (
+        <SourceCredentialCard
+          key={credential.connection}
+          credential={credential}
+          brand={brand}
+          client={client}
+          onChanged={refresh}
+        />
+      ))}
+      {list.data.sources.length === 0 && list.data.source_credentials.length === 0 ? (
         <StateView state="empty" message={EMPTY_TEXT} />
       ) : (
         list.data.sources.map((source) => (
