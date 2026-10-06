@@ -507,6 +507,9 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.mandate.read": AuditEvent(
         "wallet.mandate.read", "read", "Spending Mandates were listed, or one was read with its usage."
     ),
+    "wallet.mandate.updated": AuditEvent(
+        "wallet.mandate.updated", "mutation", "A Spending Mandate's task, amount, cap or expiry was edited."
+    ),
     "wallet.mandate.revoke": AuditEvent("wallet.mandate.revoke", "mutation", "A Spending Mandate was revoked."),
     "wallet.overview.read": AuditEvent(
         "wallet.overview.read", "read", "The Agent Wallet overview (balance, outstanding and settled spend) was read."

@@ -1545,8 +1545,8 @@ _EXEMPT: dict[str, str] = {
         "exemption in CONTRIBUTING.md"
     ),
     "/api/v1/wallet/mandates/{mandate_id}": (
-        "Spending Mandate revoke — CLI-reachable via `agnes wallet mandate "
-        "revoke`, never MCP-exposed: spending authority; never MCP, per the "
+        "Spending Mandate edit and revoke — CLI-reachable via `agnes wallet mandate "
+        "update|revoke`, never MCP-exposed: spending authority; never MCP, per the "
         "standing 'spending-authority writes are human-only' exemption in "
         "CONTRIBUTING.md"
     ),

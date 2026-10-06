@@ -50,6 +50,15 @@ models. In short:
   key rotation on the same network and the network switch with its
   `purchases_in_flight` guard (`create_wallet`). Which of these run is chosen
   per config (`AdminOps`) to keep each run to a few minutes.
+- **Mandate edit.** `Edit(m)` models `update_mandate`
+  (`src/repositories/wallet_pg.py`): it takes the wallet, allowance and mandate
+  locks in the reservation order, is refused while a purchase on the mandate is
+  `reserved`, never sets the limit below the mandate's counted use, and raises
+  the mandate's `revision`. A request reads the revision with the mandate
+  before its intent check (`seenRev`), and the reservation refuses when the
+  revision moved (`mandate_changed`) because `reserve_purchase` is given the
+  revision the intent check used. The mandate limit is now a variable
+  (`mandLimit`), so `WithinLimits` holds across edits.
 
 ## Invariants
 
@@ -61,6 +70,7 @@ models. In short:
 | `NoUnaccountedSpend` | (d) every used nonce belongs to a purchase row, and no released purchase's nonce is used on chain |
 | `NoResendAfterFreeze` | (e) no re-send of a signed authorization is decided after a freeze, user freeze or switch-off |
 | `NoSwitchInFlight`, `SignedByLiveKey` | (f) no network switch while the live wallet has reserved or signed purchases; nothing is signed against a retired or rotated key |
+| `NoStaleIntent`, `NoEditWhileReserved` | (h) every reservation was made at the mandate revision its intent check read, and no mandate is edited while one of its purchases is reserved |
 | `NoLockCycle` | the wait-for graph over the row locks never has a cycle (deadlock freedom of the lock order) |
 | `SignedResolves` | (g) under fairness, every signed purchase eventually becomes settled or released |
 
@@ -78,6 +88,8 @@ signer-address re-check fences a reservation made under the old key.
 | `WalletPurchase__authority.cfg` | same, with user freeze, revoke, merchant block, switch off/on | clean, 9.1 M states, ~1.5 min |
 | `WalletPurchase__rotation.cfg` | same, with one key rotation or network switch | clean, 1.7 M states, ~40 s |
 | `WalletPurchase__liveness.cfg` | `SignedResolves` under fairness, no admin writers | clean, 109 k states, ~45 s |
+| `WalletPurchase__mandate_edit.cfg` | same, with one mandate edit | clean, 4.9 M states, ~40 s |
+| `WalletPurchase__edit_unfenced.cfg` | `EXPECT: violation NoStaleIntent` — an edit between the intent check and the reservation when the revision fence is off (`FencedEdit = FALSE`) | violation, as expected |
 | `WalletPurchase__pre_fix.cfg` | `EXPECT: violation NoResendAfterFreeze` — the loop before the fix | violation, as expected |
 | `WalletPurchase__resend_toctou.cfg` | `EXPECT: violation NoResendAfterFreezeStrict` — accepted limit | violation, as expected |
 

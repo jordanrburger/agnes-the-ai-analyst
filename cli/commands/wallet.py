@@ -4,6 +4,7 @@ import base64
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -11,7 +12,16 @@ from urllib.parse import quote
 import click
 import typer
 
-from cli.client import AgnesTransportError, api_delete, api_get, api_post, api_put, error_detail, error_detail_object
+from cli.client import (
+    AgnesTransportError,
+    api_delete,
+    api_get,
+    api_patch,
+    api_post,
+    api_put,
+    error_detail,
+    error_detail_object,
+)
 from cli.query_hints import purchased_access_hint
 
 wallet_app = typer.Typer(help="Agent Wallet: spending mandates for your agents (experimental)", no_args_is_help=True)
@@ -48,7 +58,7 @@ def _line(m: dict) -> str:
 def mandate_create(
     agent: str = typer.Option(..., "--agent", help="Agent id the mandate authorizes"),
     amount: str = typer.Option(..., "--amount", help="Total USD the agent may spend, e.g. 5 or 0.25"),
-    task: str = typer.Option(..., "--task", help="What the money is for"),
+    task: str = typer.Option(..., "--task", help="What is bought and from whom or why, e.g. 'Buy hourly weather data for Prague from weather.example for the flood-risk dashboard'"),
     expires_in_days: int = typer.Option(7, "--expires-in-days", min=1, help="Days until the mandate lapses"),
     period: str = typer.Option("none", "--period", help="none (one budget) or monthly (renews monthly)"),
     cap: str | None = typer.Option(None, "--cap", help="Per-purchase USD ceiling"),
@@ -105,6 +115,122 @@ def mandate_list(
         typer.echo(_line(row))
 
 
+def _own_mandate(mandate_id: str) -> dict:
+    resp = api_get(f"{_API}/mandates", params={"mandate_id": mandate_id, "limit": 1})
+    if resp.status_code != 200:
+        _fail(resp)
+    for row in resp.json():
+        if row["id"] == mandate_id:
+            return row
+    typer.echo(f"Error: no mandate {mandate_id} among yours; see `agnes wallet mandate list`.", err=True)
+    raise typer.Exit(1)
+
+
+def _current_revision(mandate_id: str) -> int:
+    return int(_own_mandate(mandate_id)["revision"])
+
+
+def _decimal(value: Any) -> Decimal | None:
+    try:
+        return None if value is None else Decimal(str(value).strip())
+    except InvalidOperation:
+        return None
+
+
+def _already_applied(body: dict[str, Any], current: dict) -> bool:
+    if "task" in body and str(body["task"]).strip() != current["task"]:
+        return False
+    if "amount_usd" in body:
+        wanted = _decimal(body["amount_usd"])
+        if wanted is None or wanted != _decimal(current["amount_usd"]):
+            return False
+    if "per_purchase_cap_usd" in body and _decimal(body["per_purchase_cap_usd"]) != _decimal(
+        current["per_purchase_cap_usd"]
+    ):
+        return False
+    if "expires_in_days" in body:
+        expires = datetime.fromisoformat(str(current["expires_at"]))
+        wanted_at = datetime.now(UTC) + timedelta(days=body["expires_in_days"])
+        if abs(expires - wanted_at) > timedelta(hours=1):
+            return False
+    return True
+
+
+def _resolve_revision_conflict(
+    mandate_id: str, body: dict[str, Any], as_json: bool, current: dict | None = None
+) -> None:
+    if current is None:
+        current = _own_mandate(mandate_id)
+    if current.get("status") != "active" or datetime.fromisoformat(str(current["expires_at"])) <= datetime.now(UTC):
+        typer.echo(f"Error: the mandate is no longer active: {_line(current)}", err=True)
+        raise typer.Exit(1)
+    if _already_applied(body, current):
+        if as_json:
+            typer.echo(json.dumps(current, indent=2))
+        else:
+            typer.echo(f"Already applied (revision {current['revision']}): {_line(current)}")
+        return
+    typer.echo(
+        f"Error (409): the mandate changed since you read it and now is at revision {current['revision']}: "
+        f"{_line(current)}\nRe-run the command to apply your change on top of it.",
+        err=True,
+    )
+    raise typer.Exit(1)
+
+
+@mandate_app.command("update")
+def mandate_update(
+    mandate_id: str = typer.Argument(..., help="Mandate id"),
+    task: str | None = typer.Option(None, "--task", help="New task: what is bought and from whom or why"),
+    amount: str | None = typer.Option(None, "--amount", help="New total USD, e.g. 8 or 0.25"),
+    cap: str | None = typer.Option(None, "--cap", help="New per-purchase USD ceiling"),
+    no_cap: bool = typer.Option(False, "--no-cap", help="Remove the per-purchase ceiling"),
+    expires_in_days: int | None = typer.Option(None, "--expires-in-days", min=1, help="Lapse this many days from now"),
+    expected_revision: int | None = typer.Option(
+        None, "--expected-revision", min=1, help="Revision you read; fetched from your mandate list when omitted"
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Edit one of your own active Spending Mandates (needs your interactive login or own full-surface PAT).
+
+    Send only what changes. A purchase already authorized when you edit is refused with `mandate_changed`
+    and the agent retries it. Refused while a purchase is being reserved (`purchase_in_flight`; retry in a
+    moment) or when the new amount is below what the mandate already used (`amount_below_usage`)."""
+    if cap is not None and no_cap:
+        typer.echo("Error: use either --cap or --no-cap, not both.", err=True)
+        raise typer.Exit(1)
+    body: dict[str, Any] = {}
+    if task is not None:
+        body["task"] = task
+    if amount is not None:
+        body["amount_usd"] = amount
+    if cap is not None:
+        body["per_purchase_cap_usd"] = cap
+    if no_cap:
+        body["per_purchase_cap_usd"] = None
+    if expires_in_days is not None:
+        body["expires_in_days"] = expires_in_days
+    if not body:
+        typer.echo("Error: nothing to change; pass --task, --amount, --cap, --no-cap or --expires-in-days.", err=True)
+        raise typer.Exit(1)
+    body["expected_revision"] = expected_revision if expected_revision is not None else _current_revision(mandate_id)
+    resp = api_patch(f"{_API}/mandates/{mandate_id}", json=body)
+    if resp.status_code == 409 and _error_code(resp) == "mandate_revision_conflict":
+        detail = resp.json().get("detail")
+        embedded = detail.get("mandate") if isinstance(detail, dict) else None
+        _resolve_revision_conflict(
+            mandate_id, {k: v for k, v in body.items() if k != "expected_revision"}, as_json, embedded
+        )
+        return
+    if resp.status_code != 200:
+        _fail(resp)
+    updated = resp.json()
+    if as_json:
+        typer.echo(json.dumps(updated, indent=2))
+        return
+    typer.echo(f"Updated {_line(updated)} (revision {updated['revision']})")
+
+
 @mandate_app.command("revoke")
 def mandate_revoke(
     mandate_id: str = typer.Argument(..., help="Mandate id"),
@@ -140,7 +266,7 @@ verifies against). The agent buys from the standing Spending Mandate its owner g
 (`agnes wallet mandate create --agent <id> ...`); check it with `agnes wallet status`.
 
 When to buy: only when the task needs data or a service that is behind a paywall and no free or already
-granted source answers it. State the purpose and what you expect to receive; both are recorded and checked.
+granted source answers it. Run `agnes wallet status` first to read the mandate's task, then state honestly how this purchase contributes to it and what you expect to receive; both are recorded and checked.
 
 Quote first: run the same command with --quote. The merchant is asked once and its price, payee and
 network are printed; nothing is reserved, signed or paid. If the merchant documents a free preview of the
@@ -221,7 +347,7 @@ def _print_quote(quote: dict, as_json: bool) -> None:
 def wallet_buy(
     url: str = typer.Argument(..., help="HTTPS URL of the paid resource"),
     max_usd: str = typer.Option(..., "--max-usd", help="Most you will pay in USD, e.g. 0.25"),
-    purpose: str = typer.Option(..., "--purpose", help="Why the task needs this purchase"),
+    purpose: str = typer.Option(..., "--purpose", help="How this purchase contributes to the mandate's task, honestly (read it with `agnes wallet status`)"),
     expect: str = typer.Option(..., "--expect", help="What the merchant should deliver"),
     method: str = typer.Option("GET", "--method", help="HTTP method"),
     data: str | None = typer.Option(None, "--data", help="Request body as text"),
@@ -400,7 +526,7 @@ def _print_access(view: dict, as_json: bool, origin: bool = False) -> None:
 @access_app.command("buy")
 def access_buy(
     amount: str = typer.Option(..., "--amount", help="Whole USD of prepaid credit to buy, e.g. 1"),
-    purpose: str = typer.Option(..., "--purpose", help="Why the task needs this access"),
+    purpose: str = typer.Option(..., "--purpose", help="How this access contributes to the mandate's task, honestly (read it with `agnes wallet status`)"),
     adapter: str = typer.Option("apify", "--adapter", help="Access Adapter, e.g. apify"),
     share: list[str] = typer.Option([], "--share", help="self, everyone or group:<id> (repeatable)"),
     renew: str | None = typer.Option(None, "--renew", help="Buy the next generation of this access id"),

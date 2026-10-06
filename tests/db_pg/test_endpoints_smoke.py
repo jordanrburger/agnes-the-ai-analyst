@@ -3650,6 +3650,7 @@ class TestWalletMandates:
         "POST /api/v1/wallet/mandates",
         "GET /api/v1/wallet/mandates",
         "DELETE /api/v1/wallet/mandates/{mandate_id}",
+        "PATCH /api/v1/wallet/mandates/{mandate_id}",
         "GET /api/v1/wallet/finance/mandates",
         "PUT /api/v1/wallet/finance/mandates/{mandate_id}/revocation",
         "GET /api/v1/wallet/people",
@@ -3667,6 +3668,9 @@ class TestWalletMandates:
         listed = c.get("/api/v1/wallet/allowances", headers=h)
         mandates = c.get("/api/v1/wallet/mandates", headers=h)
         revoked = c.delete("/api/v1/wallet/mandates/missing", headers=h)
+        edited = c.patch(
+            "/api/v1/wallet/mandates/missing", headers=h, json={"expected_revision": 1, "amount_usd": "2"}
+        )
         finance_mandates = c.get("/api/v1/wallet/finance/mandates", headers=h)
         revocation = c.put("/api/v1/wallet/finance/mandates/missing/revocation", headers=h, json={"reason": "smoke"})
         people = c.get("/api/v1/wallet/people", headers=h, params={"q": "admin"})
@@ -3684,8 +3688,21 @@ class TestWalletMandates:
             },
         )
         assert create.status_code == 404
+        assert edited.status_code == 404
         if seeded_app_both["backend"] == "duckdb":
-            for r in (put, frozen, listed, mandates, revoked, finance_mandates, revocation, people, funding_users, person):
+            responses = (
+                put,
+                frozen,
+                listed,
+                mandates,
+                revoked,
+                finance_mandates,
+                revocation,
+                people,
+                funding_users,
+                person,
+            )
+            for r in responses:
                 assert r.status_code == 501
                 assert r.json()["error"] == "requires_postgres_backend"
             return

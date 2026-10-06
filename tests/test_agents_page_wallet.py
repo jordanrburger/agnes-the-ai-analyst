@@ -102,6 +102,7 @@ _WALLET_MUTATIONS = [
     ("post", "/api/v1/agents/some-agent/tokens"),
     ("post", "/api/v1/wallet/mandates"),
     ("delete", "/api/v1/wallet/mandates/some-mandate"),
+    ("patch", "/api/v1/wallet/mandates/some-mandate"),
     ("post", "/api/v1/wallet/access"),
     ("put", "/api/v1/wallet/access/some-access/sharing"),
     ("post", "/api/v1/wallet/access/tools/apify_search_actors/call"),

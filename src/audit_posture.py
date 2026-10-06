@@ -320,6 +320,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/v1/wallet/allowances/{user_id}/freeze": "wallet.allowance.freeze",
     "POST /api/v1/wallet/mandates": "wallet.mandate.create",
     "DELETE /api/v1/wallet/mandates/{mandate_id}": "wallet.mandate.revoke",
+    "PATCH /api/v1/wallet/mandates/{mandate_id}": "wallet.mandate.updated",
     "PUT /api/v1/wallet/finance/mandates/{mandate_id}/revocation": "wallet.mandate.revoke",
     "POST /api/v1/wallet/purchases": "wallet.purchase",
     "POST /api/v1/wallet/access": "wallet.access.buy",
