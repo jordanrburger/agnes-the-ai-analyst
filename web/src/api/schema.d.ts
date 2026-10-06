@@ -24737,7 +24737,7 @@ export interface paths {
         };
         /**
          * List Mandates
-         * @description The caller's Spending Mandates, newest first.
+         * @description The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate.
          */
         get: operations["list_mandates_api_v1_wallet_mandates_get"];
         put?: never;
@@ -24786,7 +24786,8 @@ export interface paths {
          *     for a task that is interface text (`422 task_is_placeholder`) and for a request that changes nothing
          *     (`422 no_changes`). A task change, cap removal or increase, amount increase or later expiry re-checks
          *     your allowance like creation does. A purchase authorized before the edit is refused with
-         *     `mandate_changed` and the agent retries it.
+         *     `mandate_changed` and the agent retries it. A `409 mandate_revision_conflict` carries the current
+         *     mandate as `detail.mandate`.
          */
         patch: operations["update_mandate_api_v1_wallet_mandates__mandate_id__patch"];
         trace?: never;
@@ -91474,6 +91475,8 @@ export interface operations {
                 all?: boolean;
                 agent_id?: string | null;
                 status?: string | null;
+                /** @description Only this mandate */
+                mandate_id?: string | null;
                 limit?: number;
             };
             header?: {

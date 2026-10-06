@@ -115,15 +115,19 @@ def mandate_list(
         typer.echo(_line(row))
 
 
-def _current_revision(mandate_id: str) -> int:
-    resp = api_get(f"{_API}/mandates", params={"limit": 500})
+def _own_mandate(mandate_id: str) -> dict:
+    resp = api_get(f"{_API}/mandates", params={"mandate_id": mandate_id, "limit": 1})
     if resp.status_code != 200:
         _fail(resp)
     for row in resp.json():
         if row["id"] == mandate_id:
-            return int(row["revision"])
+            return row
     typer.echo(f"Error: no mandate {mandate_id} among yours; see `agnes wallet mandate list`.", err=True)
     raise typer.Exit(1)
+
+
+def _current_revision(mandate_id: str) -> int:
+    return int(_own_mandate(mandate_id)["revision"])
 
 
 def _decimal(value: Any) -> Decimal | None:
@@ -152,13 +156,13 @@ def _already_applied(body: dict[str, Any], current: dict) -> bool:
     return True
 
 
-def _resolve_revision_conflict(mandate_id: str, body: dict[str, Any], as_json: bool) -> None:
-    resp = api_get(f"{_API}/mandates", params={"limit": 500})
-    if resp.status_code != 200:
-        _fail(resp)
-    current = next((row for row in resp.json() if row["id"] == mandate_id), None)
+def _resolve_revision_conflict(
+    mandate_id: str, body: dict[str, Any], as_json: bool, current: dict | None = None
+) -> None:
     if current is None:
-        typer.echo(f"Error: no mandate {mandate_id} among yours; see `agnes wallet mandate list`.", err=True)
+        current = _own_mandate(mandate_id)
+    if current.get("status") != "active" or datetime.fromisoformat(str(current["expires_at"])) <= datetime.now(UTC):
+        typer.echo(f"Error: the mandate is no longer active: {_line(current)}", err=True)
         raise typer.Exit(1)
     if _already_applied(body, current):
         if as_json:
@@ -212,7 +216,11 @@ def mandate_update(
     body["expected_revision"] = expected_revision if expected_revision is not None else _current_revision(mandate_id)
     resp = api_patch(f"{_API}/mandates/{mandate_id}", json=body)
     if resp.status_code == 409 and _error_code(resp) == "mandate_revision_conflict":
-        _resolve_revision_conflict(mandate_id, {k: v for k, v in body.items() if k != "expected_revision"}, as_json)
+        detail = resp.json().get("detail")
+        embedded = detail.get("mandate") if isinstance(detail, dict) else None
+        _resolve_revision_conflict(
+            mandate_id, {k: v for k, v in body.items() if k != "expected_revision"}, as_json, embedded
+        )
         return
     if resp.status_code != 200:
         _fail(resp)

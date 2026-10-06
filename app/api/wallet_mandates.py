@@ -190,7 +190,10 @@ def _is_current(kind: str, current: dict | None, after: dict) -> bool:
 
 
 def _refusal(exc: MandateRefused) -> HTTPException:
-    return HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)})
+    detail: dict = {"code": exc.code, "message": str(exc)}
+    if exc.mandate is not None:
+        detail["mandate"] = MandateView(**mandate_view(exc.mandate)).model_dump(mode="json")
+    return HTTPException(status_code=exc.status, detail=detail)
 
 
 def _reason_required() -> HTTPException:
@@ -454,7 +457,8 @@ def update_mandate(mandate_id: str, body: MandateUpdateBody, user: dict = Depend
     for a task that is interface text (`422 task_is_placeholder`) and for a request that changes nothing
     (`422 no_changes`). A task change, cap removal or increase, amount increase or later expiry re-checks
     your allowance like creation does. A purchase authorized before the edit is refused with
-    `mandate_changed` and the agent retries it.
+    `mandate_changed` and the agent retries it. A `409 mandate_revision_conflict` carries the current
+    mandate as `detail.mandate`.
     """
     wallet_repo()
     try:
@@ -471,10 +475,11 @@ def list_mandates(
     all: bool = Query(False, description="Every user's mandates; needs the Agent Wallet grant"),
     agent_id: str | None = None,
     status: str | None = None,
+    mandate_id: str | None = Query(None, description="Only this mandate"),
     limit: int = Query(50, ge=1, le=500),
     user: dict = Depends(require_human_credential),
 ):
-    """The caller's Spending Mandates, newest first."""
+    """The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate."""
     repo = wallet_repo()
     filters: dict[str, str] = {}
     if all:
@@ -486,6 +491,8 @@ def list_mandates(
         filters["agent_id"] = agent_id
     if status:
         filters["status"] = status
+    if mandate_id:
+        filters["id"] = mandate_id
     return [mandate_view(r) for r in repo.list_mandates(**filters)[:limit]]
 
 

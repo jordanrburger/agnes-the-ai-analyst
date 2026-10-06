@@ -40,7 +40,7 @@ _MANDATE_FIELDS = frozenset(
         "expires_at",
     }
 )
-_MANDATE_FILTERS = frozenset({"wallet_id", "funding_user_id", "agent_id", "session_id", "status"})
+_MANDATE_FILTERS = frozenset({"id", "wallet_id", "funding_user_id", "agent_id", "session_id", "status"})
 
 
 _PURCHASE_FIELDS = frozenset(
