@@ -17,6 +17,7 @@ from app.auth.pat_resolver import TELEMETRY_SCOPE
 from src.audit_helpers import log_safe
 from src.repositories import (
     access_token_repo,
+    client_sessions_repo,
     audit_repo,
 )
 
@@ -214,7 +215,16 @@ async def create_token(
     return result
 
 
-@router.post("/telemetry", response_model=CreateTokenResponse, status_code=201)
+def _require_session_store() -> None:
+    client_sessions_repo()
+
+
+@router.post(
+    "/telemetry",
+    response_model=CreateTokenResponse,
+    status_code=201,
+    dependencies=[Depends(_require_session_store)],
+)
 async def create_telemetry_token(
     payload: CreateTelemetryTokenRequest,
     user: dict = Depends(require_person_credential),

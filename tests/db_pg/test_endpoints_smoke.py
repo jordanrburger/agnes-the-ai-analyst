@@ -2925,6 +2925,10 @@ class TestTokensSmoke:
     def test_telemetry_token_mint(self, seeded_app_both):
         h = _admin_headers(seeded_app_both)
         r = seeded_app_both["client"].post("/auth/tokens/telemetry", json={"device": "smoke"}, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
         assert r.status_code == 201
         assert r.json()["expires_at"] is None
 
