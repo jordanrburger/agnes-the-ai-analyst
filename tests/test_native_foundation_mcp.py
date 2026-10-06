@@ -242,12 +242,12 @@ def test_the_stdio_tool_set_is_untouched_by_the_foundation_server():
 
 def test_foundation_allowlist_matches_the_http_surfaces_read_only_annotations():
     pytest.importorskip("mcp", reason="mcp package not installed")
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
     from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, FOUNDATION_TOOL_NAMES, register_foundation_tools
     from app.chat import runner
 
-    mcp = FastMCP("probe")
+    mcp = MCPServer("probe")
     register_foundation_tools(mcp, base_url="http://probe", headers_fn=dict)
     tools = asyncio.run(mcp.list_tools())
     expected = {
@@ -256,8 +256,8 @@ def test_foundation_allowlist_matches_the_http_surfaces_read_only_annotations():
         if t.name in FOUNDATION_TOOL_NAMES
         and t.name not in ADMIN_TOOL_NAMES
         and t.annotations is not None
-        and t.annotations.readOnlyHint is True
-        and not t.annotations.openWorldHint
+        and t.annotations.read_only_hint is True
+        and not t.annotations.open_world_hint
     }
     assert expected == set(runner._READ_ONLY_FOUNDATION_MCP_TOOLS), (
         "app/chat/runner.py::_READ_ONLY_FOUNDATION_MCP_TOOLS drifted from the foundation tools' "
