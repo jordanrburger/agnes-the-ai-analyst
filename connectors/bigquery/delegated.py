@@ -64,8 +64,8 @@ def user_bq_access(user, *, session_id: str | None) -> BqAccess:
     projects = get_bq_access().projects
     if not projects.billing:
         raise BqAccessError("not_configured", "BigQuery project not configured")
-    claim_private(session_id, human)
     token, generation = get_valid_access_token(human.user_id, connection_key=_CONNECTION)
+    claim_private(session_id, human)
 
     from google.cloud import bigquery
 

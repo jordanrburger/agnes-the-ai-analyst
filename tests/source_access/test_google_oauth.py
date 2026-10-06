@@ -313,6 +313,35 @@ def test_fetch_google_jwks_rejects_unusable_documents(monkeypatch, metadata, jwk
         google_oauth._fetch_google_jwks()
 
 
+@pytest.mark.parametrize(
+    "jwks_uri",
+    [
+        "https://keys.example.com/oauth2/v3/certs",
+        "https://www.googleapis.com.example.com/oauth2/v3/certs",
+        "https://www.googleapis.com@keys.example.com/oauth2/v3/certs",
+        "https://www.googleapis.com:8443/oauth2/v3/certs",
+    ],
+    ids=["foreign-host", "suffixed-host", "userinfo", "port"],
+)
+def test_fetch_google_jwks_never_contacts_a_jwks_uri_off_googles_host(monkeypatch, signing_keys, jwks_uri):
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        if str(request.url) == google_oauth.GOOGLE_OIDC_METADATA_URL:
+            return httpx.Response(200, json={"jwks_uri": jwks_uri})
+        return httpx.Response(200, json=_jwks(signing_keys["k1"]))
+
+    monkeypatch.setattr(
+        google_oauth,
+        "build_oauth_http_client",
+        lambda *, timeout: httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=timeout),
+    )
+    with pytest.raises(ValueError):
+        google_oauth._fetch_google_jwks()
+    assert seen == [google_oauth.GOOGLE_OIDC_METADATA_URL]
+
+
 def test_id_token_claims_refuses_without_id_token(google_env):
     with pytest.raises(SourceAccessRefusal) as exc:
         google_oauth.id_token_claims(TokenSet("at", "rt", 3600, None))

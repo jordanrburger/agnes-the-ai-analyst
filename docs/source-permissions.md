@@ -559,6 +559,9 @@ and the callback on the canonical host does not see it.
   A token is handed out only with at least the read deadline
   (`data_source.bigquery.query_timeout_ms`, 600 s when it is `0`) plus 60
   seconds of life left, capped at 30 minutes; otherwise it is refreshed first.
+  A credential stored without a refresh token cannot be refreshed, so once its
+  token has less life left than that it is refused `credential_expired` and
+  the person reconnects, rather than starting a query the token cannot finish.
   A token that still lapses while the query runs is renewed in place: the
   client refreshes it through Agnes's single-flight refresh and keeps polling
   the same job. A renewed token always has at least 5 minutes of life left,
@@ -825,8 +828,10 @@ session for a caller who is that person (`/api/query`, `agnes query`, MCP
 `query` outside chat, `/api/v2/sample`), and inside a chat session only when
 the session is **private**: only its starter can read it, drive it or receive
 its results. One `UPDATE … RETURNING` marks the session private
-(`chat_sessions.private_since`) before the credential's token is fetched, so
-before any result exists, and the mark is never removed. The read is allowed
+(`chat_sessions.private_since`) once the credential's token is in hand and
+before any BigQuery job starts, so before any result exists, and the mark is
+never removed. A read refused before that point (no credential, an expired
+one) leaves the session as it was, so it can still be shared. The read is allowed
 only when, in that same statement:
 
 1. the person reading is the session's starter;

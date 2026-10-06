@@ -371,3 +371,30 @@ def test_only_a_claimed_session_withholds_its_run_summary(repo, monkeypatch):
         )
 
     assert [c["summary"] for c in calls] == [None, "rows: 42"]
+
+
+def test_a_read_refused_for_a_missing_credential_leaves_the_session_shareable(repo, pg_engine, monkeypatch):
+    from connectors.bigquery import delegated as sa_bq
+    from connectors.bigquery.access import BqProjects
+    from src.repositories.source_user_credentials_pg import SourceUserCredentialsPgRepository
+    from src.source_access import credentials
+    from src.source_access.session_audience import mark_shared
+
+    class _Service:
+        projects = BqProjects(billing="billing-proj", data="data-proj")
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", "TWMxHbnAmXbo9lHXNfLC8_ItqIYWatKQ_rOx1Vgg1yA=")
+    credentials.reset_for_tests()
+    monkeypatch.setattr(credentials, "_repo", lambda: SourceUserCredentialsPgRepository(pg_engine))
+    monkeypatch.setattr(sa_bq, "resolve_passthrough_human", lambda user: STARTER)
+    monkeypatch.setattr(sa_bq, "get_bq_access", lambda: _Service())
+
+    s = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+    with pytest.raises(SourceAccessRefusal) as exc:
+        sa_bq.user_bq_access({"id": "u_s", "email": "s@x.com"}, session_id=s.id)
+    assert exc.value.reason == "credential_missing"
+    assert _private_since(repo, s.id) is None
+    assert repo.audits == []
+
+    mark_shared(s.id)
+    assert repo.get_session(s.id).origin == "shared"
