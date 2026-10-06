@@ -28,7 +28,18 @@ configures each client it finds:
 
 Settings you made yourself are not overwritten; `agnes telemetry enable
 --force` replaces them. Use `--client claude-code` or `--client codex` for just
-one. `agnes update` keeps the settings in place afterwards.
+one. `agnes update` keeps the settings in place afterwards. If one client
+cannot be set up, the other still is, and `agnes telemetry status` shows which
+are on.
+
+Codex has a single configuration file shared by every `agnes` profile, so
+Codex is set up only while the default profile is active; other profiles skip
+it.
+
+If you sign in to a different server later, `agnes telemetry enable` refuses
+while a token for the old one is stored: sign in to the old server and run
+`agnes telemetry disable`, or add `--replace` to abandon that token (it stays
+valid on the old server until someone revokes it there).
 
 ## What is sent
 
@@ -53,3 +64,7 @@ and revokes the token. Sessions already sent stay on the server; see
 [Privacy and your data](/documentation/privacy-and-your-data) for how to have
 them removed. If your organization manages these tools centrally, an
 administrator may set telemetry for your machine; see your administrator.
+
+If the token was revoked on the server (from the token page or by an
+administrator), nothing is sent and `agnes telemetry enable` does not replace
+it by itself: run `agnes telemetry disable`, then `agnes telemetry enable`.

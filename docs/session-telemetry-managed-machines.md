@@ -22,13 +22,15 @@ Both authenticate with `Authorization: Bearer <telemetry token>`.
 
 ## Which token
 
-A **telemetry token** is accepted by the telemetry endpoint only and is the
-only token kind that may never expire.
+A **telemetry token** is accepted by the telemetry endpoint only. It is the
+only token kind that may never expire, and a service-account token does so only
+when it is minted with `"expires_in_days": null`; without that field the
+default lifetime is 90 days.
 
 | Token | How it is minted | Attribution |
 |---|---|---|
 | Per person | `agnes telemetry enable` (or `POST /auth/tokens/telemetry` with the CLI login) | the owner is `verified`: the token identifies the account |
-| Shared, service account | an admin mints a token with scope `telemetry` for a service account: `POST /api/admin/service-accounts/{id}/tokens` with `{"name": "...", "scope": "telemetry"}` from an interactive admin session (`agnes admin service-account token` has no scope option, so it mints an ordinary expiring token) | see below |
+| Shared, service account | an admin mints a token with scope `telemetry` for a service account: `POST /api/admin/service-accounts/{id}/tokens` with `{"name": "...", "scope": "telemetry", "expires_in_days": null}` from an interactive admin session (`agnes admin service-account token` has no scope option, so it mints an ordinary expiring token) | see below |
 
 A per-person token cannot be baked into an MDM profile that is identical on
 every machine, which is why fleets use a shared service-account token or let
@@ -94,16 +96,22 @@ relying on it.
     "OTEL_LOG_USER_PROMPTS": "1",
     "OTEL_LOG_ASSISTANT_RESPONSES": "1",
     "OTEL_LOG_TOOL_DETAILS": "1",
-    "OTEL_LOG_TOOL_CONTENT": "1",
-    "OTEL_RESOURCE_ATTRIBUTES": "agnes.user=person@example.com"
+    "OTEL_LOG_TOOL_CONTENT": "1"
   }
 }
 ```
 
-The last line differs per person; a managed file identical on every machine
-cannot carry it, so write it from the user's own environment
-(`OTEL_RESOURCE_ATTRIBUTES` in their shell profile) or generate the file per
-user. Without it, sessions are `unassigned` (see above).
+This file is the same on every machine, so it carries no per-person line.
+Attribution to a person comes from `OTEL_RESOURCE_ATTRIBUTES`, which is
+per-machine or per-user: set it in the user's own shell profile or environment,
+
+```bash
+export OTEL_RESOURCE_ATTRIBUTES="agnes.user=person@example.com"
+```
+
+or generate a managed file per user that adds
+`"OTEL_RESOURCE_ATTRIBUTES": "agnes.user=person@example.com"` to the `env`
+block. Without it, sessions are `unassigned` (see above).
 
 ### Per-person token, helper variant
 
@@ -152,7 +160,9 @@ from its environment for `agnes.user`.
 
 ## Rotating a shared token
 
-1. Mint a new telemetry token for the service account.
+1. Mint a new telemetry token for the service account, with
+   `"expires_in_days": null` unless you want it to expire after 90 days. A
+   token with the default lifetime silently stops ingesting when it expires.
 2. Roll the new value out through the same channel.
 3. Revoke the old one (`agnes admin service-account revoke-token`) once
    `agnes admin telemetry ingest-status` shows batches arriving with the new
