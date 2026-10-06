@@ -328,15 +328,40 @@ def test_identity_jwt_carries_the_admin_closure_unless_opened(broker_app, e2e_en
     from app.api.broker import _mint_identity_jwt
     from app.auth.jwt import verify_token
     from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+    from src.repositories import users_repo
 
-    conn = get_system_db()
-    UserRepository(conn).create(id="broker_claim1", email="broker_claim@test.com", name="Claim User")
-    conn.close()
+    users_repo().create(id="broker_claim1", email="broker_claim@test.com", name="Claim User")
     session = chat_session_repo().create_session(user_email="broker_claim@test.com", surface=Surface.WEB)
 
     assert verify_token(_mint_identity_jwt(session.id)).get(ADMIN_GATE_CLOSED_CLAIM) is True
     opened = verify_token(_mint_identity_jwt(session.id, admin_gate_closed=False))
     assert ADMIN_GATE_CLOSED_CLAIM not in opened
+
+
+def test_admin_sandbox_cannot_reach_another_users_app_repo(broker_app, e2e_env):
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import data_apps_repo, user_group_members_repo, user_groups_repo, users_repo
+
+    users_repo().create(id="git_owner1", email="git_owner@test.com", name="App Owner")
+    users_repo().create(id="git_admin1", email="git_admin@test.com", name="Git Admin")
+    admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+    assert admin_group is not None
+    user_group_members_repo().add_member("git_admin1", admin_group["id"], source="system_seed")
+    data_apps_repo().create(slug="owners-app", name="Owner's App", owner_user_id="git_owner1")
+    session = chat_session_repo().create_session(user_email="git_admin@test.com", surface=Surface.WEB)
+    tok = ticket_repo().mint(session.id, "data_apps")
+
+    async def _run():
+        transport = httpx.ASGITransport(app=broker_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return await c.get(
+                "/api/broker/data-apps.git/owners-app/info/refs?service=git-receive-pack",
+                headers={"Authorization": f"Bearer {tok}"},
+            )
+
+    r = asyncio.run(_run())
+    assert r.status_code == 403, r.text
+    assert r.json().get("detail") == "forbidden"
 
 
 def test_admin_read_route_still_requires_admin_downstream(broker_app, e2e_env):

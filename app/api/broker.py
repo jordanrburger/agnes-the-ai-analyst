@@ -77,7 +77,7 @@ from app.api.broker_vertex import (
     validate_vertex_target,
     vertex_upstream_base,
 )
-from app.auth.access import is_user_admin, mint_agent_session_jwt, mint_co_session_jwt, require_admin
+from app.auth.access import mint_agent_session_jwt, mint_co_session_jwt, require_admin
 from app.auth.dependencies import require_session_token
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
@@ -685,7 +685,7 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
     # off — it ignores the claim without that scope. The pre-broker solo token
     # (`mint_session_jwt`) carried it; keep it so the scan-budget cap still
     # applies to brokered solo sessions. (security review on #849)
-    extra_claims: Dict[str, Any] = {"scope": "chat", "chat_session_id": session_id}
+    extra_claims: dict[str, Any] = {"scope": "chat", "chat_session_id": session_id}
     if admin_gate_closed:
         extra_claims[ADMIN_GATE_CLOSED_CLAIM] = True
     return create_access_token(user_id=user["id"], email=user["email"], extra_claims=extra_claims)
@@ -990,7 +990,7 @@ async def data_apps_git_broker(
     app_row = data_apps_repo().get_by_slug(slug)
     if app_row is None:
         raise HTTPException(status_code=404, detail="data_app_not_found")
-    if app_row.get("owner_user_id") != user["id"] and not is_user_admin(user["id"]):
+    if app_row.get("owner_user_id") != user["id"]:
         try:
             audit_repo().log(
                 action="broker_data_apps_git_rejected",
