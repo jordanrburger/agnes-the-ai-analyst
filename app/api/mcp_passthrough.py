@@ -469,6 +469,7 @@ async def invoke_passthrough_tool(
         data=result.data,
         pii_fields=tool.get("pii_fields") if isinstance(tool.get("pii_fields"), list) else None,
     )
+    rode = credential_origin(source, caller_user_id=sign_in_user, caller_agent_id=agent_id)
     log_safe(
         user_id=authority.user_id,
         action="mcp.passthrough_call",
@@ -477,8 +478,8 @@ async def invoke_passthrough_tool(
             "tool_id": tool_id,
             "is_error": result.is_error,
             # Which credential rode — agent|user|shared|env|none, never the value.
-            "credential": credential_origin(source, caller_user_id=sign_in_user, caller_agent_id=agent_id),
-            **({"signed_in_as": sign_in_user} if sign_in_user != authority.user_id else {}),
+            "credential": rode,
+            **({"signed_in_as": sign_in_user} if rode == "user" and sign_in_user != authority.user_id else {}),
             **(
                 {"driven_by": authority.driver_user_id}
                 if authority.driven_by_non_owner and authority.driver_user_id

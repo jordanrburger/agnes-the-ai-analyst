@@ -210,7 +210,7 @@ def test_an_agents_own_token_is_used_for_everyone_whatever_the_mode(seeded_app, 
         _modes(monkeypatch, {agent_id: {linear["source_id"]: mode}})
         principal = _principal(agent_id, colleague)
         assert linear["exposed"] in _listed(principal)
-        assert _forward(linear, principal) == owner["id"]
+        assert _forward(linear, principal) == colleague["id"]
 
 
 def test_an_agent_pat_cannot_reach_passthrough_tools(seeded_app):
@@ -312,3 +312,32 @@ def test_an_unreadable_agent_token_refuses_cleanly(seeded_app, monkeypatch, dele
     assert d["linear"]["exposed"] not in _listed(child)
     with pytest.raises(RuntimeError, match="Could not check how"):
         _forward(d["linear"], child)
+
+
+def test_an_agent_token_call_is_not_audited_as_the_drivers_sign_in(seeded_app, monkeypatch, delegation):
+    import json
+    from types import SimpleNamespace
+
+    from app.api.mcp_passthrough import InvokeRequest, invoke_passthrough_tool
+    from connectors.mcp.client import ToolCallResult
+    from src.repositories import audit_repo
+
+    d = delegation
+    monkeypatch.setattr("src.agent_credentials.agent_mcp_credential", lambda agent, source: "agent-token")
+    upstream = AsyncMock(return_value=ToolCallResult(text="ok", data=None, is_error=False))
+    with patch("app.api.mcp_passthrough.call_tool_async", new=upstream):
+        asyncio.run(
+            invoke_passthrough_tool(
+                d["linear"]["tool_id"],
+                InvokeRequest(arguments={}),
+                SimpleNamespace(state=SimpleNamespace()),
+                d["child"](),
+            )
+        )
+
+    rows, _ = audit_repo().query(action="mcp.passthrough_call", limit=5)
+    params = rows[0]["params"]
+    params = json.loads(params) if isinstance(params, str) else params
+    assert params["credential"] == "agent"
+    assert "signed_in_as" not in params
+    assert params["driven_by"] == d["caller"]["id"]

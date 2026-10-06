@@ -1519,7 +1519,10 @@
   var credForm = null;
 
   function loadAgentCreds(a, force) {
-    if (!a || !a.id || isNewAgent || cardOf(a).ownership.kind === 'shared') return;
+    if (!a || !a.id || isNewAgent || cardOf(a).ownership.kind === 'shared') {
+      if (agentCreds.agentId !== ((a && a.id) || null)) agentCreds = { agentId: (a && a.id) || null, rows: null, unavailable: false };
+      return;
+    }
     if (agentCreds.agentId === a.id && !force) return;
     agentCreds = { agentId: a.id, rows: agentCreds.agentId === a.id ? agentCreds.rows : null, unavailable: false };
     fetch('/api/v1/agents/' + encodeURIComponent(a.id) + '/credentials', { credentials: 'same-origin' })
@@ -1537,14 +1540,15 @@
       });
   }
 
-  function agentCredFor(sourceId) {
+  function agentCredFor(a, sourceId) {
+    if (!a || agentCreds.agentId !== a.id) return null;
     return (agentCreds.rows || []).find(function (r) { return r.ref === sourceId; }) || null;
   }
 
   function signInHtml(a, c) {
     var mine = cardOf(a).ownership.kind !== 'shared';
     var kind = c.signIn || 'shared';
-    var cred = mine ? agentCredFor(c.id) : null;
+    var cred = mine ? agentCredFor(a, c.id) : null;
     var name = esc(c.name);
     var canHoldToken = mine && kind !== 'personal_oauth' && !isNewAgent && !agentCreds.unavailable && agentCreds.rows !== null;
     var giveToken = canHoldToken
