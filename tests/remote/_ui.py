@@ -89,14 +89,17 @@ HSCROLL_OFFENDERS_JS = """(args) => {
     contained.set(el, result);
     return result;
   };
-  const offenders = new Set();
+  const covered = new Set();
   const records = [];
   for (const el of document.body ? document.body.querySelectorAll('*') : []) {
+    if (covered.has(el.parentElement)) {
+      covered.add(el);
+      continue;
+    }
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.right <= edge || isContained(el.parentElement)) continue;
     if (getComputedStyle(el).position === 'fixed') continue;
-    offenders.add(el);
-    if (offenders.has(el.parentElement)) continue;
+    covered.add(el);
     records.push({
       tag: el.tagName.toLowerCase(),
       id: el.id || '',
@@ -415,7 +418,15 @@ class UiRunner:
             if result.hscroll > self.hscroll_tolerance_px:
                 try:
                     records = page.evaluate(HSCROLL_OFFENDERS_JS, {"textLimit": OFFENDER_TEXT_LIMIT})
-                    result.hscroll_offenders = [{**r, "text": scrub(r["text"], base)} for r in records]
+                    result.hscroll_offenders = [
+                        {
+                            **r,
+                            "id": scrub(r["id"], base),
+                            "classes": [scrub(name, base) for name in r["classes"]],
+                            "text": scrub(r["text"], base),
+                        }
+                        for r in records
+                    ]
                 except PlaywrightError as exc:
                     result.hscroll_offenders_error = f"{type(exc).__name__}: {scrub(str(exc).splitlines()[0], base)}"
             if self.axe_source is not None:

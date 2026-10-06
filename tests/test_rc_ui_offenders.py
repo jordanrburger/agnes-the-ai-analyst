@@ -1,9 +1,44 @@
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from tests.remote import _config
-from tests.remote._ui import PageAudit, describe_offender, hscroll_message, widest_offenders
+from tests.remote._ui import (
+    HSCROLL_OFFENDERS_JS,
+    OFFENDER_TEXT_LIMIT,
+    PageAudit,
+    describe_offender,
+    hscroll_message,
+    widest_offenders,
+)
+
+try:
+    from playwright.sync_api import Error as PlaywrightError
+    from playwright.sync_api import sync_playwright
+
+    PLAYWRIGHT_AVAILABLE = True
+except ImportError:
+    PlaywrightError = Exception
+    sync_playwright = None
+    PLAYWRIGHT_AVAILABLE = False
+
+PHONE = {"width": 375, "height": 812}
+OVERFLOWING_PAGE = """<!doctype html><html><head><style>
+body{margin:0;padding:0 16px}
+.lib-table{width:933px}
+.scroller{overflow-x:auto}.scroller table{width:1400px}
+.clip{overflow:hidden}.clip div{width:1200px}
+.drawer{position:fixed;top:0;left:100%;width:600px;height:40px}
+.narrow{width:100px}.narrow p{width:500px}
+</style></head><body>
+<div class="lib-tablewrap"><table id="lib" class="data-table lib-table"><tr><td>Name</td><td>Rows</td></tr></table></div>
+<div class="scroller"><table class="wide-ok"><tr><td>scrolls inside its wrapper</td></tr></table></div>
+<div class="clip"><div class="clipped">clipped</div></div>
+<div class="drawer">off-canvas drawer</div>
+<section class="outer" style="width:450px"><div class="narrow"><p class="inner">nested</p></div></section>
+</body></html>"""
 
 UI_ENV = ("AGNES_RC_UI_HSCROLL_TOLERANCE_PX", "AGNES_RC_UI_HSCROLL_OFFENDERS")
 
@@ -72,3 +107,33 @@ def test_ui_hscroll_config_has_defaults_and_env_overrides(config) -> None:
     assert (tuned.ui_hscroll_tolerance_px, tuned.ui_hscroll_offenders) == (4, 5)
     with pytest.raises(ValueError, match="AGNES_RC_UI_HSCROLL_OFFENDERS must be a whole number"):
         config(AGNES_RC_UI_HSCROLL_OFFENDERS="1.5")
+
+
+@pytest.fixture(scope="module")
+def chromium():
+    if not PLAYWRIGHT_AVAILABLE:
+        pytest.skip("playwright not installed")
+    pw = sync_playwright().start()
+    try:
+        launched = pw.chromium.launch(executable_path=os.environ.get("AGNES_E2E_UI_CHROMIUM") or None)
+    except PlaywrightError as exc:
+        pw.stop()
+        pytest.skip(f"chromium not available: {exc}")
+    yield launched
+    launched.close()
+    pw.stop()
+
+
+def test_the_browser_probe_reports_only_outermost_unclipped_offenders(chromium) -> None:
+    context = chromium.new_context(viewport=PHONE)
+    try:
+        page = context.new_page()
+        page.set_content(OVERFLOWING_PAGE)
+        records = page.evaluate(HSCROLL_OFFENDERS_JS, {"textLimit": OFFENDER_TEXT_LIMIT})
+    finally:
+        context.close()
+    assert [(r["tag"], r["id"], r["classes"], r["text"]) for r in records] == [
+        ("table", "lib", ["data-table", "lib-table"], "Name Rows"),
+        ("section", "", ["outer"], "nested"),
+    ]
+    assert [(round(r["right"]), round(r["width"])) for r in records] == [(949, 933), (466, 450)]
