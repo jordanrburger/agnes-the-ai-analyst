@@ -230,7 +230,7 @@ def persona_tokens() -> dict[str, str]:
 
 
 def _prepare_sandbox(monkeypatch, project: str, tokens: dict[str, str]) -> SimpleNamespace:
-    import src.source_access.bigquery as sa_bq
+    import connectors.bigquery.delegated as sa_bq
     from connectors.bigquery.access import BqProjects
     from src.source_access import credentials
 
@@ -276,7 +276,7 @@ class _MatrixExecutor:
         import pyarrow as pa
         from google.api_core import exceptions as gexc
 
-        from src.source_access.bigquery import UserBqAccess
+        from connectors.bigquery.delegated import UserBqAccess
 
         assert isinstance(bq, UserBqAccess)
         label = self._label_for(sql)
@@ -294,7 +294,7 @@ class _MatrixExecutor:
 
 @pytest.fixture
 def offline_sandbox(seeded_app, monkeypatch):
-    import src.source_access.bigquery as sa_bq
+    import connectors.bigquery.delegated as sa_bq
     from src.source_access import credentials
 
     prepared = _prepare_sandbox(monkeypatch, "offline-sandbox", {p: f"offline-{p}" for p in PERSONAS})
@@ -416,7 +416,7 @@ def test_select_star_names_the_protected_column_and_except_reads(sandbox, person
 
 
 def _run_concurrent_plan(sandbox, monkeypatch) -> tuple[list[tuple[str, str, str | None]], list[tuple[str, str]]]:
-    import src.source_access.bigquery as sa_bq
+    import connectors.bigquery.delegated as sa_bq
 
     real_runner = sa_bq.run_user_query_to_arrow
     asking = threading.local()
@@ -562,7 +562,7 @@ def _store_connection(connection_id: str, mode: str, project: str, *, default: b
 
 
 def _prepare_split(monkeypatch, project: str, tokens: dict[str, str], service_token: str, *, default_mode: str):
-    import src.source_access.bigquery as sa_bq
+    import connectors.bigquery.delegated as sa_bq
 
     prepared = _prepare_sandbox(monkeypatch, project, tokens)
     _store_connection("bq-mode", default_mode, project, default=True)

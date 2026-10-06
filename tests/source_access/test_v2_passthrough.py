@@ -26,7 +26,7 @@ class _PerUserRunner:
         self.exc: BaseException | None = None
 
     def __call__(self, bq, sql, **kwargs):
-        from src.source_access.bigquery import UserBqAccess
+        from connectors.bigquery.delegated import UserBqAccess
 
         assert isinstance(bq, UserBqAccess), type(bq).__name__
         self.calls.append({"bq": bq, "sql": sql, **kwargs})
@@ -66,7 +66,7 @@ class _AuditRecorder:
 
 @pytest.fixture
 def v2(seeded_app, monkeypatch):
-    import src.source_access.bigquery as sa_bq
+    import connectors.bigquery.delegated as sa_bq
     from app.api import v2_sample
     from app.api.v2_scan import get_bq_access
 
@@ -196,7 +196,7 @@ def test_sample_without_credential_refuses(v2):
     def _missing(user_id, *, connection_key):
         raise SourceAccessRefusal("credential_missing", user_id=user_id)
 
-    v2.monkeypatch.setattr("src.source_access.bigquery.get_valid_access_token", _missing)
+    v2.monkeypatch.setattr("connectors.bigquery.delegated.get_valid_access_token", _missing)
 
     r = _sample(v2, v2.seeded["admin_token"])
 
@@ -401,7 +401,7 @@ def test_service_mode_sample_still_cached(seeded_app, monkeypatch):
     def _no_user_runner(*a, **k):
         raise AssertionError("the user executor ran in service mode")
 
-    monkeypatch.setattr("src.source_access.bigquery.run_user_query_to_arrow", _no_user_runner)
+    monkeypatch.setattr("connectors.bigquery.delegated.run_user_query_to_arrow", _no_user_runner)
     _register("bq.fin.ue", name="ue", source_table="ue")
     try:
         first = seeded_app["client"].get("/api/v2/sample/bq.fin.ue?n=5", headers=_auth(seeded_app["admin_token"]))

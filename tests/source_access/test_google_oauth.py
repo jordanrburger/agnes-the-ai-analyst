@@ -4,8 +4,8 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
+from app.auth.providers import google_data_oauth as google_oauth
 from connectors.mcp.oauth_client import TokenSet, _token_set_from_response
-from src.source_access import google_oauth
 from src.source_access.refusals import SourceAccessRefusal
 
 

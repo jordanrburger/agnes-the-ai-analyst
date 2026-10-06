@@ -41,7 +41,7 @@ class _Upstream:
 @pytest.fixture
 def world(tmp_path, monkeypatch, pg_engine):
     import app.api.data_apps_proxy as proxy_api
-    import src.source_access.bigquery as sa_bq
+    import connectors.bigquery.delegated as sa_bq
     from app.auth.jwt import create_access_token
     from app.coordination.factory import reset_coordination_for_tests
     from src.repositories import data_apps_repo, table_registry_repo, users_repo

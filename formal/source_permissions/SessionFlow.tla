@@ -15,7 +15,7 @@
 (*   Join(u)     api/chat_copresence.py invite / join-ticket / ws_join.    *)
 (*               invite runs session_audience.mark_shared (origin shared,  *)
 (*               WHERE private_since IS NULL), refused on a private one.   *)
-(*   StartRead   source_access/bigquery.py user_bq_access ->               *)
+(*   StartRead   connectors/bigquery/delegated.py user_bq_access ->        *)
 (*               session_audience.claim_private: one UPDATE ... RETURNING  *)
 (*               that needs an allowed origin and no other participant,    *)
 (*               and sets private_since before the token is fetched.       *)
