@@ -407,3 +407,13 @@ def test_a_changed_boot_loaded_chat_field_still_needs_a_restart(seeded_app):
     assert response.status_code == 200, response.text
     assert response.json()["sections_effect"]["chat"] == "restart"
     assert response.json()["restart_required"] is True
+
+
+def test_microsoft_group_sync_save_still_asks_for_a_restart(seeded_app):
+    response = seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={"sections": {"auth": {"microsoft": {"group_sync_enabled": True}}}, "confirm_danger": True},
+        headers=_auth(seeded_app),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["sections_effect"]["auth"] == "restart"
