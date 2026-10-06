@@ -134,7 +134,7 @@ the object form.
 | `in` | the value at `path` (or any element, for a list) is one of the listed values |
 | `contains` | the list at `path` has `value` as a member, or the string at `path` contains `value` |
 | `not_contains` | the opposite of `contains`, but false when `path` is missing, so an absent field is never a silent match |
-| `exists` / `missing` | `path` resolves to a value that is not null (and not an empty list) / it does not |
+| `exists` / `missing` | `path` resolves to a usable value: not null, not an empty list, and for a list at least one element that is neither / it does not |
 
 `path` is dot-separated keys (`data.assignee.email`). A key ending in `[]`
 looks through every element of a list and collects the results
@@ -148,8 +148,8 @@ not count toward the rate limit; the event filter is checked first.
 ```bash
 agnes agent trigger create coder --name ticket-bot --verifier linear \
     --event Issue.update --prompt-file ./ticket-prompt.j2 \
-    --when 'data.labels[].name contains bot' \
-    --when 'updatedFrom.labelIds exists'
+    --when 'data.labelIds contains <bot-label-id>' \
+    --when 'updatedFrom.labelIds not_contains <bot-label-id>'
 agnes agent trigger update coder ticket-bot --clear-when
 ```
 

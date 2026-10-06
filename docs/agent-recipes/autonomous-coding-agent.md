@@ -274,20 +274,23 @@ secret, enable or disable).
 
 Linear sends `Issue.update` for every edit of an issue, so `--event
 Issue.update` alone starts a run per edit. Add payload conditions to start only
-when the `bot` label was just added:
+when the `bot` label was just added (`<bot-label-id>` is the label's id, shown
+in Linear's label settings or in any delivery's `data.labelIds`):
 
 ```bash
 agnes agent trigger create coder --name linear-bot-label --verifier linear \
     --event Issue.update \
-    --when 'data.labels[].name contains bot' \
-    --when 'updatedFrom.labelIds exists' \
+    --when 'data.labelIds contains <bot-label-id>' \
+    --when 'updatedFrom.labelIds not_contains <bot-label-id>' \
     --prompt-file ./ticket-prompt.j2 --secret-stdin
 ```
 
 Linear's `updatedFrom` holds the previous values of the fields that changed in
-this edit. `updatedFrom.labelIds exists` therefore holds only when the labels
-changed, and together with "the `bot` label is on the issue now" it means the
-label was just added. Every condition must hold; a delivery that fails one is
+this edit. The two conditions read: the label is on the issue now, and the
+labels changed in this edit without it (`not_contains` does not hold when the
+path is missing, so an edit that left the labels alone is ignored too). Without
+the second, changing any other label of an issue that already has `bot` would
+also start a run. Every condition must hold; a delivery that fails one is
 answered `202 ignored`, starts no run and does not count toward the rate
 limit. Each `--when` is `<path> <op> [value]`; see
 [`agents.md`](../agents.md) → *Payload filter* for the operators.

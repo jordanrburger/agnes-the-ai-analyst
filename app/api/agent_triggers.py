@@ -715,10 +715,10 @@ async def fire_trigger(trigger_id: str, request: Request):
     _prune_old_deliveries(now)
 
     existing = repo.get_delivery(trigger_id, delivery.delivery_id)
-    if not (
-        core.event_matches(delivery.event, trigger["event_filter"])
-        and core.payload_matches(delivery.payload, trigger["payload_filter"])
-    ) and not (existing is not None and existing["status"] == "accepted"):
+    matches = core.event_matches(delivery.event, trigger["event_filter"]) and core.payload_matches(
+        delivery.payload, trigger["payload_filter"]
+    )
+    if not matches and (existing is None or existing["status"] not in ("accepted", _DISPATCHING_STATUS)):
         repo.claim_delivery(trigger_id, delivery.delivery_id, status="ignored", received_at=now)
         return JSONResponse({"status": "ignored"}, status_code=202)
 
@@ -739,6 +739,8 @@ async def fire_trigger(trigger_id: str, request: Request):
         orphan_job = _lookup_persisted_job_or_503(trigger_id, delivery.delivery_id)
         if orphan_job is not None:
             return _accept_persisted_job(agent, trigger_id, delivery.delivery_id, orphan_job, now)
+        if not matches:
+            return JSONResponse({"status": "ignored"}, status_code=202)
     if existing is not None and existing["status"] == "accepted":
         dup_run = existing.get("run_id")
         if dup_run and not _repair_missing_run(agent, trigger_id, delivery.delivery_id, dup_run, now):

@@ -612,6 +612,39 @@ class TestFire:
         assert retry.status_code == 202
         assert retry.json() == {"status": "duplicate", "run_id": first.json()["run_id"]}
 
+    def test_a_narrowed_filter_does_not_strand_a_crashed_delivery(self, trig_env):
+        from src.repositories import agent_runs_repo, agent_triggers_repo
+
+        env = trig_env
+        t = _created(env)
+        job_id = self._crash_after_enqueue(env, t, "narrowed", job_status="queued")
+        agent_triggers_repo().update(t["id"], payload_filter=[{"path": "never", "op": "exists"}])
+        retry = _agnes_fire(env, t, delivery="narrowed")
+        assert retry.status_code == 202, retry.text
+        assert retry.json()["status"] == "accepted"
+        assert agent_runs_repo().get(retry.json()["run_id"])["job_id"] == job_id
+
+    def test_an_abandoned_claim_that_no_longer_matches_starts_no_run(self, trig_env):
+        from datetime import timedelta as _td
+
+        from src.repositories import agent_triggers_repo
+        from src.repositories.agent_triggers_pg import _DISPATCH_LEASE_SECONDS
+
+        env = trig_env
+        t = _created(env)
+        crashed_at = datetime.now(UTC) - _td(seconds=_DISPATCH_LEASE_SECONDS + 5)
+        assert (
+            agent_triggers_repo().claim_accepted_within_limit(
+                t["id"], "abandoned", run_id="x", limit=60, since=crashed_at - _td(hours=1), received_at=crashed_at
+            )
+            == "dispatching"
+        )
+        agent_triggers_repo().update(t["id"], payload_filter=[{"path": "never", "op": "exists"}])
+        retry = _agnes_fire(env, t, delivery="abandoned")
+        assert retry.status_code == 202, retry.text
+        assert retry.json() == {"status": "ignored"}
+        assert _jobs(env) == []
+
     def test_a_delivery_stuck_dispatching_inside_the_lease_is_retryable_not_stuck(self, trig_env):
         env = trig_env
         t = _created(env)

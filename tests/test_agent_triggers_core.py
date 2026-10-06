@@ -463,6 +463,22 @@ class TestPayloadFilterParsing:
         assert core.payload_matches(LINEAR_UPDATE, [])
 
 
+class TestPayloadFilterValueDepth:
+    def test_a_deeply_nested_object_value_is_refused_not_a_crash(self):
+        deep: object = 1
+        for _ in range(3000):
+            deep = [deep]
+        with pytest.raises(ValueError, match="nest at most"):
+            core.parse_payload_condition({"path": "a", "op": "eq", "value": deep})
+
+    def test_a_deeply_nested_text_value_is_refused_not_a_crash(self):
+        with pytest.raises(ValueError, match="payload_filter condition 1"):
+            core.parse_payload_condition("a eq " + "[" * 5000 + "]" * 5000)
+
+    def test_a_shallow_nested_value_is_kept(self):
+        assert core.parse_payload_condition({"path": "a", "op": "eq", "value": [[[1]]]})["value"] == [[[1]]]
+
+
 class TestPayloadFilterEvaluation:
     def test_eq_and_ne(self):
         assert _match("action eq update")
@@ -519,6 +535,18 @@ class TestPayloadFilterEvaluation:
         assert _match("data.labels[].name missing", {"data": {"labels": []}})
         assert _match("data.labels[].name missing", {"data": {"labels": "bot"}})
         assert _match("data.labels[].name missing", {"data": {"labels": [{"x": 1}]}})
+
+    def test_an_empty_list_or_only_nulls_is_not_a_usable_value(self):
+        assert not _match("a exists", {"a": []})
+        assert _match("a missing", {"a": []})
+        assert not _match("a[].b exists", {"a": [{"b": None}]})
+        assert _match("a[].b missing", {"a": [{"b": None}, {"c": 1}]})
+        assert _match("a[].b exists", {"a": [{"b": None}, {"b": 0}]})
+        assert _match("a exists", {"a": [None, "x"]})
+
+    def test_not_contains_holds_on_an_empty_list_but_not_on_a_missing_path(self):
+        assert _match("updatedFrom.labelIds not_contains l1", {"updatedFrom": {"labelIds": []}})
+        assert not _match("updatedFrom.labelIds not_contains l1", {"updatedFrom": {}})
 
     def test_mapping_drops_missing_and_flattens_nested_maps(self):
         assert _match('data.groups[].tags[].n eq ["a", "b", "c"]')

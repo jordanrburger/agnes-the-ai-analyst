@@ -5,7 +5,6 @@ Thin wrapper over ``app/api/agent_triggers.py`` (spec §C of
 
   - ``list <slug>``                 -> ``GET    /api/v1/agents/{slug}/triggers``
   - ``create <slug> …``             -> ``POST   /api/v1/agents/{slug}/triggers``
-  - ``update <slug> <trigger> …``   -> ``PATCH  /api/v1/agents/{slug}/triggers/{id}``
   - ``delete <slug> <trigger>``     -> ``DELETE /api/v1/agents/{slug}/triggers/{id}``
   - ``rotate <slug> <trigger>``     -> ``POST   /api/v1/agents/{slug}/triggers/{id}/rotate-secret``
   - ``deliveries <slug> <trigger>`` -> ``GET    /api/v1/agents/{slug}/triggers/{id}/deliveries``

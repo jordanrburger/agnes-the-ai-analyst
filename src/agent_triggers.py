@@ -297,13 +297,19 @@ MAX_PAYLOAD_CONDITIONS = 10
 MAX_PAYLOAD_PATH_LEN = 200
 MAX_PAYLOAD_PATH_SEGMENTS = 16
 MAX_CONDITION_VALUE_BYTES = 2048
+MAX_CONDITION_VALUE_DEPTH = 8
 
 _SEGMENT_RE = re.compile(r"\A[A-Za-z0-9_-]+(?:\[\])?\Z")
 _MISSING = object()
 
 
 def _condition_error(index: int, entry: Any, reason: str) -> ValueError:
-    shown = entry if isinstance(entry, str) else json.dumps(entry, default=str, ensure_ascii=False)
+    if isinstance(entry, str):
+        shown = entry
+    elif isinstance(entry, Mapping) and isinstance(entry.get("path"), str):
+        shown = f"path {entry['path']}"
+    else:
+        shown = type(entry).__name__
     if len(shown) > 80:
         shown = shown[:77] + "..."
     return ValueError(f"payload_filter condition {index} ({shown}): {reason}")
@@ -328,7 +334,7 @@ def _validate_path(path: Any) -> str:
 def _parse_text_value(op: str, raw: str) -> Any:
     try:
         parsed = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         parsed = _MISSING
     if op == "in":
         if isinstance(parsed, list):
@@ -370,6 +376,8 @@ def parse_payload_condition(entry: Any, index: int = 1) -> dict[str, Any]:
         value = _parse_text_value(op, raw_value) if isinstance(entry, str) else entry["value"]
         if op == "in" and (not isinstance(value, list) or not value):
             raise ValueError("op 'in' needs a non-empty list value")
+        if _nesting_depth(value) > MAX_CONDITION_VALUE_DEPTH:
+            raise ValueError(f"value may nest at most {MAX_CONDITION_VALUE_DEPTH} levels deep")
         try:
             encoded = json.dumps(value, ensure_ascii=False)
         except (TypeError, ValueError):
@@ -380,6 +388,21 @@ def parse_payload_condition(entry: Any, index: int = 1) -> dict[str, Any]:
         return condition
     except ValueError as exc:
         raise _condition_error(index, entry, str(exc)) from None
+
+
+def _nesting_depth(value: Any) -> int:
+    deepest = 0
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if isinstance(node, (list, dict)):
+            depth += 1
+            if depth > MAX_CONDITION_VALUE_DEPTH:
+                return depth
+            deepest = max(deepest, depth)
+            children = node.values() if isinstance(node, dict) else node
+            stack.extend((child, depth) for child in children)
+    return deepest
 
 
 def normalize_payload_filter(values: Iterable[Any]) -> list[dict[str, Any]]:
@@ -434,13 +457,18 @@ def _contains(resolved: Any, value: Any) -> bool:
     return False
 
 
+def _has_usable_value(resolved: Any) -> bool:
+    if isinstance(resolved, list):
+        return any(item is not None and item != [] for item in resolved)
+    return resolved is not None
+
+
 def condition_matches(payload: Any, condition: Mapping[str, Any]) -> bool:
     path, op = condition["path"], condition["op"]
     segments = path.split(".")
     resolved = _resolve(payload, segments)
     missing = resolved is _MISSING
-    mapped = any(s.endswith("[]") for s in segments)
-    present = not missing and resolved is not None and not (mapped and not resolved)
+    present = not missing and _has_usable_value(resolved)
     if op == "exists":
         return present
     if op == "missing":
