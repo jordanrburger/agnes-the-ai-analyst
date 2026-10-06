@@ -214,7 +214,20 @@ agnes agent schedule list [<slug>]        # every schedule you own when no slug 
 agnes agent schedule edit <slug> <name> --prompt "…"
 agnes agent schedule run <slug> <name>    # Run now
 agnes agent runs <slug>                   # recent runs and their status
+agnes agent ask <slug> "…" --background   # start a long run, print job and run ids, exit
+agnes agent job <job-id> --wait           # fetch a background run's answer
 ```
+
+For an agent shared with you, use its id (shown in `agnes agent list`) instead
+of the slug: a slug is only unique among its owner's agents. If a slug matches
+more than one agent you can use, the CLI lists them with owner and id and asks
+you to pass the id.
+
+**Long runs.** Every `agnes agent ask` sends an idempotency key and prints it. If the
+connection drops before you see an answer, rerun the same prompt with
+`--idempotency-key <key>` and no second run starts. The job and run ids are printed as
+soon as the server accepts the run. `agnes agent job <job-id> --wait` stops waiting after
+`--timeout` seconds, but the run itself keeps going.
 
 `list`, `show`, `ask` and `chat` work with your normal CLI login.
 Reading memories needs a full-access token, and anything that *changes* an

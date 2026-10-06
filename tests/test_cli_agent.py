@@ -106,7 +106,8 @@ class TestList:
         ):
             result = runner.invoke(app, ["agent", "list"])
         assert result.exit_code == 0
-        assert "agnes agent create" in result.output
+        assert "agnes agent create" not in result.output
+        assert "/agents" in result.output
 
 
 class TestCreate:
@@ -406,6 +407,11 @@ class TestDelete:
 
 
 class TestAsk:
+    @pytest.fixture(autouse=True)
+    def _no_discovery(self):
+        with patch("cli.commands.agent._list_accessible_agents", return_value=None):
+            yield
+
     def test_ask_sync_answer(self):
         with patch(
             "cli.commands.agent.api_post",
@@ -433,7 +439,7 @@ class TestAsk:
             return_value=_resp(200, {"answer": "42", "session_id": "s1"}),
         ):
             result = runner.invoke(app, ["agent", "ask", "research", "q", "--json"])
-        data = json.loads(result.output)
+        data = json.loads(result.stdout)
         assert data["answer"] == "42"
 
     def test_ask_background_polls_until_completed(self):
@@ -1296,3 +1302,172 @@ class TestTimeoutDriftGuard:
 
         assert agent_mod._DEFAULT_ASK_TIMEOUT_S == agent_runtime._DEFAULT_TIMEOUT_S
         assert agent_mod._MAX_ASK_TIMEOUT_S == agent_runtime._MAX_TIMEOUT_S
+
+
+_SHARED_ID = "11111111-2222-3333-4444-555555555555"
+
+
+class TestSlugResolution:
+    def _rows(self, *rows):
+        return _resp(200, {"data": list(rows), "has_more": False, "next_cursor": None})
+
+    def test_uuid_bypasses_discovery(self):
+        with (
+            patch("cli.commands.agent.api_get") as m_get,
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
+        ):
+            result = runner.invoke(app, ["agent", "ask", _SHARED_ID, "q"])
+        assert result.exit_code == 0
+        m_get.assert_not_called()
+        assert m_post.call_args.args[0] == f"/api/v1/agents/{_SHARED_ID}/responses"
+
+    def test_shared_agent_resolves_to_its_id(self):
+        shared = {"id": _SHARED_ID, "slug": "reporter", "name": "Reporter", "mine": False, "owner_name": "Eve"}
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._rows(shared)),
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
+        ):
+            result = runner.invoke(app, ["agent", "ask", "reporter", "q"])
+        assert result.exit_code == 0
+        assert m_post.call_args.args[0] == f"/api/v1/agents/{_SHARED_ID}/responses"
+
+    def test_own_agent_keeps_slug(self):
+        own = {"id": "ag_1", "slug": "research", "name": "Research", "mine": True}
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._rows(own)),
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
+        ):
+            runner.invoke(app, ["agent", "ask", "research", "q"])
+        assert m_post.call_args.args[0] == "/api/v1/agents/research/responses"
+
+    def test_ambiguous_slug_lists_owner_name_and_id(self):
+        own = {"id": "ag_1", "slug": "reporter", "name": "Reporter", "mine": True}
+        shared = {"id": _SHARED_ID, "slug": "reporter", "name": "Reporter 2", "mine": False, "owner_name": "Eve"}
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._rows(own, shared)),
+            patch("cli.commands.agent.api_post") as m_post,
+        ):
+            result = runner.invoke(app, ["agent", "ask", "reporter", "q"])
+        assert result.exit_code == 2
+        m_post.assert_not_called()
+        assert _SHARED_ID in result.output and "ag_1" in result.output and "Eve" in result.output
+
+    def test_refused_listing_falls_back_to_raw_argument(self):
+        with (
+            patch("cli.commands.agent.api_get", return_value=_resp(403, {"detail": {"code": "agent_pat_not_allowed"}})),
+            patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m_post,
+        ):
+            result = runner.invoke(app, ["agent", "ask", "reporter", "q"])
+        assert result.exit_code == 0
+        assert m_post.call_args.args[0] == "/api/v1/agents/reporter/responses"
+
+    def test_listing_follows_pagination(self):
+        from cli.commands.agent import _list_accessible_agents
+
+        page1 = _resp(200, {"data": [{"id": "a"}], "has_more": True, "next_cursor": "c1"})
+        page2 = _resp(200, {"data": [{"id": "b"}], "has_more": False, "next_cursor": None})
+        with patch("cli.commands.agent.api_get", side_effect=[page1, page2]) as m_get:
+            rows = _list_accessible_agents()
+        assert [r["id"] for r in rows] == ["a", "b"]
+        assert m_get.call_args.kwargs["params"] == {"cursor": "c1"}
+
+    def test_runs_and_run_show_use_the_resolved_id(self):
+        shared = {"id": _SHARED_ID, "slug": "reporter", "name": "Reporter", "mine": False, "owner_name": "Eve"}
+        calls = []
+
+        def fake_get(path, **kwargs):
+            calls.append(path)
+            if path == "/api/v1/agents":
+                return self._rows(shared)
+            return _resp(200, {"data": [], "id": "run_1", "status": "completed"})
+
+        with patch("cli.commands.agent.api_get", side_effect=fake_get):
+            runner.invoke(app, ["agent", "runs", "reporter"])
+            runner.invoke(app, ["agent", "run", "show", "reporter", "run_1"])
+        assert f"/api/v1/agents/{_SHARED_ID}/runs" in calls
+        assert f"/api/v1/agents/{_SHARED_ID}/runs/run_1" in calls
+
+
+class TestAskBackgroundAndJob:
+    @pytest.fixture(autouse=True)
+    def _no_discovery(self):
+        with patch("cli.commands.agent._list_accessible_agents", return_value=None):
+            yield
+
+    def test_ask_always_sends_and_prints_an_idempotency_key(self):
+        with patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m:
+            result = runner.invoke(app, ["agent", "ask", "research", "q"])
+        key = m.call_args.kwargs["headers"]["Idempotency-Key"]
+        assert key and key in result.output
+
+    def test_ask_reuses_a_given_idempotency_key(self):
+        with patch("cli.commands.agent.api_post", return_value=_resp(200, {"answer": "ok"})) as m:
+            runner.invoke(app, ["agent", "ask", "research", "q", "--idempotency-key", "k-1"])
+        assert m.call_args.kwargs["headers"]["Idempotency-Key"] == "k-1"
+
+    def test_background_prints_ids_and_does_not_poll(self):
+        with (
+            patch("cli.commands.agent.api_post", return_value=_resp(202, {"job_id": "job_9", "run_id": "run_9"})) as m,
+            patch("cli.commands.agent._poll_job") as m_poll,
+        ):
+            result = runner.invoke(app, ["agent", "ask", "research", "q", "--background"])
+        assert result.exit_code == 0
+        assert m.call_args.kwargs["json"]["background"] is True
+        m_poll.assert_not_called()
+        assert "job_9" in result.output and "run_9" in result.output
+        assert "agnes agent job job_9 --wait" in result.output
+
+    def test_background_json_is_machine_readable_on_stdout(self):
+        with patch("cli.commands.agent.api_post", return_value=_resp(202, {"job_id": "job_9", "run_id": "run_9"})):
+            result = runner.invoke(app, ["agent", "ask", "research", "q", "--background", "--json"])
+        out = result.stdout if hasattr(result, "stdout") else result.output
+        data = json.loads(out[out.index("{") :])
+        assert data["job_id"] == "job_9" and data["run_id"] == "run_9" and data["idempotency_key"]
+
+    def test_ids_are_printed_before_polling(self):
+        order = []
+
+        def poll(job_id, timeout):
+            order.append("poll")
+            return {"status": "completed", "result": {"answer": "ok"}}
+
+        with (
+            patch("cli.commands.agent.api_post", return_value=_resp(202, {"job_id": "job_9", "run_id": "run_9"})),
+            patch("cli.commands.agent._poll_job", side_effect=poll),
+            patch("cli.commands.agent.typer.echo", side_effect=lambda msg="", **kw: order.append(str(msg))),
+        ):
+            runner.invoke(app, ["agent", "ask", "research", "q"])
+        assert order.index("poll") > next(i for i, m in enumerate(order) if "job id: job_9" in m)
+
+    def test_job_without_wait_reads_once(self):
+        job = {"id": "job_9", "status": "running"}
+        with patch("cli.commands.agent.api_get", return_value=_resp(200, job)) as m:
+            result = runner.invoke(app, ["agent", "job", "job_9"])
+        assert result.exit_code == 0
+        assert m.call_count == 1
+        assert m.call_args.args[0] == "/api/v1/jobs/job_9"
+        assert "running" in result.output
+
+    def test_job_completed_prints_answer(self):
+        job = {"id": "job_9", "status": "completed", "result": {"answer": "done"}}
+        with patch("cli.commands.agent.api_get", return_value=_resp(200, job)):
+            result = runner.invoke(app, ["agent", "job", "job_9"])
+        assert "done" in result.output
+
+    def test_job_wait_uses_poll_with_timeout(self):
+        with patch(
+            "cli.commands.agent._poll_job", return_value={"status": "completed", "result": {"answer": "ok"}}
+        ) as m_poll:
+            result = runner.invoke(app, ["agent", "job", "job_9", "--wait", "--timeout", "30"])
+        assert result.exit_code == 0
+        assert m_poll.call_args.args == ("job_9", 30)
+
+    def test_wait_timeout_says_run_keeps_going(self):
+        job = {"id": "job_9", "status": "running"}
+        with (
+            patch("cli.commands.agent.api_get", return_value=_resp(200, job)),
+            patch("cli.commands.agent.time.sleep"),
+        ):
+            result = runner.invoke(app, ["agent", "job", "job_9", "--wait", "--timeout", "1"])
+        assert result.exit_code == 1
+        assert "not cancelled" in result.output

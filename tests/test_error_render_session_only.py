@@ -52,3 +52,37 @@ class TestSessionOnlyHint:
         with patch("cli.config.get_server_url", side_effect=OSError("no config")):
             out = render_error(403, {"detail": "This endpoint requires an interactive session, not a PAT"})
         assert "requires an interactive session" in out
+
+
+class TestCredentialRefusalCodes:
+    def _render(self, code, message="m"):
+        from cli.error_render import render_error
+
+        body = {"detail": {"code": code, "message": message}}
+        with patch("cli.config.get_server_url", return_value="https://agnes.example"):
+            return render_error(403, body)
+
+    def test_stack_surface_prints_remedy_with_instance_link(self):
+        out = self._render("stack_surface_credential", "needs full-surface")
+        assert "needs full-surface" in out
+        assert "https://agnes.example/me/profile" in out
+        assert "agnes auth import-token" in out
+
+    def test_agent_pat_never_suggests_a_stronger_token(self):
+        out = self._render("agent_pat_not_allowed", "Agent tokens cannot do this.")
+        assert "import-token" not in out
+        assert "https://agnes.example/agents" in out
+
+    def test_interactive_session_required_points_to_web_ui(self):
+        out = self._render("interactive_session_required", "no PAT")
+        assert "web UI" in out and "import-token" not in out
+
+    def test_error_detail_uses_the_same_text(self):
+        from unittest.mock import MagicMock
+
+        from cli.client import error_detail
+
+        resp = MagicMock(status_code=403, text="")
+        resp.json.return_value = {"detail": {"code": "stack_surface_credential", "message": "msg"}}
+        with patch("cli.config.get_server_url", return_value="https://agnes.example"):
+            assert "agnes auth import-token" in error_detail(resp)

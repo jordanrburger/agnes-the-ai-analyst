@@ -112,6 +112,9 @@ def render_error(status_code: int, body: Any) -> str:
     Anything else: fallback ``f"HTTP {status_code}: {str(body)[:500]}"``.
     """
     detail = _detail_dict(body)
+    refusal = credential_refusal_text(detail)
+    if refusal is not None:
+        return f"HTTP {status_code}: {refusal}"
     if detail is not None and detail.get("code") == "validation_failed":
         return _format_validation_failed(status_code, detail)
     if detail is not None and ("kind" in detail or "reason" in detail or "code" in detail):
@@ -157,6 +160,40 @@ def _with_session_only_hint(rendered: str, detail: str) -> str:
         f"        From the CLI, `agnes agent ask <slug>` and `agnes chat <slug>` "
         f"work with your token."
     )
+
+
+CREDENTIAL_REFUSAL_CODES = frozenset(
+    {
+        "stack_surface_credential",
+        "agent_pat_not_allowed",
+        "restricted_principal_not_allowed",
+        "sandbox_credential_not_allowed",
+        "credential_surface_not_allowed",
+        "storage_token_not_allowed",
+        "service_token_not_allowed",
+        "interactive_session_required",
+    }
+)
+
+
+def credential_refusal_text(detail: Any) -> str | None:
+    if not isinstance(detail, dict) or detail.get("code") not in CREDENTIAL_REFUSAL_CODES:
+        return None
+    code = detail["code"]
+    lines = [f"{detail.get('message') or code} ({code})"]
+    try:
+        from cli.config import get_server_url
+
+        base = get_server_url().rstrip("/")
+    except Exception:
+        return lines[0]
+    if code == "stack_surface_credential":
+        lines.append(f"  Create the token at {base}/me/profile, then run: agnes auth import-token --server {base}")
+    elif code == "agent_pat_not_allowed":
+        lines.append(f"  The owner can do this at {base}/agents")
+    elif code == "interactive_session_required":
+        lines.append(f"  Do this in the web UI: {base}/agents")
+    return "\n".join(lines)
 
 
 def _detail_dict(body: Any) -> dict | None:

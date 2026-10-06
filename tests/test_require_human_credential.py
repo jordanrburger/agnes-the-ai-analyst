@@ -69,18 +69,30 @@ def test_full_surface_pat_allowed(env):
 
 
 def test_stack_pat_forbidden(env):
-    assert env["client"].get("/probe", headers=_headers(_pat("stack"))).status_code == 403
+    r = env["client"].get("/probe", headers=_headers(_pat("stack")))
+    assert r.status_code == 403
+    detail = r.json()["detail"]
+    assert detail["code"] == "stack_surface_credential"
+    assert "agnes auth import-token" in detail["message"]
+    assert "never put it in a sandbox" in detail["message"]
 
 
 def test_agent_pat_forbidden(env):
     token = _pat("all", typ="agent_pat", agent_id=env["agent_id"])
-    assert env["client"].get("/api/v1/agents/probe", headers=_headers(token)).status_code == 403
+    r = env["client"].get("/api/v1/agents/probe", headers=_headers(token))
+    assert r.status_code == 403
+    detail = r.json()["detail"]
+    assert detail["code"] == "agent_pat_not_allowed"
+    assert "web UI" in detail["message"]
+    assert "import-token" not in detail["message"]
 
 
 def test_agent_principal_forbidden(env):
     principal = AgentPrincipal.__new__(AgentPrincipal)
     env["app"].dependency_overrides[get_current_user] = lambda: principal
-    assert env["client"].get("/probe").status_code == 403
+    r = env["client"].get("/probe")
+    assert r.status_code == 403
+    assert r.json()["detail"]["code"] == "restricted_principal_not_allowed"
 
 
 def test_chat_scoped_jwt_forbidden(env):
@@ -89,4 +101,7 @@ def test_chat_scoped_jwt_forbidden(env):
         email="owner@test.com",
         extra_claims={"scope": "chat", "chat_session_id": "sess-1"},
     )
-    assert env["client"].get("/probe", headers=_headers(token)).status_code == 403
+    r = env["client"].get("/probe", headers=_headers(token))
+    assert r.status_code == 403
+    assert r.json()["detail"]["code"] == "sandbox_credential_not_allowed"
+    assert "import-token" not in r.json()["detail"]["message"]
