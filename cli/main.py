@@ -116,6 +116,7 @@ from cli.commands.explore import explore_app
 from cli.commands.graph import graph_app
 from cli.commands.hook import hook_app
 from cli.commands.global_scope import global_app
+from cli.commands.telemetry import telemetry_app
 from cli.commands.glossary import glossary_app
 from cli.commands.init import init_app
 from cli.commands.issue import issue_app
@@ -603,6 +604,7 @@ app.add_typer(my_stack_app, name="my-stack", rich_help_panel=_PANEL_LIBRARY_STAC
 app.add_typer(store_app, name="store", rich_help_panel=_PANEL_LIBRARY_STACK)
 app.add_typer(refresh_marketplace_app, name="refresh-marketplace", rich_help_panel=_PANEL_LIBRARY_STACK)
 app.add_typer(global_app, name="global", rich_help_panel=_PANEL_LIBRARY_STACK)
+app.add_typer(telemetry_app, name="telemetry", rich_help_panel=_PANEL_LIBRARY_STACK)
 
 # --- Publishing & Apps ---
 app.add_typer(artifact_app, name="artifact", rich_help_panel=_PANEL_PUBLISHING_APPS)
