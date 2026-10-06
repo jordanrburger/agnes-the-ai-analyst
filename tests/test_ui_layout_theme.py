@@ -450,7 +450,7 @@ class TestRailOptIn:
         # the `.rail-admin` wrapper that carries the divider above it. The
         # flyout machinery it used to open is retired chrome like the rest,
         # and its rules must be gone (see TestRailAdminIsOnePlainLink).
-        assert ".rail-admin {" not in css, "Admin lives in the account menu"
+        assert "rail-admin {" in css
         assert "rail-admin-summary" not in css
         assert "rail-admin-groups" not in css
         assert "rail-admin-flyout" not in css
@@ -1083,6 +1083,7 @@ class TestRailTwoZones:
             'class="rail-history"',
             'id="pinned-chat-list"',
             'id="chat-list"',
+            'class="rail-admin"',
             'class="rail-foot"',
             'class="rail-getstarted',
             'class="rail-account"',
@@ -1101,6 +1102,7 @@ class TestRailTwoZones:
             return css.split(selector, 1)[1].split("}", 1)[0]
 
         assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-account {')
+        assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-admin {'), "Admin sits in the list without a rule above it"
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-user-menu {')
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-history {')
         assert 'html[data-ui-layout="rail"] .rail-nav-browse {' not in css
@@ -2159,6 +2161,8 @@ class TestRailChatsDestination:
         assert "data-rail-popover-collapse" in panel
         assert "rail_setupchain.js" in page, "the popover is not wired"
 
+        admin_row = rail.split('<div class="rail-admin">', 1)[1].split("</div>", 1)[0]
+        assert "rail-i-count" not in admin_row, "the count must not ride on Admin"
         admin_item = rail.split('id="rail-admin-link"', 1)[1].split("</a>", 1)[0]
         assert "rail-i-count" not in admin_item, "the count must not ride on Admin"
         # One way back, not two: "Show setup steps" is the restore entry.
@@ -2360,11 +2364,13 @@ class TestRailAdminIsOnePlainLink:
         ):
             assert gone not in rail, gone
 
-    def test_admin_lives_in_the_account_menu_and_is_active_across_the_subtree(self, web_client, admin_cookie, monkeypatch):
+    def test_admin_is_a_row_and_an_account_menu_entry_active_across_the_subtree(self, web_client, admin_cookie, monkeypatch):
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
         resp = web_client.get("/library", cookies=admin_cookie)
         rail = resp.text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
-        assert 'class="rail-admin"' not in rail, "Admin is not a row in the list"
+        admin_row = rail.split('<div class="rail-admin">', 1)[1].split("</div>", 1)[0]
+        assert '<a class="rail-i " href="/admin"' in admin_row
+        assert "aria-current" not in admin_row
         panel = rail.split('id="userMenuPanel"', 1)[1].split('id="railHelpMenu"', 1)[0]
         item = panel.split('id="rail-admin-link"', 1)[0].rsplit("<a ", 1)[1]
         assert 'href="/admin"' in item and "is-active" not in item
@@ -2374,6 +2380,7 @@ class TestRailAdminIsOnePlainLink:
             assert resp.status_code == 200, path
             rail = resp.text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
             assert 'id="rail-back"' in rail, path
+            assert 'class="rail-admin"' not in rail, path
             item = rail.split('id="rail-admin-link"', 1)[0].rsplit("<a ", 1)[1]
             assert "is-active" in item, path
 

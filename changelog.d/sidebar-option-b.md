@@ -2,11 +2,11 @@
 - **The sidebar is reorganized around what you do most.** New chat, Search,
   Artifacts, Agents and Library now sit at the top, followed by one **Chats**
   list of up to ten conversations, pinned ones first and recent ones after
-  them, with **View all** for the rest. Help, the onboarding
-  row and your account stay at the bottom. "Take Agnes to your
+  them, with **View all** for the rest. Admin, Help, the
+  onboarding row and your account stay at the bottom. "Take Agnes to your
   tools" moved from a sidebar row into the **Help** menu.
 - **Admin is now a mode of the sidebar instead of a second column.** Choosing
-  **Admin** in the account menu swaps the sidebar's contents for the admin sections, with
+  **Admin** swaps the sidebar's contents for the admin sections, with
   **Exit admin** at the top to return to the page you came from, so admin
   pages get their full width back. Opening one admin section closes the
   others, so the section you are in never scrolls out of view. **API docs** at the foot of the admin
@@ -50,11 +50,11 @@
   above your avatar when the sidebar is collapsed. The account menu opens
   above your name, across the sidebar, and lists **My reports** too when
   issue reporting is on.
-- **Admin moved into the account menu.** Admins open it from the first item
-  of the menu under their name; it no longer takes a row in the sidebar or a
-  button in the phone bar. The account menu is grouped (Admin; your profile
-  and connections; your activity, watches and reports; theme; Logout) and
-  every item, like every Help item, has an icon.
+- **Admin is also the first item of the account menu**, and on phones and
+  tablets it lives in the open menu instead of the bar. The account menu is
+  grouped (Admin; your profile and connections; your activity, watches and
+  reports; theme; Logout) and every item, like every Help item, has an icon.
+  The Admin row uses a gauge icon, so it no longer looks like a settings cog.
 - **A denser sidebar.** Rows are 30px instead of 34px with tighter spacing,
   so more conversations fit before the list scrolls; phones keep the larger
   rows. Library has a bookshelf icon so it no longer looks like Artifacts,

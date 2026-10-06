@@ -134,7 +134,8 @@ Admins also find every admin page here, so you can jump straight to, say,
 
 ### Admin
 
-If you are an admin, **Admin** at the top of your account menu switches the
+If you are an admin, the **Admin** row in the navigation, or **Admin** at the
+top of your account menu, switches the
 navigation to the admin pages: an overview of what needs your attention, then
 people, data, access and the rest of the instance settings. **API docs**
 opens the API guide and reference in a new tab. **Exit admin** at the top

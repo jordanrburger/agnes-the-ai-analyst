@@ -153,9 +153,10 @@ def test_rail_has_a_collapse_toggle():
     assert 'aria-controls="rail-collapsible"' in html
 
 
-def test_admin_is_an_account_menu_entry_not_a_rail_row():
+def test_admin_is_a_rail_row_and_an_account_menu_entry():
     html = _rail_template()
-    assert 'class="rail-admin"' not in html
+    assert 'class="rail-admin"' in html
+    assert '<a class="rail-i {% if _admin_page %}on{% endif %}" href="/admin"' in html
     assert 'href="/admin" id="rail-admin-link"' in html
     assert html.index('id="userMenuPanel"') < html.index('id="rail-admin-link"')
     for gone in (
@@ -175,6 +176,7 @@ def test_collapsible_wrapper_spans_nav_history_and_admin_only():
     of the collapsed state."""
     html = _rail_template()
     assert html.index('id="rail-collapsible"') < html.index('class="rail-nav rail-nav-top"')
+    assert html.index('class="rail-admin"') < html.index("/.rail-collapsible")
     assert html.index("/.rail-collapsible") < html.index('class="rail-foot"')
 
 

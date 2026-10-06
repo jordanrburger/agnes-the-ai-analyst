@@ -557,7 +557,9 @@ class TestFlatRailLayout:
         assert "border-top: 1px solid var(--ds-border)" in flat_bottom
         # Admin follows Activity center as a row of the same group: no divider
         # of its own, no bottom pinning (the foot keeps that).
-        assert ".rail.rail-flat .rail-admin {" not in css, "Admin lives in the account menu"
+        flat_admin = css.split(".rail.rail-flat .rail-admin {", 1)[1].split("}", 1)[0]
+        assert "border-top: 0" in flat_admin
+        assert "margin-top: auto" not in flat_admin
 
     def test_off_keeps_the_list_and_the_folding_chats_row(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)

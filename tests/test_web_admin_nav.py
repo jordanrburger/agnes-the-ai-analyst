@@ -873,7 +873,7 @@ class TestRailCollapsePreference:
         assert "rail-admin-summary" not in nav
         assert "rail-admin-flyout" not in nav
         assert 'href="/admin" id="rail-admin-link"' in nav
-        assert not re.search(r'<a class="rail-i ?" href="/admin"', nav), "Admin is in the account menu, not a rail row"
+        assert re.search(r'<a class="rail-i ?" href="/admin"', nav)
 
     def test_rail_keeps_destinations_and_profile_when_collapsed(self, seeded_app, monkeypatch) -> None:
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
@@ -1088,7 +1088,7 @@ class TestRailCollapseCss:
         assert 'getElementById("rail-collapse-toggle")' in shortcut, "? must open the menu before opening Help in it"
         tablet = RAIL_CSS.split("@media (min-width: 601px) and (max-width: 1024px) {", 1)[1].split("\n}\n", 1)[0]
         assert ".rail-nav-top .rail-i-label" in tablet and "clip-path: none;" in tablet
-        assert not re.search(r"\.rail-admin[^-]", narrow), "Admin lives in the account menu, not in the phone bar"
+        assert not re.search(r"\.rail-admin[^-]", narrow), "on phones Admin lives in the open menu, not in the bar"
 
     def test_an_opened_section_scrolls_its_pages_into_view(self) -> None:
         handler = ADMIN_NAV_JS.split("const willOpen = !!(body && body.hidden);", 1)[1].split("writeSectionState(", 1)[0]

@@ -1419,6 +1419,11 @@ html[data-ui-layout="rail"] .rail-history-all:focus-visible {
     outline-offset: var(--ds-focus-outline-offset);
 }
 
+html[data-ui-layout="rail"] .rail-admin {
+    margin-top: 8px;
+    flex-shrink: 0;
+}
+
 html[data-ui-layout="rail"] .rail:not(.rail-flat) .rail-nav-browse:not(:has(~ .rail-history)) {
     margin-bottom: auto;
 }
@@ -1590,6 +1595,11 @@ html[data-ui-layout="rail"] .rail.rail-flat .rail-nav-browse {
     margin-top: 8px;
     border-top: 1px solid var(--ds-border);
     padding-top: 8px;
+}
+html[data-ui-layout="rail"] .rail.rail-flat .rail-admin {
+    margin-top: var(--rail-nav-gap, 3px);
+    border-top: 0;
+    padding-top: 0;
 }
 /* The in-zone divider `.rail-flat` draws ahead of Activity center — a 1px
    rule inset to the row's text edge, sized by the same gap the rows use. */
@@ -3206,6 +3216,13 @@ html[data-ui-layout="rail"] .rail-overflow {
     }
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-divider {
         display: none;
+    }
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-admin {
+        order: 3;
+        margin-top: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
     }
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-nav {
         display: flex;
