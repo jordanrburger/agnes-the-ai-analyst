@@ -419,10 +419,6 @@ async def invoke_passthrough_tool(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     try:
-        # Thread the caller's user_id through so sources with
-        # ``scope='per_user'`` resolve the analyst's own credential. An agent
-        # that holds its OWN credential for this source (``agent_credentials``)
-        # forwards under that one, regardless of scope.
         result = await call_tool_async(
             source,
             tool["original_name"],
