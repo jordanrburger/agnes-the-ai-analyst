@@ -2586,20 +2586,36 @@ def _switch_touched_by_patch(switch, patch: dict[str, Any]) -> bool:
     return True
 
 
-def _effect_for_section(section: str, patch: dict[str, Any]) -> str:
-    """The strongest effect among `section`'s non-switch baseline and every
-    switch under it that THIS patch actually touches.
+def _changed_leaf_paths(patch: dict[str, Any], stored: Any, prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
+    stored_map = stored if isinstance(stored, dict) else {}
+    paths: list[tuple[str, ...]] = []
+    for key, value in patch.items():
+        if isinstance(value, dict) and value:
+            paths.extend(_changed_leaf_paths(value, stored_map.get(key), (*prefix, key)))
+        elif value != stored_map.get(key):
+            paths.append((*prefix, key))
+    return paths
 
-    A section with no baseline entry (a new section added without updating
+
+def _effect_for_section(section: str, patch: dict[str, Any], stored: Any = None) -> str:
+    """A section with no baseline entry (a new section added without updating
     `_SECTION_BASELINE_EFFECT`) defaults to `"restart"` — the conservative
     choice for an unclassified section, per the same reasoning as `email`/
     `server`/etc. above.
     """
-    effects = [_SECTION_BASELINE_EFFECT.get(section, "restart")]
-    for switch in SWITCHES:
-        if switch.editable and switch.config_keys and switch.config_keys[0] == section:
-            if _switch_touched_by_patch(switch, patch):
-                effects.append(switch.effect)
+    touched = [
+        switch
+        for switch in SWITCHES
+        if switch.editable
+        and switch.config_keys
+        and switch.config_keys[0] == section
+        and _switch_touched_by_patch(switch, patch)
+    ]
+    effects = [switch.effect for switch in touched]
+    switch_paths = {tuple(switch.config_keys[1:]) for switch in touched}
+    changed = _changed_leaf_paths(patch, stored)
+    if not changed or any(path not in switch_paths for path in changed):
+        effects.append(_SECTION_BASELINE_EFFECT.get(section, "restart"))
     return max(effects, key=lambda e: _EFFECT_RANK.get(e, _EFFECT_RANK["restart"]))
 
 
@@ -6753,7 +6769,9 @@ async def update_server_config(
     # Honest per-section effect (see `_effect_for_section` above) instead of
     # the hardcoded `restart_required=True` this endpoint used to return
     # unconditionally.
-    sections_effect = {section: _effect_for_section(section, patch) for section, patch in request.sections.items()}
+    sections_effect = {
+        section: _effect_for_section(section, patch, before.get(section)) for section, patch in request.sections.items()
+    }
     restart_required = any(effect != "live" for effect in sections_effect.values())
 
     return {
