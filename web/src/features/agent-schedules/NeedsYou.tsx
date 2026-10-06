@@ -133,36 +133,53 @@ export function NeedsYou({
         </Button>
       }
     >
-      <ul>
+      <ul className="tw:list-none tw:m-0 tw:p-0">
         {visible.map((s) => {
           const a = s.attention_summary
           return (
-            <li key={s.id}>
-              <div>
-                <Button
-                  variant="inline"
-                  data-needs-open
-                  title="Show this schedule’s runs"
-                  onClick={() => onOpenRuns(s)}
-                >
-                  {s.name}
-                </Button>{' '}
-                <span>{s.agent_name || s.agent_slug}</span>
-                {!s.enabled ? (
-                  <span> · Paused</span>
-                ) : s.agent_is_draft ? (
-                  <span> · Draft agent</span>
+            <li
+              key={s.id}
+              className="tw:flex tw:items-center tw:gap-4 tw:py-3 tw:border-t tw:border-border"
+            >
+              <div className="tw:flex-1 tw:min-w-0">
+                <div className="tw:flex tw:flex-wrap tw:items-baseline tw:gap-x-2">
+                  <Button
+                    variant="inline"
+                    data-needs-open
+                    title="Show this schedule’s runs"
+                    onClick={() => onOpenRuns(s)}
+                  >
+                    {s.name}
+                  </Button>{' '}
+                  <span className="tw:text-sm tw:text-muted-foreground">
+                    {s.agent_name || s.agent_slug}
+                  </span>
+                  {!s.enabled ? (
+                    <span> · Paused</span>
+                  ) : s.agent_is_draft ? (
+                    <span> · Draft agent</span>
+                  ) : null}
+                </div>
+                {a ? (
+                  <div className="tw:text-sm tw:text-muted-foreground tw:truncate">
+                    {whatHappened(a)}
+                    {a.last_message ? (
+                      <>
+                        {' · '}
+                        <span title={a.last_message}>{a.last_message}</span>
+                      </>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
-              {a ? (
-                <div>
-                  {whatHappened(a)}
-                  {a.last_message ? <div title={a.last_message}>{a.last_message}</div> : null}
-                </div>
-              ) : null}
-              <div data-needs-fix>
+              <div data-needs-fix className="tw:flex tw:items-center tw:gap-2 tw:shrink-0">
                 {needsAnAdmin(s, isAdmin) ? (
-                  <span title={s.attention_summary?.fix?.label}>Needs an admin</span>
+                  <span
+                    className="tw:text-sm tw:text-muted-foreground"
+                    title={s.attention_summary?.fix?.label}
+                  >
+                    Needs an admin
+                  </span>
                 ) : null}
                 <RowActions
                   actions={[

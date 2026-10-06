@@ -98,7 +98,12 @@ export function ScheduleFilterBar({
     defaultValue: 'all',
     options: [
       { value: 'all', label: 'All', count: schedules.length },
-      ...SHOW_ORDER.map((o) => {
+      ...SHOW_ORDER.filter(
+        (o) =>
+          o.value !== 'connection' ||
+          show === 'connection' ||
+          applyShow(schedules, o.value).length > 0,
+      ).map((o) => {
         const count = applyShow(schedules, o.value).length
         return {
           value: o.value,
@@ -112,13 +117,7 @@ export function ScheduleFilterBar({
   }
 
   return (
-    <div className="act-filterbar">
-      <ExclusiveFacetFilter
-        variant="cards"
-        facet={showFacet}
-        value={show}
-        onChange={(next) => onShowChange(next as ScheduleShowFilter)}
-      />
+    <>
       {distinctAgents > 1 ? (
         <FacetFilter
           label="Agent"
@@ -128,14 +127,23 @@ export function ScheduleFilterBar({
           onChange={(next) => onAgentSelectionChange(next.agent ?? [])}
         />
       ) : null}
-      <Select
-        className="act-sort-select"
-        aria-label="Sort schedules"
-        sizing="small"
-        items={SORT_OPTIONS}
-        value={sort}
-        onValueChange={(value) => onSortChange(value as ScheduleSort)}
-      />
-    </div>
+      <div className="tw:ml-auto tw:w-56">
+        <Select
+          aria-label="Sort schedules"
+          sizing="small"
+          items={SORT_OPTIONS}
+          value={sort}
+          onValueChange={(value) => onSortChange(value as ScheduleSort)}
+        />
+      </div>
+      <div className="tw:order-last tw:basis-full">
+        <ExclusiveFacetFilter
+          variant="cards"
+          facet={showFacet}
+          value={show}
+          onChange={(next) => onShowChange(next as ScheduleShowFilter)}
+        />
+      </div>
+    </>
   )
 }

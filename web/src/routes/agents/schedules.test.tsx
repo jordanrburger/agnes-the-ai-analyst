@@ -241,6 +241,16 @@ describe('AgentSchedulesPage', () => {
     await screen.findByText('Failed to load: boom')
   })
 
+  it('shows only the empty state, no blocked panel or filters, when there are no schedules', async () => {
+    mount({
+      'GET /api/v1/agent-schedules': () =>
+        json({ data: [], lapsed_connections: [], runs_available: false }),
+    })
+    await screen.findByText('No schedules yet')
+    expect(document.querySelector('[data-state-kind="blocked"]')).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Sort schedules' })).toBeNull()
+  })
+
   it('shows the blocked panel when runs are unavailable', async () => {
     mount({
       'GET /api/v1/agent-schedules': () =>

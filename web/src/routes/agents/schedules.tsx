@@ -217,7 +217,7 @@ function AgentSchedulesRoute() {
                 : `${lapsed.length} connections have expired, so schedules using them cannot run.`}
             </Note>
           ) : null}
-          {owner.data && !owner.data.runs_available ? (
+          {owner.data && !owner.data.runs_available && all.length > 0 ? (
             <StateView
               state="blocked"
               message="This deployment doesn't keep a record of what each run did. Your schedules still run on time, and you can still pause them here — only the history is missing. Ask an admin about turning run history on."
@@ -249,15 +249,17 @@ function AgentSchedulesRoute() {
         matches: matchesFilter,
       }}
       filter={
-        <ScheduleFilterBar
-          schedules={all}
-          show={show}
-          onShowChange={setShow}
-          agentSelection={agentSelection}
-          onAgentSelectionChange={setAgentSelection}
-          sort={sort}
-          onSortChange={setSort}
-        />
+        all.length === 0 ? null : (
+          <ScheduleFilterBar
+            schedules={all}
+            show={show}
+            onShowChange={setShow}
+            agentSelection={agentSelection}
+            onAgentSelectionChange={setAgentSelection}
+            sort={sort}
+            onSortChange={setSort}
+          />
+        )
       }
       body={{
         columns: SCHEDULE_COLUMNS,

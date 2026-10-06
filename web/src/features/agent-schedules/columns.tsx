@@ -27,14 +27,14 @@ function ConnectionNote({ issues }: { issues: ScheduleRow['connection_issues'] }
   if (issues.length === 1) {
     const expired = first.kind === 'expired'
     return (
-      <span className="act-conn-note">
-        <span className="act-conn-note__txt">
+      <span className="tw:block tw:text-xs tw:text-warning">
+        <span>
           {expired ? `Connection to ${first.name} expired` : `${first.name} not connected`}
         </span>
         {expired ? null : (
           <>
             {' · '}
-            <a className="act-conn-note__fix" href={first.href}>
+            <a className="tw:text-primary" href={first.href}>
               Connect
             </a>
           </>
@@ -44,14 +44,17 @@ function ConnectionNote({ issues }: { issues: ScheduleRow['connection_issues'] }
   }
   const allExpired = issues.every((c) => c.kind === 'expired')
   return (
-    <span className="act-conn-note" title={issues.map((c) => c.name).join(', ')}>
-      <span className="act-conn-note__txt">
+    <span
+      className="tw:block tw:text-xs tw:text-warning"
+      title={issues.map((c) => c.name).join(', ')}
+    >
+      <span>
         {issues.length} connections {allExpired ? 'expired' : 'unavailable'}
       </span>
       {allExpired ? null : (
         <>
           {' · '}
-          <a className="act-conn-note__fix" href="/me/connections">
+          <a className="tw:text-primary" href="/me/connections">
             Connect
           </a>
         </>
@@ -83,12 +86,12 @@ const DISPATCH_LABEL: Record<string, string> = {
 function LastRun({ s }: { s: ScheduleRow }) {
   if (s.last_run) {
     return (
-      <>
+      <span className="tw:inline-flex tw:items-center tw:gap-2">
         <StatusBadge tone={runStatusTone(s.last_run.status)}>{s.last_run.status}</StatusBadge>
         {s.last_run.started_at ? (
           <time dateTime={s.last_run.started_at}>{formatTime(s.last_run.started_at)}</time>
         ) : null}
-      </>
+      </span>
     )
   }
   if (s.last_dispatch_status) {
@@ -107,10 +110,10 @@ export const SCHEDULE_COLUMNS: Column<ScheduleRow>[] = [
     header: 'Schedule',
     cell: (s) => (
       <>
-        <div className="act-name">{s.name}</div>
+        <div className="tw:font-medium">{s.name}</div>
         {s.agent_slug ? (
           <a
-            className="act-agent"
+            className="tw:text-sm tw:text-muted-foreground tw:no-underline"
             href={`/agents?open=${encodeURIComponent(s.agent_id)}&section=schedules`}
           >
             {s.agent_name || s.agent_slug}
