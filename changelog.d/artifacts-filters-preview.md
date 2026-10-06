@@ -5,8 +5,9 @@
   above one list of artifacts. Above the list: a search box that filters as
   you type, the Library's Filter menu (press F) for tags, status, live data,
   owner, agent, topic, access, last edited and open comments, with several
-  values per filter and a count on each, and a Sort that always shows the
-  order in use. Design systems opens inside the page, with
+  values per filter and a count on each, and a Display menu whose Ordering
+  sets the order (a dot on Display and a note above the list say when it is
+  not the default). Design systems opens inside the page, with
   a side panel to create one and, for admins, the starter set. Like the
   Library, it sits on a white page. Selecting a row shows its details beside
   the list: a compact action bar (open, watch, copy link or trash under ⋯,
@@ -33,7 +34,7 @@
   collects its own visits and votes under the preview key `artifacts-filters`.
 
 - **Display, tag filters and a way to the full page on `/artifacts-filters`.**
-  A Display menu next to Sort groups the list by status, owner, agent, tag,
+  The Display menu also groups the list by status, owner, agent, tag,
   access or last edited (groups fold away and show a count) and picks what each
   artifact shows, remembered per browser. Tags are now a filter in the Filter
   menu too: tick several to see artifacts that carry all of them, or switch to
@@ -43,14 +44,25 @@
 - **Saved views on `/artifacts-filters`.** Filters, sort and display choices can be saved as a named view
   with a description, which becomes a tab of its own; a changed view offers
   Reset, Save as new view and Save view in the filter bar, and creating or
-  editing a view turns that bar into the view itself, with its name and
-  description above the filters it keeps. A small pencil on the open view's
+  editing a view turns that bar into the view itself: its name and
+  description, a note on what it starts from and keeps, and below them the
+  filters it keeps as chips with a "+" to add one and Display as an icon.
+  While it is open the search and toolbar step aside. A small pencil on the open view's
   tab, shown on hover, edits or deletes it, with Undo after a delete. Changes
   to a view survive switching tabs and mark the tab with a dot, each built-in
   tab keeps its own display choices, the tab strip measures what fits and pins
   its menu and utilities, and on a phone one menu holds every view. The
   Keyword filter is now called Topic and, like Tags, can match any or all.
   Saved views stay in the browser for this preview.
+
+- **Filter options on `/artifacts-filters` read the same every time.** Status,
+  Data, Access, Edited and Comments always list all their values, a value no
+  artifact has right now muted with a 0 but still selectable (so a saved view
+  can wait for it); Tags, Owner, Agent and Topic list the values in use.
+  Edited takes one range at a time (today, last 7 days, last 30 days, older
+  than 30 days), and older links that ticked several keep the widest. The
+  New button on the artifact tabs is now New artifact; design systems are
+  created from their own tab.
 
 ### Changed
 - The banner on `/artifacts` now offers both new pages as "Design A"

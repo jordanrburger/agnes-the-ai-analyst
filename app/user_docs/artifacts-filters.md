@@ -33,10 +33,15 @@ creates one there, and admins can add the starter set that ships with
 The filters you apply sit together in one bar under the search box. When you
 want to come back to them, select **Save as view** at the end of that bar (or
 **+** after the tabs). The bar becomes the new view: a name and an optional
-description above, the filters it keeps below, and **Create view**. A view
-keeps the tab it starts from, its filters, its sort and its display choices,
-and the bar notes any sort, grouping or hidden fields it will keep. It does not
-keep a search. Each view needs its own name. The view becomes a tab of its
+description, then **Create view**. Under the description a note says which tab
+the view starts from and any sort, grouping or hidden fields it will keep.
+Below that sit the view's filters as chips: select a chip to change it, its
+**×** to remove it, and **+** (**Add filter** while there are none) to add
+another. The icon at the end of that row is **Display**, for the view's
+order, grouping and fields.
+While you create or edit a view, the search box and toolbar step aside. A view
+keeps the tab it starts from, its filters, its sort and its display choices.
+It does not keep a search; if one is active, the note says so. Each view needs its own name. The view becomes a tab of its
 own, named on the page with its description; when there are more views than
 fit, the rest wait under **more** after the tabs. Design systems and Trash
 cannot be saved as views.
@@ -68,10 +73,17 @@ lists the things you can filter by: **Tags** (your own), **Status** (draft
 or final), **Data** (live or static), **Owner**, **Agent**, **Topic** (the
 topics {{ brand }} picks out of each artifact, shared by everyone, unlike your
 tags), **Access** (private, selected
-people, everyone or a public link), **Edited** (today, the last 7 or 30 days,
-or older) and **Comments**. Pick one to see its values and how many artifacts
-each would show with your other filters; values that would show nothing are
-left out. Tick as many as you like. Several values of one filter show artifacts
+people, everyone or a public link), **Edited** (today, the last 7 days, the
+last 30 days, or older than 30 days) and **Comments** (has open comments or
+not). Pick one to see its values and how many artifacts each would show with
+your other filters. Status, Data, Access, Edited and Comments always list all
+their values, so the menu reads the same every time: a value with nothing in
+it right now shows 0, muted, and you can still pick it, for example for a
+saved view that should catch artifacts with open comments when they come.
+Tags, Owner, Agent and Topic list only the values your artifacts carry.
+**Edited** takes one range at a time, since a shorter range sits inside the
+longer ones; select the chosen one again to clear it. Elsewhere, tick as many
+as you like. Several values of one filter show artifacts
 that match any of them; several filters show only artifacts that match all of
 them. **Tags** and **Topic** can also ask for all of the ticked values: a
 switch at the top of their list chooses between **Any** and **All**. Tags start
@@ -85,8 +97,10 @@ all**.
 Filters look at up to 200 artifacts in the view you are in, in the current
 order. When a place holds more, the page says so; search to reach the rest.
 
-**Sort** always shows the order in use: last edited, created or title, and
-best match while you search. **Display** next to it groups the list by status,
+**Display** sets the order under **Ordering**: last edited, created or title,
+and best match while you search. When the order is not the default, Display
+carries a dot and the bar above the list says so (for example "Sorted by
+title"). Display also groups the list by status,
 owner, agent, tag, access or when it was last edited, each group with a count
 that you can fold away, and chooses what each artifact shows: its status,
 tags, summary, marks (new, live data, open comments, link warnings), who made
@@ -94,7 +108,8 @@ it, who can open it, and when it was created or last edited. An artifact with
 several tags appears under each of them, and tags are ordered as in your
 **Tags** list, most used first. {{ brand }} remembers your display
 choices in this browser, and **Reset to default** brings back the usual view.
-**New** creates an artifact or a design system.
+**New artifact** creates an artifact. On the Design systems tab, **New
+design system** creates a design system instead.
 
 If nothing matches, the page says which filter to remove to get results back.
 
