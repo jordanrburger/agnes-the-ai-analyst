@@ -260,4 +260,5 @@
 0204_artifact_writing_styles
 0205_cs_example_imports
 0206_grant_requirement_default
-0207_ingest_runs_corpus_gin
+0207_agent_connection_sign_ins
+0208_ingest_runs_corpus_gin
