@@ -1236,9 +1236,9 @@
                 {% if can_artifacts %}<a class="app-user-menu-item {% if _path.startswith('/me/artifact-watches') %}is-active{% endif %}" role="menuitem" href="/me/artifact-watches">My watches</a>{% endif %}
 
                 <div class="app-user-menu-sep" role="separator"></div>
-                <a class="app-user-menu-item" role="menuitem" href="{{ url_for('auth.logout') }}">Logout</a>
-                <div class="app-user-menu-sep" role="separator"></div>
                 {% include "_theme_toggle.html" %}
+                <div class="app-user-menu-sep" role="separator"></div>
+                <a class="app-user-menu-item" role="menuitem" href="{{ url_for('auth.logout') }}">Logout</a>
             </div>
         </div>
     </div>

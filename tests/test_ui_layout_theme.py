@@ -3576,3 +3576,9 @@ class TestSidebarShortcutsMenusAndCounts:
         admin_dialog = self._dialog(self._page(web_client, admin_cookie, "/admin/users"))
         assert "Collapse or expand the sidebar" not in admin_dialog, "the admin sidebar does not collapse"
 
+    def test_logout_is_the_last_account_item(self, web_client, admin_cookie, monkeypatch):
+        self._enable_chat(web_client, monkeypatch)
+        panel = self._rail(self._page(web_client, admin_cookie)).split('id="userMenuPanel"', 1)[1]
+        assert panel.index('id="themeToggle"') < panel.index(">Logout<")
+        assert "app-user-menu-item" not in panel.split(">Logout<", 1)[1]
+
