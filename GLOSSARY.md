@@ -328,7 +328,7 @@ A user's daily and monthly limit on what agents may spend on their behalf.
 _Avoid_: Quota, budget (alone)
 
 **Spending Mandate**:
-The amount, task, expiry and optional per-purchase cap a user gives an agent or one run; the whole authorization to spend.
+The amount, task, expiry and optional per-purchase cap a user gives an agent or one run; the whole authorization to spend. Only its person edits it, and every edit raises its revision.
 _Avoid_: Grant, approval, budget (alone)
 
 **Funding User**:
@@ -431,6 +431,18 @@ _Avoid_: verified owner, assumed owner
 A token that only the session telemetry endpoint accepts. The only token that may never expire.
 _Avoid_: OTEL key, ingest key
 
+## Notifications
+
+What Agnes tells a person about events that concern them.
+
+**Notification**:
+A short note telling one person that something concerning them happened, why they got it, and where to act. It describes the event and never quotes the content behind it; reading it resolves nothing.
+_Avoid_: Alert, message, inbox item
+
+**Notification inbox**:
+A person's own list of Notifications, newest first, with what they have not read yet. Only that person sees it, an agent acting for them cannot, and it keeps Notifications for a limited time; the page where the work lives stays the record.
+_Avoid_: Activity feed, notification center, notification backlog
+
 ## Access
 
 Who may reach what in Agnes, and where the groups that decide it come from.
@@ -439,13 +451,41 @@ Who may reach what in Agnes, and where the groups that decide it come from.
 A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace or Okta. It only reads; it never changes the directory.
 _Avoid_: Group sync provider, directory connector, source
 
+**Sign-in Mode**:
+How one of a shared agent's connections signs in when someone other than its owner chats with the agent, for a connection where each person signs in with their own login: each person with their own sign-in (the default), with the owner's sign-in, or only for the owner. A connection with one login for everyone, and a token stored for the agent itself, have no Sign-in Mode.
+_Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
+
+## MCP
+
+External Model Context Protocol servers whose tools Agnes offers to its people.
+
+**MCP Source**:
+One registered link from this instance to one external MCP server, with the credentials it signs in with and the tools it offers. An admin registers it; people reach its tools through grants, and see the same thing as a connection in the Library and under My connections. Two MCP Sources that point at the same endpoint are flagged as possible duplicates and never merged automatically.
+_Avoid_: MCP integration, connector, data source
+
+**MCP Catalog**:
+The curated list of well-known MCP servers an admin can connect from, each with its endpoint and sign-in method already filled in. It lists servers; connecting one creates an MCP Source.
+_Avoid_: Marketplace, directory, registry, store
+
 ## Chat
 
 The conversations a person has with Agnes on the web, in Slack or Telegram, and through the agent API.
 
 **Chat Sandbox**:
-The isolated container an agent works in during one chat: its shell, its files and its tools. A sandbox the chat is not using is paused and kept so the next message resumes it; a paused one still holds its memory, so the number kept on one host is limited, and the one paused longest is removed first.
+The isolated container an agent works in during one chat: its shell, its files and its tools. A sandbox the chat is not using is paused and kept so the next message resumes it; a paused one still holds its memory, so after a while it is stopped, which releases the memory and keeps its files, and the next message starts it again. The number kept on one host is limited, and the one paused longest is removed first.
 _Avoid_: VM, workspace (the workspace is the template a sandbox starts from), container (as the user-facing name)
+
+## Agent Triggers
+
+Signed webhooks from another system (a tracker, a code host) that start an agent run.
+
+**Trigger**:
+A signed inbound webhook attached to one agent. Each accepted delivery starts one unattended run with a prompt rendered from the delivery's payload.
+_Avoid_: Hook, automation, subscription
+
+**Payload Filter**:
+The conditions a trigger checks against a delivery's JSON payload before starting a run. Every condition must hold; a delivery that fails one is recorded as ignored, starts no run and does not count toward the trigger's rate limit. Works alongside the event filter, which checks only the event type.
+_Avoid_: Rule, payload match, where clause
 
 ## Usage
 

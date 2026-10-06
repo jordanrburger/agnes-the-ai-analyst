@@ -57,6 +57,8 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/notifications": "reads `notifications`, a PG-only table (0210_notifications, A3 ratchet)",
+    "GET /api/notifications/unread-count": "reads `notifications`, a PG-only table (0210_notifications, A3 ratchet)",
     "GET /api/admin/telemetry/ingest": (
         "reads client_sessions / client_identities, PG-only tables (0197_client_sessions, A3 ratchet)"
     ),

@@ -67,6 +67,14 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "(app/auth/providers/password.py), outside app/web/router.py's "
         "sweep; linked from the rail's user menu as 'Change password'"
     ),
+    "/notifications": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; linked from the rail's Notifications row with the unread badge"
+    ),
+    "/me/memories": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; linked from the rail's account menu as 'What Agnes remembers'"
+    ),
 }
 
 _MENTION_RE = re.compile(r"`(/[a-z0-9/_=?&-]*)`")

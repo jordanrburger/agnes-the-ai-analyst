@@ -246,6 +246,12 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     # -- mutation: everything else — writes, admin config, chat lifecycle --
     "agent.memory.write": AuditEvent("agent.memory.write", "mutation", "An agent's memory notebook was written."),
+    "notification.read": AuditEvent(
+        "notification.read", "mutation", "A user marked one of their own inbox notifications as read."
+    ),
+    "notification.read_all": AuditEvent(
+        "notification.read_all", "mutation", "A user marked every notification in their own inbox as read."
+    ),
     "analytics.migrate": AuditEvent("analytics.migrate", "mutation", "The analytics DuckDB schema was migrated."),
     "authoring_suggestion.approved": AuditEvent(
         "authoring_suggestion.approved", "mutation", "A semantic-layer authoring suggestion was approved."
@@ -501,6 +507,9 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.mandate.read": AuditEvent(
         "wallet.mandate.read", "read", "Spending Mandates were listed, or one was read with its usage."
     ),
+    "wallet.mandate.updated": AuditEvent(
+        "wallet.mandate.updated", "mutation", "A Spending Mandate's task, amount, cap or expiry was edited."
+    ),
     "wallet.mandate.revoke": AuditEvent("wallet.mandate.revoke", "mutation", "A Spending Mandate was revoked."),
     "wallet.overview.read": AuditEvent(
         "wallet.overview.read", "read", "The Agent Wallet overview (balance, outstanding and settled spend) was read."
@@ -615,6 +624,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "wallet.status.read": AuditEvent(
         "wallet.status.read", "read", "An agent read its Spending Mandate balance and recent Wallet Purchases."
+    ),
+    "wallet.history.read": AuditEvent(
+        "wallet.history.read", "read", "A person's own Wallet Purchase history was read, by them or by their chat agent."
     ),
     "wallet.discover.read": AuditEvent(
         "wallet.discover.read",

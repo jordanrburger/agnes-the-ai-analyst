@@ -152,18 +152,22 @@ def test_expired_without_refresh_token_is_missing(oauth_db):
         enforce_per_user_credential(_SOURCE, "user1")
 
 
-def test_missing_row_raises_the_same_remedy_string_as_secret_backed_sources(oauth_db):
-    """Same exception type + message contract regardless of credential kind
-    (spec §4: 'one 403 message contract across both kinds')."""
+def test_missing_row_raises_the_same_remedy_contract_as_secret_backed_sources(oauth_db, monkeypatch):
+    import app.api.mcp_policy as policy
+
+    monkeypatch.setattr(policy, "get_public_url", lambda: "https://agnes.example")
     secret_source = {"id": "src_secret1", "name": "secret-src", "scope": "per_user", "auth_method": "bearer"}
     with pytest.raises(PerUserCredentialMissing) as oauth_exc:
         enforce_per_user_credential(_SOURCE, "user1")
     with pytest.raises(PerUserCredentialMissing) as secret_exc:
         enforce_per_user_credential(secret_source, "user1")
-    # Both messages follow the exact same template modulo the source label/id.
-    assert str(oauth_exc.value).replace("oauth-src", "X").replace("src_oauth1", "Y") == str(secret_exc.value).replace(
-        "secret-src", "X"
-    ).replace("src_secret1", "Y")
+    oauth_msg = str(oauth_exc.value).replace("oauth-src", "X").replace("src_oauth1", "Y")
+    secret_msg = str(secret_exc.value).replace("secret-src", "X").replace("src_secret1", "Y")
+
+    assert oauth_msg.split(". ")[0] == secret_msg.split(". ")[0] == "You are not connected to 'X'"
+    assert "https://agnes.example/me/connections?source=Y" in oauth_msg
+    assert "https://agnes.example/me/connections?source=Y" in secret_msg
+    assert "token" not in oauth_msg and "sign in" in oauth_msg
 
 
 def test_caller_less_path_is_noop_even_for_oauth(oauth_db):

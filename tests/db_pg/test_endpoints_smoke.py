@@ -703,6 +703,7 @@ class TestMeSmoke:
     COVERED_ROUTES = {
         "GET /api/me",
         "GET /api/me/home-stats",
+        "GET /api/me/connections",
         "GET /api/me/effective-access",
         "POST /api/me/onboarded",
         "POST /api/me/elevation",
@@ -722,6 +723,11 @@ class TestMeSmoke:
     def test_me_home_stats(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/me/home-stats", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
+
+    def test_me_connections(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/me/connections", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        assert r.json()["is_admin"] is True
 
     def test_me_effective_access(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/me/effective-access", headers=_admin_headers(seeded_app_both))
@@ -2867,7 +2873,9 @@ class TestLibraryConnectionsSmoke:
 
         page = client.get("/connections/src_smoke_tracker", headers=headers)
         assert page.status_code == 200, page.text
-        assert "smoke_create_task" in page.text
+        legacy = client.get("/_legacy/connections/src_smoke_tracker", headers=headers)
+        assert legacy.status_code == 200, legacy.text
+        assert "smoke_create_task" in legacy.text
 
         missing = client.get("/connections/no-such-source", headers=headers)
         assert missing.status_code == 404
@@ -3690,6 +3698,7 @@ class TestWalletMandates:
         "POST /api/v1/wallet/mandates",
         "GET /api/v1/wallet/mandates",
         "DELETE /api/v1/wallet/mandates/{mandate_id}",
+        "PATCH /api/v1/wallet/mandates/{mandate_id}",
         "GET /api/v1/wallet/finance/mandates",
         "PUT /api/v1/wallet/finance/mandates/{mandate_id}/revocation",
         "GET /api/v1/wallet/people",
@@ -3707,6 +3716,9 @@ class TestWalletMandates:
         listed = c.get("/api/v1/wallet/allowances", headers=h)
         mandates = c.get("/api/v1/wallet/mandates", headers=h)
         revoked = c.delete("/api/v1/wallet/mandates/missing", headers=h)
+        edited = c.patch(
+            "/api/v1/wallet/mandates/missing", headers=h, json={"expected_revision": 1, "amount_usd": "2"}
+        )
         finance_mandates = c.get("/api/v1/wallet/finance/mandates", headers=h)
         revocation = c.put("/api/v1/wallet/finance/mandates/missing/revocation", headers=h, json={"reason": "smoke"})
         people = c.get("/api/v1/wallet/people", headers=h, params={"q": "admin"})
@@ -3724,8 +3736,21 @@ class TestWalletMandates:
             },
         )
         assert create.status_code == 404
+        assert edited.status_code == 404
         if seeded_app_both["backend"] == "duckdb":
-            for r in (put, frozen, listed, mandates, revoked, finance_mandates, revocation, people, funding_users, person):
+            responses = (
+                put,
+                frozen,
+                listed,
+                mandates,
+                revoked,
+                finance_mandates,
+                revocation,
+                people,
+                funding_users,
+                person,
+            )
+            for r in responses:
                 assert r.status_code == 501
                 assert r.json()["error"] == "requires_postgres_backend"
             return
@@ -3782,6 +3807,26 @@ class TestWalletAccess:
             assert r.json()["error"] == "access_not_found"
         assert call.status_code == 404
         assert call.json()["error"] == "no_purchased_access"
+
+
+class TestWalletMyPurchases:
+    COVERED_ROUTES: ClassVar[set[str]] = {"GET /api/v1/wallet/my/purchases"}
+
+    def test_round_trip_or_typed_501(self, seeded_app_both, monkeypatch):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        off = c.get("/api/v1/wallet/my/purchases", headers=h)
+        assert off.status_code == 404 and off.json()["detail"]["kind"] == "wallet_disabled"
+        monkeypatch.setattr("app.switches.switch_value", lambda name: name == "wallet")
+        r = c.get("/api/v1/wallet/my/purchases", headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["scope"] == {"kind": "person", "agent_id": None}
+        assert body["purchases"] == [] and body["last_page"] is True
+        assert body["totals"]["purchases"] == 0
 
 
 class TestWalletFinanceAccess:
@@ -4282,6 +4327,7 @@ KNOWN_UNTESTED = {
     "POST /api/studio/memory-mining/consent",
     "POST /api/admin/memory-mining/run",
     "GET /me/memory-mining",
+    "GET /me/memories",
     # Admin Moderation & Trust hub (#1118) — the one admin surface linking
     # entity verification, submission review, and marketplace curation.
     # Behaviour covered by tests/test_admin_moderation_hub.py +
@@ -4775,8 +4821,10 @@ KNOWN_UNTESTED = {
     "DELETE /api/admin/mcp-sources/{source_id}/grants/{group_id}",
     "GET /api/admin/mcp-sources",
     "GET /api/admin/mcp-sources/{source_id}",
+    "GET /api/admin/mcp-catalog",
     "GET /api/admin/mcp-tools",
     "GET /api/admin/mcp-tools/{tool_id}",
+    "GET /api/admin/mcp-tools/{tool_id}/grants",
     "POST /api/admin/mcp-sources",
     "POST /api/admin/mcp-sources/{source_id}/classify",
     "POST /api/admin/mcp-sources/{source_id}/introspect",
@@ -5421,6 +5469,7 @@ KNOWN_UNTESTED = {
     # tests/test_agent_memory_admin_api.py; not duplicated in this PG smoke
     # sweep.
     "GET /api/v1/agents/{agent_id}/memories",
+    "POST /api/v1/agents/{agent_id}/memories",
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}",
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}",
     # Agent execution profile (2026-09-23 autonomous-coding-agents design
@@ -6982,3 +7031,29 @@ class TestUiPreviewsSmoke:
             assert r.status_code == 404 and r.json()["detail"]["error"] == "preview_disabled", r.text
         assert summary.status_code == 200, summary.text
         assert summary.json()["visitors"] == 0
+
+
+class TestNotificationInboxSmoke:
+    COVERED_ROUTES = {
+        "GET /api/notifications",
+        "GET /api/notifications/unread-count",
+        "POST /api/notifications/read-all",
+        "POST /api/notifications/{notification_id}/read",
+    }
+
+    def test_routes_answer_per_backend(self, seeded_app_both):
+        s = seeded_app_both
+        c = s["client"]
+        h = _analyst_headers(s)
+        listing = c.get("/api/notifications", headers=h)
+        count = c.get("/api/notifications/unread-count", headers=h)
+        read_all = c.post("/api/notifications/read-all", headers=h)
+        read_one = c.post("/api/notifications/nope/read", headers=h)
+        if s["backend"] != "pg":
+            for r in (listing, count, read_all, read_one):
+                _assert_issue_501(r)
+            return
+        assert listing.status_code == 200 and listing.json() == {"items": [], "next_cursor": None}
+        assert count.json() == {"count": 0}
+        assert read_all.json() == {"marked": 0}
+        assert read_one.status_code == 404

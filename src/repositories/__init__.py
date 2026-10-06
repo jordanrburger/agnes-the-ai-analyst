@@ -108,6 +108,7 @@ __all__ = [
     "notifications_telegram_repo",
     "notifications_pending_code_repo",
     "notifications_script_repo",
+    "notifications_inbox_repo",
     # Telemetry
     "session_processor_state_repo",
     "observability_views_repo",
@@ -270,6 +271,7 @@ __all__ = [
     "agent_execution_profiles_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
+    "agent_connection_sign_ins_repo",
     "wallet_repo",
     "wallet_finance_repo",
     "wallet_access_repo",
@@ -938,6 +940,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_access_requests": {
         PG: ("src.repositories.artifact_access_requests_pg", "ArtifactAccessRequestsPgRepository"),
     },
+    "notifications_inbox": {
+        PG: ("src.repositories.notifications_inbox_pg", "NotificationsInboxPgRepository"),
+    },
     "design_systems": {
         PG: ("src.repositories.design_systems_pg", "DesignSystemsPgRepository"),
     },
@@ -1005,6 +1010,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # POSTGRES-ONLY under the A3 ratchet. The MCP forward path tolerates the
     # DuckDB-side RequiresPostgresBackend (no agent credential exists there);
     # the management routes answer the typed 501.
+    "agent_connection_sign_ins": {
+        PG: ("src.repositories.agent_connection_sign_ins_pg", "AgentConnectionSignInsPgRepository"),
+    },
     "agent_credentials": {
         PG: ("src.repositories.agent_credentials_pg", "AgentCredentialsPgRepository"),
     },
@@ -1668,6 +1676,11 @@ def artifact_access_requests_repo() -> Any:
     return _build("artifact_access_requests")
 
 
+def notifications_inbox_repo() -> Any:
+    """Per-user notification inbox (PG-only)."""
+    return _build("notifications_inbox")
+
+
 def artifact_comments_repo() -> Any:
     """Artifact comment threads + replies (PG-only)."""
     return _build("artifact_comments")
@@ -1755,6 +1768,10 @@ def agent_execution_profiles_repo() -> Any:
 
 # Credentials an agent holds in its own right (0148_agent_credentials) —
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
+def agent_connection_sign_ins_repo() -> Any:
+    return _build("agent_connection_sign_ins")
+
+
 def agent_credentials_repo() -> Any:
     return _build("agent_credentials")
 

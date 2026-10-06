@@ -8,7 +8,7 @@ from this module and ``_get_db``, which both come from here.
 import json
 import logging
 import os
-from typing import Optional
+from typing import Any, Optional
 
 import duckdb
 from fastapi import Depends, HTTPException, Header, Request, status
@@ -616,6 +616,22 @@ def non_interactive_credential_kind(request: Request) -> Optional[str]:
     return None
 
 
+_SESSION_CREDENTIAL_MISMATCH_HINT = (
+    "This credential was issued for another conversation and can only act in that one. "
+    "Start a new conversation, or delegate to an agent, instead of driving this one."
+)
+
+
+def refuse_driving_another_session(request: Request, user: Any, session_id: str) -> None:
+    from app.auth.session_binding import drives_another_session
+
+    if drives_another_session(request, user, session_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "session_credential_mismatch", "hint": _SESSION_CREDENTIAL_MISMATCH_HINT},
+        )
+
+
 def revocable_credential_id(request: Request) -> Optional[str]:
     """Id of the revocable credential authenticating ``request``, or None.
 
@@ -685,15 +701,50 @@ def require_session_token(request: Request, user: dict = Depends(get_current_use
     if kind is not None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"This endpoint requires an interactive session, not {kind}",
+            detail=_interactive_session_required(f"This endpoint requires an interactive session, not {kind}."),
         )
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="This endpoint requires an interactive session"
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_interactive_session_required("This endpoint requires an interactive session."),
         )
     return user
+
+
+def _credential_refusal(code: str, message: str) -> dict:
+    return {"code": code, "message": message}
+
+
+def _interactive_session_required(prefix: str) -> dict:
+    return _credential_refusal(
+        "interactive_session_required",
+        f"{prefix} A different token will not help; do this in the web UI.",
+    )
+
+
+_STACK_SURFACE_MESSAGE = (
+    "This action needs an interactive session or your own full-surface personal token. "
+    "The token `agnes auth login` stores is stack-surface. Create a full-surface token on your profile's "
+    "tokens page in the web UI and load it with `agnes auth import-token`. That makes this CLI credential "
+    "able to control spending: never put it in a sandbox or chat."
+)
+
+
+def _surface_refusal(surface: str, payload: dict) -> dict:
+    if payload.get("typ") == "pat" and surface == "stack":
+        return _credential_refusal("stack_surface_credential", _STACK_SURFACE_MESSAGE)
+    if payload.get("typ") == "pat":
+        return _credential_refusal(
+            "credential_surface_not_allowed",
+            "This token's surface is not allowed here. Use an interactive session or your own full-surface personal token.",
+        )
+    return _credential_refusal(
+        "sandbox_credential_not_allowed",
+        "This action cannot be done from a chat or agent sandbox or a connector token. "
+        "Ask the person to do it in the web UI.",
+    )
 
 
 def require_session_or_user_pat(*, allow_stack_surface: bool = False):
@@ -767,7 +818,10 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
         if isinstance(user, PRINCIPAL_TYPES):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="This endpoint requires an interactive session or a user PAT",
+                detail=_credential_refusal(
+                    "restricted_principal_not_allowed",
+                    "This action is reserved for the person who owns the agent. Ask them to do it in the web UI.",
+                ),
             )
 
         token = bearer_token(request.headers.get("authorization", ""))
@@ -776,7 +830,10 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
         if not token and request.headers.get("x-storageapi-token"):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="This endpoint requires an interactive session or a user PAT, not a Storage API token",
+                detail=_credential_refusal(
+                    "storage_token_not_allowed",
+                    "This endpoint requires an interactive session or a personal access token, not a Storage API token.",
+                ),
             )
         if token:
             from app.auth.scheduler_token import is_scheduler_token
@@ -784,7 +841,10 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
             if is_scheduler_token(token):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="This endpoint requires an interactive session or a user PAT, not a service token",
+                    detail=_credential_refusal(
+                        "service_token_not_allowed",
+                        "This endpoint requires an interactive session or a personal access token, not a service token.",
+                    ),
                 )
             from app.auth.jwt import verify_token
 
@@ -792,7 +852,10 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
             if payload.get("typ") == "agent_pat":
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="This endpoint requires an interactive session or a qualifying user PAT",
+                    detail=_credential_refusal(
+                        "agent_pat_not_allowed",
+                        "Agent tokens cannot do this. Ask the person who owns the agent to do it in the web UI.",
+                    ),
                 )
 
             # Surface check is keyed on the RESOLVED credential_surface, not
@@ -806,7 +869,7 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
                 if not qualifies:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
-                        detail="This endpoint requires an interactive session or a qualifying user PAT",
+                        detail=_surface_refusal(surface, payload),
                     )
         return user
 
@@ -820,7 +883,11 @@ def require_human_credential(request: Request, user: dict = Depends(get_current_
     user = _human_credential_base(request, user)
     denied = HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        detail="This endpoint requires a human credential: an interactive session or your own full-surface PAT",
+        detail=_credential_refusal(
+            "sandbox_credential_not_allowed",
+            "This action is reserved for a person acting in the web UI or with their own token. "
+            "It cannot be done from a chat or agent sandbox; ask the person to do it in the web UI.",
+        ),
     )
     state = getattr(request, "state", None)
     if getattr(state, "chat_session_id", None):

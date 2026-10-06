@@ -89,6 +89,15 @@ def test_the_artifact_skills_are_gated_on_the_artifacts_switch(monkeypatch):
     assert not any(skill_disabled_on_this_instance(name) for name in artifact_skills)
 
 
+def test_the_agent_wallet_skill_is_gated_on_the_wallet_switch(monkeypatch):
+    from app.chat.workdir import skill_disabled_on_this_instance
+
+    monkeypatch.setattr("app.instance_config.get_value", lambda *a, **k: False)
+    assert skill_disabled_on_this_instance("agent-wallet")
+    monkeypatch.setattr("app.instance_config.get_value", lambda *a, **k: True)
+    assert not skill_disabled_on_this_instance("agent-wallet")
+
+
 def test_the_scaffold_path_is_absolute_and_says_where_it_is_not():
     """Watched live: "sibling of this skill's session workspace" was read as a
     path relative to the skill directory. The agent ran `ls` against

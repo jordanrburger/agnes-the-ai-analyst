@@ -34,6 +34,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
 import duckdb
 from fastapi import (
@@ -4673,6 +4674,20 @@ def _notify_author(entity: dict, payload: dict) -> None:
         logger.warning("verification notification dropped for entity %s", entity.get("id"))
 
 
+_VERIFICATION_TITLES: dict[str, str] = {
+    "verified": "“{name}” was verified",
+    "changes_requested": "Changes were requested on “{name}”",
+    "none": "Verification was removed from “{name}”",
+}
+
+_SUBMISSION_TITLES: dict[str, str] = {
+    "approved": "“{name}” passed review",
+    "overridden": "An admin approved “{name}”",
+    "blocked_llm": "“{name}” was blocked by the automatic review",
+    "deleted": "An admin removed “{name}”",
+}
+
+
 def _notify_submitter(sub: dict, *, decision: str, note: str | None = None) -> None:
     """Tell a submitter their flea-market submission reached a terminal
     decision (approved / overridden / blocked / deleted).
@@ -4692,6 +4707,8 @@ def _notify_submitter(sub: dict, *, decision: str, note: str | None = None) -> N
     submitter_id = sub.get("submitter_id")
     if not submitter_id:
         return
+    name = " ".join(str(sub.get("name") or "Your submission").split())
+    entity_id = str(sub.get("entity_id") or "")
     try:
         from app.notifications import publish_notification
 
@@ -4706,6 +4723,13 @@ def _notify_submitter(sub: dict, *, decision: str, note: str | None = None) -> N
                 "version": sub.get("version"),
                 "decision": decision,
                 "note": note,
+                "title": _SUBMISSION_TITLES.get(decision, "Your submission “{name}” was reviewed").format(name=name),
+                "url": f"/marketplace/flea/{quote(entity_id, safe='')}"
+                if entity_id and decision != "deleted"
+                else None,
+                "event_key": f"store_submission:{sub.get('id')}:{decision}",
+                "target_type": "store_submission",
+                "target_id": sub.get("id"),
             },
         )
     except Exception:
@@ -4799,7 +4823,9 @@ async def set_entity_verification(
         entity_id,
         {"from": entity.get("verification_state"), "to": payload.verification_state},
     )
-    _notify_author(
+    entity_name = " ".join(str(entity.get("title") or entity.get("name") or "Your item").split())
+    await run_in_threadpool(
+        _notify_author,
         entity,
         {
             "kind": "store_verification",
@@ -4807,6 +4833,11 @@ async def set_entity_verification(
             "entity_name": entity.get("title") or entity.get("name"),
             "verification_state": payload.verification_state,
             "note": payload.note,
+            "title": _VERIFICATION_TITLES[payload.verification_state].format(name=entity_name),
+            "url": f"/marketplace/flea/{quote(entity_id, safe='')}",
+            "event_key": f"store_verification:{entity_id}:{payload.verification_state}:{datetime.now(UTC).isoformat()}",
+            "target_type": "store_entity",
+            "target_id": entity_id,
         },
     )
     _invalidate_etag()

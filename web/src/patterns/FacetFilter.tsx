@@ -495,14 +495,16 @@ export function ExclusiveFacetFilter({
             aria-controls={controls}
             disabled={o.disabled}
           >
-            {o.tone && (
-              <span
-                className={`fbar-exclusive-cards__dot fbar-exclusive-cards__dot--${o.tone}`}
-                aria-hidden="true"
-              />
-            )}
             <span className="fbar-exclusive-cards__text">
-              <span className="fbar-exclusive-cards__value">{o.count}</span>{' '}
+              <span className="fbar-exclusive-cards__head">
+                {o.tone && (
+                  <span
+                    className={`fbar-exclusive-cards__dot fbar-exclusive-cards__dot--${o.tone}`}
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="fbar-exclusive-cards__value">{o.count}</span>
+              </span>{' '}
               <span className="fbar-exclusive-cards__label">{o.label}</span>
             </span>
           </ToggleGroup.Item>

@@ -45,6 +45,7 @@ from app.auth.access import require_admin, wallet_page_visible, wallet_settings_
 from app.auth.dependencies import get_current_user, is_local_dev_mode
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
+    get_agent_profiles_enabled,
     get_instance_brand,
     get_instance_brand_short,
     get_instance_name,
@@ -83,18 +84,33 @@ SPA_PUBLIC_BASE: Final = "/static/spa/"
 DEV_SERVER_ENV: Final = "AGNES_SPA_DEV_SERVER"
 
 
+def _user_memory_page_visible(user: dict[str, Any]) -> bool:
+    from app.chat.user_memory import user_memory_page_visible
+
+    return user_memory_page_visible(user)
+
+
+def _chat_user_memory_available() -> bool:
+    from app.chat.user_memory import chat_user_memory_available
+
+    return chat_user_memory_available()
+
+
 # name in spa-routes.json -> feature gate; a gated-off route redirects to "/"
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
     "issue_reports": _issue_reporting_available,
+    "agent_profiles": get_agent_profiles_enabled,
     "artifacts": _artifacts_enabled,
     "store_moderation": get_store_moderation_enabled,
     "artifacts_list_preview": lambda: preview_enabled("artifacts-list"),
+    "chat_user_memory": _chat_user_memory_available,
 }
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,
     "wallet_settings": wallet_settings_visible,
+    "user_memory": _user_memory_page_visible,
 }
 CHROMES: Final = frozenset({"admin", "app"})
 
@@ -213,6 +229,13 @@ def _store_submission_exists(submission_id: str, user: dict[str, Any]) -> bool:
     return store_submissions_repo().get(submission_id) is not None
 
 
+def _data_app_exists(slug: str, user: dict[str, Any]) -> bool:
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get_by_slug(slug)
+    return row is not None and row.get("state") != "linked_hidden"
+
+
 def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend, wallet_repo
 
@@ -286,6 +309,7 @@ ENTITIES: dict[str, EntityLookup] = {
         not_found="semantic_model_not_found",
         splat_exists=_semantic_object_exists,
     ),
+    "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found"),
 }
 
 
@@ -759,7 +783,7 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             )
             if not found:
                 raise HTTPException(status_code=404, detail=lookup.not_found)
-        return render_shell(request, user, route, routes)
+        return await run_in_threadpool(lambda: render_shell(request, user, route, routes))
 
     # `\W` also catches `{`/`}`, which a bare `.replace("/", "_").replace("-", "_")`
     # left in place for a parameterized path — a name FastAPI accepts on a route

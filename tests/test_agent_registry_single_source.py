@@ -14,9 +14,10 @@ from app.web.agent_registry import AGENTS, connect_agents, token_snippet_agents
 TEMPLATES = Path(__file__).resolve().parents[1] / "app" / "web" / "templates"
 
 
-def test_connect_guides_cover_the_six_tools_in_registry_order():
+def test_connect_guides_cover_the_seven_tools_in_registry_order():
     assert [a.id for a in connect_agents()] == [
         "claude-code",
+        "codex",
         "cursor",
         "vscode-copilot",
         "claude-desktop",

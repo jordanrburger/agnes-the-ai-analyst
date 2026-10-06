@@ -57,7 +57,7 @@ const failWith =
   () =>
     json({ detail: 'boom' }, status)
 
-function mount(path: string, respond: Handler) {
+function mount(path: string, respond: Handler, detailBack?: { href: string; label: string }) {
   handlers.set('GET /api/mcp/passthrough/sources/src1', respond)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -68,7 +68,7 @@ function mount(path: string, respond: Handler) {
     csrf_token: 'csrf-test',
     instance: { name: 'Agnes', brand: 'Agnes' },
     route: path,
-    routes: [{ path: PATH, spa: true }],
+    routes: [{ path: '/connections/{source_id}', spa: true, detail_back: detailBack }],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
   return render(
@@ -96,10 +96,22 @@ describe('ConnectionDetail — loading and error states', () => {
 })
 
 describe('ConnectionDetail — header', () => {
-  it('renders the connection name as the title and links back to the Library', async () => {
+  it('renders the connection name as the title and falls back to the Library connections', async () => {
     mount(PATH, ok(source()))
     expect(await screen.findByRole('heading', { name: 'Snowflake Warehouse' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Library' })).toHaveAttribute('href', '/library')
+    expect(screen.getByRole('link', { name: 'All connections' })).toHaveAttribute(
+      'href',
+      '/library?section=mcp_source',
+    )
+  })
+
+  it('links back to the destination the server resolved for connections', async () => {
+    mount(PATH, ok(source()), { href: '/marketplace', label: 'Connections' })
+    await screen.findByRole('heading', { name: 'Snowflake Warehouse' })
+    expect(screen.getByRole('link', { name: 'Connections' })).toHaveAttribute(
+      'href',
+      '/marketplace',
+    )
   })
 
   it('describes a shared connection as signed in for everyone', async () => {
@@ -183,6 +195,11 @@ describe('ConnectionDetail — Tools', () => {
     await screen.findByText('list_tables')
     expect(screen.queryByText(/Your agents cannot call a tool marked/)).not.toBeInTheDocument()
   })
+
+  it('shows the empty state when the connection offers no tools', async () => {
+    mount(PATH, ok(source({ tools: [] })))
+    expect(await screen.findByText('This connection offers no tools.')).toBeInTheDocument()
+  })
 })
 
 describe('ConnectionDetail — Facts', () => {
@@ -210,5 +227,46 @@ describe('ConnectionDetail — Facts', () => {
       '#conn-facts',
     ) as HTMLElement
     expect(within(facts).queryByText('Writes not allowed')).not.toBeInTheDocument()
+  })
+
+  it('labels a shared connection as shared and counts allowed writes', async () => {
+    mount(PATH, ok(source({ scope: 'shared' })))
+    const facts = (await screen.findByRole('heading', { name: 'Facts' })).closest(
+      '#conn-facts',
+    ) as HTMLElement
+    expect(within(facts).getByText('Sign-in').nextElementSibling).toHaveTextContent(
+      'Shared by your workspace',
+    )
+    expect(within(facts).getByText('Can change data').nextElementSibling).toHaveTextContent('1')
+  })
+
+  it('labels a personal connection as your own and shows None when nothing writes', async () => {
+    mount(
+      PATH,
+      ok(
+        source({
+          scope: 'per_user',
+          state: 'connected',
+          tools: [
+            { name: 'list_tables', description: 'List tables', allowed: true, mutating: false },
+          ],
+        }),
+      ),
+    )
+    const facts = (await screen.findByRole('heading', { name: 'Facts' })).closest(
+      '#conn-facts',
+    ) as HTMLElement
+    expect(within(facts).getByText('Sign-in').nextElementSibling).toHaveTextContent('Your own')
+    expect(within(facts).getByText('Can change data').nextElementSibling).toHaveTextContent('None')
+  })
+})
+
+describe('ConnectionDetail — Access', () => {
+  it('explains that an admin decides which connections a group gets', async () => {
+    mount(PATH, ok(source()))
+    const access = (await screen.findByRole('heading', { name: 'Access' })).closest(
+      '#conn-access',
+    ) as HTMLElement
+    expect(within(access).getByText(/An admin decides which connections/)).toBeInTheDocument()
   })
 })

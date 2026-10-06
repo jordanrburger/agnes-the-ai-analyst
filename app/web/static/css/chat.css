@@ -2130,6 +2130,19 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   color: var(--ds-accent-success-ink);
   white-space: nowrap;
 }
+.cloud-chat-tool-connect {
+  flex: 0 0 auto;
+  font-size: var(--text-xs);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ds-primary);
+  color: var(--ds-primary);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.cloud-chat-tool-connect:hover {
+  background: var(--ds-primary-light);
+}
 .cloud-chat-tool-approval.is-deny {
   border-color: var(--ds-accent-danger-line);
   background: var(--ds-accent-danger-bg);
@@ -6035,6 +6048,10 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
     border-color var(--ds-motion-fast, 120ms);
 }
 .cloud-chat-memory-toggle[hidden] { display: none; }
+.cloud-chat-memory-toggle .ds-icon {
+  width: 14px;
+  height: 14px;
+}
 .cloud-chat-memory-toggle:hover {
   background: var(--ds-surface-dim);
   border-color: var(--ds-primary);
@@ -6058,7 +6075,7 @@ html[data-ui-layout="rail"] .cloud-chat-memory-toggle.is-off {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 18px;
+  width: 14px;
   height: 1.5px;
   background: currentColor;
   transform: translate(-50%, -50%) rotate(45deg);
