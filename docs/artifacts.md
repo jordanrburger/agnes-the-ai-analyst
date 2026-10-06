@@ -2852,7 +2852,11 @@ engine's `/api/kai/mcp` — the HTTP foundation surface — exposes the three
 tools: the native runner's stdio `agnes mcp` server (`cli/mcp/server.py`)
 does not register `artifact_comment`, `artifact_comment_reply` or
 `artifact_update`, so an agent on the native runner reaches artifacts
-through the `agnes artifact` CLI in Bash and gets the plain Bash card.
+through the `agnes artifact` CLI in Bash and gets the plain Bash card. The
+native runner's `agnes-foundation` HTTP server
+([ADR 0012](adr/0012-native-sandbox-foundation-mcp.md)) does carry them as
+`mcp__agnes-foundation__<tool>`, a name this seam does not recognise yet:
+those calls are gated like any mutating tool and get the plain card.
 Registering the tools on the stdio server would light the card there
 without a change here. Exactly three tools are previewed — `artifact_comment`,
 `artifact_comment_reply`, `artifact_update`; a share, unshare, password,

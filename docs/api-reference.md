@@ -6021,6 +6021,27 @@ the engine exposes nothing.
   mints. A co-session is refused (`403 mcp_not_available_to_co_session`)
   rather than resolved to its stored owner. Point the engine's
   `HOST_BROKER_MCP_URL` here and set `KAI_BROKER_MCP_ENABLED`.
+- /api/broker/agnes-foundation — `POST`, authenticated by a
+  **`foundation_mcp`-scoped broker ticket**, minted per native (`docker`)
+  sandbox session next to `main`, `mcp` and `data_apps` and pushed to the
+  in-sandbox relay, whose `/agnes-foundation` prefix is the only thing that
+  carries it. The route is the native twin of `/api/kai/mcp`: the same
+  streamed hop to the Streamable-HTTP foundation MCP server, so a docker
+  agent sees the same HTTP foundation tools (`whoami`, …) the `kai-agent`
+  engine does, beside the stdio `agnes mcp` server's local tools. No other
+  broker or kai route accepts the scope (`401 ticket_scope_mismatch`), and
+  `foundation_mcp` is accepted nowhere but here; the `main`, `mcp`, `llm`,
+  `kai_mcp` tickets are refused here the same way. The forwarded request runs
+  as the chat's own user on the stack data surface (the same `scope=chat`
+  identity the `agnes-api` replay uses, so the per-session scan budget and the
+  wallet's session resolution apply unchanged); a scope-limited agent session
+  runs as its `AgentPrincipal`; a co-session is refused
+  (`403 mcp_not_available_to_co_session`). Every `require_admin` route is
+  closed to the brokered token — an admin's chat agent gets
+  `403 Admin access required` from the `admin_*` tools exactly as the broker
+  refuses admin mutations over `agnes-api` and `agnes-mcp`. Not served by the
+  Streamable transport: a `GET` or `DELETE` answers `405`, which MCP clients
+  accept. Design: [ADR 0012](adr/0012-native-sandbox-foundation-mcp.md).
 - /api/broker/otlp/v1/{signal} — `POST`, authenticated by a **`kai_otlp`-scoped
   broker ticket** — the one `/api/kai/tickets` returns under the `otlp` key
   on every turn. `signal` is exactly `traces`,

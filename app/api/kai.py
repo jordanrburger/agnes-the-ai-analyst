@@ -86,7 +86,8 @@ from pydantic import BaseModel
 from app.api.broker import _require_scope, require_broker_ticket
 from app.auth.access import can_access, require_chat_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
-from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID
+from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID
+from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
 from app.chat import sandbox_uploads
 from app.chat.artifact_chat import is_artifact_bound
 from app.chat.artifact_chat import validate_bound_session as validate_companion_session
@@ -797,7 +798,7 @@ def _prune_mcp_token_cache(now: int) -> None:
         _mcp_token_cache.pop(stale, None)
 
 
-def _mint_mcp_access_token(session_id: str) -> str:
+def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = False) -> str:
     """An access token the mounted MCP app's verifier accepts, for the
     identity behind ``session_id``.
 
@@ -894,6 +895,8 @@ def _mint_mcp_access_token(session_id: str) -> str:
 
         agent_scoped = not agent_is_passthrough(agent) or str(user["id"]) != str(agent.get("owner_user_id"))
     kind = "agent" if agent_scoped else "owner"
+    if native_sandbox:
+        kind = f"native-{kind}"
 
     with _mcp_token_cache_lock:
         cached = _mcp_token_cache.get(session_id)
@@ -910,18 +913,21 @@ def _mint_mcp_access_token(session_id: str) -> str:
         # Label, not identity — the JWT's own synthetic sub is what resolves.
         subject = f"agent-session:{session_id}"
     else:
+        extra_claims = {"scope": "mcp-oauth", "chat_session_id": session_id}
+        if native_sandbox:
+            extra_claims = {"scope": "chat", "chat_session_id": session_id, ADMIN_GATE_CLOSED_CLAIM: True}
         token = create_access_token(
             user_id=user["id"],
             email=user["email"],
             expires_delta=timedelta(seconds=_MCP_ACCESS_TOKEN_TTL_SECONDS),
             token_id=_uuid.uuid4().hex,
             typ="session",
-            extra_claims={"scope": "mcp-oauth", "chat_session_id": session_id},
+            extra_claims=extra_claims,
         )
         subject = user["id"]
     oauth_clients_repo().save_access_token(
         token=token,
-        client_id=_MCP_CLIENT_ID,
+        client_id=NATIVE_SANDBOX_BROKER_CLIENT_ID if native_sandbox else _MCP_CLIENT_ID,
         scopes=list(_MCP_SCOPES),
         expires_at=expires_at,
         subject=subject,
@@ -984,7 +990,10 @@ async def kai_mcp(
     # `_require_mcp_surface`, declared ahead of the ticket dependency.
     _require_scope(row, "kai_mcp")
     token = await asyncio.to_thread(_mint_mcp_access_token, row["session_id"])
+    return await _forward_mcp_request(request, token)
 
+
+async def _forward_mcp_request(request: Request, token: str) -> Response:
     body = await request.body()
     headers = {k: v for k, v in request.headers.items() if k.lower() not in _MCP_DROP_REQUEST_HEADERS}
     headers["Authorization"] = f"Bearer {token}"

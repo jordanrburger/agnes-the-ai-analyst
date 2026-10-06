@@ -83482,6 +83482,32 @@
         ]
       }
     },
+    "/api/broker/agnes-foundation": {
+      "post": {
+        "description": "Forward the native sandbox's Streamable-HTTP MCP request to Agnes's foundation MCP server.\n\nGated on the ``foundation_mcp`` ticket scope, which no other broker route\naccepts. The request runs as the chat's own identity (a restricted\n``AgentPrincipal`` for a scope-limited agent session) with every\n``require_admin`` route closed to it.",
+        "operationId": "agnes_foundation_api_broker_agnes_foundation_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          }
+        },
+        "summary": "Agnes Foundation",
+        "tags": [
+          "broker"
+        ]
+      }
+    },
     "/api/broker/agnes-mcp": {
       "post": {
         "description": "Replay an MCP-subprocess request under the ticket's resolved identity.",

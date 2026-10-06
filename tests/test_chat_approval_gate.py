@@ -931,7 +931,7 @@ def test_the_allowlist_is_keyed_on_the_server_name_the_runner_registers():
             os.environ.pop("AGNES_SERVER", None)
         else:
             os.environ["AGNES_SERVER"] = monkey
-    assert list(servers) == [runner._AGNES_MCP_SERVER_NAME]
+    assert list(servers) == [runner._AGNES_MCP_SERVER_NAME, runner._FOUNDATION_MCP_SERVER_NAME]
 
 
 def test_pretool_matcher_is_a_catch_all():

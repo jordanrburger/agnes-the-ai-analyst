@@ -39,6 +39,12 @@ _LOCAL_DEV_GROUPS_CACHE: tuple[str, list[dict]] | None = None
 _AUTH_DETAIL_BY_REASON = AUTH_DETAIL_BY_REASON
 
 
+def bearer_token(authorization: str) -> Optional[str]:
+    if authorization[:7].lower() != "bearer ":
+        return None
+    return authorization[7:] or None
+
+
 def auth_detail_for_reason(reason: str | None) -> str:
     """Human 401 ``detail`` for a ``pat_resolver.ResolutionReason``.
 
@@ -334,8 +340,8 @@ def get_current_user(
     token_from_cookie = False
 
     # Try Authorization header first
-    if authorization and authorization.startswith("Bearer "):
-        token = authorization.removeprefix("Bearer ")
+    if authorization:
+        token = bearer_token(authorization)
 
     # Fallback to cookie (for web UI after OAuth redirect)
     if not token and request:
@@ -581,10 +587,7 @@ def non_interactive_credential_kind(request: Request) -> Optional[str]:
     nothing about whether the token is valid, live, or authorized. Callers
     must still authenticate the request separately.
     """
-    auth = request.headers.get("authorization", "")
-    token = None
-    if auth.startswith("Bearer "):
-        token = auth.removeprefix("Bearer ")
+    token = bearer_token(request.headers.get("authorization", ""))
     if not token and request:
         token = request.cookies.get("access_token")
     if not token and request.headers.get("x-storageapi-token"):
@@ -637,8 +640,7 @@ def revocable_credential_id(request: Request) -> Optional[str]:
     authenticate the request separately — in practice this runs behind
     ``get_current_user``, which has already done so.
     """
-    auth = request.headers.get("authorization", "")
-    token = auth.removeprefix("Bearer ") if auth.startswith("Bearer ") else None
+    token = bearer_token(request.headers.get("authorization", ""))
     if not token:
         token = request.cookies.get("access_token")
     if not token:
@@ -688,7 +690,9 @@ def require_session_token(request: Request, user: dict = Depends(get_current_use
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This endpoint requires an interactive session")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="This endpoint requires an interactive session"
+        )
     return user
 
 
@@ -766,10 +770,7 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
                 detail="This endpoint requires an interactive session or a user PAT",
             )
 
-        auth = request.headers.get("authorization", "")
-        token = None
-        if auth.startswith("Bearer "):
-            token = auth.removeprefix("Bearer ")
+        token = bearer_token(request.headers.get("authorization", ""))
         if not token and request:
             token = request.cookies.get("access_token")
         if not token and request.headers.get("x-storageapi-token"):
