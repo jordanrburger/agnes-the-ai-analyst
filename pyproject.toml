@@ -1,6 +1,6 @@
 [project]
 name = "agnes-the-ai-analyst"
-version = "1.4.0"
+version = "1.5.0"
 description = "Agnes — self-hosted AI harness for organizations: governed data access, agents as an API, skills marketplace, corporate memory, hosted data apps, and agent surfaces (web chat, Slack, MCP, CLI)"
 requires-python = ">=3.11,<3.14"
 license = {file = "LICENSE"}
@@ -545,4 +545,4 @@ dev-dependencies = [
 override-dependencies = ["urllib3>=2.7.0"]
 
 [tool.agnes]
-released_changelog_sha256 = "964766a89930d4244fed514d4a6b72f91603ae5b178ba3dbc223e67279295bc6"
+released_changelog_sha256 = "d28813ad7088ea73befc4cd3f434a416f7f4f912ac5bf7265af425c4b68ffe49"

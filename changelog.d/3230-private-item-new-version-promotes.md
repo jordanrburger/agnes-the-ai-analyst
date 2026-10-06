@@ -1,2 +1,0 @@
-### Fixed
-- **An approved new version of a private store item now goes live.** Editing a skill, agent or plugin uploaded with `access=private` passed review but stayed on the old version (`version_no` unchanged, the original bundle still served) because the review treated the item's owner-only `hidden` state as "no longer servable". The owner's own private item is now promoted on approval and stays private; archived items, items whose review rejected a submission, and items hidden by an admin are still left alone.

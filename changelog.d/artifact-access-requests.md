@@ -1,2 +1,0 @@
-### Added
-- **Ask for access to an artifact you cannot open.** A signed-in person who follows an artifact link without access can send the owner a short request for Reader access. Owners see pending requests in an Access requests section on the artifact page and are notified by their usual channels, and can approve (as Reader) or decline from the page, with `agnes artifact access-requests`, or through the `artifact_access_requests` and `artifact_access_request_decide` MCP tools.
