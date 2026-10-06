@@ -351,11 +351,15 @@ class TestLocalChatSandboxesSection:
     def test_counts_and_limit_are_listed_with_the_server_verdict(self, tmp_env):
         text = self._render(tmp_env, {"status": "warning", "running": 3, "paused": 17, "max_total": 20})
         assert "### Local chat sandboxes" in text
-        assert "[WARN] 3 running, 17 paused (limit 20)" in text
+        assert "[WARN] 3 running, 17 paused, 0 stopped (limit 20)" in text
 
     def test_a_disabled_limit_is_named(self, tmp_env):
         text = self._render(tmp_env, {"status": "ok", "running": 1, "paused": 2, "max_total": 0})
-        assert "[OK] 1 running, 2 paused (limit none)" in text
+        assert "[OK] 1 running, 2 paused, 0 stopped (limit none)" in text
+
+    def test_stopped_sandboxes_are_listed(self, tmp_env):
+        text = self._render(tmp_env, {"status": "ok", "running": 1, "paused": 2, "stopped": 9, "max_total": 20})
+        assert "[OK] 1 running, 2 paused, 9 stopped (limit 20)" in text
 
     def test_a_gateway_that_is_not_there_says_why(self, tmp_env):
         text = self._render(tmp_env, {"status": "info", "detail": "the local sandbox gateway is not configured"})

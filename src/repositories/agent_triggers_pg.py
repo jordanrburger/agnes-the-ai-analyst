@@ -60,11 +60,12 @@ def _trigger_lock_key(trigger_id: str) -> str:
     :meth:`AgentTriggersPgRepository.claim_guard_sql`)."""
     return f"agent_trigger:{trigger_id}"
 
-_UPDATABLE = frozenset({"name", "event_filter", "prompt_template", "enabled", "rate_limit_per_hour"})
+
+_UPDATABLE = frozenset({"name", "event_filter", "payload_filter", "prompt_template", "enabled", "rate_limit_per_hour"})
 
 _COLUMNS = (
     "id, agent_id, name, verifier, secret_enc, event_filter, prompt_template, enabled, "
-    "rate_limit_per_hour, last_fired_at, last_status, created_at, updated_at, created_by"
+    "rate_limit_per_hour, last_fired_at, last_status, created_at, updated_at, created_by, payload_filter"
 )
 
 
@@ -80,6 +81,17 @@ def _decode_filter(raw: Any) -> list[str]:
     except (TypeError, ValueError):
         return []
     return [str(x) for x in value] if isinstance(value, list) else []
+
+
+def _decode_payload_filter(raw: Any) -> list[dict[str, Any]]:
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw or "[]")
+        except ValueError:
+            return []
+    if not isinstance(raw, list):
+        return []
+    return [c for c in raw if isinstance(c, dict)]
 
 
 def _trigger_row(r: Any) -> dict[str, Any]:
@@ -98,6 +110,7 @@ def _trigger_row(r: Any) -> dict[str, Any]:
         "created_at": r[11],
         "updated_at": r[12],
         "created_by": r[13],
+        "payload_filter": _decode_payload_filter(r[14]),
     }
 
 
@@ -128,6 +141,7 @@ class AgentTriggersPgRepository:
         prompt_template: str,
         created_by: str,
         event_filter: list[str] | None = None,
+        payload_filter: list[dict[str, Any]] | None = None,
         enabled: bool = True,
         rate_limit_per_hour: int = 60,
     ) -> None:
@@ -136,10 +150,10 @@ class AgentTriggersPgRepository:
                 sa.text(
                     """
                     INSERT INTO agent_triggers
-                      (id, agent_id, name, verifier, secret_enc, event_filter, prompt_template,
+                      (id, agent_id, name, verifier, secret_enc, event_filter, payload_filter, prompt_template,
                        enabled, rate_limit_per_hour, created_by)
                     VALUES
-                      (:id, :agent_id, :name, :verifier, :secret_enc, :event_filter, :prompt_template,
+                      (:id, :agent_id, :name, :verifier, :secret_enc, :event_filter, :payload_filter, :prompt_template,
                        :enabled, :rate_limit_per_hour, :created_by)
                     """
                 ),
@@ -150,6 +164,7 @@ class AgentTriggersPgRepository:
                     "verifier": verifier,
                     "secret_enc": secret_enc,
                     "event_filter": json.dumps(list(event_filter or [])),
+                    "payload_filter": json.dumps(list(payload_filter or [])),
                     "prompt_template": prompt_template,
                     "enabled": enabled,
                     "rate_limit_per_hour": rate_limit_per_hour,
@@ -169,6 +184,7 @@ class AgentTriggersPgRepository:
         created_by: str,
         limit: int,
         event_filter: list[str] | None = None,
+        payload_filter: list[dict[str, Any]] | None = None,
         enabled: bool = True,
         rate_limit_per_hour: int = 60,
     ) -> bool:
@@ -200,10 +216,10 @@ class AgentTriggersPgRepository:
                 sa.text(
                     """
                     INSERT INTO agent_triggers
-                      (id, agent_id, name, verifier, secret_enc, event_filter, prompt_template,
+                      (id, agent_id, name, verifier, secret_enc, event_filter, payload_filter, prompt_template,
                        enabled, rate_limit_per_hour, created_by)
                     VALUES
-                      (:id, :agent_id, :name, :verifier, :secret_enc, :event_filter, :prompt_template,
+                      (:id, :agent_id, :name, :verifier, :secret_enc, :event_filter, :payload_filter, :prompt_template,
                        :enabled, :rate_limit_per_hour, :created_by)
                     """
                 ),
@@ -214,6 +230,7 @@ class AgentTriggersPgRepository:
                     "verifier": verifier,
                     "secret_enc": secret_enc,
                     "event_filter": json.dumps(list(event_filter or [])),
+                    "payload_filter": json.dumps(list(payload_filter or [])),
                     "prompt_template": prompt_template,
                     "enabled": enabled,
                     "rate_limit_per_hour": rate_limit_per_hour,
@@ -263,7 +280,7 @@ class AgentTriggersPgRepository:
         params: dict[str, Any] = {"id": trigger_id, "now": _now()}
         sets = []
         for key, value in fields.items():
-            if key == "event_filter":
+            if key in ("event_filter", "payload_filter"):
                 value = json.dumps(list(value or []))
             sets.append(f"{key} = :{key}")
             params[key] = value

@@ -166,6 +166,7 @@ const snap = (el) => {
     reason: q(el, "cloud-chat-note-reason"),
     outcome: q(el, "cloud-chat-note-outcome"),
     buttons: el.querySelectorAll("button").map((b) => b.textContent),
+    links: el.querySelectorAll("a").map((a) => [a.textContent, a.getAttribute("href")]),
     error: err && !err.hidden ? err.textContent : "",
     tags: [...new Set(el.querySelectorAll("*").map((n) => n.tag))].sort(),
   };
@@ -497,6 +498,7 @@ out.calls = calls;
     assert out["saved"]["collapsed"] is True
     assert out["saved"]["outcome"] == "Saved. Applies from your next conversation."
     assert out["saved"]["buttons"] == ["Undo"]
+    assert out["saved"]["links"] == [["See all notes", "/me/memories"]]
     assert out["undone"]["state"] == "proposal"
     assert [(c["method"], c["body"]) for c in out["calls"]] == [
         ("PATCH", {"action": "approve"}),

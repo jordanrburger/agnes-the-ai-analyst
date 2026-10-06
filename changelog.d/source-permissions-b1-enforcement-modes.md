@@ -127,13 +127,6 @@
 - **`/api/query` reports what its `bytes_scanned` is based on**
   (`bytes_scanned_basis`, `dry_run` for a BigQuery estimate).
 
-### Fixed
-- **`/api/query` and `--from-query` snapshots refuse every BigQuery
-  extension function**, for admins too: `bigquery_scan`, `bigquery_execute`,
-  `bigquery_jobs` and any other `bigquery_*` call now answer `400` like
-  `bigquery_query` always did. They ran under the service identity, outside
-  the registry and RBAC, and an access-policy body may not call them either.
-
 ### Internal
 - Alembic revisions `0184_source_user_credentials`, `0185_chat_session_origin`,
   `0186_merge_source_access`, `0187_table_enforcement_mode`,
@@ -146,3 +139,7 @@
   violations, the snapshot configuration checks clean.
 - The orchestrator's view attach takes its set of withheld passthrough views
   as a required keyword, so no caller can default to withholding nothing.
+- The Postgres-to-Postgres state copy treats `bigquery_enforcement_epoch` as
+  derived state: it is not copied or verified, and the copy ends by giving
+  the target a fresh token and a higher epoch so every process reloads its
+  BigQuery modes.
