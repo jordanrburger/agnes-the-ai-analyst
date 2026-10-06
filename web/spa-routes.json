@@ -202,6 +202,17 @@
       "admin": false
     },
     {
+      "path": "/me/memories",
+      "spa": true,
+      "legacy": false,
+      "title": "What Agnes remembers about you",
+      "chrome": "app",
+      "guard": "chat_user_memory",
+      "access": "user_memory",
+      "admin": false,
+      "private": true
+    },
+    {
       "path": "/connections/{source_id}",
       "spa": true,
       "title": "Connection",

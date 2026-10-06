@@ -73,3 +73,25 @@ def test_the_spa_shell_is_refused_to_a_non_admin(seeded_app):
         follow_redirects=False,
     )
     assert resp.status_code in (302, 303, 403)
+
+
+def test_the_page_shows_existing_grants_from_an_endpoint_that_serves_them(seeded_app):
+    from pathlib import Path
+
+    from src.repositories import tool_registry_repo, user_groups_repo
+
+    tool_id = mk_mcp_tool()
+    group = user_groups_repo().create(name=f"grantees-{uuid.uuid4().hex[:6]}", description="g")
+    tool_registry_repo().add_grant(tool_id, group["id"])
+    client, hdr = seeded_app["client"], _auth(seeded_app["admin_token"])
+
+    assert client.get(f"/api/admin/mcp-tools/{tool_id}/grants", headers=hdr).status_code in (404, 405)
+    detail = client.get(f"/api/admin/mcp-tools/{tool_id}", headers=hdr)
+    assert detail.status_code == 200, detail.text
+    assert group["id"] in {row["group_id"] for row in detail.json()["grant_rows"]}
+
+    page = Path("app/web/templates/admin_mcp_tool_grants.html").read_text(encoding="utf-8")
+    load = page[page.index("async function loadGroupsAndGrants") : page.index("function renderGroups")]
+    assert "fetch(GRANTS_API" not in load
+    assert "${TOOLS_API}/${encodeURIComponent(TOOL_ID)}" in load
+    assert "grant_rows" in load

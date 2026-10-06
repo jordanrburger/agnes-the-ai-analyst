@@ -4242,6 +4242,7 @@ KNOWN_UNTESTED = {
     "POST /api/studio/memory-mining/consent",
     "POST /api/admin/memory-mining/run",
     "GET /me/memory-mining",
+    "GET /me/memories",
     # Admin Moderation & Trust hub (#1118) — the one admin surface linking
     # entity verification, submission review, and marketplace curation.
     # Behaviour covered by tests/test_admin_moderation_hub.py +
@@ -5381,6 +5382,7 @@ KNOWN_UNTESTED = {
     # tests/test_agent_memory_admin_api.py; not duplicated in this PG smoke
     # sweep.
     "GET /api/v1/agents/{agent_id}/memories",
+    "POST /api/v1/agents/{agent_id}/memories",
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}",
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}",
     # Agent execution profile (2026-09-23 autonomous-coding-agents design
