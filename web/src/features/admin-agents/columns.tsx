@@ -75,9 +75,23 @@ function StatusPill({ row }: { row: AdminAgentRow }) {
 }
 
 function RoleLine({ row }: { row: AdminAgentRow }) {
-  if (row.role) return <small title={row.role}>{row.role}</small>
-  if (row.is_default) return <small>The plain chat, as this person</small>
-  return <small>No role yet</small>
+  if (row.role)
+    return (
+      <div>
+        <small title={row.role}>{row.role}</small>
+      </div>
+    )
+  if (row.is_default)
+    return (
+      <div>
+        <small>The plain chat, as this person</small>
+      </div>
+    )
+  return (
+    <div>
+      <small>No role yet</small>
+    </div>
+  )
 }
 
 function AgentCell({ row }: { row: AdminAgentRow }) {
@@ -100,8 +114,10 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
           title="The users table could not be read, so nothing can be said about this owner right now — reload to try again"
         >
           Owner unknown
-        </Badge>{' '}
-        <small>{row.owner_id}</small>
+        </Badge>
+        <div>
+          <small>{row.owner_id}</small>
+        </div>
       </>
     )
   }
@@ -113,8 +129,10 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
           title="The owner's account no longer exists; nothing can authenticate as it"
         >
           Account gone
-        </Badge>{' '}
-        <small>{row.owner_id}</small>
+        </Badge>
+        <div>
+          <small>{row.owner_id}</small>
+        </div>
       </>
     )
   }
@@ -136,8 +154,12 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
         >
           System
         </Badge>
-      )}{' '}
-      {row.owner_email && row.owner_email !== row.owner_name && <small>{row.owner_email}</small>}
+      )}
+      {row.owner_email && row.owner_email !== row.owner_name && (
+        <div>
+          <small>{row.owner_email}</small>
+        </div>
+      )}
     </>
   )
 }

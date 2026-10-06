@@ -49,7 +49,7 @@
     },
     {
       "path": "/admin/agents",
-      "spa": false,
+      "spa": true,
       "title": "Agents",
       "chrome": "admin",
       "admin": true,
@@ -207,7 +207,8 @@
       "title": "Connection",
       "chrome": "app",
       "admin": false,
-      "entity": "mcp_source"
+      "entity": "mcp_source",
+      "detail_back": "mcp_source"
     },
     {
       "path": "/admin/semantic-sources",
