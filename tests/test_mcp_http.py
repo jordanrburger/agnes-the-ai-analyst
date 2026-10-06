@@ -682,6 +682,7 @@ class TestToolRegistration:
             "wallet_access_overview",
             "wallet_paid_fetch",
             "wallet_status",
+            "wallet_my_purchases",
             "wallet_discover",
             "wallet_buy_access",
             "wallet_access_list",

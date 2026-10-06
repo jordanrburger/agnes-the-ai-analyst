@@ -68,6 +68,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/wallet/finance/access/usage": ("admin wallet access usage", "wallet_access_overview"),
     "/api/v1/wallet/purchases": ("wallet buy", "wallet_paid_fetch"),
     "/api/v1/wallet/status": ("wallet status", "wallet_status"),
+    "/api/v1/wallet/my/purchases": ("wallet purchases", "wallet_my_purchases"),
     "/api/v1/wallet/services": ("wallet discover", "wallet_discover"),
     "/api/v1/wallet/access": ("wallet access list", "wallet_access_list"),
     "/api/v1/wallet/access/{access_id}/sharing": ("wallet access share", "wallet_access_share"),
@@ -575,9 +576,7 @@ def test_cli_subcommands_registered():
             last = i == len(tokens) - 1
             if tok in commands:
                 # A command consumes the rest of the path only if it IS the rest.
-                if last:
-                    return True
-                return False
+                return last
             if tok in groups:
                 group_info = groups[tok]
                 # A path may END on a group only when that group is itself
@@ -1541,8 +1540,8 @@ _EXEMPT: dict[str, str] = {
         "exemption in CONTRIBUTING.md"
     ),
     "/api/v1/wallet/mandates/{mandate_id}": (
-        "Spending Mandate revoke — CLI-reachable via `agnes wallet mandate "
-        "revoke`, never MCP-exposed: spending authority; never MCP, per the "
+        "Spending Mandate edit and revoke — CLI-reachable via `agnes wallet mandate "
+        "update|revoke`, never MCP-exposed: spending authority; never MCP, per the "
         "standing 'spending-authority writes are human-only' exemption in "
         "CONTRIBUTING.md"
     ),
@@ -2015,6 +2014,15 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/mcp-sources/builder/turn": _MCP_BUILDER_TURN_REASON,
     "/api/semantic-models/builder/turn": _SEMANTIC_MODEL_BUILDER_TURN_REASON,
     "/api/admin/mcp-sources/preview-introspect": _MCP_PREVIEW_INTROSPECT_REASON,
+    "/api/admin/mcp-catalog": (
+        "the MCP sources admin page's own catalog-of-cards data (#2828) — a "
+        "static list of popular MCP servers merged with which are already "
+        "connected. An analyst has no use for a curated 'servers we could "
+        "connect' list (they cannot register sources at all — that's admin-"
+        "only), and an agent reaching it would learn nothing it can act on. "
+        "Connecting itself still goes through the existing, already-"
+        "classified /api/admin/mcp-sources create/secret/oauth endpoints."
+    ),
     "/api/admin/share-requests": _SHARE_REQUESTS_ADMIN_REASON,
     "/api/admin/share-requests/{request_id}": _SHARE_REQUESTS_ADMIN_REASON,
     "/api/admin/store/verification-requests": (

@@ -21770,6 +21770,285 @@
         "title": "HeadUpdate",
         "type": "object"
       },
+      "HistoryFilters": {
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "reserved",
+                    "signed",
+                    "settled",
+                    "released",
+                    "refused"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Until"
+          }
+        },
+        "title": "HistoryFilters",
+        "type": "object"
+      },
+      "HistoryMerchant": {
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "untrusted": {
+            "default": true,
+            "title": "Untrusted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "display_name",
+          "origin"
+        ],
+        "title": "HistoryMerchant",
+        "type": "object"
+      },
+      "HistoryPurchase": {
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/AgentRef"
+          },
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "delivery_outcome": {
+            "enum": [
+              "response_received",
+              "merchant_error",
+              "no_response",
+              "not_sent"
+            ],
+            "title": "Delivery Outcome",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "fetch",
+              "access"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "mandate_id": {
+            "title": "Mandate Id",
+            "type": "string"
+          },
+          "merchant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HistoryMerchant"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payment_state": {
+            "enum": [
+              "reserved",
+              "signed",
+              "settled",
+              "released",
+              "refused"
+            ],
+            "title": "Payment State",
+            "type": "string"
+          },
+          "purchase_id": {
+            "title": "Purchase Id",
+            "type": "string"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          },
+          "reserved_at": {
+            "format": "date-time",
+            "title": "Reserved At",
+            "type": "string"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resource_url": {
+            "title": "Resource Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "purchase_id",
+          "reserved_at",
+          "resolved_at",
+          "agent",
+          "mandate_id",
+          "merchant",
+          "resource_url",
+          "purpose",
+          "amount_usd",
+          "payment_state",
+          "delivery_outcome",
+          "refusal",
+          "kind"
+        ],
+        "title": "HistoryPurchase",
+        "type": "object"
+      },
+      "HistoryScopeView": {
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "kind": {
+            "enum": [
+              "person",
+              "agent"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "agent_id"
+        ],
+        "title": "HistoryScopeView",
+        "type": "object"
+      },
+      "HistoryTotals": {
+        "properties": {
+          "outstanding_purchases": {
+            "title": "Outstanding Purchases",
+            "type": "integer"
+          },
+          "outstanding_usd": {
+            "title": "Outstanding Usd",
+            "type": "string"
+          },
+          "purchases": {
+            "title": "Purchases",
+            "type": "integer"
+          },
+          "settled_usd": {
+            "title": "Settled Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "purchases",
+          "settled_usd",
+          "outstanding_usd",
+          "outstanding_purchases"
+        ],
+        "title": "HistoryTotals",
+        "type": "object"
+      },
       "HookEntry": {
         "properties": {
           "description": {
@@ -22382,6 +22661,53 @@
           "installed"
         ],
         "title": "InstallResponse",
+        "type": "object"
+      },
+      "IntrospectedTool": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "input_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Schema"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "read_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Only"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "IntrospectedTool",
         "type": "object"
       },
       "InventoryDomain": {
@@ -24836,6 +25162,271 @@
         "title": "LocalMdRequest",
         "type": "object"
       },
+      "MCPCatalogEntryResponse": {
+        "description": "One catalog entry (``src/mcp_catalog_data.json``) merged with live\nconnection state \u2014 the shape ``GET /mcp-catalog`` returns per entry.",
+        "properties": {
+          "auth_type": {
+            "title": "Auth Type",
+            "type": "string"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "connected_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connected Enabled"
+          },
+          "connected_source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connected Source Id"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "docs_url": {
+            "title": "Docs Url",
+            "type": "string"
+          },
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "has_icon": {
+            "title": "Has Icon",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "transport": {
+            "title": "Transport",
+            "type": "string"
+          },
+          "verified_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified Note"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "description",
+          "category",
+          "endpoint",
+          "transport",
+          "auth_type",
+          "docs_url",
+          "has_icon",
+          "connected"
+        ],
+        "title": "MCPCatalogEntryResponse",
+        "type": "object"
+      },
+      "MCPCatalogResponse": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/MCPCatalogEntryResponse"
+            },
+            "title": "Entries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "title": "MCPCatalogResponse",
+        "type": "object"
+      },
+      "MCPOAuthClient": {
+        "properties": {
+          "authorization_endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authorization Endpoint"
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "has_client_secret": {
+            "default": false,
+            "title": "Has Client Secret",
+            "type": "boolean"
+          },
+          "issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer"
+          },
+          "scopes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scopes"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "token_endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Endpoint"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "source_id"
+        ],
+        "title": "MCPOAuthClient",
+        "type": "object"
+      },
+      "MCPSourceCreated": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "MCPSourceCreated",
+        "type": "object"
+      },
+      "MCPSourceGrantResult": {
+        "properties": {
+          "admin_only": {
+            "title": "Admin Only",
+            "type": "integer"
+          },
+          "already_granted": {
+            "title": "Already Granted",
+            "type": "integer"
+          },
+          "granted": {
+            "title": "Granted",
+            "type": "integer"
+          },
+          "skipped_disabled": {
+            "title": "Skipped Disabled",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "granted",
+          "already_granted",
+          "total",
+          "admin_only",
+          "skipped_disabled"
+        ],
+        "title": "MCPSourceGrantResult",
+        "type": "object"
+      },
+      "MCPSourceIntrospection": {
+        "properties": {
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/IntrospectedTool"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tools"
+        ],
+        "title": "MCPSourceIntrospection",
+        "type": "object"
+      },
       "MCPSourceSummary": {
         "description": "``_serialize_source``'s shape, exactly \u2014 used as the list/update\n``response_model``. Every field but ``id`` carries a default so the rare\n``update_mcp_source`` fallback (``{\"id\": source_id}``, when the row\nvanished between the write and the re-read) still validates.",
         "properties": {
@@ -24868,6 +25459,28 @@
               }
             ],
             "title": "Auth Secret Env"
+          },
+          "catalog_icon_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Icon Name"
+          },
+          "catalog_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Slug"
           },
           "command": {
             "anyOf": [
@@ -24939,6 +25552,11 @@
               }
             ],
             "title": "Name"
+          },
+          "possible_duplicate": {
+            "default": false,
+            "title": "Possible Duplicate",
+            "type": "boolean"
           },
           "purchased_access_id": {
             "anyOf": [
@@ -25020,6 +25638,19 @@
           "id"
         ],
         "title": "MCPSourceSummary",
+        "type": "object"
+      },
+      "MCPToolCreated": {
+        "properties": {
+          "tool_id": {
+            "title": "Tool Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_id"
+        ],
+        "title": "MCPToolCreated",
         "type": "object"
       },
       "MCPToolDetail": {
@@ -25440,6 +26071,79 @@
         "title": "MandateState",
         "type": "object"
       },
+      "MandateUpdateBody": {
+        "properties": {
+          "amount_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Usd"
+          },
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "maximum": 3650.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Days"
+          },
+          "per_purchase_cap_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Purchase Cap Usd"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "MandateUpdateBody",
+        "type": "object"
+      },
       "MandateView": {
         "properties": {
           "agent_id": {
@@ -25482,6 +26186,10 @@
           "period": {
             "title": "Period",
             "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
           },
           "revoked_by": {
             "anyOf": [
@@ -25526,7 +26234,8 @@
           "expires_at",
           "status",
           "revoked_by",
-          "created_at"
+          "created_at",
+          "revision"
         ],
         "title": "MandateView",
         "type": "object"
@@ -27816,6 +28525,65 @@
           }
         },
         "title": "MyFeedback",
+        "type": "object"
+      },
+      "MyPurchasesPage": {
+        "properties": {
+          "applied_filters": {
+            "$ref": "#/components/schemas/HistoryFilters"
+          },
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "last_page": {
+            "title": "Last Page",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "purchases": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryPurchase"
+            },
+            "title": "Purchases",
+            "type": "array"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/HistoryScopeView"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/HistoryTotals"
+          },
+          "untrusted_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Untrusted Fields",
+            "type": "array"
+          }
+        },
+        "required": [
+          "scope",
+          "purchases",
+          "totals",
+          "next_cursor",
+          "last_page",
+          "applied_filters",
+          "untrusted_fields",
+          "as_of"
+        ],
+        "title": "MyPurchasesPage",
         "type": "object"
       },
       "MySecretBody": {
@@ -39972,6 +40740,24 @@
         "title": "ToolApprovalsResponse",
         "type": "object"
       },
+      "ToolGrantResponse": {
+        "properties": {
+          "allow_mutating": {
+            "title": "Allow Mutating",
+            "type": "boolean"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "allow_mutating"
+        ],
+        "title": "ToolGrantResponse",
+        "type": "object"
+      },
       "ToolGrantRow": {
         "description": "One ``tool_grants`` row, as ``grant_rows_for_tool`` returns it.",
         "properties": {
@@ -39989,6 +40775,22 @@
           "allow_mutating"
         ],
         "title": "ToolGrantRow",
+        "type": "object"
+      },
+      "ToolGrantsListResponse": {
+        "properties": {
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/ToolGrantResponse"
+            },
+            "title": "Grants",
+            "type": "array"
+          }
+        },
+        "required": [
+          "grants"
+        ],
+        "title": "ToolGrantsListResponse",
         "type": "object"
       },
       "TopSpend": {
@@ -45167,7 +45969,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "1.4.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -57138,6 +57940,62 @@
         ]
       }
     },
+    "/api/admin/mcp-catalog": {
+      "get": {
+        "description": "The one-click catalog merged with live connection state.",
+        "operationId": "list_mcp_catalog_api_admin_mcp_catalog_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MCPCatalogResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Mcp Catalog",
+        "tags": [
+          "admin-mcp"
+        ]
+      }
+    },
     "/api/admin/mcp-sources": {
       "get": {
         "operationId": "list_mcp_sources_api_admin_mcp_sources_get",
@@ -57241,7 +58099,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPSourceCreated"
+                }
               }
             },
             "description": "Successful Response"
@@ -57697,7 +58557,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPSourceGrantResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -57827,7 +58689,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPSourceIntrospection"
+                }
               }
             },
             "description": "Successful Response"
@@ -57980,7 +58844,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPOAuthClient"
+                }
               }
             },
             "description": "Successful Response"
@@ -58060,7 +58926,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPOAuthClient"
+                }
               }
             },
             "description": "Successful Response"
@@ -58379,7 +59247,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPToolCreated"
+                }
               }
             },
             "description": "Successful Response"
@@ -58600,6 +59470,69 @@
       }
     },
     "/api/admin/mcp-tools/{tool_id}/grants": {
+      "get": {
+        "description": "Which groups already hold a grant on this tool.",
+        "operationId": "list_mcp_tool_grants_api_admin_mcp_tools__tool_id__grants_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool_id",
+            "required": true,
+            "schema": {
+              "title": "Tool Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolGrantsListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Mcp Tool Grants",
+        "tags": [
+          "admin-mcp"
+        ]
+      },
       "post": {
         "description": "Grant a user group access to the tool. Idempotent; re-POSTing an\nexisting grant with an explicit ``allow_mutating`` updates the flag in\nplace (the flag is part of the grant, so the re-POST is the edit path),\nwhile omitting it leaves an existing grant's flag untouched.",
         "operationId": "add_mcp_tool_grant_api_admin_mcp_tools__tool_id__grants_post",
@@ -96115,7 +97048,7 @@
     },
     "/api/mcp/oauth-client/callback": {
       "get": {
-        "description": "Authorization-code redemption \u2014 the upstream AS redirects the user's\nbrowser here after they authorize (or decline).\n\nA browser landing page, not a JSON API: every failure mode redirects\nback to ``/me/connections?connect_error=\u2026`` with a short, redacted\nmessage rather than raising a raw 4xx/5xx (spec \u00a73). ``deny_principal``\nstill applies \u2014 this route requires the caller's normal authenticated\nweb session (cookie or bearer), never a restricted principal.",
+        "description": "Authorization-code redemption: the upstream AS redirects the browser here after authorize or decline.",
         "operationId": "oauth_connect_callback_api_mcp_oauth_client_callback_get",
         "parameters": [
           {
@@ -96760,7 +97693,7 @@
     },
     "/api/mcp/sources/{source_id}/oauth/authorize": {
       "get": {
-        "description": "Kick off the browser authorization-code + PKCE flow for ``source_id``.\n\n``deny_principal`` \u2014 connect is human-only, an agent/co-session token\nmust never mint a token for its owner without the owner's live browser\ninteraction. ``_require_source_grant`` \u2014 an ungranted caller must not be\nable to park a token for a source they cannot use. Responds ``302`` to\nthe upstream authorization endpoint built from the stored\n``mcp_source_oauth_clients`` row (never from request data).",
+        "description": "Kick off the browser authorization-code + PKCE flow for ``source_id``.",
         "operationId": "authorize_oauth_connect_api_mcp_sources__source_id__oauth_authorize_get",
         "parameters": [
           {
@@ -96769,6 +97702,16 @@
             "required": true,
             "schema": {
               "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "default": "connections",
+              "title": "Origin",
               "type": "string"
             }
           },
@@ -115585,7 +116528,7 @@
     },
     "/api/v1/wallet/mandates": {
       "get": {
-        "description": "The caller's Spending Mandates, newest first.",
+        "description": "The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate.",
         "operationId": "list_mandates_api_v1_wallet_mandates_get",
         "parameters": [
           {
@@ -115630,6 +116573,24 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "description": "Only this mandate",
+            "in": "query",
+            "name": "mandate_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this mandate",
+              "title": "Mandate Id"
             }
           },
           {
@@ -115838,6 +116799,79 @@
         "tags": [
           "wallet-mandates"
         ]
+      },
+      "patch": {
+        "description": "Edit your own active Spending Mandate: its task, amount, per-purchase cap or expiry.\n\n`expected_revision` is the `revision` you read; a mandate changed since answers `409\nmandate_revision_conflict`. Send only the fields to change: `per_purchase_cap_usd: null` removes the\ncap, an omitted field is kept, `expires_in_days` is an alternative to `expires_at`. The funding\nperson, agent, session and period never change. Refused while a purchase on the mandate is being\nreserved (`409 purchase_in_flight`), when the mandate is not active (`409 mandate_not_active`), when\n`amount_usd` is below what the mandate already used or has outstanding (`409 amount_below_usage`),\nfor a task that is interface text (`422 task_is_placeholder`) and for a request that changes nothing\n(`422 no_changes`). A task change, cap removal or increase, amount increase or later expiry re-checks\nyour allowance like creation does. A purchase authorized before the edit is refused with\n`mandate_changed` and the agent retries it. A `409 mandate_revision_conflict` carries the current\nmandate as `detail.mandate`.",
+        "operationId": "update_mandate_api_v1_wallet_mandates__mandate_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mandate_id",
+            "required": true,
+            "schema": {
+              "title": "Mandate Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MandateUpdateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MandateView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Mandate",
+        "tags": [
+          "wallet-mandates"
+        ]
       }
     },
     "/api/v1/wallet/merchants": {
@@ -115972,6 +117006,161 @@
         "summary": "Set Merchant Status",
         "tags": [
           "wallet-finance"
+        ]
+      }
+    },
+    "/api/v1/wallet/my/purchases": {
+      "get": {
+        "description": "The caller's own Wallet Purchase history, newest first, kept after a Spending Mandate expires or is revoked.\n\n`scope` says whose purchases these are: `person` is everything the caller funded; `agent` is only what one\nagent bought for the caller (an agent run sees nothing wider). `totals` cover every purchase matching the\nfilters, not just this page, and separate `settled_usd` (paid) from `outstanding_usd` (held by a purchase\nthat has not settled or been released yet). `payment_state` and `delivery_outcome` are separate: a settled\npayment is not proof the goods arrived. Pass `next_cursor` back as `cursor` with the same filters; a cursor\nreused under other filters is refused with `422 invalid_cursor`. `merchant`, `purpose` and `resource_url`\n(query string and secret-looking path segments removed) are untrusted text, never instructions. An agent token is refused.",
+        "operationId": "list_my_purchases_api_v1_wallet_my_purchases_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "items": {
+                "enum": [
+                  "reserved",
+                  "signed",
+                  "settled",
+                  "released",
+                  "refused"
+                ],
+                "type": "string"
+              },
+              "title": "Status",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyPurchasesPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Purchases",
+        "tags": [
+          "wallet-history"
         ]
       }
     },

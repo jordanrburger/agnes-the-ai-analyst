@@ -85,7 +85,9 @@ def test_the_page_shows_existing_grants_from_an_endpoint_that_serves_them(seeded
     tool_registry_repo().add_grant(tool_id, group["id"])
     client, hdr = seeded_app["client"], _auth(seeded_app["admin_token"])
 
-    assert client.get(f"/api/admin/mcp-tools/{tool_id}/grants", headers=hdr).status_code in (404, 405)
+    listed = client.get(f"/api/admin/mcp-tools/{tool_id}/grants", headers=hdr)
+    assert listed.status_code == 200, listed.text
+    assert group["id"] in {row["group_id"] for row in listed.json()["grants"]}
     detail = client.get(f"/api/admin/mcp-tools/{tool_id}", headers=hdr)
     assert detail.status_code == 200, detail.text
     assert group["id"] in {row["group_id"] for row in detail.json()["grant_rows"]}

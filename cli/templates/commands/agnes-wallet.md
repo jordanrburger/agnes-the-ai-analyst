@@ -34,7 +34,7 @@ of the answer, use it. Any call without `--quote` can pay.
 agnes wallet buy <url> --max-usd <usd> --purpose "<why>" --expect "<what>" --quote
 ```
 
-Then buy with the same explicit ceiling, purpose and expected result:
+Read the mandate's task with `agnes wallet status` first. `--purpose` is an honest explanation of how this purchase contributes to that task, not a copy of its wording. Then buy with the same explicit ceiling, purpose and expected result:
 
 ```bash
 agnes wallet buy <url> --max-usd <usd> --purpose "<why>" --expect "<what>"

@@ -11667,7 +11667,27 @@ async def admin_mcp_source_detail_page(
     user: dict = Depends(require_admin),
 ):
     """Detail page for a single MCP source — config, introspect, curation."""
-    ctx = _build_context(request, user=user, source_id=source_id)
+    from app.api.mcp_oauth_connect import CONNECT_ERROR_FALLBACK, CONNECT_ERROR_MESSAGES
+
+    error_code = request.query_params.get("connect_error") or ""
+    just_connected = False
+    if request.query_params.get("connected"):
+        from src.repositories import mcp_user_oauth_tokens_repo
+
+        just_connected = mcp_user_oauth_tokens_repo().get(source_id, user["id"]) is not None
+    if error_code == "client_registration_missing":
+        connect_error = "no OAuth client is registered for this source yet — register one below, then reconnect"
+    elif error_code == "public_url_unset":
+        connect_error = "no public URL is configured for this server — set one at /admin/server-config, then reconnect"
+    else:
+        connect_error = CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else ""
+    ctx = _build_context(
+        request,
+        user=user,
+        source_id=source_id,
+        connect_error=connect_error,
+        just_connected=just_connected,
+    )
     return templates.TemplateResponse(request, "admin_mcp_source_detail.html", ctx)
 
 

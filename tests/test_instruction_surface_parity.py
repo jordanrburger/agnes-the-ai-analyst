@@ -58,6 +58,7 @@ COUNTERPART = {
     "artifact": {"artifact_list", "artifact_get", "artifact_create", "artifact_update"},
     "content-system": {"content_system_list", "content_system_get", "content_system_check"},
     "graph": {"graph_search", "graph_neighbors", "graph_claims"},
+    "wallet": {"wallet_my_purchases", "wallet_status", "wallet_paid_fetch"},
 }
 
 
