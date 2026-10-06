@@ -373,7 +373,7 @@ def _bulk_upload(admin, collection_id: str, paths) -> dict[str, dict]:
 @pytest.mark.parametrize("volume", VOLUMES)
 def test_bulk_documents_in_one_request(admin, seeder, remote_config, tmp_path, volume):
     count = cc.VOLUME_PROFILES[volume]["bulk_documents"]
-    collection_id = cc.create_collection(admin, seeder, remote_config, "bulk", cleanup=admin)
+    collection_id = cc.create_collection(admin, seeder, remote_config, f"bulk-{volume}", cleanup=admin)
     paths = _corpus.bulk_documents(tmp_path, count, seed=BULK_SEED)
     _bulk_upload(admin, collection_id, paths)
     tokens = _corpus.bulk_tokens(paths[0].parent)
@@ -384,7 +384,7 @@ def test_bulk_documents_in_one_request(admin, seeder, remote_config, tmp_path, v
 @pytest.mark.parametrize("volume", VOLUMES)
 def test_bulk_zip_members(admin, seeder, remote_config, tmp_path, volume):
     count = cc.VOLUME_PROFILES[volume]["bulk_zip"]
-    collection_id = cc.create_collection(admin, seeder, remote_config, "bulkzip", cleanup=admin)
+    collection_id = cc.create_collection(admin, seeder, remote_config, f"bulkzip-{volume}", cleanup=admin)
     bundle = _corpus.bulk_zip(tmp_path, count, seed=BULK_ZIP_SEED)
     rows = _bulk_upload(admin, collection_id, [bundle])
     parent = rows[bundle.name]
@@ -422,7 +422,7 @@ def test_bulk_zip_members(admin, seeder, remote_config, tmp_path, volume):
 
 @pytest.mark.parametrize("volume", VOLUMES)
 def test_bulk_delete_file_by_file_empties_the_collection(admin, seeder, remote_config, tmp_path, volume):
-    collection_id = cc.create_collection(admin, seeder, remote_config, "bulkdel", cleanup=admin)
+    collection_id = cc.create_collection(admin, seeder, remote_config, f"bulkdel-{volume}", cleanup=admin)
     paths = _corpus.bulk_documents(tmp_path, cc.VOLUME_PROFILES[volume]["bulk_documents"], seed=BULK_DELETE_SEED)
     rows = _bulk_upload(admin, collection_id, paths)
     failed = []
