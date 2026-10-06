@@ -3597,3 +3597,17 @@ class TestSidebarShortcutsMenusAndCounts:
         assert 'id="rail-show-setup" aria-controls="admin-setup"' in rail
         assert 'id="admin-setup"' in overview
 
+    def test_admin_rows_count_what_is_waiting(self, web_client, admin_cookie, monkeypatch):
+        import app.web.router as _router
+
+        monkeypatch.setitem(
+            _router.templates.env.globals,
+            "admin_nav_attention",
+            lambda: {"/admin/corporate-memory": 3, "section:library": 3},
+        )
+        rail = self._rail(self._page(web_client, admin_cookie, "/admin/users"))
+        assert 'aria-label="Corporate memory — 3 waiting for you"' in rail
+        row = rail.split('aria-label="Corporate memory — 3 waiting for you"', 1)[1].split("</a>", 1)[0]
+        assert 'class="rail-i-count rail-admin-waiting" aria-hidden="true">3<' in row
+        assert 'aria-label="Content — 3 waiting for you"' in rail
+        assert "rail-admin-group__waiting" in rail

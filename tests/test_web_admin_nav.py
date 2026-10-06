@@ -1402,6 +1402,37 @@ def test_the_admin_overview_does_not_point_at_a_column():
     assert "column on the left" not in ADMIN_HUB_HTML, "on a phone or tablet there is no column on the left"
 
 
+def test_attention_counts_land_on_the_row_that_opens_the_queue():
+    from app.web.admin_nav import attention_counts
+
+    counts = attention_counts([("/admin/store/submissions", 2), ("/admin/corporate-memory", 3), ("/nowhere", 9)])
+    assert counts["/admin/store/submissions"] == 2
+    assert counts["/admin/corporate-memory"] == 3
+    assert counts["section:library"] == 5
+    assert "/nowhere" not in counts
+
+
+def test_only_decisions_waiting_on_an_admin_are_counted():
+    from app.services.admin_dashboard import ResolvedSignal
+    from app.web.admin_signals import ZONE_NEEDS_YOU, Signal
+    from app.web.router import _admin_nav_attention
+
+    def resolved(key, severity, href, count, failed=False):
+        signal = None if failed else Signal(count=count, href=href, blurb="")
+        return ResolvedSignal(key=key, title=key, zone=ZONE_NEEDS_YOU, severity=severity, signal=signal, failed=failed)
+
+    counts = _admin_nav_attention(
+        {
+            "needs_you": [
+                resolved("memory", "action", "/admin/corporate-memory", 3),
+                resolved("lint", "warn", "/admin/store/lint", 4),
+                resolved("broken", "action", "/admin/store/submissions", 0, failed=True),
+            ]
+        }
+    )
+    assert counts == {"/admin/corporate-memory": 3, "section:library": 3}
+
+
 def test_pinned_and_recent_chats_are_split_by_a_rule():
     assert "#pinned-chat-list:has(li[data-id]) + #chat-list:has(li[data-id])::before" in RAIL_CSS
 

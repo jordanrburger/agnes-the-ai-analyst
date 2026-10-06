@@ -1583,6 +1583,22 @@ html[data-ui-layout="rail"] .rail-admin-group__label {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+html[data-ui-layout="rail"] .rail-admin-group__link.has-waiting {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+}
+html[data-ui-layout="rail"] .rail-admin-group__link.has-waiting .rail-admin-group__label {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+html[data-ui-layout="rail"] .rail-admin-group__link.on .rail-admin-waiting {
+    background: var(--ds-surface);
+    color: var(--ds-primary-dark);
+}
+html[data-ui-layout="rail"] .rail-admin-group.is-open .rail-admin-group__waiting {
+    display: none;
+}
 html[data-ui-layout="rail"] .rail-admin-nav__sections .rail-i:focus-visible,
 html[data-ui-layout="rail"] .rail-admin-nav__sections .rail-admin-group__link:focus-visible {
     outline-offset: -2px;

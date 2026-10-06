@@ -113,7 +113,7 @@ Deliberately out of scope:
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from urllib.parse import parse_qs
 
 # The hub, as the sidebar's FIRST ROW — above the sections, in none of
@@ -804,6 +804,18 @@ def resolve_active_section_key(path: str) -> str | None:
                 best_len = len(prefix)
                 best_key = section["key"]
     return best_key
+
+
+def attention_counts(signals: Iterable[tuple[str, int]]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for path, count in signals:
+        href = resolve_active_href(path)
+        if href:
+            counts[href] = counts.get(href, 0) + count
+        key = resolve_active_section_key(path)
+        if key:
+            counts["section:" + key] = counts.get("section:" + key, 0) + count
+    return counts
 
 
 def resolve_home_active(path: str) -> bool:

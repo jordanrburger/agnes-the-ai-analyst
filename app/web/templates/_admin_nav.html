@@ -41,6 +41,7 @@
 {% import "macros/_icon.html" as ico %}
 {% set _admin_sections = admin_nav_visible_sections() %}
 {% if admin_nav_placement == 'rail' %}
+{% set _attention = admin_nav_attention() %}
 <div class="rail-nav rail-admin-nav" data-admin-nav data-active-section="{{ _active_section_key or '' }}">
     <div class="rail-admin-nav__sections" data-admin-nav-scroll>
         {% set _home_on = admin_nav_home_active(_admin_path) %}
@@ -53,25 +54,31 @@
         <div class="rail-admin-nav__label"><span>{{ section['divider_before'] }}</span></div>
         {% endif %}
         {% set _sec_open = section['key'] == _active_section_key %}
+        {% set _sec_waiting = _attention.get('section:' ~ section['key'], 0) %}
         {% if section.get('href') %}
-        <a class="rail-i{% if _sec_open %} on{% endif %}" href="{{ section['href'] }}"{% if _sec_open %} aria-current="page"{% endif %}>
+        <a class="rail-i{% if _sec_open %} on{% endif %}" href="{{ section['href'] }}"{% if _sec_open %} aria-current="page"{% endif %}{% if _sec_waiting %} aria-label="{{ section['label'] }} — {{ _sec_waiting }} waiting for you"{% endif %}>
             {{ ico.icon(section['icon'], 16) }}
             <span class="rail-i-label">{{ section['label'] }}</span>
+            {% if _sec_waiting %}<span class="rail-i-count rail-admin-waiting" aria-hidden="true">{{ _sec_waiting if _sec_waiting < 100 else '99+' }}</span>{% endif %}
         </a>
         {% else %}
         <div class="rail-admin-group{% if _sec_open %} is-open{% endif %}" data-admin-nav-group="{{ section['key'] }}">
             <button type="button" class="rail-i rail-admin-group__hd" data-admin-nav-toggle
                     aria-expanded="{{ 'true' if _sec_open else 'false' }}"
-                    aria-controls="admin-nav-body-{{ section['key'] }}">
+                    aria-controls="admin-nav-body-{{ section['key'] }}"{% if _sec_waiting %}
+                    aria-label="{{ section['label'] }} — {{ _sec_waiting }} waiting for you"{% endif %}>
                 {{ ico.icon(section['icon'], 16) }}
                 <span class="rail-i-label">{{ section['label'] }}</span>
+                {% if _sec_waiting %}<span class="rail-i-count rail-admin-waiting rail-admin-group__waiting" aria-hidden="true">{{ _sec_waiting if _sec_waiting < 100 else '99+' }}</span>{% endif %}
                 {{ ico.icon('chevron', 14, 'rail-admin-group__chev') }}
             </button>
             <div class="rail-admin-group__body" data-admin-nav-body id="admin-nav-body-{{ section['key'] }}"{% if not _sec_open %} hidden{% endif %}>
                 {% for item in section['items'] %}
                 {% set _item_on = item['href'] == _active_href %}
-                <a class="rail-admin-group__link{% if _item_on %} on{% endif %}" href="{{ item['href'] }}"{% if _item_on %} aria-current="page"{% endif %}>
+                {% set _item_waiting = _attention.get(item['href'], 0) %}
+                <a class="rail-admin-group__link{% if _item_on %} on{% endif %}{% if _item_waiting %} has-waiting{% endif %}" href="{{ item['href'] }}"{% if _item_on %} aria-current="page"{% endif %}{% if _item_waiting %} aria-label="{{ item['label'] }} — {{ _item_waiting }} waiting for you"{% endif %}>
                     <span class="rail-admin-group__label">{{ item['label'] }}</span>
+                    {% if _item_waiting %}<span class="rail-i-count rail-admin-waiting" aria-hidden="true">{{ _item_waiting if _item_waiting < 100 else '99+' }}</span>{% endif %}
                 </a>
                 {% endfor %}
             </div>
