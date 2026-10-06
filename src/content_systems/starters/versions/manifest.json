@@ -2,6 +2,28 @@
   "namespace": "agnes",
   "starters": [
     {
+      "slug": "company-strategy",
+      "title": "Company strategy",
+      "latest": 1,
+      "versions": [
+        {
+          "version": 1,
+          "digest": "4cf7f960c9d3257dd28330b8ea73738908d0e6c22cf4f5f92c0f82ee2dae25ab"
+        }
+      ]
+    },
+    {
+      "slug": "concise-executive",
+      "title": "Concise executive",
+      "latest": 1,
+      "versions": [
+        {
+          "version": 1,
+          "digest": "28a4cfe561aa8277fd58e3591a75e039a5ddd68e8b00a3ed53943cde81ea1bbf"
+        }
+      ]
+    },
+    {
       "slug": "data-report",
       "title": "Data report",
       "latest": 2,
@@ -28,6 +50,28 @@
         {
           "version": 2,
           "digest": "a1972ce84f7d7e369cd8fbc8dd303953a4ea6f58c61801f6d9581dbe180794dd"
+        }
+      ]
+    },
+    {
+      "slug": "e2e-test-plan",
+      "title": "End-to-end test plan",
+      "latest": 1,
+      "versions": [
+        {
+          "version": 1,
+          "digest": "ca789700c6074d483add322b55f579fab126575572cb8e0e5cddd8d600980215"
+        }
+      ]
+    },
+    {
+      "slug": "explainer",
+      "title": "Explainer",
+      "latest": 1,
+      "versions": [
+        {
+          "version": 1,
+          "digest": "426b585c5c1e501f8ad9982a2d830f94092ee8d8d00534122ba8a43e2dead6fa"
         }
       ]
     },
@@ -62,6 +106,39 @@
       ]
     },
     {
+      "slug": "plain-language-cs",
+      "title": "Srozumitelná čeština",
+      "latest": 1,
+      "versions": [
+        {
+          "version": 1,
+          "digest": "e1f10f66eb11c45e7e75b1db5e51132ad3e9349b20f2f409297b47aa24e90630"
+        }
+      ]
+    },
+    {
+      "slug": "plain-language",
+      "title": "Plain language",
+      "latest": 1,
+      "versions": [
+        {
+          "version": 1,
+          "digest": "ac30b5774ecee4bf90a82c4d068736e8c47050de0578157786c1829e50fd1b78"
+        }
+      ]
+    },
+    {
+      "slug": "product-feature",
+      "title": "Product feature",
+      "latest": 1,
+      "versions": [
+        {
+          "version": 1,
+          "digest": "6efbc1cfb740b5c9338393a7f60cd633e54d1389a7a996b53c4408e69f0b19b0"
+        }
+      ]
+    },
+    {
       "slug": "runbook",
       "title": "Runbook",
       "latest": 1,
@@ -69,6 +146,28 @@
         {
           "version": 1,
           "digest": "259b7c93d1d009c3b093dcb093a47b993a37f1714aaef4928c5ca8537f77744a"
+        }
+      ]
+    },
+    {
+      "slug": "simple-technical-english-strict",
+      "title": "Simple technical English (strict)",
+      "latest": 1,
+      "versions": [
+        {
+          "version": 1,
+          "digest": "ec2df1e82f5293d37fa90a30b5c30ff67c4b0cf99a3ed70f41b3ac2d5aa977c2"
+        }
+      ]
+    },
+    {
+      "slug": "simple-technical-english",
+      "title": "Simple technical English",
+      "latest": 1,
+      "versions": [
+        {
+          "version": 1,
+          "digest": "82d2cbe668ea75770d06087173f2d05d38794fe771deb241b6a05ccdaae0877d"
         }
       ]
     },

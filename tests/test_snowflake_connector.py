@@ -577,6 +577,7 @@ def test_sf_guardrail_access_denied(monkeypatch):
     )
     assert result is not None
     assert result["reason"] == "sf_path_access_denied"
+    assert "registered_as" not in result
 
 
 # --- PR #1389 review-finding regressions -------------------------------------------

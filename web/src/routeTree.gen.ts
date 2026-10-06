@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppsRouteImport } from './routes/apps'
+import { Route as ArtifactsAccessRouteImport } from './routes/artifacts-access'
 import { Route as ArtifactsPreviewRouteImport } from './routes/artifacts-preview'
 import { Route as DocumentationRouteImport } from './routes/documentation'
 import { Route as AdminAgentsRouteImport } from './routes/admin/agents'
@@ -21,6 +22,8 @@ import { Route as AdminMcpSourcesRouteImport } from './routes/admin/mcp-sources'
 import { Route as AdminSemanticSourcesRouteImport } from './routes/admin/semantic-sources'
 import { Route as AdminSyncRouteImport } from './routes/admin/sync'
 import { Route as AdminTokensRouteImport } from './routes/admin/tokens'
+import { Route as AgentsSchedulesRouteImport } from './routes/agents/schedules'
+import { Route as ArtifactsDesignSystemsRouteImport } from './routes/artifacts/design-systems'
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
 import { Route as MeIssuesRouteImport } from './routes/me/issues'
 import { Route as MeMemoryMiningRouteImport } from './routes/me/memory-mining'
@@ -37,6 +40,7 @@ import { Route as AdminStudioIndexRouteImport } from './routes/admin/studio/inde
 import { Route as AdminStudioSuggestionsRouteImport } from './routes/admin/studio/suggestions'
 import { Route as CatalogPSlugRouteImport } from './routes/catalog/p/$slug'
 import { Route as CatalogTTable_idRouteImport } from './routes/catalog/t/$table_id'
+import { Route as SemanticLayerSlugSplatRouteImport } from './routes/semantic-layer/$slug/$'
 import { Route as WalletAllowancesIndexRouteImport } from './routes/wallet/allowances/index'
 import { Route as WalletAllowancesUser_idRouteImport } from './routes/wallet/allowances/$user_id'
 import { Route as WalletMandatesIndexRouteImport } from './routes/wallet/mandates/index'
@@ -52,6 +56,11 @@ import { Route as AdminStoreSubmissionsSubmission_idRouteImport } from './routes
 const AppsRoute = AppsRouteImport.update({
   id: '/apps',
   path: '/apps',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ArtifactsAccessRoute = ArtifactsAccessRouteImport.update({
+  id: '/artifacts-access',
+  path: '/artifacts-access',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ArtifactsPreviewRoute = ArtifactsPreviewRouteImport.update({
@@ -107,6 +116,16 @@ const AdminSyncRoute = AdminSyncRouteImport.update({
 const AdminTokensRoute = AdminTokensRouteImport.update({
   id: '/admin/tokens',
   path: '/admin/tokens',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AgentsSchedulesRoute = AgentsSchedulesRouteImport.update({
+  id: '/agents/schedules',
+  path: '/agents/schedules',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ArtifactsDesignSystemsRoute = ArtifactsDesignSystemsRouteImport.update({
+  id: '/artifacts/design-systems',
+  path: '/artifacts/design-systems',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ConnectionsSource_idRoute = ConnectionsSource_idRouteImport.update({
@@ -190,6 +209,11 @@ const CatalogTTable_idRoute = CatalogTTable_idRouteImport.update({
   path: '/catalog/t/$table_id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SemanticLayerSlugSplatRoute = SemanticLayerSlugSplatRouteImport.update({
+  id: '/semantic-layer/$slug/$',
+  path: '/semantic-layer/$slug/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WalletAllowancesIndexRoute = WalletAllowancesIndexRouteImport.update({
   id: '/wallet/allowances/',
   path: '/wallet/allowances/',
@@ -254,6 +278,7 @@ const AdminStoreSubmissionsSubmission_idRoute =
 
 export interface FileRoutesByFullPath {
   '/apps': typeof AppsRoute
+  '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
   '/admin/agents': typeof AdminAgentsRoute
@@ -265,6 +290,8 @@ export interface FileRoutesByFullPath {
   '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
   '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
+  '/agents/schedules': typeof AgentsSchedulesRoute
+  '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
@@ -278,6 +305,7 @@ export interface FileRoutesByFullPath {
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
   '/wallet/allowances/$user_id': typeof WalletAllowancesUser_idRoute
   '/wallet/mandates/$mandate_id': typeof WalletMandatesMandate_idRoute
   '/wallet/merchants/$merchant_id': typeof WalletMerchantsMerchant_idRoute
@@ -295,6 +323,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/apps': typeof AppsRoute
+  '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
   '/admin/agents': typeof AdminAgentsRoute
@@ -306,6 +335,8 @@ export interface FileRoutesByTo {
   '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
   '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
+  '/agents/schedules': typeof AgentsSchedulesRoute
+  '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
@@ -319,6 +350,7 @@ export interface FileRoutesByTo {
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
   '/wallet/allowances/$user_id': typeof WalletAllowancesUser_idRoute
   '/wallet/mandates/$mandate_id': typeof WalletMandatesMandate_idRoute
   '/wallet/merchants/$merchant_id': typeof WalletMerchantsMerchant_idRoute
@@ -337,6 +369,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/apps': typeof AppsRoute
+  '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/documentation': typeof DocumentationRoute
   '/admin/agents': typeof AdminAgentsRoute
@@ -348,6 +381,8 @@ export interface FileRoutesById {
   '/admin/semantic-sources': typeof AdminSemanticSourcesRoute
   '/admin/sync': typeof AdminSyncRoute
   '/admin/tokens': typeof AdminTokensRoute
+  '/agents/schedules': typeof AgentsSchedulesRoute
+  '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
@@ -361,6 +396,7 @@ export interface FileRoutesById {
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
   '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
+  '/semantic-layer/$slug/$': typeof SemanticLayerSlugSplatRoute
   '/wallet/allowances/$user_id': typeof WalletAllowancesUser_idRoute
   '/wallet/mandates/$mandate_id': typeof WalletMandatesMandate_idRoute
   '/wallet/merchants/$merchant_id': typeof WalletMerchantsMerchant_idRoute
@@ -380,6 +416,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/apps'
+    | '/artifacts-access'
     | '/artifacts-preview'
     | '/documentation'
     | '/admin/agents'
@@ -391,6 +428,8 @@ export interface FileRouteTypes {
     | '/admin/semantic-sources'
     | '/admin/sync'
     | '/admin/tokens'
+    | '/agents/schedules'
+    | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/me/issues'
     | '/me/memory-mining'
@@ -404,6 +443,7 @@ export interface FileRouteTypes {
     | '/admin/studio/suggestions'
     | '/catalog/p/$slug'
     | '/catalog/t/$table_id'
+    | '/semantic-layer/$slug/$'
     | '/wallet/allowances/$user_id'
     | '/wallet/mandates/$mandate_id'
     | '/wallet/merchants/$merchant_id'
@@ -421,6 +461,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/apps'
+    | '/artifacts-access'
     | '/artifacts-preview'
     | '/documentation'
     | '/admin/agents'
@@ -432,6 +473,8 @@ export interface FileRouteTypes {
     | '/admin/semantic-sources'
     | '/admin/sync'
     | '/admin/tokens'
+    | '/agents/schedules'
+    | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/me/issues'
     | '/me/memory-mining'
@@ -445,6 +488,7 @@ export interface FileRouteTypes {
     | '/admin/studio/suggestions'
     | '/catalog/p/$slug'
     | '/catalog/t/$table_id'
+    | '/semantic-layer/$slug/$'
     | '/wallet/allowances/$user_id'
     | '/wallet/mandates/$mandate_id'
     | '/wallet/merchants/$merchant_id'
@@ -462,6 +506,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/apps'
+    | '/artifacts-access'
     | '/artifacts-preview'
     | '/documentation'
     | '/admin/agents'
@@ -473,6 +518,8 @@ export interface FileRouteTypes {
     | '/admin/semantic-sources'
     | '/admin/sync'
     | '/admin/tokens'
+    | '/agents/schedules'
+    | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/me/issues'
     | '/me/memory-mining'
@@ -486,6 +533,7 @@ export interface FileRouteTypes {
     | '/admin/studio/suggestions'
     | '/catalog/p/$slug'
     | '/catalog/t/$table_id'
+    | '/semantic-layer/$slug/$'
     | '/wallet/allowances/$user_id'
     | '/wallet/mandates/$mandate_id'
     | '/wallet/merchants/$merchant_id'
@@ -504,6 +552,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   AppsRoute: typeof AppsRoute
+  ArtifactsAccessRoute: typeof ArtifactsAccessRoute
   ArtifactsPreviewRoute: typeof ArtifactsPreviewRoute
   DocumentationRoute: typeof DocumentationRoute
   AdminAgentsRoute: typeof AdminAgentsRoute
@@ -515,6 +564,8 @@ export interface RootRouteChildren {
   AdminSemanticSourcesRoute: typeof AdminSemanticSourcesRoute
   AdminSyncRoute: typeof AdminSyncRoute
   AdminTokensRoute: typeof AdminTokensRoute
+  AgentsSchedulesRoute: typeof AgentsSchedulesRoute
+  ArtifactsDesignSystemsRoute: typeof ArtifactsDesignSystemsRoute
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
   MeIssuesRoute: typeof MeIssuesRoute
   MeMemoryMiningRoute: typeof MeMemoryMiningRoute
@@ -528,6 +579,7 @@ export interface RootRouteChildren {
   AdminStudioSuggestionsRoute: typeof AdminStudioSuggestionsRoute
   CatalogPSlugRoute: typeof CatalogPSlugRoute
   CatalogTTable_idRoute: typeof CatalogTTable_idRoute
+  SemanticLayerSlugSplatRoute: typeof SemanticLayerSlugSplatRoute
   WalletAllowancesUser_idRoute: typeof WalletAllowancesUser_idRoute
   WalletMandatesMandate_idRoute: typeof WalletMandatesMandate_idRoute
   WalletMerchantsMerchant_idRoute: typeof WalletMerchantsMerchant_idRoute
@@ -551,6 +603,13 @@ declare module '@tanstack/react-router' {
       path: '/apps'
       fullPath: '/apps'
       preLoaderRoute: typeof AppsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/artifacts-access': {
+      id: '/artifacts-access'
+      path: '/artifacts-access'
+      fullPath: '/artifacts-access'
+      preLoaderRoute: typeof ArtifactsAccessRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/artifacts-preview': {
@@ -628,6 +687,20 @@ declare module '@tanstack/react-router' {
       path: '/admin/tokens'
       fullPath: '/admin/tokens'
       preLoaderRoute: typeof AdminTokensRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/agents/schedules': {
+      id: '/agents/schedules'
+      path: '/agents/schedules'
+      fullPath: '/agents/schedules'
+      preLoaderRoute: typeof AgentsSchedulesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/artifacts/design-systems': {
+      id: '/artifacts/design-systems'
+      path: '/artifacts/design-systems'
+      fullPath: '/artifacts/design-systems'
+      preLoaderRoute: typeof ArtifactsDesignSystemsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/connections/$source_id': {
@@ -742,6 +815,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CatalogTTable_idRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/semantic-layer/$slug/$': {
+      id: '/semantic-layer/$slug/$'
+      path: '/semantic-layer/$slug/$'
+      fullPath: '/semantic-layer/$slug/$'
+      preLoaderRoute: typeof SemanticLayerSlugSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/wallet/allowances/': {
       id: '/wallet/allowances/'
       path: '/wallet/allowances'
@@ -824,6 +904,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   AppsRoute: AppsRoute,
+  ArtifactsAccessRoute: ArtifactsAccessRoute,
   ArtifactsPreviewRoute: ArtifactsPreviewRoute,
   DocumentationRoute: DocumentationRoute,
   AdminAgentsRoute: AdminAgentsRoute,
@@ -835,6 +916,8 @@ const rootRouteChildren: RootRouteChildren = {
   AdminSemanticSourcesRoute: AdminSemanticSourcesRoute,
   AdminSyncRoute: AdminSyncRoute,
   AdminTokensRoute: AdminTokensRoute,
+  AgentsSchedulesRoute: AgentsSchedulesRoute,
+  ArtifactsDesignSystemsRoute: ArtifactsDesignSystemsRoute,
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
   MeIssuesRoute: MeIssuesRoute,
   MeMemoryMiningRoute: MeMemoryMiningRoute,
@@ -848,6 +931,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminStudioSuggestionsRoute: AdminStudioSuggestionsRoute,
   CatalogPSlugRoute: CatalogPSlugRoute,
   CatalogTTable_idRoute: CatalogTTable_idRoute,
+  SemanticLayerSlugSplatRoute: SemanticLayerSlugSplatRoute,
   WalletAllowancesUser_idRoute: WalletAllowancesUser_idRoute,
   WalletMandatesMandate_idRoute: WalletMandatesMandate_idRoute,
   WalletMerchantsMerchant_idRoute: WalletMerchantsMerchant_idRoute,

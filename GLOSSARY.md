@@ -233,6 +233,10 @@ _Avoid_: Stuck review, paused review
 A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments.
 _Avoid_: Publication, page, report (as the name of the thing)
 
+**Access request**:
+A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
+_Avoid_: Permission request, share request, invite (the owner's side of sharing)
+
 **Artifact Object Store**:
 Where an instance keeps the files of every Artifact: an S3-compatible bucket, a Google Cloud Storage bucket or a directory on the server's disk. Its access keys, when it needs any, are its object store credentials: an admin sets them and Agnes never shows them again.
 _Avoid_: Store (the community marketplace), artifact storage, blob store
@@ -242,8 +246,16 @@ A versioned brand kit for Artifacts: design tokens, role aliases, components, an
 _Avoid_: Theme (that is the Agnes UI's colour scheme), brand kit, template (as the name)
 
 **Content system**:
-A versioned guide to a document's structure and wording: its outline (sections in order, each with the question it answers and a word budget), the method for writing it, its voice and banned phrases, and a checklist. It says how an Artifact is composed and written, as a Design system says how it looks; the two are independent. Built-in ones are referenced as `agnes/<slug>@<n>`, Store ones as `<store item id>@<version>`. An Artifact version records the content system it follows, pinned by digest; a new version keeps its base version's content system unless the publish replaces or removes it. A content system authorises nothing: it shapes the document, never what the agent may do.
-_Avoid_: Template, recipe (an SQL query template), writing style, playbook, document type
+A versioned guide to how an Artifact is written, of one of two kinds: a Document type (structure) or a Writing style (sentences). Together with a Design system, which says how an Artifact looks, they are independent axes: an Artifact can carry one of each. Built-in ones are referenced as `agnes/<slug>@<n>`, Store ones as `<store item id>@<version>`. An Artifact version records the content system it follows, pinned by digest; a new version keeps its base version's content system unless the publish replaces or removes it. A content system authorises nothing: it shapes the document, never what the agent may do.
+_Avoid_: Template, recipe (an SQL query template), playbook
+
+**Document type**:
+The kind of Content system that says how a document is composed: its outline (sections in order, each with the question it answers and a word budget), the method for writing it, its voice and banned phrases, and a checklist. An Artifact version records its document type in `content_system`.
+_Avoid_: Template, content type, format
+
+**Writing style**:
+The kind of Content system that says how a document's sentences are written: the languages it covers, sentence and paragraph length limits, rules, words to avoid with what to use instead, before-and-after examples and a checklist. It owns wording and sentence construction, never structure: it cannot remove a section or relax a budget, and facts, numbers and quotes are preserved. An Artifact version records its writing style in `writing_style`, and a check reports where the text breaks its limits.
+_Avoid_: Tone of voice, house style, style guide, theme (that is a Design system or the Agnes UI colour scheme)
 
 **Decision**:
 A record on one Artifact of something decided about it: what was decided and why, its outcome (accepted, rejected or deferred), who decided and when, and the comments it came from. Editors record Decisions and every reader of the Artifact sees them; a later accepted Decision can replace an earlier one, which then reads as superseded. A Decision is a record beside the document and never changes it.
@@ -432,12 +444,20 @@ _Avoid_: Group sync provider, directory connector, source
 External Model Context Protocol servers whose tools Agnes offers to its people.
 
 **MCP Source**:
-One registered connection from this instance to one external MCP server, with the credentials it signs in with and the tools it offers. An admin registers it; people reach its tools through grants. Two MCP Sources that point at the same endpoint are flagged as possible duplicates and never merged automatically.
-_Avoid_: MCP connection, MCP integration, connector, data source
+One registered link from this instance to one external MCP server, with the credentials it signs in with and the tools it offers. An admin registers it; people reach its tools through grants, and see the same thing as a connection in the Library and under My connections. Two MCP Sources that point at the same endpoint are flagged as possible duplicates and never merged automatically.
+_Avoid_: MCP integration, connector, data source
 
 **MCP Catalog**:
 The curated list of well-known MCP servers an admin can connect from, each with its endpoint and sign-in method already filled in. It lists servers; connecting one creates an MCP Source.
 _Avoid_: Marketplace, directory, registry, store
+
+## Chat
+
+The conversations a person has with Agnes on the web, in Slack or Telegram, and through the agent API.
+
+**Chat Sandbox**:
+The isolated container an agent works in during one chat: its shell, its files and its tools. A sandbox the chat is not using is paused and kept so the next message resumes it; a paused one still holds its memory, so the number kept on one host is limited, and the one paused longest is removed first.
+_Avoid_: VM, workspace (the workspace is the template a sandbox starts from), container (as the user-facing name)
 
 ## Usage
 

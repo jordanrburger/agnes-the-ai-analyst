@@ -407,7 +407,7 @@ def send_telegram(user_id: str, text: str) -> bool:
     return bool(asyncio.run(send_message(chat_id, text, parse_mode="")))
 
 
-def send_slack(user_id: str, text: str) -> bool:
+def send_slack(user_id: str, text: str, *, unfurl: bool = True) -> bool:
     from services.slack_bot.sender import open_im, post_channel_message
 
     slack_uid = w.slack_user_id(user_id)
@@ -416,7 +416,10 @@ def send_slack(user_id: str, text: str) -> bool:
     channel = asyncio.run(open_im(slack_uid))
     if not channel:
         return False
-    asyncio.run(post_channel_message(channel, text))
+    if unfurl:
+        asyncio.run(post_channel_message(channel, text))
+    else:
+        asyncio.run(post_channel_message(channel, text, unfurl_links=False, unfurl_media=False))
     return True
 
 

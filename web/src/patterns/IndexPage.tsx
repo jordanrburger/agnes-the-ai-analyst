@@ -199,6 +199,7 @@ function SingleList<T>({ query, search, filter, primaryAction, cards, body }: In
           {search && (
             <SearchInput
               type="search"
+              sizing="medium"
               className="index-toolbar__search"
               placeholder={search.placeholder}
               aria-label={search.label}

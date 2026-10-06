@@ -279,6 +279,14 @@ class HandoffRequired(ReaderChallenge):
 
 
 @dataclass
+class AccessRequestable(ReaderChallenge):
+    """Signed in on a browser session, no access, and allowed to ask for it."""
+
+    share_id: str
+    detail: str = "no such artifact"
+
+
+@dataclass
 class PasswordChallenge(ReaderChallenge):
     """A password-locked artifact and no unlock proof (spec §8.3)."""
 
@@ -498,6 +506,9 @@ def reader_session_ended(reader_session_id: str) -> bool:
         return True
 
 
+_AGENT_DRIVEN_CREDENTIAL_KINDS = frozenset({"a chat-session credential", "an MCP connector token"})
+
+
 def origin_credential(request: Request) -> dict | None:
     """The main-origin credential ``request`` authenticated with, as the
     binding a handoff or embed code (and the reader session it produces)
@@ -511,10 +522,12 @@ def origin_credential(request: Request) -> dict | None:
     token, a Storage API header) — such a caller is not handed a reader
     session.
     """
-    from app.auth.dependencies import is_local_dev_mode
+    from app.auth.dependencies import is_local_dev_mode, non_interactive_credential_kind
 
     if is_local_dev_mode():
         return {"k": "dev"}
+    if non_interactive_credential_kind(request) in _AGENT_DRIVEN_CREDENTIAL_KINDS:
+        return None
     header = request.headers.get("authorization") or ""
     token = header.removeprefix("Bearer ").strip() if header.startswith("Bearer ") else ""
     if not token:
@@ -764,6 +777,11 @@ def _credentials(request: Request, artifact: dict) -> _Credentials:
         if level is None:
             # Signed in and still no access: the handoff cannot help, and
             # saying "exists but not for you" leaks the link's validity.
+            if binding is not None and binding.get("sb") == "cookie" and not read_only:
+                from src.artifacts import access_requests
+
+                if access_requests.request_eligible(artifact, user):
+                    raise AccessRequestable(share_id=str(artifact["share_id"]))
             raise NotFound("no such artifact")
         from app.artifacts.access import human_id
 
@@ -1353,6 +1371,7 @@ def csrf_ok(request: Request, supplied: str) -> bool:
 
 
 __all__ = [
+    "AccessRequestable",
     "CSRF_COOKIE",
     "CSRF_FIELD",
     "DATA_TOKEN_TTL_SECONDS",
