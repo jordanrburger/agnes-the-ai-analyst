@@ -1973,6 +1973,16 @@ export interface paths {
          *     already the answer rather than a spinner over a fetch. Run history for one
          *     schedule loads on demand when a row is opened (`agent_schedules.js`), which
          *     is the only part that is worth a round trip.
+         *
+         *     A React build exists for this page (`web/src/routes/agents/schedules.tsx`)
+         *     but its `web/spa-routes.json` entry stays `spa: false`, so this Jinja
+         *     handler is still what answers `/agents/schedules` in production; the
+         *     `/_legacy` mirror above is the pre-flip parity target every other route in
+         *     the manifest already carries (`test_spa_role_parity.py` forces every
+         *     manifest entry to `spa: True` and diffs it against this same handler).
+         *     Redirect is an explicit 302, matching the SPA shell's own guard
+         *     (`GUARDS["agent_profiles"]`, `app/web/spa.py`) rather than
+         *     `RedirectResponse`'s 307 default, so the two twins' status codes agree.
          */
         get: operations["agents_activity_page_agents_schedules_get"];
         put?: never;
@@ -13834,6 +13844,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/broker/agnes-foundation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Agnes Foundation
+         * @description Forward the native sandbox's Streamable-HTTP MCP request to Agnes's foundation MCP server.
+         *
+         *     Gated on the ``foundation_mcp`` ticket scope, which no other broker route
+         *     accepts. The request runs as the chat's own identity (a restricted
+         *     ``AgentPrincipal`` for a scope-limited agent session) with every
+         *     ``require_admin`` route closed to it.
+         */
+        post: operations["agnes_foundation_api_broker_agnes_foundation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/broker/agnes-mcp": {
         parameters: {
             query?: never;
@@ -14006,8 +14041,8 @@ export interface paths {
          *     call.
          *
          *     Authorization is layered, not replaced: this route pins the slug to an app
-         *     the ticket's owner may reach, and the git surface then applies its own
-         *     owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
+         *     the session's user owns, admin or not, and the git surface then applies
+         *     its own owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
          *     (an app repo is a scaffold, not a monorepo); a genuinely large push is a
          *     reason to revisit, not a reason to stream today.
          */
@@ -14037,8 +14072,8 @@ export interface paths {
          *     call.
          *
          *     Authorization is layered, not replaced: this route pins the slug to an app
-         *     the ticket's owner may reach, and the git surface then applies its own
-         *     owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
+         *     the session's user owns, admin or not, and the git surface then applies
+         *     its own owner-or-admin check and its own scope-vs-slug pin. Bodies are buffered
          *     (an app repo is a scaffold, not a monorepo); a genuinely large push is a
          *     reason to revisit, not a reason to stream today.
          */
@@ -69750,6 +69785,40 @@ export interface operations {
         };
     };
     agnes_api_api_broker_agnes_api_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    agnes_foundation_api_broker_agnes_foundation_post: {
         parameters: {
             query?: never;
             header?: never;

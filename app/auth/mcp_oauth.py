@@ -170,6 +170,7 @@ _RBAC_CAPABILITY = "Never do more than your own Agnes permissions allow"
 # the id of the client that authenticated the revoke request.
 AGNES_PAT_CLIENT_ID = "agnes-pat"
 KAI_BROKER_CLIENT_ID = "kai-agent-broker"
+NATIVE_SANDBOX_BROKER_CLIENT_ID = "native-sandbox-broker"
 
 # The coarse scope the streamable transport requires of every credential
 # (``required_scopes=["read"]`` in app/api/mcp_streamable.py). A PAT carries no

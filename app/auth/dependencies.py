@@ -8,7 +8,7 @@ from this module and ``_get_db``, which both come from here.
 import json
 import logging
 import os
-from typing import Optional
+from typing import Any, Optional
 
 import duckdb
 from fastapi import Depends, HTTPException, Header, Request, status
@@ -37,6 +37,12 @@ _LOCAL_DEV_GROUPS_CACHE: tuple[str, list[dict]] | None = None
 # (task-9 re-review New-2), so a reword here propagates there automatically
 # instead of silently diverging from a second, CLI-side copy.
 _AUTH_DETAIL_BY_REASON = AUTH_DETAIL_BY_REASON
+
+
+def bearer_token(authorization: str) -> Optional[str]:
+    if authorization[:7].lower() != "bearer ":
+        return None
+    return authorization[7:] or None
 
 
 def auth_detail_for_reason(reason: str | None) -> str:
@@ -334,8 +340,8 @@ def get_current_user(
     token_from_cookie = False
 
     # Try Authorization header first
-    if authorization and authorization.startswith("Bearer "):
-        token = authorization.removeprefix("Bearer ")
+    if authorization:
+        token = bearer_token(authorization)
 
     # Fallback to cookie (for web UI after OAuth redirect)
     if not token and request:
@@ -581,10 +587,7 @@ def non_interactive_credential_kind(request: Request) -> Optional[str]:
     nothing about whether the token is valid, live, or authorized. Callers
     must still authenticate the request separately.
     """
-    auth = request.headers.get("authorization", "")
-    token = None
-    if auth.startswith("Bearer "):
-        token = auth.removeprefix("Bearer ")
+    token = bearer_token(request.headers.get("authorization", ""))
     if not token and request:
         token = request.cookies.get("access_token")
     if not token and request.headers.get("x-storageapi-token"):
@@ -613,6 +616,22 @@ def non_interactive_credential_kind(request: Request) -> Optional[str]:
     return None
 
 
+_SESSION_CREDENTIAL_MISMATCH_HINT = (
+    "This credential was issued for another conversation and can only act in that one. "
+    "Start a new conversation, or delegate to an agent, instead of driving this one."
+)
+
+
+def refuse_driving_another_session(request: Request, user: Any, session_id: str) -> None:
+    from app.auth.session_binding import drives_another_session
+
+    if drives_another_session(request, user, session_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "session_credential_mismatch", "hint": _SESSION_CREDENTIAL_MISMATCH_HINT},
+        )
+
+
 def revocable_credential_id(request: Request) -> Optional[str]:
     """Id of the revocable credential authenticating ``request``, or None.
 
@@ -637,8 +656,7 @@ def revocable_credential_id(request: Request) -> Optional[str]:
     authenticate the request separately — in practice this runs behind
     ``get_current_user``, which has already done so.
     """
-    auth = request.headers.get("authorization", "")
-    token = auth.removeprefix("Bearer ") if auth.startswith("Bearer ") else None
+    token = bearer_token(request.headers.get("authorization", ""))
     if not token:
         token = request.cookies.get("access_token")
     if not token:
@@ -688,7 +706,9 @@ def require_session_token(request: Request, user: dict = Depends(get_current_use
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This endpoint requires an interactive session")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="This endpoint requires an interactive session"
+        )
     return user
 
 
@@ -766,10 +786,7 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
                 detail="This endpoint requires an interactive session or a user PAT",
             )
 
-        auth = request.headers.get("authorization", "")
-        token = None
-        if auth.startswith("Bearer "):
-            token = auth.removeprefix("Bearer ")
+        token = bearer_token(request.headers.get("authorization", ""))
         if not token and request:
             token = request.cookies.get("access_token")
         if not token and request.headers.get("x-storageapi-token"):

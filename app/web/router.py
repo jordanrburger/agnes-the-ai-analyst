@@ -513,6 +513,12 @@ def _issue_reporting_available() -> bool:
     return bool(switch_value("issue_reports")) and pg
 
 
+def _artifacts_enabled() -> bool:
+    from app.instance_config import artifacts_config
+
+    return bool(artifacts_config().get("enabled"))
+
+
 def _support_tracker_categorizes() -> bool:
     """Whether a report's Category column can ever fill on this instance.
 
@@ -3629,6 +3635,11 @@ def _connection_statuses_or_none(user: dict) -> list[dict] | None:
         return None
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/agents/schedules",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/agents/schedules", response_class=HTMLResponse)
 async def agents_activity_page(
     request: Request,
@@ -3647,6 +3658,16 @@ async def agents_activity_page(
     already the answer rather than a spinner over a fetch. Run history for one
     schedule loads on demand when a row is opened (`agent_schedules.js`), which
     is the only part that is worth a round trip.
+
+    A React build exists for this page (`web/src/routes/agents/schedules.tsx`)
+    but its `web/spa-routes.json` entry stays `spa: false`, so this Jinja
+    handler is still what answers `/agents/schedules` in production; the
+    `/_legacy` mirror above is the pre-flip parity target every other route in
+    the manifest already carries (`test_spa_role_parity.py` forces every
+    manifest entry to `spa: True` and diffs it against this same handler).
+    Redirect is an explicit 302, matching the SPA shell's own guard
+    (`GUARDS["agent_profiles"]`, `app/web/spa.py`) rather than
+    `RedirectResponse`'s 307 default, so the two twins' status codes agree.
     """
     if not get_agent_profiles_enabled():
         return RedirectResponse("/", status_code=302)
@@ -15711,6 +15732,11 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/artifacts/design-systems",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/artifacts/design-systems", response_class=HTMLResponse)
 async def artifacts_design_systems_page(request: Request, user: dict = Depends(get_current_user)):
     """`/artifacts/design-systems` — the versioned token/component

@@ -1645,7 +1645,11 @@ support-bundle snapshot that feeds the server section of `agnes doctor`:
 `build` (version/channel/image tag/commit), `schema` (backend + migration
 verdict), `retrieval` (`hybrid`/`lexical_only`, the latter a loud
 `warning`), `sync` (per-source rollup with the most recent failures),
-`disk`, `process`, `support_mirror` (whether issue reports leave this
+`disk`, `process`, `kai_sandboxes` (the local chat sandbox gateway's
+`{status, running, paused, max_total}` read from its `/e2b/readyz`: `ok`,
+`warning` once running plus paused reaches `chat.kai_max_total_sandboxes`,
+`info` when no gateway key is configured or the sidecar cannot be reached),
+`support_mirror` (whether issue reports leave this
 instance, and the `AGNES_SUPPORT_*` variables that stop them if not —
 `{status, outbound_gap: [{variable, why}], inbound_configured}`, names and
 fixed reasons, never values; its `status` is the same `ok`/`info`/`warning`
@@ -6026,6 +6030,27 @@ the engine exposes nothing.
   mints. A co-session is refused (`403 mcp_not_available_to_co_session`)
   rather than resolved to its stored owner. Point the engine's
   `HOST_BROKER_MCP_URL` here and set `KAI_BROKER_MCP_ENABLED`.
+- /api/broker/agnes-foundation — `POST`, authenticated by a
+  **`foundation_mcp`-scoped broker ticket**, minted per native (`docker`)
+  sandbox session next to `main`, `mcp` and `data_apps` and pushed to the
+  in-sandbox relay, whose `/agnes-foundation` prefix is the only thing that
+  carries it. The route is the native twin of `/api/kai/mcp`: the same
+  streamed hop to the Streamable-HTTP foundation MCP server, so a docker
+  agent sees the same HTTP foundation tools (`whoami`, …) the `kai-agent`
+  engine does, beside the stdio `agnes mcp` server's local tools. No other
+  broker or kai route accepts the scope (`401 ticket_scope_mismatch`), and
+  `foundation_mcp` is accepted nowhere but here; the `main`, `mcp`, `llm`,
+  `kai_mcp` tickets are refused here the same way. The forwarded request runs
+  as the chat's own user on the stack data surface (the same `scope=chat`
+  identity the `agnes-api` replay uses, so the per-session scan budget and the
+  wallet's session resolution apply unchanged); a scope-limited agent session
+  runs as its `AgentPrincipal`; a co-session is refused
+  (`403 mcp_not_available_to_co_session`). Every `require_admin` route is
+  closed to the brokered token — an admin's chat agent gets
+  `403 Admin access required` from the `admin_*` tools exactly as the broker
+  refuses admin mutations over `agnes-api` and `agnes-mcp`. Not served by the
+  Streamable transport: a `GET` or `DELETE` answers `405`, which MCP clients
+  accept. Design: [ADR 0012](adr/0012-native-sandbox-foundation-mcp.md).
 - /api/broker/otlp/v1/{signal} — `POST`, authenticated by a **`kai_otlp`-scoped
   broker ticket** — the one `/api/kai/tickets` returns under the `otlp` key
   on every turn. `signal` is exactly `traces`,
@@ -6453,6 +6478,25 @@ Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
 - /api/my-stack/curated/{marketplace_id}/{plugin_name}
 
 ### `/api/query` — Data queries
+
+A non-admin statement is refused `503 catalog_gate_unavailable` when Agnes
+cannot list the attached source catalogs. A refusal of a direct table path
+names a registered table only when the caller is granted it:
+`bq_path_access_denied`, `sf_path_access_denied`, `kbc_path_access_denied`
+and `databricks_access_denied` carry no `registered_as`, and a path whose
+policied registered row the caller is not granted answers that
+`*_access_denied` reason rather than `bq_path_policied`, `sf_path_policied`,
+`kbc_path_policied` or `dbx_path_policied`. The `*_path_policied` answers,
+with `registered_as` and a hint, are for a policied row the caller is granted.
+A policy that fails on a table the caller is not granted answers like any
+table they cannot read (`403 bq_path_access_denied` for a BigQuery path);
+`500 policy_error` carries `table` only when the caller is granted it.
+
+`POST /api/query/hybrid` refuses a statement that calls `bigquery_query`,
+`bigquery_scan`, `bigquery_execute`, `bigquery_jobs`, `query_table` or
+`query` (`Blocked SQL pattern`, `details.blocked_keyword` names the
+function): each takes a SQL string or table name built at run time, which
+cannot be checked.
 
 - /api/query
 - /api/query/hybrid
@@ -6950,6 +6994,8 @@ A one-shot run can write deliverables under `outputs/` in its sandbox; the turn-
 ### `/api/v1/agents/{slug}/sessions` and `/api/v1/sessions/{id}` — Agent-as-API multi-turn sessions, SSE (V1b Task 4)
 
 Multi-turn counterpart to the one-shot runtime above: create a session bound to an agent, then stream one turn at a time as Server-Sent Events. Auth is owner/agent-PAT scoped exactly like `/responses` (`403 agent_pat_wrong_agent` on the create-session call; every `/api/v1/sessions/{id}/*` route instead collapses ANY mismatch — wrong owner, or an agent PAT bound to a different agent — to a uniform `404 session_not_found`, never leaking cross-owner existence). A SOLO session with `agent_id` null (e.g. a Slack DM, or a pre-2026-08-18 web conversation) is driveable the same way by its CREATOR on every one of these routes; a co-session and an agent PAT are both refused with that same `404`, and `POST /sessions/{id}/memories` answers `409 no_agent` there instead of running.
+
+A credential minted for one chat session (a chat-session token, an agent credential running in that session, or a data-app viewer token minted from it) that calls a session-driving route for a different session — `POST /api/v1/sessions/{id}/messages`, `/approvals/{request_id}`, `/questions/{request_id}`, a chat ticket reissue or a co-session join ticket — answers `403 {"code": "session_credential_mismatch", "hint": ...}` on every instance. Reads keep their own rules.
 
 `POST /api/v1/agents/{slug}/sessions` — `{}` → `201 {"session_id": "..."}`. Creates an API-surface (`Surface.API`) chat session bound to the agent; no prompt is sent yet. `429 {"code": "concurrency_cap"}` on the same per-user concurrency cap `/responses` and the web chat UI enforce.
 

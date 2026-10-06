@@ -80,12 +80,12 @@ def _fake_client_session():
 
 
 def test_http_transport_dispatches_to_streamable_client(monkeypatch):
-    streams = (MagicMock(name="read"), MagicMock(name="write"), MagicMock(name="get_id"))
+    streams = (MagicMock(name="read"), MagicMock(name="write"))
     fake_http = _fake_streams_cm(streams)
     fake_sse = _fake_streams_cm(("r", "w"))
     ctor, _session = _fake_client_session()
 
-    monkeypatch.setattr(mcp_client, "streamablehttp_client", fake_http)
+    monkeypatch.setattr(mcp_client, "streamable_http_client", fake_http)
     monkeypatch.setattr(mcp_client, "sse_client", fake_sse)
     monkeypatch.setattr(mcp_client, "BoundedClientSession", ctor)
 
@@ -107,16 +107,17 @@ def test_http_transport_dispatches_to_streamable_client(monkeypatch):
     assert fake_sse.last_call is None, "sse client should NOT have been entered for http transport"
     args, kwargs = fake_http.last_call
     assert args[0] == "https://upstream.example.com/mcp"
-    assert kwargs["headers"] == {"Authorization": "Bearer x"}
+    assert kwargs["http_client"].headers["Authorization"] == "Bearer x"
+    assert kwargs["max_sse_event_size"] is None
 
 
 def test_sse_transport_dispatches_to_sse_client(monkeypatch):
     streams = (MagicMock(name="read"), MagicMock(name="write"))
-    fake_http = _fake_streams_cm((MagicMock(), MagicMock(), MagicMock()))
+    fake_http = _fake_streams_cm((MagicMock(), MagicMock()))
     fake_sse = _fake_streams_cm(streams)
     ctor, _session = _fake_client_session()
 
-    monkeypatch.setattr(mcp_client, "streamablehttp_client", fake_http)
+    monkeypatch.setattr(mcp_client, "streamable_http_client", fake_http)
     monkeypatch.setattr(mcp_client, "sse_client", fake_sse)
     monkeypatch.setattr(mcp_client, "BoundedClientSession", ctor)
 
@@ -298,59 +299,17 @@ def test_stdio_pool_key_is_salted_with_the_user_for_per_user_sources(monkeypatch
 
 
 def test_installed_mcp_sdk_still_speaks_the_api_this_repo_calls():
-    """The `mcp` range in pyproject must resolve an SDK this code can call.
-
-    Both halves below broke at once when an unbounded `mcp>=1.28.1` resolved
-    the 2.x SDK in CI, and both are import-time or first-call failures rather
-    than one wrong answer: `connectors/mcp/client.py` is reached from
-    `app.main`, so a missing symbol errors out every test that builds the app,
-    and a signature change surfaces only when a real MCP server is dialled --
-    in production, past every mock in this file.
-    """
     import importlib
     import inspect
 
-    # Five modules import FastMCP from here (app/api/mcp_streamable.py,
-    # app/api/mcp_http.py, app/api/mcp/foundation_tools.py,
-    # app/api/mcp/tools_generator.py, cli/mcp/server.py). 2.x moved it.
-    importlib.import_module("mcp.server.fastmcp")
+    importlib.import_module("mcp.server.mcpserver")
 
     from connectors.mcp import client as mcp_client
 
-    params = inspect.signature(mcp_client.streamablehttp_client).parameters
+    params = inspect.signature(mcp_client.streamable_http_client).parameters
     assert "url" in params
-    # `_open_session` calls this as `streamablehttp_client(url, headers=...)`.
-    assert "headers" in params, (
-        "the bound streamable-HTTP transport no longer accepts `headers=` -- "
-        "the callsite in connectors/mcp/client.py would raise TypeError and "
-        "send no auth header; migrate the callsite, do not re-alias the symbol"
-    )
-
-
-def test_the_renamed_transport_is_not_a_drop_in_for_the_old_one():
-    """Guards against 'fixing' the rename by aliasing the new name to the old.
-
-    That looks like a one-line import fix and passes every mocked test in this
-    file, because they all monkeypatch the symbol away. It is not a fix: the
-    new entry point takes an `http_client: httpx.AsyncClient` where the old one
-    takes `headers`, so the alias turns every HTTP MCP connection into a
-    `TypeError` and the resolved bearer/basic header is never sent.
-    """
-    import inspect
-
-    sh = pytest.importorskip("mcp.client.streamable_http")
-    new = getattr(sh, "streamable_http_client", None)
-    if new is None:  # pragma: no cover - SDK predates the rename
-        pytest.skip("installed SDK has only the old spelling")
-
-    new_params = inspect.signature(new).parameters
-    old_params = inspect.signature(sh.streamablehttp_client).parameters
-
-    assert "headers" in old_params
-    assert "headers" not in new_params, (
-        "the two spellings now take the same arguments -- if that is real, "
-        "this guard and the `mcp<2` cap can both be revisited together"
-    )
+    assert "http_client" in params
+    assert "max_sse_event_size" in params
 
 
 def test_the_mcp_install_hint_carries_the_same_bound_as_pyproject():

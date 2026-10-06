@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 import sqlalchemy as sa
 
@@ -82,7 +82,7 @@ def _run(coro):
 def _buy(service, req=None, *, fake=None, caller=None):
     from src.wallet.access import buy_access
 
-    inner = httpx.ASGITransport(app=fake or ScriptedApify(token=TOKEN))
+    inner = httpx2.ASGITransport(app=fake or ScriptedApify(token=TOKEN))
     return _run(buy_access(caller or _caller(), req or _request(), service=service, inner=inner))
 
 
@@ -93,7 +93,7 @@ def _finance():
 def _reprovision(access_id, fake=None):
     from src.wallet.access import reprovision
 
-    inner = httpx.ASGITransport(app=fake or ScriptedApify(token=TOKEN))
+    inner = httpx2.ASGITransport(app=fake or ScriptedApify(token=TOKEN))
     return _run(reprovision(access_id, _finance(), inner=inner))
 
 
@@ -330,14 +330,14 @@ def test_stale_generation_completion_frees_the_slot(repo, access_repo, world, ac
     _buy(service, _request(renew=view.access_id, amount="2"))
     gen1 = access_repo.credentials(view.access_id)[0]
     token = access_repo.claim_operation(gen1["id"], from_statuses={"failed"})
-    inner = httpx.ASGITransport(app=ScriptedApify(token=TOKEN))
+    inner = httpx2.ASGITransport(app=ScriptedApify(token=TOKEN))
     assert _run(provision(gen1["id"], token, inner=inner)).status == "lost_race"
     assert _statuses(access_repo, view.access_id) == ["failed", "active"]
     assert access_repo.credential(gen1["id"])["failure_reason"] == "operation_lost"
     assert _vault(recovery_secret_name(gen1["id"])) is not None
     assert _vault(credential_secret_name(gen1["id"])) == TOKEN
     again = ScriptedApify(token=TOKEN)
-    assert _run(resume(gen1["id"], inner=httpx.ASGITransport(app=again))).status == "failed"
+    assert _run(resume(gen1["id"], inner=httpx2.ASGITransport(app=again))).status == "failed"
     assert again.lists() == 0
     assert access_repo.get_access(view.access_id)["status"] == "active"
     _, created = _buy(service, _request(renew=view.access_id, amount="3"))
@@ -427,7 +427,7 @@ def test_failure_after_activation_cannot_demote(repo, access_repo, world, accoun
     renewed, _ = _buy(service, _request(renew=first.access_id, amount="2"))
     assert renewed.status == "active"
     assert access_repo.fail_credential(held["id"], held["token"], "validation_failed") is False
-    inner = httpx.ASGITransport(app=ScriptedApify(token=TOKEN))
+    inner = httpx2.ASGITransport(app=ScriptedApify(token=TOKEN))
     assert _run(provision(held["id"], held["token"], inner=inner)).status == "waiting"
     assert access_repo.credential(held["id"])["status"] == "active"
     assert _statuses(access_repo, first.access_id) == ["superseded", "active"]
@@ -458,7 +458,7 @@ def test_superseded_token_still_scrubbed_within_scrub_window(repo, access_repo, 
             "apify_search_actors",
             {"keywords": "web scraper", "limit": 3},
             _caller(),
-            inner=httpx.ASGITransport(app=fake),
+            inner=httpx2.ASGITransport(app=fake),
         )
     )
     assert result.ok, result

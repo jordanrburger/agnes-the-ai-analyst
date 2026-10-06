@@ -13,14 +13,14 @@ from typing import Any, NoReturn
 from urllib.parse import quote, quote_plus, urlparse
 
 import anyio
-import httpx
+import httpx2
 
-from src.net.ssrf_safe_client import SSRFGuardAsyncTransport, SSRFRejected
+from src.net.ssrf_safe_client import SSRFGuardHttpx2AsyncTransport, SSRFRejected
 
 CREDENTIAL_REMOVED = "[credential removed]"
 MIN_SECRET_CHARS = 8
 
-_TRANSPORT_LOGGERS = ("httpx", "httpcore", "h11", "h2", "hpack")
+_TRANSPORT_LOGGERS = ("httpx", "httpcore", "httpx2", "httpcore2", "h11", "h2", "hpack")
 _CONTAINED_LOGGERS = ("mcp", *_TRANSPORT_LOGGERS, "anyio", "app", "src", "connectors")
 _KEPT_ID_FIELDS = frozenset({"request_id", "access_id", "usage_id", "purchase_id", "credential_id", "replica"})
 _STANDARD_RECORD_FIELDS = frozenset(logging.LogRecord("", logging.INFO, "", 0, "", None, None).__dict__) | {
@@ -209,15 +209,15 @@ def credential_scope(secrets: Iterable[str] = ()) -> Iterator[CredentialScope]:
         _SCOPE.reset(reset)
 
 
-def origin_of(url: httpx.URL | str) -> str:
-    parsed = httpx.URL(url) if isinstance(url, str) else url
+def origin_of(url: httpx2.URL | str) -> str:
+    parsed = httpx2.URL(url) if isinstance(url, str) else url
     scheme = parsed.scheme.lower()
     port = parsed.port or {"https": 443, "http": 80}.get(scheme, 0)
     return f"{scheme}://{parsed.host.lower().rstrip('.')}:{port}"
 
 
-class _LimitedStream(httpx.AsyncByteStream):
-    def __init__(self, inner: httpx.AsyncByteStream, limit: int, refuse: Callable[[Exception], None]) -> None:
+class _LimitedStream(httpx2.AsyncByteStream):
+    def __init__(self, inner: httpx2.AsyncByteStream, limit: int, refuse: Callable[[Exception], None]) -> None:
         self._inner = inner
         self._limit = limit
         self._refuse = refuse
@@ -235,12 +235,12 @@ class _LimitedStream(httpx.AsyncByteStream):
         await self._inner.aclose()
 
 
-class PinnedOriginTransport(httpx.AsyncBaseTransport):
+class PinnedOriginTransport(httpx2.AsyncBaseTransport):
     def __init__(
         self,
         origin: str,
         max_receive_bytes: int,
-        inner: httpx.AsyncBaseTransport,
+        inner: httpx2.AsyncBaseTransport,
         on_refused: Callable[[], None] | None = None,
     ) -> None:
         self._origin = origin_of(origin)
@@ -256,7 +256,7 @@ class PinnedOriginTransport(httpx.AsyncBaseTransport):
             self._on_refused()
         raise exc
 
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         if self.failure is not None:
             raise self.failure
         if request.url.scheme != "https" or origin_of(request.url) != self._origin:
@@ -273,10 +273,10 @@ class PinnedOriginTransport(httpx.AsyncBaseTransport):
             await response.aclose()
             self._refuse(DestinationRefused("encoding"))
         stream = response.stream
-        if not isinstance(stream, httpx.AsyncByteStream):
+        if not isinstance(stream, httpx2.AsyncByteStream):
             await response.aclose()
             self._refuse(DestinationRefused("stream"))
-        return httpx.Response(
+        return httpx2.Response(
             status_code=response.status_code,
             headers=response.headers,
             stream=_LimitedStream(stream, self._max, self._refuse),
@@ -350,7 +350,7 @@ def resolve_public(url: str) -> tuple[bool, str, str]:
     return True, "", chosen
 
 
-class PublicOnlyTransport(SSRFGuardAsyncTransport):
+class PublicOnlyTransport(SSRFGuardHttpx2AsyncTransport):
     def __init__(self) -> None:
         super().__init__(https_only=True, private_networks="refuse")
 
@@ -358,7 +358,7 @@ class PublicOnlyTransport(SSRFGuardAsyncTransport):
         return resolve_public(url)
 
 
-def _default_inner() -> httpx.AsyncBaseTransport:
+def _default_inner() -> httpx2.AsyncBaseTransport:
     return PublicOnlyTransport()
 
 
@@ -375,7 +375,7 @@ def _client_headers(headers: dict[str, str] | None) -> dict[str, str]:
 
 
 class PinnedClientFactory:
-    def __init__(self, conn: PinnedConnection, inner: httpx.AsyncBaseTransport | None) -> None:
+    def __init__(self, conn: PinnedConnection, inner: httpx2.AsyncBaseTransport | None) -> None:
         self._conn = conn
         self._inner = inner
         self.on_refused: Callable[[], None] | None = None
@@ -391,9 +391,9 @@ class PinnedClientFactory:
     def __call__(
         self,
         headers: dict[str, str] | None = None,
-        timeout: httpx.Timeout | None = None,
-        auth: httpx.Auth | None = None,
-    ) -> httpx.AsyncClient:
+        timeout: httpx2.Timeout | None = None,
+        auth: httpx2.Auth | None = None,
+    ) -> httpx2.AsyncClient:
         transport = PinnedOriginTransport(
             self._conn.endpoint,
             self._conn.max_receive_bytes,
@@ -401,9 +401,9 @@ class PinnedClientFactory:
             on_refused=self._notify,
         )
         self.transports.append(transport)
-        return httpx.AsyncClient(
+        return httpx2.AsyncClient(
             headers=_client_headers(headers),
-            timeout=httpx.Timeout(self._conn.timeout_s),
+            timeout=httpx2.Timeout(self._conn.timeout_s),
             follow_redirects=False,
             transport=transport,
         )
@@ -414,7 +414,7 @@ class PinnedClientFactory:
 
 
 def pinned_http_client_factory(
-    conn: PinnedConnection, *, inner: httpx.AsyncBaseTransport | None = None
+    conn: PinnedConnection, *, inner: httpx2.AsyncBaseTransport | None = None
 ) -> PinnedClientFactory:
     return PinnedClientFactory(conn, inner)
 
@@ -425,16 +425,16 @@ async def pinned_get(
     *,
     timeout_s: float,
     max_bytes: int,
-    inner: httpx.AsyncBaseTransport | None = None,
+    inner: httpx2.AsyncBaseTransport | None = None,
     deadline_s: float | None = None,
 ) -> tuple[int, bytes]:
     deadline = deadline_s if deadline_s is not None else access_deadline("access_provision_timeout_seconds")
     with credential_scope([token]), anyio.fail_after(deadline):
         transport = PinnedOriginTransport(origin_of(url), max_bytes, inner or _default_inner())
         async with (
-            httpx.AsyncClient(
+            httpx2.AsyncClient(
                 headers=_client_headers({"Authorization": f"Bearer {token}"}),
-                timeout=httpx.Timeout(timeout_s),
+                timeout=httpx2.Timeout(timeout_s),
                 follow_redirects=False,
                 transport=transport,
             ) as client,
