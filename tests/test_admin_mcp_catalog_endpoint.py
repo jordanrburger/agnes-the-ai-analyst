@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 from src.db import get_system_db
@@ -47,6 +46,23 @@ def test_registering_a_catalog_endpoint_marks_it_connected(seeded_app):
     assert github["connected"] is True
     assert github["connected_source_id"] == "cat_gh"
     assert github["connected_enabled"] is True
+
+
+def test_a_stdio_source_url_does_not_mark_a_catalog_entry_connected(seeded_app):
+    conn = get_system_db()
+    MCPSourceRepository(conn).upsert(
+        id="cat_stdio",
+        name="local gh",
+        transport="stdio",
+        command="gh-mcp",
+        url="https://api.githubcopilot.com/mcp/",
+    )
+    conn.close()
+
+    r = seeded_app["client"].get("/api/admin/mcp-catalog", headers=_hdr(seeded_app))
+    github = next(e for e in r.json()["entries"] if e["slug"] == "github")
+    assert github["connected"] is False
+    assert github["connected_source_id"] is None
 
 
 def test_url_variant_still_matches_the_catalog_entry(seeded_app):

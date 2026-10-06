@@ -11,7 +11,7 @@ const COLUMN_COLUMNS: Column<TableColumn>[] = [
       <>
         <code>{c.name}</code>
         {c.masked && (
-          <Badge color="gray" title="masked by an access policy">
+          <Badge color="gray-inverse" title="masked by an access policy">
             masked
           </Badge>
         )}

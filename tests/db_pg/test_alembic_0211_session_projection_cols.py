@@ -6,7 +6,7 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0210_notifications"
+_PREV = "0201_bigquery_enforcement_epoch"
 _THIS = "0211_session_projection_cols"
 
 

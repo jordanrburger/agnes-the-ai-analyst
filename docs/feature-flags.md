@@ -199,6 +199,12 @@ that shipped `mcp.allow_query_param_token` without a write path.
 
 ## Current flags
 
+Not a switch, and not in this table: BigQuery's enforcement mode
+(`service` or `passthrough`). It is a property of each BigQuery source
+connection and, as an override, of a single table, so it lives on those rows
+rather than in `instance.yaml`; the earlier `data_source.bigquery.enforcement_mode`
+key is retired. See [`source-permissions.md`](source-permissions.md#where-the-mode-is-set).
+
 | Flag | Config key | Env var | Default | Editable | Notes |
 |---|---|---|---|---|---|
 | `session_analysis` | `session_analysis.enabled` | `AGNES_SESSION_ANALYSIS_ENABLED` | `false` | yes | On-instance conversation facet extraction (`/admin/session-analysis`): distills every conversation, chat and uploaded analyst session alike, into PII-free facets. Off by default because it COSTS ONE LLM CALL PER CONVERSATION and turning it on starts a pass over existing history — price it first at `POST /api/admin/session-analysis/backfill/estimate`. Postgres-only; needs a restart to register its scheduler rows, though the page's "Run now" processes a batch without one. |

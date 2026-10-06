@@ -222,6 +222,13 @@
       "private": true
     },
     {
+      "path": "/me/connections",
+      "spa": true,
+      "title": "My connections",
+      "chrome": "app",
+      "admin": false
+    },
+    {
       "path": "/connections/{source_id}",
       "spa": true,
       "title": "Connection",
