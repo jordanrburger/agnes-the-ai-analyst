@@ -137,6 +137,7 @@ def env(tmp_path, monkeypatch, pg_engine):
         },
         now=datetime.now(UTC),
         settings=ReservationSettings(duplicate_window_s=600, max_purchase_atomic=10 * USD, reserved_lease_s=60),
+        expected_mandate_revision=None,
     )
     repo.enqueue_notice("matrix", "wallet.low_balance", {"grant": "wallet"}, {"balance_atomic": USD})
     with pg_engine.begin() as conn:

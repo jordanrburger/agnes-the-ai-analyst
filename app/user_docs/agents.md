@@ -65,7 +65,7 @@ The configuration panel's sections:
 | **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups. Each connection says what it signs in with — one shared login, the agent's own token, or your own sign-in — and **Give the agent its own token** sets the token right there |
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Schedules** | Unattended runs on a cadence (see below) |
-| **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens |
+| **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
 | **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation |
 
 Try it in **Preview** before you finish. Preview is a real conversation with
@@ -226,7 +226,20 @@ agnes agent schedule list [<slug>]        # every schedule you own when no slug 
 agnes agent schedule edit <slug> <name> --prompt "…"
 agnes agent schedule run <slug> <name>    # Run now
 agnes agent runs <slug>                   # recent runs and their status
+agnes agent ask <slug> "…" --background   # start a long run, print job and run ids, exit
+agnes agent job <job-id> --wait           # fetch a background run's answer
 ```
+
+For an agent shared with you, use its id (shown in `agnes agent list`) instead
+of the slug: a slug is only unique among its owner's agents. If a slug matches
+more than one agent you can use, the CLI lists them with owner and id and asks
+you to pass the id.
+
+**Long runs.** Every `agnes agent ask` sends an idempotency key and prints it. If the
+connection drops before you see an answer, rerun the same prompt with
+`--idempotency-key <key>` and no second run starts. The job and run ids are printed as
+soon as the server accepts the run. `agnes agent job <job-id> --wait` stops waiting after
+`--timeout` seconds, but the run itself keeps going.
 
 `list`, `show`, `ask` and `chat` work with your normal CLI login.
 Reading memories needs a full-access token, and anything that *changes* an

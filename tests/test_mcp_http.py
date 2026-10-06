@@ -660,6 +660,8 @@ class TestToolRegistration:
             "agent_runs",
             "agent_run_get",
             "agent_attention",
+            "notifications_list",
+            "notification_mark_read",
             "agent_schedules",
             # External outcomes (autonomous-coding-agents design §G) — the
             # retrospective loop's write. Triple-surface with POST
@@ -682,6 +684,7 @@ class TestToolRegistration:
             "wallet_access_overview",
             "wallet_paid_fetch",
             "wallet_status",
+            "wallet_my_purchases",
             "wallet_discover",
             "wallet_buy_access",
             "wallet_access_list",

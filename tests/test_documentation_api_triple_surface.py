@@ -42,6 +42,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     # tools landed (see test_library_not_exempt_now_that_its_mcp_tools_exist).
     "/api/metrics": ("catalog", "metrics_list"),
     "/api/metrics/{metric_id}": ("catalog", "metric_get"),
+    "/api/notifications": ("notifications list", "notifications_list"),
+    "/api/notifications/unread-count": ("notifications list", "notifications_list"),
+    "/api/notifications/{notification_id}/read": ("notifications read", "notification_mark_read"),
+    "/api/notifications/read-all": ("notifications read", "notification_mark_read"),
     # Ask Agnes in Artifacts, phase 1 (spec 2026-09-27): an agent's read
     # surface over one artifact's document text and its live-data query
     # results (Task 2 REST, Task 3 MCP, Task 4 CLI).
@@ -68,6 +72,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/wallet/finance/access/usage": ("admin wallet access usage", "wallet_access_overview"),
     "/api/v1/wallet/purchases": ("wallet buy", "wallet_paid_fetch"),
     "/api/v1/wallet/status": ("wallet status", "wallet_status"),
+    "/api/v1/wallet/my/purchases": ("wallet purchases", "wallet_my_purchases"),
     "/api/v1/wallet/services": ("wallet discover", "wallet_discover"),
     "/api/v1/wallet/access": ("wallet access list", "wallet_access_list"),
     "/api/v1/wallet/access/{access_id}/sharing": ("wallet access share", "wallet_access_share"),
@@ -1539,8 +1544,8 @@ _EXEMPT: dict[str, str] = {
         "exemption in CONTRIBUTING.md"
     ),
     "/api/v1/wallet/mandates/{mandate_id}": (
-        "Spending Mandate revoke — CLI-reachable via `agnes wallet mandate "
-        "revoke`, never MCP-exposed: spending authority; never MCP, per the "
+        "Spending Mandate edit and revoke — CLI-reachable via `agnes wallet mandate "
+        "update|revoke`, never MCP-exposed: spending authority; never MCP, per the "
         "standing 'spending-authority writes are human-only' exemption in "
         "CONTRIBUTING.md"
     ),
@@ -1780,6 +1785,12 @@ _EXEMPT: dict[str, str] = {
         "admin sso unlink`, deliberately never MCP-exposed: unlinking "
         "re-opens first-login email attach for that user (an auth-trust "
         "mutation), and is admin recovery tooling, not analyst tooling"
+    ),
+    "/api/me/connections": (
+        "web-page-only read backing the /me/connections SPA migration — the "
+        "per-source state is CLI-reachable via `agnes mcp my-secret status` "
+        "and testable via the `my_secret_test` MCP tool; the redirect banner "
+        "fields only mean something to the page an OAuth callback lands on"
     ),
     "/api/me/external-identity": (
         "the caller's own external-identity linkage — CLI-reachable via the "

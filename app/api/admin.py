@@ -21,6 +21,7 @@ from typing import Any, Literal, NamedTuple
 
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app import support_config
@@ -2942,6 +2943,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "pass, so a save applies without a restart. Has no effect on the "
                 "E2B backend or the docker provider "
                 "(chat.docker_max_total_sandboxes)."
+            ),
+        },
+        "kai_stop_paused_after_s": {
+            "kind": "int",
+            "default": _chat_config_default("kai_stop_paused_after_s"),
+            "hint": (
+                "Seconds a paused sandbox of the local sandbox gateway stays "
+                "paused before it is stopped. A paused sandbox keeps its memory; "
+                "a stopped one releases it and keeps its files, and the chat's "
+                "next turn starts it again (a container start, about a second, "
+                "instead of an unpause). Default 3600. 0 keeps sandboxes paused "
+                "until they are removed. Read by the apps-runner sidecar on every "
+                "pass, so a save applies without a restart. Has no effect on the "
+                "E2B backend or the docker provider."
             ),
         },
     },
@@ -15641,7 +15656,7 @@ async def admin_override_store_submission(
 
     from app.api.store import _notify_submitter
 
-    _notify_submitter(sub, decision="overridden", note=body.reason)
+    await run_in_threadpool(_notify_submitter, sub, decision="overridden", note=body.reason)
     return {"ok": True, "submission_id": submission_id, "entity_id": entity_id}
 
 
@@ -16054,7 +16069,7 @@ async def admin_delete_store_submission(
         },
     )
 
-    _notify_submitter(sub, decision="deleted")
+    await run_in_threadpool(_notify_submitter, sub, decision="deleted")
 
 
 # ---------------------------------------------------------------------------
@@ -16239,7 +16254,8 @@ async def run_retention_prune(
     ``web_journeys``, ``session_transcripts`` (the transcript files of
     the session store, each removed together with the rows derived from it),
     ``client_sessions`` (sessions received over OTLP or uploaded, with their
-    events) and ``telemetry_batches`` (raw OTLP request bodies).
+    events), ``telemetry_batches`` (raw OTLP request bodies) and
+    ``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).
 
     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
@@ -16272,7 +16288,7 @@ async def run_retention_prune(
         get_sync_history_retention_days,
         get_web_journey_retention_days,
     )
-    from src.audit_retention import TELEMETRY_BATCH_RETENTION_DAYS, run_retention_sweep
+    from src.audit_retention import NOTIFICATION_RETENTION_DAYS, TELEMETRY_BATCH_RETENTION_DAYS, run_retention_sweep
 
     windows = {
         "sync_history": get_sync_history_retention_days(),
@@ -16284,6 +16300,7 @@ async def run_retention_prune(
         "session_transcripts": get_session_transcripts_retention_days(),
         "client_sessions": get_session_transcripts_retention_days(),
         "telemetry_batches": TELEMETRY_BATCH_RETENTION_DAYS,
+        "notifications": NOTIFICATION_RETENTION_DAYS,
     }
     result = await run_in_threadpool(run_retention_sweep, windows)
 

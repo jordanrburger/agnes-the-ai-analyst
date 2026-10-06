@@ -671,17 +671,18 @@ async def _post_token_request(
     Redirects are never followed (an AS redirecting a token response is
     never legitimate).
     """
-    attempts: List[Dict[str, Any]] = [{"auth": (client_id, client_secret)} if client_secret else {}]
+    attempts: List[Dict[str, Any]] = [{"data": data}]
     if client_secret:
-        attempts.append({"form": {"client_secret": client_secret}})
+        attempts = [
+            {"auth": (client_id, client_secret), "data": {k: v for k, v in data.items() if k != "client_id"}},
+            {"data": {**data, "client_secret": client_secret}},
+        ]
 
     resp: Optional[httpx.Response] = None
     for index, style in enumerate(attempts):
-        body_params = {**data, **style.pop("form", {})}
         try:
             resp = await client.post(
                 token_endpoint,
-                data=body_params,
                 follow_redirects=False,
                 **style,
             )

@@ -741,6 +741,7 @@ from app.api.admin_wallet_secrets import router as admin_wallet_secrets_router
 from app.api.wallet_access import router as wallet_access_router
 from app.api.wallet_finance import router as wallet_finance_router
 from app.api.wallet_finance_access import router as wallet_finance_access_router
+from app.api.wallet_history import router as wallet_history_router
 from app.api.wallet_mandates import router as wallet_mandates_router
 from app.api.wallet_notice_settings import router as wallet_notice_settings_router
 from app.api.wallet_purchases import router as wallet_purchases_router
@@ -855,6 +856,7 @@ from app.api.chat_copresence import router as chat_copresence_router
 from app.api.slack import router as slack_router
 from app.api.admin_chat import router as admin_chat_router
 from app.api.notifications_ws import router as notifications_ws_router
+from app.api.notifications_inbox import router as notifications_inbox_router
 from app.api.broker import router as broker_router
 from app.api.kai import router as kai_router
 from app.instance_config import get_slack_transport
@@ -3447,6 +3449,7 @@ def create_app() -> FastAPI:
     app.include_router(wallet_finance_router)
     app.include_router(wallet_notice_settings_router)
     app.include_router(wallet_purchases_router)
+    app.include_router(wallet_history_router)
     app.include_router(wallet_reports_router)
     app.include_router(wallet_access_router)
     app.include_router(wallet_finance_access_router)
@@ -3632,6 +3635,7 @@ def create_app() -> FastAPI:
     app.include_router(slack_router)
     app.include_router(admin_chat_router)
     app.include_router(notifications_ws_router)
+    app.include_router(notifications_inbox_router)
     app.include_router(broker_router)
     app.include_router(kai_router)
 

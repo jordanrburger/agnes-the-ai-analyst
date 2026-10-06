@@ -1060,6 +1060,8 @@ async def list_mcp_catalog(
     sources = mcp_sources_repo().list_all()
     by_normalized_url: dict[str, dict[str, Any]] = {}
     for s in sources:
+        if s.get("transport") == "stdio":
+            continue
         norm = mcp_catalog.normalize_endpoint(s.get("url"))
         if norm and norm not in by_normalized_url:
             by_normalized_url[norm] = s
