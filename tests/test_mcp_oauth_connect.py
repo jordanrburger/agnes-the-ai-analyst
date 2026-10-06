@@ -792,6 +792,28 @@ def test_callback_expired_session_redirects_to_login(seeded_app):
     assert r.headers["location"].startswith("/login")
 
 
+def test_callback_expired_session_returns_an_admin_to_the_source_page(seeded_app):
+    from app.auth.oauth_connect_state import sign_connect_state
+
+    state = sign_connect_state("src_admin_ret", "user_1", "nonce_1", origin="admin")
+    r = seeded_app["client"].get(
+        "/api/mcp/oauth-client/callback",
+        params={"code": "c", "state": state},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert r.headers["location"] == "/login?next=/admin/mcp-sources/src_admin_ret"
+
+
+def test_callback_expired_session_with_a_bad_state_returns_to_connections(seeded_app):
+    r = seeded_app["client"].get(
+        "/api/mcp/oauth-client/callback",
+        params={"code": "c", "state": "whatever"},
+        follow_redirects=False,
+    )
+    assert r.headers["location"] == "/login?next=/me/connections"
+
+
 def test_callback_ssrf_rejected_exchange_redirects_friendly(seeded_app, monkeypatch):
     """A blocked/unresolvable token endpoint must land back on
     /me/connections, not a raw 500 (Devin Review on #1130)."""
