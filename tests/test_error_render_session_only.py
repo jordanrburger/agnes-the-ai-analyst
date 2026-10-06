@@ -55,12 +55,12 @@ class TestSessionOnlyHint:
 
 
 class TestCredentialRefusalCodes:
-    def _render(self, code, message="m"):
+    def _render(self, code, message="m", web_path=None):
         from cli.error_render import render_error
 
         body = {"detail": {"code": code, "message": message}}
         with patch("cli.config.get_server_url", return_value="https://agnes.example"):
-            return render_error(403, body)
+            return render_error(403, body, web_path=web_path)
 
     def test_stack_surface_prints_remedy_with_instance_link(self):
         out = self._render("stack_surface_credential", "needs full-surface")
@@ -69,13 +69,21 @@ class TestCredentialRefusalCodes:
         assert "agnes auth import-token" in out
 
     def test_agent_pat_never_suggests_a_stronger_token(self):
-        out = self._render("agent_pat_not_allowed", "Agent tokens cannot do this.")
+        out = self._render("agent_pat_not_allowed", "Agent tokens cannot do this.", web_path="/agents")
         assert "import-token" not in out
         assert "https://agnes.example/agents" in out
 
     def test_interactive_session_required_points_to_web_ui(self):
         out = self._render("interactive_session_required", "no PAT")
         assert "web UI" in out and "import-token" not in out
+
+    def test_interactive_session_required_links_instance_root_by_default(self):
+        out = self._render("interactive_session_required", "no PAT")
+        assert "https://agnes.example" in out and "/agents" not in out
+
+    def test_agent_commands_pass_the_agents_web_path(self):
+        out = self._render("interactive_session_required", "no PAT", web_path="/agents")
+        assert "https://agnes.example/agents" in out
 
     def test_error_detail_uses_the_same_text(self):
         from unittest.mock import MagicMock
@@ -100,7 +108,7 @@ class TestStructuredSessionRefusal:
         )
         assert "requires an interactive session" in out
         assert "interactive_session_required" in out
-        assert "https://agnes.example/agents" in out
+        assert "https://agnes.example" in out
 
     def test_agent_and_sandbox_refusals_never_point_at_a_stronger_token(self):
         for code in ("agent_pat_not_allowed", "sandbox_credential_not_allowed", "restricted_principal_not_allowed"):
