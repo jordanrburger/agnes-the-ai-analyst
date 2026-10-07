@@ -85,6 +85,13 @@ const DETAIL = {
   comments: [COMMENT],
 }
 
+const REFUSED = {
+  detail: {
+    error: 'replies_closed',
+    message: 'This report is closed. If you still need help, report a new problem.',
+  },
+}
+
 const DETAIL_HANDLERS: Record<string, Handler> = {
   'GET /api/issues/i1': () => json(DETAIL),
 }
@@ -186,6 +193,66 @@ describe('AdminIssuesPage', () => {
     expect(within(panel).getByText('Reported by ada@example.com')).toBeInTheDocument()
     expect(within(panel).getByLabelText('Reply')).toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: 'Send reply' })).toBeInTheDocument()
+  })
+
+  it('tells the admin replies are off on a closed report and offers no reply box', async () => {
+    mount(
+      { 'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: true }) },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Clicking Export shows a spinner forever.')
+    expect(
+      within(panel).getByText(
+        'This report is closed in the support tracker, so replies are turned off.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(panel).queryByLabelText('Reply')).toBeNull()
+    expect(within(panel).queryByRole('button', { name: 'Send reply' })).toBeNull()
+    expect(within(panel).queryByRole('link', { name: 'report a new problem' })).toBeNull()
+  })
+
+  it('offers Clear external link on a report closed by a push that named no ticket', async () => {
+    let unlinked: unknown = null
+    mount(
+      {
+        'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: true }),
+        'POST /api/admin/issues/i1/unlink-external': async (req) => {
+          unlinked = await req.json()
+          return json({ ...DETAIL, external_replies_closed: false })
+        },
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText(
+      'The support tracker closed replies on this report without naming a ticket. Clearing the link turns replies back on.',
+    )
+    await userEvent.type(within(panel).getByLabelText('Reason'), 'closed by mistake')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Clear external link' }))
+    await vi.waitFor(() => expect(unlinked).toEqual({ reason: 'closed by mistake' }))
+  })
+
+  it('swaps the reply box for the notice when a reply is refused as closed', async () => {
+    let closed = false
+    mount(
+      {
+        'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: closed }),
+        'POST /api/issues/i1/comments': () => {
+          closed = true
+          return json(REFUSED, 409)
+        },
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await userEvent.type(await within(panel).findByLabelText('Reply'), 'Any update?')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Send reply' }))
+    await within(panel).findByText(
+      'This report is closed in the support tracker, so replies are turned off.',
+    )
+    expect(within(panel).queryByLabelText('Reply')).toBeNull()
+    expect(toasts.at(-1)?.kind).toBe('error')
   })
 
   it('starts the resolve note and the clear reason empty on another report', async () => {

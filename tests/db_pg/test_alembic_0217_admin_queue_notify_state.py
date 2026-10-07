@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0215_notifications_resolved"
-_THIS = "0216_admin_queue_notify_state"
+_PREV = "0216_notifications_resolved"
+_THIS = "0217_admin_queue_notify_state"
 
 
 def _alembic_config(db_url: str):
@@ -26,7 +26,7 @@ def _notify(conn, *, id: str, kind: str, event_key: str) -> None:
     )
 
 
-def test_0216_marks_the_old_corporate_memory_notifications_handled(pg_engine):
+def test_0217_marks_the_old_corporate_memory_notifications_handled(pg_engine):
     from alembic import command
 
     cfg = _alembic_config(str(pg_engine.url))
