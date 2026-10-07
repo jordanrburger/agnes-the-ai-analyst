@@ -68,9 +68,10 @@ even a warning) with `agnes admin wallet notice-settings`.
 - Choose `wallet.network` before the first key: `base-sepolia` (test) is the
   default, `base` is mainnet, and purchased access (Apify) needs `base`. Set the
   chain endpoint for that network and fund the address with that network's
-  USDC. Changing the setting later does not move an existing wallet, and a
-  change is refused while purchases are reserved or signed
-  (`purchases_in_flight`).
+  USDC. Changing the setting later does not move the existing wallet: the
+  next `key generate` or `key set` creates a wallet on the new network, and
+  that is refused while the current wallet on the old network still has
+  reserved or signed purchases (`purchases_in_flight`).
 - `key generate` shows the key once: keep a secure backup.
 - Replacing or retiring the key (`key set`, `key delete`) expires every active
   mandate on the old wallet; people must create them again. A freeze carries
@@ -98,4 +99,4 @@ even a warning) with `agnes admin wallet notice-settings`.
 | `invalid_wallet_setting` | An admin corrects the named setting |
 | `vault_key_not_configured` | An operator sets the server's vault key |
 | `invalid_private_key`, `rpc_url_must_be_https`, `unsupported_wallet_network` | Correct the key (through the hidden prompt), use an https endpoint, or choose a supported network |
-| `purchases_in_flight` | A network change waits until reserved or signed purchases settle or are released |
+| `purchases_in_flight` | A key that would create a wallet on another network waits until the current wallet's reserved or signed purchases settle or are released |
