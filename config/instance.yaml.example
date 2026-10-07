@@ -487,9 +487,9 @@ auth:
 #                          # SCHEDULER_SESSION_FACETS_INTERVAL (seconds)
 #                          # overrides both for one deployment without a
 #                          # config edit, and needs a restart. The scheduler
-#                          # re-reads this block every minute, so a change
-#                          # here — including turning `enabled` on — applies
-#                          # without one. /admin/session-analysis has a "Run
+#                          # re-reads this block on its periodic reconcile, so
+#                          # a change here — including turning `enabled` on —
+#                          # applies without one. /admin/session-analysis has a "Run
 #                          # now" button that does not wait for the next run.
 #   corpora: []            # empty = both; else a subset of [chat, analyst]
 #   max_conversations_per_run: 500   # per scheduler tick, per corpus. On the
@@ -513,8 +513,8 @@ auth:
 #     random_seed: 42         # same embeddings + seed + k => same topics
 #     max_embed_per_run: 2000 # per assign tick
 #
-# Turning this on registers the scheduler rows for the enabled corpora within a
-# minute, at the cadence `interval` sets (hourly by default). Both drivers can also be
+# Turning this on registers the scheduler rows for the enabled corpora at the
+# scheduler's next reconcile, at the cadence `interval` sets (hourly by default). Both drivers can also be
 # triggered by hand: POST /api/admin/run-session-processor?processor=facets
 # (analyst) and POST /api/jobs with {"kind": "session-facets"} (chat).
 #

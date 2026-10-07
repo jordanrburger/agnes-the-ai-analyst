@@ -417,7 +417,7 @@ specific model; `corpora`
 `max_conversations_per_run` (default `500`, clamped `1`-`10000`) and
 `max_concurrent` (default `8`, clamped `1`-`32`) bound one scheduler tick.
 Turning it on is what registers the scheduler rows for the enabled corpora,
-within a minute and without a restart. `interval` sets their cadence as a
+at the scheduler's next reconcile and without a restart. `interval` sets their cadence as a
 duration (`1 day`, `12h`, `1 week`; a bare number means minutes; default
 hourly, clamped 5 minutes to 1 week), `interval_minutes` is the older spelling
 it wins over, and `SCHEDULER_SESSION_FACETS_INTERVAL` (seconds) overrides both
