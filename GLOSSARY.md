@@ -536,7 +536,7 @@ _Avoid_: Free, zero-cost, unpriced estimate
 The settings an admin changes at runtime on top of the configuration an instance is deployed with.
 
 **Null Leaf**:
-A setting an admin saved as empty before saving empty came to mean "remove my change". It still overrides the deployed value, so the instance runs on the built-in default. Removing it hands the setting back to the deployed configuration, which changes nothing only when that configuration sets no value either.
+A setting an admin saved as empty before saving empty came to mean "remove my change". It hides the deployed value of that setting, and removing it hands the setting back to the deployed configuration.
 _Avoid_: Unset key, blank setting, tombstone
 
 ## CLI
