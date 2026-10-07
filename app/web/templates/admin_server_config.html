@@ -1467,7 +1467,7 @@ function renderArrayField(section, pathSegments, label, value, spec, depth) {
   const indent = (depth || 0) * 24;
   const itemKind = spec.item_kind || "string";
   const items = Array.isArray(value) ? value
-    : (value == null && Array.isArray(spec.default) ? spec.default : []);
+    : (value === undefined && Array.isArray(spec.default) ? spec.default : []);
   const dataPath = encodePath(pathSegments);
   const dottedKey = (pathSegments || []).join(".");
   const arrow = depth > 0 ? "↳ " : "";
