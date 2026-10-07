@@ -188,6 +188,9 @@ class BoundTurns:
         self._bound.pop((chat_id, turn_id), None)
         self._captured.pop((chat_id, turn_id), None)
 
+    def holds_chat(self, chat_id: str) -> bool:
+        return any(key[0] == chat_id for key in self._bound)
+
     def running_here(self, owner_gateway: str) -> list[BoundTurn]:
         return [
             bound

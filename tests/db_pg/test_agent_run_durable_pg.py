@@ -515,3 +515,118 @@ def test_a_reaped_agent_run_is_reconciled_through_the_protocol(env, monkeypatch)
 
     assert env.protocol.get_binding(claimed["id"])["state"] == "terminal"
     assert env.runs.get("run_1")["status"] == "failed"
+
+
+def _kill_on_detach(env):
+    from dataclasses import replace
+
+    env.mgr._config = replace(env.mgr._config, on_detach="kill")
+
+
+def test_a_durable_turn_survives_detaching_the_starter_sink_when_on_detach_is_kill(env):
+    _kill_on_detach(env)
+
+    async def run():
+        await _bind_loop(env)
+        claimed = _create_and_claim(env)
+        await asyncio.to_thread(
+            kinds_agent_run.start_agent_run,
+            claimed["payload_json"],
+            ClaimContext(claimed["id"], claimed["lease_token"]),
+        )
+        chat_id = env.protocol.get_binding(claimed["id"])["chat_id"]
+        handle = env.mgr._live[chat_id].handle
+        await asyncio.sleep(0.3)
+        alive_mid_turn = chat_id in env.mgr._live
+        handle.emit({"type": "assistant_message", "content": "the answer"})
+        handle.emit({"type": "done"})
+        await _wait_until(lambda: env.jobs.get(claimed["id"])["status"] != "running", timeout=10)
+        killed_after = await _wait_until(lambda: chat_id not in env.mgr._live, timeout=10)
+        await _shutdown(env)
+        return claimed["id"], alive_mid_turn, killed_after
+
+    job_id, alive_mid_turn, killed_after = asyncio.run(run())
+    assert alive_mid_turn
+    job = env.jobs.get(job_id)
+    assert job["status"] == "done"
+    assert job["payload_json"]["result"]["answer"] == "the answer"
+    assert killed_after
+
+
+def test_an_unbound_session_is_still_killed_when_its_last_sink_detaches(env):
+    from app.chat.headless import HeadlessSink
+    from app.chat.types import Surface
+
+    _kill_on_detach(env)
+
+    async def run():
+        session = await env.mgr.create_session(user_email="owner@example.com", surface=Surface.API)
+        sink = HeadlessSink()
+        await env.mgr.attach(session.id, sink, is_primary=True)
+        await env.mgr.detach_sink(session.id, sink)
+        killed = await _wait_until(lambda: session.id not in env.mgr._live, timeout=10)
+        await _shutdown(env)
+        return killed
+
+    assert asyncio.run(run())
+
+
+def _assert_failed_schema_validation(env, job_id):
+    job = env.jobs.get(job_id)
+    assert job["status"] == "failed"
+    body = json.loads(job["error"].split(": ", 1)[1])
+    assert (body["code"], body["raw_answer"]) == ("schema_validation_failed", "the answer")
+    assert len(_deliveries(env, job_id)) == 2
+
+
+def test_the_sweeper_processes_a_recorded_final_answer_of_a_dead_gateway(env, chat_x, monkeypatch):
+    from app.chat import structured_output
+
+    monkeypatch.setattr(structured_output, "validate", lambda answer, fmt: (False, None, "missing field x"))
+    job_id, _ = _handed_off_with_answer(env, response_format={"type": "object"})
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE agent_job_bindings SET owner_lease_expires_at = :t WHERE job_id = :j"),
+            {"t": datetime.now(UTC) - timedelta(seconds=5), "j": job_id},
+        )
+
+    counts = agent_jobs.sweep({})
+
+    assert counts["settled"] == 1
+    _assert_failed_schema_validation(env, job_id)
+
+
+def test_a_reclaimed_starter_processes_a_recorded_final_answer(env, chat_x, monkeypatch):
+    from app.chat import structured_output
+
+    monkeypatch.setattr(structured_output, "validate", lambda answer, fmt: (False, None, "missing field x"))
+    first = _create_and_claim(env, response_format={"type": "object"})
+    generation = env.protocol.begin_dispatch(first["id"], first["lease_token"], "chat_x", "turn_x", "gw")
+    assert env.protocol.record_final_answer("chat_x", "turn_x", first["id"], generation, content="the answer")
+    _expire_job_lease(env, first["id"])
+    second = env.jobs.claim_next(kinds=["agent_run"], worker_id="w2")
+
+    result = kinds_agent_run.start_agent_run(second["payload_json"], ClaimContext(second["id"], second["lease_token"]))
+
+    assert isinstance(result, HandedOff)
+    _assert_failed_schema_validation(env, first["id"])
+
+
+def test_reconciling_a_reaped_run_inserts_its_terminal_deliveries_once(env):
+    watched = _create_and_claim(env, run_id="run_watch", metadata={"trigger": "artifact_watch", "channel_id": "ch_1"})
+    env.jobs.cancel(watched["id"])
+    hooked = _create_and_claim(env, run_id="run_hook")
+    env.jobs.cancel(hooked["id"])
+
+    asyncio.run(runtime._reconcile_reaped_agent_run(watched["id"]))
+    asyncio.run(runtime._reconcile_reaped_agent_run(watched["id"]))
+    agent_jobs.sweep({})
+    agent_jobs.sweep({})
+
+    def _destinations(job_id):
+        return sorted((r["destination_type"], r["destination_id"]) for r in _deliveries(env, job_id))
+
+    assert _destinations(watched["id"]) == [("watch_relay", "ch_1"), ("webhook", "wh_a"), ("webhook", "wh_b")]
+    assert _destinations(hooked["id"]) == [("webhook", "wh_a"), ("webhook", "wh_b")]
+    payloads = [json.loads(r["payload_json"]) for r in _deliveries(env, hooked["id"])]
+    assert {p["event_id"] for p in payloads} == {f"evt_{hooked['id']}_terminal"}

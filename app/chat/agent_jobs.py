@@ -150,6 +150,14 @@ def resolve_job(job_id: str, *, generation: int | None = None, require_expired: 
     return decision is not None
 
 
+def reconcile_job(job_id: str) -> bool:
+    job = _jobs().get(job_id) or {"id": job_id}
+    if not protocol().reconcile_terminal(job_id, deliveries_for=lambda status: deliveries_for(job, status)):
+        return False
+    after_terminal(job_id)
+    return True
+
+
 def holds_claim(job_id: str, lease_token: str) -> bool:
     job = _jobs().get(job_id)
     return job is not None and job.get("status") == "running" and job.get("lease_token") == lease_token
@@ -167,7 +175,7 @@ def fail_agent_run(job_id: str, worker_id: str, lease_token: str, error: str) ->
         return finalize_job(job, None, "failed", error=error, lease_token=lease_token)
     if not holds_claim(job_id, lease_token):
         return False
-    return resolve_job(job_id, generation=int(binding["generation"]))
+    return settle_from_outcome(job_id, int(binding["generation"]))
 
 
 def _run_result_from_outcome(binding: Mapping[str, Any], row: Mapping[str, Any]) -> dict[str, Any]:
@@ -236,6 +244,8 @@ def sweep(payload: dict | None = None) -> dict[str, Any]:
             if row.get("chat_id") and row.get("turn_id"):
                 outcome = repo.get_turn_outcome(row["chat_id"], row["turn_id"])
             if outcome is not None and outcome.get("job_id") == row["job_id"] and outcome["kind"] in SETTLED_TURN_KINDS:
+                if settle_from_outcome(row["job_id"], int(row["generation"])):
+                    counts["settled"] += 1
                 continue
             if resolve_job(row["job_id"], generation=int(row["generation"]), require_expired=True):
                 counts["resolved"] += 1
@@ -251,8 +261,7 @@ def sweep(payload: dict | None = None) -> dict[str, Any]:
             counts["errors"] += 1
     for row in repo.list_terminal_jobs_with_open_bindings(SWEEP_BATCH):
         try:
-            if repo.reconcile_terminal(row["job_id"]):
-                agent_job_turns.admission.release(row["job_id"])
+            if reconcile_job(row["job_id"]):
                 counts["reconciled"] += 1
         except Exception:
             logger.warning("agent-job-sweep: reconciling %s failed", row.get("job_id"), exc_info=True)

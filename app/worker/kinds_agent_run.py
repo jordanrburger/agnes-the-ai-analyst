@@ -39,7 +39,7 @@ def start_agent_run(payload: dict, claim: ClaimContext) -> HandedOff | Deferred:
         raise AgentRunBindingMissing(claim.job_id)
     if binding["state"] != NOT_STARTED:
         if binding["state"] == DISPATCHING and agent_jobs.holds_claim(claim.job_id, claim.lease_token):
-            agent_jobs.resolve_job(claim.job_id, generation=int(binding["generation"]))
+            agent_jobs.settle_from_outcome(claim.job_id, int(binding["generation"]))
         return HandedOff()
     from app.chat.manager import get_current_chat_loop, get_current_chat_manager
 
@@ -126,11 +126,11 @@ def _dispatch(manager: Any, loop: asyncio.AbstractEventLoop, payload: dict, clai
             error_kind="session_not_found",
             error_message=str(exc) or "the session was gone before the prompt was sent",
         )
-        agent_jobs.resolve_job(claim.job_id, generation=generation)
+        agent_jobs.settle_from_outcome(claim.job_id, generation)
         return False
     except Exception:
         logger.warning("agent_run %s: sending the prompt failed; resolving", claim.job_id, exc_info=True)
-        agent_jobs.resolve_job(claim.job_id, generation=generation)
+        agent_jobs.settle_from_outcome(claim.job_id, generation)
         return False
     finally:
         _detach_quietly(manager, loop, chat_id, sink)

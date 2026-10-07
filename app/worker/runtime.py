@@ -955,9 +955,9 @@ async def _reap_loop(poll_interval_s: float) -> None:
 
 async def _reconcile_reaped_agent_run(job_id: str) -> None:
     try:
-        from app.chat.agent_jobs import protocol
+        from app.chat.agent_jobs import reconcile_job
 
-        await to_thread_drain_on_cancel(protocol().reconcile_terminal, job_id)
+        await to_thread_drain_on_cancel(reconcile_job, job_id)
     except Exception:
         logger.warning("worker: reconciling reaped agent_run job %s failed (non-fatal)", job_id, exc_info=True)
 

@@ -774,7 +774,9 @@ class AgentJobProtocolPgRepository:
             return {"status": "failed", "outcome": OUTCOME_FAILED, "error": f"{kind}: {message}"}
         return {"status": "failed", "outcome": OUTCOME_UNKNOWN, "error": UNKNOWN_OUTCOME_ERROR}
 
-    def reconcile_terminal(self, job_id: str) -> bool:
+    def reconcile_terminal(
+        self, job_id: str, *, deliveries_for: Callable[[str], Iterable[Mapping[str, Any]]] | None = None
+    ) -> bool:
         with self._engine.begin() as conn:
             job, binding = _enter(conn, job_id)
             if job is None or binding is None or binding["state"] == TERMINAL:
@@ -797,6 +799,8 @@ class AgentJobProtocolPgRepository:
                 if outcome == OUTCOME_FAILED:
                     fields.update(error_code="job_failed", error_message=job.get("error"))
                 _close_bound_run(conn, binding["run_id"], _RUN_STATUS_FOR_JOB_STATUS[job["status"]], fields)
+            if deliveries_for is not None:
+                _insert_deliveries(conn, job_id, deliveries_for(job["status"]), now)
         return True
 
     def list_expired(self, limit: int) -> list[dict[str, Any]]:

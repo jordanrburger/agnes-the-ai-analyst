@@ -3927,10 +3927,30 @@ class ChatManager:
 
     def _on_all_sinks_gone(self, live: LiveSession) -> None:
         if self._config.on_detach == "kill":
-            asyncio.create_task(self.kill(live.chat_id, reason="ws_disconnect"))
+            if not self._agent_job_turns.holds_chat(live.chat_id):
+                asyncio.create_task(self.kill(live.chat_id, reason="ws_disconnect"))
+                return
+            self._cancel_linger(live)
+            live.linger_task = asyncio.create_task(self._kill_after_bound_turns(live))
             return
         self._cancel_linger(live)
         live.linger_task = asyncio.create_task(self._linger_then_pause(live))
+
+    async def _wait_for_bound_turns(self, live: LiveSession) -> bool:
+        delay = 0.05
+        while live.turn_in_flight or self._agent_job_turns.holds_chat(live.chat_id):
+            if live.state != SessionState.ACTIVE:
+                return False
+            await asyncio.sleep(delay)
+            delay = min(delay * 1.5, 1.0)
+        return True
+
+    async def _kill_after_bound_turns(self, live: LiveSession) -> None:
+        if not await self._wait_for_bound_turns(live):
+            return
+        if live.sinks or live.state != SessionState.ACTIVE:
+            return
+        await self.kill(live.chat_id, reason="ws_disconnect")
 
     async def _linger_then_pause(self, live: LiveSession) -> None:
         # Wait for any in-flight turn to complete first. The spin must
@@ -3945,12 +3965,8 @@ class ChatManager:
         # for a session nobody is watching (review finding on #1145). Whether
         # such a turn should keep the sandbox warm at all is the separate
         # question of making approvals follow the attached client.
-        delay = 0.05
-        while live.turn_in_flight:
-            if live.state != SessionState.ACTIVE:
-                return
-            await asyncio.sleep(delay)
-            delay = min(delay * 1.5, 1.0)
+        if not await self._wait_for_bound_turns(live):
+            return
         # Tier 1 grace window (docs/brainstorms/2026-07-23-chat-e2b-architecture-
         # comparison.md §5): keeps the sandbox warm for idle_grace_seconds after
         # the last sink detaches so a within-window follow-up (a new attach()
