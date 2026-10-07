@@ -431,6 +431,40 @@ before this change (`patterns-*.js` at 43.35 kB, not the 31.55 kB above), so
 the 150 KB guard is exceeded independently of `FormPage` and the figures above
 are out of date.
 
+## Spacing and frames
+
+A page built from the archetypes needs no spacing of its own. When one looks
+off — a box drawn inside a box, a one-line empty state 180 px tall, a link in
+the browser's default blue — the fault is in `web/src/patterns/`, and the fix
+goes there so every page gets it at once. What the patterns already guarantee:
+
+| You write | You get |
+|---|---|
+| `IndexBody` as a `SectionCard` / `DetailSection` body (`data-table` or `ds-table`) | The table bleeds to the card's edges: no border, no radius, no inset; cell padding lines up with the card header. Do not wrap it in a `div`, or the bleed does not apply. |
+| `StateView` anywhere | One layer of padding, left-aligned. Inside a card or a table row it drops its own frame and becomes a line of text; `blocked` and `failed` keep their tone as a tinted line with a coloured left edge. |
+| Several `<p>` / lists in a card body | 8 px between them. |
+| A plain `<a href>` without a class | The primary colour, underlined. |
+
+Do not patch around a pattern with `tw:` margins, paddings or gaps in a
+feature or route file: the next page copies the patch, not the fix. The
+evidence of how often that has happened is `tw:m-0` in 31 files.
+
+`web/gates/layout.spec.ts` (`pnpm --dir web gates:layout`) renders every
+`spa: true` page and fails on three defects, each measured in the browser
+rather than read from the source:
+
+- **`ua-link`** — a visible link inside `#agnes-spa` painted in the browser's
+  default link colour.
+- **`nested-frame`** — a bordered box at least 240 × 48 px holding text,
+  inside another such box (code blocks are not counted as boxes).
+- **`stacked-padding`** — the first line of text in a bordered box, in
+  reading order, sits more than 40 px from its top or left edge, the
+  signature of two padded layers.
+
+It runs as part of `pnpm gates` in CI (`frontend-gates.yml`). It has no
+allowlist: a finding is fixed in the pattern, or the pattern grows the
+variant the page needs.
+
 ## Gotchas
 
 - **Never fetch relative URLs in tests** — Node's `Request` rejects them; pass

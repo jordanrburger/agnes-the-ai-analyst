@@ -50,6 +50,15 @@ components (`Card`, `Button`, `field.SelectField`, `TextInput`, `Textarea`,
 enforce this; `web/design-system-baseline.json` holds the pages that predate
 the rule and only shrinks.
 
+## Spacing belongs to the pattern
+
+Do not fix a page's spacing in the page: no `tw:` margin, padding or gap to
+undo a gap, no wrapper `div` around `IndexBody` or `StateView`. A box inside a
+box, an oversized empty state or a default-blue link is a pattern defect —
+fix it in `web/src/patterns/patterns.css` so every page gets it.
+`web/gates/layout.spec.ts` (`pnpm --dir web gates:layout`) fails on all three
+on every React page (`docs/frontend-spa.md` → *Spacing and frames*).
+
 ## Bespoke is rare
 
 A route that genuinely cannot compose from an archetype is allowlisted in
