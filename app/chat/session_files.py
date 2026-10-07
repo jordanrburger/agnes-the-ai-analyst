@@ -3,16 +3,18 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable, Iterable
-from typing import Any
+from typing import Any, TypeVar
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 MAX_DELEGATED_CHILDREN = 10
 
 OUTPUTS_PREFIX = "outputs/"
 
 
-def deliverables[T](items: Iterable[T], *, path_of: Callable[[T], str], name_of: Callable[[T], str]) -> list[T]:
+def deliverables(items: Iterable[T], *, path_of: Callable[[T], str], name_of: Callable[[T], str]) -> list[T]:
     from app.chat.artifact_harvest import is_helper_script_name
 
     outputs = [item for item in items if path_of(item).startswith(OUTPUTS_PREFIX)]
