@@ -511,7 +511,10 @@ def _owner_notice(request_id: str) -> dict | None:
     with notifications_inbox_repo().engine.connect() as conn:
         row = (
             conn.execute(
-                sa.text("SELECT read_at, resolved_at FROM notifications WHERE user_id = 'analyst1' AND event_key = :k"),
+                sa.text(
+                    "SELECT read_at, resolved_at, resolution FROM notifications "
+                    "WHERE user_id = 'analyst1' AND event_key = :k"
+                ),
                 {"k": key},
             )
             .mappings()
@@ -523,10 +526,13 @@ def _owner_notice(request_id: str) -> dict | None:
 @pytest.mark.parametrize("decide", ["approve", "decline"])
 def test_deciding_a_request_marks_the_owner_notice_handled(env, decide):
     row, _ = svc.create_request(env["sid"], _user("req1"), "")
-    assert _owner_notice(row["id"]) == {"read_at": None, "resolved_at": None}
-    getattr(svc, decide)(row["id"], _user("admin1"))
+    assert _owner_notice(row["id"]) == {"read_at": None, "resolved_at": None, "resolution": None}
+    admin = _user("admin1")
+    getattr(svc, decide)(row["id"], admin)
     notice = _owner_notice(row["id"])
     assert notice is not None and notice["resolved_at"] is not None and notice["read_at"] is None
+    verb = "Approved" if decide == "approve" else "Declined"
+    assert notice["resolution"] == f"{verb} by {admin.get('name') or admin['email']}"
 
 
 def test_a_request_closed_because_access_arrived_marks_the_owner_notice_handled(env):
@@ -535,6 +541,7 @@ def test_a_request_closed_because_access_arrived_marks_the_owner_notice_handled(
     done = svc.approve(row["id"], _user("analyst1"))
     assert done["status"] == "resolved"
     assert _owner_notice(row["id"])["resolved_at"] is not None
+    assert _owner_notice(row["id"])["resolution"] == "They already had access"
 
 
 def test_a_superseded_request_marks_its_owner_notice_handled(env):
@@ -547,8 +554,8 @@ def test_a_superseded_request_marks_its_owner_notice_handled(env):
             {"t": datetime.now(UTC) - svc.PENDING_RENOTIFY_AFTER - timedelta(minutes=1)},
         )
     fresh, _ = svc.create_request(env["sid"], _user("req1"), "new")
-    assert _owner_notice(row["id"])["resolved_at"] is not None
-    assert _owner_notice(fresh["id"]) == {"read_at": None, "resolved_at": None}
+    assert _owner_notice(row["id"])["resolution"] == "No longer needed"
+    assert _owner_notice(fresh["id"]) == {"read_at": None, "resolved_at": None, "resolution": None}
 
 
 def test_a_request_decided_while_the_owner_is_being_told_still_ends_handled(env, monkeypatch):

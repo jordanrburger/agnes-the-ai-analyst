@@ -476,16 +476,11 @@ def _notifications_nav_enabled(user: dict | None) -> bool:
     return use_pg()
 
 
-def _notifications_unread_count(user: dict | None) -> int:
-    if not _notifications_nav_enabled(user):
-        return 0
-    try:
-        from src.repositories import notifications_inbox_repo
+def _notifications_bell(user: dict | None) -> dict:
+    from app.notifications import bell_counts, bell_label
 
-        return int(notifications_inbox_repo().unread_count(user["id"]))
-    except Exception:
-        logger.warning("rail: notification unread count failed", exc_info=True)
-        return 0
+    counts = bell_counts(user["id"]) if user and _notifications_nav_enabled(user) else {}
+    return {**counts, "label": bell_label(counts)}
 
 
 def _data_apps_nav_enabled() -> bool:
@@ -6404,7 +6399,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # a badge that cannot be trusted to be right is worse than none.
         "agent_attention_count": _agent_attention_count(user),
         "can_notifications": _notifications_nav_enabled(user),
-        "notifications_unread_count": _notifications_unread_count(user),
+        "notifications_bell": _notifications_bell(user),
         # MCP connector surface visibility (#1024), same reason as
         # can_agent_profiles above — set independently here so it survives on
         # every _chrome_ctx page too.
@@ -14860,9 +14855,7 @@ def _content_system_cards(user: dict) -> list[dict]:
         builtin = found.kind == "starter"
         slug = found.ref.split("/", 1)[1].split("@", 1)[0] if builtin else None
         example = starters.example_markdown(slug) if slug else None
-        example_title = next(
-            (line[2:].strip() for line in (example or "").splitlines() if line.startswith("# ")), None
-        )
+        example_title = next((line[2:].strip() for line in (example or "").splitlines() if line.startswith("# ")), None)
         is_style = found.content_kind == "style"
         cards.append(
             {
@@ -14895,7 +14888,6 @@ async def artifacts_content_systems_page(request: Request, user: dict = Depends(
         return RedirectResponse(url="/", status_code=302)
 
     from app.api.artifacts import _service
-
     from app.api.content_system_examples import example_link_for, missing_example_slugs
     from app.artifacts.access import human_id
     from app.auth.access import is_user_admin

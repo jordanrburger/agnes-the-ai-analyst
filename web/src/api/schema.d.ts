@@ -20183,13 +20183,16 @@ export interface paths {
         };
         /**
          * List Notifications
-         * @description Your notification inbox, newest first.
+         * @description Your notification inbox, most recent activity first.
          *
          *     Only your own items. Page with ``before=<next_cursor>``; ``next_cursor``
          *     is null on the last page. Each item says why you got it (``reason``)
          *     and, when there is one, where to act (``url``). ``resolved_at`` is set
          *     once the work behind the item was handled, by you or someone else; a
-         *     handled item no longer counts as unread and ``unread=true`` leaves it out.
+         *     handled item no longer counts as unread, ``unread=true`` leaves it out,
+         *     and it sorts by when it was handled.
+         *     ``needs_you`` is true while the item asks you to do something that is not
+         *     done yet; reading it does not change that, only handling the work does.
          */
         get: operations["list_notifications_api_notifications_get"];
         put?: never;
@@ -20213,7 +20216,9 @@ export interface paths {
          * Mark All Read
          * @description Mark every notification you had when you asked as read.
          *
-         *     Items that arrive while this runs stay unread.
+         *     Items that arrive while this runs stay unread. With ``section=updates``
+         *     work that still waits on you is left alone; ``section=needs_you`` records
+         *     that you have looked at it without handling anything.
          */
         post: operations["mark_all_read_api_notifications_read_all_post"];
         delete?: never;
@@ -20231,7 +20236,12 @@ export interface paths {
         };
         /**
          * Unread Count
-         * @description How many of your notifications are unread and not yet handled.
+         * @description What the bell shows.
+         *
+         *     ``count`` is every unread, unhandled notification. ``needs_you`` is how
+         *     many items still wait on you, read or not, and ``needs_you_new`` how many
+         *     of those changed since you last looked. ``updates_unread`` counts unread
+         *     items that ask nothing of you.
          */
         get: operations["unread_count_api_notifications_unread_count_get"];
         put?: never;
@@ -38432,10 +38442,17 @@ export interface components {
             id: string;
             /** Kind */
             kind: string;
+            /**
+             * Needs You
+             * @default false
+             */
+            needs_you: boolean;
             /** Read At */
             read_at?: string | null;
             /** Reason */
             reason: string;
+            /** Resolution */
+            resolution?: string | null;
             /** Resolved At */
             resolved_at?: string | null;
             /** Target Id */
@@ -43015,6 +43032,21 @@ export interface components {
         UnreadCount: {
             /** Count */
             count: number;
+            /**
+             * Needs You
+             * @default 0
+             */
+            needs_you: number;
+            /**
+             * Needs You New
+             * @default 0
+             */
+            needs_you_new: number;
+            /**
+             * Updates Unread
+             * @default 0
+             */
+            updates_unread: number;
         };
         /** UpdateAgentRequest */
         UpdateAgentRequest: {
@@ -82278,6 +82310,8 @@ export interface operations {
                 limit?: number;
                 /** @description Cursor from a previous page's next_cursor */
                 before?: string | null;
+                /** @description needs_you: work still waiting on you; updates: everything else. Omit for both. */
+                section?: ("needs_you" | "updates") | null;
             };
             header?: {
                 authorization?: string | null;
@@ -82323,7 +82357,10 @@ export interface operations {
     };
     mark_all_read_api_notifications_read_all_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only this section; omit for every notification */
+                section?: ("needs_you" | "updates") | null;
+            };
             header?: {
                 authorization?: string | null;
             };
