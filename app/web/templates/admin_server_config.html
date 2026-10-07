@@ -1159,7 +1159,7 @@ const SECTION_META = {
   },
   query: {
     title: "Queries",
-    help: "max_sql_bytes: the largest SQL text, in bytes, that /api/query, /api/query/hybrid, /api/v2/scan and an access-policy body accept. Longer text is refused with 413 sql_too_long before it is parsed. Default 1048576 (1 MiB). Read on every request, so a save applies without a restart.",
+    help: "max_sql_bytes: the largest SQL text, in bytes, that /api/query, /api/query/hybrid, /api/v2/scan and an access-policy body accept. Longer text is refused with 413 sql_too_long before it is parsed. Default 1048576 (1 MiB). Read on every request, so a save applies without a restart. max_inspected_sql_bytes: the largest SQL text, in bytes, that is checked against access rules by parsing it; longer statements are refused with 413 sql_too_long_to_inspect. Default 262144 (256 KiB). Read on every request.",
   },
   retention: {
     title: "Retention",

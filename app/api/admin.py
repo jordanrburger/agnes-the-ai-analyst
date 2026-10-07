@@ -3220,6 +3220,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "a restart."
             ),
         },
+        "max_inspected_sql_bytes": {
+            "kind": "int",
+            "default": 262_144,
+            "hint": (
+                "Largest SQL text, in bytes, that is checked against access rules by parsing it. "
+                "A longer statement is refused with 413 sql_too_long_to_inspect. Default 262144 "
+                "(256 KiB); parsing 1 MiB costs about half a second and 50 MB of memory per request. "
+                "Read on every request; a save applies without a restart."
+            ),
+        },
     },
     "retention": {
         "web_journeys_days": {

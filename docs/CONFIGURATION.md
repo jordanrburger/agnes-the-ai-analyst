@@ -333,6 +333,7 @@ retention knobs below) — a non-positive value clamps to `1`.
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | Largest SQL text accepted, in UTF-8 bytes | `query.max_sql_bytes` | `1048576` (1 MiB) | `src.sql_length.max_sql_bytes()` |
+| Largest SQL text checked against access rules by parsing, in UTF-8 bytes | `query.max_inspected_sql_bytes` | `262144` (256 KiB) | `src.sql_length.max_inspected_sql_bytes()` |
 
 The cap covers `POST /api/query` (and every caller of the same code: the MCP
 `query` tool, artifact live data), `POST /api/query/hybrid` (the statement
