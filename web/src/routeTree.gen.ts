@@ -15,6 +15,7 @@ import { Route as ArtifactsPreviewRouteImport } from './routes/artifacts-preview
 import { Route as DocumentationRouteImport } from './routes/documentation'
 import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as AdminAgentsRouteImport } from './routes/admin/agents'
+import { Route as AdminChatRouteImport } from './routes/admin/chat'
 import { Route as AdminDatabaseRouteImport } from './routes/admin/database'
 import { Route as AdminIssuesRouteImport } from './routes/admin/issues'
 import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowledge-digests'
@@ -87,6 +88,11 @@ const NotificationsRoute = NotificationsRouteImport.update({
 const AdminAgentsRoute = AdminAgentsRouteImport.update({
   id: '/admin/agents',
   path: '/admin/agents',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminChatRoute = AdminChatRouteImport.update({
+  id: '/admin/chat',
+  path: '/admin/chat',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminDatabaseRoute = AdminDatabaseRouteImport.update({
@@ -319,6 +325,7 @@ export interface FileRoutesByFullPath {
   '/documentation': typeof DocumentationRoute
   '/notifications': typeof NotificationsRoute
   '/admin/agents': typeof AdminAgentsRoute
+  '/admin/chat': typeof AdminChatRoute
   '/admin/database': typeof AdminDatabaseRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
@@ -370,6 +377,7 @@ export interface FileRoutesByTo {
   '/documentation': typeof DocumentationRoute
   '/notifications': typeof NotificationsRoute
   '/admin/agents': typeof AdminAgentsRoute
+  '/admin/chat': typeof AdminChatRoute
   '/admin/database': typeof AdminDatabaseRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
@@ -422,6 +430,7 @@ export interface FileRoutesById {
   '/documentation': typeof DocumentationRoute
   '/notifications': typeof NotificationsRoute
   '/admin/agents': typeof AdminAgentsRoute
+  '/admin/chat': typeof AdminChatRoute
   '/admin/database': typeof AdminDatabaseRoute
   '/admin/issues': typeof AdminIssuesRoute
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
@@ -475,6 +484,7 @@ export interface FileRouteTypes {
     | '/documentation'
     | '/notifications'
     | '/admin/agents'
+    | '/admin/chat'
     | '/admin/database'
     | '/admin/issues'
     | '/admin/knowledge-digests'
@@ -526,6 +536,7 @@ export interface FileRouteTypes {
     | '/documentation'
     | '/notifications'
     | '/admin/agents'
+    | '/admin/chat'
     | '/admin/database'
     | '/admin/issues'
     | '/admin/knowledge-digests'
@@ -577,6 +588,7 @@ export interface FileRouteTypes {
     | '/documentation'
     | '/notifications'
     | '/admin/agents'
+    | '/admin/chat'
     | '/admin/database'
     | '/admin/issues'
     | '/admin/knowledge-digests'
@@ -629,6 +641,7 @@ export interface RootRouteChildren {
   DocumentationRoute: typeof DocumentationRoute
   NotificationsRoute: typeof NotificationsRoute
   AdminAgentsRoute: typeof AdminAgentsRoute
+  AdminChatRoute: typeof AdminChatRoute
   AdminDatabaseRoute: typeof AdminDatabaseRoute
   AdminIssuesRoute: typeof AdminIssuesRoute
   AdminKnowledgeDigestsRoute: typeof AdminKnowledgeDigestsRoute
@@ -716,6 +729,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/agents'
       fullPath: '/admin/agents'
       preLoaderRoute: typeof AdminAgentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/chat': {
+      id: '/admin/chat'
+      path: '/admin/chat'
+      fullPath: '/admin/chat'
+      preLoaderRoute: typeof AdminChatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/database': {
@@ -1029,6 +1049,7 @@ const rootRouteChildren: RootRouteChildren = {
   DocumentationRoute: DocumentationRoute,
   NotificationsRoute: NotificationsRoute,
   AdminAgentsRoute: AdminAgentsRoute,
+  AdminChatRoute: AdminChatRoute,
   AdminDatabaseRoute: AdminDatabaseRoute,
   AdminIssuesRoute: AdminIssuesRoute,
   AdminKnowledgeDigestsRoute: AdminKnowledgeDigestsRoute,

@@ -1114,6 +1114,7 @@ checkpoint is kept and counted resumable, exactly like a normal stop.
 | `409 extraction_dependencies_missing` | converter backends missing (bare install) | `pip install 'agnes[extraction]'` |
 | run ends `interrupted / timeout` | hit its time ceiling | fine — rerun resumes; raise `timeout_s` |
 | run ends `interrupted / throttled` | tenant 429 budget exhausted | rerun later; lower concurrency |
+| run ends `failed` with `CrawlInvariantViolated: Graph returned a file with neither cTag nor eTag` | Microsoft Graph sent a file without a change tag; the crawler cannot track its later delete, so it stops instead of indexing it untracked. Every later run of that connection (or shard) fails the same way until the item changes | report it with the run's error text (it names the item id and its keys, never the content); nothing in the instance config switches the check off |
 | documents in `anonymize_failed` | fail-closed drop | check key status + detector availability; preview the file (step 3) |
 | run history says "needs a Postgres backend" | `extraction_runs` is PG-only | run state needs Postgres app-state; config/preview still work |
 | a facts pass fails with "prompt is too long" | one document's request exceeded the model's context window | fixed automatically going forward (token-safe bound + per-document failure); a still-oversized/garbled document is skipped and counted, never retried |

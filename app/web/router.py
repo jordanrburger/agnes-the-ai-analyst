@@ -1841,7 +1841,7 @@ async def home_page(
 
 
 @router.get("/how-it-works", response_class=HTMLResponse)
-async def how_it_works_page(
+def how_it_works_page(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -11708,6 +11708,18 @@ async def admin_mcp_sources_page(
     """List page for registered MCP sources."""
     ctx = _build_context(request, user=user)
     return templates.TemplateResponse(request, "admin_mcp_sources.html", ctx)
+
+
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/chat",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+async def admin_chat_legacy_page(
+    request: Request,
+    user: dict = Depends(require_admin),
+):
+    return templates.TemplateResponse(request, "admin_chat.html", _build_context(request, user=user))
 
 
 @router.get("/admin/mcp-sources/{source_id}", response_class=HTMLResponse)
