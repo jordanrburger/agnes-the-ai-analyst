@@ -770,21 +770,11 @@ def _compute_render_dry_run() -> dict:
         # git_path is set (same resolution rule as the `{token}` probe
         # above) — the canonical template matters only when it is the one
         # analysts get.
-        scan_path = (
-            bound_git_path
-            if bound_git_path is not None
-            else PROMPT_SEED_PATHS["install"]
-        )
+        scan_path = bound_git_path if bound_git_path is not None else PROMPT_SEED_PATHS["install"]
         tmpl = resolve_seed_file(scan_path)
         if tmpl is not None:
             tmpl_text, _tmpl_source = tmpl
-            unwired = sorted(
-                {
-                    name
-                    for name in UNWIRED_PLACEHOLDER_RE.findall(tmpl_text)
-                    if name != "{server_url}"
-                }
-            )
+            unwired = sorted({name for name in UNWIRED_PLACEHOLDER_RE.findall(tmpl_text) if name != "{server_url}"})
             if unwired:
                 msg = (
                     f"{scan_path} (install prompt) references placeholder(s) "
@@ -798,10 +788,7 @@ def _compute_render_dry_run() -> dict:
                     # Editor mode: the prompt renders the DB override or the
                     # shipped default, not this seed file — the finding only
                     # matters for a future git binding / fork of the template.
-                    msg += (
-                        " (warning only: the install prompt does not"
-                        " currently render this file)"
-                    )
+                    msg += " (warning only: the install prompt does not currently render this file)"
                 summary["warnings"].append(msg)
 
             # A git-bound template is also rendered through the sandboxed
@@ -853,9 +840,7 @@ def _compute_render_dry_run() -> dict:
                         summary["ok"] = False
                     else:
                         summary["warnings"].append(
-                            msg
-                            + " (warning only: resolved from the bundled "
-                            "seed, not the operator's synced clone)"
+                            msg + " (warning only: resolved from the bundled seed, not the operator's synced clone)"
                         )
     except Exception as e:
         summary["ok"] = False

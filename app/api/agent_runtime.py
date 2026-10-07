@@ -67,6 +67,7 @@ from app.api.chat_session_files import (
     _download_media_type,
     _validate_rel_path,
     download_file_for_chat,
+    file_exists_for_chat,
 )
 from app.auth.access import (
     can_access,
@@ -2010,11 +2011,6 @@ async def download_agent_session_file(
         raise
 
 
-async def _file_exists(request: Request, user: dict, chat_id: str, rel: str) -> bool:
-    listing = await _list_session_files(request, user, chat_id, include_delegated=False)
-    return any(entry.path == rel for entry in listing.files)
-
-
 @router.post("/sessions/{session_id}/files/link", response_model=SessionFileLinkResponse)
 async def create_agent_session_file_link(
     session_id: str,
@@ -2039,7 +2035,9 @@ async def create_agent_session_file_link(
     """
     _owned_chat_session_or_404(session_id, request, user)
     rel = _validate_rel_path(body.path)
-    if not rel.startswith(OUTPUTS_PREFIX) or not await _file_exists(request, user, session_id, rel):
+    if not rel.startswith(OUTPUTS_PREFIX) or not await file_exists_for_chat(
+        user, session_id, rel, _chat_config(request)
+    ):
         raise _file_not_found()
     origin = shareable_origin(request)
     if origin is None:

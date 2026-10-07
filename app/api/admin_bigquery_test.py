@@ -11,6 +11,7 @@ plumbing with a 10s polling timeout. On `concurrent.futures.TimeoutError`
 the BQ job is best-effort cancelled (job continues running on BQ side
 until BQ-side timeout if the cancel itself fails — documented caveat).
 """
+
 from __future__ import annotations
 
 import concurrent.futures
@@ -46,39 +47,51 @@ async def test_connection(_user: dict = Depends(require_admin)):
     except BqAccessError as exc:
         # not_configured is a 400 (operator config issue, not server fault).
         status = 400 if exc.kind == "not_configured" else 502
-        raise HTTPException(status_code=status, detail={
-            "kind": exc.kind,
-            "message": exc.message,
-            **(exc.details or {}),
-        })
+        raise HTTPException(
+            status_code=status,
+            detail={
+                "kind": exc.kind,
+                "message": exc.message,
+                **(exc.details or {}),
+            },
+        )
 
     try:
         client = bq.client()
     except BqAccessError as exc:
         status = 400 if exc.kind == "not_configured" else 502
-        raise HTTPException(status_code=status, detail={
-            "kind": exc.kind,
-            "message": exc.message,
-            **(exc.details or {}),
-        })
+        raise HTTPException(
+            status_code=status,
+            detail={
+                "kind": exc.kind,
+                "message": exc.message,
+                **(exc.details or {}),
+            },
+        )
 
     started = time.monotonic()
     try:
         job = client.query("SELECT 1 AS ok")
     except BqAccessError as exc:
         status = 400 if exc.kind == "not_configured" else 502
-        raise HTTPException(status_code=status, detail={
-            "kind": exc.kind,
-            "message": exc.message,
-            **(exc.details or {}),
-        })
+        raise HTTPException(
+            status_code=status,
+            detail={
+                "kind": exc.kind,
+                "message": exc.message,
+                **(exc.details or {}),
+            },
+        )
     except Exception as exc:
         # Fall through to upstream error — covers unexpected exception
         # types from the BQ client library.
-        raise HTTPException(status_code=502, detail={
-            "kind": "bq_upstream_error",
-            "message": str(exc),
-        })
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "kind": "bq_upstream_error",
+                "message": str(exc),
+            },
+        )
 
     try:
         job.result(timeout=_QUERY_TIMEOUT_SECONDS)
@@ -93,27 +106,36 @@ async def test_connection(_user: dict = Depends(require_admin)):
             )
         except Exception:
             logger.warning("BQ cancel_job failed for job_id=%s", job.job_id)
-        raise HTTPException(status_code=504, detail={
-            "kind": "timeout",
-            "elapsed_ms": int(_QUERY_TIMEOUT_SECONDS * 1000),
-            "hint": (
-                "BigQuery did not respond in 10s. Check network and SA "
-                "permissions. The job was best-effort cancelled."
-            ),
-        })
+        raise HTTPException(
+            status_code=504,
+            detail={
+                "kind": "timeout",
+                "elapsed_ms": int(_QUERY_TIMEOUT_SECONDS * 1000),
+                "hint": (
+                    "BigQuery did not respond in 10s. Check network and SA "
+                    "permissions. The job was best-effort cancelled."
+                ),
+            },
+        )
     except BqAccessError as exc:
         # Rare: BqAccessError surfacing from the polling loop (e.g.
         # auth_failed mid-flight).
-        raise HTTPException(status_code=502, detail={
-            "kind": exc.kind,
-            "message": exc.message,
-            **(exc.details or {}),
-        })
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "kind": exc.kind,
+                "message": exc.message,
+                **(exc.details or {}),
+            },
+        )
     except Exception as exc:
-        raise HTTPException(status_code=502, detail={
-            "kind": "bq_upstream_error",
-            "message": str(exc),
-        })
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "kind": "bq_upstream_error",
+                "message": str(exc),
+            },
+        )
 
     elapsed_ms = int((time.monotonic() - started) * 1000)
     return {

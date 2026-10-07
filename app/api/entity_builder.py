@@ -357,10 +357,7 @@ def _prompt(
 #: is — and it arrives shaped exactly like an opening turn (empty message,
 #: empty history). Without this it took ``OPENING_JOB``: a fenced document
 #: followed by "the author has not said anything yet, introduce yourself".
-FILE_ONLY_JOB = (
-    "The author has said nothing besides attaching the material above. That IS "
-    "the request: work from it."
-)
+FILE_ONLY_JOB = "The author has said nothing besides attaching the material above. That IS the request: work from it."
 
 
 def _job_line(message: str, history: List[BuilderMessage], attachments: Optional[List[BuilderAttachment]]) -> str:
@@ -454,9 +451,7 @@ def _stub_turn(
             if slug:
                 from_file["name"] = slug
         if not (draft.get("description") or "").strip():
-            from_file["description"] = (
-                f"Use when … {head[:160]}" if entity_type == "skill" else head[:160]
-            )
+            from_file["description"] = f"Use when … {head[:160]}" if entity_type == "skill" else head[:160]
         if "body" in PATCHABLE[entity_type]:
             from_file["body"] = a.text
         return {
@@ -579,9 +574,7 @@ async def entity_builder_turn(
         try:
             # No subject_id: an entity draft has no row until Save — there is
             # nothing yet to attribute this turn's calls to.
-            result = await asyncio.to_thread(
-                _llm_turn, prompt, schema, system=_system(attachments), user_id=user["id"]
-            )
+            result = await asyncio.to_thread(_llm_turn, prompt, schema, system=_system(attachments), user_id=user["id"])
         except ValueError as e:
             # Nothing configured — say so in a way the page can act on, and
             # keep the hand-editable panel as the working path.

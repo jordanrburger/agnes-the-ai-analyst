@@ -124,10 +124,7 @@ async def list_lint_findings(
     findings = repo.all_latest_findings(include_dismissed=include_dismissed)
     # One lookup per distinct entity, not per finding: several rules can flag
     # the same skill, and each ``get`` is a database read.
-    entities = {
-        entity_id: entities_repo.get(entity_id) or {}
-        for entity_id in {f["entity_id"] for f in findings}
-    }
+    entities = {entity_id: entities_repo.get(entity_id) or {} for entity_id in {f["entity_id"] for f in findings}}
     return {
         "findings": [_enrich_finding(f, entities) for f in findings],
         "last_run": repo.last_run(),

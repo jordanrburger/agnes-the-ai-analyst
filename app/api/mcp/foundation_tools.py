@@ -230,7 +230,6 @@ async def _session_files_for_ask(base_url: str, headers: dict, session_id: str) 
         async with httpx.AsyncClient() as c:
             r = await c.get(
                 f"{base_url}/api/v1/sessions/{_path_segment(session_id)}/files",
-                params={"live": "false"},
                 headers=headers,
                 timeout=15,
             )

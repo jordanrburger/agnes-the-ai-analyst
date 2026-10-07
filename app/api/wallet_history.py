@@ -156,7 +156,9 @@ REDACTED_SEGMENT = "…"
 def _looks_like_secret(segment: str) -> bool:
     if _SECRET_PREFIX.match(segment):
         return True
-    return bool(_SECRET_CHARS.match(segment)) and any(c.isalpha() for c in segment) and any(c.isdigit() for c in segment)
+    return (
+        bool(_SECRET_CHARS.match(segment)) and any(c.isalpha() for c in segment) and any(c.isdigit() for c in segment)
+    )
 
 
 def _redact_path(path: str) -> str:
@@ -232,9 +234,7 @@ def list_my_purchases(
     effective_agent = scope.agent_id or agent_id
     since, until = _utc(since), _utc(until)
     if since is not None and until is not None and since >= until:
-        raise HTTPException(
-            status_code=422, detail={"code": "invalid_query", "message": "since must be before until."}
-        )
+        raise HTTPException(status_code=422, detail={"code": "invalid_query", "message": "since must be before until."})
     states = tuple(sorted(set(status)))
     applied = {
         "scope": scope.view["kind"],
@@ -272,7 +272,12 @@ def list_my_purchases(
         },
         "next_cursor": next_cursor,
         "last_page": next_cursor is None,
-        "applied_filters": {"agent_id": effective_agent, "status": list(states) or None, "since": since, "until": until},
+        "applied_filters": {
+            "agent_id": effective_agent,
+            "status": list(states) or None,
+            "since": since,
+            "until": until,
+        },
         "untrusted_fields": UNTRUSTED_FIELDS,
         "as_of": history.as_of,
     }

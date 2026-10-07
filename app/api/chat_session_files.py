@@ -1207,6 +1207,34 @@ async def download_file_for_chat(user: dict, chat_id: str, rel: str, cfg: object
     )
 
 
+async def file_exists_for_chat(user: dict, chat_id: str, rel: str, cfg: object) -> bool:
+    if _files_source(cfg) == "engine":
+        token = await _engine_token(user, chat_id)
+        try:
+            opened = await open_engine_download(
+                base_url=_engine_base_url(cfg),
+                chat_id=chat_id,
+                path=rel,
+                token=token,
+                max_bytes=_MAX_PROXY_DOWNLOAD_BYTES,
+                transport=_ENGINE_TRANSPORT,
+            )
+        except EngineFileTooLarge:
+            return False
+        except EngineFilesUnavailable:
+            return _harvested_row_for_path(chat_id, rel) is not None
+        if opened is None:
+            return _harvested_row_for_path(chat_id, rel) is not None
+        _iterator, handle = opened
+        await handle.aclose()
+        return True
+    try:
+        _resolve_file_or_404(user["email"], chat_id, rel)
+    except HTTPException:
+        return _harvested_row_for_path(chat_id, rel) is not None
+    return True
+
+
 def _download_media_type(filename: str) -> str:
     """Filename-derived media type with active content pinned to a
     non-renderable one — never taken from any upstream header."""

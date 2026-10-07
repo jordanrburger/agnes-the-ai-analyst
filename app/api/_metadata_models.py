@@ -21,6 +21,7 @@ class MetadataRequest:
     can interpolate them into SQL/URL paths without re-checking. Frozen
     so the (provider, request)-keyed cache lookup is stable.
     """
+
     table_id: str
     bucket: str
     source_table: str
@@ -52,6 +53,7 @@ class TableMetadata:
     ``where_examples`` templates against this list — drops example
     predicates that reference columns the table doesn't have.
     """
+
     rows: int | None = None
     size_bytes: int | None = None
     partition_by: str | None = None

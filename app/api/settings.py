@@ -12,6 +12,7 @@ from app.resource_types import ResourceType
 from src.repositories import (
     sync_settings_repo,
 )
+
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
 

@@ -145,7 +145,11 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
         )
     if payload.expires_in_days is not None and payload.expires_in_days <= 0:
         raise HTTPException(status_code=400, detail="expires_in_days must be a positive integer")
-    if payload.ttl_seconds is None and payload.expires_in_days is not None and payload.expires_in_days > _MAX_PAT_TTL_DAYS:
+    if (
+        payload.ttl_seconds is None
+        and payload.expires_in_days is not None
+        and payload.expires_in_days > _MAX_PAT_TTL_DAYS
+    ):
         raise HTTPException(status_code=400, detail=f"expires_in_days must not exceed {_MAX_PAT_TTL_DAYS} (1 year)")
     if payload.ttl_seconds is not None and payload.ttl_seconds <= 0:
         raise HTTPException(status_code=400, detail="ttl_seconds must be a positive integer")
@@ -242,9 +246,7 @@ async def create_telemetry_token(
     name = f"{TELEMETRY_NAME_PREFIX}{payload.device}"
     repo = access_token_repo()
     telemetry_rows = [
-        row
-        for row in repo.list_for_user(user["id"], include_revoked=False)
-        if row.get("scopes") == TELEMETRY_SCOPE
+        row for row in repo.list_for_user(user["id"], include_revoked=False) if row.get("scopes") == TELEMETRY_SCOPE
     ]
     same_device = [row for row in telemetry_rows if row["name"] == name]
     if len(telemetry_rows) - len(same_device) >= MAX_ACTIVE_TELEMETRY_TOKENS:

@@ -212,9 +212,7 @@ def write_memory(
     if scope is not None and scope not in MEMORY_SCOPES:
         raise refuse(400, "invalid_scope")
     if scope == "organization":
-        raise refuse(
-            501, "organization_scope_unavailable", hint="saving a note for everyone is not available yet"
-        )
+        raise refuse(501, "organization_scope_unavailable", hint="saving a note for everyone is not available yet")
     note_reason = (reason or "").strip() or None
     if note_reason is not None and len(note_reason) > MAX_MEMORY_REASON_CHARS:
         raise refuse(400, "reason_too_long")

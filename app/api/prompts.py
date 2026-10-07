@@ -913,8 +913,7 @@ async def bind_agent_prompt(
             detail={
                 "code": "agent_not_found",
                 "message": (
-                    f"agent {agent_id!r} stopped being a valid bind target while the binding "
-                    "was being written"
+                    f"agent {agent_id!r} stopped being a valid bind target while the binding was being written"
                 ),
             },
         )

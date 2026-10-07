@@ -276,11 +276,7 @@ def _sync_builder_scope(
 
     repo = agents_repo()
     owned = _BUILDER_ITEM_TYPES if connections is None else _BUILDER_ITEM_TYPES | {"connection"}
-    preserved = [
-        (i["item_type"], i["item_id"])
-        for i in repo.get_scope(agent_id)
-        if i.get("item_type") not in owned
-    ]
+    preserved = [(i["item_type"], i["item_id"]) for i in repo.get_scope(agent_id) if i.get("item_type") not in owned]
     declared = _classify_knowledge(knowledge or [])
     declared += [("plugin", p.strip()) for p in (plugins or []) if (p or "").strip()]
     if connections is not None:

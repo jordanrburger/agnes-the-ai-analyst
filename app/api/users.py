@@ -466,9 +466,7 @@ def _purge_user_chat_data(
         from app.chat.persistence import ChatRepository
 
         chat_repo = ChatRepository(conn)
-        chat_ids = [
-            s.id for s in chat_repo.list_sessions(user_email, include_archived=True, include_profiled=True)
-        ]
+        chat_ids = [s.id for s in chat_repo.list_sessions(user_email, include_archived=True, include_profiled=True)]
         sessions_purged = chat_repo.hard_delete_user_sessions(user_email)
     except Exception:
         logger.exception("GDPR purge: chat_repo.hard_delete_user_sessions failed for %s", user_email)
