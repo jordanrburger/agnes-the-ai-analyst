@@ -438,6 +438,28 @@
     });
   }
 
+  function publishBarHeight(rail) {
+    if (!rail) return;
+    var narrow = window.matchMedia("(max-width: 1024px)");
+    var root = document.documentElement;
+    function publish() {
+      if (rail.classList.contains("is-nav-open")) return;
+      if (narrow.matches) {
+        var height = rail.getBoundingClientRect().height;
+        var top = parseFloat(getComputedStyle(rail).top) || 0;
+        root.style.setProperty("--rail-bar-h", height + "px");
+        root.style.setProperty("--rail-bar-bottom", top + height + "px");
+      } else {
+        root.style.removeProperty("--rail-bar-h");
+        root.style.removeProperty("--rail-bar-bottom");
+      }
+    }
+    publish();
+    if (typeof ResizeObserver === "function") new ResizeObserver(publish).observe(rail, { box: "border-box" });
+    if (narrow.addEventListener) narrow.addEventListener("change", publish);
+    else if (narrow.addListener) narrow.addListener(publish);
+  }
+
   function wirePhoneMenu(rail) {
     var toggle = document.getElementById("rail-collapse-toggle");
     if (!toggle || !rail) return;
@@ -495,6 +517,7 @@
     document.addEventListener("keydown", startNewChat);
     var rail = document.querySelector("nav.rail");
     wirePhoneMenu(rail);
+    publishBarHeight(rail);
     if (rail) {
       syncCollapsedNames(rail);
       new MutationObserver(function () { syncCollapsedNames(rail); })

@@ -3573,6 +3573,7 @@ html[data-ui-layout="rail"] .rail-overflow {
            `max-width: 760px` escape hatch, leaving the docked toolbar inset
            240px from nothing across the whole 761–1024px band. */
         --rail-clearance: 0px;
+        --app-header-height: var(--rail-bar-bottom, 0px);
     }
 
     html[data-ui-layout="rail"] .rail {
