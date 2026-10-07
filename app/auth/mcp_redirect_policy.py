@@ -7,6 +7,13 @@ def is_loopback_host(host: str) -> bool:
     return host.lower() in ("127.0.0.1", "::1", "localhost")
 
 
+def has_ambiguous_path(path: str) -> bool:
+    lowered = path.lower()
+    if "%2e" in lowered or "%2f" in lowered or "%5c" in lowered:
+        return True
+    return any(segment in (".", "..") for segment in path.split("/"))
+
+
 def mcp_redirect_uri_allowed_by_allowlist(uri: str, allowlist: list[str]) -> bool:
     try:
         if "#" in uri or "\\" in uri or any(ord(char) <= 32 for char in uri):
@@ -36,7 +43,11 @@ def mcp_redirect_uri_allowed_by_allowlist(uri: str, allowlist: list[str]) -> boo
                     continue
                 if target.path == allowed.path:
                     return True
-                if allowed.path.endswith("/") and target.path.startswith(allowed.path):
+                if (
+                    allowed.path.endswith("/")
+                    and target.path.startswith(allowed.path)
+                    and not has_ambiguous_path(target.path)
+                ):
                     return True
                 if allowed.path == "" and target.path == "/":
                     return True

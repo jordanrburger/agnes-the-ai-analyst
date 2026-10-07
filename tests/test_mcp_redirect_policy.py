@@ -56,3 +56,20 @@ def test_loopback_always_allowed(uri):
 )
 def test_redirect_allowlist_matching(uri, entry, allowed):
     assert mcp_redirect_uri_allowed_by_allowlist(uri, [entry]) is allowed
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "https://chatgpt.com/connector/oauth/../../x",
+        "https://chatgpt.com/connector/oauth/./x",
+        "https://chatgpt.com/connector/oauth/%2e%2e/x",
+        "https://chatgpt.com/connector/oauth/%2E%2E/x",
+        "https://chatgpt.com/connector/oauth/..%2f..%2fx",
+        "https://chatgpt.com/connector/oauth/a%5cb",
+        "cursor://anysphere.cursor-mcp/oauth/../../x",
+    ],
+)
+def test_prefix_entry_refuses_dot_segments_and_encoded_separators(uri):
+    allowlist = ["https://chatgpt.com/connector/oauth/", "cursor://anysphere.cursor-mcp/oauth/"]
+    assert not mcp_redirect_uri_allowed_by_allowlist(uri, allowlist)

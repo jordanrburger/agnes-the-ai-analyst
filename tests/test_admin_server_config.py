@@ -15,6 +15,7 @@ Covers:
 
 import json
 import os
+from pathlib import Path
 
 import pytest
 import yaml
@@ -2349,8 +2350,8 @@ def test_mcp_redirect_allowlist_is_live_editable(seeded_app):
     ("value", "expected"),
     [
         (None, None),
-        ("https://client.example/cb", None),
-        ({"uri": "https://client.example/cb"}, None),
+        ("https://client.example/cb", []),
+        ({"uri": "https://client.example/cb"}, []),
         (["https://client.example/cb", 1, None, "", "  "], ["https://client.example/cb"]),
         ([], []),
     ],
@@ -2370,3 +2371,8 @@ def test_mcp_redirect_allowlist_config_values(seeded_app, value, expected, caplo
     if value is not None and not isinstance(value, list):
         assert "mcp.oauth_redirect_uri_allowlist" in caplog.text
         assert "WARNING" in caplog.text
+
+
+def test_array_renderer_shows_default_for_null_value():
+    body = (Path(__file__).resolve().parents[1] / "app/web/templates/admin_server_config.html").read_text()
+    assert "value == null && Array.isArray(spec.default)" in body

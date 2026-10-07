@@ -6201,10 +6201,10 @@ def _known_fields_resolved() -> dict:
     """
     import copy
 
-    from app.instance_config import get_mcp_oauth_redirect_uri_allowlist, preset_flag_default, preset_knob_default
+    from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS, preset_flag_default, preset_knob_default
 
     fields = copy.deepcopy(_KNOWN_FIELDS)
-    fields["mcp"]["oauth_redirect_uri_allowlist"]["default"] = get_mcp_oauth_redirect_uri_allowlist()
+    fields["mcp"]["oauth_redirect_uri_allowlist"]["default"] = list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)
     fields["features"]["stack_auto_membership"]["default"] = preset_flag_default("stack_auto_membership")
     fields["instance"]["theme"]["default"] = preset_knob_default("theme")
     # Same one-tier-up failure for the Keboola multi-project mode: the
