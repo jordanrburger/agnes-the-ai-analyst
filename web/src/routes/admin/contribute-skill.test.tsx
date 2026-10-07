@@ -126,6 +126,7 @@ describe('ContributeSkillPage', () => {
       ),
     )
     await waitFor(() => expect(screen.queryByRole('link', { name: 'Open in Acme →' })).toBeNull())
+    expect((await form()).getByRole('textbox', { name: /SKILL\.md/ })).toHaveValue('')
   })
 
   it('shows the server error when publishing fails', async () => {

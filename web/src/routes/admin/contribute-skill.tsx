@@ -23,6 +23,7 @@ function ContributeSkillRoute() {
   const client = useMemo(() => contributeSkillApi(api), [api])
   const { toasts, toast } = useToasts()
   const [published, setPublished] = useState<ContributedSkill | null>(null)
+  const [cleared, setCleared] = useState(false)
   const page = useQuery({
     queryKey: ['contribute-skill'],
     queryFn: () => loadContributeSkillPage(client),
@@ -58,7 +59,7 @@ function ContributeSkillRoute() {
     ],
     values: {
       grant_group: data.groups.includes('Admin') ? 'Admin' : (data.groups[0] ?? ''),
-      skill_md: data.prefill,
+      skill_md: cleared ? '' : data.prefill,
     },
     submitLabel: `Publish to ${brand}`,
     onSubmit: async (values) => {
@@ -76,8 +77,10 @@ function ContributeSkillRoute() {
     confirmTitle: `Remove “${skill.skill_name}”?`,
     confirmLabel: 'Remove',
     busyLabel: 'Removing…',
+    resetSections: ['skill-source'],
     onConfirm: async () => {
       await client.remove(skill.plugin_name)
+      setCleared(true)
       setPublished(null)
       toast(`Removed “${skill.skill_name}”.`, 'success')
     },
