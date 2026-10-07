@@ -71,6 +71,10 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
         "app/web/router.py; linked from the rail's Notifications row with the unread badge"
     ),
+    "/me/connections": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; where a person connects, tests and removes their own MCP credentials"
+    ),
     "/me/memories": (
         "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
         "app/web/router.py; linked from the rail's account menu as 'What Agnes remembers'"

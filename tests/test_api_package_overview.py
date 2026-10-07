@@ -1,11 +1,8 @@
 """``GET /api/admin/data-packages/{pkg_id}/overview`` — the typed read model
 behind the package detail page.
 
-`app.services.package_overview.build_package_overview` is the ONE
-computation both this route and the Jinja handler `admin_package_detail`
-(`app/web/router.py`) render from — the tests below establish the JSON
-contract, and the parity test at the bottom proves the two surfaces agree on
-the same package rather than merely both existing.
+`app.services.package_overview.build_package_overview` is the computation
+behind this route; the tests below establish the JSON contract.
 """
 
 from __future__ import annotations
@@ -122,6 +119,17 @@ class TestOverviewShape:
         assert body["preview"]["user_id"] == "admin1"
         assert body["group"] is None
 
+    def test_a_garbage_preview_user_resolves_to_no_preview(self, seeded_app):
+        c = seeded_app["client"]
+        auth = _auth(seeded_app["admin_token"])
+        pkg_id = _mk_pkg(seeded_app, "Garbage Lens")
+        r = c.get(
+            f"/api/admin/data-packages/{pkg_id}/overview?from=simulate&user=no-such-user",
+            headers=auth,
+        )
+        assert r.status_code == 200
+        assert r.json()["preview"] is None
+
     def test_from_access_resolves_the_group(self, seeded_app):
         from src.repositories import user_groups_repo
 
@@ -148,38 +156,6 @@ class TestOverviewShape:
         body = r.json()
         assert body["preview"] is None
         assert body["group"] is None
-
-
-class TestOverviewMatchesTheJinjaPage:
-    """The whole point of the lift: the JSON overview and the rendered HTML
-    page must agree on the same package, because both come from the same
-    `build_package_overview` call."""
-
-    def test_table_and_group_names_agree(self, seeded_app):
-        from src.repositories import data_packages_repo, resource_grants_repo, user_groups_repo
-
-        c = seeded_app["client"]
-        auth = _auth(seeded_app["admin_token"])
-        pkg_id = _mk_pkg(seeded_app, "Parity Check")
-        table_id = _register_table("parity_check_tbl")
-        data_packages_repo().add_table(pkg_id, table_id, added_by="test")
-        everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
-        grant_id = resource_grants_repo().create(
-            group_id=everyone["id"],
-            resource_type="data_package",
-            resource_id=pkg_id,
-            requirement="available",
-            assigned_by="test",
-        )
-        try:
-            api_body = c.get(f"/api/admin/data-packages/{pkg_id}/overview", headers=auth).json()
-            # The canonical path is the React shell since the flip; the Jinja render is its twin.
-            html = c.get(f"/_legacy/admin/data-packages/{pkg_id}", headers=auth).text
-            assert api_body["tables"][0]["name"] in html
-            assert api_body["sharing"][0]["group_name"] in html
-            assert api_body["package"]["name"] in html
-        finally:
-            resource_grants_repo().delete(grant_id)
 
 
 class TestDeliveryFollowsGrantScope:

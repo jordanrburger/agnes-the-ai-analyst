@@ -23,7 +23,6 @@ from tests.helpers.access_page import access_page_source
 
 TEMPLATES = Path("app/web/templates")
 RAIL = TEMPLATES / "_app_rail.html"
-ADMIN_PKG = TEMPLATES / "admin_package_detail.html"
 CATALOG_PKG = TEMPLATES / "catalog_package_detail.html"
 # The Access page is a template plus the module it loads; the scans below
 # want both halves. See tests/helpers/access_page.py.
@@ -152,15 +151,6 @@ class TestTheContextContract:
     URL (`?from=`), and the destination's back link honors it. The pattern is
     the one the store pages proved with `?from=admin-moderation`."""
 
-    def test_the_admin_page_opens_the_analyst_page_with_its_origin(self) -> None:
-        src = ADMIN_PKG.read_text()
-        assert "?from=admin" in src, "the crossing must carry its origin"
-        assert "Open analyst page" in src
-        # The old label claimed a preview it never was: the admin arrives as
-        # THEMSELVES, manage cluster visible. The access preview is the
-        # Simulate lens, not this link.
-        assert "View as analyst" not in src
-
     def test_an_admin_arriving_with_from_admin_gets_a_way_back(self, seeded_app) -> None:
         pkg_id = _make_package(seeded_app, "seam-roundtrip", granted=True)
         c = seeded_app["client"]
@@ -215,28 +205,6 @@ class TestThePreviewVerb:
         # The old link — the package INDEX, person dropped — must be gone
         # from the stop row.
         assert '<a href="/admin/data-packages">Share it' not in src
-
-    def test_the_package_page_renders_the_arrival_banner(self, seeded_app) -> None:
-        pkg_id = _make_package(seeded_app, "seam-preview", granted=False)
-        c = seeded_app["client"]
-        html = c.get(
-            f"/_legacy/admin/data-packages/{pkg_id}?from=simulate&user=admin1",
-            headers=_auth(seeded_app["admin_token"]),
-        ).text
-        assert "Fixing access for" in html
-        assert "Back to preview:" in html
-        # Rendered hrefs escape the ampersand.
-        assert "/admin/access?lens=simulate&amp;user=admin1" in html
-
-    def test_a_garbage_user_id_renders_the_page_without_the_banner(self, seeded_app) -> None:
-        pkg_id = _make_package(seeded_app, "seam-preview", granted=False)
-        c = seeded_app["client"]
-        r = c.get(
-            f"/_legacy/admin/data-packages/{pkg_id}?from=simulate&user=no-such-user",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 200
-        assert "Fixing access for" not in r.text
 
     def test_dangling_grants_are_warnings_not_green_chips(self) -> None:
         src = ACCESS_READ_TEXT()

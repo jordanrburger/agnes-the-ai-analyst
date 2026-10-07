@@ -577,9 +577,8 @@ def test_my_secret_test_does_not_leak_the_source_address_to_an_analyst(seeded_ap
 
 
 def test_the_disabled_refusal_reads_as_a_sentence_not_a_slug(seeded_app):
-    """`me_connections.html` renders `body.detail` straight into the card's
-    status line (`say(card, body.detail || body.message || …)`), so a machine
-    slug reaches the analyst verbatim. This branch is new — an admin turning a
+    """The /me/connections card renders `body.detail` straight into its
+    status line, so a machine slug reaches the analyst verbatim. This branch is new — an admin turning a
     source off is ordinary — and it must read like the other refusals here
     (Devin on #1204)."""
     _seed_per_user_source(source_id="src_off_copy")

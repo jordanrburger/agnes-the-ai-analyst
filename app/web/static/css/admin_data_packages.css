@@ -1,6 +1,5 @@
 /* /admin/data-packages — the admin index of every Data Package and Memory
-   Domain. Shared by the Jinja page (templates/admin_data_packages.html) and
-   its React twin, so both render the same rules rather than two copies. */
+   Domain. */
 
   /* Section heads are the shared `.apg-sechead` (css/admin_page.css) — the
      same row, count and type scale People, Access and Sources carry. */

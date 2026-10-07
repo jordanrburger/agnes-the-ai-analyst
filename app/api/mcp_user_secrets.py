@@ -285,8 +285,8 @@ async def test_my_secret(source_id: str, user: dict = Depends(get_current_user))
     from app.api.admin_mcp import _source_url_verdict
 
     if not source.get("enabled", True):
-        # Human copy, not a machine slug: `me_connections.html` renders
-        # `body.detail` straight into the card's status line, so a bare
+        # Human copy, not a machine slug: the /me/connections card renders
+        # `body.detail` straight into its status line, so a bare
         # `mcp_source_disabled` would reach the analyst as literal snake_case.
         # Same shape as the url-policy 400 below (Devin on #1204).
         raise HTTPException(

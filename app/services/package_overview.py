@@ -1,17 +1,9 @@
 """A typed read model for ONE data package — its whole life in reading
 order: what is in it, who can use it, who actually has it.
 
-Lifted verbatim (same repository calls, same fallback-on-error behaviour) out
-of the Jinja handler ``admin_package_detail`` (``app/web/router.py``), so the
-page and ``GET /api/admin/data-packages/{pkg_id}/overview`` render from the
-SAME computation and can never drift. The handler renders the Jinja context
-from ``build_package_overview(...)``'s pieces; the API route returns it as
-``response_model=PackageOverview`` directly.
-
-Field names mirror the template's variable names one level down: ``pkg`` is
-``overview.package``, ``preview_ctx``/``group_ctx`` are ``overview.preview``/
-``overview.group`` — the handler maps them back onto the template's existing
-context keys, so the Jinja template itself needed no change.
+``GET /api/admin/data-packages/{pkg_id}/overview`` returns it as
+``response_model=PackageOverview`` directly, and the React package page reads
+only that endpoint.
 """
 
 from __future__ import annotations
@@ -46,9 +38,8 @@ def _mode_words(query_mode: str | None) -> dict[str, str]:
     """``{'label', 'word'}`` for a table's ``query_mode``.
 
     Kept as a plain dict (not the pydantic ``OverviewTableMode`` below) —
-    ``tests/test_web_admin_package_detail.py`` imports this function directly
-    from ``app.web.router`` and compares its return value against dict
-    literals with ``==``.
+    ``tests/test_web_admin_package_detail.py`` compares its return value
+    against dict literals with ``==``.
     """
     key = (query_mode or "").strip()
     label, word = _QUERY_MODE_WORDS.get(key, (key or "—", key or "—"))
@@ -56,11 +47,6 @@ def _mode_words(query_mode: str | None) -> dict[str, str]:
 
 
 # ── Arrival context resolvers ───────────────────────────────────────────────
-# The Request-coupled wrappers (`_simulate_preview_ctx` / `_access_group_ctx`
-# in app/web/router.py) still parse the query string — `_simulate_preview_ctx`
-# also backs `/admin/corporate-memory`, so it stays there. These are the pure
-# resolution cores both that module and this one call, so the lookup lives in
-# exactly one place.
 def resolve_simulate_preview_ctx(user_id: Optional[str]) -> Optional[dict]:
     """Who the admin came here to fix, when arriving from the person lens.
 
@@ -207,12 +193,9 @@ def build_package_overview(
     """ONE package, end to end — what is in it, who can use it, who has it.
 
     ``came_from`` / ``preview_user`` / ``group_id`` are the already-parsed
-    equivalent of the Jinja route's ``?from=simulate&user=`` /
-    ``?from=access&group=`` query string — the Jinja handler reads them off
-    ``request.query_params`` (see ``_simulate_preview_ctx`` /
-    ``_access_group_ctx`` in ``app/web/router.py``) and the typed API route
-    reads them off its own declared query parameters; both call this
-    function with the resolved strings so the lookup happens exactly once.
+    equivalent of the ``?from=simulate&user=`` / ``?from=access&group=``
+    query string, which the typed API route reads off its own declared query
+    parameters.
 
     Everything here rides EXISTING repositories — this function adds no repo
     method, so there is no DuckDB↔Postgres parity sibling to write.
@@ -369,9 +352,7 @@ def build_package_overview(
         optional = _people([s for s in sharing if s.requirement != "required"])
         cutoff = now - timedelta(days=delivery.cutoff_days)
         pulled = sum(
-            1
-            for uid in auto
-            if (_aware(users_by_id[uid].get("last_pull_at")) or now - timedelta(days=3650)) >= cutoff
+            1 for uid in auto if (_aware(users_by_id[uid].get("last_pull_at")) or now - timedelta(days=3650)) >= cutoff
         )
         delivery = OverviewDelivery(
             auto_people=len(auto),

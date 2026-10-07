@@ -515,9 +515,50 @@ Two things read it:
 
 **Building a React head behind `spa: false` adds a `staged` entry.**
 **Flipping a page moves it to `mirrors`**, or adds it there (step 7 of *Adding
-a page*). **Deleting the Jinja template removes it**, in the same commit — which makes the file the
+a page*). **Deleting the Jinja template removes it**, in the same commit (see *Deleting a Jinja twin* below) — which makes the file the
 migration's burn-down list. A React page that never had a Jinja head is not a
 mirror: give it `"legacy": false` in `web/spa-routes.json` instead.
+
+### Deleting a Jinja twin
+
+A twin is deleted in one PR, page by page or in a batch, once the React page has
+been the one users see for a release. The PR does all of this, because each
+item is something a guard or a stale assertion would otherwise keep alive:
+
+1. **Check the shell covers the handler.** `app/web/spa.py` already carries the
+   guard, `admin`/`access` check and `entity` lookup from the route's
+   `web/spa-routes.json` entry. Read the Jinja handler once more: a redirect,
+   a 404 or a gate it has that the entry does not declare is ported into the
+   entry (or `GUARDS` / `ACCESS` / `ENTITIES`) first, and the PR body says so.
+2. **Delete the Jinja side.** The template, the `@router.get` handlers for the
+   canonical path and for `f"{LEGACY_MIRROR_PREFIX}<path>"`, any helper only
+   those handlers called, and the page-only script or stylesheet once a
+   `git grep` finds no other reader. A stylesheet the React route links through
+   `stylesheets` stays; so does anything shared (`filter_toolbar.js`,
+   `ds_dropdown.*`, the `_fbar_card` macros).
+3. **Drop the registrations.** Remove the `GET /_legacy<path>` rows from
+   `src/audit_posture.py` (the canonical row stays while the shell route is
+   audited through it), set `"legacy": false` in `web/spa-routes.json`, and
+   delete the page's entry from `web/mirrors.json`. `tests/test_frontend_mirrors.py`
+   fails if a `legacy: false` route still serves a `/_legacy` path or still has
+   a mirror entry.
+4. **Re-aim the tests.** A test that asserted Jinja HTML or requested
+   `/_legacy<path>` is deleted when the behavior is also covered through the
+   API, and rewritten against the API when it is not. Keep three tests per page:
+   the canonical path serves the shell (`id="agnes-spa"`), a user without access
+   is refused, and a missing entity answers 404. Take the page's pair out of
+   `tests/test_legacy_mirror_chrome.py`, its seeds out of
+   `tests/test_spa_role_parity.py` only when nothing else uses them, and any
+   allowlist entry that named the template.
+5. **Clean the gates.** Keep the page in `web/gates/pages.json`: the a11y gate
+   and the parity selftest still run on it. Delete the `masks` and `reason`
+   that existed only because the two heads differed, and any spec that compared
+   the React page with `/_legacy`.
+6. **Leave history alone.** Released changelog entries, `docs/superpowers/` and
+   `.test_durations` keep their old names.
+
+Check with a `git grep` for each template name and for `_legacy<path>`: the only
+hits left are the history in item 6.
 
 ## Building a new feature while the migration is running
 

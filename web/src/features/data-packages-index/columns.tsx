@@ -2,13 +2,6 @@ import type { ReactNode } from 'react'
 import { KindGlyph, type ActionsColumn, type Column, type Facet } from '../../patterns'
 import type { OverviewDomain, OverviewPackage, OverviewShare } from './types'
 
-// The cells, facets and search of the admin data-packages index — the markup
-// of `app/web/templates/admin_data_packages.html` (its package and domain
-// tables and the `share_readout` macro) as JSX, carrying the same classes so
-// `css/admin_data_packages.css` styles both twins. The facets sit here, not
-// in a file of their own, because they read the same per-row facts as the
-// cells and the two must not drift.
-
 function WarnGlyph() {
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -265,7 +258,7 @@ export const DOMAIN_FACETS: Facet<OverviewDomain>[] = [
 ]
 
 // `description` is the API's displayed text, fallback sentence included, so
-// this matches the legacy `data-search` attribute built from the same value.
+// this matches the `data-search` attribute built from the same value.
 export const matchesPackage = (p: OverviewPackage, term: string) =>
   `${p.name} ${p.description} ${p.category ?? ''}`.toLowerCase().includes(term.toLowerCase())
 

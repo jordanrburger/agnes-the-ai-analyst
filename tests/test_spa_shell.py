@@ -782,7 +782,6 @@ def test_route_entry_carries_section_tabs_only_when_opted_in() -> None:
     assert [t["label"] for t in tabs] == ["Sources", "Tables", "Data packages", "Semantic sources"]
     assert [t["active"] for t in tabs] == [False, False, True, False]
     assert [bool(t.get("chain")) for t in tabs] == [True, True, True, False]
-    # The detail page leaves the strip out on purpose (admin_package_detail.html).
     assert "section_tabs" not in by_path["/admin/data-packages/{package_id}"]
 
 

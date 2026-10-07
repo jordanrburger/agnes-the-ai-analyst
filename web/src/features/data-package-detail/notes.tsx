@@ -4,16 +4,6 @@ import type { PackageOverview } from './types'
 
 const editHref = (packageId: string) => `/admin/data-packages/${encodeURIComponent(packageId)}/edit`
 
-/**
- * Ports `admin_package_detail.html`'s four `.apg-strip` notes (lines
- * ~104–148) to the chrome-agnostic `Note` pattern — same words, same
- * priority order (an arrival note from `preview` or `group`, mutually
- * exclusive, then the two warnings), same legacy DOM ids where one existed
- * (`apd-preview-note`, `apd-group-note`, `apd-unshared-note`; the no-tables
- * strip carried no id in the legacy markup either). The unshared note is
- * simply omitted rather than rendered `hidden` when there is sharing — same
- * visible/inert result, no dead DOM.
- */
 export function packageNotes(overview: PackageOverview): ReactNode {
   const { package: pkg, tables, sharing, preview, group } = overview
   return (

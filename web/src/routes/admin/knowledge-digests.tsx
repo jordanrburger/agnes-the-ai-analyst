@@ -16,8 +16,6 @@ import type {
   DigestPreview,
 } from '../../features/knowledge-digests/types'
 
-// The Jinja twin sets the same sentence with `<slug>` escaped, since its hero renders the
-// subtitle through `| safe`; here JSX escapes it.
 const SUBTITLE =
   'Admin-defined digest documents the scheduler regenerates with an LLM whenever their source collections change. Delivered to analysts as .claude/rules/ka_<slug>.md on agnes pull.'
 
@@ -25,7 +23,7 @@ const QUERY_KEY = ['knowledge-digests'] as const
 
 // What a request in flight writes to — the digest, never the form that asked.
 // Every create shares one slot: an unsaved digest has no id to tell two of them
-// apart, and the legacy page guards them together too.
+// apart.
 const saveTarget = (target: DigestDetail | null) => 'save:' + (target?.id ?? 'new')
 const deleteTarget = (id: string) => 'delete:' + id
 const without = (targets: readonly string[], one: string) => {

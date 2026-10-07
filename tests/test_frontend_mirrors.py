@@ -152,6 +152,13 @@ def test_both_heads_are_covered_by_the_gates(shared_app) -> None:
         assert m["legacy_route"] in served, f"{m['legacy_route']} is not registered in app/web/router.py"
 
 
+def test_a_route_without_a_jinja_twin_serves_no_legacy_path(shared_app) -> None:
+    served = {getattr(r, "path", None) for r in shared_app.routes}
+    twinless = [r["path"] for r in _spa_routes() if r["spa"] and r.get("legacy", True) is False]
+    leaked = [p for p in twinless if f"/_legacy{p}" in served]
+    assert not leaked, "legacy:false routes that still serve a /_legacy twin: " + ", ".join(leaked)
+
+
 def test_notice_fires_for_every_registered_path() -> None:
     registry = _mirrors()
     for m in registry:

@@ -3,7 +3,7 @@
 Cheap, deterministic checks that the create/edit forms surface the new
 ``env`` + ``scope`` fields, relabel the legacy ``auth_secret_env`` path,
 drop the misleading help text, and that the detail page carries the
-write-only vault-secret control + a list secret-status badge.
+write-only vault-secret control.
 """
 
 from pathlib import Path
@@ -13,18 +13,6 @@ TPL = Path("app/web/templates")
 
 def _read(name):
     return (TPL / name).read_text()
-
-
-def test_the_listing_page_no_longer_carries_a_create_form():
-    """It used to hold a modal with the same eleven fields as the builder, and
-    no connection check — so the route the admin nav leads to was the one that
-    could register a server nothing had ever reached. The fields below are the
-    detail page's job now (see the test underneath); creation is
-    /admin/mcp-sources/new."""
-    html = _read("admin_mcp_sources.html")
-    for dead in ('id="new-env"', 'id="new-scope"', 'id="new-transport"', 'id="confirm-create-btn"'):
-        assert dead not in html, f"the create modal is back on the listing page: {dead}"
-    assert "/admin/mcp-sources/new" in html, "the listing page links to no creation path at all"
 
 
 def test_detail_form_has_env_scope_and_vault_secret_controls():
@@ -44,11 +32,6 @@ def test_materialize_toast_reports_the_run_outcome():
     assert "empty_upstream" in html  # branches on the extractor's error/table code
     assert "reset to 0 rows" in html  # upstream went empty
     assert "rows materialized" in html  # normal run reports the row count
-
-
-def test_list_shows_secret_status():
-    html = _read("admin_mcp_sources.html")
-    assert "has_vault_secret" in html  # list JS reads the flag to render a badge
 
 
 def test_detail_has_inline_my_connection_panel():

@@ -84,10 +84,9 @@ def test_projections_without_the_flag_keep_the_old_wording():
     assert "Download locally" not in html
 
 
-def test_both_projections_declare_the_local_semantics():
-    """`_data_package_entry_dict` and `_memory_domain_entry_dict` both re-point
-    `in_stack` at `entry.materialized`; each must therefore ship the flag, or
-    its cards read the old meaning.
+def test_every_projection_declares_the_local_semantics():
+    """Every card projection that re-points `in_stack` at `entry.materialized`
+    must therefore ship the flag, or its cards read the old meaning.
 
     The flag is resolved, not hardcoded: `in_stack` only means "a local copy
     exists" under auto-membership. Under the classic subscribe model it means

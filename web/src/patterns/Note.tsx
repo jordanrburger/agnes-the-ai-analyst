@@ -10,7 +10,7 @@ export interface NoteProps {
 }
 
 /** A warning or neutral strip above a DetailPage's sections, with an
-    optional trailing button-styled link. Same information `admin_package_detail.html`'s
+    optional trailing button-styled link. Carries the information the
     `.apg-strip` gives, redrawn from tokens a chrome-agnostic pattern can
     use: `.apg-strip` lives in admin_page.css, scoped to admin surfaces only
     (see that file's own header comment), while a pattern component has to
