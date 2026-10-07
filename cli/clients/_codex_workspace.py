@@ -351,15 +351,21 @@ def _marker_record(user_config: Path) -> Path:
 
 def ensure_root_marker(user_config: Path) -> None:
     markers = _toml.read_toml(user_config).get("project_root_markers")
+    if markers is not None and not (isinstance(markers, list) and all(isinstance(m, str) for m in markers)):
+        raise _toml.TomlEditError(f"{user_config}: project_root_markers is not a list of strings")
     if isinstance(markers, list) and ROOT_MARKER in markers:
         return
     record = _marker_record(user_config)
+    previous = _read(record)
     record.parent.mkdir(parents=True, exist_ok=True)
     _write(record, json.dumps({"created_key": markers is None}) + "\n")
     try:
         _toml.ensure_top_level_list_values(user_config, "project_root_markers", [ROOT_MARKER], default=[".git"])
     except BaseException:
-        record.unlink(missing_ok=True)
+        if previous is None:
+            record.unlink(missing_ok=True)
+        else:
+            _write(record, previous)
         raise
 
 
