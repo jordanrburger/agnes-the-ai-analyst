@@ -891,7 +891,6 @@ def test_reindex_folder_queues_and_waits_until_done(monkeypatch):
                     "files_unchanged": 2,
                     "files_failed": 0,
                     "files_removed": 1,
-                    "files_withheld": 0,
                 },
             ),
         ]

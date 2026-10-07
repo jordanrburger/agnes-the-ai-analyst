@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from typing import Any
 
 import httpx
@@ -190,30 +189,11 @@ def _payload(**overrides: Any) -> dict:
     return payload
 
 
-def _reindex_handler(items, *, folder_name="Aurora", unique: dict | None = None):
+def _reindex_handler(items, *, folder_name="Aurora"):
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path.endswith("/content"):
             return _content_response()
-        if path.endswith("/$batch"):
-            body = json.loads(request.read())
-            return httpx.Response(
-                200,
-                json={
-                    "responses": [
-                        {
-                            "id": r["id"],
-                            "status": 200,
-                            "body": {
-                                "listItem": {
-                                    "hasUniqueRoleAssignments": (unique or {}).get(r["url"].split("?")[0].split("/")[4])
-                                }
-                            },
-                        }
-                        for r in body["requests"]
-                    ]
-                },
-            )
         if path.endswith("/items/01AUR"):
             return httpx.Response(200, json=_item_parent("01AUR", folder_name, "/Projects"))
         if path.endswith("/delta"):
@@ -229,7 +209,6 @@ def reindex_env(crawl_env, monkeypatch):
     monkeypatch.setattr(crawler, "save_state", lambda *args, **kwargs: saved.append(args))
     monkeypatch.setattr(crawler, "_maybe_stream_facts_extraction", lambda *args, **kwargs: None)
     monkeypatch.setattr(fr, "resolve_sharepoint_settings", lambda connection: _FakeSettings())
-    monkeypatch.setattr(fr, "_withhold_unknown_permissions", lambda: True)
     connection = _connection([_drive_scope()])
     monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
     return {"saved": saved, "connection": connection}
@@ -240,18 +219,17 @@ AURORA = "/drives/b!drive1/root:/Projects/Aurora"
 
 class TestRunFolderReindex:
     def test_new_files_are_indexed_and_no_crawl_state_is_written(self, reindex_env, monkeypatch):
-        _install_graph(monkeypatch, _reindex_handler([_file_item("new1", parent_path=AURORA)], unique={"new1": False}))
+        _install_graph(monkeypatch, _reindex_handler([_file_item("new1", parent_path=AURORA)]))
 
         result = fr.run_folder_reindex(_payload())
 
         assert result["files_indexed"] == 1
-        assert result["files_withheld"] == 0
         assert FakeIngestor.instances[-1].ingested[0]["path"] == "Projects/Aurora/brief.docx"
         assert reindex_env["saved"] == []
 
     def test_a_file_deleted_in_the_folder_is_removed_and_nothing_outside_it(self, reindex_env, monkeypatch):
         _seed_documents("col1", {"gone": "Projects/Aurora/old.docx", "outside": "Projects/Borealis/x.docx"})
-        _install_graph(monkeypatch, _reindex_handler([_file_item("kept", parent_path=AURORA)], unique={"kept": False}))
+        _install_graph(monkeypatch, _reindex_handler([_file_item("kept", parent_path=AURORA)]))
 
         result = fr.run_folder_reindex(_payload())
 
@@ -263,25 +241,6 @@ class TestRunFolderReindex:
         _install_graph(monkeypatch, _reindex_handler([], folder_name="Aurora (old)"))
         with pytest.raises(crawler.CrawlError, match="moved"):
             fr.run_folder_reindex(_payload())
-
-    def test_new_items_with_their_own_or_unknown_permissions_are_withheld(self, reindex_env, monkeypatch):
-        items = [
-            _file_item("open", name="open.docx", parent_path=AURORA),
-            _file_item("locked", name="locked.docx", parent_path=AURORA),
-            _file_item("unknown", name="unknown.docx", parent_path=AURORA),
-        ]
-        _install_graph(monkeypatch, _reindex_handler(items, unique={"open": False, "locked": True}))
-
-        result = fr.run_folder_reindex(_payload())
-
-        assert [i["path"] for i in FakeIngestor.instances[-1].ingested] == ["Projects/Aurora/open.docx"]
-        assert result["files_withheld"] == 2
-
-    def test_under_should_not_an_unknown_answer_is_not_withheld(self, reindex_env, monkeypatch):
-        monkeypatch.setattr(fr, "_withhold_unknown_permissions", lambda: False)
-        _install_graph(monkeypatch, _reindex_handler([_file_item("unknown", parent_path=AURORA)]))
-
-        assert fr.run_folder_reindex(_payload())["files_withheld"] == 0
 
     def test_an_anonymised_scope_is_refused(self, reindex_env, monkeypatch):
         reindex_env["connection"]["config"]["scopes"][0]["anonymize"] = True

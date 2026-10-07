@@ -21149,10 +21149,6 @@
           "files_unchanged": {
             "title": "Files Unchanged",
             "type": "integer"
-          },
-          "files_withheld": {
-            "title": "Files Withheld",
-            "type": "integer"
           }
         },
         "required": [
@@ -21160,8 +21156,7 @@
           "files_indexed",
           "files_unchanged",
           "files_failed",
-          "files_removed",
-          "files_withheld"
+          "files_removed"
         ],
         "title": "FolderReindexCounts",
         "type": "object"

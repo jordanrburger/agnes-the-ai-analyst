@@ -68,7 +68,6 @@ class FolderReindexResult:
     files_unchanged: int
     files_failed: int
     files_removed: int
-    files_withheld: int
 
 
 def folder_reindex_idempotency_key(connection_id: str, folder_item_id: str) -> str:
@@ -262,48 +261,13 @@ async def resolve_folder(
     )
 
 
-def _withhold_unknown_permissions() -> bool:
-    from app.switches import switch_value
-
-    return switch_value("acl_guarantee_mode") == "must_not"
-
-
-async def _paths_with_unique_permissions(
-    transport: crawler.GraphTransport, target: crawler.DriveTarget, known_stable_ids: Iterable[str]
-) -> list[str]:
-    known = set(known_stable_ids)
-    candidates: dict[str, str] = {}
-    url: str | None = f"{target.delta_url}?$top=200&$select=id,name,parentReference,folder,file,root,deleted"
-    while url:
-        page = await transport.get_json(url)
-        for item in page.get("value", []):
-            if not isinstance(item, dict) or not item.get("id") or item.get("deleted") or item.get("root") is not None:
-                continue
-            if str(item["id"]) == target.root_item_id or f"graph:{item['id']}" in known:
-                continue
-            candidates[str(item["id"])] = drive_relative_path(
-                item.get("parentReference") or {}, str(item.get("name") or "")
-            )
-        url = page.get("@odata.nextLink")
-    if not candidates:
-        return []
-    flags = await graph_client.probe_unique_permissions(await transport.auth.token(), target.drive_id, list(candidates))
-    withhold_unknown = _withhold_unknown_permissions()
-    return sorted(
-        path
-        for item_id, path in candidates.items()
-        if path and (flags.get(item_id) is True or (flags.get(item_id) is None and withhold_unknown))
-    )
-
-
-def _counts(stats: crawler.CrawlStats, withheld: int) -> FolderReindexResult:
+def _counts(stats: crawler.CrawlStats) -> FolderReindexResult:
     return FolderReindexResult(
         files_seen=stats.items_done,
         files_indexed=stats.new + stats.changed,
         files_unchanged=stats.unchanged + stats.renamed,
         files_failed=stats.errors,
         files_removed=stats.reconciled_deleted,
-        files_withheld=withheld,
     )
 
 
@@ -329,10 +293,6 @@ async def _reindex_async(
     target = crawler.DriveTarget(
         drive_id=drive_id, drive_name=root_path, root_item_id=folder_item_id, root_path=root_path
     )
-    withheld: list[str] = []
-    if not scope.get("include_excluded_subtrees"):
-        known = crawler.load_state(str(connection["id"])).get("ctags") or {}
-        withheld = await _paths_with_unique_permissions(transport, target, known)
     state = crawler.empty_crawl_state()
     await crawler.crawl_subtree(
         connection,
@@ -345,14 +305,14 @@ async def _reindex_async(
         deadline=crawler._Deadline(FOLDER_REINDEX_TIMEOUT_S),
         recorder=None,
         stop_watcher=None,
-        extra_exclude_prefixes=withheld,
+        extra_exclude_prefixes=(),
         force_reprocess=False,
         retry_failed=False,
         retry_empty=False,
         state_for=lambda _target: state,
         save_for=lambda _target, _state: None,
     )
-    return _counts(stats, len(withheld))
+    return _counts(stats)
 
 
 def run_folder_reindex(payload: dict[str, Any]) -> dict[str, Any]:

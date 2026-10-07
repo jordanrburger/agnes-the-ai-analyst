@@ -102,7 +102,6 @@ What to know:
 - Reindex after your upload has finished. A file that is still uploading when the reindex starts may be left for the next sync.
 - The button appears only for a folder the collection already shows. For a brand-new folder with nothing in {{ brand }} yet, reindex the folder above it.
 - A big folder takes longer. Above about 5,000 files the page warns that it may take several minutes, and above about 50,000 that it may take hours; reindexing a subfolder is faster.
-- A new file or folder whose SharePoint permissions differ from its folder's is left out of the reindex. The background sync decides about it later, under the permission settings your admin chose.
 - New files are searchable as soon as the reindex finishes. Facts in the knowledge graph and changes to who may see a file follow with the regular background processing.
 - Collections whose file paths are hidden (anonymised sources) do not offer this button.
 

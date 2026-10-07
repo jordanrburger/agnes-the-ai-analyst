@@ -5670,7 +5670,7 @@ not answer, `501` on the DuckDB app-state backend. A second request for the
 same folder while one is queued or running returns that job.
 `GET …/folder-reindex/{job_id}` reports `state` (`queued`/`running`/`done`/
 `failed`), `counts` once done (`files_seen`, `files_indexed`,
-`files_unchanged`, `files_failed`, `files_removed`, `files_withheld`),
+`files_unchanged`, `files_failed`, `files_removed`),
 `error` when failed, and `up_to_date_as_of`: the start of the latest
 connection sync that covered the folder's Scope without an error for it, or
 of the latest clean reindex of the folder or a folder above it.

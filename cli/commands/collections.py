@@ -580,7 +580,7 @@ def _reindex_status_line(status: dict) -> str:
     if counts:
         line += (
             f"  indexed={counts['files_indexed']} unchanged={counts['files_unchanged']}"
-            f" removed={counts['files_removed']} failed={counts['files_failed']} withheld={counts['files_withheld']}"
+            f" removed={counts['files_removed']} failed={counts['files_failed']}"
         )
     if status.get("error"):
         line += f"  error={status['error']}"

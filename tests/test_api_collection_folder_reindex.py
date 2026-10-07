@@ -182,7 +182,6 @@ def test_a_finished_reindex_reports_its_counts_and_the_folder_date(seeded_app, r
         "files_unchanged": 1,
         "files_failed": 0,
         "files_removed": 1,
-        "files_withheld": 0,
     }
     jobs_repo().complete(claimed["id"], "w1", claimed["lease_token"], {"mode": "folder_reindex", **counts})
     sharepoint_feed["as_of"] = datetime(2026, 10, 7, 9, 34, tzinfo=UTC)

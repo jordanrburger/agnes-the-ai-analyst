@@ -550,12 +550,10 @@ works while the connection's crawl is running, queued or hung.
   it (the deeper one wins when two do), with no Graph call; one call then
   finds the folder's item id. A stale `rel_root` is refreshed from Graph and
   the lookup retried once.
-- **New items with their own permissions.** Before crawling, the reindex
-  asks Graph whether each item it has no cTag for has unique permissions
-  (`probe_unique_permissions`). Items that do are withheld; under
-  `acl_sync.guarantee_mode: must_not` (Strict Audience Isolation) an unknown
-  answer is withheld too. A Scope with `include_excluded_subtrees` is not
-  probed.
+- **New items with their own permissions** are treated as the crawl treats
+  them: the reindex applies the Scope's `excluded_subtrees` and does not probe
+  new items itself. The planned probe waits on #3633 (Graph rejects the
+  unique-permission probe the subtree sweep uses).
 - **"Files up to date as of".** The later of two starts: the latest
   top-level `extraction_runs` row of the folder's connection that ended
   `done`, reported no `scope_errors` entry for the folder's Scope and is not

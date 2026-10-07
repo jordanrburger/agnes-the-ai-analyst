@@ -3279,8 +3279,8 @@ def register_foundation_tools(
         """State of a folder reindex started with ``collection_folder_reindex``.
 
         ``state`` is queued, running, done or failed; ``counts`` (when done)
-        say how many files were indexed, unchanged, removed, failed or
-        withheld for their own permissions; ``up_to_date_as_of`` is the start
+        say how many files were indexed, unchanged, removed or failed;
+        ``up_to_date_as_of`` is the start
         of the latest sync or reindex that covered the folder.
 
         Args:

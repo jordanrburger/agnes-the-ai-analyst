@@ -35159,8 +35159,6 @@ export interface components {
             files_seen: number;
             /** Files Unchanged */
             files_unchanged: number;
-            /** Files Withheld */
-            files_withheld: number;
         };
         /** FolderReindexQueued */
         FolderReindexQueued: {

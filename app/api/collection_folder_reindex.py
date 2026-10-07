@@ -54,7 +54,6 @@ class FolderReindexCounts(BaseModel):
     files_unchanged: int
     files_failed: int
     files_removed: int
-    files_withheld: int
 
 
 class FolderReindexStatus(BaseModel):
