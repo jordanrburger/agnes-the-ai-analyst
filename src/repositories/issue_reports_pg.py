@@ -608,9 +608,7 @@ class IssueReportsPgRepository:
     ) -> dict[str, Any]:
         """Apply one inbound snapshot from the external tracker, atomically.
 
-        Returns ``{"applied": bool, "reason": str, "comments_added": int,
-        "attachments_added": int, "attachments_removed": int}``. ``reason`` is
-        ``"applied"``, ``"stale"`` or ``"unknown_issue"``.
+        ``reason`` is ``"applied"``, ``"stale"`` or ``"unknown_issue"``.
 
         **Removals apply whatever the fence decides**, and last, after this
         snapshot's own comments are in. A removal is monotonic — the tracker
@@ -719,7 +717,7 @@ class IssueReportsPgRepository:
                     "reason": "stale" if exists else "unknown_issue",
                     "comments_added": 0,
                     "attachments_added": 0,
-                    "support_comment_ids": [],
+                    "new_support_comment_ids": [],
                 }
             else:
                 outcome = self._apply_snapshot_comments(conn, issue_id, comments)
@@ -760,7 +758,7 @@ class IssueReportsPgRepository:
 
         added = 0
         attachments_added = 0
-        support_comment_ids: list[str] = []
+        new_support_comment_ids: list[str] = []
         for comment in comments:
             external_id = str(comment["id"])
             if external_id in seen:
@@ -800,7 +798,7 @@ class IssueReportsPgRepository:
                 },
             )
             if comment["author_kind"] == "support":
-                support_comment_ids.append(comment_row_id)
+                new_support_comment_ids.append(external_id)
             # The files that came with it, as REFS. Inside the same
             # transaction as the comment on purpose: a comment whose
             # attachments were written separately could be visible in the
@@ -853,7 +851,7 @@ class IssueReportsPgRepository:
             "reason": "applied",
             "comments_added": added,
             "attachments_added": attachments_added,
-            "support_comment_ids": support_comment_ids,
+            "new_support_comment_ids": new_support_comment_ids,
         }
 
     @staticmethod

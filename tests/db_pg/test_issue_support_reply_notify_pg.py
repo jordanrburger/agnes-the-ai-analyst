@@ -29,8 +29,8 @@ def _comment(comment_id: str, author_kind: str = "admin", created_at: str = T0) 
     return {"id": comment_id, "body": "hidden text", "author_kind": author_kind, "created_at": created_at}
 
 
-def _push(env, *, comments: list[dict], status: str = "open", updated_at: str = T0):
-    change = {
+def _change(env, *, comments: list[dict], status: str = "open", updated_at: str = T0) -> dict:
+    return {
         "issue_id": env["report"]["id"],
         "issue_key": "EXT-1",
         "status": status,
@@ -38,11 +38,18 @@ def _push(env, *, comments: list[dict], status: str = "open", updated_at: str = 
         "updated_at": updated_at,
         "comments": comments,
     }
+
+
+def _push_changes(env, changes: list[dict]):
     return env["c"].post(
         "/api/support/changes",
-        json={"contract_version": 1, "changes": [change]},
+        json={"contract_version": 1, "changes": changes},
         headers={"Authorization": f"Bearer {SECRET}"},
     )
+
+
+def _push(env, **change):
+    return _push_changes(env, [_change(env, **change)])
 
 
 def _inbox(env, who: str = "analyst") -> list[dict]:
@@ -76,15 +83,6 @@ def test_the_reporters_own_reply_from_the_tracker_notifies_nobody(env):
     assert _push(env, comments=[_comment("100", author_kind="reporter")]).status_code == 200
 
     assert _inbox(env) == []
-
-
-def test_a_report_without_a_ticket_key_is_named_by_its_number(env):
-    from app.services.issue_reply_notify import reply_payload
-
-    report = {**env["report"], "external_key": None}
-    payload = reply_payload(report, "isc_1")
-    assert payload["title"] == f"Support replied on #{report['number']} “Tables render raw”"
-    assert payload["event_key"] == "issue_comment:isc_1"
 
 
 def test_a_status_change_without_a_comment_notifies_nobody(env):
@@ -133,3 +131,42 @@ def test_a_failing_notification_never_fails_the_push(env, monkeypatch):
     r = _push(env, comments=[_comment("100")])
     assert r.status_code == 200 and r.json()["comments_added"] == 1
     assert _inbox(env) == []
+
+
+def test_one_ticket_twice_in_a_batch_is_one_item_titled_by_the_later_change(env):
+    first = _change(env, comments=[_comment("100")], status="open", updated_at=T0)
+    second = _change(
+        env, comments=[_comment("100"), _comment("101", created_at=T1)], status="awaiting_customer", updated_at=T1
+    )
+    assert _push_changes(env, [first, second]).status_code == 200
+
+    [item] = _inbox(env)
+    assert item["title"].startswith("Support is waiting for your reply on ")
+
+
+def _report(**over) -> dict:
+    return {"id": "iss_1", "number": 7, "title": "Tables render raw", "external_key": "AGNES-8", **over}
+
+
+def test_the_headline_follows_the_pushed_status_not_the_stored_one():
+    from app.services.issue_reply_notify import reply_payload
+
+    payload = reply_payload(_report(status="resolved"), status="awaiting_customer", external_comment_id="100")
+    assert payload["title"] == "Support is waiting for your reply on AGNES-8 “Tables render raw”"
+    assert payload["event_key"] == "issue_comment:iss_1:100"
+
+
+def test_a_report_without_a_ticket_key_is_named_by_its_number():
+    from app.services.issue_reply_notify import reply_payload
+
+    payload = reply_payload(_report(external_key=None), status="open", external_comment_id="100")
+    assert payload["title"] == "Support replied on #7 “Tables render raw”"
+
+
+def test_a_long_title_is_cut_inside_its_quotes():
+    from app.notifications import INBOX_TITLE_MAX
+    from app.services.issue_reply_notify import reply_payload
+
+    title = reply_payload(_report(title="word " * 80), status="open", external_comment_id="100")["title"]
+    assert len(title) <= INBOX_TITLE_MAX
+    assert title.endswith("\u2026”")

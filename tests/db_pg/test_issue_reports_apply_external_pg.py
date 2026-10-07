@@ -174,6 +174,39 @@ class TestComments:
         assert rows[0]["issue_owner_id"] == "u1"
         assert rows[0]["author_display_name"] == "Support Person (Agnes Support)"
 
+    def test_only_newly_inserted_support_comments_are_returned(self, repo, issue):
+        first = repo.apply_external_change(
+            issue["id"],
+            status="open",
+            external_category=None,
+            external_updated_at=T0,
+            comments=[_comment("1", kind="support"), _comment("2", kind="reporter")],
+        )
+        again = repo.apply_external_change(
+            issue["id"],
+            status="open",
+            external_category=None,
+            external_updated_at=T0 + timedelta(seconds=1),
+            comments=[_comment("1", kind="support"), _comment("2", kind="reporter"), _comment("3", kind="support")],
+        )
+        stale = repo.apply_external_change(
+            issue["id"],
+            status="open",
+            external_category=None,
+            external_updated_at=T0,
+            comments=[_comment("4", kind="support")],
+        )
+
+        assert first["new_support_comment_ids"] == ["1"]
+        assert again["new_support_comment_ids"] == ["3"]
+        assert stale["new_support_comment_ids"] == []
+
+    def test_an_unknown_issue_returns_no_support_comments(self, repo):
+        result = repo.apply_external_change(
+            "iss_missing", status="open", external_category=None, external_updated_at=T0, comments=[]
+        )
+        assert result["new_support_comment_ids"] == []
+
     def test_author_kind_is_taken_verbatim(self, repo, issue):
         """Never re-derived. The sender classifies identity-first."""
         repo.apply_external_change(

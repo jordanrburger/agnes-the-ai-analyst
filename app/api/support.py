@@ -494,7 +494,7 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
 
     repo = issue_reports_repo()
     applied = stale = unknown = conflicts = comments_added = attachments_added = attachments_removed = 0
-    support_replies: list[tuple[str, str]] = []
+    support_replies: dict[str, tuple[str, str]] = {}
     for change in changes:
         try:
             result = repo.apply_external_change(**change)
@@ -529,8 +529,8 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             applied += 1
             comments_added += result["comments_added"]
             attachments_added += result["attachments_added"]
-            if result["support_comment_ids"]:
-                support_replies.append((change["issue_id"], result["support_comment_ids"][-1]))
+            if result["new_support_comment_ids"]:
+                support_replies[change["issue_id"]] = (change["status"], result["new_support_comment_ids"][-1])
         elif result["reason"] == "unknown_issue":
             unknown += 1
         else:
