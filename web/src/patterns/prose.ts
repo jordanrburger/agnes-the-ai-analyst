@@ -14,8 +14,9 @@ export interface MdNode {
   position?: { start: { line: number } }
 }
 
-const ATX_HEADING = /^ {0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/
+const ATX_HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
+const CLOSING_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
 const CALLOUT_MARKER = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*\n?/i
 const WARN_KINDS = new Set(['WARNING', 'CAUTION', 'IMPORTANT'])
 
@@ -36,12 +37,19 @@ export function headingLabel(raw: string): string {
 }
 
 export function uniqueIds(): (text: string) => string {
-  const seen = new Map<string, number>()
+  const taken = new Set<string>()
+  const counters = new Map<string, number>()
   return (text) => {
     const base = headingSlug(text)
-    const count = seen.get(base) ?? 0
-    seen.set(base, count + 1)
-    return count === 0 ? base : `${base}-${count}`
+    let id = base
+    let count = counters.get(base) ?? 0
+    while (taken.has(id)) {
+      count += 1
+      id = `${base}-${count}`
+    }
+    counters.set(base, count)
+    taken.add(id)
+    return id
   }
 }
 
@@ -50,13 +58,14 @@ export function outlineOf(source: string): ProseHeading[] {
   const headings: ProseHeading[] = []
   let fence: string | null = null
   source.split('\n').forEach((line, index) => {
-    const marker = FENCE.exec(line)?.[1]
     if (fence) {
-      if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = null
+      const closing = CLOSING_FENCE.exec(line)?.[1]
+      if (closing && closing[0] === fence[0] && closing.length >= fence.length) fence = null
       return
     }
-    if (marker) {
-      fence = marker
+    const opening = FENCE.exec(line)?.[1]
+    if (opening) {
+      fence = opening
       return
     }
     const heading = ATX_HEADING.exec(line)

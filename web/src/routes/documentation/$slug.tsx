@@ -33,6 +33,7 @@ function DocumentationPageRoute() {
         eyebrow: `Documentation · ${doc.section}`,
         title: doc.title,
         subtitle: doc.summary,
+        back: { href: '/documentation', label: 'All documentation' },
       })}
       source={(doc) => doc.markdown}
       toc={false}

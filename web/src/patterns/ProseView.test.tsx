@@ -93,6 +93,39 @@ describe('ProseView — document', () => {
     }
   })
 
+  it('does not throw on a malformed percent escape in the URL hash', () => {
+    const scrolled: string[] = []
+    const original = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function () {
+      scrolled.push(this.id)
+    }
+    window.location.hash = '#chapter%'
+    try {
+      expect(() => view('## Chapter\n')).not.toThrow()
+      expect(screen.getByRole('heading', { level: 2, name: 'Chapter' })).toBeInTheDocument()
+      expect(scrolled).toEqual([])
+    } finally {
+      Element.prototype.scrollIntoView = original
+      window.location.hash = ''
+    }
+  })
+
+  it('gives every heading a unique id when a heading spells a generated suffix', () => {
+    view('## Setup\n\n## Setup-1\n\n## Setup\n')
+    const ids = screen.getAllByRole('heading', { level: 2 }).map((h) => h.id)
+    expect(ids).toEqual(['setup', 'setup-1', 'setup-2'])
+  })
+
+  it('keeps the outline and the rendered headings in step around an empty heading and a ```js line', () => {
+    view('## One\n\n##\n\n```\n```js\n## inside code\n```\n\n## Two\n', { toc: true })
+    const toc = screen.getByRole('navigation', { name: 'On this page' })
+    const targets = within(toc)
+      .getAllByRole('link')
+      .map((a) => a.getAttribute('href')?.slice(1))
+    expect(targets).toEqual(['one', 'two'])
+    for (const id of targets) expect(document.getElementById(id ?? '')).not.toBeNull()
+  })
+
   it('renders a table of contents of the h2 and h3 headings when asked', () => {
     view('## One\n\n### One A\n\n#### Deep\n\n## Two\n', { toc: true })
     const toc = screen.getByRole('navigation', { name: 'On this page' })

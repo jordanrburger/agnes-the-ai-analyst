@@ -83,6 +83,8 @@ describe('/documentation/{slug}', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Quickstart' })).toBeTruthy()
     expect(screen.getByText('Documentation · Getting started')).toBeTruthy()
     expect(screen.getByText('Quickstart summary.')).toBeTruthy()
+    const back = screen.getByText('All documentation', { selector: '.page-header__back' })
+    expect(back.closest('a')?.getAttribute('href')).toBe('/documentation')
     const install = screen.getByRole('heading', { level: 2, name: 'Install' })
     expect(install.id).toBe('install')
     expect(screen.getByText('agnes init').tagName).toBe('CODE')

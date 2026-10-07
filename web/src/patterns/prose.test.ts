@@ -40,6 +40,28 @@ describe('outlineOf', () => {
     expect(outline.map((h) => h.id)).toEqual(['out'])
   })
 
+  it('never hands out an id twice, even when a heading spells a generated suffix', () => {
+    const ids = outlineOf('## Setup\n\n## Setup-1\n\n## Setup\n\n## Setup\n').map((h) => h.id)
+    expect(ids).toEqual(['setup', 'setup-1', 'setup-2', 'setup-3'])
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it('closes a fence only on a fence line with nothing but whitespace after it', () => {
+    const outline = outlineOf('```\n```js\n## inside code\n```\n## Real\n')
+    expect(outline.map((h) => h.id)).toEqual(['real'])
+    expect(outlineOf('~~~\n~~~ \n## Out\n').map((h) => h.id)).toEqual(['out'])
+  })
+
+  it('lists an empty ATX heading the way the renderer does', () => {
+    const outline = outlineOf('##\n\n## \n\n## Next\n')
+    expect(outline.map((h) => [h.line, h.id, h.text])).toEqual([
+      [1, 'section', ''],
+      [3, 'section-1', ''],
+      [5, 'next', 'Next'],
+    ])
+    expect(outlineOf('#hashtag')).toEqual([])
+  })
+
   it('strips a closing run of hashes', () => {
     expect(outlineOf('## Heading ##\n')[0]?.text).toBe('Heading')
   })

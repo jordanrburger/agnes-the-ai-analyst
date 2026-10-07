@@ -122,9 +122,17 @@ function SiblingNav({ nav }: { nav: ProseNav }) {
   )
 }
 
+function hashTarget(hash: string): string {
+  try {
+    return decodeURIComponent(hash.slice(1))
+  } catch {
+    return ''
+  }
+}
+
 function ScrollToHash({ source }: { source: string }) {
   useEffect(() => {
-    const id = decodeURIComponent(window.location.hash.slice(1))
+    const id = hashTarget(window.location.hash)
     if (id) document.getElementById(id)?.scrollIntoView()
   }, [source])
   return null
@@ -135,7 +143,9 @@ const MIN_TOC_ENTRIES = 2
 function Prose({ source, toc }: { source: string; toc: boolean }) {
   const outline = useMemo(() => outlineOf(source), [source])
   const plugins = useMemo(() => [proseRemarkPlugin(outline)], [outline])
-  const tocEntries = outline.filter((entry) => entry.level === 2 || entry.level === 3)
+  const tocEntries = outline.filter(
+    (entry) => (entry.level === 2 || entry.level === 3) && entry.text !== '',
+  )
   return (
     <TooltipProvider>
       {toc && tocEntries.length >= MIN_TOC_ENTRIES && <Toc outline={tocEntries} />}
