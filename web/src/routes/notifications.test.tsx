@@ -25,10 +25,12 @@ type Item = {
   created_at: string
   read_at: string | null
   resolved_at: string | null
+  needs_you: boolean
 }
 
 const handlers = new Map<string, Handler>()
 const calls: { method: string; path: string; search: string }[] = []
+const synced: unknown[] = []
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -43,21 +45,35 @@ function item(id: string, title: string, extra: Partial<Item> = {}): Item {
     kind: 'artifact_mention',
     title,
     body: null,
-    url: null,
+    url: '/artifacts/a1',
     reason: 'You were mentioned',
     target_type: null,
     target_id: null,
     created_at: new Date().toISOString(),
     read_at: null,
     resolved_at: null,
+    needs_you: false,
     ...extra,
   }
 }
 
+const request = (id: string, title: string, extra: Partial<Item> = {}) =>
+  item(id, title, {
+    kind: 'artifact_access_request',
+    reason: 'You own this artifact',
+    url: '/artifacts/a1#access-requests',
+    needs_you: true,
+    ...extra,
+  })
+
 beforeEach(() => {
   handlers.clear()
   calls.length = 0
+  synced.length = 0
   document.body.innerHTML = ''
+  ;(window as unknown as { AgnesRailUnread: unknown }).AgnesRailUnread = {
+    sync: (counts: unknown) => synced.push(counts),
+  }
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
@@ -69,31 +85,22 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-function railRow(count: number) {
-  const row = document.createElement('a')
-  row.id = 'nav-notifications'
-  if (count) {
-    const badge = document.createElement('span')
-    badge.className = 'rail-i-attn'
-    badge.setAttribute('data-rail-badge', 'notifications')
-    badge.textContent = String(count)
-    row.appendChild(badge)
-  }
-  document.body.appendChild(row)
-  return row
-}
-
-function mount(pages: Item[][], unread: () => number) {
+function mount(needsYou: Item[], updatePages: Item[][]) {
   if (!handlers.has(`GET ${LIST}`))
     handlers.set(`GET ${LIST}`, (req) => {
-      const before = new URL(req.url).searchParams.get('before')
+      const params = new URL(req.url).searchParams
+      if (params.get('section') === 'needs_you') return json({ items: needsYou, next_cursor: null })
+      const before = params.get('before')
       const index = before ? Number(before) : 0
       return json({
-        items: pages[index] ?? [],
-        next_cursor: index + 1 < pages.length ? String(index + 1) : null,
+        items: updatePages[index] ?? [],
+        next_cursor: index + 1 < updatePages.length ? String(index + 1) : null,
       })
     })
-  handlers.set(`GET ${COUNT}`, () => json({ count: unread() }))
+  handlers.set(`GET ${COUNT}`, () =>
+    json({ count: 0, needs_you: needsYou.length, needs_you_new: 0, updates_unread: 0 }),
+  )
+  if (!handlers.has(`POST ${READ_ALL}`)) handlers.set(`POST ${READ_ALL}`, () => json({ marked: 0 }))
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -113,124 +120,140 @@ function mount(pages: Item[][], unread: () => number) {
   )
 }
 
+const posts = () => calls.filter((c) => c.method === 'POST').map((c) => c.path + c.search)
+
 describe('NotificationsPage', () => {
-  it('says the inbox needs Postgres and offers no mark-all when the API answers the typed 501', async () => {
+  it('says the inbox needs Postgres when the API answers the typed 501', async () => {
     handlers.set(`GET ${LIST}`, () =>
-      json(
-        { error: 'requires_postgres_backend', detail: 'notifications inbox requires Postgres' },
-        501,
-      ),
+      json({ error: 'requires_postgres_backend', detail: 'needs Postgres' }, 501),
     )
-    mount([], () => 0)
+    mount([], [])
     expect(
-      await screen.findByText(
-        'Notifications are not available on this instance: they need the Postgres app-state backend.',
-      ),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Mark all as read' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Mark all as read' })).not.toBeInTheDocument()
+      (
+        await screen.findAllByText(
+          'Notifications are not available on this instance: they need the Postgres app-state backend.',
+        )
+      ).length,
+    ).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: 'Mark updates as read' })).not.toBeInTheDocument()
   })
 
-  it('lists items with their reason and an empty state', async () => {
-    mount([[item('n1', 'Jana mentioned you in “Q3 plan”', { body: 'Two replies' })]], () => 1)
-    expect(await screen.findByRole('heading', { name: 'Notifications' })).toBeInTheDocument()
-    expect(await screen.findByText('Jana mentioned you in “Q3 plan”')).toBeInTheDocument()
-    expect(screen.getByText('Two replies')).toBeInTheDocument()
-    expect(screen.getByText('You were mentioned')).toBeInTheDocument()
-    expect(screen.getByText('Unread:')).toBeInTheDocument()
-  })
-
-  it('shows an empty state', async () => {
-    mount([[]], () => 0)
-    expect(await screen.findByText(/No notifications yet/)).toBeInTheDocument()
-  })
-
-  it('marks one read and updates the rail badge', async () => {
-    let unread = 2
-    const row = railRow(2)
-    handlers.set('POST /api/notifications/n1/read', () => {
-      unread = 1
-      return json({ id: 'n1', read: true })
-    })
+  it('puts work that needs you first, with its type and a verb, and updates below', async () => {
     mount(
-      [[item('n1', 'First'), item('n2', 'Second', { read_at: '2026-10-01T00:00:00Z' })]],
-      () => unread,
+      [request('r1', 'Anna Krejčí requests access to “Churn drivers”')],
+      [[item('m1', 'Jana mentioned you in “Q3 plan”', { read_at: '2026-10-07T08:00:00Z' })]],
     )
-    await userEvent.click(await screen.findByRole('button', { name: 'Mark as read' }))
-    await waitFor(() => expect(row.querySelector('.rail-i-attn')?.textContent).toBe('1'))
-    expect(row.getAttribute('aria-label')).toBe('Notifications — 1 unread')
-    expect(screen.queryByRole('button', { name: 'Mark as read' })).not.toBeInTheDocument()
+    const sectionOf = (el: HTMLElement) =>
+      el.closest('section.index-section')?.querySelector('h2')?.textContent
+    const request_ = await screen.findByText('Anna Krejčí requests access to “Churn drivers”')
+    expect(sectionOf(request_)).toBe('Needs you')
+    expect(screen.getByText('Access request')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', {
+        name: 'Review request: Anna Krejčí requests access to “Churn drivers”',
+      }),
+    ).toBeInTheDocument()
+    const mention = await screen.findByText('Jana mentioned you in “Q3 plan”')
+    expect(sectionOf(mention)).toBe('Updates')
+    expect(screen.getByText('Today')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'View: Jana mentioned you in “Q3 plan”' }),
+    ).toBeInTheDocument()
   })
 
-  it('shows a handled item as handled, not unread, and offers no mark as read', async () => {
+  it('records that you looked at new work, but keeps it marked new during the visit', async () => {
+    mount([request('r1', 'Lucie wants access')], [[]])
+    await screen.findByText('Lucie wants access')
+    await waitFor(() => expect(posts()).toContain(`${READ_ALL}?section=needs_you`))
+    expect(screen.getByText('New')).toBeInTheDocument()
+    await waitFor(() => expect(synced.length).toBeGreaterThan(0))
+  })
+
+  it('does not record a look when nothing that needs you is new', async () => {
+    mount([request('r1', 'Lucie wants access', { read_at: '2026-10-07T08:00:00Z' })], [[]])
+    await screen.findByText('Lucie wants access')
+    expect(screen.queryByText('New')).not.toBeInTheDocument()
+    expect(posts()).toEqual([])
+  })
+
+  it('groups admin queues apart from your own work', async () => {
     mount(
       [
+        item('q1', '6 submissions need review before publishing', {
+          kind: 'admin_queue',
+          reason: 'You are an admin on this instance',
+          url: '/admin/store/submissions',
+          needs_you: true,
+          read_at: '2026-10-07T08:00:00Z',
+        }),
+        request('r1', 'Lucie wants access', { read_at: '2026-10-07T08:00:00Z' }),
+      ],
+      [[]],
+    )
+    expect(await screen.findByText('Admin queues')).toBeInTheDocument()
+    expect(screen.getByText('Your work')).toBeInTheDocument()
+    expect(screen.queryByText('You are an admin on this instance')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Review: 6 submissions need review before publishing' }),
+    ).toBeInTheDocument()
+  })
+
+  it('shows handled work as handled among the updates', async () => {
+    mount(
+      [],
+      [
         [
-          item('n1', 'Jana requests access to “Q3 plan”', {
-            reason: 'You own this artifact',
-            resolved_at: '2026-10-01T00:00:00Z',
+          request('r2', 'Petr wanted access', {
+            needs_you: false,
+            resolved_at: '2026-10-06T00:00:00Z',
           }),
         ],
       ],
-      () => 0,
     )
-    expect(await screen.findByText('Jana requests access to “Q3 plan”')).toBeInTheDocument()
+    expect(await screen.findByText('Petr wanted access')).toBeInTheDocument()
     expect(screen.getByText('Handled')).toBeInTheDocument()
-    expect(screen.getByText('You own this artifact')).toBeInTheDocument()
-    expect(screen.queryByText('Unread:')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Mark as read' })).not.toBeInTheDocument()
+    expect(screen.getByText('Nothing needs you right now.')).toBeInTheDocument()
+  })
+
+  it('marks updates as read without touching work that needs you, and says so', async () => {
+    const appToast = vi.fn()
+    vi.stubGlobal('appToast', appToast)
+    handlers.set(`POST ${READ_ALL}`, () => json({ marked: 3 }))
+    mount([], [[item('m1', 'First')]])
+    await screen.findByText('First')
+    await userEvent.click(screen.getByRole('button', { name: 'Mark updates as read' }))
+    await waitFor(() => expect(posts()).toContain(`${READ_ALL}?section=updates`))
+    await waitFor(() =>
+      expect(appToast).toHaveBeenCalledWith({ msg: 'Marked 3 updates as read', kind: 'success' }),
+    )
   })
 
   it('opens an item by marking it read first, never by a mutating GET', async () => {
     const assign = vi.fn()
     vi.stubGlobal('location', { ...window.location, assign })
     handlers.set('POST /api/notifications/n1/read', () => json({ id: 'n1', read: true }))
-    mount([[item('n1', 'Access request', { url: '/artifacts/a1#access-requests' })]], () => 0)
-    await userEvent.click(await screen.findByRole('button', { name: 'Open' }))
+    mount([], [[item('n1', 'Access request', { url: '/artifacts/a1#access-requests' })]])
+    await userEvent.click(await screen.findByRole('button', { name: 'View: Access request' }))
     await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/a1#access-requests'))
-    expect(calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual([
-      '/api/notifications/n1/read',
-    ])
+    expect(posts()).toEqual(['/api/notifications/n1/read'])
   })
 
-  it('marks all as read and clears the badge', async () => {
-    let unread = 3
-    const row = railRow(3)
-    handlers.set(`POST ${READ_ALL}`, () => {
-      unread = 0
-      return json({ marked: 3 })
-    })
-    mount([[item('n1', 'First')]], () => unread)
-    await userEvent.click(await screen.findByRole('button', { name: 'Mark all as read' }))
-    await waitFor(() => expect(row.querySelector('.rail-i-attn')).toBeNull())
-    expect(row.getAttribute('aria-label')).toBe('Notifications')
-  })
-
-  it('loads the next page with the cursor', async () => {
-    mount([[item('n1', 'Newest')], [item('n2', 'Older')]], () => 0)
+  it('loads older updates with the cursor', async () => {
+    mount([], [[item('n1', 'Newest')], [item('n2', 'Older')]])
     expect(await screen.findByText('Newest')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
     expect(await screen.findByText('Older')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
-    expect(calls.filter((c) => c.path === LIST).map((c) => c.search)).toEqual([
-      '?limit=50',
-      '?limit=50&before=1',
-    ])
+    expect(
+      calls.filter((c) => c.path === LIST && c.search.includes('updates')).map((c) => c.search),
+    ).toEqual(['?limit=50&section=updates', '?limit=50&section=updates&before=1'])
   })
 
-  it('re-syncs the rail badge when the tab becomes visible again', async () => {
-    let unread = 4
-    const row = railRow(4)
-    mount([[item('n1', 'First')]], () => unread)
+  it('re-syncs the bell when the tab becomes visible again', async () => {
+    mount([], [[item('n1', 'First')]])
     expect(await screen.findByText('First')).toBeInTheDocument()
-    unread = 0
+    synced.length = 0
     document.dispatchEvent(new Event('visibilitychange'))
-    await waitFor(() => expect(row.querySelector('.rail-i-attn')).toBeNull())
-    unread = 2
-    window.dispatchEvent(new Event('pageshow'))
-    await waitFor(() => expect(row.querySelector('.rail-i-attn')?.textContent).toBe('2'))
-    unread = 12
-    window.dispatchEvent(new Event('focus'))
-    await waitFor(() => expect(row.querySelector('.rail-i-attn')?.textContent).toBe('9+'))
+    await waitFor(() => expect(synced.length).toBeGreaterThan(0))
   })
 })

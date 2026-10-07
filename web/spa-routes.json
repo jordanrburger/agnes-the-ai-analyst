@@ -252,7 +252,8 @@
       "title": "Notifications",
       "chrome": "app",
       "admin": false,
-      "private": true
+      "private": true,
+      "stylesheets": ["css/filter_toolbar.css"]
     },
     {
       "path": "/me/memories",

@@ -81,6 +81,7 @@ def test_list_returns_only_the_callers_items_with_a_reason(env):
         "created_at",
         "read_at",
         "resolved_at",
+        "needs_you",
     }
 
 
@@ -106,14 +107,14 @@ def test_limit_is_capped_and_a_bad_cursor_is_refused(env):
 def test_unread_count_mark_read_and_read_all(env):
     _seed(env, env["analyst"], 3)
     c, h = env["c"], env["analyst_h"]
-    assert c.get(f"{_BASE}/unread-count", headers=h).json() == {"count": 3}
+    assert c.get(f"{_BASE}/unread-count", headers=h).json()["count"] == 3
     first = c.get(_BASE, headers=h).json()["items"][0]["id"]
     assert c.post(f"{_BASE}/{first}/read", headers=h).json() == {"id": first, "read": True}
     assert c.post(f"{_BASE}/{first}/read", headers=h).status_code == 200
-    assert c.get(f"{_BASE}/unread-count", headers=h).json() == {"count": 2}
+    assert c.get(f"{_BASE}/unread-count", headers=h).json()["count"] == 2
     assert [i["id"] for i in c.get(_BASE, params={"unread": "true"}, headers=h).json()["items"]].count(first) == 0
     assert c.post(f"{_BASE}/read-all", headers=h).json() == {"marked": 2}
-    assert c.get(f"{_BASE}/unread-count", headers=h).json() == {"count": 0}
+    assert c.get(f"{_BASE}/unread-count", headers=h).json()["count"] == 0
 
 
 def test_another_users_item_is_404(env):
@@ -279,5 +280,64 @@ def test_a_handled_item_is_listed_with_resolved_at_and_not_counted_unread(env):
     items = {i["title"]: i for i in c.get(_BASE, headers=h).json()["items"]}
     assert items["Item 0"]["resolved_at"] is not None and items["Item 0"]["read_at"] is None
     assert items["Item 1"]["resolved_at"] is None
-    assert c.get(f"{_BASE}/unread-count", headers=h).json() == {"count": 1}
+    assert c.get(f"{_BASE}/unread-count", headers=h).json()["count"] == 1
     assert [i["title"] for i in c.get(_BASE, params={"unread": "true"}, headers=h).json()["items"]] == ["Item 1"]
+
+
+def _add(env, user, kind, key, **kw):
+    env["repo"].add(user_id=user["id"], kind=kind, title=key, event_key=key, **kw)
+
+
+def test_work_waiting_on_you_is_its_own_section_and_stays_there_once_read(env):
+    c, h = env["c"], env["analyst_h"]
+    _add(env, env["analyst"], "artifact_access_request", "request")
+    _add(env, env["analyst"], "artifact_mention", "mention")
+    _add(env, env["analyst"], "artifact_access_request", "decided")
+    env["repo"].resolve("decided")
+
+    def titles(section):
+        return [i["title"] for i in c.get(_BASE, params={"section": section}, headers=h).json()["items"]]
+
+    assert titles("needs_you") == ["request"]
+    assert sorted(titles("updates")) == ["decided", "mention"]
+    items = {i["title"]: i for i in c.get(_BASE, headers=h).json()["items"]}
+    assert items["request"]["needs_you"] is True
+    assert items["mention"]["needs_you"] is False and items["decided"]["needs_you"] is False
+    request_id = items["request"]["id"]
+    c.post(f"{_BASE}/{request_id}/read", headers=h)
+    assert titles("needs_you") == ["request"]
+
+
+def test_the_bell_counts_say_what_waits_on_you_and_what_is_new(env):
+    c, h = env["c"], env["analyst_h"]
+    _add(env, env["analyst"], "artifact_access_request", "r1")
+    _add(env, env["analyst"], "admin_queue", "q1")
+    _add(env, env["analyst"], "artifact_mention", "m1")
+    assert c.get(f"{_BASE}/unread-count", headers=h).json() == {
+        "count": 3,
+        "needs_you": 2,
+        "needs_you_new": 2,
+        "updates_unread": 1,
+    }
+    c.post(f"{_BASE}/read-all", params={"section": "needs_you"}, headers=h)
+    assert c.get(f"{_BASE}/unread-count", headers=h).json() == {
+        "count": 1,
+        "needs_you": 2,
+        "needs_you_new": 0,
+        "updates_unread": 1,
+    }
+
+
+def test_marking_updates_read_leaves_new_work_alone(env):
+    c, h = env["c"], env["analyst_h"]
+    _add(env, env["analyst"], "artifact_access_request", "r1")
+    _add(env, env["analyst"], "artifact_mention", "m1")
+    assert c.post(f"{_BASE}/read-all", params={"section": "updates"}, headers=h).json() == {"marked": 1}
+    counts = c.get(f"{_BASE}/unread-count", headers=h).json()
+    assert counts["needs_you_new"] == 1 and counts["updates_unread"] == 0
+
+
+def test_an_unknown_section_is_refused(env):
+    c, h = env["c"], env["analyst_h"]
+    assert c.get(_BASE, params={"section": "inbox"}, headers=h).status_code == 422
+    assert c.post(f"{_BASE}/read-all", params={"section": "inbox"}, headers=h).status_code == 422

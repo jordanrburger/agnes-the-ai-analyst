@@ -23,17 +23,26 @@ def notifications_list(
     unread: bool = typer.Option(False, "--unread", help="Only unread notifications"),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="Max notifications"),
     before: str = typer.Option(None, "--before", help="Cursor printed by the previous page"),
+    needs_you: bool = typer.Option(False, "--needs-you", help="Only work still waiting on you"),
+    updates: bool = typer.Option(False, "--updates", help="Only notifications that ask nothing of you"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
     """List your notifications, newest first.
 
-    Server-only: the inbox is server app-state and is never pulled locally.
+    Items marked ``!`` still need you: reading them does not change that, only
+    handling the work does. Server-only: the inbox is server app-state and is
+    never pulled locally.
     """
+    if needs_you and updates:
+        typer.echo("Choose one of --needs-you or --updates.", err=True)
+        raise typer.Exit(2)
     params: dict[str, object] = {"limit": limit}
     if unread:
         params["unread"] = "true"
     if before:
         params["before"] = before
+    if needs_you or updates:
+        params["section"] = "needs_you" if needs_you else "updates"
     resp = api_get("/api/notifications", params=params)
     if resp.status_code != 200:
         _fail(resp)
@@ -47,7 +56,7 @@ def notifications_list(
         typer.echo("source: server")
         return
     for item in items:
-        mark = " " if item.get("read_at") or item.get("resolved_at") else "*"
+        mark = "!" if item.get("needs_you") else " " if item.get("read_at") or item.get("resolved_at") else "*"
         handled = "  (handled)" if item.get("resolved_at") else ""
         typer.echo(f"{mark} {item['id']}  {str(item.get('created_at', ''))[:16]}  {item.get('title', '')}{handled}")
         typer.echo(f"    {item.get('reason', '')}")

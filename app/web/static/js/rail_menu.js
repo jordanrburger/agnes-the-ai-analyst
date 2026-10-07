@@ -622,30 +622,58 @@
 
   var UNREAD_REFRESH_MS = 60000;
 
-  function syncUnreadBadge(count, doc) {
+  function bellLabel(c) {
+    var parts = [];
+    if (c.needs_you > 0) {
+      parts.push(c.needs_you + " need you");
+      if (c.needs_you_new > 0) parts.push(c.needs_you_new + " new");
+    }
+    if (c.updates_unread > 0) parts.push(c.updates_unread + (c.updates_unread === 1 ? " unread update" : " unread updates"));
+    return parts.length ? "Notifications — " + parts.join(", ") : "Notifications";
+  }
+
+  function marker(row, doc, attr, className) {
+    var el = row.querySelector("[" + attr + '="notifications"]');
+    if (!el) {
+      el = doc.createElement("span");
+      el.setAttribute(attr, "notifications");
+      el.setAttribute("aria-hidden", "true");
+      row.appendChild(el);
+    }
+    el.className = className;
+    return el;
+  }
+
+  function syncUnreadBadge(counts, doc) {
+    var c = {
+      needs_you: counts.needs_you || 0,
+      needs_you_new: counts.needs_you_new || 0,
+      updates_unread: counts.updates_unread || 0,
+    };
+    var news = c.needs_you_new > 0 || c.updates_unread > 0;
     var menu = doc.getElementById("rail-collapse-toggle");
     if (menu) {
-      menu.classList.toggle("has-unread", count > 0);
+      menu.classList.toggle("has-unread", news);
       if (menu.getAttribute("aria-expanded") !== "true") {
-        menu.setAttribute("aria-label", count > 0 ? "Menu — unread notifications" : "Menu");
+        menu.setAttribute("aria-label", news ? "Menu — new notifications" : "Menu");
       }
     }
     var row = doc.getElementById("nav-notifications");
     if (!row) return;
-    row.setAttribute("aria-label", count > 0 ? "Notifications — " + count + " unread" : "Notifications");
-    var badge = row.querySelector('[data-rail-badge="notifications"]');
-    if (count <= 0) {
-      if (badge) badge.remove();
-      return;
+    row.setAttribute("aria-label", bellLabel(c));
+    if (c.needs_you > 0) {
+      var badge = marker(row, doc, "data-rail-badge", c.needs_you_new > 0 ? "rail-i-attn" : "rail-i-attn is-quiet");
+      badge.textContent = c.needs_you < 10 ? String(c.needs_you) : "9+";
+    } else {
+      var oldBadge = row.querySelector('[data-rail-badge="notifications"]');
+      if (oldBadge) oldBadge.remove();
     }
-    if (!badge) {
-      badge = doc.createElement("span");
-      badge.className = "rail-i-attn";
-      badge.setAttribute("data-rail-badge", "notifications");
-      badge.setAttribute("aria-hidden", "true");
-      row.appendChild(badge);
+    if (c.updates_unread > 0) {
+      marker(row, doc, "data-rail-dot", "rail-i-dot");
+    } else {
+      var oldDot = row.querySelector('[data-rail-dot="notifications"]');
+      if (oldDot) oldDot.remove();
     }
-    badge.textContent = count < 10 ? String(count) : "9+";
   }
 
   function wireUnreadRefresh(win, doc) {
@@ -657,7 +685,7 @@
       win.fetch("/api/notifications/unread-count", { credentials: "same-origin", headers: { Accept: "application/json" } })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (body) {
-          if (body && typeof body.count === "number") syncUnreadBadge(body.count, doc);
+          if (body && typeof body.needs_you === "number") syncUnreadBadge(body, doc);
         })
         .catch(function () {})
         .then(function () { inFlight = false; });
@@ -668,7 +696,7 @@
     win.setInterval(refresh, UNREAD_REFRESH_MS);
   }
 
-  window.AgnesRailUnread = { sync: syncUnreadBadge, wire: wireUnreadRefresh };
+  window.AgnesRailUnread = { sync: syncUnreadBadge, wire: wireUnreadRefresh, label: bellLabel };
 
   function start() {
     init();

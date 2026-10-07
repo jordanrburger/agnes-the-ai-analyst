@@ -2536,6 +2536,18 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         box-shadow: 0 0 0 2px var(--ds-surface);
     }
 
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell .rail-i-dot,
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell .rail-i-dot {
+        position: absolute;
+        bottom: -2px;
+        right: -2px;
+        width: 8px;
+        height: 8px;
+        border-radius: var(--ds-radius-pill);
+        background: var(--ds-primary);
+        box-shadow: 0 0 0 2px var(--ds-surface);
+    }
+
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-help-trigger {
         max-width: none;
         width: 26px;
@@ -3161,6 +3173,20 @@ html[data-ui-layout="rail"] .rail-i-attn {
     line-height: 18px;
     text-align: center;
     font-variant-numeric: tabular-nums;
+}
+
+html[data-ui-layout="rail"] .rail-i-attn.is-quiet {
+    background: var(--ds-surface-sunken);
+    color: var(--ds-text-secondary);
+}
+
+html[data-ui-layout="rail"] .rail-i-dot {
+    flex: 0 0 auto;
+    width: 8px;
+    height: 8px;
+    margin-left: 6px;
+    border-radius: var(--ds-radius-pill);
+    background: var(--ds-primary);
 }
 
 /* Collapsed to the 56px glyph strip the label is hidden and this is NOT — it

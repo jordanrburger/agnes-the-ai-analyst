@@ -54,6 +54,17 @@ _REASONS: dict[str, str] = {
     "issue_support_reply": "You reported this issue",
     "admin_queue": "You are an admin on this instance",
 }
+NEEDS_YOU_KINDS: frozenset[str] = frozenset(
+    {
+        "admin_queue",
+        "artifact_access_request",
+        "agent_schedule_attention",
+        "artifact_expiry",
+        "artifact_code_review",
+    }
+)
+NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")
+_EMPTY_BELL = {"unread": 0, "needs_you": 0, "needs_you_new": 0, "updates_unread": 0}
 _WALLET_KIND_PREFIXES = ("access.", "purchase.", "wallet.", "allowance.", "merchant.")
 _DEFAULT_REASON = "Agnes sent this to you"
 
@@ -162,6 +173,36 @@ def record_in_inbox(user: str, payload: dict) -> None:
         from app.observability.metrics import record_notification_inbox_failure
 
         record_notification_inbox_failure(envelope["kind"])
+
+
+def needs_you(row: dict[str, Any]) -> bool:
+    return row.get("kind") in NEEDS_YOU_KINDS and row.get("resolved_at") is None
+
+
+def bell_counts(user_id: str) -> dict[str, int]:
+    try:
+        from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+        try:
+            repo = notifications_inbox_repo()
+        except RequiresPostgresBackend:
+            return dict(_EMPTY_BELL)
+        return repo.counts(user_id, sorted(NEEDS_YOU_KINDS))
+    except Exception:
+        logger.warning("notification bell counts failed for %s", user_id, exc_info=True)
+        return dict(_EMPTY_BELL)
+
+
+def bell_label(counts: dict[str, int]) -> str:
+    parts = []
+    if counts.get("needs_you"):
+        parts.append(f"{counts['needs_you']} need you")
+        if counts.get("needs_you_new"):
+            parts.append(f"{counts['needs_you_new']} new")
+    if counts.get("updates_unread"):
+        noun = "update" if counts["updates_unread"] == 1 else "updates"
+        parts.append(f"{counts['updates_unread']} unread {noun}")
+    return "Notifications — " + ", ".join(parts) if parts else "Notifications"
 
 
 def admin_recipients() -> list[dict[str, Any]]:

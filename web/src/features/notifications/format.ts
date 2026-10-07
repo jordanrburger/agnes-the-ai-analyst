@@ -12,6 +12,16 @@ export function relativeTime(iso: string, now: Date = new Date()): string {
   return then.toLocaleDateString('en', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
-export function badgeText(count: number): string {
-  return count < 10 ? String(count) : '9+'
+export type DayGroup = 'Today' | 'Yesterday' | 'Earlier this week' | 'Earlier'
+
+export const DAY_GROUPS: DayGroup[] = ['Today', 'Yesterday', 'Earlier this week', 'Earlier']
+
+export function dayGroup(iso: string, now: Date = new Date()): DayGroup {
+  const then = new Date(iso)
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const dayMs = 24 * 60 * 60 * 1000
+  if (then.getTime() >= startOfToday) return 'Today'
+  if (then.getTime() >= startOfToday - dayMs) return 'Yesterday'
+  if (then.getTime() >= startOfToday - 6 * dayMs) return 'Earlier this week'
+  return 'Earlier'
 }

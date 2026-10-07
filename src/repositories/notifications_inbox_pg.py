@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
@@ -8,6 +9,15 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 _COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, created_at, read_at, resolved_at"
+
+_NEEDS_YOU = "(kind = ANY(CAST(:nyk AS text[])) AND resolved_at IS NULL)"
+_SECTIONS = {"needs_you": _NEEDS_YOU, "updates": f"NOT {_NEEDS_YOU}"}
+
+
+def _section_clause(section: str) -> str:
+    if section not in _SECTIONS:
+        raise ValueError(f"unknown notification section: {section}")
+    return _SECTIONS[section]
 
 
 class NotificationsInboxPgRepository:
@@ -121,11 +131,15 @@ class NotificationsInboxPgRepository:
         unread_only: bool = False,
         limit: int = 50,
         before: tuple[datetime, str] | None = None,
+        section: str | None = None,
+        needs_you_kinds: Sequence[str] = (),
     ) -> list[dict[str, Any]]:
         clauses = ["user_id = :uid"]
-        params: dict[str, Any] = {"uid": user_id, "limit": limit}
+        params: dict[str, Any] = {"uid": user_id, "limit": limit, "nyk": list(needs_you_kinds)}
         if unread_only:
             clauses.append("read_at IS NULL AND resolved_at IS NULL")
+        if section is not None:
+            clauses.append(_section_clause(section))
         if before is not None:
             clauses.append("(created_at, id) < (:before_at, :before_id)")
             params["before_at"], params["before_id"] = before
@@ -149,6 +163,26 @@ class NotificationsInboxPgRepository:
                 or 0
             )
 
+    def counts(self, user_id: str, needs_you_kinds: Sequence[str]) -> dict[str, int]:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT "
+                        f"count(*) FILTER (WHERE read_at IS NULL AND resolved_at IS NULL) AS unread, "
+                        f"count(*) FILTER (WHERE {_NEEDS_YOU}) AS needs_you, "
+                        f"count(*) FILTER (WHERE {_NEEDS_YOU} AND read_at IS NULL) AS needs_you_new, "
+                        f"count(*) FILTER (WHERE NOT ({_NEEDS_YOU}) AND read_at IS NULL AND resolved_at IS NULL) "
+                        f"AS updates_unread "
+                        f"FROM notifications WHERE user_id = :uid"
+                    ),
+                    {"uid": user_id, "nyk": list(needs_you_kinds)},
+                )
+                .mappings()
+                .one()
+            )
+        return {key: int(row[key] or 0) for key in ("unread", "needs_you", "needs_you_new", "updates_unread")}
+
     def mark_read(self, user_id: str, notification_id: str) -> bool:
         with self._engine.begin() as conn:
             row = conn.execute(
@@ -160,14 +194,14 @@ class NotificationsInboxPgRepository:
             ).first()
             return row is not None
 
-    def mark_all_read(self, user_id: str) -> int:
+    def mark_all_read(self, user_id: str, *, section: str | None = None, needs_you_kinds: Sequence[str] = ()) -> int:
+        where = "user_id = :uid AND read_at IS NULL AND resolved_at IS NULL AND created_at <= now()"
+        if section is not None:
+            where += f" AND {_section_clause(section)}"
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.text(
-                    "UPDATE notifications SET read_at = now() "
-                    "WHERE user_id = :uid AND read_at IS NULL AND resolved_at IS NULL AND created_at <= now()"
-                ),
-                {"uid": user_id},
+                sa.text(f"UPDATE notifications SET read_at = now() WHERE {where}"),
+                {"uid": user_id, "nyk": list(needs_you_kinds)},
             )
             return int(result.rowcount or 0)
 

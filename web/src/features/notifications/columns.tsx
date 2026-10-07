@@ -2,6 +2,7 @@ import { Badge } from '@keboola/design'
 import type { Column } from '../../patterns'
 import type { NotificationItem } from './api'
 import { relativeTime } from './format'
+import { kindStyle } from './kinds'
 
 export function isHandled(item: NotificationItem): boolean {
   return Boolean(item.resolved_at)
@@ -11,59 +12,89 @@ export function isUnread(item: NotificationItem): boolean {
   return !item.read_at && !isHandled(item)
 }
 
-function ItemCell({ item }: { item: NotificationItem }) {
-  const unread = isUnread(item)
+export interface CellState {
+  isNew: (item: NotificationItem) => boolean
+}
+
+function NotificationCell({ item, state }: { item: NotificationItem; state: CellState }) {
+  const { label, Icon } = kindStyle(item.kind)
+  const isNew = state.isNew(item)
   const handled = isHandled(item)
+  const showReason = item.kind !== 'admin_queue'
   return (
-    <div className="tw:flex tw:flex-col tw:gap-1">
-      <span
-        className={
-          unread
-            ? 'tw:text-sm tw:font-semibold tw:text-foreground'
-            : 'tw:text-sm tw:text-muted-foreground'
-        }
-      >
-        {unread && <span className="tw:sr-only">Unread: </span>}
-        {item.title}
-        {handled && (
-          <>
-            {' '}
-            <Badge variant="pill" color="gray-inverse">
+    <div className="tw:flex tw:items-start tw:gap-3">
+      <span className="tw:mt-0.5 tw:flex tw:size-8 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:bg-muted tw:text-muted-foreground">
+        <Icon className="tw:size-4" aria-hidden />
+      </span>
+      <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-0.5">
+        <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-xs tw:font-medium tw:uppercase tw:tracking-wide tw:text-muted-foreground">
+          {label}
+          {isNew && (
+            <Badge variant="pill" color="blue-inverse">
+              New
+            </Badge>
+          )}
+          {handled && (
+            <Badge variant="pill" color="green-inverse">
               Handled
             </Badge>
-          </>
-        )}
-      </span>
-      {item.body && (
+          )}
+        </span>
         <span
           className={
-            handled ? 'tw:text-sm tw:text-muted-foreground' : 'tw:text-sm tw:text-foreground'
+            isNew
+              ? 'tw:text-sm tw:font-semibold tw:text-foreground'
+              : handled
+                ? 'tw:text-sm tw:text-muted-foreground'
+                : 'tw:text-sm tw:text-foreground'
           }
         >
-          {item.body}
+          {item.title}
         </span>
-      )}
-      <span className="tw:text-xs tw:text-muted-foreground">{item.reason}</span>
+        {item.body && <span className="tw:text-sm tw:text-muted-foreground">{item.body}</span>}
+        {showReason && <span className="tw:text-xs tw:text-muted-foreground">{item.reason}</span>}
+      </div>
     </div>
   )
 }
 
-export function notificationColumns(now: Date): Column<NotificationItem>[] {
+function When({ item, now }: { item: NotificationItem; now: Date }) {
+  return (
+    <time
+      className="tw:text-xs tw:text-muted-foreground"
+      dateTime={item.created_at}
+      title={new Date(item.created_at).toLocaleString()}
+    >
+      {relativeTime(item.created_at, now)}
+    </time>
+  )
+}
+
+export function notificationColumns(now: Date, state: CellState): Column<NotificationItem>[] {
   return [
     {
       id: 'item',
       header: 'Notification',
-      cell: (item) => <ItemCell item={item} />,
+      cell: (item) => <NotificationCell item={item} state={state} />,
     },
     {
       id: 'when',
       header: 'When',
-      cell: (item) => (
-        <time className="tw:text-xs tw:text-muted-foreground" dateTime={item.created_at}>
-          {relativeTime(item.created_at, now)}
-        </time>
-      ),
+      cell: (item) => <When item={item} now={now} />,
       col: { width: '9rem' },
     },
   ]
+}
+
+export function notificationCard(now: Date, state: CellState) {
+  return function NotificationCard(item: NotificationItem) {
+    return (
+      <div className="tw:flex tw:flex-col tw:gap-2">
+        <NotificationCell item={item} state={state} />
+        <span className="tw:pl-11">
+          <When item={item} now={now} />
+        </span>
+      </div>
+    )
+  }
 }

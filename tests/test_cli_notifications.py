@@ -116,3 +116,25 @@ def test_list_marks_a_handled_item_and_never_as_unread(monkeypatch):
     assert result.exit_code == 0, result.output
     line = next(ln for ln in result.output.splitlines() if "n1" in ln)
     assert line.startswith("  n1") and line.endswith("(handled)")
+
+
+def test_list_marks_work_that_needs_you_and_can_show_only_that(calls, monkeypatch):
+    waiting = {**_ITEM, "id": "n2", "needs_you": True, "read_at": "2026-10-07T09:00:00+00:00"}
+    seen: list[dict] = []
+
+    def fake_get(path, **kw):
+        seen.append(kw.get("params") or {})
+        return _resp(200, {"items": [waiting], "next_cursor": None})
+
+    monkeypatch.setattr(mod, "api_get", fake_get)
+    result = runner.invoke(app, ["notifications", "list", "--needs-you"])
+    assert result.exit_code == 0, result.output
+    assert seen[-1]["section"] == "needs_you"
+    assert any(line.startswith("! n2") for line in result.output.splitlines())
+    runner.invoke(app, ["notifications", "list", "--updates"])
+    assert seen[-1]["section"] == "updates"
+
+
+def test_list_refuses_both_sections_at_once(calls):
+    result = runner.invoke(app, ["notifications", "list", "--needs-you", "--updates"])
+    assert result.exit_code == 2

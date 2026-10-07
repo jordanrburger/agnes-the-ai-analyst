@@ -7303,7 +7303,9 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True, title="List Your Notifications")
-    async def notifications_list(unread: bool = False, limit: int = 50, before: str | None = None) -> dict:
+    async def notifications_list(
+        unread: bool = False, limit: int = 50, before: str | None = None, section: str | None = None
+    ) -> dict:
         """List your own notification inbox, newest first.
 
         Each item says what happened (``title``, ``body``), why you got it
@@ -7313,16 +7315,19 @@ def register_foundation_tools(
         ``target_type="artifact_access_request"``). Reading an item resolves
         nothing; mark it read with ``notification_mark_read``. ``resolved_at``
         is set once the work behind it was handled, by you or someone else:
-        there is nothing left to do for that item.
+        there is nothing left to do for that item. ``needs_you`` is true while
+        the item still asks you to do something; start there.
 
         Args:
             unread: Only unread items that are not yet handled.
             limit:  At most this many items (1-200).
             before: The ``next_cursor`` of the previous page, to read older items.
+            section: ``"needs_you"`` for work still waiting on you, ``"updates"``
+                for everything else; omit for both.
 
         Returns ``{"items": [{"id", "kind", "title", "body", "url", "reason",
-        "target_type", "target_id", "created_at", "read_at", "resolved_at"}],
-        "next_cursor"}``.
+        "target_type", "target_id", "created_at", "read_at", "resolved_at",
+        "needs_you"}], "next_cursor"}``.
         Needs your own credential: an agent profile's token is refused.
         Mirrors ``GET /api/notifications`` and ``agnes notifications list``.
         """
@@ -7331,6 +7336,8 @@ def register_foundation_tools(
             params["unread"] = "true"
         if before:
             params["before"] = before
+        if section:
+            params["section"] = section
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/notifications", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)

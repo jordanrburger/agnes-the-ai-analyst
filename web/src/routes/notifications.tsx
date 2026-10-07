@@ -1,26 +1,38 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { ApiError } from '../api/errors'
 import { useAppToast } from '../components/Toaster'
+import { notificationsApi, type NotificationItem } from '../features/notifications/api'
 import {
-  notificationsApi,
-  type NotificationItem,
-  type NotificationPage,
-} from '../features/notifications/api'
-import { isHandled, isUnread, notificationColumns } from '../features/notifications/columns'
+  isUnread,
+  notificationCard,
+  notificationColumns,
+  type CellState,
+} from '../features/notifications/columns'
+import { DAY_GROUPS, dayGroup } from '../features/notifications/format'
+import { actionLabel } from '../features/notifications/kinds'
 import { LoadMore } from '../features/notifications/LoadMore'
+import { MarkUpdatesRead } from '../features/notifications/MarkUpdatesRead'
 import { syncRailBadge } from '../features/notifications/railBadge'
+import { useNarrow } from '../features/notifications/useNarrow'
 import { failureText } from '../features/user-memory/format'
-import { IndexPage, RowActions, type RowAction } from '../patterns'
+import {
+  IndexPage,
+  IndexSection,
+  RowActions,
+  type IndexBodyProps,
+  type RowAction,
+} from '../patterns'
 
-const KEY = ['notifications'] as const
+type Groups = NonNullable<IndexBodyProps<NotificationItem>['groups']>
+
+const NEEDS_YOU = ['notifications', 'needs_you'] as const
+const UPDATES = ['notifications', 'updates'] as const
 
 export const Route = createFileRoute('/notifications')({
   component: NotificationsRoute,
 })
-
-type Pages = { pages: NotificationPage[]; pageParams: (string | undefined)[] }
 
 const UNAVAILABLE =
   'Notifications are not available on this instance: they need the Postgres app-state backend.'
@@ -31,16 +43,23 @@ function failedText(error: Error): string {
     : 'Failed to load notifications: ' + failureText(error)
 }
 
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`
+}
+
 function NotificationsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => notificationsApi(api), [api])
   const queryClient = useQueryClient()
   const toast = useAppToast()
+  const narrow = useNarrow()
   const now = useMemo(() => new Date(), [])
+  const seen = useRef<Set<string>>(new Set())
 
-  const list = useInfiniteQuery({
-    queryKey: KEY,
-    queryFn: ({ pageParam }) => client.list(pageParam),
+  const needsYou = useQuery({ queryKey: NEEDS_YOU, queryFn: () => client.list('needs_you') })
+  const updates = useInfiniteQuery({
+    queryKey: UPDATES,
+    queryFn: ({ pageParam }) => client.list('updates', pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
   })
@@ -54,11 +73,23 @@ function NotificationsRoute() {
   }
   const fail = (e: Error) => toast(failureText(e), 'error')
 
+  const needsItems = needsYou.data?.items
+  useEffect(() => {
+    const fresh = (needsItems ?? []).filter((item) => isUnread(item) && !seen.current.has(item.id))
+    if (fresh.length === 0) return
+    fresh.forEach((item) => seen.current.add(item.id))
+    client
+      .markAllRead('needs_you')
+      .then(() => client.unreadCount())
+      .then(syncRailBadge)
+      .catch(() => undefined)
+  }, [needsItems, client])
+
   useEffect(() => {
     const resync = () => {
       if (document.visibilityState === 'hidden') return
       void refreshBadge()
-      void queryClient.invalidateQueries({ queryKey: KEY })
+      void queryClient.invalidateQueries({ queryKey: ['notifications'] })
     }
     window.addEventListener('focus', resync)
     window.addEventListener('pageshow', resync)
@@ -70,31 +101,6 @@ function NotificationsRoute() {
     }
   })
 
-  const markLocally = (id: string) =>
-    queryClient.setQueryData<Pages>(KEY, (prev) =>
-      prev
-        ? {
-            ...prev,
-            pages: prev.pages.map((page) => ({
-              ...page,
-              items: page.items.map((item) =>
-                item.id === id && !item.read_at
-                  ? { ...item, read_at: new Date().toISOString() }
-                  : item,
-              ),
-            })),
-          }
-        : prev,
-    )
-
-  const markRead = useMutation({
-    mutationFn: (item: NotificationItem) => client.markRead(item.id),
-    onSuccess: async (_res, item) => {
-      markLocally(item.id)
-      await refreshBadge()
-    },
-    onError: fail,
-  })
   const open = useMutation({
     mutationFn: async (item: NotificationItem) => {
       if (!item.read_at) await client.markRead(item.id)
@@ -105,31 +111,87 @@ function NotificationsRoute() {
     },
     onError: fail,
   })
-  const markAll = useMutation({
-    mutationFn: () => client.markAllRead(),
+  const markRead = useMutation({
+    mutationFn: (item: NotificationItem) => client.markRead(item.id),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: KEY })
+      await queryClient.invalidateQueries({ queryKey: UPDATES })
       await refreshBadge()
+      toast('Marked as read', 'success')
+    },
+    onError: fail,
+  })
+  const markUpdates = useMutation({
+    mutationFn: () => client.markAllRead('updates'),
+    onSuccess: async ({ marked }) => {
+      await queryClient.invalidateQueries({ queryKey: UPDATES })
+      await refreshBadge()
+      toast(
+        marked ? `Marked ${plural(marked, 'update', 'updates')} as read` : 'No unread updates',
+        'success',
+      )
     },
     onError: fail,
   })
 
-  const items = list.data?.pages.flatMap((page) => page.items)
-  const busy = markRead.isPending || open.isPending || markAll.isPending
+  const cellState: CellState = { isNew: (item) => seen.current.has(item.id) || isUnread(item) }
+  const columns = notificationColumns(now, cellState)
+  const card = notificationCard(now, cellState)
+  const view = narrow ? ('cards' as const) : ('table' as const)
 
   const actionsFor = (item: NotificationItem): RowAction[] => {
-    if (item.url)
+    const pending = open.isPending && open.variables?.id === item.id
+    if (item.url) {
+      const label = actionLabel(item.kind, item.needs_you ?? false)
       return [
         {
-          label: 'Open',
-          tone: isHandled(item) ? undefined : 'primary',
-          disabled: busy,
+          label,
+          tone: item.needs_you ? 'primary' : undefined,
+          disabled: pending,
+          ariaLabel: `${label}: ${item.title}`,
           onClick: () => open.mutate(item),
         },
       ]
+    }
     if (isUnread(item))
-      return [{ label: 'Mark as read', disabled: busy, onClick: () => markRead.mutate(item) }]
+      return [
+        {
+          label: 'Mark as read',
+          ariaLabel: `Mark as read: ${item.title}`,
+          disabled: markRead.isPending,
+          onClick: () => markRead.mutate(item),
+        },
+      ]
     return []
+  }
+  const activate = (item: NotificationItem) => {
+    if (item.url) open.mutate(item)
+  }
+
+  const needsRows = needsItems ?? []
+  const adminRows = needsRows.filter((item) => item.kind === 'admin_queue')
+  const ownRows = needsRows.filter((item) => item.kind !== 'admin_queue')
+  const needsGroups: Groups | undefined =
+    adminRows.length > 0
+      ? [
+          { key: 'admin', label: 'Admin queues', rows: adminRows },
+          ...(ownRows.length > 0 ? [{ key: 'own', label: 'Your work', rows: ownRows }] : []),
+        ]
+      : undefined
+
+  const updateRows = updates.data?.pages.flatMap((page) => page.items) ?? []
+  const updateGroups: Groups = DAY_GROUPS.map((label) => ({
+    key: label,
+    label,
+    rows: updateRows.filter((item) => dayGroup(item.created_at, now) === label),
+  })).filter((group) => group.rows.length > 0)
+
+  const body = {
+    columns,
+    rowKey: (item: NotificationItem) => item.id,
+    rowActions: (item: NotificationItem) => <RowActions actions={actionsFor(item)} />,
+    onRowActivate: activate,
+    view,
+    card,
   }
 
   return (
@@ -137,26 +199,64 @@ function NotificationsRoute() {
       header={{
         eyebrow: 'Account',
         title: 'Notifications',
-        subtitle: 'What happened, why you got it, and where to act. Kept for 90 days.',
+        subtitle: 'Work waiting on you first, then everything else. Kept for 90 days.',
       }}
-      query={{ data: items, isPending: list.isPending, isError: list.isError, error: list.error }}
-      primaryAction={
-        list.isError ? undefined : { label: 'Mark all as read', onClick: () => markAll.mutate() }
+      sections={
+        <>
+          <IndexSection
+            title="Needs you"
+            meta={needsYou.data ? plural(needsRows.length, 'item', 'items') : undefined}
+            query={{
+              data: needsItems,
+              isPending: needsYou.isPending,
+              isError: needsYou.isError,
+              error: needsYou.error,
+            }}
+            body={{
+              ...body,
+              groups: needsGroups,
+              messages: {
+                loading: 'Loading what needs you…',
+                empty: 'Nothing needs you right now.',
+                failed: needsYou.error ? failedText(needsYou.error) : undefined,
+              },
+            }}
+          />
+          <IndexSection
+            title="Updates"
+            actions={
+              updates.isError ? undefined : (
+                <MarkUpdatesRead
+                  busy={markUpdates.isPending}
+                  onClick={() => markUpdates.mutate()}
+                />
+              )
+            }
+            query={{
+              data: updates.data ? updateRows : undefined,
+              isPending: updates.isPending,
+              isError: updates.isError,
+              error: updates.error,
+            }}
+            body={{
+              ...body,
+              groups: updateGroups,
+              messages: {
+                loading: 'Loading updates…',
+                empty:
+                  'No updates yet. When someone mentions you, shares something with you or your work changes, it appears here.',
+                failed: updates.error ? failedText(updates.error) : undefined,
+              },
+              footer: updates.hasNextPage ? (
+                <LoadMore
+                  busy={updates.isFetchingNextPage}
+                  onClick={() => void updates.fetchNextPage()}
+                />
+              ) : undefined,
+            }}
+          />
+        </>
       }
-      body={{
-        columns: notificationColumns(now),
-        rowKey: (item) => item.id,
-        rowActions: (item) => <RowActions actions={actionsFor(item)} />,
-        messages: {
-          loading: 'Loading notifications…',
-          empty:
-            'No notifications yet. When someone asks for access, mentions you or a schedule needs you, it appears here.',
-          failed: list.error ? failedText(list.error) : undefined,
-        },
-        footer: list.hasNextPage ? (
-          <LoadMore busy={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()} />
-        ) : undefined,
-      }}
     />
   )
 }
