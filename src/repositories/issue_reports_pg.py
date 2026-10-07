@@ -85,6 +85,10 @@ class IssueAlreadyResolved(Exception):
     resolver's signature must not be overwritten."""
 
 
+class IssueRepliesClosed(Exception):
+    pass
+
+
 class IssueExternallyManaged(Exception):
     """``resolve()`` on a report an external tracker owns.
 
@@ -496,11 +500,19 @@ class IssueReportsPgRepository:
         """
         comment_id = f"isc_{uuid4().hex[:16]}"
         with self._engine.begin() as conn:
-            owner = conn.execute(
-                sa.text("SELECT created_by FROM issue_reports WHERE id = :id"), {"id": issue_id}
-            ).scalar()
-            if owner is None:
+            report = (
+                conn.execute(
+                    sa.text("SELECT created_by, external_replies_closed FROM issue_reports WHERE id = :id FOR UPDATE"),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+            if report is None:
                 raise KeyError(issue_id)
+            if report["external_replies_closed"]:
+                raise IssueRepliesClosed(issue_id)
+            owner = report["created_by"]
             conn.execute(
                 sa.text(
                     """
@@ -605,6 +617,7 @@ class IssueReportsPgRepository:
         # Tracker ids support removed from this ticket. Defaulted for the same
         # reason: absent means none.
         removed_attachments: Sequence[str] = (),
+        external_replies_closed: bool = False,
     ) -> dict[str, Any]:
         """Apply one inbound snapshot from the external tracker, atomically.
 
@@ -654,6 +667,7 @@ class IssueReportsPgRepository:
                        SET status = :status,
                            external_category = :category,
                            external_updated_at = :updated_at,
+                           external_replies_closed = :replies_closed,
                            -- COALESCE, not a plain assignment: the key is
                            -- assigned once and never changes, so a snapshot
                            -- that omits it must not erase what filing set.
@@ -708,6 +722,7 @@ class IssueReportsPgRepository:
                     "external_key": external_key,
                     "category": external_category,
                     "updated_at": external_updated_at,
+                    "replies_closed": external_replies_closed,
                 },
             ).rowcount
             if not applied:
@@ -1112,6 +1127,10 @@ class IssueReportsPgRepository:
         is a broken image on the reporter's thread with no way to repair it.
         """
         with self._engine.begin() as conn:
+            if conn.execute(
+                sa.text("SELECT external_replies_closed FROM issue_reports WHERE id = :id FOR SHARE"), {"id": issue_id}
+            ).scalar():
+                raise IssueRepliesClosed(issue_id)
             locked = conn.execute(
                 sa.text("SELECT id FROM issue_comments WHERE id = :id FOR UPDATE"), {"id": comment_id}
             ).scalar()
@@ -2022,6 +2041,7 @@ class IssueReportsPgRepository:
         "external_updated_at",
         "external_error",
         "external_category",
+        "external_replies_closed",
     )
 
     def clear_external_link(self, issue_id: str) -> dict[str, Any] | None:
@@ -2063,14 +2083,17 @@ class IssueReportsPgRepository:
         interleaving with it.
         """
         # Built from a class constant, never from caller input.
-        assignments = ", ".join(f"{column} = NULL" for column in self._EXTERNAL_COLUMNS)
+        assignments = ", ".join(f"{column} = DEFAULT" for column in self._EXTERNAL_COLUMNS)
         with self._engine.begin() as conn:
             # `status` rides along on the SAME locked read, so the refusal
             # below can carry it. A caller that looked it up afterwards
             # would be racing a concurrent `resolve()` in either direction.
             current = (
                 conn.execute(
-                    sa.text("SELECT external_key, external_error, status FROM issue_reports WHERE id = :id FOR UPDATE"),
+                    sa.text(
+                        "SELECT external_key, external_error, external_replies_closed, status "
+                        "FROM issue_reports WHERE id = :id FOR UPDATE"
+                    ),
                     {"id": issue_id},
                 )
                 .mappings()
@@ -2093,7 +2116,7 @@ class IssueReportsPgRepository:
             # a key, so keying this on `external_key` alone would refuse
             # exactly the rows that most need releasing. Both states are
             # "the external mirror is holding this report".
-            if cleared is None and current["external_error"] is None:
+            if cleared is None and current["external_error"] is None and not current["external_replies_closed"]:
                 raise IssueNotExternallyManaged(issue_id, status=current["status"])
             conn.execute(
                 sa.text(

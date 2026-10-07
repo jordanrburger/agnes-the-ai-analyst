@@ -1694,12 +1694,6 @@ footer {
         padding: 15px;
     }
 
-    header {
-        flex-direction: column;
-        gap: 15px;
-        text-align: center;
-    }
-
     .info-item {
         flex-direction: column;
         gap: 4px;

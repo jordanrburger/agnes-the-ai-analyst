@@ -1,4 +1,5 @@
 import type { Column } from '../../patterns'
+import { ACTIONS, DOMAIN, HEAD, META, META_END, PAYLOAD, STATUS } from './styles'
 import type { AuthoringSuggestion } from './types'
 
 /** `studio_suggestions.js`'s own `fmtTime` — `toLocaleString()` on a parse
@@ -19,17 +20,23 @@ export const SUGGESTION_COLUMNS: Column<AuthoringSuggestion>[] = [
   {
     id: 'domain',
     header: 'Domain',
-    cell: (s) => <span className="sug-domain">{s.domain}</span>,
+    cell: (s) => (
+      <span className="sug-domain" style={DOMAIN}>
+        {s.domain}
+      </span>
+    ),
   },
   {
     id: 'suggestion',
     header: 'Suggestion',
     cell: (s) => (
       <div>
-        <div className="sug-meta">
+        <div className="sug-meta" style={META}>
           {s.created_by || ''} · {fmtTime(s.created_at)}
         </div>
-        <pre className="sug-payload">{JSON.stringify(s.payload, null, 2)}</pre>
+        <pre className="sug-payload" style={PAYLOAD}>
+          {JSON.stringify(s.payload, null, 2)}
+        </pre>
       </div>
     ),
   },
@@ -41,13 +48,17 @@ export const SUGGESTION_COLUMNS: Column<AuthoringSuggestion>[] = [
 export function suggestionCard(s: AuthoringSuggestion) {
   return (
     <>
-      <div className="sug-head">
-        <span className="sug-domain">{s.domain}</span>
-        <span className="sug-meta">
+      <div className="sug-head" style={HEAD}>
+        <span className="sug-domain" style={DOMAIN}>
+          {s.domain}
+        </span>
+        <span className="sug-meta" style={META_END}>
           {s.created_by || ''} · {fmtTime(s.created_at)}
         </span>
       </div>
-      <pre className="sug-payload">{JSON.stringify(s.payload, null, 2)}</pre>
+      <pre className="sug-payload" style={PAYLOAD}>
+        {JSON.stringify(s.payload, null, 2)}
+      </pre>
     </>
   )
 }
@@ -61,14 +72,14 @@ export function suggestionRowActions(
 ) {
   if (s.status !== 'pending') {
     return (
-      <div className="sug-status">
+      <div className="sug-status" style={STATUS}>
         {s.status}
         {s.resolved_by ? ` by ${s.resolved_by}` : ''}
       </div>
     )
   }
   return (
-    <div className="sug-actions">
+    <div className="sug-actions" style={ACTIONS}>
       <button
         className="icon-btn primary"
         type="button"

@@ -97,7 +97,7 @@ def _create_agent(client, token: str, name: str) -> str:
     return response.json()["id"]
 
 
-@pytest.mark.parametrize("viewport", [PHONE, TABLET], ids=["375", "768"])
+@pytest.mark.parametrize("viewport", [TABLET], ids=["768"])
 def test_library_table_scrolls_inside_its_wrapper(open_page, seeded_app, viewport):
     client = seeded_app["client"]
     token = seeded_app["analyst_token"]

@@ -17,6 +17,7 @@ wrappers exist to provide.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import os
@@ -24,7 +25,7 @@ import signal
 import sys
 import threading
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
@@ -143,12 +144,14 @@ class FakeIngestor:
     #: CURRENT path/filename against, mirroring the real `_Ingestor.rename`'s
     #: read of the persisted `corpus_files` row.
     _location_of: Dict[str, tuple] = {}
+    _written_at: Dict[str, datetime] = {}
 
     @classmethod
     def reset(cls) -> None:
         cls.instances.clear()
         cls._collection_of.clear()
         cls._location_of.clear()
+        cls._written_at.clear()
 
     def __init__(self) -> None:
         self.ingested: List[Dict[str, Any]] = []
@@ -181,7 +184,21 @@ class FakeIngestor:
         was_new = stable_id not in FakeIngestor._collection_of
         FakeIngestor._collection_of[stable_id] = collection_id
         FakeIngestor._location_of[stable_id] = (collection_id, path, filename)
+        FakeIngestor._written_at[stable_id] = datetime.now(timezone.utc)
         return f"file-{len(FakeIngestor._collection_of)}", was_new
+
+    def listing_clock(self) -> datetime:
+        return datetime.now(timezone.utc)
+
+    def graph_anchored_paths(self, collection_id: str, root_path: str, updated_before: datetime):
+        return [
+            (stable_id, location[1])
+            for stable_id, location in FakeIngestor._location_of.items()
+            if location[0] == collection_id
+            and stable_id.startswith("graph:")
+            and FakeIngestor._written_at.get(stable_id, datetime.min.replace(tzinfo=timezone.utc)) < updated_before
+            and (not root_path or location[1] == root_path or location[1].startswith(root_path + "/"))
+        ]
 
     def delete(self, collection_id: str, stable_id: str) -> bool:
         if FakeIngestor._collection_of.get(stable_id) != collection_id:
@@ -371,6 +388,17 @@ def _state(tmp_path: Path, connection_id: str = "conn1") -> Dict[str, Any]:
     return json.loads(path.read_text())
 
 
+def _single_drive_scope_repo() -> Any:
+    return type(
+        "R",
+        (),
+        {
+            "get": staticmethod(lambda cid: _connection([_drive_scope()])),
+            "list": staticmethod(lambda: [_connection([_drive_scope()])]),
+        },
+    )()
+
+
 class FakeSourceConnectionsRepo:
     """Stands in for ``source_connections_repo()`` — just enough of the
     contract for the crawl's own reads/writes: ``.get()`` returns the SAME
@@ -391,6 +419,22 @@ class FakeSourceConnectionsRepo:
     def get(self, connection_id: str) -> Optional[Dict[str, Any]]:
         if connection_id != self.connection.get("id"):
             return None
+        return self.connection
+
+    def list(self) -> List[Dict[str, Any]]:
+        return [self.connection]
+
+    def config_transform_key(
+        self, connection_id: str, key: str, transform: Callable[[Any], Any]
+    ) -> Optional[Dict[str, Any]]:
+        if connection_id != self.connection.get("id"):
+            return None
+        config = dict(self.connection.get("config") or {})
+        replacement = transform(copy.deepcopy(config.get(key)))
+        if replacement is None:
+            return None
+        config[key] = replacement
+        self.connection["config"] = config
         return self.connection
 
     def config_patch(self, connection_id: str, patch: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -1935,7 +1979,7 @@ class TestForcedResync:
         seen = _install_graph(monkeypatch, handler)
         monkeypatch.setattr(
             "src.repositories.source_connections_repo",
-            lambda: type("R", (), {"get": staticmethod(lambda cid: _connection([_drive_scope()]))})(),
+            _single_drive_scope_repo,
         )
 
         report = crawler.run_builtin_crawl({"connection_id": "conn1", "resync": True})
@@ -5509,7 +5553,7 @@ class TestRunDeadline:
         _install_graph(monkeypatch, self._paged_handler())
         monkeypatch.setattr(
             "src.repositories.source_connections_repo",
-            lambda: type("R", (), {"get": staticmethod(lambda cid: _connection([_drive_scope()]))})(),
+            _single_drive_scope_repo,
         )
 
         with pytest.raises(crawler.CrawlTimeout, match="timeout_s"):
@@ -5530,7 +5574,7 @@ class TestRunDeadline:
         _install_graph(monkeypatch, self._paged_handler())
         monkeypatch.setattr(
             "src.repositories.source_connections_repo",
-            lambda: type("R", (), {"get": staticmethod(lambda cid: _connection([_drive_scope()]))})(),
+            _single_drive_scope_repo,
         )
 
         # Expire at the first check AFTER a document has actually landed —
@@ -5568,7 +5612,7 @@ class TestRunDeadline:
         monkeypatch.setattr(crawler, "_sleep", _sleep)
         monkeypatch.setattr(
             "src.repositories.source_connections_repo",
-            lambda: type("R", (), {"get": staticmethod(lambda cid: _connection([_drive_scope()]))})(),
+            _single_drive_scope_repo,
         )
 
         with pytest.raises(crawler.GraphThrottled):
@@ -5589,7 +5633,7 @@ class TestRunDeadline:
         _install_graph(monkeypatch, handler)
         monkeypatch.setattr(
             "src.repositories.source_connections_repo",
-            lambda: type("R", (), {"get": staticmethod(lambda cid: _connection([_drive_scope()]))})(),
+            _single_drive_scope_repo,
         )
 
         with pytest.raises(BaseException):
@@ -6439,7 +6483,7 @@ class TestConcurrencyResolution:
         _install_graph(monkeypatch, _one_page(_many_items(3)))
         monkeypatch.setattr(
             "src.repositories.source_connections_repo",
-            lambda: type("R", (), {"get": staticmethod(lambda cid: _connection([_drive_scope()]))})(),
+            _single_drive_scope_repo,
         )
 
         report = crawler.run_builtin_crawl({"connection_id": "conn1", "concurrency": 2})
@@ -6582,7 +6626,7 @@ class TestItemTimeoutResolution:
         _install_graph(monkeypatch, _one_page([]))
         monkeypatch.setattr(
             "src.repositories.source_connections_repo",
-            lambda: type("R", (), {"get": staticmethod(lambda cid: _connection([_drive_scope()]))})(),
+            _single_drive_scope_repo,
         )
 
         crawler.run_builtin_crawl({"connection_id": "conn1"})
@@ -7005,7 +7049,7 @@ class TestParallelOrdering:
         _install_graph(monkeypatch, _one_page(_many_items(12)))
         monkeypatch.setattr(
             "src.repositories.source_connections_repo",
-            lambda: type("R", (), {"get": staticmethod(lambda cid: _connection([_drive_scope()]))})(),
+            _single_drive_scope_repo,
         )
 
         def _clock() -> float:
@@ -11388,3 +11432,352 @@ class TestIngestorDatabaseBound:
 
         assert sources.seen == [0]
         assert db_pg._statement_bound_ms.get() == 0
+
+
+def _seed_documents(collection_id: str, documents: Dict[str, str]) -> None:
+    for item_id, path in documents.items():
+        stable_id = f"graph:{item_id}"
+        FakeIngestor._collection_of[stable_id] = collection_id
+        FakeIngestor._location_of[stable_id] = (collection_id, path, path.rsplit("/", 1)[-1])
+
+
+_FOLDER_TREE = {"ROOT": None, "01FIN": "ROOT", "01PRIV": "ROOT"}
+
+
+def _tree_node(item_id: str, still_there: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    parents = {**_FOLDER_TREE, **still_there}
+    if item_id not in parents:
+        return None
+    if parents[item_id] is None:
+        return {"id": item_id, "root": {}, "parentReference": {"driveId": "b!drive1"}}
+    if parents[item_id] == "":
+        return {"id": item_id, "parentReference": {"driveId": "b!drive1"}}
+    return {"id": item_id, "parentReference": {"driveId": "b!drive1", "id": parents[item_id]}}
+
+
+def _listing_handler(
+    items: List[Dict[str, Any]], *, delta_link: bool = True, still_there: Optional[Dict[str, str]] = None
+):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url).endswith("/content"):
+            return _content_response()
+        if "/items/" in request.url.path and not request.url.path.endswith("/delta"):
+            item_id = request.url.path.rsplit("/", 1)[-1]
+            node = _tree_node(item_id, still_there or {})
+            if node is not None:
+                return httpx.Response(200, json=node)
+            return httpx.Response(404, json={})
+        body: Dict[str, Any] = {"value": items}
+        if delta_link:
+            body["@odata.deltaLink"] = f"{DRIVE_DELTA}?t=1"
+        return httpx.Response(200, json=body)
+
+    return handler
+
+
+class TestListingReconcile:
+    def test_first_crawl_removes_owned_documents_the_listing_no_longer_has(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "Reports/old.docx", "kept": "Reports/brief.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")]))
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert FakeIngestor.instances[-1].deleted == ["graph:gone"]
+        assert report["reconciled_deleted"] == 1
+        assert "graph:kept" in FakeIngestor._collection_of
+
+    def test_a_document_moved_into_another_scope_is_kept_even_when_that_scope_has_a_stale_root(
+        self, crawl_env, monkeypatch
+    ):
+        _seed_documents("col1", {"moved": "HR/moved.docx", "gone": "HR/old.docx"})
+        _install_graph(
+            monkeypatch,
+            _folder_listing_handler(
+                [_file_item("kept", parent_path="/drives/b!drive1/root:/HR")],
+                ["HR"] * 5,
+                still_there={"moved": "01FIN"},
+            ),
+        )
+        finance = _drive_scope(source_scope_id="01FIN", drive_id="b!drive1", rel_root="Finance-renamed-since")
+
+        report = _run(_connection([_hr_scope(rel_root="HR"), finance]), monkeypatch, scopes=["01HR"])
+
+        assert FakeIngestor.instances[-1].deleted == ["graph:gone"]
+        assert report["reconciled_deleted"] == 1
+        assert "graph:moved" in FakeIngestor._collection_of
+
+    def test_an_unlisted_document_whose_parent_graph_does_not_name_is_kept(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"orphan": "HR/orphan.docx"})
+        _install_graph(
+            monkeypatch,
+            _folder_listing_handler(
+                [_file_item("kept", parent_path="/drives/b!drive1/root:/HR")], ["HR"] * 5, still_there={"orphan": ""}
+            ),
+        )
+
+        report = _run(_connection([_hr_scope(rel_root="HR")]), monkeypatch)
+
+        assert report["reconciled_deleted"] == 0
+        assert "graph:orphan" in FakeIngestor._collection_of
+
+    def test_a_scope_removed_while_it_was_crawled_is_not_reconciled(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "HR/old.docx"})
+        connection = _connection([_hr_scope(rel_root="HR")])
+        repo = FakeSourceConnectionsRepo(connection)
+        monkeypatch.setattr(repo, "list", lambda: [_connection([])])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: repo)
+        _install_graph(
+            monkeypatch,
+            _folder_listing_handler([_file_item("kept", parent_path="/drives/b!drive1/root:/HR")], ["HR"] * 5),
+        )
+
+        report = crawler.run_builtin_crawl({"connection_id": "conn1"})
+
+        assert report["reconciled_deleted"] == 0
+        assert "graph:gone" in FakeIngestor._collection_of
+
+    def test_ancestor_folders_are_looked_up_once_per_reconcile(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"m1": "HR/m1.docx", "m2": "HR/m2.docx"})
+        seen = _install_graph(
+            monkeypatch,
+            _folder_listing_handler(
+                [_file_item("kept", parent_path="/drives/b!drive1/root:/HR")],
+                ["HR"] * 5,
+                still_there={"m1": "01PRIV", "m2": "01PRIV"},
+            ),
+        )
+
+        report = _run(_connection([_hr_scope(rel_root="HR")]), monkeypatch)
+
+        assert report["reconciled_deleted"] == 2
+        assert sum("/items/01PRIV" in url for url in seen) == 1
+
+    def test_an_unlisted_document_moved_out_of_every_scope_of_the_collection_is_removed(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"moved": "HR/moved.docx"})
+        _install_graph(
+            monkeypatch,
+            _folder_listing_handler(
+                [_file_item("kept", parent_path="/drives/b!drive1/root:/HR")],
+                ["HR"] * 5,
+                still_there={"moved": "01PRIV"},
+            ),
+        )
+
+        report = _run(_connection([_hr_scope(rel_root="HR")]), monkeypatch)
+
+        assert FakeIngestor.instances[-1].deleted == ["graph:moved"]
+        assert report["reconciled_deleted"] == 1
+
+    def test_an_empty_completed_listing_still_removes_what_graph_no_longer_has(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, _listing_handler([]))
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert report["reconciled_deleted"] == 1
+
+    def test_a_reconcile_that_does_not_finish_drops_the_delta_link_for_a_full_listing_next_time(
+        self, crawl_env, monkeypatch
+    ):
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")]))
+
+        async def _throttled(*args, **kwargs):
+            raise crawler.GraphThrottled("429 budget exhausted")
+
+        monkeypatch.setattr(crawler, "_item_left_the_collection", _throttled)
+
+        with pytest.raises(crawler.GraphThrottled):
+            _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert "b!drive1" not in _state(crawl_env)["delta_links"]
+        assert "graph:gone" in FakeIngestor._collection_of
+
+    def test_a_listed_item_that_processing_skipped_is_not_removed(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"huge": "Reports/huge.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("huge", name="huge.docx", size=900 * 1024 * 1024)]))
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert FakeIngestor.instances[-1].deleted == []
+        assert report["reconciled_deleted"] == 0
+
+    def test_a_delta_run_with_a_stored_link_never_reconciles(self, crawl_env, monkeypatch):
+        crawler.save_state("conn1", {"delta_links": {"b!drive1": f"{DRIVE_DELTA}?token=LIVE"}, "ctags": {}})
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("other")]))
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert FakeIngestor.instances[-1].deleted == []
+        assert report["reconciled_deleted"] == 0
+
+    def test_the_restart_after_410_reconciles(self, crawl_env, monkeypatch):
+        crawler.save_state("conn1", {"delta_links": {"b!drive1": f"{DRIVE_DELTA}?token=DEAD"}, "ctags": {}})
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if "token=DEAD" in str(request.url):
+                return httpx.Response(410, json={})
+            return _listing_handler([_file_item("kept")])(request)
+
+        _install_graph(monkeypatch, handler)
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert FakeIngestor.instances[-1].deleted == ["graph:gone"]
+        assert report["reconciled_deleted"] == 1
+
+    def test_a_listing_that_never_reached_its_delta_link_deletes_nothing(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")], delta_link=False))
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert FakeIngestor.instances[-1].deleted == []
+        assert report["reconciled_deleted"] == 0
+
+    def test_a_drive_the_app_cannot_read_deletes_nothing(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, lambda request: httpx.Response(403, json={}))
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert report["permission_skips"] == 1
+        assert "graph:gone" in FakeIngestor._collection_of
+
+    def test_an_anonymized_scope_is_never_reconciled(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")]))
+        monkeypatch.setattr(crawler, "resolve_anonymizer", lambda scopes: (b"k" * 32, None))
+
+        _run(_connection([_drive_scope(anonymize=True)]), monkeypatch)
+
+        assert "graph:gone" in FakeIngestor._collection_of
+
+    def test_documents_of_another_collection_are_not_touched(self, crawl_env, monkeypatch):
+        _seed_documents("othercol", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")]))
+
+        _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert FakeIngestor._collection_of.get("graph:gone") == "othercol"
+
+    def test_a_second_scope_on_another_drive_feeding_the_same_collection_blocks_the_reconcile(
+        self, crawl_env, monkeypatch
+    ):
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")]))
+        other = _drive_scope(source_scope_id="b!drive2")
+
+        _run(_connection([_drive_scope(), other]), monkeypatch, scopes=["b!drive1"])
+
+        assert "graph:gone" in FakeIngestor._collection_of
+
+    def test_a_document_written_after_the_listing_began_is_kept(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"fresh": "Reports/fresh.docx"})
+        FakeIngestor._written_at["graph:fresh"] = datetime.now(timezone.utc) + timedelta(hours=1)
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")]))
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert report["reconciled_deleted"] == 0
+        assert "graph:fresh" in FakeIngestor._collection_of
+
+
+def _hr_scope(**overrides: Any) -> Dict[str, Any]:
+    return _drive_scope(source_scope_id="01HR", drive_id="b!drive1", display_path="Corp / Documents / HR", **overrides)
+
+
+def _folder_listing_handler(
+    items: List[Dict[str, Any]], folder_names: List[str], still_there: Optional[Dict[str, str]] = None
+):
+    names = iter(folder_names)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("/content"):
+            return _content_response()
+        if request.url.path.endswith("/items/01HR"):
+            return httpx.Response(200, json=_item_parent("01HR", next(names), ""))
+        if not request.url.path.endswith("/delta"):
+            item_id = request.url.path.rsplit("/", 1)[-1]
+            node = _tree_node(item_id, still_there or {})
+            if node is not None:
+                return httpx.Response(200, json=node)
+            return httpx.Response(404, json={})
+        return httpx.Response(200, json={"value": items, "@odata.deltaLink": f"{url}&t=1"})
+
+    return handler
+
+
+class TestListingReconcileOwnership:
+    def test_a_folder_scope_stores_its_root_path_on_its_scope_row(self, crawl_env, monkeypatch):
+        connection = _connection([_hr_scope()])
+        _install_graph(monkeypatch, _folder_listing_handler([], ["HR"] * 5))
+
+        _run(connection, monkeypatch)
+
+        assert connection["config"]["scopes"][0]["rel_root"] == "HR"
+
+    def test_a_folder_target_removes_only_unseen_documents_under_its_folder(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "HR/old.docx", "kept": "HR/brief.docx", "outside": "Finance/x.docx"})
+        _install_graph(
+            monkeypatch,
+            _folder_listing_handler([_file_item("kept", parent_path="/drives/b!drive1/root:/HR")], ["HR"] * 5),
+        )
+
+        report = _run(_connection([_hr_scope(rel_root="HR")]), monkeypatch)
+
+        assert FakeIngestor.instances[-1].deleted == ["graph:gone"]
+        assert report["reconciled_deleted"] == 1
+        assert "graph:outside" in FakeIngestor._collection_of
+
+    def test_a_folder_that_moved_during_the_listing_is_not_reconciled(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "HR/old.docx"})
+        _install_graph(monkeypatch, _folder_listing_handler([_file_item("kept")], ["HR", "People"]))
+
+        report = _run(_connection([_hr_scope(rel_root="HR")]), monkeypatch)
+
+        assert report["reconciled_deleted"] == 0
+        assert "graph:gone" in FakeIngestor._collection_of
+
+    def test_a_drive_target_gives_up_the_stored_root_of_another_scope_on_its_drive(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "Reports/old.docx", "theirs": "HR/ghost.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")]))
+
+        report = _run(_connection([_drive_scope(), _hr_scope(rel_root="HR")]), monkeypatch, scopes=["b!drive1"])
+
+        assert FakeIngestor.instances[-1].deleted == ["graph:gone"]
+        assert report["reconciled_deleted"] == 1
+        assert "graph:theirs" in FakeIngestor._collection_of
+
+    def test_an_own_folder_scope_without_a_stored_root_gets_it_before_the_crawl(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "Reports/old.docx", "theirs": "HR/ghost.docx"})
+        connection = _connection([_drive_scope(), _hr_scope()])
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/items/01HR"):
+                return httpx.Response(200, json=_item_parent("01HR", "HR", ""))
+            return _listing_handler([_file_item("kept")])(request)
+
+        _install_graph(monkeypatch, handler)
+
+        report = _run(connection, monkeypatch, scopes=["b!drive1"])
+
+        assert connection["config"]["scopes"][1]["rel_root"] == "HR"
+        assert report["reconciled_deleted"] == 1
+        assert "graph:theirs" in FakeIngestor._collection_of
+
+    def test_another_connections_folder_scope_without_a_stored_root_blocks_the_reconcile(self, crawl_env, monkeypatch):
+        _seed_documents("col1", {"gone": "Reports/old.docx"})
+        _install_graph(monkeypatch, _listing_handler([_file_item("kept")]))
+        connection = _connection([_drive_scope()])
+        other = _connection([_hr_scope()], connection_id="conn2")
+        repo = FakeSourceConnectionsRepo(connection)
+        monkeypatch.setattr(repo, "list", lambda: [connection, other])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: repo)
+
+        report = crawler.run_builtin_crawl({"connection_id": "conn1"})
+
+        assert report["reconciled_deleted"] == 0
+        assert "graph:gone" in FakeIngestor._collection_of

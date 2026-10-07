@@ -3449,8 +3449,11 @@ nothing to buy; its funding person edits the task), ...); malformed
 input is `422 invalid_request`, an unreachable merchant `502
 merchant_unreachable`, an unreachable chain `503 chain_unavailable`, and any
 other failure `503 purchase_failed` with no detail. `GET
-/status` returns the mandate's task, remaining and outstanding USD and recent
-purchases. Answers `501 requires_postgres_backend` on DuckDB.
+/status` returns the mandate's task, remaining and outstanding USD, recent
+purchases, and the wallet's network (`network`, `network_caip2`,
+`network_label`) with `funds`: `real` on Base mainnet, `test` on Base Sepolia.
+An `unsupported_terms` refusal names both the wallet's network and what the
+merchant offered. Answers `501 requires_postgres_backend` on DuckDB.
 
 - /api/v1/wallet/purchases
 - /api/v1/wallet/status
@@ -4211,6 +4214,18 @@ comment can be only files. It is stored as `""`, and if none of its files
 reaches the tracker it is not sent at all. Blank text with no files announced
 is `400 missing_body`.
 
+Once the support tracker has closed a report's replies
+(`external_replies_closed`, set only by `/api/support/changes` below), both
+`POST /api/issues/{issue_id}/comments` and the comment upload route answer
+`409 replies_closed` with the message "This report is closed. If you still
+need help, report a new problem." The reporter and an admin are refused
+alike, and the CLI and MCP comment commands go through the same route. A
+comment stored before the flag arrived is still sent, without any file the
+reporter tries to upload onto it after the flag arrived. The refusal is
+decided under the report's row lock in the same transaction as the insert, so
+a reply cannot slip in while a closing push is being applied. Every issue row carries
+`external_replies_closed` (`false` unless a push set it).
+
 `GET /api/admin/issues[?status=&limit=]` (admin) is the full queue across
 every reporter, same envelope as `/mine`. `POST
 /api/admin/issues/{issue_id}/resolve` (admin, `{resolution_note?}`) closes
@@ -4226,7 +4241,8 @@ key set wrongly — a sender pushing the wrong `issue_id`, or a tracker that
 was decommissioned — left the report unresolvable on every surface, with SQL
 against the database as the only way out. It clears the whole external
 linkage on the report (`external_key`, `external_filed_at`,
-`external_updated_at`, `external_error`, `external_category`) and answers the
+`external_updated_at`, `external_error`, `external_category`, and
+`external_replies_closed` back to `false`) and answers the
 refreshed row plus `cleared_external_key`; `issue_comments.external_comment_id`
 is deliberately untouched. `reason` is required and recorded on the audit
 trail (`issue.external_unlinked`) — clearing the key is a deliberate act, not
@@ -4264,6 +4280,7 @@ is a genuine new ticket. If that is the situation, turn the mirror off for the
 instance (unset `AGNES_SUPPORT_INTAKE_URL`) before unlinking; the unlink alone
 is a release, deliberately, and is not a way to keep a report away from a
 tracker that is still configured. `409 not_externally_managed` when there was no link
+(no key, no send failure and replies not closed)
 — never a silent `200`, which would put an audit row on the record for an
 unlink that released nothing.
 
@@ -4385,6 +4402,17 @@ side keeps, because its `admin` is a tracker-side agent while ours is an
 administrator of this instance. `"support"` is accepted as itself too: no
 sender says it today, and accepting it is what lets the translation be
 retired rather than making one wire word mean opposite parties by direction.
+
+A change may carry `replies_closed`, a JSON boolean: `true` when the ticket
+is closed in the tracker and takes no more replies. It is applied with
+`status` inside the same ordering fence, so a stale change sets or clears
+nothing, and a later change with `false` (or without the key, which an older
+sender omits) clears it. `status` is not derived from it: the sender pairs
+`true` with `resolved`, and this receiver stores both as sent. Any value that is not a boolean, `null` included, refuses the
+batch with `400 invalid_payload`. While it is set, replies to the report are
+refused (see `/api/issues` above). An instance older than this field ignores
+it, so the sender should only rely on it once the instance has it: a closed
+ticket does not change again, so nothing re-sends it.
 
 A change may carry `removed_attachments`: tracker attachment ids support
 removed from that ticket (1 to 128 ASCII digits each, strings, at most 500).
@@ -7184,6 +7212,30 @@ only — mutations and token issuance stay owner-or-admin.
 
 On a row the caller does not own, `slug` carries the agent's id (the owner's slug is only unique inside the owner's namespace) and the additive `owner_slug` carries the real slug so a client can match what a person sees in the web UI; own rows and the admin-manageable system agents have no `owner_slug`.
 
+`PUT /api/v1/agents/{agent_id}` updates only supplied settings and accepts
+an interactive session or the caller's own full-surface personal access token
+(`surface='all'`). Stack-surface PATs return `403 stack_surface_credential`
+with an `agnes auth import-token` hint; agent PATs also return `403`.
+Ownership checks still apply. Other write routes, including create, delete,
+scope and token issuance, remain interactive-session-only. CLI:
+`agnes agent update <slug> [--name TEXT] [--description TEXT] [--prompt-file PATH|-]`
+`[--model MODEL|--clear-model] [--budget INT|--clear-budget] [--role TEXT]`
+`[--tone TEXT] [--greeting TEXT] [--status draft|ready]`
+`[--memory-write-mode off|propose|auto] [--plugins-mode all|selected]`
+`[--connections-mode all|selected] [--tables-mode all|selected]`
+`[--memory-mode all|selected] [--json]`. An empty description clears it;
+`--clear-model` restores the server default and `--clear-budget` removes the
+budget limit. A git-bound prompt edit returns `409 source_owned`.
+
+`status` accepts only `draft` or `ready`: an invalid supplied update value
+returns `400 invalid_status`. Create (`POST /api/v1/agents`) validates the
+normalized status the same way; omitted, null or blank create status defaults
+to `ready`. `agnes agent create` supports an optional `--slug`, plus
+`--description`, `--role`, `--tone`, `--greeting`, `--status` and `--template`
+(`template_entity_id`). Create and update both read a prompt from stdin with
+`--prompt-file -`. `agnes agent show` displays status, role, tone, greeting,
+the system prompt and any template-repo prompt binding.
+
 Every row returned by `GET`/`POST`/`PUT /api/v1/agents*` (list, detail,
 create, update) carries an additive `card` key — `app.agents_model.
 build_agent_card`'s projection of "what does this agent's status card show"
@@ -7191,8 +7243,9 @@ build_agent_card`'s projection of "what does this agent's status card show"
 surfaces}, slug, ownership: {kind: "mine"|"shared"|"default", owner_name},
 management: {edit, delete}}`. `management.edit`/`.delete` are each `{available,
 location: "native"|"browser", reason, path}` — `location: "browser"` with
-`reason: "interactive_session_required"` for a PAT caller (every mutating
-route here requires an interactive session token), `reason: "not_owner"` for
+`reason: "interactive_session_required"` for a PAT caller (the builder's
+management actions require an interactive session; the settings PUT also
+accepts a full-surface PAT through the CLI), `reason: "not_owner"` for
 a grant that conveys use only, and `reason: "default_agent_undeletable"` for
 the seeded default agent, which no caller may delete. This is the SAME
 projection the `/agents` web page's cards render from and `agnes agent list
@@ -7282,7 +7335,7 @@ CLI: `agnes agent credential list <slug> [--json]`, `agnes agent credential set 
 
 ### `/api/v1/agents/{slug}/responses` and `/api/v1/jobs/{job_id}` — Agent-as-API runtime (one-shot)
 
-`POST /api/v1/agents/{slug}/responses` — one-shot request/response over an owner's agent. `{input: str (required), background?: bool, timeout_s?: int = 120 (clamped 1..600), metadata?: dict, response_format?: {"type": "json_schema", "schema": {...}}, mandate?: {amount_usd: str, task: str, per_purchase_cap_usd?: str}}` → `200 {answer, session_id, response_id, usage, agent_config_hash, request_id}` when the turn completes within `timeout_s`, or `202 {job_id, run_id?}` when `background: true` was requested OR the sync wait outran `timeout_s` (the run itself is never killed — only the wait is bounded; a timed-out sync call degrades to a background job that resumes waiting on the SAME session instead of re-sending the prompt). A turn that ended on an engine error with nothing answered (the engine refused it, the runner crashed, a budget cap such as `run_budget_exhausted`) is `502 {code, message, session_id, usage}` — `code` is the error's kind — and its run is recorded `failed`, the same as the background path; it is never a `200` with an empty `answer`. With `response_format: {"type": "json_schema", "schema": {...}}` the schema is appended to the prompt as an instruction, and the collected answer is parsed as JSON (a ```json fence around it is tolerated) and validated against the schema: a valid answer is a `200` that also carries `parsed`, and anything else — not JSON, not matching, or a schema that cannot be evaluated — is `422 {code: "schema_validation_failed", message, session_id, usage, raw_answer}`. The turn has already spent its tokens, so the answer and usage come back with the failure, the `422` is replayed under an `Idempotency-Key` like any other terminal response, and a background job fails with the same error (`GET /api/v1/jobs/{job_id}` → `error`). If the evaluator ITSELF fails (it cannot start, it crashes, or too many evaluations are already waiting) that is no verdict on your schema: the answer is `503 {code: "evaluator_unavailable", message, session_id, usage, raw_answer}` with a `Retry-After`, the run is recorded `failed` with its usage, the `503` is replayed under an `Idempotency-Key` for three seconds only (not for the day a real response is, and shorter than the `Retry-After`, so a client that waits as told reaches a working evaluator), and a background job fails under the same `code`, its `error` carrying the same body. Inside the request the model turn is never re-run for it: what is retried, up to three times, is the check. A retry by the client is a new request and runs the turn again, which is why the paid `raw_answer` comes back with the `503`. The schema is the caller's, so it is never evaluated in the API process: it runs in a separate process that is held to 5 seconds of CPU time (a bound that does not move with the host's load; the wall clock, 30 seconds, is only a backstop for a starved process) and caps its own memory, and a schema that has not finished within that, or that outgrows the memory allowance — a catastrophic `pattern` against a near-match answer, a `$ref` chain that fans out — is the same `422` with a `message` that names what ran out, instead of a stalled server. A `$ref` that points outside the schema (a URL or a `file:` path) is never fetched or read and is reported the same way (`response_format schema could not be evaluated`); references inside the schema (`#/$defs/…`, `$anchor`, `$id`) resolve as usual. `run_id` is present whenever the `agent_runs` row could be opened (Postgres app-state only, A3 ratchet — absent on a DuckDB-backed instance) and gives a non-admin caller a handle on the run itself: `GET /api/v1/agents/{slug}/runs/{run_id}` (below) is owner-or-runnable-grantee scoped, unlike the admin-only generic `GET /api/jobs/{job_id}` (issue #2493). It reports the run's status, usage, cost and attention state — the ANSWER comes from the owner-scoped `GET /api/v1/jobs/{job_id}` / `agent_job_get` below, which is the only surface that returns the full result. Callable with either an interactive session token or an agent PAT scoped to this exact agent (403 `agent_pat_wrong_agent` otherwise); requires the same `ResourceType.CHAT` grant the web chat UI does. Supports an `Idempotency-Key` header (scoped to the caller+agent): a replay with an identical request body returns the original response verbatim; a replay with a different body under the same key is `409 idempotency_key_reuse`. **`mandate`** (experimental Agent Wallet, Postgres only) gives this one run a Spending Mandate funded by the caller: it is bound to the run's session after the session exists and before the prompt is sent, and expires one hour after the run's timeout. A request carrying it needs the `wallet` switch on (`404 {kind: "wallet_disabled"}` otherwise) and a human credential, an interactive session or the caller's own full-surface PAT (`403` for an agent PAT, a stack-surface PAT or a sandbox identity); requests without it accept the same credentials as before. The amounts, the caller's Spending Allowance (present, not frozen), the right to run the agent and an active wallet are checked before anything runs, as `{code, message}` errors (`422 invalid_amount`, `403 allowance_missing`, `403 allowance_frozen`, `409 wallet_not_provisioned`); a refusal when the mandate is bound sends no prompt and is the same error on the synchronous path, or a failed job with `error: {code, message}` in the background. A background job that is picked up again after a worker crash does not create a second mandate.
+`POST /api/v1/agents/{slug}/responses` — one-shot request/response over an owner's agent. `{input: str (required), background?: bool, timeout_s?: int = 120 (clamped 1..600), metadata?: dict, response_format?: {"type": "json_schema", "schema": {...}}, mandate?: {amount_usd: str, task: str, per_purchase_cap_usd?: str}}` → `200 {answer, session_id, response_id, usage, agent_config_hash, request_id}` when the turn completes within `timeout_s`, or `202 {job_id, run_id?}` when `background: true` was requested OR the sync wait outran `timeout_s` (the run itself is never killed — only the wait is bounded; a timed-out sync call degrades to a background job that resumes waiting on the SAME session instead of re-sending the prompt). A turn that ended on an engine error with nothing answered (the engine refused it, the runner crashed, a budget cap such as `run_budget_exhausted`) is `502 {code, message, session_id, usage}` — `code` is the error's kind — and its run is recorded `failed`, the same as the background path; it is never a `200` with an empty `answer`. With `response_format: {"type": "json_schema", "schema": {...}}` the schema is appended to the prompt as an instruction, and the collected answer is parsed as JSON (a ```json fence around it is tolerated) and validated against the schema: a valid answer is a `200` that also carries `parsed`, and anything else — not JSON, not matching, or a schema that cannot be evaluated — is `422 {code: "schema_validation_failed", message, session_id, usage, raw_answer}`. The turn has already spent its tokens, so the answer and usage come back with the failure, the `422` is replayed under an `Idempotency-Key` like any other terminal response, and a background job fails with the same error (`GET /api/v1/jobs/{job_id}` → `error`). If the evaluator ITSELF fails (it cannot start, it crashes, or too many evaluations are already waiting) that is no verdict on your schema: the answer is `503 {code: "evaluator_unavailable", message, session_id, usage, raw_answer}` with a `Retry-After`, the run is recorded `failed` with its usage, the `503` is replayed under an `Idempotency-Key` for three seconds only (not for the day a real response is, and shorter than the `Retry-After`, so a client that waits as told reaches a working evaluator), and a background job fails under the same `code`, its `error` carrying the same body. Inside the request the model turn is never re-run for it: what is retried, up to three times, is the check. A retry by the client is a new request and runs the turn again, which is why the paid `raw_answer` comes back with the `503`. The schema is the caller's, so it is never evaluated in the API process: it runs in a separate process that is held to 5 seconds of CPU time (a bound that does not move with the host's load; the wall clock, 30 seconds, is only a backstop for a starved process) and caps its own memory, and a schema that has not finished within that, or that outgrows the memory allowance — a catastrophic `pattern` against a near-match answer, a `$ref` chain that fans out — is the same `422` with a `message` that names what ran out, instead of a stalled server. A `$ref` that points outside the schema (a URL or a `file:` path) is never fetched or read and is reported the same way (`response_format schema could not be evaluated`); references inside the schema (`#/$defs/…`, `$anchor`, `$id`) resolve as usual. `run_id` is present whenever the `agent_runs` row could be opened (Postgres app-state only, A3 ratchet — absent on a DuckDB-backed instance) and gives a non-admin caller a handle on the run itself: `GET /api/v1/agents/{slug}/runs/{run_id}` (below) is owner-or-runnable-grantee scoped, unlike the admin-only generic `GET /api/jobs/{job_id}` (issue #2493). It reports the run's status, usage, cost and attention state — the ANSWER comes from the owner-scoped `GET /api/v1/jobs/{job_id}` / `agent_job_get` below, which is the only surface that returns the full result. Callable with either an interactive session token or an agent PAT scoped to this exact agent (403 `agent_pat_wrong_agent` otherwise); requires the same `ResourceType.CHAT` grant the web chat UI does. Supports an `Idempotency-Key` header (scoped to the caller+agent): a replay with an identical request body returns the original response verbatim; a replay with a different body under the same key is `409 idempotency_key_reuse`. **`mandate`** (experimental Agent Wallet, Postgres only) gives this one run a Spending Mandate funded by the caller: it is bound to the run's session after the session exists and before the prompt is sent, and expires one hour after the run's timeout. A request carrying it needs the `wallet` switch on (`404 {kind: "wallet_disabled"}` otherwise) and a human credential, an interactive session or the caller's own full-surface PAT (`403` for an agent PAT, a stack-surface PAT or a sandbox identity); requests without it accept the same credentials as before. The amounts, the caller's Spending Allowance (present, not frozen), the right to run the agent and an active wallet are checked before anything runs, as `{code, message}` errors (`422 invalid_amount`, `403 allowance_missing`, `403 allowance_frozen`, `409 wallet_not_provisioned`); a refusal when the mandate is bound sends no prompt and is the same error on the synchronous path, or a failed job with `error: {code, message}` in the background. A background job that is picked up again after a worker crash does not create a second mandate. **Start deadline.** A background run (this endpoint with `background: true`, a schedule tick, an inbound trigger) that is still queued when `agents.run_start_deadline_seconds` (instance config, default `900`, `0` = no deadline, read on every run) has passed since its job was accepted is not started: no prompt is sent. The deadline is checked on the chat loop right before the session is created and again right after, before any per-run Spending Mandate is bound; a run refused at the second check has an opened, empty session with no mandate, whose id is in `session_id` (`null` otherwise). Its job fails with `error: {code: "start_deadline_passed", message, waited_seconds, deadline_seconds, session_id}` and its run closes `failed` under the same `error_code`. The age counts from the job's creation, so a job put back in the queue keeps its original age. A job that only waits on a turn already running (the background leg of a sync call that outran `timeout_s`) is exempt.
 
 The CLI wraps both: `agnes agent ask <slug> --background` (always sends an `Idempotency-Key`, prints `job_id`/`run_id`) and `agnes agent job <job_id> [--wait] [--timeout N]`. A slug of a shared agent is resolved by the CLI through `GET /api/v1/agents`; the runtime routes themselves resolve a grantee only by id.
 
