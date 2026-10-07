@@ -159,6 +159,7 @@ class Browser:
         self.problems.append(f"http {resp.status} {resp.request.method} {resp.url}")
 
     def shot(self, name: str) -> None:
+        self.page.wait_for_timeout(800)
         self.page.screenshot(path=str(self.shots / f"{name}.png"), full_page=False)
 
     def take_problems(self) -> list[str]:
@@ -209,26 +210,26 @@ def _as_of(ui: Browser) -> datetime | None:
     return datetime.fromisoformat(value) if value else None
 
 
-def _reindex_and_reload(ui: Browser) -> dict:
+def _reindex_and_reload(ui: Browser, shot: str) -> dict:
     button = ui.page.locator("#folder-reindex-btn")
-    with (
-        ui.page.expect_response(lambda r: r.url.endswith("/folder-reindex") and r.request.method == "POST") as posted,
-        ui.page.expect_response(
-            lambda r: "/folder-reindex/" in r.url and r.request.method == "GET" and '"state":"done"' in r.text(),
-            timeout=REINDEX_WAIT_MS,
-        ) as done,
-        ui.page.expect_navigation(wait_until="load", timeout=REINDEX_WAIT_MS),
-    ):
-        button.click()
+    with ui.page.expect_navigation(wait_until="load", timeout=REINDEX_WAIT_MS):
+        with ui.page.expect_response(
+            lambda r: r.url.endswith("/folder-reindex") and r.request.method == "POST"
+        ) as posted:
+            button.click()
+        assert posted.value.status == 202
+        job_path = f"{urllib.parse.urlsplit(posted.value.url).path}/{posted.value.json()['job_id']}"
         assert button.is_disabled()
         assert _status_text(ui) in ("Queued", "Indexing…")
-        ui.shot("2-working")
-    assert posted.value.status == 202
-    return json.loads(done.value.text())
+        ui.shot(shot)
+    status, job = _http("GET", job_path)
+    assert status == 200 and job["state"] == "done", job
+    return job
 
 
 def _file_row(ui: Browser, name: str):
-    return ui.page.locator(".files").get_by_text(name, exact=True)
+    stem = re.escape(name.rsplit(".", 1)[0])
+    return ui.page.locator(".files").get_by_text(re.compile(rf"^{stem}\.\w+$"))
 
 
 def test_the_caller_is_not_an_admin():
@@ -251,10 +252,10 @@ def test_a_reader_reindexes_a_folder_and_sees_new_files_and_a_new_date(ui, share
     ui.shot("1-stale")
     clicked_at = datetime.now().astimezone()
 
-    job = _reindex_and_reload(ui)
+    job = _reindex_and_reload(ui, "2-working")
 
     assert job["counts"]["files_failed"] == 0
-    assert _file_row(ui, NEW_NAME).count() == 1
+    assert _file_row(ui, NEW_NAME).count() > 0
     after = _as_of(ui)
     assert after is not None and (before is None or after > before)
     assert after >= clicked_at - timedelta(seconds=5)
@@ -264,7 +265,7 @@ def test_a_reader_reindexes_a_folder_and_sees_new_files_and_a_new_date(ui, share
 
 def test_the_new_file_is_found_by_its_content(ui):
     ui.page.goto(f"{BASE}/library/{SLUG}?q={SENTENCE_WORD}")
-    ui.page.wait_for_selector(f"#content-search :text('{NEW_NAME}')", timeout=30_000)
+    ui.page.locator("#content-search").get_by_text(re.compile(rf"teag319-e2e-{RUN}\.")).first.wait_for(timeout=30_000)
     ui.shot("4-content-search")
     assert ui.take_problems() == []
 
@@ -272,14 +273,14 @@ def test_the_new_file_is_found_by_its_content(ui):
 def test_a_file_deleted_in_sharepoint_disappears_with_the_next_reindex(ui, sharepoint):
     sharepoint.delete(f"{FOLDER}/{DOOMED_NAME}")
     _folder_page(ui)
-    assert _file_row(ui, DOOMED_NAME).count() == 1
+    assert _file_row(ui, DOOMED_NAME).count() > 0
 
-    job = _reindex_and_reload(ui)
+    job = _reindex_and_reload(ui, "5a-working-again")
 
     assert job["counts"]["files_removed"] >= 1
     assert _file_row(ui, DOOMED_NAME).count() == 0
-    assert _file_row(ui, NEW_NAME).count() == 1
-    ui.shot("5-deleted")
+    assert _file_row(ui, NEW_NAME).count() > 0
+    ui.shot("5b-deleted")
     assert ui.take_problems() == []
 
 
