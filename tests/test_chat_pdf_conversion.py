@@ -481,6 +481,7 @@ class TestJobHandler:
         monkeypatch.setattr(module, "chat_upload_conversions_repo", lambda: repos.conversions)
         monkeypatch.setattr(module, "chat_uploads_repo", lambda: uploads)
         monkeypatch.setattr(module, "contained_upload_path", lambda email, row: entry.path)
+        monkeypatch.setattr(module, "user_uploads_dir", lambda email: objects_dir.parent.parent)
         repos.conversions.start(upload_id=UPLOAD_ID, owner_email=OWNER, chat_id="chat-1")
         outdir = objects_dir.parent / "converted"
         outdir.mkdir()
@@ -569,6 +570,14 @@ class TestJobHandler:
 
         assert result["error_class"] == "store_failed"
         assert list(elsewhere.iterdir()) == []
+
+    def test_an_upload_directory_moved_out_of_the_upload_tree_is_not_written_to(self, job, monkeypatch, tmp_path):
+        monkeypatch.setattr(job.module, "user_uploads_dir", lambda email: tmp_path / "somewhere-else")
+
+        result = job.module.run_chat_upload_pdf_convert(self._payload())
+
+        assert result["error_class"] == "store_failed"
+        assert not (job.objects_dir / "report.docx.pdf").exists()
 
     def test_a_symlinked_upload_directory_is_refused_by_the_write_itself(self, job, monkeypatch, tmp_path):
         elsewhere = tmp_path / "elsewhere"

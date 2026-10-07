@@ -13896,19 +13896,20 @@ const ChatAttachments = (() => {
 
   let _conversionTimer = null;
 
-  const MAX_CONVERSION_POLLS = 90;
+  const FAST_CONVERSION_POLLS = 30;
 
   function _watchesConversion(item) {
-    return (
-      typeof ChatConversionBadge !== "undefined" &&
-      ChatConversionBadge.needsPolling(item) &&
-      (item.conversionPolls || 0) < MAX_CONVERSION_POLLS
-    );
+    return typeof ChatConversionBadge !== "undefined" && ChatConversionBadge.needsPolling(item);
+  }
+
+  function _conversionPollDelay() {
+    const polls = Math.max(0, ..._items.filter(_watchesConversion).map((item) => item.conversionPolls || 0));
+    return polls < FAST_CONVERSION_POLLS ? 10000 : 60000;
   }
 
   function _scheduleConversionPoll() {
     if (_conversionTimer !== null || !_items.some(_watchesConversion)) return;
-    _conversionTimer = setTimeout(_refreshConversions, 10000);
+    _conversionTimer = setTimeout(_refreshConversions, _conversionPollDelay());
   }
 
   async function _refreshConversions() {

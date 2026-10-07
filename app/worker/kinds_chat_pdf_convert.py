@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from app.chat import pdf_conversion
-from app.chat.workdir import contained_upload_path
+from app.chat.workdir import contained_upload_path, user_uploads_dir
 from src.ingest.convert import ConversionError, convert_office_to_pdf
 from src.repositories import chat_upload_conversions_repo, chat_uploads_repo
 from src.repository_errors import RequiresPostgresBackend
@@ -34,7 +34,20 @@ def _finish(
     return {"status": status, "error_class": error_class, "upload_id": upload_id}
 
 
-def _install_derived(converted: Path, parent: Path, name: str) -> None:
+def _fd_path(fd: int) -> Path:
+    try:
+        return Path(os.readlink(f"/proc/self/fd/{fd}"))
+    except OSError:
+        import fcntl
+
+        try:
+            raw = fcntl.fcntl(fd, fcntl.F_GETPATH, b"\0" * 1024)
+        except (OSError, AttributeError) as exc:
+            raise OSError("cannot resolve the upload directory") from exc
+        return Path(raw.split(b"\0", 1)[0].decode())
+
+
+def _install_derived(converted: Path, parent: Path, name: str, root: Path) -> None:
     partial = f".{name}.part"
     dir_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -42,6 +55,8 @@ def _install_derived(converted: Path, parent: Path, name: str) -> None:
         expected = os.stat(parent)
         if (opened.st_dev, opened.st_ino) != (expected.st_dev, expected.st_ino):
             raise OSError("upload directory changed during conversion")
+        if not _fd_path(dir_fd).resolve().is_relative_to(root):
+            raise OSError("upload directory left the upload tree during conversion")
         with contextlib.suppress(FileNotFoundError):
             os.unlink(partial, dir_fd=dir_fd)
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
@@ -92,7 +107,7 @@ def run_chat_upload_pdf_convert(payload: dict) -> dict:
         current = contained_upload_path(owner_email, upload)
         if current is None or current.parent != source.parent:
             return _finish(repo, owner_email, upload_id, filename, pdf_conversion.STATUS_FAILED, "store_failed")
-        _install_derived(converted, current.parent, derived_name)
+        _install_derived(converted, current.parent, derived_name, user_uploads_dir(owner_email).resolve())
     except ConversionError as exc:
         return _finish(
             repo,
