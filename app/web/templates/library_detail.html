@@ -151,9 +151,11 @@
   .files-search__note a:hover { text-decoration: underline; }
   .folder-reindex { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-3); }
   .folder-reindex__status { font-size: 0.85rem; color: var(--ds-text-secondary); }
-  .folder-reindex__size { flex-basis: 100%; margin: 0; font-size: 0.85rem; border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); }
-  .folder-reindex__size--notice { color: var(--ds-warn-ink); background: var(--ds-warn-bg); }
-  .folder-reindex__size--warning { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
+  .folder-reindex__confirm { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); font-size: 0.85rem; border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); }
+  .folder-reindex__confirm[hidden] { display: none; }
+  .folder-reindex__confirm p { margin: 0; flex: 1 1 20rem; }
+  .folder-reindex__confirm--notice { color: var(--ds-warn-ink); background: var(--ds-warn-bg); }
+  .folder-reindex__confirm--warning { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
 
   /* "In the documents" — Band 2 of the Files search, filled in by
      js/library_content_search.js after the page paints. */
@@ -378,10 +380,18 @@
       Never synced
       {%- endif -%}
     </span>
-    {% if folder_reindex.size_level == "notice" %}
-    <p class="folder-reindex__size folder-reindex__size--notice" role="note">This folder has about {{ "{:,}".format(files_total) }} files. Reindexing it may take several minutes. A subfolder is faster.</p>
-    {% elif folder_reindex.size_level == "warning" %}
-    <p class="folder-reindex__size folder-reindex__size--warning" role="note">This folder has about {{ "{:,}".format(files_total) }} files. Reindexing it may take hours. Reindex a subfolder instead if you can.</p>
+    {% if folder_reindex.size_level %}
+    <div class="folder-reindex__confirm folder-reindex__confirm--{{ folder_reindex.size_level }}" id="folder-reindex-confirm" role="alertdialog" aria-labelledby="folder-reindex-size" hidden>
+      <p id="folder-reindex-size">
+        {%- if folder_reindex.size_level == "warning" -%}
+        This folder has about {{ "{:,}".format(files_total) }} files. Reindexing it may take hours. Reindex a subfolder instead if you can.
+        {%- else -%}
+        This folder has about {{ "{:,}".format(files_total) }} files. Reindexing it may take several minutes. A subfolder is faster.
+        {%- endif -%}
+      </p>
+      {{ ds.button("Reindex anyway", variant="primary", size="sm", attrs='type="button" id="folder-reindex-confirm-btn"') }}
+      {{ ds.button("Cancel", variant="ghost", size="sm", attrs='type="button" id="folder-reindex-cancel-btn"') }}
+    </div>
     {% endif %}
   </div>
   {% endif %}
@@ -941,7 +951,9 @@
         .catch(function (err) { fail(err.message); });
     }
 
-    button.addEventListener("click", function () {
+    var confirmBox = document.getElementById("folder-reindex-confirm");
+
+    function start() {
       button.disabled = true;
       show("Queued");
       fetch(base, {
@@ -964,7 +976,29 @@
           poll(res.body.job_id);
         })
         .catch(function (err) { fail(err.message); });
+    }
+
+    button.addEventListener("click", function () {
+      if (!confirmBox) {
+        start();
+        return;
+      }
+      button.disabled = true;
+      confirmBox.hidden = false;
+      document.getElementById("folder-reindex-confirm-btn").focus();
     });
+
+    if (confirmBox) {
+      document.getElementById("folder-reindex-confirm-btn").addEventListener("click", function () {
+        confirmBox.hidden = true;
+        start();
+      });
+      document.getElementById("folder-reindex-cancel-btn").addEventListener("click", function () {
+        confirmBox.hidden = true;
+        button.disabled = false;
+        button.focus();
+      });
+    }
   })();
 </script>
 {% endif %}

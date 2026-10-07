@@ -538,8 +538,9 @@ works while the connection's crawl is running, queued or hung.
   and the converter dependencies are installed.
 - **Dedupe and limits.** The idempotency key is
   `sharepoint-folder-reindex:{connection}:{folder_item_id}`, so repeated
-  clicks share one job. The job times out after 15 minutes. The Library warns
-  above 5,000 and 50,000 indexed files under the folder.
+  clicks share one job. The job times out after 15 minutes. Above 5,000 and
+  50,000 indexed files under the folder, the Library asks the person to
+  confirm when they click the button.
 - **Who may ask.** Any reader of the Collection, for a folder the Collection
   already shows, inside its own Scope or Permission Zone, and only when the
   caller can read every Collection the folder's files are routed to. Every

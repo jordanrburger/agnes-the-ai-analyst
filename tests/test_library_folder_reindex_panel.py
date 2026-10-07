@@ -39,7 +39,15 @@ def test_a_folder_the_collection_shows_gets_the_button_and_never_synced(seeded_a
     assert "Reindex folder “Reports/Q1”" in html
     assert 'data-path="Reports/Q1"' in html
     assert "Never synced" in html
-    assert 'role="note"' not in html
+    assert 'id="folder-reindex-confirm"' not in html
+
+
+def test_a_big_folder_keeps_its_size_warning_hidden_until_the_click(seeded_app, collection, feed, monkeypatch):
+    monkeypatch.setattr(route_module, "FOLDER_SIZE_NOTICE_FILES", 1)
+    html = _page(seeded_app, collection["slug"], "?q=Reports/Q1")
+    assert 'role="alertdialog" aria-labelledby="folder-reindex-size" hidden>' in html
+    assert "This folder has about 2 files. Reindexing it may take several minutes." in html
+    assert 'id="folder-reindex-confirm-btn"' in html
 
 
 def test_the_date_is_the_start_of_the_covering_run(seeded_app, collection, feed):

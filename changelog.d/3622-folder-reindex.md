@@ -6,7 +6,7 @@
   of the latest sync or reindex that covered the folder. The reindex runs
   apart from the connection's background sync, so it works while that sync is
   queued or stuck: new and changed files in the folder are indexed and files
-  deleted from it are removed. Large folders get a warning first. Also
+  deleted from it are removed. A large folder asks for confirmation when you click. Also
   `agnes collections reindex-folder <collection> <folder> [--wait]` and the
   MCP tools `collection_folder_reindex` and `collection_folder_reindex_status`.
   It runs on two worker slots that every process serving the `extraction`

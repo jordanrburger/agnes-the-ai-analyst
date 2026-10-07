@@ -22,7 +22,7 @@ serves the ``extraction`` lane (``AGNES_WORKER_LANES=heavy,light,extraction``).
 ``AGNES_E2E_SP_KEY_PATH``          its private key (PEM); paths, never values on argv
 ``AGNES_E2E_SP_DRIVE_ID``          the drive the folder lives in
 ``AGNES_E2E_UI_BIG_FOLDER``        optional: a folder of the same collection with more than
-                                   5,000 indexed files, to assert the size warning
+                                   5,000 indexed files, to assert the confirmation step
 ``AGNES_E2E_UI_FORBIDDEN_SLUG`` /
 ``AGNES_E2E_UI_FORBIDDEN_ID``      optional: a collection the reader cannot read
 ``AGNES_E2E_UI_SHOTS``             directory for screenshots (default: pytest tmp dir)
@@ -248,7 +248,7 @@ def test_a_reader_reindexes_a_folder_and_sees_new_files_and_a_new_date(ui, share
     assert status.startswith("Files up to date as of") or status == "Never synced"
     before = _as_of(ui)
     assert _file_row(ui, NEW_NAME).count() == 0
-    assert ui.page.locator(".folder-reindex__size").count() == 0
+    assert ui.page.locator("#folder-reindex-confirm").count() == 0
     ui.shot("1-stale")
     clicked_at = datetime.now().astimezone()
 
@@ -284,15 +284,30 @@ def test_a_file_deleted_in_sharepoint_disappears_with_the_next_reindex(ui, share
     assert ui.take_problems() == []
 
 
-def test_a_big_folder_warns_before_the_click(ui):
+def test_a_big_folder_asks_to_confirm_on_the_click(ui):
     big = os.environ.get("AGNES_E2E_UI_BIG_FOLDER", "").strip("/")
     if not big:
         pytest.skip("set AGNES_E2E_UI_BIG_FOLDER to a folder with more than 5,000 indexed files")
     _folder_page(ui, big)
-    note = ui.page.locator(".folder-reindex__size")
-    assert note.count() == 1
-    assert re.search(r"This folder has about [\d,]+ files\. Reindexing it may take", note.inner_text())
-    ui.shot("6-size-warning")
+    confirm = ui.page.locator("#folder-reindex-confirm")
+    button = ui.page.locator("#folder-reindex-btn")
+    assert not confirm.is_visible()
+    posts: list[str] = []
+    ui.page.on("request", lambda req: posts.append(req.url) if req.method == "POST" else None)
+
+    button.click()
+    assert confirm.is_visible()
+    assert re.search(r"This folder has about [\d,]+ files\. Reindexing it may take", confirm.inner_text())
+    assert button.is_disabled()
+    ui.shot("6-size-confirm")
+    ui.page.locator("#folder-reindex-cancel-btn").click()
+    assert not confirm.is_visible() and button.is_enabled()
+    assert posts == []
+
+    button.click()
+    with ui.page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/folder-reindex")):
+        ui.page.locator("#folder-reindex-confirm-btn").click()
+    assert not confirm.is_visible()
     assert ui.take_problems() == []
 
 

@@ -101,7 +101,7 @@ What to know:
 - A file moved to another folder of the same collection keeps its old place until the next sync, or a reindex of the folder it moved to. A file moved out of everything the collection is fed from disappears.
 - Reindex after your upload has finished. A file that is still uploading when the reindex starts may be left for the next sync.
 - The button appears only for a folder the collection already shows. For a brand-new folder with nothing in {{ brand }} yet, reindex the folder above it.
-- A big folder takes longer. Above about 5,000 files the page warns that it may take several minutes, and above about 50,000 that it may take hours; reindexing a subfolder is faster.
+- A big folder takes longer. Above about 5,000 files the page asks you to confirm when you click **Reindex folder**, saying it may take several minutes, and above about 50,000 that it may take hours; reindexing a subfolder is faster.
 - New files are searchable as soon as the reindex finishes. Facts in the knowledge graph and changes to who may see a file follow with the regular background processing.
 - Collections whose file paths are hidden (anonymised sources) do not offer this button.
 
