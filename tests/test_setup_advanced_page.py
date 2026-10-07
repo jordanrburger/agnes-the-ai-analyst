@@ -1,119 +1,93 @@
-"""GET /setup-advanced — deeper reference page for the second hour onward.
-
-Splits the rich CoS-guide content (VS Code layout, plugin recommendations,
-multi-model second opinions, skills/rules/hooks, project workflows) out of
-/home so /home stays scannable. Auth-gated to any authenticated user;
-section anchors so /home and other pages can deep-link.
-"""
-
 from __future__ import annotations
 
-import tempfile
-import uuid
+import re
 
 import pytest
 
 
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _slug(heading: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", heading.lower()).strip("-")
+
+
 @pytest.fixture
-def fresh_db(monkeypatch):
-    with tempfile.TemporaryDirectory() as tmp:
-        monkeypatch.setenv("DATA_DIR", tmp)
-        monkeypatch.setenv("TESTING", "1")
-        monkeypatch.setenv("JWT_SECRET_KEY", "test-jwt-secret-key-minimum-32-chars!!")
-        yield tmp
-
-
-def _make_user_and_session(conn, email="u@example.com"):
-    from src.repositories.users import UserRepository
-    from app.auth.jwt import create_access_token
-
-    uid = str(uuid.uuid4())
-    UserRepository(conn).create(id=uid, email=email, name=email.split("@")[0])
-    return uid, create_access_token(user_id=uid, email=email)
-
-
-def _client(follow_redirects: bool = True):
-    from fastapi.testclient import TestClient
-    from app.main import app
-
-    return TestClient(app, follow_redirects=follow_redirects)
-
-
-def test_setup_advanced_unauth_redirects_to_login(fresh_db):
-    """HTML route → 401-redirect-to-/login per app.main's StarletteHTTPException
-    handler. Same contract as /home."""
-    c = _client(follow_redirects=False)
-    resp = c.get("/setup-advanced")
-    assert resp.status_code == 302
-    assert resp.headers["location"].startswith("/login")
-
-
-def test_setup_advanced_authed_renders(fresh_db):
-    from src.db import get_system_db, close_system_db
-
-    conn = get_system_db()
-    try:
-        _, sess = _make_user_and_session(conn)
-    finally:
-        conn.close()
-        close_system_db()
-
-    c = _client()
-    resp = c.get("/setup-advanced", cookies={"access_token": sess})
+def guide(seeded_app) -> dict:
+    resp = seeded_app["client"].get("/api/setup-advanced", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200
-    body = resp.text
-    # Hero + TOC chrome
-    assert "advanced-mock" in body
-    assert "On this page" in body
-    # All eight section anchors
+    return resp.json()
+
+
+def test_canonical_path_serves_the_spa_shell_and_no_legacy_twin_exists(seeded_app):
+    client = seeded_app["client"]
+    token = seeded_app["analyst_token"]
+    spa = client.get("/setup-advanced", headers=_auth(token))
+    legacy = client.get("/_legacy/setup-advanced", headers=_auth(token))
+    assert spa.status_code == 200
+    assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text
+    assert legacy.status_code == 404
+
+
+def test_an_anonymous_visitor_is_sent_to_sign_in(seeded_app):
+    client = seeded_app["client"]
+    client.cookies.clear()
+    page = client.get("/setup-advanced", follow_redirects=False)
+    api = client.get("/api/setup-advanced")
+    assert page.status_code in (302, 303, 401)
+    assert 'id="agnes-spa"' not in page.text
+    assert api.status_code == 401
+
+
+def test_the_guide_keeps_the_anchors_other_pages_link_to(guide):
+    headings = re.findall(r"^#{2,3} (.+)$", guide["markdown"], flags=re.MULTILINE)
+    slugs = [_slug(h) for h in headings]
     for anchor in (
-        'id="vscode"', 'id="workspace"', 'id="projects"', 'id="plugins"',
-        'id="second-opinions"', 'id="skills-rules-hooks"', 'id="first-task"',
-        'id="tips"', 'id="yolo"',
+        "vscode",
+        "workspace",
+        "projects",
+        "plugins",
+        "second-opinions",
+        "skills-rules-hooks",
+        "first-task",
+        "tips",
+        "yolo",
+        "claude-plan",
     ):
-        assert anchor in body, f"missing anchor: {anchor}"
+        assert anchor in slugs, f"missing anchor: {anchor}"
+    assert len(slugs) == len(set(slugs))
 
 
-def test_setup_advanced_includes_plugin_table(fresh_db):
-    """Plugin recommendations split into Essential / Recommended / Optional
-    tiers with the canonical entries from the CoS guide."""
-    from src.db import get_system_db, close_system_db
-
-    conn = get_system_db()
-    try:
-        _, sess = _make_user_and_session(conn)
-    finally:
-        conn.close()
-        close_system_db()
-
-    c = _client()
-    body = c.get("/setup-advanced", cookies={"access_token": sess}).text
-    # Essential tier
-    assert "superpowers" in body
-    assert "context7" in body
-    assert "github" in body
-    # Recommended tier
-    assert "playwright" in body
-    assert "atlassian" in body
-    # Operator-curated marketplace pointer
-    assert 'href="/marketplace?tab=flea"' in body
+def test_the_guide_lists_the_plugin_tiers(guide):
+    markdown = guide["markdown"]
+    for plugin in ("superpowers", "context7", "github", "playwright", "atlassian"):
+        assert plugin in markdown
+    assert "](/marketplace?tab=flea)" in markdown
 
 
-def test_setup_advanced_includes_multi_model_review(fresh_db):
-    """Codex + Gemini install prompts present so users can wire up
-    second-opinion workflow without leaving the page."""
-    from src.db import get_system_db, close_system_db
+def test_the_guide_includes_multi_model_review(guide):
+    markdown = guide["markdown"]
+    assert "@openai/codex" in markdown
+    assert "@google/gemini-cli" in markdown
+    assert "review-panel" in markdown
+    assert "second-opinion" in markdown
 
-    conn = get_system_db()
-    try:
-        _, sess = _make_user_and_session(conn)
-    finally:
-        conn.close()
-        close_system_db()
 
-    c = _client()
-    body = c.get("/setup-advanced", cookies={"access_token": sess}).text
-    assert "@openai/codex" in body
-    assert "@google/gemini-cli" in body
-    assert "review-panel" in body
-    assert "second-opinion" in body
+def test_the_guide_fills_in_the_instance_values(guide):
+    from app.instance_config import get_instance_brand, get_workspace_dir_name
+
+    markdown = guide["markdown"]
+    assert guide["workspace_dir"] == get_workspace_dir_name()
+    assert get_workspace_dir_name() in markdown
+    assert get_instance_brand() in markdown
+    assert "{{" not in markdown
+
+
+def test_render_guide_substitutes_every_placeholder():
+    from app.api.setup_advanced import render_guide
+
+    markdown = render_guide(brand="Example Analyst", workspace_dir="example-workspace")
+    assert "Example Analyst" in markdown
+    assert "example-workspace" in markdown
+    assert "{{" not in markdown

@@ -1,0 +1,9 @@
+### Changed
+- **The advanced setup guide (`/setup-advanced`) is now a React page.** It
+  renders the same guide — VS Code layout, recommended plugins, second
+  opinions, skills, rules and hooks, project workflows, cost tips — with an
+  "On this page" contents list and a copy button on every command. The
+  section anchors other pages link to (`#vscode`, `#yolo`, `#claude-plan`)
+  are unchanged. The text now comes from the new `GET /api/setup-advanced`,
+  which returns it as Markdown with the instance's brand and workspace
+  folder name filled in. The old server-rendered page is removed.

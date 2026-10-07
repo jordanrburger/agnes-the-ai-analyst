@@ -20816,6 +20816,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/setup-advanced": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Setup Advanced Guide
+         * @description The advanced setup guide as Markdown, with this instance's brand and
+         *     local workspace folder name filled in.
+         */
+        get: operations["get_setup_advanced_guide_api_setup_advanced_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sharing/groups": {
         parameters: {
             query?: never;
@@ -28223,33 +28244,6 @@ export interface paths {
          *     setup_instructions.resolve_lines() is used.
          */
         get: operations["setup_page_setup_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/setup-advanced": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Setup Advanced Page
-         * @description Advanced setup reference — VS Code layout, recommended plugins,
-         *     multi-model second opinions, custom skills, cost guidance.
-         *
-         *     Pulls the deeper Chief-of-Stuff guide content out of /home so /home
-         *     stays scannable for first-hour onboarding. Linked from /home's
-         *     "Want to look around first?" explore card and from any deep-link
-         *     anchors emitted by other pages (e.g. /home's auto-mode block points
-         *     at #yolo).
-         */
-        get: operations["setup_advanced_page_setup_advanced_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -41306,6 +41300,13 @@ export interface components {
             explorer_url: string | null;
             /** Tx Hash */
             tx_hash: string;
+        };
+        /** SetupAdvancedGuide */
+        SetupAdvancedGuide: {
+            /** Markdown */
+            markdown: string;
+            /** Workspace Dir */
+            workspace_dir: string;
         };
         /** SetupCodeResponse */
         SetupCodeResponse: {
@@ -83394,6 +83395,51 @@ export interface operations {
             };
         };
     };
+    get_setup_advanced_guide_api_setup_advanced_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupAdvancedGuide"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_share_targets_api_sharing_groups_get: {
         parameters: {
             query?: never;
@@ -97210,37 +97256,6 @@ export interface operations {
         };
     };
     setup_page_setup_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    setup_advanced_page_setup_advanced_get: {
         parameters: {
             query?: never;
             header?: {

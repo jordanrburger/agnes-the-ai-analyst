@@ -37697,6 +37697,24 @@
         "title": "SettlementView",
         "type": "object"
       },
+      "SetupAdvancedGuide": {
+        "properties": {
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "workspace_dir": {
+            "title": "Workspace Dir",
+            "type": "string"
+          }
+        },
+        "required": [
+          "markdown",
+          "workspace_dir"
+        ],
+        "title": "SetupAdvancedGuide",
+        "type": "object"
+      },
       "SetupCodeResponse": {
         "properties": {
           "code": {
@@ -104782,6 +104800,62 @@
         ]
       }
     },
+    "/api/setup-advanced": {
+      "get": {
+        "description": "The advanced setup guide as Markdown, with this instance's brand and\nlocal workspace folder name filled in.",
+        "operationId": "get_setup_advanced_guide_api_setup_advanced_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupAdvancedGuide"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Setup Advanced Guide",
+        "tags": [
+          "setup"
+        ]
+      }
+    },
     "/api/sharing/groups": {
       "get": {
         "description": "Audiences the caller may share into \u2014 their own memberships, plus\neveryone (the ``\"everyone\"`` sentinel, flagged ``is_everyone``).\n\nDrives the Library's Share dialog. An admin sees every group.",
@@ -126026,56 +126100,6 @@
           }
         },
         "summary": "Setup Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/setup-advanced": {
-      "get": {
-        "description": "Advanced setup reference \u2014 VS Code layout, recommended plugins,\nmulti-model second opinions, custom skills, cost guidance.\n\nPulls the deeper Chief-of-Stuff guide content out of /home so /home\nstays scannable for first-hour onboarding. Linked from /home's\n\"Want to look around first?\" explore card and from any deep-link\nanchors emitted by other pages (e.g. /home's auto-mode block points\nat #yolo).",
-        "operationId": "setup_advanced_page_setup_advanced_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Setup Advanced Page",
         "tags": [
           "web"
         ]

@@ -13,6 +13,7 @@ import { Route as ArtifactsAccessRouteImport } from './routes/artifacts-access'
 import { Route as ArtifactsFiltersRouteImport } from './routes/artifacts-filters'
 import { Route as ArtifactsPreviewRouteImport } from './routes/artifacts-preview'
 import { Route as NotificationsRouteImport } from './routes/notifications'
+import { Route as SetupAdvancedRouteImport } from './routes/setup-advanced'
 import { Route as AdminAgentsRouteImport } from './routes/admin/agents'
 import { Route as AdminChatRouteImport } from './routes/admin/chat'
 import { Route as AdminDatabaseRouteImport } from './routes/admin/database'
@@ -80,6 +81,11 @@ const ArtifactsPreviewRoute = ArtifactsPreviewRouteImport.update({
 const NotificationsRoute = NotificationsRouteImport.update({
   id: '/notifications',
   path: '/notifications',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SetupAdvancedRoute = SetupAdvancedRouteImport.update({
+  id: '/setup-advanced',
+  path: '/setup-advanced',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminAgentsRoute = AdminAgentsRouteImport.update({
@@ -336,6 +342,7 @@ export interface FileRoutesByFullPath {
   '/artifacts-filters': typeof ArtifactsFiltersRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/notifications': typeof NotificationsRoute
+  '/setup-advanced': typeof SetupAdvancedRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/chat': typeof AdminChatRoute
   '/admin/database': typeof AdminDatabaseRoute
@@ -390,6 +397,7 @@ export interface FileRoutesByTo {
   '/artifacts-filters': typeof ArtifactsFiltersRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/notifications': typeof NotificationsRoute
+  '/setup-advanced': typeof SetupAdvancedRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/chat': typeof AdminChatRoute
   '/admin/database': typeof AdminDatabaseRoute
@@ -445,6 +453,7 @@ export interface FileRoutesById {
   '/artifacts-filters': typeof ArtifactsFiltersRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/notifications': typeof NotificationsRoute
+  '/setup-advanced': typeof SetupAdvancedRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/chat': typeof AdminChatRoute
   '/admin/database': typeof AdminDatabaseRoute
@@ -501,6 +510,7 @@ export interface FileRouteTypes {
     | '/artifacts-filters'
     | '/artifacts-preview'
     | '/notifications'
+    | '/setup-advanced'
     | '/admin/agents'
     | '/admin/chat'
     | '/admin/database'
@@ -555,6 +565,7 @@ export interface FileRouteTypes {
     | '/artifacts-filters'
     | '/artifacts-preview'
     | '/notifications'
+    | '/setup-advanced'
     | '/admin/agents'
     | '/admin/chat'
     | '/admin/database'
@@ -609,6 +620,7 @@ export interface FileRouteTypes {
     | '/artifacts-filters'
     | '/artifacts-preview'
     | '/notifications'
+    | '/setup-advanced'
     | '/admin/agents'
     | '/admin/chat'
     | '/admin/database'
@@ -664,6 +676,7 @@ export interface RootRouteChildren {
   ArtifactsFiltersRoute: typeof ArtifactsFiltersRoute
   ArtifactsPreviewRoute: typeof ArtifactsPreviewRoute
   NotificationsRoute: typeof NotificationsRoute
+  SetupAdvancedRoute: typeof SetupAdvancedRoute
   AdminAgentsRoute: typeof AdminAgentsRoute
   AdminChatRoute: typeof AdminChatRoute
   AdminDatabaseRoute: typeof AdminDatabaseRoute
@@ -742,6 +755,13 @@ declare module '@tanstack/react-router' {
       path: '/notifications'
       fullPath: '/notifications'
       preLoaderRoute: typeof NotificationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/setup-advanced': {
+      id: '/setup-advanced'
+      path: '/setup-advanced'
+      fullPath: '/setup-advanced'
+      preLoaderRoute: typeof SetupAdvancedRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/agents': {
@@ -1088,6 +1108,7 @@ const rootRouteChildren: RootRouteChildren = {
   ArtifactsFiltersRoute: ArtifactsFiltersRoute,
   ArtifactsPreviewRoute: ArtifactsPreviewRoute,
   NotificationsRoute: NotificationsRoute,
+  SetupAdvancedRoute: SetupAdvancedRoute,
   AdminAgentsRoute: AdminAgentsRoute,
   AdminChatRoute: AdminChatRoute,
   AdminDatabaseRoute: AdminDatabaseRoute,
