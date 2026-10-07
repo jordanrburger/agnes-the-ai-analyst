@@ -49,6 +49,48 @@ describe('IssueMarkdown line breaks', () => {
   })
 })
 
+describe('IssueMarkdown inline and block constructs', () => {
+  it('renders bold, italic and strikethrough', () => {
+    const p = renderIssue('**bold** *italic* _also_ ~~gone~~').querySelector('p')
+    expect(p?.querySelector('strong')).toHaveTextContent('bold')
+    expect([...(p?.querySelectorAll('em') ?? [])].map((em) => em.textContent)).toEqual([
+      'italic',
+      'also',
+    ])
+    expect(p?.querySelector('del')).toHaveTextContent('gone')
+  })
+
+  it('renders a heading at its own level', () => {
+    const container = renderIssue('# Title\n\n###### Small')
+    expect(container.querySelector('h1')).toHaveTextContent('Title')
+    expect(container.querySelector('h6')).toHaveTextContent('Small')
+  })
+
+  it('renders a horizontal rule', () => {
+    expect(renderIssue('above\n\n---\n\nbelow').querySelector('hr')).not.toBeNull()
+  })
+
+  it('renders a table with no break in its cells', () => {
+    const container = renderIssue('| a | b |\n| --- | --- |\n| 1 | 2 |')
+    expect([...container.querySelectorAll('th')].map((th) => th.textContent)).toEqual(['a', 'b'])
+    expect([...container.querySelectorAll('td')].map((td) => td.textContent)).toEqual(['1', '2'])
+    expect(container.querySelector('br')).toBeNull()
+  })
+
+  it('takes a lazy line into the quote, on its own line', () => {
+    const container = renderIssue('> quote\nlazy line')
+    expect(container.querySelectorAll('blockquote')).toHaveLength(1)
+    expect(container.querySelector('blockquote')).toHaveTextContent('quote lazy line')
+    expect(container.querySelector('blockquote br')).not.toBeNull()
+  })
+
+  it('shows raw HTML as its source text', () => {
+    const container = renderIssue('<b>bold</b> and <script>x</script>')
+    expect(container.querySelector('b')).toBeNull()
+    expect(container.querySelector('script')).toBeNull()
+  })
+})
+
 describe('IssueMarkdown lists', () => {
   it('keeps list items as items, with no break between them', () => {
     const container = renderIssue('- one\n- two\n- three')
@@ -129,6 +171,23 @@ describe('IssueMarkdown links and images', () => {
     expect(links[0]?.getAttribute('href')).toBe('')
   })
 
+  it('links a protocol-relative destination like any other host', () => {
+    const link = renderIssue('[x](//example.com/x)').querySelector('a')
+    expect(link?.getAttribute('href')).toBe('//example.com/x')
+    expect(link?.getAttribute('target')).toBeNull()
+  })
+
+  it.each([
+    ['https://example.com/x', 'https://example.com/x'],
+    ['www.example.com', 'http://www.example.com'],
+  ])('autolinks a bare %s', (text, href) => {
+    expect(
+      renderIssue('see ' + text)
+        .querySelector('a')
+        ?.getAttribute('href'),
+    ).toBe(href)
+  })
+
   it('keeps an escaped image literal', () => {
     const container = renderIssue('!\\[x](https://example.com/x.png)')
     expect(container.querySelector('img')).toBeNull()
@@ -137,6 +196,12 @@ describe('IssueMarkdown links and images', () => {
 
   it('keeps escaped markers literal', () => {
     expect(renderIssue('\\*not emphasis\\*').querySelector('p')?.innerHTML).toBe('*not emphasis*')
+  })
+
+  it('draws a remote image', () => {
+    expect(
+      renderIssue('![x](https://example.com/x.png)').querySelector('img')?.getAttribute('src'),
+    ).toBe('https://example.com/x.png')
   })
 
   it('draws a minted attachment image', () => {
