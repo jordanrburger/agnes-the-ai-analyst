@@ -19,9 +19,11 @@ sensitive sink adds its row here in the same PR.
 | Surface | Where it is registered or implemented |
 |---|---|
 | HTTP API and web UI | `app/main.py` registers the routers in `app/api/` and the HTML routes in `app/web/router.py` |
+| Artifacts reader host | `app/artifacts/host_middleware.py` routes a second hostname to `app/api/artifacts_reader.py`, which serves author-supplied HTML |
 | Sign-in and OAuth callbacks | `app/auth/providers/` (Google, Microsoft, Keboola, email magic link, password) |
 | WebSocket and SSE | `app/api/chat.py`, `app/api/notifications_ws.py`, `app/api/agent_sessions.py` |
 | MCP, remote | `app/api/mcp_http.py` (SSE), `app/api/mcp_streamable.py` (Streamable HTTP with OAuth); tools in `app/api/mcp/foundation_tools.py` and `app/api/mcp/tools_generator.py` |
+| MCP, Kai engine tools | `app/api/kai.py` (`/api/kai/mcp`), reached from the default chat engine's sandbox |
 | MCP, local stdio | `cli/mcp/server.py`, started by the analyst's `agnes` CLI |
 | CLI | `cli/main.py` and `cli/commands/` |
 | Jobs and schedules | `services/scheduler/`, `app/worker/runtime.py`, `app/worker/kinds.py` |
@@ -52,14 +54,14 @@ sensitive sink adds its row here in the same PR.
 | Process and container execution | `app/chat/runner.py`, `app/chat/docker_provider.py`, `services/apps_runner/` | starts agent sandboxes and data-app containers |
 | Network egress | `app/api/broker.py`, `app/api/mcp_passthrough.py`, `connectors/`, `services/egress_proxy/` | sends credentials and data out of the instance |
 | Secrets | `app/secrets.py`, `app/datasource_secrets.py`, `app/api/admin_datasource_secrets.py`, `app/api/mcp_user_secrets.py`, `app/auth/` | decrypts and relays credentials |
-| HTML rendering | `app/web/templates/`, `app/web/static/js/` | stored XSS; the one sanitizer is `app/web/static/js/components/markdown_safe.js` |
+| HTML rendering | `app/web/templates/`, `app/web/static/js/`, `app/api/artifacts_reader.py` | stored XSS; the one sanitizer is `app/web/static/js/components/markdown_safe.js`; artifact HTML is author-supplied and isolated on its own host |
 | Dynamic dispatch | `app/api/mcp/tools_generator.py` | builds callables from upstream tool schemas |
 | Model tool dispatch | `app/chat/runner.py`, `app/chat/relay.py`, `app/api/mcp/foundation_tools.py`, `app/api/agent_runtime.py` | what an agent may do on the caller's behalf |
 
 ## Critical flows
 
 1. **Analyst SQL.** `app/api/query.py` → access and policy checks → `src/remote_engines.py` → local DuckDB or a remote engine. Review: authorization per table, identifier and SQL validation, engine choice, row policies, result size and cost caps.
-2. **Agent chat and tool use.** `app/api/chat.py` or `app/api/agent_runtime.py` → `app/chat/manager.py` → `app/chat/docker_provider.py` → `services/apps_runner/` → `app/chat/runner.py` → `app/chat/relay.py` → `app/api/broker.py` → LLM provider. Tool branch: the in-sandbox `agnes` CLI or MCP → `app/api/mcp/foundation_tools.py` → application APIs. Review: ticket scope, sandbox mounts and egress, prompt injection, tool approval, credential relay.
-3. **Remote MCP and upstream tools.** client → `app/api/mcp_streamable.py` or `app/api/mcp_http.py` → OAuth context → `app/api/mcp/foundation_tools.py`, or `app/api/mcp/tools_generator.py` → `app/api/mcp_policy.py` → `app/api/mcp_passthrough.py` → upstream server. Review: token checks on both transports, grant intersection, upstream URL policy, argument validation, output size.
+2. **Agent chat and tool use.** `app/api/chat.py` or `app/api/agent_runtime.py` → `app/chat/manager.py`, then the engine `chat.provider` selects. Default (`kai-agent`): `app/chat/kai_engine_provider.py` → Kai engine; its tool calls come back through `app/api/kai.py` (`/api/kai/mcp`). Docker provider: `app/chat/docker_provider.py` → `services/apps_runner/` → `app/chat/runner.py` → `app/chat/relay.py` → `app/api/broker.py` → LLM provider, with tools through the in-sandbox `agnes` CLI or MCP → `app/api/mcp/foundation_tools.py`. Review, for both engines: ticket and token scope, sandbox mounts and egress, prompt injection, tool approval, credential relay.
+3. **Remote MCP and upstream tools.** client → `app/api/mcp_streamable.py` (OAuth access token or PAT) or `app/api/mcp_http.py` (SSE; its own middleware accepts a session JWT, a PAT or an MCP OAuth token) → `app/api/mcp/foundation_tools.py`, or `app/api/mcp/tools_generator.py` → `app/api/mcp_policy.py` → `app/api/mcp_passthrough.py` → upstream server. Review: that both auth stacks apply the same checks (revocation, expiry, audience), grant intersection, upstream URL policy, argument validation, output size.
 4. **Document to retrieval.** multipart → `app/api/collections.py` → `src/file_storage.py` → `src/ingest/runner.py` → chunks and embeddings → `src/ingest/retrieval.py`. Review: size and type limits, parser safety, path containment, provider egress, cleanup on failure, retrieval isolation.
 5. **External event to data or chat.** `app/api/slack.py`, `app/api/jira_webhooks.py` or a bot service → signature check → `connectors/jira/` or chat dispatch → jobs → `app/worker/`. Review: signature, replay and deduplication, durable hand-off before acknowledging, concurrent writes, retries.
