@@ -3029,6 +3029,10 @@ class ChatManager:
                 "narrowed corporate-memory materialization failed for session=%s — spawn continues",
                 session.id,
             )
+            try:
+                self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, {})
+            except Exception:
+                logger.exception("could not withhold corporate memory from session=%s", session.id)
 
     # --- artifact-companion: fail-closed lifecycle (Ask Agnes phase 2, B5-B7)
 

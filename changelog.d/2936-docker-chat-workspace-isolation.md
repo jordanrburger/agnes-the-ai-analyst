@@ -12,3 +12,8 @@
   docker provider's workspace stays shared across one user's chats by
   design — `docs/cloud-chat.md` now says so and points to `kai-agent` where
   chats must not see each other's working files.
+- **A scoped agent no longer starts with its owner's full corporate memory
+  when narrowing that memory fails at spawn.** The failure used to leave the
+  caller-wide rules in the session; the session now gets an empty set
+  instead, as the narrowing step already promised. The user's own workspace
+  is untouched.
