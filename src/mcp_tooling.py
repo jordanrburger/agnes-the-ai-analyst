@@ -902,6 +902,8 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
+    "collection_folder_reindex": "Reindex A Collection Folder",
+    "collection_folder_reindex_status": "Get Collection Folder Reindex Status",
     "agent_builder_propose": "Update The Agent Builder Draft",
     "remember": "Add A Note To Remember",
     "catalog": "List Available Tables",

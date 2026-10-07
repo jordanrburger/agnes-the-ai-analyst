@@ -511,6 +511,60 @@ target owns that the listing did not return. The run report counts them as
   connection that feeds the same Collection has crawled at least once (that
   crawl stores its Scopes' `rel_root`).
 
+### Folder Reindex (any reader, one folder)
+
+A reader of a Collection can reindex one of its folders from the Library
+(`/library/{slug}?q=<folder>`), with `agnes collections reindex-folder`, or
+through the `collection_folder_reindex` MCP tool (#3622). It is the answer to
+"I just uploaded files and the background sync has not picked them up", and it
+works while the connection's crawl is running, queued or hung.
+
+- **What runs.** A `sharepoint-folder-reindex` job lists the folder with
+  Graph folder delta, without a stored delta link, and sends each item through
+  the crawler's own per-file pipeline (`crawl_subtree`, the same seam shard
+  children use). Stored cTags are read, never written, so unchanged files are
+  skipped. Because the listing is complete and bare, the deletion reconcile
+  above removes the folder's documents whose files are gone.
+- **What it never touches.** The connection's crawl state (delta links,
+  cTags, failed-item backlog), its `extraction_runs` rows, its run
+  generation and its stop flag. The next crawl downloads the reindexed files
+  once more, finds the same content hash and does nothing with them.
+- **Where it runs.** On the `interactive` worker lane: two slots that every
+  process serving the `extraction` lane spawns by itself. There is no
+  `AGNES_WORKER_LANES` token for it and no compose change; only the
+  folder-reindex kind may use it, so a hung crawl or a busy LIGHT lane never
+  delays a reindex. A process that does not serve `extraction` does not run
+  it, and the Library offers the button only when `sharepoint.enabled` is on
+  and the converter dependencies are installed.
+- **Dedupe and limits.** The idempotency key is
+  `sharepoint-folder-reindex:{connection}:{folder_item_id}`, so repeated
+  clicks share one job. The job times out after 15 minutes. The Library warns
+  above 5,000 and 50,000 indexed files under the folder.
+- **Who may ask.** Any reader of the Collection, for a folder the Collection
+  already shows, inside its own Scope or Permission Zone, and only when the
+  caller can read every Collection the folder's files are routed to. Every
+  refusal answers the same `404 folder_not_reindexable`; the reason is logged.
+  Agent principals are refused for now. The request is audited as
+  `collection.folder_reindex_requested`.
+- **Which Scope.** The folder maps to the Scope whose stored `rel_root` holds
+  it (the deeper one wins when two do), with no Graph call; one call then
+  finds the folder's item id. A stale `rel_root` is refreshed from Graph and
+  the lookup retried once.
+- **New items with their own permissions.** Before crawling, the reindex
+  asks Graph whether each item it has no cTag for has unique permissions
+  (`probe_unique_permissions`). Items that do are withheld; under
+  `acl_sync.guarantee_mode: must_not` (Strict Audience Isolation) an unknown
+  answer is withheld too. A Scope with `include_excluded_subtrees` is not
+  probed.
+- **"Files up to date as of".** The later of two starts: the latest
+  top-level `extraction_runs` row of the folder's connection that ended
+  `done`, reported no `scope_errors` entry for the folder's Scope and is not
+  a partial shard rerun (`report.partial_shard_rerun`, written when an admin
+  re-runs selected shards); and the latest `done` reindex of this folder or a
+  folder above it, in this Collection, with no failed files.
+- **Facts.** At the end the reindex triggers the same streamed facts pass a
+  crawl does, so facts follow even while the crawl is hung.
+
 ## 6. Optional LLM stages (each a cost switch, default off)
 
 | Stage | Switch | What it buys | Cost order |

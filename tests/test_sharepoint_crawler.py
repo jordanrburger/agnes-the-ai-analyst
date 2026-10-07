@@ -11161,6 +11161,18 @@ class TestFinalizerFactsPass:
         assert len(calls) == 1
         assert isinstance(calls[0], crawler._Deadline)
 
+    def test_a_partial_shard_rerun_keeps_its_marker_in_the_finished_report(self, monkeypatch):
+        runs = _install_runs_repo(monkeypatch)
+        _install_fake_state_store(monkeypatch, FakeStateStore())
+        runs.children_for = lambda parent_ids: {parent_ids[0]: []}
+        runs.mark_partial_shard_rerun("er_parent1")
+        monkeypatch.setattr(crawler, "maybe_run_facts_extraction", lambda connection, **kwargs: None)
+
+        crawler._finalize_site_run({"id": "conn1", "source_type": "sharepoint"}, "er_parent1")
+
+        (finished,) = [f for f in runs.finished if f["run_id"] == "er_parent1"]
+        assert finished["report"]["partial_shard_rerun"] is True
+
     def test_a_facts_hard_stop_still_finalizes_the_parent_as_failed(self, monkeypatch):
         """A hard stop inside the chained pass must not leave the parent
         stuck `running` forever — it finalizes `failed`, honestly, same
