@@ -1354,6 +1354,7 @@ async def download_session_artifact(
     belongs to a different session — same non-leaking posture
     `require_session_principal` already applies at the session level (a
     cross-agent PAT never even resolves a `principal` to get this far)."""
+    from app.api.chat_session_files import _ACTIVE_CONTENT_TYPES, _attachment_headers
     from app.chat.artifact_harvest import sanitize_filename
 
     row = agent_artifacts_repo().get(artifact_id)
@@ -1366,6 +1367,8 @@ async def download_session_artifact(
 
     safe_filename = sanitize_filename(row["filename"] or "")
     content_type = row.get("content_type") or "application/octet-stream"
+    if content_type.split(";", 1)[0].strip().lower() in _ACTIVE_CONTENT_TYPES:
+        content_type = "application/octet-stream"
 
     if redirect and hasattr(store, "presign_get"):
         try:
@@ -1377,7 +1380,7 @@ async def download_session_artifact(
         else:
             return RedirectResponse(url=url, status_code=307)
 
-    headers = {"content-disposition": f'attachment; filename="{safe_filename}"'}
+    headers = _attachment_headers(safe_filename)
 
     # Off the event loop AND out of memory (Devin review round 5). The store's
     # reads are blocking network calls, so running them inline stalled every
