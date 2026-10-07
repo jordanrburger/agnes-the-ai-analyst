@@ -125,7 +125,8 @@ If sign-in through your identity provider (Google, Microsoft or Okta) is set
 up, an account is created the first time each person signs in. To add someone
 yourself, open [People](/admin/users) and choose **+ Invite person**. You
 enter their email, optionally send an invitation link, and pick their
-groups in the same step.
+groups in the same step. When there are more than a handful of groups, a
+search box above the list narrows it by group name or description.
 
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
