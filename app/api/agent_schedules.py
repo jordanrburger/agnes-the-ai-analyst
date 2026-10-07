@@ -52,6 +52,7 @@ from src.repositories import (
     agents_repo,
     audit_repo,
     jobs_repo,
+    use_pg,
     users_repo,
 )
 from src.scheduler import describe_schedule, is_table_due, is_valid_schedule
@@ -455,7 +456,6 @@ async def run_schedule_now(
             },
         )
     owner = users_repo().get_by_id(agent["owner_user_id"]) or user
-    now = datetime.now(UTC)
     # One key per SCHEDULE, not per second: the jobs table de-duplicates a key
     # while its job is still queued or running, in the insert itself — so two
     # presses (or two tabs) at once land on ONE job, and so does a retry after
@@ -479,11 +479,7 @@ async def run_schedule_now(
                 "run_id": existing["id"] if existing else None,
             },
         )
-    run_id = (
-        existing["id"]
-        if existing
-        else _open_run_for_schedule(row, agent, job["id"], now, triggered_by_user_id=user["id"])
-    )
+    run_id = job.get("run_id") or (existing["id"] if existing else None)
     log_safe(
         user_id=user["id"],
         action="agent_schedule.run_now",
@@ -497,60 +493,6 @@ async def run_schedule_now(
 # ---------------------------------------------------------------------------
 # Admin/scheduler-driven sweep
 # ---------------------------------------------------------------------------
-
-
-def _open_run_for_schedule(
-    row: dict[str, Any],
-    agent: dict[str, Any],
-    job_id: str,
-    now: datetime,
-    *,
-    triggered_by_user_id: str | None = None,
-) -> str | None:
-    """Record an ``agent_runs`` row for a schedule tick that just enqueued.
-
-    Opened at DISPATCH, not at completion, so a queued run is a visible run
-    rather than a gap that only becomes real once a worker finishes it
-    (``docs/superpowers/specs/2026-09-09-agent-operations-surface-design.md``
-    §3(a)). The worker closes it at the single terminal seam in
-    ``app/worker/runtime.py``, addressed by this job id.
-
-    BEST-EFFORT, which is what the broad ``except`` is for: ``agent_runs``
-    is Postgres-only (A3 ratchet), so on a DuckDB-backed instance the
-    factory raises ``RequiresPostgresBackend``. Recording a run must never
-    be able to stop the run — the schedule has already claimed its tick and
-    enqueued its job above, and ``last_status``/``last_job_id`` still carry
-    the dispatch outcome exactly as they did before this table existed.
-
-    ``triggered_by_user_id`` is set only by Run now: the sweep's runs are
-    unattended and record nobody, which is what keeps them in the owner's
-    attention set while a Run now — watched by the person who clicked it —
-    stays out of it (``_ATTENTION_SQL``). Returns the run id, or None when
-    no row could be recorded.
-    """
-    run_id = f"run_{uuid.uuid4().hex[:16]}"
-    try:
-        agent_runs_repo().open_run(
-            id=run_id,
-            agent_id=agent["id"],
-            owner_user_id=agent["owner_user_id"],
-            trigger_kind="schedule",
-            prompt=row["prompt"],
-            trigger_ref=row["id"],
-            triggered_by_user_id=triggered_by_user_id,
-            job_id=job_id,
-            started_at=now,
-        )
-    except Exception:
-        logger.warning("agent_schedule %s: could not open an agent_runs row (non-fatal)", row.get("id"), exc_info=True)
-        return None
-    # The job was enqueued BEFORE this row existed, and an enqueue wakes an
-    # idle worker at once — so a short run can already be finished by now,
-    # its close having found no row. See `reconcile_run_with_job`.
-    from app.chat.agent_run_close import reconcile_run_with_job
-
-    reconcile_run_with_job(job_id)
-    return run_id
 
 
 def _enqueue_schedule_job(
@@ -571,8 +513,8 @@ def _enqueue_schedule_job(
     validates the final answer against `response_format` but never adds the
     JSON directive itself -- only whoever enqueues the job does. Without it a
     schedule's prose answer fails EVERY run with `schema_validation_failed`.
-    `row["prompt"]` stays what `agent_runs.prompt` records
-    (`_open_run_for_schedule`): the directive is transport, not authorship.
+    `row["prompt"]` stays what `agent_runs.prompt` records: the directive is
+    transport, not authorship.
     """
     response_format = row.get("response_format")
     prompt = row["prompt"]
@@ -593,22 +535,21 @@ def _enqueue_schedule_job(
         "response_format": response_format,
         "origin": "schedule",
     }
+    run = {
+        "id": f"run_{uuid.uuid4().hex[:16]}",
+        "agent_id": agent["id"],
+        "owner_user_id": agent["owner_user_id"],
+        "trigger_kind": "schedule",
+        "prompt": row["prompt"],
+        "trigger_ref": row["id"],
+        "triggered_by_user_id": triggered_by_user_id,
+        "started_at": datetime.now(UTC),
+    }
     if agent_jobs.durable_runs_enabled():
-        job = agent_jobs.create_job(
-            payload,
-            run={
-                "id": f"run_{uuid.uuid4().hex[:16]}",
-                "agent_id": agent["id"],
-                "owner_user_id": agent["owner_user_id"],
-                "trigger_kind": "schedule",
-                "prompt": row["prompt"],
-                "trigger_ref": row["id"],
-                "triggered_by_user_id": triggered_by_user_id,
-                "started_at": datetime.now(UTC),
-            },
-            idempotency_key=idempotency_key,
-        )
+        job = agent_jobs.create_job(payload, run=run, idempotency_key=idempotency_key)
         return {**job, "durable": True}
+    if use_pg():
+        return agent_jobs.create_legacy_job(payload, run=run, idempotency_key=idempotency_key)
     return jobs_repo().enqueue(
         _JOB_KIND,
         payload,
@@ -708,8 +649,6 @@ def _dispatch_if_due(row: dict[str, Any], now: datetime) -> bool:
         return True
 
     repo.record_dispatch_result(row["id"], "enqueued", job_id=job["id"])
-    if not job.get("durable"):
-        _open_run_for_schedule(row, agent, job["id"], now)
     return True
 
 

@@ -278,6 +278,7 @@ this fix (out of this change's declared scope; a good follow-up).
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import time
@@ -1190,6 +1191,35 @@ MANDATE_REFUSED_ERROR_PREFIX = "mandate_refused: "
 
 JOB_CREATED_AT_PAYLOAD_KEY = "_job_created_at"
 
+JOB_ID_PAYLOAD_KEY = "_job_id"
+
+
+def _legacy_run_bind(payload: dict) -> dict:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return {}
+    from src.repositories import agent_runs_repo
+    from src.repositories.agent_runs_pg import BIND_MISSING, RunDispatchRefused
+
+    runs = agent_runs_repo()
+    job_id = payload.get(JOB_ID_PAYLOAD_KEY)
+    run_id = payload.get("run_id")
+    if not run_id and job_id:
+        row = runs.get_by_job_id(job_id)
+        run_id = row["id"] if row else None
+    if not run_id:
+        raise RunDispatchRefused(BIND_MISSING)
+
+    def bind(chat_id: str, turn_id: str) -> str:
+        return runs.bind_dispatch(run_id, chat_id, turn_id, job_id=job_id)
+
+    return {"bind_run": bind}
+
+
+def _dispatch_refused_error(exc: Any) -> str:
+    return f"{TURN_FAILED_ERROR_PREFIX}{json.dumps({'code': exc.code, 'message': str(exc), 'session_id': None})}"
+
 
 def _agent_response_job_timeout_seconds() -> int:
     raw = os.environ.get("AGNES_AGENT_RESPONSE_JOB_TIMEOUT_S")
@@ -1234,6 +1264,7 @@ def _run_agent_response(payload: dict) -> dict:
         raise RuntimeError("agent_response: chat is disabled on this worker process")
 
     from app.chat.headless import await_completion, run_one_shot
+    from src.repositories.agent_runs_pg import RunDispatchRefused
     from src.wallet.mandates import MandateRefused
 
     timeout_s = _agent_response_job_timeout_seconds()
@@ -1257,6 +1288,10 @@ def _run_agent_response(payload: dict) -> dict:
                 "mandate": MandateSpec(**payload["mandate"]),
                 "mandate_id": payload.get("mandate_id"),
             }
+        try:
+            bind_kwargs = _legacy_run_bind(payload)
+        except RunDispatchRefused as exc:
+            raise RuntimeError(_dispatch_refused_error(exc)) from exc
         coro = run_one_shot(
             manager,
             user_email=payload["owner_email"],
@@ -1267,6 +1302,7 @@ def _run_agent_response(payload: dict) -> dict:
             origin=_agent_response_origin(payload),
             start_guard=start_deadline_guard(payload.get(JOB_CREATED_AT_PAYLOAD_KEY)),
             **mandate_kwargs,
+            **bind_kwargs,
         )
     # `run_coroutine_threadsafe` schedules onto the loop the live
     # ChatManager actually runs on (this handler itself executes in a
@@ -1295,6 +1331,8 @@ def _run_agent_response(payload: dict) -> dict:
         from app.chat.agent_outcome import mandate_refused_error
 
         raise RuntimeError(mandate_refused_error(exc)) from exc
+    except RunDispatchRefused as exc:
+        raise RuntimeError(_dispatch_refused_error(exc)) from exc
 
     _flush_usage_accumulator()
 
@@ -2080,12 +2118,13 @@ def _payload_for_handler(job: dict) -> dict:
     payload = job.get("payload_json") or {}
     if job.get("kind") in _INJECT_JOB_ID_KINDS and isinstance(payload, dict) and not payload.get("job_id"):
         return {**payload, "job_id": job.get("id")}
-    if (
-        job.get("kind") in ("agent_response", "agent_run")
-        and isinstance(payload, dict)
-        and job.get("created_at") is not None
-    ):
-        return {**payload, JOB_CREATED_AT_PAYLOAD_KEY: job["created_at"]}
+    if job.get("kind") in ("agent_response", "agent_run") and isinstance(payload, dict):
+        enriched = {**payload}
+        if job.get("created_at") is not None:
+            enriched[JOB_CREATED_AT_PAYLOAD_KEY] = job["created_at"]
+        if job.get("kind") == "agent_response" and job.get("id"):
+            enriched[JOB_ID_PAYLOAD_KEY] = job["id"]
+        return enriched
     return payload
 
 

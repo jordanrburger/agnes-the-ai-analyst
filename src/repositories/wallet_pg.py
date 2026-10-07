@@ -302,6 +302,24 @@ def _seen_by_sibling(conn: Connection, siblings: dict[str, Any], wallet_id: str,
     )
 
 
+def _run_fence(conn: Connection, session_id: str | None) -> Refusal | None:
+    if not session_id:
+        return None
+    root = conn.execute(
+        sa.text("SELECT COALESCE((SELECT delegated_from FROM chat_sessions WHERE id = :s), :s)"), {"s": session_id}
+    ).scalar()
+    rows = conn.execute(
+        sa.text(
+            "SELECT id, cancel_requested_at FROM agent_runs WHERE session_id IN (:s, :root)"
+            " AND trigger_kind <> 'chat' ORDER BY id FOR SHARE"
+        ),
+        {"s": session_id, "root": root or session_id},
+    ).all()
+    if any(row.cancel_requested_at is not None for row in rows):
+        return Refusal.run_cancelled
+    return None
+
+
 def _lock_chain(
     conn: Connection, wallet_id: str, funding_user_id: str, mandate_id: str, merchant_id: str | None
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None]:
@@ -1135,6 +1153,8 @@ class WalletPgRepository:
             refusal = _authority_refusal(
                 wallet, allowance, mandate, merchant, merchant_id, wallet_id, funding_user_id, now
             )
+            if refusal is None:
+                refusal = _run_fence(conn, fields.get("session_id"))
             if refusal is not None:
                 raise WalletRefused(refusal)
             assert allowance is not None and mandate is not None
@@ -1367,6 +1387,8 @@ class WalletPgRepository:
                 refusal = Refusal.wallet_frozen
             if refusal is None and purchase["kind"] == "access":
                 refusal = _fence_access_operation(conn, purchase["access_credential_id"], access_operation_token)
+            if refusal is None:
+                refusal = _run_fence(conn, purchase.get("session_id"))
             if refusal is not None:
                 self._transition(conn, purchase_id, ("reserved",), "released", refusal=refusal.value)
                 return False

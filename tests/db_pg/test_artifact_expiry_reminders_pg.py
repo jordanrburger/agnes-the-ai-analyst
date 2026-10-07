@@ -332,7 +332,13 @@ def agent_env(monkeypatch):
             else None
         ),
     )
-    monkeypatch.setattr("app.artifacts.watch_delivery._open_run", lambda *_a, **_kw: None)
+
+    def _create_legacy_job(payload, *, run, idempotency_key=None, **_kw):
+        from src.repositories import jobs_repo
+
+        return jobs_repo().enqueue("agent_response", payload, idempotency_key=idempotency_key)
+
+    monkeypatch.setattr("app.chat.agent_jobs.create_legacy_job", _create_legacy_job)
     return state
 
 

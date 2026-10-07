@@ -289,7 +289,12 @@ The call waits up to `timeout_s` seconds for the answer. If the agent is still
 working by then, the response is `202` with a `job_id` (and usually a `run_id`)
 instead of the answer. The run keeps going: do not resend the prompt, fetch the
 answer later with `GET {{ server_url }}/api/v1/jobs/<job_id>` and the same token.
-Send `"background": true` to get the `202` at once.
+This also happens when the answer was still being written at the deadline, so
+you never get part of an answer. Send `"background": true` to get the `202` at
+once.
+
+If {{ brand }} cannot record the run, the call answers `503` with
+`run_record_unavailable` and nothing runs; retry it.
 
 **Fetching a run's generated files.** A one-shot run (`agent_ask` /
 `POST /responses`) that writes a file — a report, a spreadsheet, a generated
