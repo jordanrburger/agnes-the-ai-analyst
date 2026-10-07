@@ -198,6 +198,8 @@ def _module_tokens(path: str) -> list[str]:
         return [path]
     module = path[: -len(".py")].replace("/", ".")
     package, _, leaf = module.rpartition(".")
+    if leaf == "__init__":
+        return [path, package]
     return [path, module, f"{package} import {leaf}"]
 
 

@@ -447,6 +447,7 @@ def support_base(repo: Path) -> str:
         "tests/artifacts/conftest.py": "from tests.db_pg.conftest import pg_engine\n",
         "tests/artifacts/test_art.py": "def test_art(pg_engine):\n    assert pg_engine\n",
         "tests/x/test_x.py": "",
+        "tests/test_imports_db_pg.py": "from tests.db_pg import helpers\n",
         "tests/x/helpers.py": "def helper():\n    return 1\n",
         "tests/test_uses_helper.py": "from tests.x.helpers import helper\n",
         "tests/x/y/conftest.py": "",
@@ -510,7 +511,7 @@ def test_connector_conftest_selects_the_connector_tests(repo: Path, support_base
 def test_package_init_selects_its_subtree(repo: Path, support_base: str) -> None:
     scope, tests, _ = _support_change(repo, support_base, "tests/db_pg/__init__.py")
     assert scope == IMPACTED
-    assert {"tests/db_pg/test_a_pg.py", "tests/db_pg/test_b_pg.py"} <= set(tests)
+    assert {"tests/db_pg/test_a_pg.py", "tests/db_pg/test_b_pg.py", "tests/test_imports_db_pg.py"} <= set(tests)
 
 
 def test_test_helper_selects_the_tests_importing_it(repo: Path, support_base: str) -> None:
