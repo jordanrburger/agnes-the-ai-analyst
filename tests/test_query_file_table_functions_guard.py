@@ -70,7 +70,7 @@ def _auth(token: str) -> dict:
 def test_analyst_cannot_list_the_server_working_directory(seeded_app, sql):
     r = seeded_app["client"].post("/api/query", json={"sql": sql}, headers=_auth(seeded_app["analyst_token"]))
 
-    assert r.status_code == 400, r.text
+    assert r.status_code == 403, r.text
     assert "pyproject.toml" not in r.text
     assert "not allowed" in r.text
 

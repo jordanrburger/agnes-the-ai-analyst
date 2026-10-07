@@ -292,6 +292,7 @@ class TestQueryLocalAudit:
         # with the table so we don't need a full orchestrator rebuild.
         import duckdb as _duckdb
         from app.api import query as query_mod
+        from src.db import snapshot_local_views
 
         table_id = "qlocal_audit_tbl"
         mock_extract_factory("keboola", [{"name": table_id, "data": [{"n": "1"}]}])
@@ -300,6 +301,7 @@ class TestQueryLocalAudit:
         mem_conn.execute(f"CREATE TABLE {table_id} (n VARCHAR)")
         mem_conn.execute(f"INSERT INTO {table_id} VALUES ('1')")
 
+        snapshot_local_views(mem_conn)
         monkeypatch.setattr(query_mod, "get_analytics_db_readonly", lambda: mem_conn)
         # No BQ path — ensure _bq_guardrail_inputs returns empty sets
         monkeypatch.setattr(query_mod, "_bq_guardrail_inputs",
@@ -325,11 +327,13 @@ class TestQueryLocalAudit:
         """Audit write failure must not 5xx POST /api/query."""
         import duckdb as _duckdb
         from app.api import query as query_mod
+        from src.db import snapshot_local_views
         from src.repositories.audit import AuditRepository
 
         table_id = "qlocal_audit_fail_tbl"
         mem_conn = _duckdb.connect(":memory:")
         mem_conn.execute(f"CREATE TABLE {table_id} (n VARCHAR)")
+        snapshot_local_views(mem_conn)
         monkeypatch.setattr(query_mod, "get_analytics_db_readonly", lambda: mem_conn)
         monkeypatch.setattr(query_mod, "_bq_guardrail_inputs",
                             lambda *a, **kw: ([], [], None))

@@ -5,6 +5,7 @@ import contextlib
 import duckdb
 import pytest
 
+from src.db import snapshot_local_views
 from src.sql_ident import quote_ident
 from tests.helpers.bigquery_mode import set_bigquery_connection_mode
 from tests.source_access.passthrough_fixture import _auth
@@ -92,6 +93,7 @@ def _guarded_reader(monkeypatch, attaches: dict[str, str]) -> list[object]:
         conn = duckdb.connect(":memory:")
         for alias, path in attaches.items():
             conn.execute(f"ATTACH '{path}' AS {alias} (READ_ONLY)")
+        snapshot_local_views(conn)
         posture = modes.bigquery_read_posture()
         assert posture.service_attach and posture.any_passthrough
         opened.append(conn)
@@ -160,8 +162,8 @@ def test_hybrid_main_sql_reads_a_comment_split_service_path(mixed_hybrid, monkey
     seeded_app, _opened = mixed_hybrid
     r = _hybrid(seeded_app, "SELECT * FROM (PIVOT bq.ops/**/.svc_src ON x USING first(secret))")
 
-    assert r.status_code == 200, r.text
-    assert r.json()["rows"] == [["svc-row"]]
+    assert r.status_code == 400, r.text
+    assert "svc-row" not in r.text
     assert seen == ["SELECT 1 FROM `test-data-prj.ops.svc_src`"]
 
 

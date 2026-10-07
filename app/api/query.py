@@ -2088,97 +2088,105 @@ def run_catalog_query(
     dependency would have yielded.
     """
     _assert_sql_within_length_cap(sql)
-    request = QueryRequest(sql=sql, limit=max_rows)
-    _t0 = time.monotonic()
-    sql_lower = request.sql.strip().lower()
+    allowed = get_accessible_tables(user, conn)
+    analytics = get_analytics_db_readonly()
+    with contextlib.ExitStack() as _release_analytics:
+        _release_analytics.callback(analytics.close)
+        bq_routing = _plan_bq_routing(sql, conn)
+        local_gate = _run_sql_gate(
+            sql, analytics=analytics, user=user, sys_conn=conn, allowed=allowed, routing=bq_routing
+        )
+        request = QueryRequest(sql=sql, limit=max_rows)
+        _t0 = time.monotonic()
+        sql_lower = request.sql.strip().lower()
 
-    _assert_select_only(sql_lower)
+        _assert_select_only(sql_lower)
 
-    # One trailing `;` is now accepted (it is a terminator, not a second
-    # statement), so normalize it away HERE, once, instead of at each place
-    # that embeds the statement. Two reasons this is the boundary and not a
-    # sixth site-local strip:
-    #
-    #   - `_bq_quota_and_cap_guard` below passes `request.sql` through
-    #     `_rewrite_user_sql_for_bq_dry_run` — a purely textual rewrite that
-    #     preserves the terminator — into a BigQuery dry run. If BQ classifies
-    #     a `;`-terminated text as a script, the dry run reports
-    #     `totalBytesProcessed: 0` and the scan cap silently passes a query it
-    #     was meant to measure. That is a cost guardrail reading zero, not an
-    #     error message, and it is not something this repo's tests can
-    #     observe. Normalizing removes the question rather than answering it.
-    #   - The jobs-API execution wrap at the bottom of the BQ arm nests the
-    #     statement inside a dollar-quoted payload, so DuckDB never sees the
-    #     `;` — but BigQuery does, verbatim.
-    #
-    # Accepted/rejected outcomes do not change: the guard above has already
-    # ruled on the statement, and `sql_lower` is recomputed from the
-    # normalized text so every check below reads the same string that runs.
-    request.sql = _strip_trailing_semicolon_outside_comments(request.sql)
-    sql_lower = request.sql.strip().lower()
-
-    # ----- Internal-source short-circuit ----------------------------------
-    # SQL referencing one of the seeded internal tables (agnes_sessions,
-    # agnes_usage, agnes_audit) is executed against system.duckdb with a
-    # per-request RBAC view, not against analytics.duckdb. Mixing internal
-    # + BQ/local refs in one SQL is rejected — the two backends live in
-    # different DuckDB instances, joining across requires materialising
-    # one side and isn't worth the complexity in v1. The BQ guardrail
-    # logic doesn't apply (no BQ traffic), and the view-name RBAC check
-    # below doesn't either (internal tables don't live in analytics.duckdb
-    # at all).
-    internal_refs = find_internal_refs(request.sql)
-    if internal_refs:
-        # ACCESS GATE. This branch returns before `get_accessible_tables`
-        # below is ever consulted, and `_run_internal_query` checks nothing
-        # but `is_user_admin` (to pick the row filter) — so the stack-gating
-        # of internal tables does NOT reach this path by itself. Without the
-        # loop here, `/api/v2/catalog` and `/api/v2/sample` would hide the
-        # tables from an ungranted analyst while `SELECT * FROM
-        # agnes_sessions` kept answering for everyone: the worst of both
-        # states. The MCP `query` tool and the CLI proxy through this same
-        # endpoint, so this is the one place that has to hold.
+        # One trailing `;` is now accepted (it is a terminator, not a second
+        # statement), so normalize it away HERE, once, instead of at each place
+        # that embeds the statement. Two reasons this is the boundary and not a
+        # sixth site-local strip:
         #
-        # Principals are skipped deliberately (spec §2 carve-out — see
-        # `src.rbac.can_access_table`): they have no stack, and
-        # `_run_internal_query` binds them to an identity shim that matches
-        # no user's rows.
-        if not isinstance(user, PRINCIPAL_TYPES):
-            for _rid in internal_refs:
-                require_table_access(user, _rid, conn)
-        if (
-            BQ_PATH.search(_mask_backticks(request.sql))
-            or SF_PATH.search(_mask_backticks(request.sql))
-            or KBC_PATH.search(_mask_backticks(request.sql))
-            or _BACKTICK_FULL_PATH.search(request.sql)
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail="Internal tables can't be combined with `bq.*`, `sf.*` or `kbc.*` paths in a single SELECT (v1 limitation).",
-            )
-        # Reject if user SQL also references any non-internal registry id —
-        # that would be a mixed query against analytics.duckdb views. Matched
-        # against the tables DuckDB says are referenced, so a registered table
-        # named for a SQL keyword (`order`) no longer collides with every
-        # ORDER BY; text-scan fallback when DuckDB won't parse the SQL.
-        references = _sql_reference_test(sql_lower)
-        registry_rows = table_registry_repo().list_all()
-        for r in registry_rows:
-            rid = r.get("id") or ""
-            if not rid or is_internal_table(rid):
-                continue
-            if references(rid.lower()):
+        #   - `_bq_quota_and_cap_guard` below passes `request.sql` through
+        #     `_rewrite_user_sql_for_bq_dry_run` — a purely textual rewrite that
+        #     preserves the terminator — into a BigQuery dry run. If BQ classifies
+        #     a `;`-terminated text as a script, the dry run reports
+        #     `totalBytesProcessed: 0` and the scan cap silently passes a query it
+        #     was meant to measure. That is a cost guardrail reading zero, not an
+        #     error message, and it is not something this repo's tests can
+        #     observe. Normalizing removes the question rather than answering it.
+        #   - The jobs-API execution wrap at the bottom of the BQ arm nests the
+        #     statement inside a dollar-quoted payload, so DuckDB never sees the
+        #     `;` — but BigQuery does, verbatim.
+        #
+        # Accepted/rejected outcomes do not change: the guard above has already
+        # ruled on the statement, and `sql_lower` is recomputed from the
+        # normalized text so every check below reads the same string that runs.
+        request.sql = _strip_trailing_semicolon_outside_comments(request.sql)
+        sql_lower = request.sql.strip().lower()
+
+        # ----- Internal-source short-circuit ----------------------------------
+        # SQL referencing one of the seeded internal tables (agnes_sessions,
+        # agnes_usage, agnes_audit) is executed against system.duckdb with a
+        # per-request RBAC view, not against analytics.duckdb. Mixing internal
+        # + BQ/local refs in one SQL is rejected — the two backends live in
+        # different DuckDB instances, joining across requires materialising
+        # one side and isn't worth the complexity in v1. The BQ guardrail
+        # logic doesn't apply (no BQ traffic), and the view-name RBAC check
+        # below doesn't either (internal tables don't live in analytics.duckdb
+        # at all).
+        internal_refs = find_internal_refs(request.sql)
+        if internal_refs:
+            local_gate.enforce()
+            # ACCESS GATE. This branch returns before `get_accessible_tables`
+            # below is ever consulted, and `_run_internal_query` checks nothing
+            # but `is_user_admin` (to pick the row filter) — so the stack-gating
+            # of internal tables does NOT reach this path by itself. Without the
+            # loop here, `/api/v2/catalog` and `/api/v2/sample` would hide the
+            # tables from an ungranted analyst while `SELECT * FROM
+            # agnes_sessions` kept answering for everyone: the worst of both
+            # states. The MCP `query` tool and the CLI proxy through this same
+            # endpoint, so this is the one place that has to hold.
+            #
+            # Principals are skipped deliberately (spec §2 carve-out — see
+            # `src.rbac.can_access_table`): they have no stack, and
+            # `_run_internal_query` binds them to an identity shim that matches
+            # no user's rows.
+            if not isinstance(user, PRINCIPAL_TYPES):
+                for _rid in internal_refs:
+                    require_table_access(user, _rid, conn)
+            if (
+                BQ_PATH.search(_mask_backticks(request.sql))
+                or SF_PATH.search(_mask_backticks(request.sql))
+                or KBC_PATH.search(_mask_backticks(request.sql))
+                or _BACKTICK_FULL_PATH.search(request.sql)
+            ):
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Internal tables can't be joined with registered "
-                    f"table {rid!r} in a single SELECT (v1 limitation).",
+                    detail="Internal tables can't be combined with `bq.*`, `sf.*` or `kbc.*` paths in a single SELECT (v1 limitation).",
                 )
-        return QueryResult.of(_run_internal_query(request, user, conn, _t0, internal_refs, timeout_s=timeout_s), _t0)
+            # Reject if user SQL also references any non-internal registry id —
+            # that would be a mixed query against analytics.duckdb views. Matched
+            # against the tables DuckDB says are referenced, so a registered table
+            # named for a SQL keyword (`order`) no longer collides with every
+            # ORDER BY; text-scan fallback when DuckDB won't parse the SQL.
+            references = _sql_reference_test(sql_lower)
+            registry_rows = table_registry_repo().list_all()
+            for r in registry_rows:
+                rid = r.get("id") or ""
+                if not rid or is_internal_table(rid):
+                    continue
+                if references(rid.lower()):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Internal tables can't be joined with registered "
+                        f"table {rid!r} in a single SELECT (v1 limitation).",
+                    )
+            return QueryResult.of(
+                _run_internal_query(request, user, conn, _t0, internal_refs, timeout_s=timeout_s), _t0
+            )
+        _release_analytics.pop_all()
 
-    # Get allowed tables for this user
-    allowed = get_accessible_tables(user, conn)
-
-    analytics = get_analytics_db_readonly()
     # Wall-clock deadline (``timeout_s``): a watchdog that interrupts the
     # analytics connection. The route passes no timeout, so this is inert
     # for ``POST /api/query`` and only the artifacts runner arms it.
@@ -2261,6 +2269,8 @@ def run_catalog_query(
         # to a Databricks warehouse. Referencing both engines at once is
         # refused inside the planner — there is no join layer between them.
         _dbx_plan = _databricks_remote_plan(request.sql, sql_lower, conn, user, allowed)
+        if _dbx_plan is not None:
+            local_gate.enforce()
         if _dbx_plan is not None and policied_table_ids:
             # The statement runs on the warehouse, so the policy has to travel
             # with it: substituted into the SQL and its identity values bound
@@ -2346,8 +2356,7 @@ def run_catalog_query(
                 user,
                 http_request,
                 rows=_bigquery_rows_in(_bq_referenced),
-                sql=request.sql,
-                conn=conn,
+                routing=bq_routing,
                 quota_user_id=user_id,
                 shared_identity=shared_identity,
             )
@@ -2430,7 +2439,7 @@ def run_catalog_query(
                 # cross-source bail, Skip 3) — exactly the condition under
                 # which the policied branch below can run the whole query
                 # directly against BigQuery.
-                execution_sql, did_rewrite, _billing, _inner_sql = _bq_remote_execution_plan(request.sql, conn)
+                execution_sql, did_rewrite, _billing, _inner_sql = bq_routing.execution_plan()
 
                 if did_rewrite and policied_table_ids:
                     # §7.1-§7.4: this query touches a policied
@@ -2494,6 +2503,7 @@ def run_catalog_query(
                             user_id,
                         )
                     else:
+                        local_gate.enforce()
                         _assert_service_bigquery_rows(user, _bigquery_rows_in(_bq_referenced))
                         # Non-push-down (plain ATTACH-catalog) path: run the
                         # access-policy-rewritten SQL instead of the raw analyst SQL.
@@ -2535,6 +2545,7 @@ def run_catalog_query(
                             result = analytics.execute(execution_sql).fetchmany(request.limit + 1)
                     except Exception as exc:
                         if did_rewrite and _looks_like_bq_rewrite_parse_error(exc):
+                            local_gate.enforce()
                             logger.warning(
                                 "query_rewrite_fallback: user_id=%s — bigquery_query() "
                                 "rewrite rejected by BQ (%s); retrying via "
@@ -3783,6 +3794,98 @@ def _source_path_refusal_for(user, sys_conn, allowed):
         return Refusal(detail["reason"], 403, str(message), subject_detail=detail)
 
     return check
+
+
+def _gate_principal(user, sys_conn, allowed):
+    from src.sql_gate import GatePrincipal
+
+    registry_rows = table_registry_repo().list_all()
+    is_admin = allowed is None
+    allowed_ids = set(allowed or ())
+    readable = frozenset(
+        view_name_for_registry_row(r).lower()
+        for r in registry_rows
+        if r.get("name") and (is_admin or r.get("id") in allowed_ids) and not is_internal_table(r.get("id") or "")
+    )
+
+    def internal_readable(name: str) -> bool:
+        if isinstance(user, PRINCIPAL_TYPES):
+            return False
+        try:
+            require_table_access(user, name, sys_conn)
+        except HTTPException:
+            return False
+        return True
+
+    principal = GatePrincipal(
+        is_admin=is_admin,
+        readable_views=readable,
+        internal_readable=internal_readable,
+        source_path_refusal=_source_path_refusal_for(user, sys_conn, allowed),
+    )
+    return principal, registry_rows
+
+
+@dataclasses.dataclass(frozen=True)
+class _BqRouting:
+    plan: tuple[str, bool, str | None, str | None]
+    error: Exception | None = None
+
+    @property
+    def skips_local_gate(self) -> bool:
+        return self.error is not None or (self.plan[1] and self.plan[3] is not None)
+
+    def execution_plan(self) -> tuple[str, bool, str | None, str | None]:
+        if self.error is not None:
+            raise self.error
+        return self.plan
+
+
+def _plan_bq_routing(sql: str, conn) -> _BqRouting:
+    try:
+        return _BqRouting(_bq_remote_execution_plan(_strip_trailing_semicolon_outside_comments(sql), conn))
+    except Exception as exc:  # noqa: BLE001
+        return _BqRouting((sql, False, None, None), exc)
+
+
+def _sql_gate_verdict(sql: str, *, analytics, user, sys_conn, allowed):
+    from connectors.internal.access import internal_table_ids
+    from src.sql_gate import (
+        CatalogSnapshotUnavailable,
+        CatalogView,
+        Refusal,
+        catalog_unavailable_refusal,
+        check_sql,
+        refusal_to_http,
+    )
+
+    principal, registry_rows = _gate_principal(user, sys_conn, allowed)
+    extra = [view_name_for_registry_row(r) for r in registry_rows if r.get("name") or r.get("id")]
+    try:
+        view = CatalogView.from_connection(analytics, extra_default_names=[*extra, *internal_table_ids()])
+    except CatalogSnapshotUnavailable:
+        return refusal_to_http(catalog_unavailable_refusal())
+    result = check_sql(sql, view=view, principal=principal)
+    if isinstance(result, Refusal):
+        return refusal_to_http(result)
+    return result
+
+
+@dataclasses.dataclass(frozen=True)
+class _LocalGate:
+    verdict: object
+
+    def enforce(self):
+        if isinstance(self.verdict, HTTPException):
+            raise self.verdict
+        return self.verdict
+
+
+def _run_sql_gate(sql: str, *, analytics, user, sys_conn, allowed, routing: _BqRouting) -> _LocalGate:
+    gate = _LocalGate(_sql_gate_verdict(sql, analytics=analytics, user=user, sys_conn=sys_conn, allowed=allowed))
+    if not routing.skips_local_gate:
+        gate.enforce()
+    return gate
 
 
 def _databricks_attach_views_available(sql_lower: str, rows: list[dict] | None = None) -> bool:
@@ -5278,8 +5381,7 @@ def _passthrough_bq_or_none(
     http_request,
     *,
     rows: list[dict],
-    sql: str | None = None,
-    conn=None,
+    routing: _BqRouting | None = None,
     quota_user_id: str | None = None,
     shared_identity: bool = False,
 ) -> _Passthrough | None:
@@ -5299,8 +5401,8 @@ def _passthrough_bq_or_none(
         )
 
     inner_sql: str | None = None
-    if sql is not None:
-        _rewritten, did_rewrite, _billing, inner_sql = _bq_remote_execution_plan(sql, conn)
+    if routing is not None:
+        _rewritten, did_rewrite, _billing, inner_sql = routing.execution_plan()
         if not did_rewrite or inner_sql is None:
             raise SourceAccessRefusal(
                 "cross_source_passthrough_unsupported",
@@ -5716,30 +5818,34 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
         QuotaExceededError — daily-budget / concurrent-slot exhaustion.
     """
     _assert_sql_within_length_cap(sql)
-    sql_lower = (sql or "").strip().lower()
-    _assert_select_only(sql_lower)
-
-    # Normalize the tolerated trailing terminator away HERE too, exactly as
-    # `execute_query` does — same guard, same downstream embeds (the BQ
-    # dry-run rewrite, the jobs-API wrap, `wrap_with_limit` on the Databricks
-    # arm), so a statement the guard accepted must reach them in the same
-    # shape from either entry point. Without this, `--from-query` was the one
-    # accepted-but-unnormalized path: `SELECT 1; -- generated;` passed the
-    # guard here and then failed at the engine inside a subquery wrap.
-    sql = _strip_trailing_semicolon_outside_comments(sql or "")
-    sql_lower = sql.strip().lower()
-
-    # Internal-source SQL (agnes_sessions/usage/audit) isn't a BQ snapshot
-    # source — refuse rather than silently mis-route.
-    if find_internal_refs(sql):
-        raise HTTPException(
-            status_code=400,
-            detail="Internal tables cannot be snapshotted via --from-query.",
-        )
-
     allowed = get_accessible_tables(user, conn)
     analytics = get_analytics_db_readonly()
     try:
+        bq_routing = _plan_bq_routing(sql or "", conn)
+        local_gate = _run_sql_gate(
+            sql or "", analytics=analytics, user=user, sys_conn=conn, allowed=allowed, routing=bq_routing
+        )
+        sql_lower = (sql or "").strip().lower()
+        _assert_select_only(sql_lower)
+
+        # Normalize the tolerated trailing terminator away HERE too, exactly as
+        # `execute_query` does — same guard, same downstream embeds (the BQ
+        # dry-run rewrite, the jobs-API wrap, `wrap_with_limit` on the Databricks
+        # arm), so a statement the guard accepted must reach them in the same
+        # shape from either entry point. Without this, `--from-query` was the one
+        # accepted-but-unnormalized path: `SELECT 1; -- generated;` passed the
+        # guard here and then failed at the engine inside a subquery wrap.
+        sql = _strip_trailing_semicolon_outside_comments(sql or "")
+        sql_lower = sql.strip().lower()
+
+        # Internal-source SQL (agnes_sessions/usage/audit) isn't a BQ snapshot
+        # source — refuse rather than silently mis-route.
+        if find_internal_refs(sql):
+            raise HTTPException(
+                status_code=400,
+                detail="Internal tables cannot be snapshotted via --from-query.",
+            )
+
         # Same non-admin SQL RBAC as /api/query (catalog gate #868 + view-name
         # denylist + internal-extract denylist M1), shared via the helper.
         _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed)
@@ -5788,6 +5894,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
         except CrossEngineError as exc:
             raise HTTPException(status_code=400, detail=exc.detail())
         if _engine == "databricks":
+            local_gate.enforce()
             _dbx_table = _materialize_databricks_select(
                 sql,
                 sql_lower,
@@ -5903,7 +6010,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
             # below are NEVER used to execute anything; see the branch
             # immediately below (mirrors execute_query's identically
             # structured branch, §7.1-§7.4).
-            execution_sql, did_rewrite, billing_project, inner_sql = _bq_remote_execution_plan(sql, conn)
+            execution_sql, did_rewrite, billing_project, inner_sql = bq_routing.execution_plan()
 
             if did_rewrite and policied_table_ids:
                 # §7.1-§7.4: see execute_query's identically commented
@@ -5939,6 +6046,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
                     _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
             else:
                 if not (did_rewrite and inner_sql is not None):
+                    local_gate.enforce()
                     # Non-push-down (ATTACH-catalog) path: run the
                     # access-policy-rewritten SQL instead of the raw analyst
                     # SQL. Byte-identical to `execution_sql` here (a no-op)
@@ -6006,6 +6114,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
                         # above — so this never re-exposes the unfiltered
                         # original (§7.4).
                         if did_rewrite and _looks_like_bq_rewrite_parse_error(exc):
+                            local_gate.enforce()
                             if policy_params:
                                 table = analytics.execute(policy_rewritten_sql, policy_params).arrow()
                             else:

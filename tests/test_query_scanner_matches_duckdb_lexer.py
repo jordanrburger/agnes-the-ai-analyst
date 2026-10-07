@@ -8,6 +8,7 @@ import duckdb
 import pytest
 
 from app.api.query import _AmbiguousSqlQuotingError, _scan_and_mask_sql, _UnterminatedSqlLiteralError
+from src.db import snapshot_local_views
 from src.duckdb_sql_lexer import duckdb_sql_spans
 
 SECRET = "SERVICE-SECRET"
@@ -94,6 +95,7 @@ def ungranted_bq_table(seeded_app, monkeypatch, tmp_path):
 
     def _reader():
         conn = duckdb.connect(":memory:")
+        snapshot_local_views(conn)
         conn.execute(f"ATTACH '{path}' AS bq (READ_ONLY)")
         return conn
 

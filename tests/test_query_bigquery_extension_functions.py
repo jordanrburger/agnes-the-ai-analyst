@@ -62,7 +62,7 @@ def test_non_admin_cannot_read_an_ungranted_bigquery_table_through_bigquery_scan
         headers=_auth(seeded_app["analyst_token"]),
     )
 
-    assert r.status_code == 400, r.text
+    assert r.status_code == 403, r.text
     assert "secret-row" not in r.text
     assert "not allowed" in r.text
 
@@ -72,7 +72,7 @@ def test_non_admin_cannot_read_an_ungranted_bigquery_table_through_bigquery_scan
 def test_api_query_refuses_direct_bigquery_extension_calls(seeded_app, who, sql):
     r = seeded_app["client"].post("/api/query", json={"sql": sql}, headers=_auth(seeded_app[who]))
 
-    assert r.status_code == 400, r.text
+    assert r.status_code == 403, r.text
     assert "not allowed" in r.text
 
 
