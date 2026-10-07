@@ -20,6 +20,15 @@ function json(body: unknown, status = 200) {
   })
 }
 
+function readBlob(blob: Blob): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result as ArrayBuffer)
+    reader.onerror = () => reject(reader.error)
+    reader.readAsArrayBuffer(blob)
+  })
+}
+
 const toasts: { msg: string; kind?: string }[] = []
 
 beforeEach(() => {
@@ -31,7 +40,9 @@ beforeEach(() => {
     toasts.push(opts)
   })
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-    const req = new Request(input, init)
+    const target = typeof input === 'string' ? new URL(input, 'http://localhost').href : input
+    const body = init?.body instanceof Blob ? await readBlob(init.body) : init?.body
+    const req = new Request(target, init ? { ...init, body, signal: undefined } : init)
     const url = new URL(req.url)
     calls.push({ method: req.method, path: url.pathname, query: url.searchParams })
     const handler = handlers.get(`${req.method} ${url.pathname}`)
@@ -337,5 +348,323 @@ describe('MyIssuesPage', () => {
     mount({ 'GET /api/issues/mine': () => json({ detail: 'boom' }, 500) })
     await screen.findByText(/Failed to load/)
     expect(toasts.at(-1)?.kind).toBe('error')
+  })
+})
+
+describe('MyIssuesPage attachments', () => {
+  const COMMENT_FILE = {
+    id: 'up1',
+    comment_id: 'c1',
+    filename: 'trace.log',
+    media_type: 'text/plain',
+    size_bytes: 12,
+    deletable: true,
+    removed: false,
+  }
+
+  async function openPanel(overrides: Record<string, Handler> = {}) {
+    mount({ ...DETAIL_HANDLERS, ...overrides })
+    await screen.findByText('Export button does nothing')
+    await userEvent.click(within(rowOf('Export button does nothing')).getByText('#42'))
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Clicking Export shows a spinner forever.')
+    return panel
+  }
+
+  function picker() {
+    return document.getElementById('iss-attach-input') as HTMLInputElement
+  }
+
+  function postsAndUploads() {
+    return calls.filter((c) => c.method === 'POST').map((c) => c.path + c.query.toString())
+  }
+
+  it('posts a file-only comment with its attachment count and uploads the raw body', async () => {
+    let posted: unknown = null
+    let uploadBody = ''
+    let uploadType: string | null = null
+    const panel = await openPanel({
+      'POST /api/issues/i1/comments': async (req) => {
+        posted = await req.json()
+        return json({ ...COMMENT, id: 'c2', body: '' }, 201)
+      },
+      'POST /api/issues/i1/comments/c2/uploads': async (req) => {
+        uploadType = req.headers.get('content-type')
+        uploadBody = await req.text()
+        return json({}, 201)
+      },
+    })
+    await userEvent.upload(picker(), new File(['hello'], 'notes file.txt', { type: 'text/plain' }))
+    await within(panel).findByText('notes file.txt')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
+    await vi.waitFor(() =>
+      expect(calls.some((c) => c.path === '/api/issues/i1/comments/c2/uploads')).toBe(true),
+    )
+    expect(posted).toEqual({ body: '', attachment_count: 1 })
+    expect(uploadType).toBe('application/octet-stream')
+    expect(uploadBody).toBe('hello')
+    const upload = calls.find((c) => c.path === '/api/issues/i1/comments/c2/uploads')
+    expect(upload?.query.get('filename')).toBe('notes file.txt')
+    expect(upload?.query.get('media_type')).toBe('text/plain')
+    await vi.waitFor(() => expect(within(panel).queryByText('notes file.txt')).toBeNull())
+  })
+
+  it('uploads several files one after another', async () => {
+    const panel = await openPanel({
+      'POST /api/issues/i1/comments': () => json({ ...COMMENT, id: 'c2' }, 201),
+      'POST /api/issues/i1/comments/c2/uploads': () => json({}, 201),
+    })
+    await userEvent.upload(picker(), [
+      new File(['a'], 'a.txt', { type: 'text/plain' }),
+      new File(['b'], 'b.txt', { type: 'text/plain' }),
+    ])
+    await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
+    await vi.waitFor(() =>
+      expect(
+        calls
+          .filter((c) => c.path === '/api/issues/i1/comments/c2/uploads')
+          .map((c) => c.query.get('filename')),
+      ).toEqual(['a.txt', 'b.txt']),
+    )
+  })
+
+  it('starts the next upload without waiting for the detail refetch', async () => {
+    let held = false
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const panel = await openPanel({
+      'GET /api/issues/i1': async () => {
+        if (held) await gate
+        return json(DETAIL)
+      },
+      'POST /api/issues/i1/comments': () => {
+        held = true
+        return json({ ...COMMENT, id: 'c2' }, 201)
+      },
+      'POST /api/issues/i1/comments/c2/uploads': () => json({}, 201),
+    })
+    await userEvent.upload(picker(), [
+      new File(['a'], 'a.txt', { type: 'text/plain' }),
+      new File(['b'], 'b.txt', { type: 'text/plain' }),
+    ])
+    await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
+    try {
+      await vi.waitFor(() =>
+        expect(
+          calls
+            .filter((c) => c.path === '/api/issues/i1/comments/c2/uploads')
+            .map((c) => c.query.get('filename')),
+        ).toEqual(['a.txt', 'b.txt']),
+      )
+    } finally {
+      release()
+    }
+  })
+
+  it('keeps a failed upload on screen and retries it', async () => {
+    let attempts = 0
+    const panel = await openPanel({
+      'POST /api/issues/i1/comments': () => json({ ...COMMENT, id: 'c2' }, 201),
+      'POST /api/issues/i1/comments/c2/uploads': () => {
+        attempts += 1
+        return attempts === 1 ? json({ detail: 'disk full' }, 500) : json({}, 201)
+      },
+    })
+    await userEvent.upload(picker(), new File(['a'], 'a.txt', { type: 'text/plain' }))
+    await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
+    await within(panel).findByText('disk full')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Retry a.txt' }))
+    await vi.waitFor(() => expect(attempts).toBe(2))
+    await vi.waitFor(() => expect(within(panel).queryByText('a.txt')).toBeNull())
+  })
+
+  it('drops an unsent file without posting anything', async () => {
+    const panel = await openPanel()
+    await userEvent.upload(picker(), new File(['a'], 'a.txt', { type: 'text/plain' }))
+    await within(panel).findByText('a.txt')
+    expect(within(panel).getByRole('button', { name: 'Post comment' })).toBeEnabled()
+    await userEvent.click(within(panel).getByRole('button', { name: 'Remove a.txt' }))
+    expect(within(panel).queryByText('a.txt')).toBeNull()
+    expect(within(panel).getByRole('button', { name: 'Post comment' })).toBeDisabled()
+    expect(postsAndUploads()).toEqual([])
+  })
+
+  it('refuses empty, oversized and surplus files with a toast', async () => {
+    const panel = await openPanel()
+    await userEvent.upload(picker(), new File([], 'empty.txt', { type: 'text/plain' }))
+    expect(toasts.at(-1)?.msg).toContain('"empty.txt" is empty')
+    const big = new File(['x'], 'big.bin')
+    Object.defineProperty(big, 'size', { value: 3_500_001 })
+    await userEvent.upload(picker(), big)
+    expect(toasts.at(-1)?.msg).toContain('"big.bin" is too large')
+    expect(within(panel).queryByText('empty.txt')).toBeNull()
+    expect(within(panel).queryByText('big.bin')).toBeNull()
+    await userEvent.upload(
+      picker(),
+      Array.from(
+        { length: 6 },
+        (_, i) => new File(['x'], 'f' + i + '.txt', { type: 'text/plain' }),
+      ),
+    )
+    expect(toasts.at(-1)?.msg).toContain('only 5 files fit on one comment')
+    expect(within(panel).getByText('f4.txt')).toBeInTheDocument()
+    expect(within(panel).queryByText('f5.txt')).toBeNull()
+  })
+
+  it('shows uploads and the removed marker of a removed upload under a comment', async () => {
+    const panel = await openPanel({
+      'GET /api/issues/i1': () =>
+        json({
+          ...DETAIL,
+          comments: [
+            {
+              ...COMMENT,
+              uploads: [
+                COMMENT_FILE,
+                {
+                  ...COMMENT_FILE,
+                  id: 'up2',
+                  filename: 'shot.png',
+                  media_type: 'image/png',
+                  deletable: false,
+                },
+                {
+                  ...COMMENT_FILE,
+                  id: 'up3',
+                  filename: 'gone.pdf',
+                  removed: true,
+                  deletable: false,
+                },
+              ],
+            },
+          ],
+        }),
+    })
+    expect(within(panel).getByRole('link', { name: 'trace.log' })).toHaveAttribute(
+      'href',
+      '/api/issues/i1/uploads/up1',
+    )
+    expect(within(panel).getByRole('img', { name: 'shot.png' })).toHaveAttribute(
+      'src',
+      '/api/issues/i1/uploads/up2',
+    )
+    expect(within(panel).getByText('gone.pdf')).toBeInTheDocument()
+    expect(within(panel).getAllByText('Removed by support')).toHaveLength(1)
+    expect(within(panel).queryByRole('button', { name: 'Delete shot.png' })).toBeNull()
+  })
+
+  describe('removed inbound attachments in a comment body', () => {
+    const removed = [{ id: 'att9', filename: 'old.zip' }]
+
+    async function openWith(comments: Array<Record<string, unknown>>) {
+      return openPanel({
+        'GET /api/issues/i1': () =>
+          json({
+            ...DETAIL,
+            comments: comments.map((c, i) => ({
+              ...COMMENT,
+              id: 'c' + (i + 1),
+              removed_attachments: removed,
+              ...c,
+            })),
+          }),
+      })
+    }
+
+    it('replaces the link and the image of a removed file only in the comment that has them', async () => {
+      const panel = await openWith([
+        {
+          body: 'See [old.zip](/api/issues/i1/attachments/att9) and ![pic](/api/issues/i1/attachments/att9)',
+        },
+        { body: 'No files here' },
+        { body: 'Still there: [keep.txt](/api/issues/i1/attachments/att1)' },
+      ])
+      expect(within(panel).queryByRole('link', { name: 'old.zip' })).toBeNull()
+      expect(within(panel).queryByRole('img', { name: 'pic' })).toBeNull()
+      expect(within(panel).getAllByText('old.zip — Removed by support')).toHaveLength(2)
+      expect(within(panel).getByRole('link', { name: 'keep.txt' })).toHaveAttribute(
+        'href',
+        '/api/issues/i1/attachments/att1',
+      )
+      expect(within(panel).getByText('No files here')).toBeInTheDocument()
+    })
+
+    it("leaves another report's attachment with the same tracker id alone", async () => {
+      const panel = await openWith([{ body: '[theirs.zip](/api/issues/other/attachments/att9)' }])
+      expect(within(panel).getByRole('link', { name: 'theirs.zip' })).toHaveAttribute(
+        'href',
+        '/api/issues/other/attachments/att9',
+      )
+      expect(within(panel).queryByText(/Removed by support/)).toBeNull()
+    })
+
+    it('replaces an image whose caption contains brackets', async () => {
+      const panel = await openWith([{ body: '![before [edit]](/api/issues/i1/attachments/att9)' }])
+      expect(within(panel).queryByRole('img')).toBeNull()
+      expect(within(panel).getByText('old.zip — Removed by support')).toBeInTheDocument()
+    })
+
+    it('leaves the path inside inline code and a code block untouched', async () => {
+      const panel = await openWith([
+        {
+          body: 'Run `/api/issues/i1/attachments/att9` or\n\n```\n[old.zip](/api/issues/i1/attachments/att9)\n```',
+        },
+      ])
+      expect(within(panel).getByText('/api/issues/i1/attachments/att9')).toBeInTheDocument()
+      expect(
+        within(panel).getByText('[old.zip](/api/issues/i1/attachments/att9)'),
+      ).toBeInTheDocument()
+      expect(within(panel).queryByText(/Removed by support/)).toBeNull()
+    })
+  })
+
+  it('deletes an unsent upload after confirmation and refetches', async () => {
+    let deleted = false
+    const panel = await openPanel({
+      'GET /api/issues/i1': () =>
+        json({
+          ...DETAIL,
+          comments: [{ ...COMMENT, uploads: deleted ? [] : [COMMENT_FILE] }],
+        }),
+      'DELETE /api/issues/i1/uploads/up1': () => {
+        deleted = true
+        return new Response(null, { status: 204 })
+      },
+    })
+    await userEvent.click(within(panel).getByRole('button', { name: 'Delete trace.log' }))
+    const confirm = await screen.findByText('Delete trace.log?')
+    expect(confirm).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await vi.waitFor(() => expect(within(panel).queryByText('trace.log')).toBeNull())
+    expect(
+      calls.some((c) => c.method === 'DELETE' && c.path === '/api/issues/i1/uploads/up1'),
+    ).toBe(true)
+  })
+
+  it('shows the hint when support already received the upload', async () => {
+    const panel = await openPanel({
+      'GET /api/issues/i1': () =>
+        json({ ...DETAIL, comments: [{ ...COMMENT, uploads: [COMMENT_FILE] }] }),
+      'DELETE /api/issues/i1/uploads/up1': () =>
+        json(
+          {
+            detail: {
+              error: 'already_sent',
+              message: 'Support already has this file.',
+              hint: 'Reply to ask them to disregard it.',
+            },
+          },
+          409,
+        ),
+    })
+    await userEvent.click(within(panel).getByRole('button', { name: 'Delete trace.log' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+    await vi.waitFor(() =>
+      expect(toasts.at(-1)?.msg).toBe(
+        'Support already has this file. Reply to ask them to disregard it.',
+      ),
+    )
   })
 })

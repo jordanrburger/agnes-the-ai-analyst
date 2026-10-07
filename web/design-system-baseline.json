@@ -20,11 +20,10 @@
       "css/admin_data_packages.css"
     ],
     "/admin/mcp-sources": ["css/icon_btn.css", "css/admin_mcp_sources.css"],
-    "/admin/studio/suggestions": ["css/icon_btn.css", "css/admin_studio_suggestions.css"],
-    "/admin/issues": ["css/filter_toolbar.css", "css/issue_pages.css"],
+    "/admin/studio/suggestions": ["css/icon_btn.css"],
+    "/admin/issues": ["css/filter_toolbar.css"],
     "/admin/store/lint": ["css/admin_store_lint.css"],
     "/admin/store/submissions": ["css/admin_store_submissions.css"],
-    "/admin/tokens": ["css/admin_tokens.css"],
     "/me/memory-mining": ["css/section_card.css"]
   }
 }

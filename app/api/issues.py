@@ -278,15 +278,24 @@ class IssueQueueTruncated(BaseModel):
     total: int
 
 
+class IssueMirrorGap(BaseModel):
+    name: str
+    why: str
+
+
 class IssueQueueEnvelope(BaseModel):
     """``_envelope``'s shape, shared by the admin queue and a caller's own
     ``/api/issues/mine`` list. ``categorizes`` says whether the Category
-    column can ever fill on this instance; ``null`` means unknown."""
+    column can ever fill on this instance; ``null`` means unknown.
+    ``mirror_gap`` is set on the admin queue only: the settings that stop
+    reports reaching an external support tracker while reports are waiting
+    to go out."""
 
     data: list[IssueQueueRow]
     count: int
     truncated: IssueQueueTruncated | None = None
     categorizes: bool | None = None
+    mirror_gap: list[IssueMirrorGap] | None = None
 
 
 def _err(status: int, code: str, message: str, hint: str | None = None) -> HTTPException:
@@ -1440,11 +1449,15 @@ async def list_issue_queue(
     repo: Any = Depends(_issues_repo),
 ):
     """The full queue across every reporter (admin only)."""
-    from app.web.router import _support_tracker_categorizes
+    from app.web.router import _support_mirror_gap, _support_tracker_categorizes
 
     st, lim = _status_or_400(status), _clamp(limit)
     envelope = _envelope(repo.list_all(status=st, limit=lim), repo.count_all(status=st), lim)
-    return {**envelope, "categorizes": _support_tracker_categorizes()}
+    return {
+        **envelope,
+        "categorizes": _support_tracker_categorizes(),
+        "mirror_gap": [{"name": name, "why": why} for name, why in _support_mirror_gap()],
+    }
 
 
 @router.post("/api/admin/issues/{issue_id}/resolve")
