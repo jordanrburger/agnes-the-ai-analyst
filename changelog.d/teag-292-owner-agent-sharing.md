@@ -1,19 +1,32 @@
 ### Added
 
-- Owners can share their own agents from the Agents page. "Share…" in a card's menu, the sharing count in a card's footer, and the Share button in the builder header all open the same dialog the Library uses, which explains that the agent answers people with the owner's access. A dot on the count and the button marks a group waiting for approval (amber) or declined (red), with details on hover. Fixes TEAG-292.
-- Content → Agents lists owners' share requests on each agent's row, with Approve and Decline next to the agent's owner and reach. A strip counts what is waiting, and a "Waiting for approval only" filter narrows the table. Approving a share with everyone asks for confirmation, and declining takes an optional reason. The admin home's "Agent shares to approve" card now links there.
-- Clicking an agent on Content → Agents opens a panel listing who can use it and who granted each group, and how. Below that is a timeline of every request, approval, decline (with its reason) and removal, with who did it and when (`GET /api/admin/agents/{id}/sharing-history`).
-- The owner hears back on every decision by email and Slack or Telegram, as with artifact access requests. A declined group shows who declined it and why in the share dialog, and the red dot clears once the owner has seen it (`POST /api/sharing/agent/{id}/declines/seen`).
+- **Owners can share their own agents from the Agents page.** "Share…" in a card's ⋮ menu, the sharing status in a card's footer, and the Share button in the builder header open the same dialog. It says that an admin approves each new group and that you'll be notified, that colleagues can chat with the agent but not see or change its setup, that it answers with your data access limited to what you attached, and warns when the agent is still a draft. For a new group that needs approval the button reads "Send request". You can share only with groups you're in. Fixes TEAG-292.
+- **Readable sharing status on agent cards and the Share button:** "Not shared", the group's name, "N groups" or "Everyone", plus "Waiting for approval" or "Declined" next to it when something needs the owner. A pending request for Everyone is marked as waiting in the dialog too.
+- **Content → Agents handles share requests.** A notice counts what's waiting, with "Show only these" and a "Waiting for approval" filter (`/admin/agents?pending=1`, which the admin home card links to). Each waiting request shows on its agent's row with Approve and Decline; declining takes an optional reason, and approving a share with everyone asks for confirmation that names the owner's access and draft status.
+- **Agent side panel on Content → Agents:** what the agent can reach (attached knowledge and tools by name), its waiting requests with Approve/Decline, who can use it and who granted each group and how, and a history of every request, addition, approval, decline (with its reason), withdrawal and removal (`GET /api/admin/agents/{id}/sharing-history`).
+- **In-app notifications for sharing:** the owner is notified when an admin approves or declines (from the request, the Access page, or the admin's own Share dialog), and admins are notified when an owner asks to share. Email and Slack/Telegram still go out when configured.
 
 ### Changed
 
-- The agent builder header ranks its actions. Save is the one primary button, Mark ready shows only while the agent is a draft, and Delete and Revert to draft moved into a "⋮" menu. Share has a stable label with a count badge.
-- The Submissions page and its nav entry now say "agent templates", and the subtitle points to Agents for share requests.
+- **A decline reason stays with the owner until they act.** The declined group shows who declined it, when and why, with "Dismiss"; ticking it again asks again. It is no longer cleared just by opening the dialog and no longer expires (`POST /api/sharing/agent/{id}/declines/seen` takes an optional `group_id`).
+- The agent builder header ranks its actions. Save is the one primary button, Mark ready shows only while the agent is a draft, and Delete and Revert to draft moved into a "⋮" menu.
+- Deleting an agent asks in the app's own confirmation dialog, names the groups that lose access, and says that waiting requests are withdrawn.
+- Share dialog toasts and errors say what happened ("Finance can use it now.", "Request sent for Finance. You'll be notified.", "You can only share with groups you're in.") instead of generic or raw API messages.
+- The Submissions page and its nav entry now say "agent templates", and point to Agents for share requests. The Agents nav entry mentions share requests.
+- The user docs for agents describe sharing from the Agents page and the approval step.
 
 ### Fixed
 
-- A request to share an agent no longer waits in a queue no admin can see. Requests used to appear only on the Moderation & Trust page, which is off by default, so the admin home card hid itself as well.
-- Granting an agent to a group on the Access page (or with `agnes admin grant`) now approves that group's waiting request instead of leaving it open, and removing a group there is recorded in the agent's history.
-- Unticking a group that is still waiting for approval withdraws the request. Deleting an agent withdraws its waiting requests, and an admin's own share closes them. Withdrawals are audited as `share_request.withdrawn`, and approve and decline decisions are now registered audit actions.
-- The menu on agent cards sometimes never appeared when the agent list loaded before the menu component, leaving no way to delete an agent from its card.
-- Notice strips on admin pages now disappear when they are hidden.
+- A request to share an agent no longer waits in a queue no admin can see. Requests used to appear only on the Moderation & Trust page, which is off by default.
+- Granting an agent to a group on the Access page (or with `agnes admin grant`) approves that group's waiting request, and the history records it as approved on the Access page. Adding or removing a group from Access or the Share dialog is recorded in the agent's history.
+- Unticking a group that is still waiting for approval withdraws the request; deleting an agent withdraws its waiting requests.
+- The ⋮ menu on agent cards and in the builder now always appears; it used to be missing when the page script ran before the menu component loaded, leaving no way to delete an agent.
+- Saving an agent no longer drops its sharing status from the card and Share button until the page is reloaded.
+- `/agents?open=<id>` explains when the agent can't be opened (not shared with you, or deleted) instead of silently showing the list.
+- The onboarding tour no longer paints over the Share dialog.
+- The admin home's agent-share count is exact and no longer repeats its own title.
+
+### Internal
+
+- Migration `0213_share_requests_owner_seen` (Postgres only) adds `share_requests.owner_seen_at`; `share_requests.note` holds the decision reason. New audit action `agent.share_added`; `share_request.approved|rejected|withdrawn|acknowledged` and `agent.share_removed` are registered.
+- The admin-signal filter guard (`tests/test_admin_signals.py`) also accepts a query param read by a React route's `validateSearch`.
