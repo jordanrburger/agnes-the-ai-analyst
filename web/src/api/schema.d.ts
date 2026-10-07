@@ -32518,6 +32518,25 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** ContributedSkillResponse */
+        ContributedSkillResponse: {
+            /** Description */
+            description: string;
+            /** Detail Url */
+            detail_url: string;
+            /** Granted Group */
+            granted_group?: string | null;
+            /** Marketplace Slug */
+            marketplace_slug: string;
+            /** Plugin Count */
+            plugin_count: number;
+            /** Plugin Name */
+            plugin_name: string;
+            /** Skill Name */
+            skill_name: string;
+            /** Skill Url */
+            skill_url: string;
+        };
         /** CoverageTagCreate */
         CoverageTagCreate: {
             /** Resource Id */
@@ -48406,9 +48425,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ContributedSkillResponse"];
                 };
             };
             /** @description Not authenticated */
