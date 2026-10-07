@@ -290,10 +290,10 @@ async def run_one_shot(
         origin=origin,
     )
     chat_id = session.id
-    if mandate is not None:
-        await _bind_mandate(manager, chat_id, agent_id, mandate, mandate_id, timeout_s)
     if start_guard is not None:
         start_guard(chat_id)
+    if mandate is not None:
+        await _bind_mandate(manager, chat_id, agent_id, mandate, mandate_id, timeout_s)
     sink = HeadlessSink()
     await manager.attach(chat_id, sink, is_primary=True)
     await manager.send_user_message(chat_id, prompt, sender_email=user_email)

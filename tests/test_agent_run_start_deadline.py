@@ -102,8 +102,8 @@ class TestAQueuedFreshRunPastTheDeadline:
         assert chat_loop.calls == []
         assert str(exc.value).startswith(agent_start_deadline.START_DEADLINE_ERROR_PREFIX)
 
-    def test_a_slow_session_start_past_the_deadline_sends_no_prompt(self, monkeypatch):
-        from app.chat import agent_usage
+    def test_a_slow_session_start_past_the_deadline_binds_no_mandate_and_sends_no_prompt(self, monkeypatch):
+        from app.chat import agent_usage, headless
         from app.chat import manager as chat_manager
         from app.worker import kinds
 
@@ -128,10 +128,19 @@ class TestAQueuedFreshRunPastTheDeadline:
         monkeypatch.setattr(chat_manager, "get_current_chat_loop", lambda: loop)
         monkeypatch.setattr(agent_usage, "usage_for_session", lambda a, c: {})
         monkeypatch.setattr(kinds, "_flush_usage_accumulator", lambda: None)
+
+        async def record_mandate(*args, **kwargs):
+            calls.append("bind_mandate")
+
+        monkeypatch.setattr(headless, "_bind_mandate", record_mandate)
         _deadline(monkeypatch, 1)
+        payload = {
+            **_fresh_payload(datetime.now(UTC) - timedelta(seconds=0.5)),
+            "mandate": {"amount_usd": "5.00", "task": "buy one report"},
+        }
         try:
             with pytest.raises(RuntimeError) as exc:
-                kinds._run_agent_response(_fresh_payload(datetime.now(UTC) - timedelta(seconds=0.5)))
+                kinds._run_agent_response(payload)
         finally:
             loop.call_soon_threadsafe(loop.stop)
             thread.join(timeout=5)
