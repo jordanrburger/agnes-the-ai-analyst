@@ -57,7 +57,7 @@ from app.chat import agent_jobs
 from app.worker.registry import job_max_attempts
 from src import agent_triggers as core
 from src.audit_helpers import log_safe
-from src.repositories import agent_runs_repo, agent_triggers_repo, agents_repo, jobs_repo, users_repo
+from src.repositories import agent_runs_repo, agent_triggers_repo, agents_repo, jobs_repo, use_pg, users_repo
 
 logger = logging.getLogger(__name__)
 
@@ -859,19 +859,29 @@ async def fire_trigger(trigger_id: str, request: Request):
         "response_format": None,
         "origin": "webhook",
     }
+    run_spec = {
+        "id": run_id,
+        "agent_id": agent["id"],
+        "owner_user_id": agent["owner_user_id"],
+        "trigger_kind": "webhook",
+        "prompt": prompt,
+        "trigger_ref": trigger_id,
+        "started_at": now,
+    }
     try:
         if agent_jobs.durable_runs_enabled():
             job = agent_jobs.create_job(
                 trigger_payload,
-                run={
-                    "id": run_id,
-                    "agent_id": agent["id"],
-                    "owner_user_id": agent["owner_user_id"],
-                    "trigger_kind": "webhook",
-                    "prompt": prompt,
-                    "trigger_ref": trigger_id,
-                    "started_at": now,
-                },
+                run=run_spec,
+                idempotency_key=_job_key(trigger_id, delivery.delivery_id),
+                require_sql=guard_sql,
+                require_params=guard_params,
+                lock_key=guard_lock_key,
+            )
+        elif use_pg():
+            job = agent_jobs.create_legacy_job(
+                trigger_payload,
+                run=run_spec,
                 idempotency_key=_job_key(trigger_id, delivery.delivery_id),
                 require_sql=guard_sql,
                 require_params=guard_params,
