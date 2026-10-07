@@ -14,6 +14,18 @@ import { ConfirmAction, FactList, StateView, type Fact } from '../../patterns'
 import { fmtTime, issueRef, statusBadge, type IssueViewer } from './columns'
 import type { IssueComment, IssueCommentUpload, IssueDetail } from './types'
 import type { CommentComposer, PendingFile } from './useCommentComposer'
+import { markRemovedAttachments, REMOVED_NOTE } from './removedAttachments'
+import {
+  CHIP,
+  CHIP_ERROR,
+  CHIP_NAME,
+  FILE_REMOVED,
+  FILE_REMOVED_NOTE,
+  REPORTER,
+  UPLOAD_DELETE,
+  UPLOAD_IMG,
+  UPLOAD_LINK,
+} from './styles'
 import { isInlineImage, uploadUrl } from './uploads'
 
 export const COMMENT_MAX_LENGTH = 8000
@@ -107,9 +119,11 @@ function authorName(comment: IssueComment): string {
 
 function RemovedFile({ name }: { name: string }) {
   return (
-    <span className="iss-file-removed tw:inline-flex tw:items-center tw:gap-2 tw:text-sm">
+    <span className="iss-file-removed tw:inline-flex tw:items-center tw:gap-2" style={FILE_REMOVED}>
       <span className="iss-file-removed-name tw:line-through">{name || 'attachment'}</span>
-      <span className="iss-file-removed-note tw:text-neutral-500">Removed by support</span>
+      <span className="iss-file-removed-note" style={FILE_REMOVED_NOTE}>
+        {REMOVED_NOTE}
+      </span>
     </span>
   )
 }
@@ -126,9 +140,9 @@ function UploadItem({
   if (upload.removed) return <RemovedFile name={upload.filename} />
   const href = uploadUrl(issueId, upload.id)
   const file = isInlineImage(upload.media_type) ? (
-    <img src={href} alt={upload.filename} className="tw:rounded" style={{ maxHeight: 192 }} />
+    <img src={href} alt={upload.filename} style={UPLOAD_IMG} />
   ) : (
-    <Link href={href} download={upload.filename}>
+    <Link href={href} download={upload.filename} style={UPLOAD_LINK}>
       {upload.filename}
     </Link>
   )
@@ -139,6 +153,7 @@ function UploadItem({
       <ButtonInline
         type="button"
         className="iss-upload-delete"
+        style={UPLOAD_DELETE}
         aria-label={'Delete ' + upload.filename}
         title="Delete this file"
         onClick={() => onAskDelete(upload)}
@@ -149,10 +164,6 @@ function UploadItem({
   )
 }
 
-function removedAttachmentName(entry: Record<string, unknown>): string {
-  return typeof entry.filename === 'string' ? entry.filename : ''
-}
-
 function CommentItem({
   comment,
   onAskDelete,
@@ -160,8 +171,11 @@ function CommentItem({
   comment: IssueComment
   onAskDelete: (upload: IssueCommentUpload) => void
 }) {
-  const removed = comment.removed_attachments ?? []
   const uploads = comment.uploads ?? []
+  const body = comment.body
+    ? markRemovedAttachments(comment.body, comment.removed_attachments ?? [])
+    : ''
+
   return (
     <li className="tw:flex tw:flex-col tw:gap-1">
       <div className="tw:flex tw:items-center tw:gap-2 tw:text-sm">
@@ -169,8 +183,8 @@ function CommentItem({
         <Badge variant="tag">{AUTHOR_KIND_LABELS[comment.author_kind] ?? 'Other'}</Badge>
         <span className="tw:text-neutral-500">{fmtTime(comment.created_at)}</span>
       </div>
-      {comment.body ? <Markdown>{comment.body}</Markdown> : null}
-      {(uploads.length > 0 || removed.length > 0) && (
+      {body ? <Markdown>{body}</Markdown> : null}
+      {uploads.length > 0 && (
         <div className="iss-uploads tw:flex tw:flex-wrap tw:items-start tw:gap-3">
           {uploads.map((upload) => (
             <UploadItem
@@ -179,9 +193,6 @@ function CommentItem({
               upload={upload}
               onAskDelete={onAskDelete}
             />
-          ))}
-          {removed.map((entry, index) => (
-            <RemovedFile key={'removed-' + index} name={removedAttachmentName(entry)} />
           ))}
         </div>
       )}
@@ -204,17 +215,18 @@ function PendingChip({
         'iss-chip tw:flex tw:flex-col tw:gap-1' +
         (entry.state === 'error' ? ' iss-chip--error' : '')
       }
+      style={entry.state === 'error' ? CHIP_ERROR : CHIP}
     >
       {entry.previewUrl && (
         <img
           src={entry.previewUrl}
           alt={entry.file.name}
           className="tw:rounded"
-          style={{ maxHeight: 128 }}
+          style={{ maxHeight: 128, maxWidth: '100%' }}
         />
       )}
       <div className="tw:flex tw:items-center tw:gap-2 tw:text-sm">
-        <span>{entry.file.name}</span>
+        <span style={CHIP_NAME}>{entry.file.name}</span>
         {entry.state === 'uploading' && <span>uploading…</span>}
         {entry.state === 'error' && <span>{entry.error || 'upload failed'}</span>}
         {entry.state === 'error' && entry.commentId && (
@@ -301,7 +313,7 @@ export function IssueDetailSheetBody({
         </div>
 
         {reply && (
-          <p id="iss-detail-reporter">
+          <p id="iss-detail-reporter" style={REPORTER}>
             {'Reported by ' + (detail.created_by_email || detail.created_by || '—')}
           </p>
         )}

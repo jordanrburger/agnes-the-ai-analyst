@@ -142,7 +142,7 @@ export function useCommentComposer({
           if (!entriesRef.current.some((e) => e.key === key)) continue
           if (result.status === 201) {
             drop(key)
-            await onChanged()
+            void Promise.resolve(onChanged()).catch(() => undefined)
           } else {
             patch(key, { state: 'error', error: detailMessage(result.body, 'upload failed') })
           }
@@ -232,7 +232,7 @@ export function useCommentComposer({
         ),
       )
       if (issueRef.current === id) setDraft('')
-      await onChanged()
+      void Promise.resolve(onChanged()).catch(() => undefined)
       await uploadBatch(keys)
     })()
   }, [issueId, posting, draft, commit, postComment, toast, onChanged, uploadBatch])

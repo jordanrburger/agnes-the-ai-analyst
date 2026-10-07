@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button, Label, Textarea } from '@keboola/design'
 import { fmtTime } from './columns'
+import { EXTERNAL_ERROR, PANEL, RESOLVED_BANNER } from './styles'
 import type { IssueDetail } from './types'
 
 export const RESOLVE_NOTE_MAX_LENGTH = 4000
@@ -32,14 +33,18 @@ function ExternalTracker({
   const armed = reason.trim() !== '' && !unlinking
 
   return (
-    <section className="tw:flex tw:flex-col tw:gap-2" id="iss-external">
+    <section className="tw:flex tw:flex-col tw:gap-2" id="iss-external" style={PANEL}>
       <h3 className="tw:text-sm tw:font-semibold">External tracker</h3>
       <p>
         {linked
           ? 'Tracked as ' + detail.external_key + ". That tracker owns this report's status."
           : 'Never filed. The sender stopped retrying this report, so it is out of the outbound queue and nothing will put it back on its own.'}
       </p>
-      {parked && <p className="tw:font-mono tw:text-xs">{detail.external_error}</p>}
+      {parked && (
+        <p className="tw:font-mono tw:text-xs" style={EXTERNAL_ERROR}>
+          {detail.external_error}
+        </p>
+      )}
       <p className="tw:text-neutral-500">{unlinkEffect(detail.status === 'resolved')}</p>
       <Label htmlFor="iss-external-reason">Reason</Label>
       <Textarea
@@ -72,7 +77,7 @@ function ResolveBox({
 
   if (detail.status === 'resolved') {
     return (
-      <p id="iss-resolved-banner">
+      <p id="iss-resolved-banner" style={RESOLVED_BANNER}>
         {'Resolved by ' +
           (detail.resolved_by || '—') +
           (detail.resolved_at ? ' · ' + fmtTime(detail.resolved_at) : '') +
@@ -82,7 +87,7 @@ function ResolveBox({
   }
   if (detail.external_key) {
     return (
-      <p id="iss-resolved-banner">
+      <p id="iss-resolved-banner" style={RESOLVED_BANNER}>
         {'Tracked as ' +
           detail.external_key +
           ' — resolve it in the support tracker and it syncs back here. Use the External tracker panel to clear the external link if no tracker holds it any more.'}
@@ -90,7 +95,7 @@ function ResolveBox({
     )
   }
   return (
-    <section className="tw:flex tw:flex-col tw:gap-2" id="iss-resolve-box">
+    <section className="tw:flex tw:flex-col tw:gap-2" id="iss-resolve-box" style={PANEL}>
       <h3 className="tw:text-sm tw:font-semibold">Resolve</h3>
       <Label htmlFor="iss-resolve-note">Resolution note (optional)</Label>
       <Textarea

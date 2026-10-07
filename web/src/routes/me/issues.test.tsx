@@ -428,6 +428,41 @@ describe('MyIssuesPage attachments', () => {
     )
   })
 
+  it('starts the next upload without waiting for the detail refetch', async () => {
+    let held = false
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const panel = await openPanel({
+      'GET /api/issues/i1': async () => {
+        if (held) await gate
+        return json(DETAIL)
+      },
+      'POST /api/issues/i1/comments': () => {
+        held = true
+        return json({ ...COMMENT, id: 'c2' }, 201)
+      },
+      'POST /api/issues/i1/comments/c2/uploads': () => json({}, 201),
+    })
+    await userEvent.upload(picker(), [
+      new File(['a'], 'a.txt', { type: 'text/plain' }),
+      new File(['b'], 'b.txt', { type: 'text/plain' }),
+    ])
+    await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
+    try {
+      await vi.waitFor(() =>
+        expect(
+          calls
+            .filter((c) => c.path === '/api/issues/i1/comments/c2/uploads')
+            .map((c) => c.query.get('filename')),
+        ).toEqual(['a.txt', 'b.txt']),
+      )
+    } finally {
+      release()
+    }
+  })
+
   it('keeps a failed upload on screen and retries it', async () => {
     let attempts = 0
     const panel = await openPanel({
@@ -478,7 +513,7 @@ describe('MyIssuesPage attachments', () => {
     expect(within(panel).queryByText('f5.txt')).toBeNull()
   })
 
-  it('shows uploads and removed attachments under an existing comment', async () => {
+  it('shows uploads and the removed marker of a removed upload under a comment', async () => {
     const panel = await openPanel({
       'GET /api/issues/i1': () =>
         json({
@@ -503,7 +538,6 @@ describe('MyIssuesPage attachments', () => {
                   deletable: false,
                 },
               ],
-              removed_attachments: [{ filename: 'old.zip' }],
             },
           ],
         }),
@@ -517,9 +551,46 @@ describe('MyIssuesPage attachments', () => {
       '/api/issues/i1/uploads/up2',
     )
     expect(within(panel).getByText('gone.pdf')).toBeInTheDocument()
-    expect(within(panel).getByText('old.zip')).toBeInTheDocument()
-    expect(within(panel).getAllByText('Removed by support')).toHaveLength(2)
+    expect(within(panel).getAllByText('Removed by support')).toHaveLength(1)
     expect(within(panel).queryByRole('button', { name: 'Delete shot.png' })).toBeNull()
+  })
+
+  it('replaces a removed inbound attachment inside the comment that links it', async () => {
+    const removed = [{ id: 'att9', filename: 'old.zip' }]
+    const panel = await openPanel({
+      'GET /api/issues/i1': () =>
+        json({
+          ...DETAIL,
+          comments: [
+            {
+              ...COMMENT,
+              id: 'c1',
+              body: 'See [old.zip](/api/issues/i1/attachments/att9) and ![pic](/api/issues/i1/attachments/att9)',
+              removed_attachments: removed,
+            },
+            {
+              ...COMMENT,
+              id: 'c3',
+              body: 'No files here',
+              removed_attachments: removed,
+            },
+            {
+              ...COMMENT,
+              id: 'c4',
+              body: 'Still there: [keep.txt](/api/issues/i1/attachments/att1)',
+              removed_attachments: removed,
+            },
+          ],
+        }),
+    })
+    expect(within(panel).queryByRole('link', { name: 'old.zip' })).toBeNull()
+    expect(within(panel).queryByRole('img', { name: 'pic' })).toBeNull()
+    expect(within(panel).getAllByText('old.zip — Removed by support')).toHaveLength(2)
+    expect(within(panel).getByRole('link', { name: 'keep.txt' })).toHaveAttribute(
+      'href',
+      '/api/issues/i1/attachments/att1',
+    )
+    expect(within(panel).getByText('No files here')).toBeInTheDocument()
   })
 
   it('deletes an unsent upload after confirmation and refetches', async () => {
