@@ -8,7 +8,8 @@ paths: ["web/src/**"]
 
 Every SPA page is one of a closed set of archetypes in `web/src/patterns/`:
 `IndexPage` (a filterable, searchable list of records with row actions and a
-primary action — e.g. an admin table like knowledge digests), `DetailPage`
+primary action — e.g. an admin table like knowledge digests; a card that opens a record is an
+`IndexCardLink` plus `onRowActivate`, never a hand-styled `<a>`), `DetailPage`
 (a single record's fields plus its related-record tables) and `FormPage` (a
 settings or edit page that is not a modal over a list: declarative sections
 of text, number, multiline and toggle fields, each saved on its own, server

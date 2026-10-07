@@ -46,6 +46,7 @@ export {
   type PrimaryAction,
   type QueryLike,
 } from './IndexPage'
+export { IndexCardLink, type IndexCardLinkProps } from './IndexCardLink'
 export { IndexSection, type IndexSectionProps } from './IndexSection'
 export { KindGlyph, type KindGlyphProps } from './KindGlyph'
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'

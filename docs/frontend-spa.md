@@ -143,6 +143,11 @@ PR rather than letting it land ungated.
   `agnes.indexView:<storageKey>` when a key is given. `cards.defaultView`
   (`'table'` unless set) is the view shown until the viewer picks one — a
   page whose legacy twin was a card grid opens on `'cards'`.
+  A card that opens a record renders `IndexCardLink` (`href`, `title`,
+  `description?`, `detail?`) and the body sets `onRowActivate` to the same
+  URL: the link spans the card and reads as card text, so a click anywhere on
+  the card opens the record. A hand-written `<a>` in a card picks up the SPA's
+  primary link color and underline instead (`/documentation`, `/admin/studio`).
   `body.rowClassName(row)` adds classes to that record's `<tr>` or card
   `<article>` (a revoked or expired record's tint), alongside the pattern's
   own. `/admin/studio/suggestions` is the example.
