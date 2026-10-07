@@ -212,6 +212,27 @@ describe('AdminIssuesPage', () => {
     expect(within(panel).queryByRole('link', { name: 'report a new problem' })).toBeNull()
   })
 
+  it('offers Clear external link on a report closed by a push that named no ticket', async () => {
+    let unlinked: unknown = null
+    mount(
+      {
+        'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: true }),
+        'POST /api/admin/issues/i1/unlink-external': async (req) => {
+          unlinked = await req.json()
+          return json({ ...DETAIL, external_replies_closed: false })
+        },
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText(
+      'The support tracker closed replies on this report without naming a ticket. Clearing the link turns replies back on.',
+    )
+    await userEvent.type(within(panel).getByLabelText('Reason'), 'closed by mistake')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Clear external link' }))
+    await vi.waitFor(() => expect(unlinked).toEqual({ reason: 'closed by mistake' }))
+  })
+
   it('swaps the reply box for the notice when a reply is refused as closed', async () => {
     let closed = false
     mount(
