@@ -322,9 +322,6 @@ html.agnes-presenting .pubmenu { display: none; }
      are already gated server side by whether `data-ask`/`data-discuss`/
      `data-manage` carry a URL at all. */
   var viewAs = script.getAttribute("data-view-as") === "1";
-  /* Offer commenting only to a reader the review page would let comment
-     (Reader role with comments closed and a read-only view-as session
-     may not). */
   var mayComment = script.getAttribute("data-may-comment") === "1";
   /* Fix round 2 (spec §3 Entry): 'off' drops the "Present as slides" row --
      the `#present` URL fragment still works, this is only the menu offer. */

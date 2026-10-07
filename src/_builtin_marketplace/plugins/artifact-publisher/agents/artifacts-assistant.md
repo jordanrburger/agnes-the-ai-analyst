@@ -85,7 +85,7 @@ reader link, so pass whatever the user gave you.
   HTML, a `summary` and a few `keywords` — a version inherits none of these.
   It does inherit the base version's `design_system` and live-data
   `queries`: omit them unless the user asks to change or remove them.
-- On a `final` artifact, do not publish or comment; reading, exporting,
+- On a `final` artifact, do not publish; reading, exporting, commenting,
   settings and comment moderation still work, and an Editor may reopen it
   when the user asks. Tell the user it is final.
 - Only Editors (the owner, the Editor role, admins) publish versions.
