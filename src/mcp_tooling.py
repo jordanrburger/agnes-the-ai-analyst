@@ -243,6 +243,118 @@ def _cap_envelope(payload: dict, cap: int, *, envelope_fields: tuple[str, ...] =
     return {**payload, **{f: _shorten(payload[f], cap) for f in fields}, "truncated_fields": fields}
 
 
+ListPath = tuple[str | int, ...]
+
+
+def _trimmable_lists(payload: dict, *, skip: tuple[str, ...] = (), walk: tuple[str, ...] = ()) -> list[ListPath]:
+    found: list[ListPath] = []
+
+    def visit(node: dict, path: ListPath, top: bool) -> None:
+        for key, value in node.items():
+            if top and key in skip:
+                continue
+            if top and key in walk and isinstance(value, list):
+                for index, element in enumerate(value):
+                    if isinstance(element, dict):
+                        visit(element, (key, index), False)
+            elif isinstance(value, list):
+                found.append((*path, key))
+            elif isinstance(value, dict):
+                visit(value, (*path, key), False)
+
+    visit(payload, (), True)
+    return found
+
+
+def _list_at(payload: Any, path: ListPath) -> list:
+    node = payload
+    for step in path:
+        node = node[step]
+    return node
+
+
+def _replace_at(node: Any, path: ListPath, value: Any) -> Any:
+    if not path:
+        return value
+    head, rest = path[0], path[1:]
+    if isinstance(head, int):
+        copy = list(node)
+        copy[head] = _replace_at(node[head], rest, value)
+        return copy
+    return {**node, head: _replace_at(node[head], rest, value)}
+
+
+def _dotted(path: ListPath) -> str:
+    out = ""
+    for step in path:
+        out += f"[{step}]" if isinstance(step, int) else (f".{step}" if out else step)
+    return out
+
+
+def _cap_lists(payload: dict, paths: list[ListPath], cap: int) -> tuple[dict, dict[str, dict[str, int]]]:
+    cut: dict[str, dict[str, int]] = {}
+    for path in paths:
+        items = _list_at(payload, path)
+        if len(items) > cap:
+            payload = _replace_at(payload, path, items[:cap])
+            cut[_dotted(path)] = {"kept": cap, "total": len(items)}
+    return payload, cut
+
+
+def _largest_fitting_cap(build: Callable[[int], Any], longest: int, room: int) -> int:
+    lo, hi = 0, longest
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if wire_size(build(mid)) <= room:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+
+def _fit_envelope_lists(payload: dict, *, list_field: str, envelope_fields: tuple[str, ...], room: int) -> dict:
+    probe = {**_cap_envelope(payload, SEARCH_TEXT_FLOOR, envelope_fields=envelope_fields), list_field: []}
+    paths = _trimmable_lists(probe, skip=(list_field, "truncated_fields"))
+    if not paths or wire_size(probe) <= room:
+        return payload
+    longest = max(len(_list_at(probe, p)) for p in paths)
+    cap = _largest_fitting_cap(lambda n: _cap_lists(probe, paths, n)[0], longest, room)
+    capped, cut = _cap_lists(payload, paths, cap)
+    return {**capped, "truncated_lists": cut} if cut else payload
+
+
+def compact_nested_lists(
+    payload: Any,
+    tool_name: str,
+    *,
+    walk: tuple[str, ...] = (),
+    budget: int | None = None,
+    next_step: str,
+) -> Any:
+    effective = search_max_chars() if budget is None else budget
+    if effective <= 0 or not isinstance(payload, dict) or wire_size(payload) <= effective:
+        return payload
+    paths = _trimmable_lists(payload, walk=walk)
+    if not paths:
+        return payload
+
+    def _candidate(cap: int) -> dict:
+        capped, cut = _cap_lists(payload, paths, cap)
+        listing = ", ".join(f"{p} ({c['kept']} of {c['total']})" for p, c in cut.items())
+        return {
+            **capped,
+            "truncated": True,
+            "truncated_lists": cut,
+            "truncated_note": (
+                f"{tool_name}: the response's own list(s) {listing} were cut to a prefix to fit the "
+                f"{effective:,}-character tool output budget. {next_step}"
+            ),
+        }
+
+    longest = max(len(_list_at(payload, p)) for p in paths)
+    return _candidate(_largest_fitting_cap(_candidate, longest, effective))
+
+
 #: Default trailing sentence in :func:`_with_results` — read the document a
 #: shortened SEARCH hit came from. ``compact_listing`` callers supply their
 #: own ``next_step`` instead (command-ux.md: the hint must fit the tool).
@@ -289,6 +401,9 @@ def _with_results(
         what.append(dropped_note.format(shortened=shortened, total=total, dropped=dropped, kept=kept))
     if payload.get("truncated_fields"):
         what.append(f"the response's own {', '.join(payload['truncated_fields'])} field(s) were shortened")
+    if payload.get("truncated_lists"):
+        lists = ", ".join(f"{p} ({c['kept']} of {c['total']})" for p, c in payload["truncated_lists"].items())
+        what.append(f"the response's own list(s) {lists} were cut to a prefix")
     note = f"{tool_name}: {'; '.join(what)} to fit the {budget:,}-character tool output budget. {next_step}"
     return {**payload, list_field: hits, "truncated": True, "truncated_note": note}
 
@@ -443,6 +558,7 @@ def compact_listing(
 
     hits = list(items)
     total = len(hits)
+    payload = _fit_envelope_lists(payload, list_field=list_field, envelope_fields=envelope_fields, room=effective // 2)
 
     def _candidate(kept: list[Any], cap: int) -> dict:
         capped_envelope = _cap_envelope(payload, cap, envelope_fields=envelope_fields) if envelope_fields else payload
@@ -461,6 +577,11 @@ def compact_listing(
 
     def _fits(candidate: dict) -> bool:
         return wire_size(candidate) <= effective
+
+    if payload.get("truncated_lists"):
+        whole_items = _candidate(hits, wire_size(payload))
+        if _fits(whole_items):
+            return whole_items
 
     # Same interval-walking binary search as compact_search_results — see its
     # docstring for why a plain single binary search over [floor, longest]

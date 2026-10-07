@@ -17,6 +17,7 @@ from src.mcp_tooling import (
     MCPOutputTooLarge,
     compact_graph_result,
     compact_listing,
+    compact_nested_lists,
     compact_search_results,
     ensure_output_size,
     ensure_query_output_size,
@@ -597,6 +598,49 @@ class TestCompactListing:
     def test_next_step_is_a_required_keyword(self):
         with pytest.raises(TypeError):
             compact_listing({"widgets": []}, "x", list_field="widgets")  # type: ignore[call-arg]
+
+    def test_an_envelope_list_is_cut_before_any_item_is_dropped(self):
+        tags = [f"tag-{i:05d}-with-a-long-enough-name" for i in range(1_000)]
+        widgets = [_widget(i, 50) for i in range(5)]
+        payload = {"meta": {"tags": tags, "owner": "o"}, "widgets": widgets}
+        out = compact_listing(payload, "widget_list", list_field="widgets", budget=4_000, next_step="n/a")
+        assert wire_size(out) <= 4_000
+        assert out["widgets"] == widgets
+        kept = out["meta"]["tags"]
+        assert 0 < len(kept) < len(tags)
+        assert kept == tags[: len(kept)]
+        assert out["meta"]["owner"] == "o"
+        assert out["truncated_lists"] == {"meta.tags": {"kept": len(kept), "total": len(tags)}}
+        assert f"meta.tags ({len(kept)} of {len(tags)})" in out["truncated_note"]
+        assert payload["meta"]["tags"] is tags and len(tags) == 1_000
+
+    def test_an_envelope_list_keeps_whole_when_it_fits_its_share(self):
+        payload = {"meta": {"tags": ["a", "b"]}, "widgets": [_widget(i) for i in range(10)]}
+        out = compact_listing(
+            payload, "widget_list", list_field="widgets", text_fields=("note",), budget=6_000, next_step="n/a"
+        )
+        assert out["meta"]["tags"] == ["a", "b"]
+        assert "truncated_lists" not in out
+
+
+class TestCompactNestedLists:
+    def test_fitting_payload_returned_untouched(self):
+        payload = {"items": [{"id": 1, "source": {"paths": ["a"]}}]}
+        assert compact_nested_lists(payload, "x", walk=("items",), budget=1_000, next_step="n/a") is payload
+
+    def test_lists_inside_walked_items_are_cut_and_items_are_kept(self):
+        paths = [f"folder/{i:05d}/with/a/long/enough/name" for i in range(1_000)]
+        payload = {"items": [{"id": i, "source": {"paths": paths}} for i in range(3)]}
+        out = compact_nested_lists(payload, "x", walk=("items",), budget=3_000, next_step="narrow it.")
+        assert wire_size(out) <= 3_000
+        assert [i["id"] for i in out["items"]] == [0, 1, 2]
+        assert out["truncated"] is True
+        assert set(out["truncated_lists"]) == {f"items[{i}].source.paths" for i in range(3)}
+        assert out["truncated_note"].endswith("narrow it.")
+
+    def test_zero_budget_disables(self):
+        payload = {"items": [{"source": {"paths": ["a"] * 1_000}}]}
+        assert compact_nested_lists(payload, "x", walk=("items",), budget=0, next_step="n/a") is payload
 
     def test_envelope_fields_are_capped_alongside_the_list(self):
         payload = {"widgets": [_widget(0, 50)], "query": "q" * 8_000}

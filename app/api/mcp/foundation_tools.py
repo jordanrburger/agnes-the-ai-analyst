@@ -38,6 +38,7 @@ from app.auth.public_url import pinned_public_base_url
 from src.mcp_tooling import (
     compact_graph_result,
     compact_listing,
+    compact_nested_lists,
     compact_search_results,
     ensure_output_size,
     ensure_query_output_size,
@@ -1587,11 +1588,26 @@ def register_foundation_tools(
         ``slug``, ``description`` and ``source``
         (``{type, type_label, connection_name, paths, label}`` or ``null``).
         Use ``collection_get`` for the files in one collection.
+
+        A mirror's ``source.paths`` can name hundreds of folders; when the
+        response would exceed the tool output budget, each such list is cut
+        to a prefix and ``truncated_lists`` says what was kept of how many.
+        Every collection is always listed.
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/collections", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
-            return r.json()
+            result = r.json()
+        return compact_nested_lists(
+            result,
+            "collections_list",
+            walk=("items",),
+            next_step=(
+                "Every file of a mirror stays reachable: list a folder's files with "
+                "`collection_get(collection_id=..., q=<folder name>)`, or search inside them with "
+                "`collections_search(path_prefix=<folder>)`."
+            ),
+        )
 
     @tool(read_only=True)
     async def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str = "") -> dict:
@@ -1614,6 +1630,10 @@ def register_foundation_tools(
         very last page even though that page was itself compacted).
         ``files_limit`` and ``files_offset`` say exactly what page you just
         saw.
+
+        A mirror's ``source.paths`` can name hundreds of folders. It never
+        crowds out the file page: past half the tool output budget it is cut
+        to a prefix, and ``truncated_lists`` says what was kept of how many.
 
         ``q`` filters files by a case-insensitive SUBSTRING match over the
         filename OR path — this is NOT the whole-word content search
