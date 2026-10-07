@@ -839,12 +839,6 @@ omitted regardless of key name, and (b) a value that is unambiguously
 credential-shaped (a JWT, a PEM block, a URL carrying userinfo or a long
 opaque token segment) is omitted everywhere else too. The response's
 `omitted_keys` lists every dropped path — nothing is silently discarded.
-`null_leaves` describes every `null` leaf the overlay holds at or above an
-editable path, including those of a partially editable section that `sections`
-leaves out: `path` (key segments), `removable` (whether a posted `null` at that
-path is accepted) and `masks_static` (whether removing it would change the
-configuration in effect, because the static `instance.yaml` or a deployment
-lock holds a value the null hides). It names paths only, never values.
 `agnes admin config export`/`apply` wrap this endpoint and the partial-patch
 POST above into a round-trip: export the overlay to a file (the CLI prints
 a comment header + stderr note listing anything `omitted_keys` reported),

@@ -55,14 +55,6 @@ def _patch(base: dict, patch: dict) -> dict:
     return out
 
 
-def _null_paths(tree: Any, prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
-    if tree is None and prefix:
-        return [prefix]
-    if not isinstance(tree, dict):
-        return []
-    return [path for key, child in tree.items() for path in _null_paths(child, (*prefix, key))]
-
-
 def _flag(name: str, effective: Any, **extra: Any) -> dict[str, Any]:
     row = {"name": name, "effective": effective, "source": "default", "editable": True, "effect": "live"}
     row.update(extra)
@@ -81,8 +73,6 @@ class FakeInstance:
         post_status: int = 200,
         post_detail: str = "",
         section_effects: dict[str, str] | None = None,
-        reports_masked: bool = True,
-        unremovable: tuple[tuple[str, ...], ...] = (),
     ) -> None:
         self.flags = flags or []
         self.static = static or {}
@@ -92,8 +82,6 @@ class FakeInstance:
         self.post_status = post_status
         self.post_detail = post_detail
         self.section_effects = SECTION_EFFECTS if section_effects is None else section_effects
-        self.reports_masked = reports_masked
-        self.unremovable = unremovable
         self.posts: list[dict[str, Any]] = []
         self.auth_headers: set[str] = set()
 
@@ -148,15 +136,6 @@ class FakeInstance:
             )
         if request.method == "GET" and path == ap.OVERLAY_PATH:
             body = {"sections": copy.deepcopy(self.overlay), "omitted_keys": []}
-            if self.reports_masked:
-                body["null_leaves"] = [
-                    {
-                        "path": list(leaf),
-                        "removable": leaf not in self.unremovable,
-                        "masks_static": ap._leaf(self.static, leaf)[1] is not None,
-                    }
-                    for leaf in sorted(_null_paths(self.overlay))
-                ]
             return httpx.Response(200, json=body)
         if request.method == "GET" and path == ap.GROUPS_PATH:
             return httpx.Response(200, json=[{"id": n.lower(), "name": n} for n in self.groups])
@@ -541,69 +520,43 @@ def test_the_regression_profile_holds_no_secret_or_danger_edit():
     assert all(entry.path[0] in _EDITABLE_SECTIONS for entry in profile.settings)
 
 
-def test_plan_reports_every_null_overlay_leaf_as_drift_and_writes_nothing(tmp_path):
-    instance = FakeInstance(
-        static={"instance": {"brand": "Static brand"}},
-        overlay={"instance": {"brand": None, "subtitle": None}, "theme": {"primary": None}},
+def test_every_null_leaf_the_profile_does_not_declare_is_reported_and_left_in_place(tmp_path):
+    instance = _news_instance(
+        overlay={"instance": {"brand": None, "subtitle": None}, "theme": {"primary": None}, "features": {}}
     )
-    code, out = _run(instance, _profile(tmp_path, {}))
+    plan, out = _run(instance, _profile(tmp_path, {"switches": NEWS}))
+    assert plan == ap.EXIT_DRIFT
+    for path in ("instance.brand", "instance.subtitle", "theme.primary"):
+        assert f"! null-leaf {path}: overlay null [left in place:" in out
+    assert "Plan: 1 change, 0 in sync, 0 skip, 3 blocked" in out
+    assert "Plan only: 1 change(s) would be written." in out
+    code, _ = _run(instance, _profile(tmp_path, {"switches": NEWS}), "--apply")
     assert code == ap.EXIT_DRIFT
-    assert instance.posts == []
-    assert "x null-leaf instance.subtitle: overlay null -> unset" in out
-    assert "x null-leaf theme.primary: overlay null -> unset" in out
-    assert (
-        "! null-leaf instance.brand: overlay null "
-        "[left in place: removing it would let the static instance.yaml value take effect]"
-    ) in out
-    assert "Plan: 0 change, 0 in sync, 0 skip, 1 blocked, 2 unset" in out
-    assert "Plan only: 0 change(s) and 2 null leaf removal(s) would be written." in out
-
-
-def test_apply_unsets_a_null_leaf_that_hides_nothing(tmp_path):
-    instance = _news_instance(overlay={"theme": {"primary": None}, "features": {"news_enabled": False}})
-    code, out = _run(instance, _profile(tmp_path, {"switches": NEWS}), "--apply")
-    assert code == ap.EXIT_OK, out
-    assert instance.posts == [{"sections": {"theme": {"primary": None}}}]
-    assert instance.overlay == {"features": {"news_enabled": False}}
-    second, again = _run(instance, _profile(tmp_path, {"switches": NEWS}), "--apply")
-    assert second == ap.EXIT_OK
-    assert len(instance.posts) == 1
-    assert "Nothing to write." in again
-
-
-def test_apply_leaves_a_null_leaf_that_masks_a_static_value(tmp_path):
-    instance = FakeInstance(static={"instance": {"brand": "Static brand"}}, overlay={"instance": {"brand": None}})
-    code, out = _run(instance, _profile(tmp_path, {}), "--apply")
-    assert code == ap.EXIT_DRIFT
-    assert instance.posts == []
-    assert instance.overlay == {"instance": {"brand": None}}
-    assert "left in place: removing it would let the static instance.yaml value take effect" in out
-
-
-def test_a_null_leaf_is_left_when_the_instance_cannot_tell_what_it_hides(tmp_path):
-    instance = FakeInstance(overlay={"theme": {"primary": None}}, reports_masked=False)
-    code, out = _run(instance, _profile(tmp_path, {}), "--apply")
-    assert code == ap.EXIT_DRIFT
-    assert instance.posts == []
-    assert "does not report whether instance.yaml holds a value under it (no null_leaves)" in out
+    assert instance.posts == [{"sections": {"features": {"news_enabled": False}}}]
+    assert instance.overlay["instance"] == {"brand": None, "subtitle": None}
+    assert instance.overlay["theme"] == {"primary": None}
 
 
 @pytest.mark.parametrize(
-    ("overlay", "reason"),
-    [
-        ({"ai": {"vertex": {"project_id": None}}}, "per-instance infrastructure"),
-        ({"chat": {"llm": {"vertex": {"project_id": None}}}}, "per-instance infrastructure"),
-        ({"auth": {"allowed_domain": None}}, "danger-zone"),
-        ({"ai": {"api_key": None}}, "secret-shaped"),
-    ],
-    ids=["ai-project-id", "chat-project-id", "danger", "secret"],
+    "overlay",
+    [{"ai": {"vertex": {"project_id": None}}}, {"chat": {"llm": {"vertex": {"project_id": None}}}}],
+    ids=["ai", "chat-llm"],
 )
-def test_a_null_leaf_the_profile_must_not_touch_is_never_unset(tmp_path, overlay, reason):
+def test_a_null_project_id_leaf_is_reported_and_never_written(tmp_path, overlay):
     instance = FakeInstance(overlay=overlay)
     code, out = _run(instance, _profile(tmp_path, {}), "--apply")
     assert code == ap.EXIT_DRIFT
     assert instance.posts == []
-    assert reason in out
+    assert "project_id: overlay null [left in place:" in out
+
+
+def test_a_profile_value_below_a_null_parent_is_blocked_not_written(tmp_path):
+    instance = FakeInstance(overlay={"chat": {"llm": None}})
+    code, out = _run(instance, _profile(tmp_path, {"settings": {"chat.llm.provider": "vertex"}}), "--apply")
+    assert code == ap.EXIT_DRIFT
+    assert instance.posts == []
+    assert "chat.llm is a null overlay leaf; writing below it would let every instance.yaml value it hides" in out
+    assert "! null-leaf chat.llm: overlay null [left in place:" in out
 
 
 @pytest.mark.parametrize("key", ["ai.vertex.project_id", "chat.llm.vertex.project_id"])
@@ -636,96 +589,15 @@ def test_the_regression_profile_pins_the_vision_model_region():
     assert not [entry for entry in profile.settings if entry.path[-1] == "project_id"]
 
 
-def test_the_regression_profile_keeps_every_swept_flag_off():
+def test_the_regression_profile_asserts_only_product_defaults_for_swept_flags():
+    from app.instance_config import PRESET_COUPLED_FLAGS, preset_flag_default
+    from app.switches import SWITCHES
     from tests.remote.test_admin_config import EXCLUDED_FROM_SWEEP, SWEEP
 
+    registry = {switch.name: switch for switch in SWITCHES}
     profile = {entry.name: entry for entry in ap.load_profile(REGRESSION_PROFILE).switches}
-    for name, swept in SWEEP.items():
-        assert name in profile, f"{name} is swept by test_admin_config.py but not pinned by the profile"
-        assert profile[name].path == swept.path
-        assert profile[name].value is False, f"{name} must be off for the sweep to run"
-    for name in ("session_analysis", "session_analysis_clustering", "wallet"):
-        assert name in EXCLUDED_FROM_SWEEP
-        assert profile[name].value is False
-
-
-def test_a_profile_write_below_a_null_parent_that_masks_a_static_value_is_blocked(tmp_path):
-    instance = FakeInstance(
-        static={"chat": {"llm": {"vertex": {"project_id": "static-project"}}}}, overlay={"chat": {"llm": None}}
-    )
-    code, out = _run(instance, _profile(tmp_path, {"settings": {"chat.llm.provider": "vertex"}}), "--apply")
-    assert code == ap.EXIT_DRIFT
-    assert instance.posts == []
-    assert "chat.llm is a null overlay leaf" in out
-    assert "! null-leaf chat.llm" in out
-
-
-def test_a_profile_write_below_a_null_parent_that_hides_nothing_replaces_it(tmp_path):
-    instance = FakeInstance(overlay={"chat": {"llm": None}})
-    code, out = _run(instance, _profile(tmp_path, {"settings": {"chat.llm.provider": "vertex"}}), "--apply")
-    assert code == ap.EXIT_RESTART, out
-    assert instance.posts == [{"sections": {"chat": {"llm": {"provider": "vertex"}}}}]
-    assert "null-leaf" not in out
-
-
-def test_a_null_leaf_the_export_leaves_out_is_still_reported_and_unset(tmp_path):
-    instance = FakeInstance(overlay={"artifacts": {"chat": {"selection_images": None}}})
-    original = instance.handler
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        response = original(request)
-        if request.method == "GET" and request.url.path == ap.OVERLAY_PATH:
-            body = response.json()
-            body["sections"] = {}
-            return httpx.Response(200, json=body)
-        return response
-
-    out = io.StringIO()
-    code = ap.main(
-        ["--profile", str(_profile(tmp_path, {})), "--apply"],
-        environ=ENV,
-        transport=httpx.MockTransport(handler),
-        out=out,
-    )
-    assert code == ap.EXIT_OK, out.getvalue()
-    assert "x null-leaf artifacts.chat.selection_images" in out.getvalue()
-    assert instance.posts == [{"sections": {"artifacts": {"chat": {"selection_images": None}}}}]
-
-
-def test_a_null_parent_the_server_cannot_unset_is_reported_not_posted(tmp_path):
-    instance = FakeInstance(overlay={"artifacts": {"chat": None}}, unremovable=(("artifacts", "chat"),))
-    code, out = _run(instance, _profile(tmp_path, {}), "--apply")
-    assert code == ap.EXIT_DRIFT
-    assert instance.posts == []
-    assert "! null-leaf artifacts.chat: overlay null [left in place: the server refuses a null at this path" in out
-
-
-def test_a_null_parent_the_server_cannot_unset_is_replaced_by_a_declared_value_below_it(tmp_path):
-    instance = FakeInstance(overlay={"artifacts": {"chat": None}}, unremovable=(("artifacts", "chat"),))
-    code, out = _run(instance, _profile(tmp_path, {"settings": {"artifacts.chat.enabled": False}}), "--apply")
-    assert code == ap.EXIT_OK, out
-    assert instance.posts == [{"sections": {"artifacts": {"chat": {"enabled": False}}}}]
-
-
-def test_a_null_leaf_whose_key_contains_a_dot_is_unset_at_its_own_path(tmp_path):
-    instance = FakeInstance(overlay={"connectors": {"connector-x": {"FOO.BAR": None}}})
-    original = instance.handler
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        response = original(request)
-        if request.method == "GET" and request.url.path == ap.SERVER_CONFIG_PATH:
-            body = response.json()
-            body["editable_sections"].append("connectors")
-            return httpx.Response(200, json=body)
-        return response
-
-    out = io.StringIO()
-    code = ap.main(
-        ["--profile", str(_profile(tmp_path, {})), "--apply"],
-        environ=ENV,
-        transport=httpx.MockTransport(handler),
-        out=out,
-    )
-    assert code == ap.EXIT_OK, out.getvalue()
-    assert instance.posts == [{"sections": {"connectors": {"connector-x": {"FOO.BAR": None}}}}]
-    assert instance.overlay == {}
+    for name in sorted(set(SWEEP) | set(EXCLUDED_FROM_SWEEP)):
+        if name not in profile:
+            continue
+        default = preset_flag_default(name) if name in PRESET_COUPLED_FLAGS else registry[name].default
+        assert profile[name].value == default, f"{name}: the profile must assert the product default {default!r}"

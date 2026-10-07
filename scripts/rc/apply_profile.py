@@ -40,7 +40,6 @@ DETAIL_LIMIT = 200
 
 IN_SYNC = "in sync"
 CHANGE = "change"
-UNSET = "unset"
 SKIP = "skip"
 BLOCKED = "blocked"
 
@@ -102,13 +101,6 @@ class Target:
 
 
 @dataclass(frozen=True)
-class NullLeaf:
-    path: ConfigPath
-    removable: bool
-    masks_static: bool | None
-
-
-@dataclass(frozen=True)
 class Snapshot:
     flags: dict[str, dict[str, Any]]
     merged: dict[str, Any]
@@ -119,7 +111,6 @@ class Snapshot:
     danger_fields: dict[str, frozenset[str]]
     secret_patterns: tuple[str, ...]
     groups: frozenset[str]
-    null_leaves: tuple[NullLeaf, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -275,7 +266,6 @@ def fetch_snapshot(client: httpx.Client) -> Snapshot:
     config = _get_json(client, SERVER_CONFIG_PATH)
     overlay = _get_json(client, OVERLAY_PATH)
     groups = _get_json(client, GROUPS_PATH)
-
     if not isinstance(config, dict) or not isinstance(overlay, dict) or not isinstance(groups, list):
         raise InstanceError("the admin API answered with an unexpected shape")
     patterns = config.get("secret_key_patterns")
@@ -299,22 +289,7 @@ def fetch_snapshot(client: httpx.Client) -> Snapshot:
         danger_fields=danger_fields,
         secret_patterns=tuple(str(p).lower() for p in patterns),
         groups=frozenset(str(g.get("name")) for g in groups if isinstance(g, dict)),
-        null_leaves=_null_leaves(overlay),
     )
-
-
-def _null_leaves(overlay: dict[str, Any]) -> tuple[NullLeaf, ...]:
-    reported = overlay.get("null_leaves")
-    if not isinstance(reported, list):
-        return tuple(NullLeaf(path, True, None) for path in null_leaf_paths(overlay.get("sections") or {}))
-    leaves = []
-    for row in reported:
-        path = row.get("path") if isinstance(row, dict) else None
-        if not isinstance(path, list) or not path or not all(isinstance(key, str) for key in path):
-            raise InstanceError(f"GET {OVERLAY_PATH} reported a malformed null_leaves entry")
-        masks = row.get("masks_static")
-        leaves.append(NullLeaf(tuple(path), row.get("removable") is True, masks if isinstance(masks, bool) else None))
-    return tuple(leaves)
 
 
 def _leaf(tree: Any, path: ConfigPath) -> tuple[bool, Any]:
@@ -396,7 +371,7 @@ def plan_switch(entry: SwitchEntry, snapshot: Snapshot) -> Item:
             return Item(
                 action=BLOCKED, current=current, reason=f"section {entry.path[0]!r} is not editable here", **base
             )
-        if reason := masking_null_parent(entry.path, snapshot):
+        if reason := null_parent(entry.path, snapshot):
             return Item(action=BLOCKED, current=current, reason=reason, **base)
         return Item(action=CHANGE, current=current, **base)
     if same(effective, entry.value):
@@ -414,7 +389,7 @@ def plan_setting(entry: SettingEntry, snapshot: Snapshot) -> Item:
     merged_present, merged_value = _leaf(snapshot.merged, entry.path)
     current = f"effective {_show(merged_value) if merged_present else 'unset'}, {_overlay_state(snapshot, entry.path)}"
     if not (present and same(overlay_value, entry.value)):
-        if reason := masking_null_parent(entry.path, snapshot):
+        if reason := null_parent(entry.path, snapshot):
             return Item(action=BLOCKED, current=current, reason=reason, **base)
         return Item(action=CHANGE, current=current, **base)
     if merged_present and same(merged_value, entry.value):
@@ -432,62 +407,33 @@ def null_leaf_paths(tree: Any, prefix: ConfigPath = ()) -> list[ConfigPath]:
     return [path for key, child in tree.items() for path in null_leaf_paths(child, (*prefix, str(key)))]
 
 
-def _masking_reason(leaf: NullLeaf, snapshot: Snapshot) -> str | None:
-    path = leaf.path
-    if path[-1] in NEVER_WRITTEN_LEAVES:
-        return "per-instance infrastructure; the profile never writes it"
-    if path[0] in snapshot.danger_sections or path[-1] in snapshot.danger_fields.get(path[0], frozenset()):
-        return "a danger-zone key; the profile never confirms danger edits"
-    if any(p in key.lower() for key in path for p in snapshot.secret_patterns):
-        return "secret-shaped; secrets go through the write-only vault endpoints, not a profile"
-    if path[0] not in snapshot.editable_sections:
-        return f"section {path[0]!r} is not editable here"
-    if leaf.masks_static is None:
-        return "this instance does not report whether instance.yaml holds a value under it (no null_leaves)"
-    if leaf.masks_static:
-        return "removing it would let the static instance.yaml value take effect"
-    return None
-
-
-def _unset_refusal(leaf: NullLeaf, snapshot: Snapshot) -> str | None:
-    if reason := _masking_reason(leaf, snapshot):
-        return reason
-    if not leaf.removable:
-        return "the server refuses a null at this path; only a value below it can replace it"
-    return None
-
-
-def masking_null_parent(path: ConfigPath, snapshot: Snapshot) -> str | None:
-    parents = {leaf.path: leaf for leaf in snapshot.null_leaves}
+def null_parent(path: ConfigPath, snapshot: Snapshot) -> str | None:
     for depth in range(1, len(path)):
-        leaf = parents.get(path[:depth])
-        if leaf is not None:
-            reason = _masking_reason(leaf, snapshot)
-            if reason:
-                return (
-                    f"{dotted(leaf.path)} is a null overlay leaf ({reason}); writing below it would undo what it hides"
-                )
-            return None
+        present, value = _leaf(snapshot.overlay, path[:depth])
+        if present and value is None:
+            return (
+                f"{dotted(path[:depth])} is a null overlay leaf; writing below it would let every instance.yaml "
+                "value it hides take effect"
+            )
     return None
-
-
-def plan_null_leaf(leaf: NullLeaf, snapshot: Snapshot) -> Item:
-    base = {"kind": "null-leaf", "label": dotted(leaf.path), "path": leaf.path, "current": "overlay null"}
-    reason = _unset_refusal(leaf, snapshot)
-    if reason:
-        return Item(action=BLOCKED, reason=f"left in place: {reason}", **base)
-    return Item(action=UNSET, reason="nothing below it, so removing it changes nothing in effect", **base)
 
 
 def plan_null_leaves(profile: Profile, snapshot: Snapshot) -> list[Item]:
-    declared = [entry.path for entry in profile.switches] + [entry.path for entry in profile.settings]
+    declared = {entry.path for entry in profile.switches} | {entry.path for entry in profile.settings}
     return [
-        plan_null_leaf(leaf, snapshot)
-        for leaf in snapshot.null_leaves
-        if leaf.path not in declared
-        and not (
-            any(other[: len(leaf.path)] == leaf.path for other in declared) and _masking_reason(leaf, snapshot) is None
+        Item(
+            kind="null-leaf",
+            label=dotted(path),
+            action=BLOCKED,
+            path=path,
+            current="overlay null",
+            reason=(
+                "left in place: it hides any instance.yaml value under it, and the admin API cannot show "
+                "whether removing it would change the configuration in effect"
+            ),
         )
+        for path in null_leaf_paths(snapshot.overlay)
+        if path not in declared
     ]
 
 
@@ -511,14 +457,14 @@ def build_plan(profile: Profile, snapshot: Snapshot) -> list[Item]:
 def write_payload(items: Sequence[Item]) -> dict[str, Any]:
     sections: dict[str, Any] = {}
     for item in items:
-        if item.action not in (CHANGE, UNSET):
+        if item.action != CHANGE:
             continue
-        if item.path is None or (item.action == CHANGE and item.desired is None):
+        if item.path is None or item.desired is None:
             raise ProfileError(f"refusing to write {item.label}: no value to write")
         node = sections
         for key in item.path[:-1]:
             node = node.setdefault(key, {})
-        node[item.path[-1]] = item.desired if item.action == CHANGE else None
+        node[item.path[-1]] = item.desired
     return {"sections": sections}
 
 
@@ -541,21 +487,19 @@ def _say(out: TextIO, line: str) -> None:
 
 
 def render_plan(items: Sequence[Item], out: TextIO, *, verbose: bool) -> None:
-    marks = {CHANGE: "~", UNSET: "x", SKIP: "-", BLOCKED: "!", IN_SYNC: "="}
+    marks = {CHANGE: "~", SKIP: "-", BLOCKED: "!", IN_SYNC: "="}
     for item in items:
         if item.action == IN_SYNC and not verbose:
             continue
         line = f"  {marks[item.action]} {item.kind} {item.label}"
         if item.action == CHANGE:
             line += f": {item.current} -> {_show(item.desired)}"
-        elif item.action == UNSET:
-            line += f": {item.current} -> unset"
         elif item.current:
             line += f": {item.current}"
         if item.reason:
             line += f" [{item.reason}]"
         _say(out, line)
-    counts = {action: sum(1 for i in items if i.action == action) for action in (CHANGE, IN_SYNC, SKIP, BLOCKED, UNSET)}
+    counts = {action: sum(1 for i in items if i.action == action) for action in (CHANGE, IN_SYNC, SKIP, BLOCKED)}
     _say(out, "Plan: " + ", ".join(f"{n} {action}" for action, n in counts.items()))
 
 
@@ -570,7 +514,7 @@ def restart_pending(result: Mapping[str, Any], written: Sequence[Item]) -> bool:
 
 def _exit_code(items: Sequence[Item], *, restart: bool) -> int:
     actions = {item.action for item in items}
-    if actions & {BLOCKED, CHANGE, UNSET}:
+    if BLOCKED in actions or CHANGE in actions:
         return EXIT_DRIFT
     if restart:
         return EXIT_RESTART
@@ -586,12 +530,7 @@ def run(profile: Profile, client: httpx.Client, *, apply: bool, verbose: bool, o
     render_plan(items, out, verbose=verbose)
     if not apply:
         changes = sum(1 for item in items if item.action == CHANGE)
-        unsets = sum(1 for item in items if item.action == UNSET)
-        _say(
-            out,
-            f"Plan only: {changes} change(s) and {unsets} null leaf removal(s) would be written. "
-            "Re-run with --apply to write them.",
-        )
+        _say(out, f"Plan only: {changes} change(s) would be written. Re-run with --apply to write them.")
         return EXIT_DRIFT if BLOCKED in {item.action for item in items} else EXIT_OK
     payload = write_payload(items)
     restart = False
@@ -599,7 +538,7 @@ def run(profile: Profile, client: httpx.Client, *, apply: bool, verbose: bool, o
         result = post_changes(client, payload)
         targets = result.get("restart_targets") or []
         _say(out, f"Applied: restart_required={result.get('restart_required')} restart_targets={targets}")
-        restart = restart_pending(result, [item for item in items if item.action in (CHANGE, UNSET)])
+        restart = restart_pending(result, [item for item in items if item.action == CHANGE])
     else:
         _say(out, "Nothing to write.")
     after = build_plan(profile, fetch_snapshot(client))
@@ -618,10 +557,10 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
             "Converge an Agnes instance on a declarative profile of server-config values, feature switches and "
             f"required groups. Reads the instance URL from {ENV_URL} and an admin token from {ENV_TOKEN} (never "
             "from arguments) and never prints the token. Without --apply it only prints the plan. With --apply it "
-            "writes the differences through POST /api/admin/server-config, never a danger-zone edit, a secret or a "
-            "project_id, then re-reads the instance to verify. A null leaf left in the overlay is reported as drift; "
-            "--apply removes it (posts null) only when the instance reports that nothing below it would take effect "
-            "(null_leaves), and otherwise leaves it in place. Exit 0 in sync (or plan computed), 1 drift that the "
+            "writes the differences through POST /api/admin/server-config, never a null, a danger-zone edit, a "
+            "secret or a project_id, then re-reads the instance to verify. A null leaf left in the overlay is "
+            "overwritten only when the profile declares that exact path; any other null leaf, and any profile value "
+            "below one, is reported as drift and left in place. Exit 0 in sync (or plan computed), 1 drift that the "
             "profile cannot fix, 2 bad profile or configuration, 3 written but a restart is pending. The server "
             "reports a value as effective as soon as it is written, so only the run that writes it can report the "
             "pending restart; a later run exits 0 even when that restart has not happened yet."

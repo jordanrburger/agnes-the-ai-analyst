@@ -80,7 +80,7 @@ switches:
     value: false
   mcp_source_url_runtime_enforce:
     path: mcp.source_url_runtime_enforce
-    value: false
+    value: true
   claude_http_mcp:
     path: features.claude_http_mcp
     value: false
