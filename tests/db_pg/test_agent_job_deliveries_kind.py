@@ -128,6 +128,23 @@ def test_a_crashed_delivery_lease_is_recovered(repo):
     assert _row(repo, delivery_id)["status"] == "delivered"
 
 
+def test_a_delivery_whose_worker_died_on_its_last_attempt_is_dead_not_sent_again(repo):
+    from app.worker.kinds_agent_job_deliveries import MAX_ATTEMPTS
+
+    delivery_id = _seed(repo, attempts=MAX_ATTEMPTS)
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE agent_job_deliveries SET lease_expires_at = :t, claim_token = 'stale'"),
+            {"t": datetime.now(UTC) - timedelta(seconds=1)},
+        )
+    result, seen = _run(repo, "delivered")
+    assert seen == []
+    assert result["delivered"] == 0
+    row = _row(repo, delivery_id)
+    assert row["status"] == "dead"
+    assert row["attempts"] == MAX_ATTEMPTS
+
+
 def test_backoff_grows_and_is_capped():
     from app.worker.kinds_agent_job_deliveries import MAX_BACKOFF_S, backoff_seconds
 

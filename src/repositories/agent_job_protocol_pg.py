@@ -523,7 +523,17 @@ class AgentJobProtocolPgRepository:
                 sa.text("SELECT kind FROM agent_turn_outcomes WHERE chat_id = :c AND turn_id = :t FOR UPDATE"),
                 {"c": chat_id, "t": turn_id},
             ).scalar()
-            if existing in SETTLED_TURN_KINDS:
+            if existing == TURN_FINAL:
+                has_message = conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM chat_messages "
+                        "WHERE session_id = :c AND turn_id = :t AND role = 'assistant' LIMIT 1"
+                    ),
+                    {"c": chat_id, "t": turn_id},
+                ).scalar()
+                if has_message:
+                    return None
+            elif existing in SETTLED_TURN_KINDS:
                 return None
             message_id = f"msg_{secrets.token_hex(6)}"
             insert_message_on(
@@ -791,9 +801,22 @@ class AgentJobProtocolPgRepository:
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(sa.text(sql), params).mappings().all()]
 
-    def lease_due_deliveries(self, limit: int, lease_seconds: int) -> list[dict[str, Any]]:
+    def lease_due_deliveries(
+        self, limit: int, lease_seconds: int, max_attempts: int | None = None
+    ) -> list[dict[str, Any]]:
         now = _now()
         with self._engine.begin() as conn:
+            if max_attempts is not None:
+                conn.execute(
+                    sa.text(
+                        """UPDATE agent_job_deliveries
+                           SET status = 'dead', claim_token = NULL, lease_expires_at = NULL,
+                               last_error = 'lease expired after max attempts'
+                           WHERE status = 'pending' AND attempts >= :max
+                             AND lease_expires_at IS NOT NULL AND lease_expires_at < :now"""
+                    ),
+                    {"max": max_attempts, "now": now},
+                )
             rows = (
                 conn.execute(
                     sa.text(
@@ -801,6 +824,7 @@ class AgentJobProtocolPgRepository:
                                SELECT id FROM agent_job_deliveries
                                WHERE status = 'pending' AND next_attempt_at <= :now
                                  AND (lease_expires_at IS NULL OR lease_expires_at < :now)
+                                 AND (CAST(:max AS INTEGER) IS NULL OR attempts < :max)
                                ORDER BY next_attempt_at, id
                                LIMIT :limit
                                FOR UPDATE SKIP LOCKED
@@ -812,7 +836,12 @@ class AgentJobProtocolPgRepository:
                            WHERE d.id = due.id
                            RETURNING d.*"""
                     ),
-                    {"now": now, "limit": limit, "lease": now + timedelta(seconds=lease_seconds)},
+                    {
+                        "now": now,
+                        "limit": limit,
+                        "lease": now + timedelta(seconds=lease_seconds),
+                        "max": max_attempts,
+                    },
                 )
                 .mappings()
                 .all()

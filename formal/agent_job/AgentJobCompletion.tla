@@ -73,7 +73,7 @@
 (*   PSend(p)       starter: the actual send to the chat's host gateway,   *)
 (*                  which records a process-local binding (gst/ggen)       *)
 (*   PHandOff(p)    typed "execution handed off": CAS dispatching ->       *)
-(*                  running, new generation owned by the hosting gateway   *)
+(*                  running, same generation, owned by the hosting gateway *)
 (*                  (its own job-lease renewal); the slot is released      *)
 (*                  <repo>::hand_off (rotates the jobs lease token, clears *)
 (*                  lease_expires_at; owner renewal = <repo>::renew)       *)
@@ -537,17 +537,14 @@ PSend(p) ==
 
 PHandOff(p) ==
   LET j == sj[p]
-      h == host[Chat(j)]
       expected == IF BindBeforeDispatch THEN "dispatching" ELSE "not_started"
   IN
   /\ Proto = "proposed" /\ pc[p] = "sent"
   /\ pc' = [pc EXCEPT ![p] = "idle"]
   /\ IF st[j] = "running" /\ gen[j] = sg[p] /\ bind[j] = expected
      THEN /\ bind' = [bind EXCEPT ![j] = "running"]
-          /\ gen' = [gen EXCEPT ![j] = @ + 1]
           /\ live' = [live EXCEPT ![j] = TRUE]
-          /\ ggen' = IF h # None /\ gst[h][j] = "run"
-                     THEN [ggen EXCEPT ![h][j] = gen[j] + 1] ELSE ggen
+          /\ UNCHANGED <<gen, ggen>>
      ELSE UNCHANGED <<bind, gen, live, ggen>>
   /\ UNCHANGED <<st, att, outc, persisted, chatLast, outbox, recv, turn, host, sends,
                  rcr, sj, sg, sAns, sDone, gst, post, api, apiAt, aAns, aDone,
