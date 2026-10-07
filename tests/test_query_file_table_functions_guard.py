@@ -3,7 +3,29 @@ from __future__ import annotations
 import pytest
 from fastapi import HTTPException
 
-from app.api.query import _assert_select_only, _refused_function_call
+from app.api.query import _assert_select_only
+from src.sql_gate import Refusal, parse_sql
+from src.sql_gate.functions import function_allowed
+
+INSPECTION_LIMIT_BYTES = 1 << 20
+LONG_STATEMENT_CHARS = 16 * 1024
+
+
+def _refused_function_call(sql: str) -> str | None:
+    parsed = parse_sql(sql, max_bytes=INSPECTION_LIMIT_BYTES)
+    if isinstance(parsed, Refusal):
+        return parsed.code
+    return next((f.name for f in parsed.functions if not function_allowed(f.name, f.kind)), None)
+
+
+def _refused_by_select_only_or_gate(sql: str) -> bool:
+    try:
+        _assert_select_only(sql.strip().lower())
+    except HTTPException as exc:
+        assert exc.status_code == 400
+        return True
+    return _refused_function_call(sql) is not None
+
 
 PADAK_STATEMENT = "SELECT * FROM glob ('*')"
 
@@ -76,10 +98,8 @@ def test_analyst_cannot_list_the_server_working_directory(seeded_app, sql):
 
 
 @pytest.mark.parametrize("sql", REFUSED)
-def test_select_only_guard_refuses_file_and_engine_table_functions(sql):
-    with pytest.raises(HTTPException) as exc:
-        _assert_select_only(sql.strip().lower())
-    assert exc.value.status_code == 400
+def test_select_only_guard_or_gate_refuses_file_and_engine_table_functions(sql):
+    assert _refused_by_select_only_or_gate(sql)
 
 
 @pytest.mark.parametrize("sql", ALLOWED)
@@ -88,13 +108,14 @@ def test_ordinary_sql_is_still_accepted(sql):
     assert _refused_function_call(sql.lower()) is None
 
 
-def test_unparseable_statement_falls_back_to_a_text_scan():
-    assert _refused_function_call("select * from glob\u200b('*') where )(") == "glob"
-    assert _refused_function_call("select * from \"read_text\" ('x') where )(") == "read_text"
+def test_unparseable_statement_is_refused_by_the_gate():
+    assert _refused_function_call("select * from glob\u200b('*') where )(") == "sql_not_parseable"
+    assert _refused_function_call("select * from \"read_text\" ('x') where )(") == "sql_not_parseable"
 
 
-def test_a_string_literal_naming_the_function_is_data_on_the_fallback_too():
-    assert _refused_function_call("select 'glob (x)' where )(") is None
+def test_a_string_literal_naming_the_function_is_data_not_a_call():
+    assert _refused_function_call("select 'glob (x)' where )(") == "sql_not_parseable"
+    assert _refused_function_call("select 'glob (x)' as note") is None
 
 
 def test_duckdb_serializes_a_table_function_call_with_its_name():
@@ -117,10 +138,19 @@ def test_duckdb_serializes_a_table_function_call_with_its_name():
 
 
 def test_hybrid_engine_refuses_the_spaced_call():
-    from src.remote_query import RemoteQueryError, _validate_sql
+    import duckdb
 
-    with pytest.raises(RemoteQueryError):
-        _validate_sql(PADAK_STATEMENT)
+    from src.db import snapshot_local_views
+    from src.remote_query import RemoteQueryEngine, RemoteQueryError
+
+    conn = duckdb.connect()
+    try:
+        snapshot_local_views(conn)
+        with pytest.raises(RemoteQueryError) as refused:
+            RemoteQueryEngine(conn, bq_access=object()).execute(PADAK_STATEMENT)
+        assert refused.value.details["error"] == "sql_function_not_allowed"
+    finally:
+        conn.close()
 
 
 def test_access_policy_body_refuses_the_spaced_call():
@@ -165,39 +195,22 @@ FALLBACK_CALLS = [
 
 
 @pytest.mark.parametrize("sql", FALLBACK_PARENTHESISED_OPERATOR_USES)
-def test_long_statement_with_a_parenthesised_glob_operand_is_refused(sql):
-    from app.api.query import _MAX_ORACLE_SQL_CHARS
-
-    assert len(sql) > _MAX_ORACLE_SQL_CHARS
-    assert _refused_function_call(sql.lower()) == "glob"
+def test_long_statement_with_a_parenthesised_glob_operand_is_read_as_the_operator(sql):
+    assert len(sql) > LONG_STATEMENT_CHARS
+    assert _refused_function_call(sql.lower()) is None
 
 
 @pytest.mark.parametrize("sql", FALLBACK_BARE_OPERATOR_USES)
 def test_long_statement_with_a_bare_glob_operand_is_accepted(sql):
-    from app.api.query import _MAX_ORACLE_SQL_CHARS
-
-    assert len(sql) > _MAX_ORACLE_SQL_CHARS
+    assert len(sql) > LONG_STATEMENT_CHARS
     assert _refused_function_call(sql.lower()) is None
 
 
 @pytest.mark.parametrize("sql", FALLBACK_CALLS)
 def test_long_statement_calling_glob_is_still_refused(sql):
-    from app.api.query import _MAX_ORACLE_SQL_CHARS
-
-    assert len(sql) > _MAX_ORACLE_SQL_CHARS
-    assert _refused_function_call(sql.lower()) == "glob"
+    assert len(sql) > LONG_STATEMENT_CHARS
+    assert _refused_function_call(sql.lower()) in ("glob", "sql_not_parseable")
 
 
-def test_oracle_that_stops_naming_scalar_calls_hands_over_to_the_text_scan(monkeypatch):
-    import app.api.query as query_module
-
-    unguarded = query_module._sql_called_function_names_unguarded
-
-    def drops_scalar_names(sql):
-        names = unguarded(sql)
-        return None if names is None else names - {"json_execute_serialized_sql"}
-
-    monkeypatch.setattr(query_module, "_sql_called_function_names_unguarded", drops_scalar_names)
-    monkeypatch.setattr(query_module, "_FUNCTION_ORACLE_HEALTHY", None)
-
+def test_a_scalar_call_is_refused_by_the_gate():
     assert _refused_function_call("select json_execute_serialized_sql('{}')") == "json_execute_serialized_sql"

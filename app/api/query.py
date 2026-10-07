@@ -3,11 +3,10 @@
 import contextlib
 import dataclasses
 import functools
-import json
+import hashlib
 import logging
 import os
 import re
-import threading
 import time
 from typing import NoReturn
 
@@ -55,7 +54,7 @@ from src.access_policy import (
 )
 from src.access_policy_udf import POLICY_UDF_NAMES
 from src.audit_helpers import client_kind_from_user
-from src.db import _open_duckdb, discard_local_views_snapshot, get_analytics_db_readonly, local_view_names
+from src.db import discard_local_views_snapshot, get_analytics_db_readonly, local_view_names
 from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
 from src.googlesql_lexer import googlesql_hidden_spans
 from src.query_deadline import arm_query_deadline
@@ -476,264 +475,42 @@ def _identity_for_audit(user) -> tuple:
     return user.get("id"), user.get("email")
 
 
-# Parse-only DuckDB connection (see _parse_connection).
-_PARSE_CONN: "duckdb.DuckDBPyConnection | None" = None
-_PARSE_CONN_LOCK = threading.Lock()
-
-
-def _parse_connection():
-    """Lazily-created in-memory DuckDB used ONLY to parse user SQL.
-
-    Deliberately not the analytics or system connection: parsing needs no
-    catalog (an unknown table serializes fine), so a connection with nothing
-    attached — no data, no secrets, no locks to contend for — is the smallest
-    thing that can answer the question. Callers take a ``cursor()`` per call,
-    which is what makes this safe from the request threads (~4 us; the parse
-    itself is ~70 us).
-    """
-    global _PARSE_CONN
-    with _PARSE_CONN_LOCK:
-        if _PARSE_CONN is None:
-            # Through the shared helper rather than a bare duckdb.connect:
-            # every connection in the codebase pins its session to UTC that
-            # way (guarded by tests/test_duckdb_session_tz.py).
-            _PARSE_CONN = _open_duckdb(":memory:")
-    return _PARSE_CONN
-
-
-_ORACLE_HEALTHY: bool | None = None
-_ORACLE_PROBE_LOCK = threading.Lock()
-
-# The "no answer" branch of the self-check deliberately re-probes rather than
-# latching, so a permanent failure (a parse connection that can never open, a
-# build without `json_serialize_sql`) would otherwise emit one warning per
-# request, forever, and drown the log it is trying to appear in. Throttled to
-# one line a minute: the first occurrence is always logged, and a condition
-# this sticky needs saying once, not once per query. Callers are unaffected —
-# every request still re-probes and still falls back safely.
-_ORACLE_PROBE_WARN_INTERVAL_S = 60.0
-_oracle_probe_warned_at: float | None = None
-
-
-def _warn_probe_failure(message: str, **kwargs) -> None:
-    """Emit a probe-failure warning at most once per interval.
-
-    Callers hold ``_ORACLE_PROBE_LOCK``, so the timestamp needs no lock of
-    its own.
-    """
-    global _oracle_probe_warned_at
-    now = time.monotonic()
-    if _oracle_probe_warned_at is not None and now - _oracle_probe_warned_at < _ORACLE_PROBE_WARN_INTERVAL_S:
-        return
-    _oracle_probe_warned_at = now
-    logger.warning(message, **kwargs)
-
-
-_MAX_ORACLE_SQL_CHARS = 16 * 1024
-
-
-def _oracle_answers_as_expected() -> bool:
-    """One-time probe that the installed DuckDB still answers the way the
-    guards read its output.
-
-    The tripwire test covers a changed *error* shape, but the dangerous
-    direction is a changed *success* shape: rename ``BASE_TABLE`` or
-    ``table_name`` and every statement suddenly references nothing, which
-    reads as "denies nothing" — a silent, total bypass. CI cannot be the only
-    net here, because ``duckdb`` is pinned open-ended (``>=1.5.2``) and a
-    built image can resolve a newer wheel than the one the suite ran against.
-
-    So the parse path asks this first, and a wrong answer turns the oracle off
-    for good: callers get ``None`` and fall back to the conservative text scan.
-
-    A *wrong answer* latches; *no answer* does not. A wrong answer is
-    deterministic — this engine will keep answering wrongly, so re-probing
-    every request would buy nothing. No answer may be a transient (an
-    interrupted call, memory pressure, a parse connection that failed to
-    open), and latching on one would degrade the process until restart with
-    no way back.
-
-    "No answer" is ``None``, not an exception: the helper below catches
-    everything and returns ``None``, so in production no exception reaches
-    here at all. Checking only for a raised exception — as an earlier revision
-    did — therefore latched on every real transient. The ``except`` remains
-    for a caller-supplied helper that does raise, but ``None`` is the branch
-    that fires. Neither retry is rate-limited: a permanently broken engine
-    costs one failed parse (~90 us) per request, which is a better trade than
-    one blip disabling the precise matcher for the process lifetime. Its other
-    per-request cost — a warning line each time — is throttled by
-    ``_warn_probe_failure``, so a permanent failure says so once a minute
-    rather than once a query.
-    """
-    global _ORACLE_HEALTHY
-    # Its own lock, NOT _PARSE_CONN_LOCK: the probe opens the parse connection,
-    # which takes that one, and a plain Lock is not reentrant.
-    with _ORACLE_PROBE_LOCK:
-        if _ORACLE_HEALTHY is None:
-            try:
-                probe = _sql_referenced_names_unguarded("SELECT 1 FROM __agnes_oracle_probe__")
-            except Exception:
-                _warn_probe_failure(
-                    "DuckDB parse oracle self-check raised; retrying on the next query. "
-                    "SQL name guards fall back to text scanning until it succeeds.",
-                    exc_info=True,
-                )
-                return False
-            if probe is None:
-                _warn_probe_failure(
-                    "DuckDB parse oracle self-check returned no answer; retrying on the next "
-                    "query. SQL name guards fall back to text scanning until it succeeds."
-                )
-                return False
-            _ORACLE_HEALTHY = probe == {"__agnes_oracle_probe__"}
-            if not _ORACLE_HEALTHY:
-                logger.error(
-                    "DuckDB parse oracle answered its self-check wrongly (got %r) — SQL name "
-                    "guards fall back to text scanning for the life of this process.",
-                    probe,
-                )
-        return _ORACLE_HEALTHY
-
-
-def _sql_referenced_names(sql: str) -> set[str] | None:
-    """Lowercased names of every table ``sql`` references, according to DuckDB.
-
-    Returns ``None`` — meaning "no answer, use the conservative text scan" —
-    in three cases: the statement is longer than ``_MAX_ORACLE_SQL_CHARS``,
-    the engine failed its self-check (see ``_oracle_answers_as_expected``), or
-    DuckDB would not serialize the SQL (a ``PIVOT`` subquery, a backtick-quoted
-    BQ path, anything malformed, or a non-SELECT statement anywhere in it).
-
-    Otherwise every name reported is a real reference, and every reference
-    DuckDB will resolve at bind time is reported — with two exceptions that
-    ``_assert_select_only`` blocks upstream, so no caller can meet them: SQL
-    smuggled through a string-taking table function (``query('…')``), and
-    ``EXECUTE`` of a prepared statement. A table macro hides its body from
-    this too, but equally from the text scan — neither can see a name the SQL
-    does not contain.
-    """
-    if len(sql) > _MAX_ORACLE_SQL_CHARS or not _oracle_answers_as_expected():
-        return None
+def _extra_deny(layer: str, sql: str, check) -> None:
     try:
-        return _sql_referenced_names_unguarded(sql)
-    except Exception:
-        # The walk can raise on a serialized shape the probe's SELECT never
-        # exercises (a future DuckDB handing back a non-string table_name,
-        # say). An access question must degrade to the text scan, not surface
-        # as a request error. The probe keeps calling the unguarded form, so
-        # a breakage still gets diagnosed there.
-        _warn_probe_failure(
-            "DuckDB parse oracle raised while walking a query's parse tree; "
-            "falling back to the text scan for this query.",
-            exc_info=True,
-        )
-        return None
+        check()
+    except (HTTPException, SourceAccessRefusal) as exc:
+        digest = hashlib.sha256(sql.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+        logger.warning("sql_gate_disagreement layer=%s sql_sha256=%s status=%s", layer, digest, exc.status_code)
+        raise
 
 
-def _sql_referenced_names_unguarded(sql: str) -> set[str] | None:
-    """The parse and walk itself, with none of the guards above it.
-
-    Call ``_sql_referenced_names`` instead — this exists unguarded only
-    because the self-check has to exercise the real parse path to be worth
-    anything, and it cannot do that through a function that asks it first.
-
-    ``json_serialize_sql`` hands back DuckDB's own parse tree, in which every
-    table reference is a ``BASE_TABLE`` node. Using the engine that will run
-    the query as the oracle is the point: a third-party SQL parser can
-    disagree with DuckDB about what a construct means, and when it does, the
-    disagreement is a security hole. sqlglot, for instance, reads DuckDB's
-    ``(TABLE v)`` shorthand as a column named ``table`` and lexes ``values``
-    as a keyword, so ``SELECT * FROM (TABLE values) t`` reads a view while
-    naming nothing. DuckDB cannot disagree with itself, and a DuckDB upgrade
-    moves both together.
-
-    It parses; it does not bind or execute. An unknown table serializes
-    happily, a non-SELECT statement is refused, and a serialized INSERT
-    inserts nothing. The SQL is passed as a bound parameter — never
-    interpolated. All statements of a multi-statement string are covered.
-    """
-    try:
-        cursor = _parse_connection().cursor()
-        try:
-            row = cursor.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()
-        finally:
-            cursor.close()
-        document = json.loads(row[0]) if row and row[0] else None
-    except Exception:
-        return None
-    if not isinstance(document, dict) or document.get("error"):
-        return None
-    names: set[str] = set()
-    # Iterative walk: a deeply nested statement parses fine but would blow
-    # Python's recursion limit, and that must not decide an access question.
-    stack = [document]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, dict):
-            if node.get("type") == "BASE_TABLE":
-                # The bare name only: every caller compares an unqualified
-                # identifier (an information_schema view name, or a registry
-                # id, which `[a-z_][a-z0-9_]*` validation keeps dot-free), and
-                # a qualified `main.orders` still yields `orders` here. Refs
-                # into un-granted catalogs are layer (a)'s job, not this one's.
-                table = (node.get("table_name") or "").lower()
-                if table:
-                    names.add(table)
-            stack.extend(node.values())
-        elif isinstance(node, list):
-            stack.extend(node)
-    return names
+def _raise_forbidden(detail) -> NoReturn:
+    raise HTTPException(status_code=403, detail=detail)
 
 
-def _sql_reference_test(sql_lower: str):
-    """Return ``predicate(name) -> bool``: does the SQL reference that table?
-
-    Takes an already-lowercased statement — both guards hold one, and the
-    parameter says so, because what gets handed to the parser matters (a
-    case-folded copy folds quoted identifiers too, which is safe only because
-    DuckDB resolves names case-insensitively and this module lowercases every
-    name it extracts).
-
-    Parses once and answers every name from that result, falling back to the
-    conservative text scan when the oracle declines. Both guards go through
-    here so the "oracle, else text scan" decision cannot drift apart.
-    """
-    referenced = _sql_referenced_names(sql_lower)
-    if referenced is not None:
-        return referenced.__contains__
-    masked = _mask_backticks(sql_lower)
-    return lambda name: _sql_text_references_name(masked, name)
-
-
-# Memoized in `src/remote_engines`; aliased here for this module's call sites.
 _name_reference_re = name_reference_re
 
 
-def _sql_text_references_name(sql_masked_lower: str, name: str) -> bool:
-    """Conservative word-boundary fallback for when DuckDB won't parse the SQL.
-
-    Over-matches by design — a column or alias spelled like a denied view
-    trips it — because on this path nothing is known about the statement's
-    structure and a missed reference in a deny check leaks data. Runs on a
-    backtick-masked copy (issue #201).
-
-    The one position it skips is a name immediately followed by ``BY``: the
-    keyword half of a two-word clause (ORDER BY, GROUP BY, PARTITION BY — the
-    only ones DuckDB has), which no reference can occupy because DuckDB
-    rejects a bare ``by`` as a table alias. Without it, an ungranted view
-    named ``order`` would deny every sorted query reaching this path.
-    """
-    return _name_reference_re(name).search(sql_masked_lower) is not None
+def _bigquery_name_reading(sql_lower: str):
+    masked = _mask_backticks(sql_lower)
+    return lambda name: _name_reference_re(name).search(masked) is not None
 
 
-def _refuse_materialized_bigquery_reference(sql_lower: str, user) -> None:
+def _relation_names_test(parsed):
+    return frozenset(r.name.lower() for r in parsed.relations).__contains__
+
+
+def _refuse_materialized_bigquery_reference(sql_lower: str, user, references) -> None:
+    _extra_deny("materialized_bq", sql_lower, lambda: _materialized_bigquery_check(user, references))
+
+
+def _materialized_bigquery_check(user, references) -> None:
     from src.source_access import modes
     from src.source_access.refusals import is_materialized_bigquery, materialized_bigquery_refusal
 
     rows = [r for r in table_registry_repo().list_all() if is_materialized_bigquery(r)]
     if not rows:
         return
-    references = _sql_reference_test(sql_lower)
     referenced = [
         (row, key) for row in rows for key in (row.get("id"), row.get("name")) if key and references(str(key).lower())
     ]
@@ -793,16 +570,13 @@ def _ungranted_passthrough_view_names(registry_rows, allowed_ids: set) -> set[st
     }
 
 
-def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed) -> None:
+def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references) -> None:
     """Non-admin SQL RBAC deny checks shared by ``/api/query`` (``execute_query``)
     and the snapshot ``run_remote_select_to_arrow`` path — previously duplicated
     verbatim in both.
 
     ``allowed`` is ``get_accessible_tables(user, conn)``; ``None`` means admin →
-    no checks. Layers (b) and (c) match against the tables DuckDB says the SQL
-    references (``_sql_referenced_names``), falling back to a word-boundary
-    scan of a backtick-masked copy (``_mask_backticks``, issue #201) when
-    DuckDB will not parse it. Three layers:
+    no checks. Three layers:
 
       (a) #868 — block catalog-qualified refs into un-granted local extract
           catalogs (``<source>.main.x``);
@@ -828,10 +602,9 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed) -> None:
     # masking (BQ full-path noise, issue #201) runs AFTER — not before — so a
     # stray backtick inside an already-blanked string literal can't desync it.
     sql_lower_masked = _mask_backticks(_mask_sql_for_guard(sql_lower, mask_comments=True))
-    references = _sql_reference_test(sql_lower)
 
     # (a) #868 catalog gate
-    _assert_no_ungranted_catalog_ref(sql_lower_masked, analytics)
+    _extra_deny("catalog_ref", sql_lower, lambda: _assert_no_ungranted_catalog_ref(sql_lower_masked, analytics))
 
     # (b) master-view-name denylist. `allowed` carries registry IDs
     # (resource_grants.resource_id); DuckDB master views are named by registry
@@ -844,18 +617,26 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed) -> None:
     allowed_view_names = {
         view_name_for_registry_row(r) for r in registry_rows if r.get("name") and r.get("id") in allowed_ids
     }
-    for table in (all_views | _ungranted_passthrough_view_names(registry_rows, allowed_ids)) - allowed_view_names:
-        if references(table.lower()):
-            raise HTTPException(status_code=403, detail=table_not_in_stack_message(table))
+    denied_views = (all_views | _ungranted_passthrough_view_names(registry_rows, allowed_ids)) - allowed_view_names
+
+    def view_names() -> None:
+        for table in denied_views:
+            if references(table.lower()):
+                raise HTTPException(status_code=403, detail=table_not_in_stack_message(table))
+
+    _extra_deny("view_names", sql_lower, view_names)
 
     # (c) internal extract metadata tables (audit M1) — see
     # _assert_no_ungranted_catalog_ref for why base tables slip the view denylist.
-    for internal in _INTERNAL_EXTRACT_TABLES:
-        if references(internal):
-            raise HTTPException(
-                status_code=403,
-                detail="query references an internal extract metadata table (_meta/_remote_attach/_remote_links)",
-            )
+    def extract_metadata() -> None:
+        for internal in _INTERNAL_EXTRACT_TABLES:
+            if references(internal):
+                raise HTTPException(
+                    status_code=403,
+                    detail="query references an internal extract metadata table (_meta/_remote_attach/_remote_links)",
+                )
+
+    _extra_deny("extract_metadata", sql_lower, extract_metadata)
 
 
 def _default_remote_query_cap_bytes() -> int:
@@ -1795,89 +1576,6 @@ _REFUSED_FUNCTION_PREFIXES = (
 
 _REFUSED_FUNCTION_SUFFIXES = ("_scan", "_attach")
 
-_REFUSED_FUNCTION_MESSAGE = (
-    "Table functions that read files, list directories, inspect the engine or run SQL given "
-    "as a string (glob, read_csv, read_parquet, parquet_metadata, duckdb_*, query, …) are "
-    "not allowed; query registered views by name"
-)
-
-_FUNCTION_CALL_FALLBACK_RE = re.compile(r"""(?<![\w$])["`\[]?(?P<name>[a-z_][\w$]*)["`\]]?[^\w('"`;,.]*\(""")
-
-_FUNCTION_ORACLE_PROBE_SQL = "SELECT json_execute_serialized_sql('') FROM glob('__agnes_function_probe__')"
-_FUNCTION_ORACLE_PROBE_NAMES = frozenset({"glob", "json_execute_serialized_sql"})
-_FUNCTION_ORACLE_HEALTHY: bool | None = None
-
-
-def _is_refused_function(name: str) -> bool:
-    lowered = name.lower()
-    return (
-        lowered in _REFUSED_FUNCTIONS
-        or lowered.startswith(_REFUSED_FUNCTION_PREFIXES)
-        or lowered.endswith(_REFUSED_FUNCTION_SUFFIXES)
-    )
-
-
-def _sql_called_function_names_unguarded(sql: str) -> set[str] | None:
-    try:
-        cursor = _parse_connection().cursor()
-        try:
-            row = cursor.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()
-        finally:
-            cursor.close()
-        document = json.loads(row[0]) if row and row[0] else None
-    except (duckdb.Error, OSError, ValueError, TypeError):
-        return None
-    if not isinstance(document, dict) or document.get("error"):
-        return None
-    names: set[str] = set()
-    stack = [document]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, dict):
-            name = node.get("function_name")
-            if isinstance(name, str) and name:
-                names.add(name.lower())
-            stack.extend(node.values())
-        elif isinstance(node, list):
-            stack.extend(node)
-    return names
-
-
-def _function_oracle_answers_as_expected() -> bool:
-    global _FUNCTION_ORACLE_HEALTHY
-    if _FUNCTION_ORACLE_HEALTHY is None:
-        probe = _sql_called_function_names_unguarded(_FUNCTION_ORACLE_PROBE_SQL)
-        if probe is None:
-            return False
-        _FUNCTION_ORACLE_HEALTHY = _FUNCTION_ORACLE_PROBE_NAMES <= probe
-        if not _FUNCTION_ORACLE_HEALTHY:
-            logger.error(
-                "DuckDB parse oracle no longer reports function names (got %r); the function "
-                "guard falls back to text scanning for the life of this process.",
-                probe,
-            )
-    return _FUNCTION_ORACLE_HEALTHY
-
-
-def _sql_called_function_names(sql: str) -> set[str] | None:
-    if len(sql) > _MAX_ORACLE_SQL_CHARS or not _function_oracle_answers_as_expected():
-        return None
-    return _sql_called_function_names_unguarded(sql)
-
-
-def _refused_function_call(sql: str) -> str | None:
-    names = _sql_called_function_names(sql)
-    if names is not None:
-        return next((name for name in sorted(names) if _is_refused_function(name)), None)
-    try:
-        scanned = _mask_sql_for_guard(sql.lower(), mask_comments=True)
-    except HTTPException:
-        scanned = sql.lower()
-    for match in _FUNCTION_CALL_FALLBACK_RE.finditer(scanned):
-        if _is_refused_function(match.group("name")):
-            return match.group("name")
-    return None
-
 
 def _strip_trailing_semicolon_outside_comments(sql: str) -> str:
     """Blank exactly one trailing `;` from *sql* — the normalized form every
@@ -1964,8 +1662,6 @@ def _assert_select_only(sql_lower: str) -> None:
                 "query registered views by name"
             ),
         )
-    if _refused_function_call(body) is not None:
-        raise HTTPException(status_code=400, detail=_REFUSED_FUNCTION_MESSAGE)
     # Accept any whitespace (newline, tab, space) after the keyword so
     # multi-line SQL doesn't 400 on `SELECT\n  col, ...`. Strip leading `--`
     # / `/* */` comments first so a query whose stored SQL opens with a header
@@ -2086,7 +1782,7 @@ def _catalog_request_prelude(sql: str, *, max_rows: int, user, conn, timeout_s, 
     request = QueryRequest(sql=sql, limit=max_rows)
     sql_lower = request.sql.strip().lower()
 
-    _assert_select_only(sql_lower)
+    _extra_deny("select_only", sql_lower, lambda: _assert_select_only(sql_lower))
 
     # One trailing `;` is now accepted (it is a terminator, not a second
     # statement), so normalize it away HERE, once, instead of at each place
@@ -2123,7 +1819,7 @@ def _catalog_request_prelude(sql: str, *, max_rows: int, user, conn, timeout_s, 
     # at all).
     internal_refs = find_internal_refs(request.sql)
     if internal_refs:
-        local_gate.enforce()
+        parsed = local_gate.enforce()
         # ACCESS GATE. This branch returns before `get_accessible_tables`
         # below is ever consulted, and `_run_internal_query` checks nothing
         # but `is_user_admin` (to pick the row filter) — so the stack-gating
@@ -2156,7 +1852,7 @@ def _catalog_request_prelude(sql: str, *, max_rows: int, user, conn, timeout_s, 
         # against the tables DuckDB says are referenced, so a registered table
         # named for a SQL keyword (`order`) no longer collides with every
         # ORDER BY; text-scan fallback when DuckDB won't parse the SQL.
-        references = _sql_reference_test(sql_lower)
+        references = _relation_names_test(parsed)
         registry_rows = table_registry_repo().list_all()
         for r in registry_rows:
             rid = r.get("id") or ""
@@ -2262,8 +1958,9 @@ def run_catalog_query(
         # Non-admin SQL RBAC: catalog gate (#868) + master-view-name denylist +
         # internal-extract-table denylist (M1). Shared with the snapshot path
         # via _enforce_non_admin_sql_rbac; no-op for admins (allowed is None).
-        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed)
-        _refuse_materialized_bigquery_reference(sql_lower, user)
+        references = local_gate.reference_test(sql_lower)
+        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed, references)
+        _refuse_materialized_bigquery_reference(sql_lower, user, references)
 
         # Table access policies (§5/§6): substitute every policied table
         # reference in the caller's SQL with its resolved, caller-scoped
@@ -2357,7 +2054,7 @@ def run_catalog_query(
             allowed,
         )
         if blocked_sf_path is not None:
-            raise HTTPException(status_code=403, detail=blocked_sf_path)
+            _extra_deny("sf_paths", sql_lower, functools.partial(_raise_forbidden, blocked_sf_path))
 
         # Keboola direct-path guard (#1492) — same shape as sf: the extension
         # resolves locally, but `kbc."bucket"."table"` rides the instance
@@ -2370,7 +2067,7 @@ def run_catalog_query(
             allowed,
         )
         if blocked_kbc_path is not None:
-            raise HTTPException(status_code=403, detail=blocked_kbc_path)
+            _extra_deny("kbc_paths", sql_lower, functools.partial(_raise_forbidden, blocked_kbc_path))
 
         # Issue #160 §4.3.3 — concurrent-slot guard MUST wrap the actual
         # `analytics.execute(request.sql)` call (which is what triggers the
@@ -3047,7 +2744,7 @@ def _bq_guardrail_inputs(
     # `unit_economics` doesn't false-positive on a user-supplied full
     # backtick path `<project>.<dataset>.unit_economics`. The full-path
     # pass below registry-gates those properly.
-    sql_lower_masked = _mask_backticks(sql_lower)
+    bigquery_reads = _bigquery_name_reading(sql_lower)
     bq_rows = list(repo.list_by_source("bigquery"))
     for r in bq_rows:
         if (r.get("query_mode") or "") != "remote":
@@ -3070,7 +2767,7 @@ def _bq_guardrail_inputs(
         # suppresses a name immediately followed by " by" via a negative
         # lookahead, since no real reference can occupy that position
         # (DuckDB/BQ both reject a bare `by` as an identifier).
-        if _name_reference_re(str(name).lower()).search(sql_lower_masked):
+        if bigquery_reads(str(name).lower()):
             key = (bucket.lower(), source_table.lower())
             if key not in seen_paths:
                 seen_paths.add(key)
@@ -3901,15 +3598,24 @@ def _sql_gate_verdict(sql: str, *, analytics, user, sys_conn, allowed):
 @dataclasses.dataclass(frozen=True)
 class _LocalGate:
     verdict: object
+    skipped: bool = False
 
     def enforce(self):
         if isinstance(self.verdict, HTTPException):
             raise self.verdict
         return self.verdict
 
+    def reference_test(self, sql_lower: str):
+        if isinstance(self.verdict, HTTPException) and self.skipped:
+            return _bigquery_name_reading(sql_lower)
+        return _relation_names_test(self.enforce())
+
 
 def _run_sql_gate(sql: str, *, analytics, user, sys_conn, allowed, routing: _BqRouting) -> _LocalGate:
-    gate = _LocalGate(_sql_gate_verdict(sql, analytics=analytics, user=user, sys_conn=sys_conn, allowed=allowed))
+    gate = _LocalGate(
+        _sql_gate_verdict(sql, analytics=analytics, user=user, sys_conn=sys_conn, allowed=allowed),
+        skipped=routing.skips_local_gate,
+    )
     if not routing.skips_local_gate:
         gate.enforce()
     return gate
@@ -4086,40 +3792,14 @@ _THREE_PART_PATH = re.compile(
 )
 
 
-def _sql_qualified_references(sql: str) -> list[tuple[str, str, str]] | None:
-    """``(catalog, schema, table)`` of every table DuckDB's parser sees, all
-    lowercased, or ``None`` when the parse oracle declines (same conditions as
-    :func:`_sql_referenced_names`)."""
-    if len(sql) > _MAX_ORACLE_SQL_CHARS or not _oracle_answers_as_expected():
-        return None
-    try:
-        cursor = _parse_connection().cursor()
-        try:
-            row = cursor.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()
-        finally:
-            cursor.close()
-        document = json.loads(row[0]) if row and row[0] else None
-    except Exception:
-        return None
-    if not isinstance(document, dict) or document.get("error"):
-        return None
-    refs: list[tuple[str, str, str]] = []
-    stack = [document]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, dict):
-            if node.get("type") == "BASE_TABLE":
-                refs.append(
-                    (
-                        str(node.get("catalog_name") or "").lower(),
-                        str(node.get("schema_name") or "").lower(),
-                        str(node.get("table_name") or "").lower(),
-                    )
-                )
-            stack.extend(node.values())
-        elif isinstance(node, list):
-            stack.extend(node)
-    return refs
+def _dependency_reading(text: str, text_lower: str):
+    from src.sql_gate import Refusal, parse_sql
+    from src.sql_length import max_inspected_sql_bytes
+
+    parsed = parse_sql(text, max_bytes=max_inspected_sql_bytes())
+    if isinstance(parsed, Refusal):
+        return _bigquery_name_reading(text_lower), None
+    return _relation_names_test(parsed), [(r.catalog, r.schema, r.name) for r in parsed.relations]
 
 
 def resolve_table_dependencies(sql: str, *, catalog=None) -> list[str]:
@@ -4133,8 +3813,7 @@ def resolve_table_dependencies(sql: str, *, catalog=None) -> list[str]:
     artifacts viewer cache, which serves rows the query produced earlier)
     re-checks the tables execution actually resolved:
 
-    - a bare registry id or display name (``_sql_reference_test``, the
-      master-view RBAC matcher);
+    - a bare registry id or display name;
     - an internal table (``find_internal_refs``);
     - ``bq."dataset"."table"`` and a full backtick path (``find_by_bq_path``,
       the BigQuery gate's lookup);
@@ -4167,7 +3846,7 @@ def resolve_table_dependencies(sql: str, *, catalog=None) -> list[str]:
     for rid in find_internal_refs(text):
         add(rid)
 
-    references = _sql_reference_test(text_lower)
+    references, qualified = _dependency_reading(text, text_lower)
     for r in rows:
         rid = str(r.get("id") or "")
         name = str(r.get("name") or "")
@@ -4231,7 +3910,6 @@ def resolve_table_dependencies(sql: str, *, catalog=None) -> list[str]:
             add(rid)
         return ids
 
-    qualified = _sql_qualified_references(text_lower)
     if qualified is not None:
         for cat, schema, table in qualified:
             if cat in _PATH_PREFIXES:
@@ -4932,7 +4610,7 @@ def _bq_remote_execution_plan(
     # query into the 50-100× slower ATTACH-catalog fallback. Devin
     # Review on PR #208.
     sql_lower = user_sql.lower()
-    sql_lower_masked = _mask_backticks(sql_lower)
+    bigquery_reads = _bigquery_name_reading(sql_lower)
     name_lookups: list = []
     seen_paths: set = set()
 
@@ -4980,7 +4658,7 @@ def _bq_remote_execution_plan(
         # suppresses a name immediately followed by " by" via a negative
         # lookahead, since no real reference can occupy that position
         # (DuckDB/BQ both reject a bare `by` as an identifier).
-        if _name_reference_re(str(name).lower()).search(sql_lower_masked):
+        if bigquery_reads(str(name).lower()):
             key = (bucket.lower(), source_table.lower())
             if key not in seen_paths:
                 seen_paths.add(key)
@@ -5808,7 +5486,7 @@ def _concurrent_slot_http(exc: QuotaExceededError) -> HTTPException:
 
 def _snapshot_sql_prelude(sql: str | None) -> tuple[str, str]:
     sql_lower = (sql or "").strip().lower()
-    _assert_select_only(sql_lower)
+    _extra_deny("select_only", sql_lower, lambda: _assert_select_only(sql_lower))
 
     sql = _strip_trailing_semicolon_outside_comments(sql or "")
     sql_lower = sql.strip().lower()
@@ -5871,8 +5549,9 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
 
         # Same non-admin SQL RBAC as /api/query (catalog gate #868 + view-name
         # denylist + internal-extract denylist M1), shared via the helper.
-        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed)
-        _refuse_materialized_bigquery_reference(sql_lower, user)
+        references = local_gate.reference_test(sql_lower)
+        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed, references)
+        _refuse_materialized_bigquery_reference(sql_lower, user, references)
 
         # Table access policies (§5/§6) — same substitution as /api/query's
         # execute_query, shared here so a snapshot materialize can't be used
@@ -5976,14 +5655,14 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
         # does not refuse the statement on this path.
         blocked_sf_path = _sf_guardrail_inputs(sql, sql_lower, conn, user, allowed)
         if blocked_sf_path is not None:
-            raise HTTPException(status_code=403, detail=blocked_sf_path)
+            _extra_deny("sf_paths", sql_lower, functools.partial(_raise_forbidden, blocked_sf_path))
 
         # Keboola direct-path guard (#1492) — the `kbc` catalog is re-ATTACHed
         # on the same read-only analytics connection, for the same reason as
         # `sf` above, and `resolve_single_engine` does not know Keboola either.
         blocked_kbc_path = _kbc_guardrail_inputs(sql, sql_lower, conn, user, allowed)
         if blocked_kbc_path is not None:
-            raise HTTPException(status_code=403, detail=blocked_kbc_path)
+            _extra_deny("kbc_paths", sql_lower, functools.partial(_raise_forbidden, blocked_kbc_path))
 
         # See _identity_for_audit — a restricted principal has no ".get".
         _audit_uid, _audit_email = _identity_for_audit(user)

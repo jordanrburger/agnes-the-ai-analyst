@@ -320,7 +320,7 @@ def _remote_reference(sql: str, remote_rows: list[dict[str, Any]]) -> str | None
     statement the author can rewrite beats running one on a warehouse the
     artifact opted out of.
     """
-    from app.api.query import _BACKTICK_FULL_PATH, KBC_PATH, SF_PATH, _sql_reference_test
+    from app.api.query import _BACKTICK_FULL_PATH, KBC_PATH, SF_PATH, _dependency_reading
     from src.remote_engines import (
         mask_backticks,
         qualified_path_re,
@@ -330,7 +330,7 @@ def _remote_reference(sql: str, remote_rows: list[dict[str, Any]]) -> str | None
 
     stripped = sql.strip()
     lowered = stripped.lower()
-    references = _sql_reference_test(lowered)
+    references, _qualified = _dependency_reading(stripped, lowered)
     named = sorted(str(r["id"]) for r in remote_rows if r.get("id") and references(str(r["id"]).lower()))
     if named:
         return f"{named[0]} is a remote table"

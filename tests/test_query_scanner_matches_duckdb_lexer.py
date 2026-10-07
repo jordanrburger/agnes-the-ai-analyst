@@ -391,10 +391,14 @@ def test_local_catalog_payload_reaches_duckdb_as_a_table_read(sql, local_catalog
 def test_local_catalog_payload_is_refused_without_a_grant(sql, local_catalog_conn):
     from fastapi import HTTPException
 
-    from app.api.query import _enforce_non_admin_sql_rbac
+    from app.api.query import _enforce_non_admin_sql_rbac, _relation_names_test
+    from src.sql_gate import Refusal, parse_sql, refusal_to_http
 
     with pytest.raises(HTTPException) as refused:
-        _enforce_non_admin_sql_rbac(local_catalog_conn, sql.lower(), [])
+        parsed = parse_sql(sql, max_bytes=1 << 20)
+        if isinstance(parsed, Refusal):
+            raise refusal_to_http(parsed)
+        _enforce_non_admin_sql_rbac(local_catalog_conn, sql.lower(), [], _relation_names_test(parsed))
     assert refused.value.status_code in (400, 403)
 
 

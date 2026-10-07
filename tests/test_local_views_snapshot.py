@@ -98,14 +98,19 @@ def test_discard_removes_the_snapshot_and_tolerates_its_absence():
 @pytest.fixture
 def guard(analytics_file, monkeypatch):
     from app.api import query as query_module
+    from src.sql_gate import parse_sql
 
-    monkeypatch.setattr(query_module, "_oracle_answers_as_expected", lambda: False)
     monkeypatch.setattr(
         query_module,
         "table_registry_repo",
         lambda: type("Repo", (), {"list_all": staticmethod(lambda: [{"id": "granted_v", "name": "granted_v"}])})(),
     )
-    return query_module._enforce_non_admin_sql_rbac
+
+    def enforce(analytics, sql, allowed):
+        references = query_module._relation_names_test(parse_sql(sql, max_bytes=1 << 20))
+        query_module._enforce_non_admin_sql_rbac(analytics, sql, allowed, references)
+
+    return enforce
 
 
 def test_non_admin_guard_denies_an_ungranted_view_through_the_snapshot(guard):
