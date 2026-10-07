@@ -96,6 +96,7 @@ def _calls(draft: dict, editing: dict | None, expr: str, fail: str = "") -> dict
             "sourcePath",
             "setMemberAccess",
             "saveMemberAccess",
+            "clientStillHeld",
             "needsSignIn",
             "signInUrl",
             "readyForSignIn",
@@ -157,9 +158,14 @@ def test_a_registered_client_is_not_registered_again():
 
 
 def test_a_changed_url_registers_the_client_again():
-    assert "readyForSignIn(id, editing.hasOAuthClient && editing.url === draft.url.trim())" in _fn(
-        MCP_JS.read_text(encoding="utf-8"), "saveEdit"
-    )
+    held = {"hasOAuthClient": True, "url": "https://mcp.example.com/mcp"}
+    expr = "readyForSignIn('notion', clientStillHeld()).then(function (s) { leaveTo('notion', s); return s; })"
+    moved = _calls({"url": "https://mcp.example.org/mcp"}, held, expr)
+    assert moved["calls"] == [["POST", "/api/admin/mcp-sources/notion/oauth/register", {}]]
+    assert moved["href"] == "/api/mcp/sources/notion/oauth/authorize?origin=admin"
+    same = _calls({"url": " https://mcp.example.com/mcp "}, held, expr)
+    assert same["calls"] == [] and same["href"] == moved["href"]
+    assert "readyForSignIn(id, clientStillHeld())" in _fn(MCP_JS.read_text(encoding="utf-8"), "saveEdit")
 
 
 def test_a_failed_client_registration_lands_on_the_source_page():

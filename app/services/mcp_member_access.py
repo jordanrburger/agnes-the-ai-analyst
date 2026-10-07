@@ -177,7 +177,7 @@ def sync_tool_grants(
             if group_id not in existing:
                 repo.add_grant(tool_id, group_id, allow_mutating=wanted_mutating)
                 result.added += 1
-            elif not only_missing and bool(existing[group_id]) != wanted_mutating:
+            elif bool(existing[group_id]) != wanted_mutating and (not only_missing or not tool.get("mutating")):
                 repo.add_grant(tool_id, group_id, allow_mutating=wanted_mutating)
                 result.updated += 1
     return result

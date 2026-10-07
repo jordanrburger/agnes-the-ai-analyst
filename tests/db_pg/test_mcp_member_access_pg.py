@@ -307,6 +307,30 @@ class TestGrants:
         assert r.json()["grants"]["updated"] == 0
         assert _grants()["create_issue"] == {sales: True, ops: False}
 
+    def test_a_write_grant_on_a_tool_that_turned_read_only_is_closed(self, pg, upstream):
+        from src.repositories import tool_registry_repo
+
+        _seed_source(scope="shared")
+        sales = _group("Sales", "analyst1")
+        ops = _group("Ops")
+        c, token = pg["client"], pg["admin_token"]
+        c.put(_url(), json={"group_ids": [sales], "allow_writes": True}, headers=_h(token))
+        repo = tool_registry_repo()
+        tool = repo.get(f"{SOURCE_ID}__create_issue")
+        kept = (
+            "tool_id",
+            "source_id",
+            "original_name",
+            "exposed_name",
+            "mode",
+            "input_schema",
+            "description",
+            "enabled",
+        )
+        repo.upsert(**{k: tool[k] for k in kept}, mutating=False)
+        c.put(_url(), json={"group_ids": [sales, ops], "allow_writes": True}, headers=_h(token))
+        assert _grants()["create_issue"] == {sales: False, ops: False}
+
     def test_narrowing_the_groups_takes_their_tool_grants_away(self, pg, upstream):
         _seed_source(scope="shared")
         sales = _group("Sales", "analyst1")

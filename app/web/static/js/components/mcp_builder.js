@@ -606,6 +606,10 @@
     return setMemberAccess(sourceId, held.allow_writes);
   }
 
+  function clientStillHeld() {
+    return !!editing.hasOAuthClient && editing.url === draft.url.trim();
+  }
+
   function needsSignIn() {
     return signsInPerUser() && !draft.introspected;
   }
@@ -750,7 +754,7 @@
         if (draft.groups.length || !editing.memberAccess.enabled) return null;
         return api(sourcePath(id) + '/member-access', { method: 'DELETE' });
       })
-      .then(function () { return readyForSignIn(id, editing.hasOAuthClient && editing.url === draft.url.trim()); })
+      .then(function () { return readyForSignIn(id, clientStillHeld()); })
       .then(function (signIn) { leaveTo(id, signIn); })
       .catch(function (e) {
         saveErr = (e && e.message) || 'Could not save the changes.';
