@@ -315,6 +315,23 @@ def test_a_system_identity_session_keeps_its_tickets_without_a_chat_grant(seeded
     assert resp.json()["llm"]
 
 
+def test_a_deactivated_admin_loses_its_tickets_despite_the_admin_short_circuit(seeded_app, kai_env):
+    from app.api.kai import _create_session_and_credential
+    from src.repositories import users_repo
+
+    admin = users_repo().get_by_email("admin@test.com")
+    _, token, _ = _create_session_and_credential("admin@test.com")
+    auth = {"Authorization": f"Bearer {_claims(token)['downstream_credential']}"}
+    client = seeded_app["client"]
+    assert client.post("/api/kai/tickets", headers=auth).status_code == 200
+
+    users_repo().update(admin["id"], active=False)
+
+    resp = client.post("/api/kai/tickets", headers=auth)
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == "chat_access_revoked"
+
+
 def test_a_deactivated_system_identity_loses_its_tickets(seeded_app, kai_env):
     from app.api.kai import _create_session_and_credential
     from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL, ensure_semantic_drafter_user
