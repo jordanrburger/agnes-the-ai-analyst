@@ -108,8 +108,10 @@ The wallet keeps a copy of your manifest with your Merchant record and reads
 it again when the copy is more than a day old, at the next quote or purchase
 after that. It also reads it again, once, when a `402` asks for more than the
 maximum in the copy it holds, before it refuses. So raising
-`max_per_call_usd` unblocks a higher price on the next quote or purchase, not
-a day later. Details of that early read:
+`max_per_call_usd` usually unblocks a higher price within a minute, not a day
+later: if the wallet already read your manifest early within the last
+interval, the next attempt is still refused, and one after the interval
+passes picks the new value up. Details of that early read:
 
 - It happens at most once a minute per Merchant. The interval is
   `wallet.manifest_refetch_seconds` in [Server configuration](/admin/server-config)
@@ -389,7 +391,7 @@ on your side.
 |---|---|
 | `unsupported_terms` | Your `402` carries no readable terms (no `PAYMENT-REQUIRED` header and no JSON body with `accepts`), an `x402Version` that does not match where the terms are, no `exact` USDC option on the wallet's network, an amount that is not a plain positive integer string, or a terms header over 16 KB. The detail names what you offered. |
 | `payee_mismatch` | The `payTo` in your `402` differs from `payment.payTo` in your manifest, including a manifest the wallet read again after your price exceeded the maximum it held. Change the manifest before you change the payee. |
-| `over_purchase_cap` | Your price is above your published maximum or the mandate's per-purchase cap. The wallet has already read your manifest again once (at most once a minute) before refusing, so check that `max_per_call_usd` (or the highest `tools.*.price_usd`) covers the price and that the manifest is reachable. A quote returns this refusal too. |
+| `over_purchase_cap` | Your price is above your published maximum or the mandate's per-purchase cap. Unless it already did so within the last minute, the wallet reads your manifest again once before refusing, so check that `max_per_call_usd` (or the highest `tools.*.price_usd`) covers the price and that the manifest is reachable. A quote returns this refusal too. |
 | `over_max_amount` | Your price is above the most the agent said it would pay. Check that the price did not rise between the quote and the purchase. |
 | `over_instance_ceiling` | Your price is above the instance's limit for one purchase (`wallet.max_purchase_usd`, 5 USD unless an admin changed it). |
 | `merchant_blocked`, `merchant_budget_exhausted` | Finance on that instance blocked you, or the ceiling it set for you is reached. Only they can change it. |
