@@ -240,3 +240,51 @@ def test_an_unreachable_database_never_reaches_the_producer(monkeypatch):
     monkeypatch.setattr(notif, "coordination", lambda: coord)
     notif.publish_notification("u1", _ENVELOPE)
     assert len(coord.published) == 1
+
+
+def test_resolve_marks_the_event_handled_through_the_repo(monkeypatch):
+    resolved: list[tuple] = []
+
+    class _Resolving:
+        def resolve(self, event_key, resolution):
+            resolved.append((event_key, resolution))
+            return 1
+
+    monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: _Resolving())
+    notif.resolve_notifications("access_request:r1:created", "Approved by Petr")
+    assert resolved == [("access_request:r1:created", "Approved by Petr")]
+
+
+def test_resolve_on_the_duckdb_backend_does_nothing_quietly(monkeypatch):
+    from src.repositories import RequiresPostgresBackend
+
+    def _raise():
+        raise RequiresPostgresBackend("notifications_inbox")
+
+    monkeypatch.setattr("src.repositories.notifications_inbox_repo", _raise)
+    notif.resolve_notifications("access_request:r1:created")
+
+
+def test_a_resolve_failure_never_reaches_the_caller(monkeypatch):
+    class _Broken:
+        def resolve(self, event_key):
+            raise RuntimeError("db down")
+
+    monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: _Broken())
+    notif.resolve_notifications("access_request:r1:created")
+
+
+def test_reopen_updates_in_place_and_brings_back_only_handled_work(monkeypatch):
+    calls: list[dict] = []
+
+    class _Rolling:
+        def upsert_rolling(self, **kw):
+            calls.append(kw)
+            return True
+
+        def add(self, **kw):
+            raise AssertionError("reopen must not insert a second row")
+
+    monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: _Rolling())
+    notif.record_in_inbox("u1", _ENVELOPE, reopen=True)
+    assert len(calls) == 1 and calls[0]["user_id"] == "u1" and calls[0]["rearm"] is False

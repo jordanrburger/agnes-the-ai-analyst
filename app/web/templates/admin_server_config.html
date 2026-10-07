@@ -1153,6 +1153,10 @@ const SECTION_META = {
     title: "Hosted apps",
     help: "deploy_wait_seconds: how long a hosted-app deploy waits for the new container's health check before answering (0-120; 0 = do not wait). Serving in time answers running, still starting answers 202 deploying, and a container that stays down answers 502. Read fresh on every deploy, so a save applies without a restart. The hosted-apps switches stay locked in the feature-flags table.",
   },
+  agents: {
+    title: "Agent runs",
+    help: "run_start_deadline_seconds: how long a queued agent run may wait to start, counted from when it was accepted (default 900; 0 = no deadline). A fresh run still queued after that is not started: no prompt is sent, its job fails with start_deadline_passed and the run closes failed. Waiting on a turn that is already running is not affected. Read on every run, so a save applies without a restart.",
+  },
   knowledge: {
     title: "Knowledge artifacts",
     help: "packaging.max_chunks: the largest collection, in chunks, that is packaged into a downloadable knowledge.duckdb artifact for agnes pull (about 3.5 kB per chunk; default 300000, near 1 GB). A bigger collection is skipped, its artifact withdrawn and the reason recorded in the packaging state. Read on every packaging pass, so a save applies without a restart.",
@@ -1401,7 +1405,7 @@ function renderArrayField(section, pathSegments, label, value, spec, depth) {
   const indent = (depth || 0) * 24;
   const itemKind = spec.item_kind || "string";
   const items = Array.isArray(value) ? value
-    : (value === undefined && Array.isArray(spec.default) ? spec.default : []);
+    : (value == null && Array.isArray(spec.default) ? spec.default : []);
   const dataPath = encodePath(pathSegments);
   const dottedKey = (pathSegments || []).join(".");
   const arrow = depth > 0 ? "↳ " : "";
@@ -1772,7 +1776,7 @@ const SECTION_GROUPS = [
   // access" is a real registry section (SECTION_META above) that belongs in
   // the same group as "Cloud chat", just not the same card: it toggles the
   // feature, the bespoke card holds the provider keys the feature needs.
-  { label: "Services",     sections: ["chat", "support", "jira", "artifacts", "group_sources"], bespoke: [
+  { label: "Services",     sections: ["chat", "agents", "support", "jira", "artifacts", "group_sources"], bespoke: [
     { id: "chat-section",          title: "Cloud chat" },
     { id: "slack-secrets-section", title: "Slack bot secrets" },
     { id: "support-secrets-section", title: "Support mirror secrets" },

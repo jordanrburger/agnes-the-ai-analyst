@@ -88,6 +88,7 @@ from app.auth.session_binding import request_chat_session_id
 from app.auth.public_url import shareable_origin
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
+from app.chat.agent_start_deadline import START_DEADLINE_ERROR_PREFIX
 from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
@@ -99,6 +100,7 @@ from app.file_response import DisconnectAwareFileResponse
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from app.services.agent_activity import owner_schedules
+from app.services.agent_attention_notify import resolve_if_settled, resolve_schedule_attention
 from app.worker.registry import job_max_attempts
 from src.agent_runs import (
     RUN_STATUSES,
@@ -418,6 +420,7 @@ def _serialize_error(raw_error: str | None) -> Any:
         _TURN_FAILED_ERROR_PREFIX,
         _EVALUATOR_UNAVAILABLE_ERROR_PREFIX,
         _MANDATE_REFUSED_ERROR_PREFIX,
+        START_DEADLINE_ERROR_PREFIX,
     ):
         if raw_error is not None and raw_error.startswith(prefix):
             try:
@@ -1385,7 +1388,10 @@ async def acknowledge_agent_run(
     stops asking. Idempotent — a second call is not a second event.
     """
     row = _load_own_run(principal.agent, run_id)
-    agent_runs_repo().acknowledge(row["id"], principal.user["id"])
+    repo = agent_runs_repo()
+    repo.acknowledge(row["id"], principal.user["id"])
+    if row.get("trigger_kind") == "schedule":
+        resolve_if_settled(row.get("trigger_ref"), principal.user["id"], "Dismissed")
     return _serialize_run(_load_own_run(principal.agent, run_id))
 
 
@@ -1747,6 +1753,7 @@ async def acknowledge_agent_run_attention(
     repo = agent_runs_repo()
     schedule_id = body.schedule_id if body else None
     acknowledged = repo.acknowledge_attention_for_owner(user["id"], user["id"], trigger_ref=schedule_id)
+    resolve_schedule_attention(schedule_id, "Dismissed", owner_id=user["id"])
     return {"acknowledged": acknowledged, "count": repo.count_attention_for_owner(user["id"])}
 
 

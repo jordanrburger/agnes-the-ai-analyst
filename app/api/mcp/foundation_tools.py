@@ -7553,23 +7553,31 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True, title="List Your Notifications")
-    async def notifications_list(unread: bool = False, limit: int = 50, before: str | None = None) -> dict:
-        """List your own notification inbox, newest first.
+    async def notifications_list(
+        unread: bool = False, limit: int = 50, before: str | None = None, section: str | None = None
+    ) -> dict:
+        """List your own notification inbox, most recent activity first.
 
         Each item says what happened (``title``, ``body``), why you got it
         (``reason``) and where to act (``url``). ``target_type``/``target_id``
         name the record it is about, so you can act through the matching
         tool (e.g. ``artifact_access_request_decide`` for
         ``target_type="artifact_access_request"``). Reading an item resolves
-        nothing; mark it read with ``notification_mark_read``.
+        nothing; mark it read with ``notification_mark_read``. ``resolved_at``
+        is set once the work behind it was handled, by you or someone else:
+        there is nothing left to do for that item. ``needs_you`` is true while
+        the item still asks you to do something; start there.
 
         Args:
-            unread: Only unread items.
+            unread: Only unread items that are not yet handled.
             limit:  At most this many items (1-200).
             before: The ``next_cursor`` of the previous page, to read older items.
+            section: ``"needs_you"`` for work still waiting on you, ``"updates"``
+                for everything else; omit for both.
 
         Returns ``{"items": [{"id", "kind", "title", "body", "url", "reason",
-        "target_type", "target_id", "created_at", "read_at"}], "next_cursor"}``.
+        "target_type", "target_id", "created_at", "read_at", "resolved_at",
+        "needs_you"}], "next_cursor"}``.
         Needs your own credential: an agent profile's token is refused.
         Mirrors ``GET /api/notifications`` and ``agnes notifications list``.
         """
@@ -7578,29 +7586,41 @@ def register_foundation_tools(
             params["unread"] = "true"
         if before:
             params["before"] = before
+        if section:
+            params["section"] = section
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/notifications", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
     @tool(read_only=False, idempotent=True, title="Mark Notifications Read")
-    async def notification_mark_read(notification_id: str | None = None, all: bool = False) -> dict:
+    async def notification_mark_read(
+        notification_id: str | None = None, all: bool = False, section: str | None = None
+    ) -> dict:
         """Mark one of your notifications, or all of them, as read.
 
         Args:
             notification_id: The item's ``id`` from ``notifications_list``.
             all:             Mark every notification you have now as read;
                              items arriving meanwhile stay unread.
+            section:         With ``all``: ``"needs_you"`` or ``"updates"`` to
+                             mark only that part of the inbox.
 
-        Give exactly one of the two. Returns ``{"id", "read"}`` or
+        Give exactly one of the first two. Returns ``{"id", "read"}`` or
         ``{"marked": n}``. Mirrors ``POST /api/notifications/{id}/read``,
         ``POST /api/notifications/read-all`` and ``agnes notifications read``.
         """
         if all == bool(notification_id):
             raise ValueError("give either notification_id or all=true")
-        path = "/api/notifications/read-all" if all else f"/api/notifications/{_path_segment(notification_id or '')}/read"
+        if section and not all:
+            raise ValueError("section goes with all=true")
+        path = (
+            "/api/notifications/read-all" if all else f"/api/notifications/{_path_segment(notification_id or '')}/read"
+        )
         async with httpx.AsyncClient() as c:
-            r = await c.post(f"{base_url}{path}", headers=headers_fn(), timeout=30)
+            r = await c.post(
+                f"{base_url}{path}", params={"section": section} if section else None, headers=headers_fn(), timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

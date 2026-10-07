@@ -59,6 +59,8 @@ GET /api/admin/server-config
 GET /api/admin/server-config/overlay
 GET /api/admin/session-analysis/audit
 GET /api/admin/session-analysis/facets
+GET /api/admin/session-analysis/facets/{source}/{thread_id}/extraction
+GET /api/admin/session-analysis/prompt-disclosure
 GET /api/admin/session-analysis/status
 GET /api/admin/session-analysis/summary
 GET /api/admin/session-analysis/tools
@@ -236,7 +238,6 @@ PATCH /api/memory/admin/{item_id}
 POST /api/admin/analytics/migrate
 POST /api/admin/cache-warmup/run
 POST /api/admin/configure
-POST /api/admin/contributed-skills
 POST /api/admin/data-packages
 POST /api/admin/data-packages/builder/turn
 POST /api/admin/data-packages/{pkg_id}/restore
@@ -308,6 +309,7 @@ POST /api/admin/semantic-models/{model_id}/detach
 POST /api/admin/semantic-models/{model_id}/reattach
 POST /api/admin/server-config
 POST /api/admin/session-analysis/backfill/estimate
+POST /api/admin/session-analysis/facets/{source}/{thread_id}/reextract
 POST /api/admin/session-analysis/run
 POST /api/admin/session-analysis/topics/refit
 POST /api/admin/sessions/views
