@@ -233,7 +233,10 @@ async def _session_files_for_ask(base_url: str, headers: dict, session_id: str) 
         try:
             async with httpx.AsyncClient() as c:
                 r = await c.get(url, headers=headers, timeout=25)
+            retry = r.status_code in (502, 503, 504)
         except httpx.TimeoutException:
+            retry = True
+        if retry:
             async with httpx.AsyncClient() as c:
                 r = await c.get(url, headers=headers, params={"live": "false"}, timeout=15)
         if r.status_code != 200:

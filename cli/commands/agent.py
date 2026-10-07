@@ -49,6 +49,7 @@ renders a 401/403 the same way as any other error.
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import sys
 import time
@@ -1143,11 +1144,15 @@ def agent_file(
     target = Path(out) if out is not None else Path(name)
     if target.is_dir():
         target = target / name
-    if target.exists() and not force:
-        typer.echo(f"{target} already exists; pass --force to overwrite it.", err=True)
+    refusal = f"{target} already exists; pass --force to overwrite it."
+    if os.path.lexists(target) and not force:
+        typer.echo(refusal, err=True)
         raise typer.Exit(1)
     try:
-        written = api_get_stream(download_path, str(target), path=path)
+        written = api_get_stream(download_path, str(target), overwrite=force, path=path)
+    except FileExistsError:
+        typer.echo(refusal, err=True)
+        raise typer.Exit(1)
     except V2ClientError as exc:
         _fail_stream(exc)
         return

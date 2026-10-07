@@ -7,19 +7,27 @@ import httpx
 import typer
 
 LIVE_LISTING_TIMEOUT_S = 40.0
+ENGINE_OUTAGE_STATUSES = frozenset({502, 503, 504})
 
 
 def _is_timeout(exc: BaseException) -> bool:
     return isinstance(exc, httpx.TimeoutException) or isinstance(exc.__cause__, httpx.TimeoutException)
 
 
+def _is_engine_outage(exc: BaseException) -> bool:
+    return getattr(exc, "status_code", None) in ENGINE_OUTAGE_STATUSES
+
+
 def _fetch_listing(session_id: str, fetch: Callable[..., Any]) -> Any:
     path = f"/api/v1/sessions/{session_id}/files"
     try:
-        return fetch(path, timeout=LIVE_LISTING_TIMEOUT_S)
+        resp = fetch(path, timeout=LIVE_LISTING_TIMEOUT_S)
     except Exception as exc:
-        if not _is_timeout(exc):
+        if not (_is_timeout(exc) or _is_engine_outage(exc)):
             raise
+    else:
+        if not _is_engine_outage(resp):
+            return resp
     return fetch(path, params={"live": "false"})
 
 

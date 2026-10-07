@@ -1946,3 +1946,127 @@ def test_cli_session_files_gives_no_files_when_the_fallback_also_fails():
     fetch = _ListingCalls([httpx.ReadTimeout("slow"), httpx.ReadTimeout("slower")])
     assert session_files("sess-1", fetch) == []
     assert len(fetch.calls) == 2
+
+
+_UPLOADED = {"files": [{"path": "uploads/data.csv", "name": "data.csv", "size_bytes": 3}]}
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_cli_session_files_retries_with_live_false_on_an_engine_5xx(status):
+    from cli.session_handoff import session_files
+
+    fetch = _ListingCalls([_Resp(status, {}), _Resp(200, _UPLOADED)])
+    assert [f["path"] for f in session_files("sess-1", fetch)] == ["uploads/data.csv"]
+    assert "params" not in fetch.calls[0]
+    assert fetch.calls[1]["params"] == {"live": "false"}
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 500])
+def test_cli_session_files_does_not_retry_on_other_statuses(status):
+    from cli.session_handoff import session_files
+
+    fetch = _ListingCalls([_Resp(status, {}), _Resp(200, _UPLOADED)])
+    assert session_files("sess-1", fetch) == []
+    assert len(fetch.calls) == 1
+
+
+def _mcp_listing(monkeypatch, live_status):
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(dict(request.url.params))
+        if request.url.params.get("live") == "false":
+            return httpx.Response(200, json=_UPLOADED)
+        return httpx.Response(live_status, json={})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        "app.api.mcp.foundation_tools.httpx.AsyncClient",
+        lambda *a, **kw: real(transport=httpx.MockTransport(handler)),
+    )
+    return seen
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_mcp_session_files_retries_with_live_false_on_an_engine_5xx(monkeypatch, status):
+    from app.api.mcp.foundation_tools import _session_files_for_ask
+
+    seen = _mcp_listing(monkeypatch, status)
+    result = asyncio.run(_session_files_for_ask("http://test", {}, "s1"))
+    assert [f["path"] for f in result["files"]] == ["uploads/data.csv"]
+    assert seen == [{}, {"live": "false"}]
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_mcp_session_files_does_not_retry_on_other_statuses(monkeypatch, status):
+    from app.api.mcp.foundation_tools import _session_files_for_ask
+
+    seen = _mcp_listing(monkeypatch, status)
+    assert asyncio.run(_session_files_for_ask("http://test", {}, "s1")) == {}
+    assert seen == [{}]
+
+
+def _stream_that_creates(target, payload: bytes):
+    def stream(path, dest, /, *, overwrite=True, **params):
+        target.write_bytes(b"from another process")
+        if not overwrite and os.path.lexists(dest):
+            raise FileExistsError(dest)
+        with open(dest, "wb") as handle:
+            handle.write(payload)
+        return len(payload)
+
+    return stream
+
+
+def _invoke_file_with_stream(env, args, stream):
+    from cli.main import app as cli_app
+    from tests.test_agent_session_files import _cli_bridge
+
+    get, post = _cli_bridge(env, env["owner_token"])
+    with (
+        patch("cli.commands.agent.api_get", get),
+        patch("cli.commands.agent.api_post", post),
+        patch("cli.commands.agent.api_get_stream", stream),
+    ):
+        return CliRunner().invoke(cli_app, args)
+
+
+def test_cli_file_created_during_the_stream_is_not_replaced_without_force(env, tmp_path):
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    out = tmp_path / "notes.csv"
+    res = _invoke_file_with_stream(
+        env,
+        ["agent", "file", session_id, "outputs/notes.csv", "--out", str(out)],
+        _stream_that_creates(out, b"downloaded"),
+    )
+    assert res.exit_code == 1
+    assert out.read_bytes() == b"from another process"
+    assert str(out) in res.stderr
+    assert "--force" in res.stderr
+    assert res.stdout == ""
+
+
+def test_cli_file_created_during_the_stream_is_replaced_with_force(env, tmp_path):
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    out = tmp_path / "notes.csv"
+    res = _invoke_file_with_stream(
+        env,
+        ["agent", "file", session_id, "outputs/notes.csv", "--out", str(out), "--force"],
+        _stream_that_creates(out, b"downloaded"),
+    )
+    assert res.exit_code == 0, res.output
+    assert out.read_bytes() == b"downloaded"
+
+
+def test_cli_file_refuses_a_dangling_symlink_without_force(env, tmp_path):
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    out = tmp_path / "notes.csv"
+    out.symlink_to(tmp_path / "nowhere")
+    res = _run_cli(env, ["agent", "file", session_id, "outputs/notes.csv", "--out", str(out)])
+    assert res.exit_code == 1
+    assert out.is_symlink()
+    assert not (tmp_path / "nowhere").exists()
+    assert "--force" in res.stderr

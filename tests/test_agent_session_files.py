@@ -203,6 +203,8 @@ def _stream_bridge(env, token: str):
         if not isinstance(dest, str):
             dest.write(r.content)
             return len(r.content)
+        if not overwrite and os.path.lexists(dest):
+            raise FileExistsError(dest)
         with open(dest, "wb") as handle:
             handle.write(r.content)
         return len(r.content)
