@@ -29,7 +29,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.duckdb_sql_lexer import duckdb_sql_spans
+from src.duckdb_sql_lexer import duckdb_lex
 from src.sql_ident import quote_ident
 from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
 
@@ -618,15 +618,16 @@ _TABLE_REF_RE = re.compile(
 
 
 def _strip_sql_noise(sql: str) -> str:
+    lexed = duckdb_lex(sql)
     out: list[str] = []
     copied = 0
-    for span in duckdb_sql_spans(sql):
+    for span in lexed.spans:
         if span.kind == "identifier" or not span.closed:
             continue
-        out.append(sql[copied : span.start])
+        out.append(lexed.text[copied : span.start])
         out.append("''" if span.kind == "literal" else " ")
         copied = span.end
-    out.append(sql[copied:])
+    out.append(lexed.text[copied:])
     return "".join(out)
 
 

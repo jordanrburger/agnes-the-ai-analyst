@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import random
+import uuid
 
 import duckdb
 import pytest
@@ -32,6 +33,15 @@ HIDDEN_REFERENCE_PAYLOADS = [
     "WITH u AS (SELECT 1 `'` --'), v AS (SELECT * FROM bq.fin.ue_src) SELECT * FROM v",
     "WITH u AS (SELECT 1 `/*`--`*/) SELECT * FROM bq.fin.ue_src",
     "WITH a AS (SELECT 1 ` 2), b AS (SELECT * FROM bq.fin/**/.ue_src), c AS (SELECT 1 ` 3) SELECT * FROM b",
+    "SELECT * FROM bq\u200b.fin.ue_src",
+    "SELECT * FROM bq\u2060.fin.ue_src",
+    "SELECT * FROM bq\ufeff.fin.ue_src",
+    "SELECT * FROM bq/**/\u200b.fin.ue_src",
+    'SELECT * FROM "bq"\u200b.fin.ue_src',
+    'SELECT * FROM bq\u200b."fin"."ue_src"',
+    "SELECT * FROM bq\u00a0.fin.ue_src",
+    "SELECT * FROM bq\u3000.fin.ue_src",
+    "SELECT * FROM bq.\u200bfin.ue_src",
 ]
 
 INTERNAL_HIDDEN_REFERENCE_PAYLOADS = [
@@ -41,6 +51,16 @@ INTERNAL_HIDDEN_REFERENCE_PAYLOADS = [
     'SELECT 1 AS "--x", * FROM users',
     "WITH u AS (SELECT 1 `'`--') SELECT * FROM users\n",
     "WITH u AS (SELECT 1 `'`') SELECT * FROM users -- '",
+    "SELECT E'a'\n'b\\'' AS x, * FROM users -- '",
+    "SELECT e'a' -- c\n  'b\\'' AS x, * FROM users -- '",
+]
+
+LOCAL_CATALOG_HIDDEN_REFERENCE_PAYLOADS = [
+    "SELECT E'a'\n'b\\'' AS x, * FROM secret.main.t -- '",
+    "SELECT E'a'\r\n-- c\n'b\\'' AS x, * FROM secret.main.t -- '",
+    "SELECT * FROM secret\u200b.main.t",
+    "SELECT * FROM secret\u2060.main.t",
+    "SELECT * FROM secret\ufeff.main.t",
 ]
 
 
@@ -191,10 +211,11 @@ _FRAGMENTS = [
     *("$", "$$", "$a$", "$\u00e9$", "$1", "$b", "a$", "?", "?1"),
     *("'", "''", "E'", "N'", "U&", "\\", '"', "`", "``", "\u00e9"),
     *("--", "/*", "*/", "\n", "\r", "\t", " "),
+    *("'\n'", "' -- c\n '", "'\r\n--c\n'", "E'a'\n'"),
     *(",", "+", "*", "/", "-", "::", "~", "!", "@", "|", "%", "^", "&", "<", ">", "=", "(", ")", ";", ":"),
 ]
 
-_QUOTING_FRAGMENTS = ("'", "`", "--", "/*", "*/", "$$", "\n")
+_QUOTING_FRAGMENTS = ("'", "`", "--", "/*", "*/", "$$", "\n", "E'", "\\'", "'\n'", "\u200b")
 
 
 def _char_index(sql: str, byte_offset: int) -> int:
@@ -348,3 +369,71 @@ def test_internal_payload_reaches_duckdb_as_a_table_read(sql):
     conn = duckdb.connect(":memory:")
     conn.execute(f"CREATE TABLE users AS SELECT '{SECRET}' AS secret")
     assert SECRET in str(conn.execute(sql).fetchall())
+
+
+@pytest.fixture
+def local_catalog_conn(tmp_path):
+    conn = duckdb.connect(":memory:")
+    conn.execute(f"ATTACH '{tmp_path / f'{uuid.uuid4().hex}.duckdb'}' AS secret")
+    conn.execute(f"CREATE TABLE secret.main.t AS SELECT '{SECRET}' AS secret")
+    yield conn
+    conn.close()
+
+
+@pytest.mark.parametrize("sql", LOCAL_CATALOG_HIDDEN_REFERENCE_PAYLOADS)
+def test_local_catalog_payload_reaches_duckdb_as_a_table_read(sql, local_catalog_conn):
+    assert SECRET in str(local_catalog_conn.execute(sql).fetchall())
+
+
+@pytest.mark.parametrize("sql", LOCAL_CATALOG_HIDDEN_REFERENCE_PAYLOADS)
+def test_local_catalog_payload_is_refused_without_a_grant(sql, local_catalog_conn):
+    from fastapi import HTTPException
+
+    from app.api.query import _enforce_non_admin_sql_rbac
+
+    with pytest.raises(HTTPException) as refused:
+        _enforce_non_admin_sql_rbac(local_catalog_conn, sql.lower(), [])
+    assert refused.value.status_code in (400, 403)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT E'a'\n'zz\\'' AS visible",
+        "SELECT E'a' \t-- c\n\f'zz\\'' AS visible",
+        "SELECT E'a'\n'zz'\n'c\\'' AS visible",
+        "SELECT E'a'\r'zz\\'' AS visible",
+    ],
+)
+def test_an_e_string_continued_on_the_next_line_keeps_backslash_escapes(sql):
+    assert duckdb.connect(":memory:").execute(sql).fetchall()
+    masked = _scan_and_mask_sql(sql, mask_comments=True, strict=True)
+    assert "zz" not in masked
+    assert "visible" in masked
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT E'a' 'zz\\' AS visible",
+        "SELECT E'a'/* x */\n'zz\\' AS visible",
+        "SELECT E'a'\n/* x */'zz\\' AS visible",
+        "SELECT 'a'\n'zz\\' AS visible",
+    ],
+)
+def test_only_a_newline_continues_an_e_string(sql):
+    masked = _scan_and_mask_sql(sql, mask_comments=True, strict=True)
+    assert "zz" not in masked
+    assert "visible" in masked
+
+
+def test_a_continued_e_string_is_accepted_end_to_end(ungranted_bq_table):
+    r = _post(ungranted_bq_table, "SELECT E'a'\n'b\\'' AS x")
+    assert r.status_code == 200, r.text
+    assert r.json()["rows"] == [["ab'"]]
+
+
+def test_the_guard_mask_reads_unicode_spaces_as_duckdb_does():
+    assert _scan_and_mask_sql("SELECT * FROM bq\u200b.fin.ue_src", mask_comments=True, strict=True) == (
+        "SELECT * FROM bq .fin.ue_src"
+    )

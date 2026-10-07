@@ -192,7 +192,7 @@ def column_not_found_hint(error_text: str, sql: str) -> str | None:
 # `unregistered_table_hint` runs on `str(e)` of ANY failing query
 # (`app/api/query.py`'s `except Exception` handler), and DuckDB echoes the
 # caller's own quoted identifier back into the message verbatim -- an
-# attacker controls this text, and `QueryRequest.sql` has no length cap.
+# attacker controls this text.
 #
 # ReDoS note (security playbook section 5): the pattern used to be
 # `Table with name (.+?) does not exist` -- no DOTALL, so `.` already excludes

@@ -4,8 +4,7 @@ time.
 
 Security audit F5 (``.claude/skills/agnes-conventions/references/security.md`` section 5):
 this is ACCESS-CONTROL code. ``find_internal_refs`` is reached from ``run_catalog_query``
-(``POST /api/query``, the MCP ``query`` tool, the CLI proxy) on any logged-in user's SQL, and
-``QueryRequest.sql`` has no length cap. `re` holds the GIL for the whole match, so a slow
+(``POST /api/query``, the MCP ``query`` tool, the CLI proxy) on any logged-in user's SQL. `re` holds the GIL for the whole match, so a slow
 match stalls every request on this single uvicorn process, and a worker thread does not help.
 """
 
@@ -61,3 +60,54 @@ class TestStripSqlNoiseIsLinear:
         elapsed = time.monotonic() - started
 
         assert elapsed < 2.0, f"{elapsed:.1f} s -- ReDoS not fixed"
+
+
+def _best_of(runs: int, work) -> float:
+    best = float("inf")
+    for _ in range(runs):
+        started = time.perf_counter()
+        work()
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+def _fresh_scanner():
+    from src.duckdb_sql_lexer import _duckdb_parser_view, duckdb_lex
+
+    _duckdb_parser_view.cache_clear()
+    duckdb_lex.cache_clear()
+
+
+def _scan_everything(sql: str) -> None:
+    from app.api.query import _scan_and_mask_sql
+
+    _fresh_scanner()
+    _scan_and_mask_sql(sql, mask_comments=True, strict=False)
+    _scan_and_mask_sql(sql, mask_comments=True, strict=False, mask_literals=False)
+    _strip_sql_noise(sql)
+
+
+def _long_dollar_tag(n: int) -> str:
+    return "SELECT 1 /* \u200b$" + "a" * n + "$" + "$" * (2 * n) + " */"
+
+
+class TestUnicodePrePassIsLinear:
+    def test_a_long_dollar_tag_scales_linearly(self):
+        small = _best_of(3, lambda: _scan_everything(_long_dollar_tag(40_000)))
+        large = _best_of(3, lambda: _scan_everything(_long_dollar_tag(160_000)))
+
+        assert large < max(small, 0.005) * 8, f"{small:.3f} s -> {large:.3f} s for 4x the input"
+
+    def test_a_megabyte_of_zero_width_spaces_stays_fast(self):
+        evil = "SELECT 1" + "\u200b" * 1_000_000
+
+        elapsed = _best_of(1, lambda: _scan_everything(evil))
+
+        assert elapsed < 2.0, f"{elapsed:.1f} s"
+
+    def test_a_megabyte_of_ordinary_sql_stays_fast(self):
+        sql = "SELECT a, 'lit', \"q\" FROM t WHERE x = 1 /* c */ AND y = $$z$$ AND w = E'\\\\n' -- c\n" * 12_000
+
+        elapsed = _best_of(1, lambda: _scan_everything(sql))
+
+        assert elapsed < 3.0, f"{elapsed:.1f} s"

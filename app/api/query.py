@@ -56,7 +56,7 @@ from src.access_policy import (
 from src.access_policy_udf import POLICY_UDF_NAMES
 from src.audit_helpers import client_kind_from_user
 from src.db import _open_duckdb, get_analytics_db_readonly
-from src.duckdb_sql_lexer import duckdb_sql_spans
+from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
 from src.query_deadline import arm_query_deadline
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 from src.rbac import get_accessible_tables, require_table_access
@@ -77,6 +77,7 @@ from src.repositories import (
 from src.source_access import bq_references
 from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
 from src.sql_ident import quote_ident
+from src.sql_length import SqlTooLongError, check_sql_length
 from src.sql_masking import strip_trailing_statement_separator, terminate_subquery_body
 
 logger = logging.getLogger(__name__)
@@ -530,7 +531,7 @@ def _warn_probe_failure(message: str, **kwargs) -> None:
 # Above this many characters the SQL goes to the text scan instead of the
 # parser. Measured expansion for a wide statement: 16k chars -> 1.3 MB of
 # serialized JSON -> 6 MB of Python objects, growing linearly (64k chars ->
-# 24 MB). `sql` has no length limit and the handler runs on the shared anyio
+# 24 MB). The handler runs on the shared anyio
 # threadpool, so the ceiling is per-request memory times whatever is in
 # flight. 16k leaves ~10x headroom over the largest statement seen here
 # (1.6 KB) while bounding one request to single-digit MB.
@@ -1079,6 +1080,34 @@ class _AmbiguousSqlQuotingError(ValueError):
     pass
 
 
+def _assert_sql_within_length_cap(*statements: str | None) -> None:
+    try:
+        for statement in statements:
+            check_sql_length(statement)
+    except SqlTooLongError as exc:
+        raise HTTPException(
+            status_code=413,
+            detail={
+                "error": "sql_too_long",
+                "message": f"Refused: {exc}. Shorten the statement or ask an admin to raise query.max_sql_bytes.",
+                "sql_bytes": exc.size,
+                "max_sql_bytes": exc.limit,
+            },
+        ) from None
+
+
+def _masked_text(lexed: DuckdbLexed, *, mask_literals: bool, mask_comments: bool) -> str:
+    pieces: list[str] = []
+    copied = 0
+    for span in lexed.spans:
+        if (span.kind == "literal" and mask_literals) or (span.kind == "comment" and mask_comments):
+            pieces.append(lexed.text[copied : span.start])
+            pieces.append(" " * (span.end - span.start))
+            copied = span.end
+    pieces.append(lexed.text[copied:])
+    return "".join(pieces)
+
+
 def _scan_and_mask_sql(
     sql: str,
     *,
@@ -1086,15 +1115,17 @@ def _scan_and_mask_sql(
     strict: bool,
     mask_literals: bool = True,
 ) -> str:
-    duckdb_spans = duckdb_sql_spans(sql)
     if strict:
-        for span in duckdb_spans:
+        _assert_sql_within_length_cap(sql)
+    lexed = duckdb_lex(sql)
+    if strict:
+        for span in lexed.spans:
             if not span.closed:
                 raise _UnterminatedSqlLiteralError(span.unterminated_message)
-    hidden = _hidden_offsets(duckdb_spans, len(sql), mask_literals=mask_literals, mask_comments=mask_comments)
     if strict and "`" in sql:
+        hidden = _hidden_offsets(lexed.spans, len(sql), mask_literals=mask_literals, mask_comments=mask_comments)
         backtick_hidden = _hidden_offsets(
-            duckdb_sql_spans(sql, backtick_identifiers=True),
+            duckdb_lex(sql, backtick_identifiers=True).spans,
             len(sql),
             mask_literals=mask_literals,
             mask_comments=mask_comments,
@@ -1104,7 +1135,7 @@ def _scan_and_mask_sql(
                 "backticks enclose a quote or comment marker, which DuckDB and backtick-quoting engines "
                 "read differently"
             )
-    return "".join(" " if flag else ch for ch, flag in zip(sql, hidden))
+    return _masked_text(lexed, mask_literals=mask_literals, mask_comments=mask_comments)
 
 
 def _mask_sql_noise(sql: str) -> str:
@@ -1537,8 +1568,7 @@ _FILE_TABLE_EXTS = frozenset({"parquet", "parq", "csv", "tsv", "json", "ndjson",
 # invalid anyway, so a conservative reject there is acceptable.
 #
 # ReDoS note (security playbook section 5): the pattern used to be
-# ``\b(?:from|join)\s*\(*\s*'`` in full. ``QueryRequest.sql`` has no length
-# cap, so this runs on unbounded caller-supplied text. The keyword-plus-
+# ``\b(?:from|join)\s*\(*\s*'`` in full, run on caller-supplied text. The keyword-plus-
 # boundary part has no unbounded quantifier and is kept as a regex below
 # (``_FROM_JOIN_RE``); the rest was quadratic, because the two ``\s*`` groups
 # with a ``\(*`` between them that matches nothing whenever there are no
@@ -1921,6 +1951,7 @@ def run_catalog_query(
     under the A3 ratchet — passes nothing and gets the same ``None`` the
     dependency would have yielded.
     """
+    _assert_sql_within_length_cap(sql)
     request = QueryRequest(sql=sql, limit=max_rows)
     _t0 = time.monotonic()
     sql_lower = request.sql.strip().lower()
@@ -5409,6 +5440,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
             shapes as /api/query), surfaced by the v2_scan endpoint.
         QuotaExceededError — daily-budget / concurrent-slot exhaustion.
     """
+    _assert_sql_within_length_cap(sql)
     sql_lower = (sql or "").strip().lower()
     _assert_select_only(sql_lower)
 

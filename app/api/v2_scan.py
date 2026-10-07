@@ -634,6 +634,15 @@ def _audit_refusal(action: str, user, resource: str, refusal: SourceAccessRefusa
         logger.exception("audit_log write failed on refusal path for %s; continuing", action)
 
 
+def _assert_scan_sql_within_length_cap(raw) -> None:
+    from app.api.query import _assert_sql_within_length_cap
+
+    if isinstance(raw, dict):
+        _assert_sql_within_length_cap(
+            *(raw.get(key) for key in ("where", "from_query") if isinstance(raw.get(key), str))
+        )
+
+
 @router.post("/scan/estimate")
 def scan_estimate_endpoint(
     raw: dict,
@@ -646,6 +655,7 @@ def scan_estimate_endpoint(
     # dry_run=True)` which blocks until BQ returns the dry-run cost. Under
     # ``async def`` that wait holds the event loop. See PR #188's Tier 1
     # entry for the wider rollout.
+    _assert_scan_sql_within_length_cap(raw)
     t0 = time.monotonic()
     table_id = raw.get("table_id", "") if isinstance(raw, dict) else ""
     resource = f"table:{table_id}"[:256]
@@ -1122,6 +1132,7 @@ def scan_endpoint(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
     bq: BqAccess = Depends(get_bq_access),
 ):
+    _assert_scan_sql_within_length_cap(raw)
     quota = _build_quota_tracker()
     t0 = time.monotonic()
     table_id = raw.get("table_id", "") if isinstance(raw, dict) else ""
