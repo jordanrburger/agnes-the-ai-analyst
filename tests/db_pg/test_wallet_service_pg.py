@@ -1115,3 +1115,135 @@ def test_retry_after_mandate_changed_uses_the_new_task(repo, world, account):
     service = _service(repo, merchant, account, intent=RecordingIntent())
     _purchase(service, _request())
     assert seen_tasks == ["the edited task"]
+
+
+@pytest.fixture
+def fresh_coordination():
+    from app.coordination import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
+    yield
+    reset_coordination_for_tests()
+
+
+def _manifest(max_usd):
+    return {"service": "Data Co", "payment": {"payTo": MERCHANT_PAY_TO, "max_per_call_usd": max_usd}}
+
+
+def _age_manifest(repo, seconds):
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE merchants SET manifest_fetched_at = now() - make_interval(secs => :s)"), {"s": seconds}
+        )
+
+
+def _published_max(repo):
+    with repo._engine.connect() as conn:
+        return conn.execute(sa.text("SELECT published_max_atomic FROM merchants")).scalar_one()
+
+
+def _refetch_seconds(monkeypatch, value):
+    import src.wallet.service as service_module
+
+    real = service_module.get_value
+
+    def fake(*keys, default=None):
+        if keys == ("wallet", "manifest_refetch_seconds"):
+            return value
+        return real(*keys, default=default)
+
+    monkeypatch.setattr(service_module, "get_value", fake)
+
+
+def test_price_over_a_stale_published_max_refetches_and_pays(repo, world, account, fresh_coordination):
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 1
+    merchant.manifest = _manifest("1")
+    _age_manifest(repo, 120)
+    outcome = _purchase(service, _request())
+    assert outcome.paid is True
+    assert merchant.manifest_fetches == 2
+    assert _published_max(repo) == 1 * USD
+
+
+def test_quote_over_a_stale_published_max_refetches_the_manifest(repo, world, account, fresh_coordination):
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    _purchase(service, _quote(_request()))
+    assert merchant.manifest_fetches == 1
+    merchant.manifest = _manifest("1")
+    _age_manifest(repo, 120)
+    _purchase(service, _quote(_request()))
+    assert merchant.manifest_fetches == 2
+    assert _published_max(repo) == 1 * USD
+
+
+def test_price_still_over_the_fresh_published_max_is_refused(repo, world, account, fresh_coordination):
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    merchant.manifest = _manifest("0.2")
+    _age_manifest(repo, 120)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 2
+    assert _published_max(repo) == 200_000
+
+
+def test_no_refetch_within_the_interval_of_the_last_read(repo, world, account, fresh_coordination):
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    merchant.manifest = _manifest("1")
+    _age_manifest(repo, 30)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 1
+
+
+def test_refetch_interval_is_read_from_instance_config(repo, world, account, fresh_coordination, monkeypatch):
+    _refetch_seconds(monkeypatch, 3600)
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    merchant.manifest = _manifest("1")
+    _age_manifest(repo, 120)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 1
+    _age_manifest(repo, 7200)
+    assert _purchase(service, _request()).paid is True
+    assert merchant.manifest_fetches == 2
+
+
+def test_refetch_off_when_interval_is_zero(repo, world, account, fresh_coordination, monkeypatch):
+    _refetch_seconds(monkeypatch, 0)
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    merchant.manifest = _manifest("1")
+    _age_manifest(repo, 3600)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 1
+
+
+def test_failed_refetch_refuses_and_is_rate_limited(repo, world, account, fresh_coordination):
+    merchant = FakeMerchant(manifest=_manifest("0.1"))
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    merchant.manifest = None
+    _age_manifest(repo, 120)
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 2
+    assert _published_max(repo) == 100_000
+    merchant.manifest = _manifest("1")
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.manifest_fetches == 2
+
+
+def test_price_within_the_published_max_never_refetches(repo, world, account, fresh_coordination):
+    merchant = FakeMerchant(manifest=_manifest("1"))
+    service = _service(repo, merchant, account)
+    _purchase(service, _request())
+    _age_manifest(repo, 3600)
+    _purchase(service, _request())
+    assert merchant.manifest_fetches == 1
