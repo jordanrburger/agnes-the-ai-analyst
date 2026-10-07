@@ -7938,34 +7938,6 @@ async def marketplace_flea_agent_detail(
     )
 
 
-@router.get("/marketplace/guide/curated", response_class=HTMLResponse)
-async def marketplace_guide_curated(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    ctx = _build_context(
-        request,
-        user=user,
-        guide_title="Submit a skill or plugin to Curated Marketplace",
-        guide_kind="curated",
-    )
-    return templates.TemplateResponse(request, "marketplace_guide.html", ctx)
-
-
-@router.get("/marketplace/guide/flea", response_class=HTMLResponse)
-async def marketplace_guide_flea(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    ctx = _build_context(
-        request,
-        user=user,
-        guide_title="Upload to Flea Market",
-        guide_kind="flea",
-    )
-    return templates.TemplateResponse(request, "marketplace_guide.html", ctx)
-
-
 @router.get("/marketplace/format-guide", response_class=HTMLResponse)
 async def marketplace_format_guide(
     request: Request,

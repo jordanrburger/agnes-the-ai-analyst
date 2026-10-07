@@ -4643,8 +4643,6 @@ KNOWN_UNTESTED = {
     "GET /marketplace/flea/{entity_id}/edit",
     "GET /marketplace/flea/{entity_id}/skill/{skill_name}",
     "GET /marketplace/format-guide",
-    "GET /marketplace/guide/curated",
-    "GET /marketplace/guide/flea",
     "GET /marketplace/info",
     "GET /me/activity",
     "GET /me/ai-connector",
