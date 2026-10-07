@@ -75,7 +75,13 @@ from app.auth.access import (
     require_agent_profiles_enabled,
     require_wallet_spending_enabled,
 )
-from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
+from app.auth.dependencies import (
+    _get_db,
+    get_current_user,
+    refuse_driving_another_session,
+    require_human_credential,
+    require_session_token,
+)
 from app.auth.agent_file_link import file_link_expired, mint_file_link_token, verify_file_link_token
 from app.auth.pat_resolver import agent_id_from_request, session_revoked
 from app.auth.public_url import shareable_origin
@@ -84,7 +90,7 @@ from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_c
 from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
-from app.chat.session_file_delivery import OUTPUTS_PREFIX
+from app.chat.session_files import OUTPUTS_PREFIX
 from app.chat.session_files import list_session_files as list_session_files_for_chat
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
 from app.chat.types import validate_chat_session_id
@@ -1914,6 +1920,7 @@ def _owned_chat_session_or_404(session_id: str, request: Request, user: dict) ->
         validate_chat_session_id(session_id)
     except ValueError:
         raise _session_not_found() from None
+    refuse_driving_another_session(request, user, session_id)
     repo = getattr(request.app.state, "chat_repo", None)
     if repo is None:
         raise _session_not_found()
@@ -2130,6 +2137,8 @@ async def download_shared_agent_file(token: str, request: Request) -> Response:
     if owner is None or not bool(owner.get("active", True)) or owner.get("email") != claims["email"]:
         raise _link_not_found()
     if session_revoked(owner, claims.get("iat")):
+        raise _link_not_found()
+    if not can_access(owner["id"], ResourceType.CHAT.value, "chat"):
         raise _link_not_found()
     repo = getattr(request.app.state, "chat_repo", None)
     session = repo.get_session(claims["sid"]) if repo is not None else None

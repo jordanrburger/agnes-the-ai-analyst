@@ -241,11 +241,11 @@ async def _session_files_for_ask(base_url: str, headers: dict, session_id: str) 
                 r = await c.get(url, headers=headers, params={"live": "false"}, timeout=15)
         if r.status_code != 200:
             return {}
-        entries = r.json().get("files") or []
+        from app.chat.session_files import deliverables
+
+        entries = [e for e in (r.json().get("files") or []) if isinstance(e, dict) and "path" in e]
         files = []
-        for e in entries:
-            if not (isinstance(e, dict) and "path" in e):
-                continue
+        for e in deliverables(entries, path_of=lambda x: x["path"], name_of=lambda x: x["name"]):
             item = {"path": e["path"], "name": e["name"], "size_bytes": e["size_bytes"]}
             if e.get("session_id"):
                 item["session_id"] = e["session_id"]
@@ -257,7 +257,8 @@ async def _session_files_for_ask(base_url: str, headers: dict, session_id: str) 
     return {
         "files": files,
         "files_hint": (
-            "The agent produced files. Fetch one with agent_session_file_download(session_id, path); "
+            "The agent produced files (uploads and helper scripts are left out). Fetch one with "
+            "agent_session_file_download(session_id, path); "
             "a file with its own session_id (written by a delegated agent) is fetched with that session_id. "
             "A file over the inline cap comes back as a signed download_url you can open in a browser."
         ),

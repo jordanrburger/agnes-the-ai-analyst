@@ -6,13 +6,12 @@ from dataclasses import dataclass
 from app.auth.agent_file_link import file_link_ttl_s, mint_file_link_token
 from app.auth.public_url import shareable_origin
 from app.chat.manager import get_current_chat_manager
-from app.chat.session_files import list_session_files
+from app.chat.session_files import deliverables, list_session_files
 from src.audit_helpers import log_safe
 from src.repositories import users_repo
 
 logger = logging.getLogger(__name__)
 
-OUTPUTS_PREFIX = "outputs/"
 MAX_LINKS = 10
 
 
@@ -58,8 +57,7 @@ async def deliverable_files(chat_id: str, owner_email: str) -> list[DeliverableF
             name=entry.name,
             size_bytes=entry.size_bytes,
         )
-        for entry in listing.files
-        if entry.path.startswith(OUTPUTS_PREFIX)
+        for entry in deliverables(listing.files, path_of=lambda e: e.path, name_of=lambda e: e.name)
     ]
 
 

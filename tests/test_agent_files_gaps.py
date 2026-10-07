@@ -1993,7 +1993,7 @@ def test_cli_session_files_gives_no_files_when_the_fallback_also_fails():
     assert len(fetch.calls) == 2
 
 
-_UPLOADED = {"files": [{"path": "uploads/data.csv", "name": "data.csv", "size_bytes": 3}]}
+_UPLOADED = {"files": [{"path": "outputs/data.csv", "name": "data.csv", "size_bytes": 3}]}
 
 
 @pytest.mark.parametrize("status", [502, 503, 504])
@@ -2001,7 +2001,7 @@ def test_cli_session_files_retries_with_live_false_on_an_engine_5xx(status):
     from cli.session_handoff import session_files
 
     fetch = _ListingCalls([_Resp(status, {}), _Resp(200, _UPLOADED)])
-    assert [f["path"] for f in session_files("sess-1", fetch)] == ["uploads/data.csv"]
+    assert [f["path"] for f in session_files("sess-1", fetch)] == ["outputs/data.csv"]
     assert "params" not in fetch.calls[0]
     assert fetch.calls[1]["params"] == {"live": "false"}
 
@@ -2038,7 +2038,7 @@ def test_mcp_session_files_retries_with_live_false_on_an_engine_5xx(monkeypatch,
 
     seen = _mcp_listing(monkeypatch, status)
     result = asyncio.run(_session_files_for_ask("http://test", {}, "s1"))
-    assert [f["path"] for f in result["files"]] == ["uploads/data.csv"]
+    assert [f["path"] for f in result["files"]] == ["outputs/data.csv"]
     assert seen == [{}, {"live": "false"}]
 
 

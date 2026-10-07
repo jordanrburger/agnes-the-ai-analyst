@@ -76,13 +76,13 @@ schedule_app = typer.Typer(help="Manage an agent's scheduled runs")
 agent_app.add_typer(schedule_app, name="schedule")
 # Inbound webhook triggers live in their own module (one sub-typer per
 # concern keeps this file from growing a section per feature).
-from cli.commands.agent_trigger import trigger_app
+from cli.commands.agent_trigger import trigger_app  # noqa: E402
 
 agent_app.add_typer(trigger_app, name="trigger")
 
 # Execution profile (sandbox template, egress, turn/tool-timeout/USD limits) --
 # its own module (no import back into this one, so no cycle).
-from cli.commands.agent_profile import profile_app
+from cli.commands.agent_profile import profile_app  # noqa: E402
 
 agent_app.add_typer(profile_app, name="profile")
 
