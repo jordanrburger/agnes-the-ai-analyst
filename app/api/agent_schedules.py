@@ -42,6 +42,7 @@ from sqlalchemy import exc as sa_exc
 from app.auth.access import require_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.chat.structured_output import response_format_error, schema_directive
+from app.worker.registry import job_max_attempts
 from src.audit_helpers import log_safe
 from src.repositories import (
     RequiresPostgresBackend,
@@ -598,6 +599,7 @@ def _enqueue_schedule_job(
             "origin": "schedule",
         },
         idempotency_key=idempotency_key,
+        max_attempts=job_max_attempts(_JOB_KIND, {"mode": "fresh"}),
     )
 
 

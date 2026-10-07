@@ -302,3 +302,96 @@ def test_client_lookup_uses_vault_over_env(seeded_app, monkeypatch):
         headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
     )
     assert _lookup_secret_for_source(src) == "from-env-not-from-vault"
+
+
+def _source_row(seeded_app, source_id: str = "src_v") -> dict:
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    detail = seeded_app["client"].get(f"/api/admin/mcp-sources/{source_id}", headers=headers).json()
+    rows = seeded_app["client"].get("/api/admin/mcp-sources", headers=headers).json()
+    listed = next(r for r in rows if r["id"] == source_id)
+    assert listed["has_credential"] == detail["has_credential"]
+    assert listed["enabled_tool_count"] == detail["enabled_tool_count"]
+    return detail
+
+
+def test_has_credential_is_false_without_vault_secret_or_env(seeded_app, monkeypatch):
+    monkeypatch.delenv("UPSTREAM_TOKEN_ENV", raising=False)
+    _seed_source()
+    assert _source_row(seeded_app)["has_credential"] is False
+
+
+def test_has_credential_counts_the_named_environment_variable(seeded_app, monkeypatch):
+    monkeypatch.setenv("UPSTREAM_TOKEN_ENV", "from-env")
+    _seed_source()
+    row = _source_row(seeded_app)
+    assert row["has_vault_secret"] is False
+    assert row["has_credential"] is True
+    assert "from-env" not in str(row)
+
+
+def test_has_credential_counts_the_vault_secret(seeded_app, monkeypatch):
+    monkeypatch.delenv("UPSTREAM_TOKEN_ENV", raising=False)
+    _seed_source()
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    seeded_app["client"].put("/api/admin/mcp-sources/src_v/secret", headers=headers, json={"value": "tok"})
+    assert _source_row(seeded_app)["has_credential"] is True
+
+
+def test_has_credential_ignores_an_undecryptable_vault_secret(seeded_app, monkeypatch):
+    import app.api.admin_mcp as admin_mcp
+
+    monkeypatch.delenv("UPSTREAM_TOKEN_ENV", raising=False)
+    _seed_source()
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    seeded_app["client"].put("/api/admin/mcp-sources/src_v/secret", headers=headers, json={"value": "tok"})
+    real = admin_mcp.shared_secrets_repo
+
+    class _UnreadableVault:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def get(self, source_id):
+            return None
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    monkeypatch.setattr(admin_mcp, "shared_secrets_repo", lambda: _UnreadableVault(real()))
+    row = _source_row(seeded_app)
+    assert row["has_vault_secret"] is True
+    assert row["has_credential"] is False
+
+
+def test_per_user_source_has_no_shared_credential(seeded_app, monkeypatch):
+    from src.repositories import mcp_sources_repo
+
+    monkeypatch.delenv("PER_USER_TOKEN_ENV", raising=False)
+    mcp_sources_repo().upsert(
+        id="src_pu",
+        name="per-user",
+        transport="http",
+        url="https://upstream.example.com/pu",
+        auth_method="bearer",
+        auth_secret_env="PER_USER_TOKEN_ENV",
+        scope="per_user",
+    )
+    assert _source_row(seeded_app, "src_pu")["has_credential"] is False
+
+
+def test_enabled_tool_count_leaves_out_disabled_tools(seeded_app):
+    from src.repositories import tool_registry_repo
+
+    _seed_source()
+    tools = tool_registry_repo()
+    for name, enabled in (("a", True), ("b", False), ("c", False)):
+        tools.upsert(
+            tool_id=f"src_v__{name}",
+            source_id="src_v",
+            original_name=name,
+            exposed_name=f"src_v_{name}",
+            mode="passthrough",
+            enabled=enabled,
+        )
+    row = _source_row(seeded_app)
+    assert row["tool_count"] == 3
+    assert row["enabled_tool_count"] == 1

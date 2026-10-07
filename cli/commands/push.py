@@ -320,12 +320,20 @@ def push(
         "--transcript",
         help="Upload just this session file (used by the SessionEnd hook).",
     ),
+    workspace_dir: Path = typer.Option(
+        None,
+        "--workspace",
+        help="Upload for the workspace containing this folder (used by the SessionEnd hook). "
+        "Default: the workspace `agnes init` set up last.",
+    ),
 ):
     """Upload new/grown session jsonls + CLAUDE.local.md from this workspace."""
     if not isinstance(client, list):
         client = None
     if not isinstance(transcript, Path):
         transcript = None
+    if not isinstance(workspace_dir, Path):
+        workspace_dir = None
     server_url = get_server_url()
     if not server_url:
         typer.echo(
@@ -363,6 +371,12 @@ def push(
     # is a clean no-op (exit 0). `agnes init` writes it; `agnes self-upgrade`
     # back-fills it on the next SessionStart for older clients.
     workspace_root = get_workspace_root()
+    if workspace_dir is not None:
+        from cli.lib.workspace_resolve import workspace_containing
+
+        found = workspace_containing(workspace_dir)
+        if found is not None:
+            workspace_root = str(found)
     if not workspace_root:
         if as_json:
             typer.echo(

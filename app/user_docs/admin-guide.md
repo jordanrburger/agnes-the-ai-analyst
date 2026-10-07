@@ -180,8 +180,12 @@ available to the API as `POST /api/admin/metrics/import` with
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
   tools to people. **+ Connect an MCP server** opens a catalog of popular
   servers; pick one, connect it, choose which of its tools to turn on and
-  grant it to groups in one pass. A server that is not listed is added by its
-  URL from the catalog's footer. A service that signs each person in through
+  grant it to groups in one pass. A list at the top of the panel shows where
+  you are: **Connect**, **Choose tools**, **Who can use it** and **Done**, or
+  **Connect**, **Client details** and **Sign-in ready** for a service that
+  signs people in through OAuth. A step you skip, such as granting access
+  later, stays unticked on the last screen. A server that is not listed is
+  added by its URL from the catalog's footer. A service that signs each person in through
   OAuth needs the instance's public URL first: set `public_url` under
   **Server** in [Server config](/admin/server-config).
 - [Prompts](/admin/prompts): the managed prompts, and the template
@@ -203,7 +207,10 @@ the worker, the API or the gateway without host access. Use it after a
 change that needs a restart, or to free a job queue that a stuck job is
 holding: cancel that job's run first, then restart the worker. Each
 process shuts down the way a deploy stops it and is back within about a
-minute. On an instance that runs everything in one process, restarting
+minute. You can restart only the workers that run one lane: `heavy` (data
+syncs), `light` (scheduled maintenance), `agent` (background agent
+responses) or `extraction` (document extraction). On an instance that runs
+everything in one process, restarting
 the worker, the API or the gateway briefly takes the whole site offline.
 The card needs the Postgres app-state backend. The same actions are
 available as `agnes admin process restart` and `agnes admin process

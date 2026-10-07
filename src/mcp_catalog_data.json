@@ -19,7 +19,7 @@
       "category": "Cloud & Infra",
       "endpoint": "https://mcp.cloudflare.com/mcp",
       "transport": "http",
-      "auth_type": "bearer",
+      "auth_type": "oauth",
       "docs_url": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
       "verified_note": "Cloudflare's own docs enumerate this as one of a family of distinct hosted remote MCP servers, all sharing the same OAuth flow against a Cloudflare account."
     },
@@ -107,7 +107,7 @@
       "category": "Cloud & Infra",
       "endpoint": "https://mcp.supabase.com/mcp",
       "transport": "http",
-      "auth_type": "bearer",
+      "auth_type": "oauth",
       "docs_url": "https://supabase.com/docs/guides/ai-tools/mcp",
       "verified_note": "Dynamic OAuth against the caller's Supabase org, no manual token needed in the typical flow. All tool groups enabled by default except Storage."
     },

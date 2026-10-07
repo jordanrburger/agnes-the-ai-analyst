@@ -389,7 +389,8 @@ def _step_codex_workspace(workspace: Path, *, report: list[dict]) -> None:
         linked = _codex_workspace.link_skills(workspace)
         regenerated = _codex_workspace.regenerate_agents_md(workspace)
         budget = _codex_workspace.converge_instruction_limit(workspace, user_config=_config_path())
-    except OSError as exc:
+        _codex_workspace.ensure_root_marker(_config_path())
+    except (OSError, _codex_workspace._toml.TomlEditError) as exc:
         report.append({"stage": "codex", "status": "error", "detail": f"{type(exc).__name__}: {exc}"})
         return
     detail = f"{len(linked)} skills linked" + ("; instructions regenerated" if regenerated else "")
@@ -495,15 +496,12 @@ def _refresh_default_claude_md(workspace: Path, *, server_url: str, token: str, 
     if _has_codex(workspace):
         from cli.clients import _codex_workspace
 
-        outcome = _codex_workspace.refresh_default_split(workspace, content)
+        outcome, backup = _codex_workspace.refresh_default_split(workspace, content)
         if outcome != "unowned":
-            report.append(
-                {
-                    "stage": "workspace",
-                    "status": outcome,
-                    "detail": "codex instructions already current" if outcome == "ok" else "codex instructions updated",
-                }
-            )
+            detail = "codex instructions already current" if outcome == "ok" else "codex instructions updated"
+            if backup:
+                detail += f" (backup {backup})"
+            report.append({"stage": "workspace", "status": outcome, "detail": detail})
             return
     from cli.profile import active_profile, strip_workspace_claude_md_block, sync_workspace_claude_md_block
 

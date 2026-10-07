@@ -67,11 +67,3 @@ export const AUTH_LABELS: Record<string, string> = {
 export function authLabel(authType: string): string {
   return AUTH_LABELS[authType] ?? authType
 }
-
-export function initials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean)
-  const [first, second] = words
-  if (!first) return '?'
-  if (!second) return first.slice(0, 2).toUpperCase()
-  return ((first[0] ?? '') + (second[0] ?? '')).toUpperCase()
-}

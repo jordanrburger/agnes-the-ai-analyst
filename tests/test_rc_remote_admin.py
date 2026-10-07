@@ -19,6 +19,20 @@ def _merge(base: dict, patch: dict) -> dict:
     return out
 
 
+def _write_overlay(overlay: dict, patch: dict) -> dict:
+    out = dict(overlay)
+    for key, value in patch.items():
+        if value is None:
+            out.pop(key, None)
+        elif isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _write_overlay(out[key], value)
+            if not out[key]:
+                del out[key]
+        else:
+            out[key] = value
+    return out
+
+
 class FakeServerConfig:
     def __init__(self, static: dict[str, Any], overlay: dict[str, Any], *, applies_writes: bool = True) -> None:
         self.static = static
@@ -39,7 +53,7 @@ class FakeServerConfig:
         assert path == SERVER_CONFIG_PATH
         self.posts.append(json)
         if self.applies_writes:
-            self.overlay = _merge(self.overlay, json["sections"])
+            self.overlay = _write_overlay(self.overlay, json["sections"])
         return self._response("POST", path, {"restart_required": False})
 
 
@@ -51,11 +65,11 @@ def test_a_leaf_set_only_in_the_static_config_is_skipped_before_any_write() -> N
     assert server.overlay == {}
 
 
-def test_a_leaf_set_nowhere_is_restored_to_a_null_that_reads_as_unset() -> None:
+def test_a_leaf_set_nowhere_stays_absent_after_the_restore() -> None:
     server = FakeServerConfig(static={}, overlay={})
     with preserved(server, NEWS):
         post_sections(server, nested(NEWS, True))
-    assert server.overlay == {"features": {"news_enabled": None}}
+    assert server.overlay == {}
 
 
 def test_an_overlay_value_is_restored_exactly() -> None:
@@ -69,6 +83,26 @@ def test_an_overlay_value_is_restored_exactly() -> None:
 
 def test_a_restore_the_overlay_does_not_reflect_fails_the_test() -> None:
     server = FakeServerConfig(static={}, overlay={"features": {"news_enabled": False}})
-    with pytest.raises(pytest.fail.Exception, match="NOT restored.*after restore"), preserved(server, NEWS):
+    with pytest.raises(pytest.fail.Exception, match="NOT restored.*after restore") as failure, preserved(server, NEWS):
         server.overlay = {"features": {"news_enabled": True}}
         server.applies_writes = False
+    assert "features.news_enabled: value differs: overlay holds True after restore, expected False" in str(
+        failure.value
+    )
+
+
+def test_a_legacy_null_leaf_unset_by_the_restore_counts_as_restored() -> None:
+    server = FakeServerConfig(static={}, overlay={"features": {"news_enabled": None}})
+    with preserved(server, NEWS):
+        post_sections(server, nested(NEWS, True))
+    assert server.overlay == {}
+    assert server.posts[-1] == {"sections": nested(NEWS, None), "confirm_danger": True}
+
+
+def test_a_null_leaf_that_masked_a_static_value_fails_with_the_merged_change() -> None:
+    server = FakeServerConfig(static={"features": {"news_enabled": True}}, overlay={"features": {"news_enabled": None}})
+    with pytest.raises(pytest.fail.Exception) as failure, preserved(server, NEWS):
+        post_sections(server, nested(NEWS, False))
+    assert "features.news_enabled: was a null leaf, now absent, and merged value changed from None to True" in str(
+        failure.value
+    )

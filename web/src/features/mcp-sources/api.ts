@@ -137,6 +137,29 @@ export function mcpSourcesApi(api: ApiClient) {
           },
         }),
       ),
+    adoptExistingTool: async (source_id: string, tool: DiscoveredTool): Promise<void> => {
+      const tool_id = `${source_id}__${tool.name}`
+      const existing = await unwrap(
+        api.GET('/api/admin/mcp-tools/{tool_id}', { params: { path: { tool_id } } }),
+      )
+      if (existing.source_id !== source_id) {
+        throw new Error(`${tool.name} is already registered on another source`)
+      }
+      if (existing.original_name !== tool.name) {
+        throw new Error(`${tool_id} is already registered for a different upstream tool`)
+      }
+      if (existing.mode !== 'passthrough') {
+        throw new Error(`${tool_id} is already registered as a ${existing.mode} tool`)
+      }
+      const becameMutating = !tool.readOnly && !existing.mutating
+      if (existing.enabled && !becameMutating) return
+      await unwrap(
+        api.PUT('/api/admin/mcp-tools/{tool_id}', {
+          params: { path: { tool_id } },
+          body: becameMutating ? { enabled: true, mutating: true } : { enabled: true },
+        }),
+      )
+    },
     groups: (): Promise<Group[]> => unwrap(api.GET('/api/admin/groups')),
     grant: async (source_id: string, group_id: string): Promise<GrantOutcome> =>
       toGrantOutcome(

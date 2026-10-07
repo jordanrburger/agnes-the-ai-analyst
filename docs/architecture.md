@@ -1169,16 +1169,19 @@ Postgres — same dedup behavior, different mechanism per backend.
 
 **Worker loop** (`app/worker/runtime.py`, started from `app/main.py`'s
 lifespan when the process's `AGNES_ROLE` includes the worker plane): up to
-three lanes share one asyncio loop — heavy (concurrency 1), light
-(concurrency 2), and extraction (concurrency **configurable**, default 1 —
+four lanes share one asyncio loop — heavy (concurrency 1), light
+(concurrency 2), agent (concurrency 4, the long `agent_response` turns, kept
+apart so a 30-minute agent turn never holds up scheduled maintenance), and extraction (concurrency **configurable**, default 1 —
 `extraction.concurrency` / `AGNES_EXTRACTION_CONCURRENCY`, clamped to
 `[1, 8]`, resolved once at worker start; spec §7.5 — see below and
 `docs/DEPLOYMENT.md#multi-process`). Extraction's slot count is the only
-one of the three that isn't hardcoded — parallelism ACROSS connections
+one of the four that isn't hardcoded — parallelism ACROSS connections
 (the per-connection idempotency key still caps one in-flight job per
 connection), not sharding within one.
 Each lane slot repeats `claim_next()` → runs the kind's
-handler in a thread while a heartbeat extends the lease →
+handler on the worker's own thread pool (`agnes-worker-*` threads, one per
+slot, never the event loop's default executor that lease renewal and health
+probes share) while a heartbeat extends the lease →
 `complete()`/`fail()`. A fresh-per-claim `lease_token` (not just
 `worker_id`) guards every call so a stale slot can't clobber a fresh
 claim of the same job by another slot in the same process. A separate
@@ -1188,8 +1191,9 @@ them.
 
 **Which lanes a process spawns** is controlled by `AGNES_WORKER_LANES`
 (`app/worker/runtime.py::selected_lanes()`) — comma-separated lane names,
-unset defaulting to heavy+light exactly as before this env var existed
-(the extraction lane is opt-in; see below). Mirrors `AGNES_ROLE`'s
+unset defaulting to heavy+light+agent (the extraction lane is opt-in; see
+below). A process that lists lanes explicitly and omits `agent` never runs
+`agent_response` jobs. Mirrors `AGNES_ROLE`'s
 env-var convention, including failing loudly on an unknown token.
 
 **Kinds registry** (`app/worker/kinds.py::register_all_kinds()`,
