@@ -1593,6 +1593,23 @@ as the scheduled pass and honours the same batch caps, so it cannot
 double-spend against a tick already in flight. It costs one LLM call per
 conversation processed.
 
+`prompt-disclosure` (TEAG-37) returns the current extraction system prompt
+and the four closed vocabularies (task categories, outcome types, failure
+types, sentiments), read straight from in-process constants and
+version-stamped with `prompt_version` — what the Audit view's "Prompt &
+vocabularies" panel renders.
+
+`facets/{source}/{thread_id}/extraction` (TEAG-37) reconstructs what
+produced one row's facets: the clipped transcript exactly as extraction
+would clip it today, alongside the stored facet values. It answers with one
+of three states — `faithful` (transcript locatable and `prompt_version`
+still current), `stale` (transcript locatable but the prompt has moved on
+since this row was extracted — no prompt is rendered, since this row never
+saw today's version), or `gone` (transcript no longer locatable, facets only).
+`facets/{source}/{thread_id}/reextract` re-runs extraction for that one row
+and upserts its `session_facets` row — the per-row counterpart to `run`
+above, for a single `stale` row rather than a batch. It costs one LLM call.
+
 The `topics` routes (design 2026-09-16) read/drive the clustering tier built
 on top of `session_facets`. `GET topics` reports the active run, its topic
 mix, drift, and the pending-embedding backlog with `available: false` and
@@ -1611,6 +1628,9 @@ rather than racing a second one.
 - /api/admin/session-analysis/tools
 - /api/admin/session-analysis/backfill/estimate
 - /api/admin/session-analysis/run
+- /api/admin/session-analysis/prompt-disclosure
+- /api/admin/session-analysis/facets/{source}/{thread_id}/extraction
+- /api/admin/session-analysis/facets/{source}/{thread_id}/reextract
 - /api/admin/session-analysis/topics
 - /api/admin/session-analysis/topics/{topic_id}
 - /api/admin/session-analysis/topics/refit
@@ -6490,6 +6510,7 @@ credential, never the agent's.
 - /api/marketplace/flea/{entity_id}/agent/{agent_name}
 - /api/marketplace/flea/{entity_id}/detail
 - /api/marketplace/flea/{entity_id}/skill/{skill_name}
+- /api/marketplace/format-guide
 - /api/marketplace/items
 - /api/marketplaces
 - /api/marketplaces/sync-all
@@ -6687,10 +6708,14 @@ Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
   (`403`), because an inbox reaches beyond any agent's scope. Postgres-only:
   typed `501 requires_postgres_backend` on the DuckDB app-state backend.
 
-  `GET /api/notifications?unread=true&limit=50&before=<cursor>` — `200
-  {items: [{id, kind, title, body, url, reason, target_type, target_id,
-  created_at, read_at}], next_cursor}`, newest first (`created_at desc, id
-  desc`). `limit` is 1-200; pass the previous page's `next_cursor` as
+  `GET /api/notifications?unread=true&limit=50&before=<cursor>&section=needs_you|updates`
+  — `200 {items: [{id, kind, title, body, url, reason, target_type, target_id,
+  created_at, read_at, resolved_at, resolution, needs_you}], next_cursor}`,
+  most recent activity first (`coalesce(resolved_at, created_at) desc, id
+  desc`, so a handled item sorts by when it was handled). `needs_you` is
+  true while the item asks the caller to do something not done yet;
+  `section=needs_you` lists only those, `section=updates` everything else.
+  `resolved_at`/`resolution` say when and how the work was handled. `limit` is 1-200; pass the previous page's `next_cursor` as
   `before` (null on the last page; a malformed cursor is `400
   invalid_cursor`). `reason` is derived from `kind` ("You own this
   artifact", "You were mentioned", …). `url` is an in-app path or an
@@ -6698,21 +6723,27 @@ Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
   any other link is dropped when the item is stored. `target_type`/`target_id`
   name the record the item is about (e.g. `artifact_access_request`) so an
   agent can act through that domain's own tools. Reading an item resolves
-  nothing.
+  nothing; `unread=true` leaves handled items out.
 
-  `GET /api/notifications/unread-count` — `200 {count}`.
+  `GET /api/notifications/unread-count` — `200 {count, needs_you,
+  needs_you_new, updates_unread}`: the bell's numbers. `needs_you` counts
+  open to-dos, `needs_you_new` the unread ones among them, `updates_unread`
+  unread updates; `count` is every unread, unhandled item.
 
   `POST /api/notifications/{notification_id}/read` — `200 {id, read: true}`;
   idempotent; `404 notification_not_found` for an id that is not the
   caller's. Audited as `notification.read`.
 
-  `POST /api/notifications/read-all` — `200 {marked}`: marks the caller's
-  unread items created up to the moment of the request; items arriving
-  meanwhile stay unread. Audited as `notification.read_all`.
+  `POST /api/notifications/read-all?section=needs_you|updates` — `200
+  {marked}`: marks the caller's unread items created up to the moment of the
+  request, only in `section` when given; items arriving meanwhile stay
+  unread. Audited as `notification.read_all`.
 
   Items are kept 90 days. CLI: `agnes notifications list [--unread]
-  [--limit N] [--before CURSOR] [--json]`, `agnes notifications read <id>|--all`. MCP:
-  `notifications_list` (with `before` for older pages), `notification_mark_read`.
+  [--needs-you|--updates] [--limit N] [--before CURSOR] [--json]`,
+  `agnes notifications read <id>|--all [--needs-you|--updates]`. MCP:
+  `notifications_list` (with `before` and `section`), `notification_mark_read`
+  (with `section` alongside `all`).
 
 ### `/api/query` — Data queries
 

@@ -1,13 +1,24 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-_COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, created_at, read_at, resolved_at"
+_COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, created_at, read_at, resolved_at, resolution"
+
+_ACTIVITY_AT = "COALESCE(resolved_at, created_at)"
+_NEEDS_YOU = "(kind = ANY(CAST(:nyk AS text[])) AND resolved_at IS NULL)"
+_SECTIONS = {"needs_you": _NEEDS_YOU, "updates": f"NOT {_NEEDS_YOU}"}
+
+
+def _section_clause(section: str) -> str:
+    if section not in _SECTIONS:
+        raise ValueError(f"unknown notification section: {section}")
+    return _SECTIONS[section]
 
 
 class NotificationsInboxPgRepository:
@@ -84,7 +95,7 @@ class NotificationsInboxPgRepository:
                     "kind = EXCLUDED.kind, title = EXCLUDED.title, body = EXCLUDED.body, url = EXCLUDED.url, "
                     "target_type = EXCLUDED.target_type, target_id = EXCLUDED.target_id, "
                     "read_at = CASE WHEN :rearm THEN NULL ELSE notifications.read_at END, "
-                    "resolved_at = NULL, "
+                    "resolved_at = NULL, resolution = NULL, "
                     "created_at = CASE WHEN :rearm THEN now() ELSE notifications.created_at END "
                     "RETURNING (xmax = 0) AS inserted"
                 ),
@@ -103,14 +114,14 @@ class NotificationsInboxPgRepository:
             ).first()
         return row is not None and (bool(row[0]) or announce)
 
-    def resolve_except(self, event_key: str, keep_user_ids: list[str]) -> int:
+    def resolve_except(self, event_key: str, keep_user_ids: list[str], resolution: str | None = None) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
-                    "UPDATE notifications SET resolved_at = now() "
+                    "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text) "
                     "WHERE event_key = :ek AND resolved_at IS NULL AND NOT (user_id = ANY(CAST(:keep AS text[])))"
                 ),
-                {"ek": event_key, "keep": list(keep_user_ids)},
+                {"ek": event_key, "keep": list(keep_user_ids), "res": resolution},
             )
             return int(result.rowcount or 0)
 
@@ -121,17 +132,21 @@ class NotificationsInboxPgRepository:
         unread_only: bool = False,
         limit: int = 50,
         before: tuple[datetime, str] | None = None,
+        section: str | None = None,
+        needs_you_kinds: Sequence[str] = (),
     ) -> list[dict[str, Any]]:
         clauses = ["user_id = :uid"]
-        params: dict[str, Any] = {"uid": user_id, "limit": limit}
+        params: dict[str, Any] = {"uid": user_id, "limit": limit, "nyk": list(needs_you_kinds)}
         if unread_only:
             clauses.append("read_at IS NULL AND resolved_at IS NULL")
+        if section is not None:
+            clauses.append(_section_clause(section))
         if before is not None:
-            clauses.append("(created_at, id) < (:before_at, :before_id)")
+            clauses.append(f"({_ACTIVITY_AT}, id) < (:before_at, :before_id)")
             params["before_at"], params["before_id"] = before
         sql = (
             f"SELECT {_COLUMNS} FROM notifications WHERE {' AND '.join(clauses)} "
-            "ORDER BY created_at DESC, id DESC LIMIT :limit"
+            f"ORDER BY {_ACTIVITY_AT} DESC, id DESC LIMIT :limit"
         )
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(sa.text(sql), params).mappings().all()]
@@ -149,6 +164,26 @@ class NotificationsInboxPgRepository:
                 or 0
             )
 
+    def counts(self, user_id: str, needs_you_kinds: Sequence[str]) -> dict[str, int]:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT "
+                        f"count(*) FILTER (WHERE read_at IS NULL AND resolved_at IS NULL) AS unread, "
+                        f"count(*) FILTER (WHERE {_NEEDS_YOU}) AS needs_you, "
+                        f"count(*) FILTER (WHERE {_NEEDS_YOU} AND read_at IS NULL) AS needs_you_new, "
+                        f"count(*) FILTER (WHERE NOT ({_NEEDS_YOU}) AND read_at IS NULL AND resolved_at IS NULL) "
+                        f"AS updates_unread "
+                        f"FROM notifications WHERE user_id = :uid"
+                    ),
+                    {"uid": user_id, "nyk": list(needs_you_kinds)},
+                )
+                .mappings()
+                .one()
+            )
+        return {key: int(row[key] or 0) for key in ("unread", "needs_you", "needs_you_new", "updates_unread")}
+
     def mark_read(self, user_id: str, notification_id: str) -> bool:
         with self._engine.begin() as conn:
             row = conn.execute(
@@ -160,22 +195,55 @@ class NotificationsInboxPgRepository:
             ).first()
             return row is not None
 
-    def mark_all_read(self, user_id: str) -> int:
+    def mark_all_read(self, user_id: str, *, section: str | None = None, needs_you_kinds: Sequence[str] = ()) -> int:
+        where = "user_id = :uid AND read_at IS NULL AND resolved_at IS NULL AND created_at <= now()"
+        if section is not None:
+            where += f" AND {_section_clause(section)}"
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.text(
-                    "UPDATE notifications SET read_at = now() "
-                    "WHERE user_id = :uid AND read_at IS NULL AND resolved_at IS NULL AND created_at <= now()"
-                ),
-                {"uid": user_id},
+                sa.text(f"UPDATE notifications SET read_at = now() WHERE {where}"),
+                {"uid": user_id, "nyk": list(needs_you_kinds)},
             )
             return int(result.rowcount or 0)
 
-    def resolve(self, event_key: str) -> int:
+    def resolve(self, event_key: str, resolution: str | None = None) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.text("UPDATE notifications SET resolved_at = now() WHERE event_key = :ek AND resolved_at IS NULL"),
-                {"ek": event_key},
+                sa.text(
+                    "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text) "
+                    "WHERE event_key = :ek AND resolved_at IS NULL"
+                ),
+                {"ek": event_key, "res": resolution},
+            )
+            return int(result.rowcount or 0)
+
+    def resolve_target(
+        self,
+        kind: str,
+        target_type: str,
+        target_id: str | None = None,
+        resolution: str | None = None,
+        user_id: str | None = None,
+        except_event_key: str | None = None,
+    ) -> int:
+        where = "kind = :kind AND target_type = :tt AND resolved_at IS NULL"
+        if target_id is not None:
+            where += " AND target_id = :tid"
+        if user_id is not None:
+            where += " AND user_id = :uid"
+        if except_event_key is not None:
+            where += " AND event_key <> :xek"
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(f"UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text) WHERE {where}"),
+                {
+                    "kind": kind,
+                    "tt": target_type,
+                    "tid": target_id,
+                    "uid": user_id,
+                    "res": resolution,
+                    "xek": except_event_key,
+                },
             )
             return int(result.rowcount or 0)
 

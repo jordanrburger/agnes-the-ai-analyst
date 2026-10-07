@@ -122,6 +122,7 @@ def test_an_emptied_queue_is_handled_for_every_admin(env):
     assert report["queues"]["store_submissions"] == 0
     for admin in env["admins"]:
         assert _item(env, admin)["resolved_at"] is not None
+        assert _item(env, admin)["resolution"] == "Queue cleared"
         assert env["inbox"].unread_count(admin) == 0
 
 
@@ -168,7 +169,7 @@ def test_turning_off_corporate_memory_notifications_handles_that_queue(env, monk
         lambda *keys, default=None: False if keys == ("corporate_memory", "notify_on_new_items") else default,
     )
     aqn.run_admin_queue_notifications()
-    assert _item(env, env["admins"][0], "memory_items")["resolved_at"] is not None
+    assert _item(env, env["admins"][0], "memory_items")["resolution"] == "Turned off"
 
 
 def test_someone_who_is_no_longer_an_admin_sees_the_item_handled(env, monkeypatch):
@@ -179,6 +180,7 @@ def test_someone_who_is_no_longer_an_admin_sees_the_item_handled(env, monkeypatc
     monkeypatch.setattr("app.notifications.admin_recipients", lambda: remaining)
     aqn.run_admin_queue_notifications()
     assert _item(env, former)["resolved_at"] is not None
+    assert _item(env, former)["resolution"] == "You are no longer an admin"
 
 
 def test_the_item_explains_why_the_admin_got_it(env):
