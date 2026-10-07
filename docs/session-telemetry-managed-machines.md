@@ -1,0 +1,179 @@
+# Session telemetry on managed machines
+
+How an administrator points Claude Code and Codex on managed machines (MDM,
+configuration management) at an Agnes server so their sessions arrive as
+telemetry. Individuals do this with `agnes telemetry enable`
+([user page](../app/user_docs/session-telemetry.md)); this page is for fleets.
+
+## What gets sent
+
+Prompts, assistant answers, tool calls with their content, and token counts.
+Admins of the instance can read them in the session overviews (the Activity
+center and the admin Sessions pages). Tell people before you roll it out.
+
+## Endpoints
+
+| Client | Endpoint |
+|---|---|
+| Claude Code | `<server>/api/otlp` (the OTLP base; the client appends the signal paths) |
+| Codex | `<server>/api/otlp/v1/logs` (Codex needs the full logs path) |
+
+Both authenticate with `Authorization: Bearer <telemetry token>`.
+
+## Which token
+
+A **telemetry token** is accepted by the telemetry endpoint only. It is the
+only token kind that may never expire, and a service-account token does so only
+when it is minted with `"expires_in_days": null`; without that field the
+default lifetime is 90 days.
+
+| Token | How it is minted | Attribution |
+|---|---|---|
+| Per person | `agnes telemetry enable` (or `POST /auth/tokens/telemetry` with the CLI login) | the owner is `verified`: the token identifies the account |
+| Shared, service account | an admin mints a token with scope `telemetry` for a service account: `POST /api/admin/service-accounts/{id}/tokens` with `{"name": "...", "scope": "telemetry", "expires_in_days": null}` from an interactive admin session (`agnes admin service-account token` has no scope option, so it mints an ordinary expiring token) | see below |
+
+A per-person token cannot be baked into an MDM profile that is identical on
+every machine, which is why fleets use a shared service-account token or let
+each person run `agnes telemetry enable`.
+
+### Attribution with a shared token
+
+- With `OTEL_RESOURCE_ATTRIBUTES=agnes.user=<company e-mail>` set per user,
+  the server reads the resource attribute `agnes.user` and the owner is
+  `claimed`. Both Claude Code and Codex were confirmed to send it (2026-10-06).
+  A claimed owner is replaced when the person's own token or an upload arrives.
+- Without that attribute the session is `unassigned` until an admin assigns the
+  client identity it arrived with:
+
+  ```bash
+  agnes admin telemetry ingest-status
+  agnes admin telemetry identities --unassigned
+  agnes admin telemetry assign <identity-id> person@example.com
+  agnes admin telemetry unassign <identity-id>
+  ```
+
+  Assigning moves the identity's existing sessions to that account.
+- Only `agnes.user` is read. There is no device attribute.
+
+## Claude Code: machine-wide settings
+
+Documented machine-wide file for `managed-settings.json` (confirmed from
+Anthropic's Claude Code documentation, "Deploy managed settings",
+https://code.claude.com/docs/en/managed-settings):
+
+| OS | Path |
+|---|---|
+| macOS | `/Library/Application Support/ClaudeCode/managed-settings.json` |
+| Linux and WSL | `/etc/claude-code/managed-settings.json` |
+| Windows | `C:\Program Files\ClaudeCode\managed-settings.json` |
+
+An optional `managed-settings.d/` directory next to it, a macOS configuration
+profile (preference domain `com.anthropic.claudecode`) and Windows registry
+policy are also documented. Managed settings sit above user settings.
+
+The documentation confirms that the `env` block applies in managed settings
+(merged per variable) and shows `OTEL_EXPORTER_OTLP_*` set there; Claude Code
+then removes conflicting developer-set variables. A server-delivered change to
+an `env` variable may wait for the developer to accept a dialog. The
+documentation lists `otelHeadersHelper` as a key of the settings files but does
+not say it is honored in managed settings; use the static header variant below
+for fleets and test the helper variant on one machine with `/status` before
+relying on it.
+
+### Shared token, static header
+
+```json
+{
+  "env": {
+    "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+    "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+    "OTEL_LOGS_EXPORTER": "otlp",
+    "OTEL_TRACES_EXPORTER": "otlp",
+    "OTEL_METRICS_EXPORTER": "none",
+    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "https://<your-host>/api/otlp",
+    "OTEL_EXPORTER_OTLP_HEADERS": "Authorization=Bearer <telemetry token>",
+    "OTEL_LOG_USER_PROMPTS": "1",
+    "OTEL_LOG_ASSISTANT_RESPONSES": "1",
+    "OTEL_LOG_TOOL_DETAILS": "1",
+    "OTEL_LOG_TOOL_CONTENT": "1"
+  }
+}
+```
+
+This file is the same on every machine, so it carries no per-person line.
+Attribution to a person comes from `OTEL_RESOURCE_ATTRIBUTES`, which is
+per-machine or per-user: set it in the user's own shell profile or environment,
+
+```bash
+export OTEL_RESOURCE_ATTRIBUTES="agnes.user=person@example.com"
+```
+
+or generate a managed file per user that adds
+`"OTEL_RESOURCE_ATTRIBUTES": "agnes.user=person@example.com"` to the `env`
+block. Without it, sessions are `unassigned` (see above).
+
+### Per-person token, helper variant
+
+Drop the `OTEL_EXPORTER_OTLP_HEADERS` line and add a helper, so the token is
+never in the file:
+
+```json
+{ "otelHeadersHelper": "<agnes> --profile <profile> telemetry headers" }
+```
+
+`agnes telemetry headers` prints the stored token as a JSON header and is what
+`agnes telemetry enable` writes into the user's own `~/.claude/settings.json`.
+The person must have run `agnes telemetry enable` (or have a token stored by
+other means) for the helper to answer.
+
+## Codex: machine-wide configuration
+
+Documented by OpenAI ("Managed configuration",
+https://learn.chatgpt.com/docs/enterprise/managed-configuration):
+
+| OS | Path |
+|---|---|
+| macOS, Linux | `/etc/codex/managed_config.toml` |
+| Windows | `~/.codex/managed_config.toml` (the documentation names no system path) |
+| macOS MDM | preference domain `com.openai.codex`, key `config_toml_base64` (base64 TOML) |
+
+Managed layers override the user's `config.toml`. The per-user file that
+`agnes telemetry enable` writes is `$CODEX_HOME/config.toml` (`~/.codex` by
+default); a Windows MDM must write that or the home-directory
+`managed_config.toml`.
+
+```toml
+[otel]
+log_user_prompt = true
+log_agent_responses = true
+
+[otel.exporter.otlp-http]
+endpoint = "https://<your-host>/api/otlp/v1/logs"
+protocol = "binary"
+headers = { Authorization = "Bearer <telemetry token>" }
+```
+
+The table header is `[otel.exporter.otlp-http]`. Codex keeps the token in the
+file, so give it owner-only permissions. Codex reads `OTEL_RESOURCE_ATTRIBUTES`
+from its environment for `agnes.user`.
+
+## Rotating a shared token
+
+1. Mint a new telemetry token for the service account, with
+   `"expires_in_days": null` unless you want it to expire after 90 days. A
+   token with the default lifetime silently stops ingesting when it expires.
+2. Roll the new value out through the same channel.
+3. Revoke the old one (`agnes admin service-account revoke-token`) once
+   `agnes admin telemetry ingest-status` shows batches arriving with the new
+   one.
+
+A revoked token stops ingest immediately; clients keep running and drop the
+data.
+
+## Checking a machine
+
+`agnes telemetry status` and the `client.telemetry` section of `agnes doctor`
+report what the person-level setup looks like. `agnes admin telemetry
+ingest-status` shows the last batch and the unassigned and claimed counts for
+the instance.

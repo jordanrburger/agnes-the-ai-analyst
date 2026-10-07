@@ -48,6 +48,7 @@ logger = logging.getLogger(__name__)
 _SHARED_DIRNAME = "_shared"
 _DIRECT_DIRNAME = "_direct"
 _RESERVED_DATA_DIRS = frozenset({_SHARED_DIRNAME, _DIRECT_DIRNAME})
+_KEEP_TRACKED_SKIPS = frozenset({"materialized", "stored_withheld"})
 
 _SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.\-]+$")
 _UNSAFE_SEGMENT_RE = re.compile(r"[^A-Za-z0-9_.\-]+")
@@ -342,6 +343,8 @@ def _server_table_skip(t: dict, *, skip_materialize: bool = False) -> Optional[s
     mode = (t.get("query_mode") or "").lower()
     if mode == "remote":
         return "remote"
+    if t.get("stored_withheld"):
+        return "stored_withheld"
     if t.get("server_only"):
         return "server_only"
     if skip_materialize and mode == "materialized":
@@ -487,7 +490,7 @@ def sync_direct_tables(
             prev_row = prev_state.get(name)
             if prev_row is None:
                 continue
-            if skip_reason == "materialized":
+            if skip_reason in _KEEP_TRACKED_SKIPS:
                 # --skip-materialize is a fetch opt-out, not an unsubscribe:
                 # keep the state row so the copy stays tracked and a later
                 # pull without the flag can still update or prune it.
@@ -581,7 +584,7 @@ def sync_data_packages(
                 prev_row = prev_pkg.get(name)
                 if prev_row is None:
                     continue
-                if skip_reason == "materialized":
+                if skip_reason in _KEEP_TRACKED_SKIPS:
                     # Fetch opt-out, not an unsubscribe — keep the row
                     # tracked (see sync_direct_tables).
                     new_pkg_state[name] = prev_row

@@ -7,13 +7,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.api.artifacts import _actor, _check_suggest_rate, _service, _translate
-from app.artifacts.access import human_id, require_artifact_level
+from app.artifacts.access import human_id, require_artifact_level, require_artifacts_enabled
 from app.instance_config import artifacts_config
 from src.artifacts.decisions import MAX_DECIDED_BY_CHARS, MAX_DECISION_TEXT_CHARS, MAX_DECISION_TITLE_CHARS
 from src.artifacts.errors import ArtifactError
 from src.audit_helpers import log_safe
 
-router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
+router = APIRouter(prefix="/api/artifacts", tags=["artifacts"], dependencies=[Depends(require_artifacts_enabled)])
 
 _require_read = require_artifact_level("read")
 

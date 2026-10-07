@@ -11,14 +11,18 @@ rather than reached through its module factory.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 
 class FakeObjectStore:
     """A dict with the :class:`src.object_store.ObjectStore` protocol on it."""
 
+    can_presign = True
+
     def __init__(self) -> None:
         self.objects: dict[str, bytes] = {}
+        self.modified: dict[str, datetime] = {}
         #: Flip to make every subsequent ``put_bytes``/``put_file`` raise.
         self.fail_put = False
         #: Keys this store was asked to delete, in order — the two-phase
@@ -29,11 +33,13 @@ class FakeObjectStore:
         if self.fail_put:
             raise RuntimeError("boom")
         self.objects[key] = bytes(data)
+        self.modified[key] = datetime.now(UTC)
 
     def put_file(self, local_path: str | Path, key: str, md5: str) -> None:
         if self.fail_put:
             raise RuntimeError("boom")
         self.objects[key] = Path(local_path).read_bytes()
+        self.modified[key] = datetime.now(UTC)
 
     def get_bytes(self, key: str) -> bytes | None:
         return self.objects.get(key)
@@ -56,3 +62,6 @@ class FakeObjectStore:
 
     def head_md5(self, key: str) -> str | None:
         return None
+
+    def last_modified(self, key: str) -> datetime | None:
+        return self.modified.get(key) if key in self.objects else None

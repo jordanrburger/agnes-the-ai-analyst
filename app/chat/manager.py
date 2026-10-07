@@ -42,7 +42,7 @@ from app.chat.artifact_sources import (
     strip_prior_parts,
 )
 from app.chat.audit import hash_args, write_audit
-from app.chat.config import ChatConfig, concurrency_cap, sandbox_rails_url
+from app.chat.config import ChatConfig, concurrency_cap, foundation_mcp_enabled, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
 from app.chat.message_parts import (
@@ -81,6 +81,9 @@ from src.repositories import (
     use_pg,
     users_repo,
 )
+from src.source_access import session_audience
+from src.source_access.refusals import SourceAccessRefusal
+from src.source_access.session_origin import inherited_origin
 
 if TYPE_CHECKING:  # import cost only where it is free
     from app.chat.artifact_harvest import HarvestSummary
@@ -678,6 +681,13 @@ class ChatShuttingDown(Exception):
 #: delegate further.
 _MAX_DELEGATION_DEPTH = 1
 
+
+def _default_origin_for_surface(surface, agent_id: str | None = None) -> str | None:
+    if surface == Surface.SLACK_THREAD:
+        return "slack_routed" if agent_id else "slack_thread"
+    return "slack_dm" if surface == Surface.SLACK_DM else None
+
+
 #: Frame types that carry the turn's id to the client (spec 3.2). Only the
 #: frames a reader can act on: the client needs the id to send feedback about
 #: an answer (3.5) and to group a turn's cards, and a `token` frame carries it
@@ -789,6 +799,7 @@ class LiveSession:
     # late-seated sinks and persisted as an interrupted message on forced
     # death. Cleared when the turn's assistant_message lands.
     turn_buffer: list[dict] = field(default_factory=list)
+    live_activity: dict | None = None
     #: Approval decisions that arrived BEFORE the ``tool_call`` they are
     #: about, keyed by ``tool_use_id``. The native runner's gate resolves
     #: inside the SDK's PreToolUse callback while the turn loop is handing
@@ -1143,6 +1154,22 @@ class Delivery(NamedTuple):
         return self.outcome in (DeliveryOutcome.ACCEPTED_LOCAL, DeliveryOutcome.PUBLISHED)
 
 
+_ACTIVITY_RETIRING_FRAME_TYPES = frozenset(
+    {
+        "token",
+        "tool_call",
+        "tool_result",
+        "assistant_message",
+        "done",
+        "error",
+        "cancelled",
+        "approval_request",
+        "question_request",
+        "confirmation_required",
+    }
+)
+
+
 def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> bool:
     """Stamp a resolved approval's decision onto the buffered ``tool_call`` it
     was about, so the transcript keeps a trace of it.
@@ -1264,6 +1291,15 @@ class _HarvestGate:
     def __init__(self) -> None:
         self.lock = asyncio.Lock()
         self.waiters = 0
+
+
+def _delegation_link(delegated_from: str | None, private: bool) -> dict:
+    link: dict = {}
+    if delegated_from is not None:
+        link["delegated_from"] = delegated_from
+    if private:
+        link["private"] = True
+    return link
 
 
 class ChatManager:
@@ -1441,6 +1477,7 @@ class ChatManager:
         # the entry is dropped by the task's own done-callback, so this never
         # grows past the number of sessions harvesting right now.
         self._harvest_tasks: dict[str, asyncio.Task] = {}
+        self._harvest_rerun_turn_ids: dict[str, str | None] = {}
         # Sessions whose turn ended while their previous harvest was still
         # running: one more harvest is due once that one finishes (a set, so
         # any number of deferrals collapse into a single re-run).
@@ -1956,7 +1993,9 @@ class ChatManager:
             status=status,
             # Only a turn that produced an answer has one to summarize; a
             # failed turn must not have a "what I did" invented for it.
-            summary=summarize_answer(frame.get("content")) if status == "succeeded" else None,
+            summary=summarize_answer(frame.get("content"))
+            if status == "succeeded" and not session_audience.is_private(live.chat_id)
+            else None,
             error_code=error_code,
             error_message=error_message,
             usage=usage,
@@ -2058,7 +2097,11 @@ class ChatManager:
         profile_context: str | None = None,
         delegation_depth: int = 0,
         profile_context_json: dict | None = None,
+        memory_off: bool = False,
         keep_session_ids: set[str] | None = None,
+        origin: str | None = None,
+        delegated_from: str | None = None,
+        private: bool = False,
     ) -> ChatSession:
         """``keep_session_ids``: sessions the empty-session sweep below must
         spare for THIS create even though they are neither live nor the
@@ -2184,6 +2227,9 @@ class ChatManager:
             # rebuilt LiveSession reads it back (`_delegation_depth_of`).
             delegation_depth=delegation_depth,
             profile_context=profile_context_json,
+            origin=origin if origin is not None else _default_origin_for_surface(surface, agent_id),
+            memory_off=memory_off,
+            **_delegation_link(delegated_from, private),
         )
         # Record it in-process only where the backend cannot and the
         # fail-closed fallback would get it wrong — in practice an agent-API
@@ -2525,6 +2571,7 @@ class ChatManager:
         drains nothing at all.
         """
         self._harvest_rerun.clear()
+        self._harvest_rerun_turn_ids.clear()
         self._harvest_closed.update(self._live.keys())
         self._harvest_closed.update(self._harvest_tasks.keys())
 
@@ -2532,6 +2579,7 @@ class ChatManager:
         announced = False
         while True:
             self._harvest_rerun.clear()
+            self._harvest_rerun_turn_ids.clear()
             tasks = [t for t in self._harvest_tasks.values() if not t.done()]
             if not tasks:
                 return
@@ -2900,6 +2948,8 @@ class ChatManager:
         await self._replay_pending_approvals_to(live, ws)
         for frame in list(live.turn_buffer):
             await ws.send_json(frame)
+        if live.live_activity is not None:
+            await ws.send_json(live.live_activity)
         if is_primary:
             live.sinks.insert(0, SinkEntry(participant_email=live.user_email, sink=ws))
         else:
@@ -4362,6 +4412,8 @@ class ChatManager:
         # Snapshot first to avoid racing the pump task.
         for frame in list(live.turn_buffer):
             await sink.send_json(frame)
+        if live.live_activity is not None:
+            await sink.send_json(live.live_activity)
         # …and any approval card still waiting for an answer (separate
         # state: it outlives the turn it was raised in).
         await self._replay_pending_approvals_to(live, sink)
@@ -4656,6 +4708,8 @@ class ChatManager:
             # ticket arrives in the `ticket_push` frame, the token never.
             if agent_id and await asyncio.to_thread(_agent_uses_git_broker, agent_id):
                 env["AGNES_GIT_BROKER"] = "1"
+        if not foundation_mcp_enabled():
+            env["AGNES_FOUNDATION_MCP"] = "0"
         argv = ["python3", "/work/runner.py", "--session-id", session.id]
         handle = await self._spawn_with_capacity_reclaim(
             workdir=session_dir, env=env, argv=argv, sandbox_template=sandbox_template
@@ -4849,7 +4903,14 @@ class ChatManager:
         # own _feature_gate() when the feature is off, so an unused ticket
         # never reaches a live route.
         data_apps = ticket_repo().mint(live.chat_id, "data_apps")
-        frame = {"type": "ticket_push", "main": main, "mcp": mcp, "data_apps": data_apps}
+        frame = {
+            "type": "ticket_push",
+            "main": main,
+            "mcp": mcp,
+            "data_apps": data_apps,
+        }
+        if foundation_mcp_enabled():
+            frame["foundation_mcp"] = ticket_repo().mint(live.chat_id, "foundation_mcp")
         # Git broker (§D of the 2026-09-23 autonomous-coding-agents design):
         # a `git` ticket exists only for a session whose agent holds a git
         # credential — every other sandbox's relay has no `/git` leg to open.
@@ -5158,6 +5219,10 @@ class ChatManager:
             # frames ride too so a refresh mid-approval re-renders the pending
             # card (request + any resolution, reconciled client-side by
             # request_id).
+            if ftype == "activity":
+                live.live_activity = frame
+            elif ftype in _ACTIVITY_RETIRING_FRAME_TYPES:
+                live.live_activity = None
             if ftype in ("token", "tool_call", "tool_result"):
                 live.turn_buffer.append(frame)
             elif ftype == "approval_resolved":
@@ -5325,6 +5390,7 @@ class ChatManager:
                 # trace and the usage row price one turn identically.
                 self._close_turn(live, frame)
                 live.turn_buffer.clear()
+                live.live_activity = None
                 live.unpaired_approvals.clear()
                 if live.turn_in_flight:
                     self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
@@ -5343,6 +5409,7 @@ class ChatManager:
             elif ftype == "done":
                 # The executing turn is over; the next queued one (if any)
                 # starts now, with its own delegation budget.
+                finished_turn_id = _executing_turn_id(live)
                 if live.turns_undone:
                     live.turns_undone.popleft()
                     live.delegated_this_turn = False
@@ -5351,6 +5418,7 @@ class ChatManager:
                 # cancelled or errored turn); a no-op after one.
                 self._close_turn(live, frame)
                 live.turn_buffer.clear()
+                live.live_activity = None
                 live.unpaired_approvals.clear()
                 if live.turn_in_flight:
                     self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
@@ -5359,7 +5427,7 @@ class ChatManager:
                 # #2268: copy this turn's deliverables OUT of the sandbox
                 # while it is still there. Best-effort and off this task —
                 # see _schedule_artifact_harvest.
-                self._schedule_artifact_harvest(live)
+                self._schedule_artifact_harvest(live, finished_turn_id)
             if ftype == "tool_call":
                 self._audit_tool_call_started(live, frame, arrived)
                 self._open_tool_span(live, frame)
@@ -5463,7 +5531,7 @@ class ChatManager:
     # Turn-end artifact harvest (#2268)
     # ------------------------------------------------------------------
 
-    def _schedule_artifact_harvest(self, live: LiveSession) -> None:
+    def _schedule_artifact_harvest(self, live: LiveSession, turn_id: str | None = None) -> None:
         """Fire this turn's artifact harvest as a background task.
 
         OFF the pump task on purpose: the pump is what drains the runner's
@@ -5496,8 +5564,9 @@ class ChatManager:
         existing = self._harvest_tasks.get(live.chat_id)
         if existing is not None and not existing.done():
             self._harvest_rerun.add(live.chat_id)
+            self._harvest_rerun_turn_ids[live.chat_id] = turn_id
             return
-        task = asyncio.create_task(self._harvest_turn_artifacts(live))
+        task = asyncio.create_task(self._harvest_turn_artifacts(live, turn_id))
         self._harvest_tasks[live.chat_id] = task
 
         def _forget(done_task: asyncio.Task, chat_id: str = live.chat_id) -> None:
@@ -5507,7 +5576,7 @@ class ChatManager:
                 self._harvest_tasks.pop(chat_id, None)
             if chat_id in self._harvest_rerun:
                 self._harvest_rerun.discard(chat_id)
-                self._schedule_artifact_harvest(live)
+                self._schedule_artifact_harvest(live, self._harvest_rerun_turn_ids.pop(chat_id, None))
 
         task.add_done_callback(_forget)
 
@@ -5528,13 +5597,14 @@ class ChatManager:
         """
         self._harvest_closed.add(session_id)
         self._harvest_rerun.discard(session_id)
+        self._harvest_rerun_turn_ids.pop(session_id, None)
         task = self._harvest_tasks.get(session_id)
         if task is not None and not task.done():
             logger.info("quiesce_harvests: waiting for the in-flight harvest of %s", session_id)
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
 
-    async def harvest_session_now(self, session_id: str) -> HarvestSummary:
+    async def harvest_session_now(self, session_id: str, *, turn_id: str | None = None) -> HarvestSummary:
         """Serialized entry point for :meth:`_harvest_session_locked` — see
         that method for what a harvest actually does.
 
@@ -5543,9 +5613,13 @@ class ChatManager:
         session never list ``outputs/`` concurrently and the second one
         skips what the first already stored instead of duplicating it. The
         registry entry is refcounted and dropped by its last caller.
+
+        ``turn_id`` names the turn this harvest is for — the turn-end call
+        site passes its own, the delete path passes none (a session teardown
+        harvests whatever is left, owned by no single turn).
         """
         async with self.harvest_gate(session_id):
-            return await self._harvest_session_locked(session_id)
+            return await self._harvest_session_locked(session_id, turn_id=turn_id)
 
     @contextlib.asynccontextmanager
     async def harvest_gate(self, session_id: str) -> AsyncIterator[None]:
@@ -5579,7 +5653,7 @@ class ChatManager:
             if gate.waiters <= 0 and self._harvest_gates.get(session_id) is gate:
                 del self._harvest_gates[session_id]
 
-    async def _harvest_session_locked(self, session_id: str) -> HarvestSummary:
+    async def _harvest_session_locked(self, session_id: str, *, turn_id: str | None = None) -> HarvestSummary:
         """Copy whatever this session wrote to ``outputs/`` out of the
         sandbox and into the object store + ``agent_artifacts`` — the ONE
         harvest both call sites run (#2268, spec 2026-09-15).
@@ -5693,6 +5767,7 @@ class ChatManager:
                 handle,
                 max_bytes=max_bytes,
                 max_files=max_files,
+                turn_id=turn_id,
             )
             return HarvestSummary(
                 session_id=session_id,
@@ -5704,7 +5779,7 @@ class ChatManager:
             logger.exception("artifact harvest failed for %s — the caller is unaffected", session_id)
             return _skip("error")
 
-    async def _harvest_turn_artifacts(self, live: LiveSession) -> None:
+    async def _harvest_turn_artifacts(self, live: LiveSession, turn_id: str | None = None) -> None:
         """Turn-end hook: harvest this session's ``outputs/`` (#2268).
 
         A chat deliverable used to live only inside the sandbox, so once the
@@ -5721,8 +5796,10 @@ class ChatManager:
 
         A thin wrapper on purpose: ``harvest_session_now`` is the shared
         implementation the delete path runs too, so a fix here reaches both.
+        ``live.turn_id`` is threaded through so every file this batch writes
+        is attributed to the turn that made it (see ``harvest_session_now``).
         """
-        await self.harvest_session_now(live.chat_id)
+        await self.harvest_session_now(live.chat_id, turn_id=turn_id or live.turn_id)
 
     async def _artifact_files_handle(self, live: LiveSession):
         """The sandbox file API the harvest reads ``outputs/`` through, or
@@ -6411,6 +6488,7 @@ class ChatManager:
             self._close_turn(live, {"type": "done"})
             raise
         live.turn_buffer.clear()
+        live.live_activity = None
         live.unpaired_approvals.clear()
         live.turn_in_flight = True
         live.turn_interrupted_notice_persisted = False
@@ -6978,6 +7056,24 @@ class ChatManager:
         live.last_activity = datetime.now(UTC)
         return True
 
+    @staticmethod
+    def _private_delegation_denied(chat_id: str, target_slug: str, caller_email: str) -> dict:
+        write_audit(
+            user_email=caller_email,
+            action="chat.delegation_denied",
+            details={"session_id": chat_id, "target_slug": target_slug, "reason": "session_private"},
+        )
+        return {
+            "status": "denied",
+            "reason": "session_private",
+            "agent_slug": target_slug,
+            "answer": None,
+            "message": (
+                "This conversation read data as you, so it can hand work only to your own agents. "
+                f"Start a new conversation to ask '{target_slug}'."
+            ),
+        }
+
     async def handle_delegation(
         self,
         chat_id: str,
@@ -7098,6 +7194,17 @@ class ChatManager:
                 "message": f"You are not permitted to run agent '{target_slug}'.",
             }
 
+        try:
+            child_private = await asyncio.to_thread(
+                session_audience.delegation_child_private,
+                chat_id,
+                caller_user_id=caller_user_id,
+                caller_email=caller_email,
+                target_owner_id=target.get("owner_user_id"),
+            )
+        except SourceAccessRefusal:
+            return self._private_delegation_denied(chat_id, target_slug, caller_email)
+
         from app.api.broker_agent_policy import check_budget
 
         year_month = datetime.now(UTC).strftime("%Y-%m")
@@ -7125,6 +7232,9 @@ class ChatManager:
                 surface=Surface.API,
                 agent_id=target["id"],
                 delegation_depth=live.delegation_depth + 1,
+                origin=await asyncio.to_thread(inherited_origin, chat_id),
+                delegated_from=chat_id,
+                private=child_private,
             )
         except ConcurrencyCapHit:
             return {
@@ -7150,6 +7260,25 @@ class ChatManager:
         )
 
         answer = sink.answer
+        if answer and not await asyncio.to_thread(session_audience.delegated_answer_may_return, chat_id, child.id):
+            write_audit(
+                user_email=caller_email,
+                action="chat.delegation_denied",
+                details={
+                    "session_id": chat_id,
+                    "child_session_id": child.id,
+                    "target_slug": target_slug,
+                    "reason": "session_not_private",
+                },
+            )
+            return {
+                "status": "denied",
+                "reason": "session_not_private",
+                "agent_slug": target_slug,
+                "answer": None,
+                "child_session_id": child.id,
+                "message": SourceAccessRefusal("session_not_private").to_detail()["hint"],
+            }
         write_audit(
             user_email=caller_email,
             action="chat.delegation",
@@ -8274,6 +8403,7 @@ class ChatManager:
         # answer this method just persisted is what the run points at.
         self._close_turn(live, {"type": "done"}, reason="session_ended")
         live.turn_buffer.clear()
+        live.live_activity = None
         live.unpaired_approvals.clear()
         live.turn_in_flight = False
         live.turn_interrupted_notice_persisted = False
@@ -8379,14 +8509,11 @@ class ChatManager:
             action="chat.session_killed",
             details={"session_id": chat_id, "reason": reason},
         )
-        # F4 (audit-full-coverage plan, Task 8): this is the one finalize
-        # hook every teardown path (archive, delete, idle reaper,
-        # cross-gateway forward's local half) funnels through, so it is the
-        # general place to materialize the session jsonl the analyst-
-        # sessions pipeline already scans — best-effort, never blocks kill.
-        try:
-            from app.chat.session_export import export_chat_session_jsonl
+        from app.chat.session_export import PERMANENT_DELETE_KILL_REASON, export_chat_session_jsonl
 
+        if reason == PERMANENT_DELETE_KILL_REASON:
+            return
+        try:
             export_chat_session_jsonl(chat_id)
         except Exception:
             logger.warning("chat session export failed for %s on kill (non-fatal)", chat_id, exc_info=True)
@@ -9717,6 +9844,7 @@ def resolve_or_create_slack_session(
         # provider can never spawn, and the Slack de-dupe pinned the DM to
         # that dead row forever.
         session_id=engine_session_id(config),
+        origin=_default_origin_for_surface(surface, agent_id),
     )
 
 

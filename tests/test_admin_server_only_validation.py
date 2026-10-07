@@ -128,7 +128,7 @@ def test_bq_materialized_keeps_server_only(monkeypatch):
 
     monkeypatch.setattr(
         "app.instance_config.get_value",
-        lambda *a, **k: "my-test-project",
+        lambda *a, **k: None if a[-1:] == ("enforcement_mode",) else "my-test-project",
     )
     req = RegisterTableRequest(**_base(
         source_type="bigquery",

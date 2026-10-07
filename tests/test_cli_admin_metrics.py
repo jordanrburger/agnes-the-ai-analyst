@@ -4,8 +4,11 @@ from tests._cli import CliRunner
 
 # CI-safety: Typer/rich emits ANSI escapes in --help output. Strip before asserts.
 _ANSI_RE = __import__("re").compile(r"\x1b\[[0-9;]*m")
+
+
 def _clean(s: str) -> str:
     return _ANSI_RE.sub("", s)
+
 
 from cli.commands.admin import admin_app
 
@@ -52,6 +55,7 @@ def _run(monkeypatch, tmp_path, report, argv):
     monkeypatch.setattr(mod, "metric_repo", lambda: repo)
     monkeypatch.setattr(mod, "use_pg", lambda: True)  # skip opening the system DuckDB
     monkeypatch.setattr(mod, "_audit_prune", lambda *a, **k: None)
+    monkeypatch.setattr(mod, "resolve_server_url", lambda: None)
     (tmp_path / "m").mkdir()
     result = CliRunner().invoke(admin_app, ["metrics", "import", str(tmp_path / "m"), *argv])
     return result, repo
@@ -109,7 +113,7 @@ def test_refused_prune_exits_with_the_reason_not_a_traceback(monkeypatch, tmp_pa
 
 
 def test_taking_over_another_sources_metric_is_called_out(monkeypatch, tmp_path):
-    """"added" would read as "a new metric appears"; this row already exists
+    """ "added" would read as "a new metric appears"; this row already exists
     and is about to change owner, which the operator needs to see."""
     report = {"added": [], "updated": [], "adopted": ["revenue/mrr"], "written": ["revenue/mrr"], "deleted": []}
     result, _ = _run(monkeypatch, tmp_path, report, ["--dry-run"])
@@ -139,9 +143,189 @@ def test_unreadable_files_are_reported_not_swallowed(monkeypatch, tmp_path):
     """Skipping a broken file is right — one bad file must not abort a
     directory — but silence lets a partial import read as a complete one."""
     report = {
-        "added": ["a/1"], "updated": [], "adopted": [], "written": ["a/1"],
-        "deleted": [], "unreadable": ["/x/revenue/broken.yml"],
+        "added": ["a/1"],
+        "updated": [],
+        "adopted": [],
+        "written": ["a/1"],
+        "deleted": [],
+        "unreadable": ["/x/revenue/broken.yml"],
     }
     result, _ = _run(monkeypatch, tmp_path, report, [])
     out = _clean(result.output)
     assert "skipped /x/revenue/broken.yml" in out
+
+
+def test_files_the_glob_skipped_are_named_on_stderr(monkeypatch, tmp_path):
+    report = {
+        "added": [],
+        "updated": [],
+        "adopted": [],
+        "written": [],
+        "deleted": [],
+        "skipped": [str(tmp_path / "m" / "metrics.yml")],
+    }
+    result, _ = _run(monkeypatch, tmp_path, report, [])
+    assert "skipped" in result.stderr
+    assert "metrics.yml" in result.stderr
+    assert "metrics.yml" not in result.stdout
+
+
+class _Resp:
+    def __init__(self, status_code, body):
+        self.status_code = status_code
+        self._body = body
+        self.text = str(body)
+
+    def json(self):
+        return self._body
+
+
+def _api_tree(tmp_path):
+    root = tmp_path / "metrics"
+    (root / "revenue").mkdir(parents=True)
+    (root / "revenue" / "mrr.yml").write_text("name: mrr\nsql: SELECT 1\n")
+    (root / "top.yml").write_text("name: top\n")
+    return root
+
+
+def _api_run(monkeypatch, tmp_path, argv, response=None, configured=True):
+    import cli.commands.admin_metrics as mod
+
+    calls = []
+    body = response or {
+        "status": "imported",
+        "count": 1,
+        "added": ["revenue/mrr"],
+        "updated": [],
+        "adopted": [],
+        "deleted": [],
+        "unreadable": [],
+        "skipped": [],
+    }
+
+    def fake_post(path, **kwargs):
+        calls.append((path, kwargs))
+        return _Resp(200, body)
+
+    monkeypatch.setattr(mod, "api_post", fake_post)
+    monkeypatch.setattr(mod, "resolve_server_url", lambda: "https://agnes.example.com" if configured else None)
+    monkeypatch.setattr(mod, "get_token", lambda: "tok" if configured else None)
+    monkeypatch.setattr(mod, "metric_repo", lambda: (_ for _ in ()).throw(AssertionError("direct DB path used")))
+    monkeypatch.setattr(mod, "use_pg", lambda: True)
+    root = _api_tree(tmp_path)
+    result = CliRunner().invoke(admin_app, ["metrics", "import", str(root), *argv])
+    return result, calls
+
+
+def test_scope_server_uploads_the_directory_through_the_api(monkeypatch, tmp_path):
+    result, calls = _api_run(
+        monkeypatch, tmp_path, ["--scope", "server", "--dry-run", "--prune", "--source-ref", "fin"]
+    )
+    assert result.exit_code == 0, result.output
+    path, kwargs = calls[0]
+    assert path == "/api/admin/metrics/import"
+    assert [f[1][0] for f in kwargs["files"]] == ["revenue/mrr.yml"]
+    assert kwargs["data"] == {"mode": "directory", "dry_run": "true", "prune": "true", "source_ref": "fin"}
+    out = _clean(result.output)
+    assert "Would import 1 metric(s)" in out
+    assert "top.yml" in result.stderr
+
+
+def test_auto_scope_uses_the_api_when_a_server_and_token_are_configured(monkeypatch, tmp_path):
+    result, calls = _api_run(monkeypatch, tmp_path, [])
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1
+
+
+def test_scope_server_without_a_configured_server_fails_with_a_hint(monkeypatch, tmp_path):
+    result, calls = _api_run(monkeypatch, tmp_path, ["--scope", "server"], configured=False)
+    assert result.exit_code == 1
+    assert calls == []
+    assert "agnes auth login" in result.stderr
+
+
+def test_an_api_refusal_exits_with_the_servers_reason(monkeypatch, tmp_path):
+    import cli.commands.admin_metrics as mod
+
+    result, _ = _api_run(monkeypatch, tmp_path, ["--scope", "server"])
+    monkeypatch.setattr(mod, "api_post", lambda *a, **k: _Resp(400, {"detail": "refusing to prune: x"}))
+    result = CliRunner().invoke(
+        admin_app, ["metrics", "import", str(tmp_path / "metrics"), "--scope", "server", "--prune"]
+    )
+    assert result.exit_code == 1
+    assert "refusing to prune: x" in result.stderr
+
+
+def test_prune_against_a_single_file_is_refused_before_anything_is_sent(monkeypatch, tmp_path):
+    _, calls = _api_run(monkeypatch, tmp_path, ["--scope", "server"])
+    calls.clear()
+    single = tmp_path / "metrics" / "revenue" / "mrr.yml"
+    result = CliRunner().invoke(admin_app, ["metrics", "import", str(single), "--scope", "server", "--prune"])
+    assert result.exit_code == 1
+    assert "single file" in result.stderr
+    assert calls == []
+
+
+def test_an_unknown_scope_is_rejected(monkeypatch, tmp_path):
+    result, _ = _api_run(monkeypatch, tmp_path, ["--scope", "everywhere"])
+    assert result.exit_code == 2
+
+
+def test_remote_import_with_nothing_eligible_lists_the_skipped_files_without_a_request(monkeypatch, tmp_path):
+    result, calls = _api_run(monkeypatch, tmp_path, ["--scope", "server"])
+    calls.clear()
+    (tmp_path / "metrics" / "revenue" / "mrr.yml").unlink()
+    result = CliRunner().invoke(admin_app, ["metrics", "import", str(tmp_path / "metrics"), "--scope", "server"])
+    assert result.exit_code == 0, result.output
+    assert calls == []
+    assert "Imported 0 metric(s)" in _clean(result.output)
+    assert "top.yml" in result.stderr
+
+
+def test_remote_prune_with_nothing_eligible_is_refused_before_anything_is_sent(monkeypatch, tmp_path):
+    result, calls = _api_run(monkeypatch, tmp_path, ["--scope", "server"])
+    calls.clear()
+    (tmp_path / "metrics" / "revenue" / "mrr.yml").unlink()
+    result = CliRunner().invoke(
+        admin_app, ["metrics", "import", str(tmp_path / "metrics"), "--scope", "server", "--prune"]
+    )
+    assert result.exit_code == 1
+    assert calls == []
+    assert "refusing to prune" in result.stderr
+
+
+def _make_unreadable(monkeypatch, name):
+    from pathlib import Path as _P
+
+    real = _P.read_bytes
+
+    def read_bytes(self):
+        if self.name == name:
+            raise PermissionError(f"{self} is not readable")
+        return real(self)
+
+    monkeypatch.setattr(_P, "read_bytes", read_bytes)
+
+
+def test_remote_import_reports_an_unreadable_file_and_sends_the_rest(monkeypatch, tmp_path):
+    result, calls = _api_run(monkeypatch, tmp_path, ["--scope", "server"])
+    calls.clear()
+    (tmp_path / "metrics" / "revenue" / "arr.yml").write_text("name: arr\nsql: SELECT 1\n")
+    _make_unreadable(monkeypatch, "arr.yml")
+    result = CliRunner().invoke(admin_app, ["metrics", "import", str(tmp_path / "metrics"), "--scope", "server"])
+    assert result.exit_code == 0, result.output
+    assert [f[1][0] for f in calls[0][1]["files"]] == ["revenue/mrr.yml"]
+    assert "arr.yml" in result.stderr
+
+
+def test_remote_prune_refuses_when_a_file_cannot_be_read(monkeypatch, tmp_path):
+    result, calls = _api_run(monkeypatch, tmp_path, ["--scope", "server"])
+    calls.clear()
+    (tmp_path / "metrics" / "revenue" / "arr.yml").write_text("name: arr\nsql: SELECT 1\n")
+    _make_unreadable(monkeypatch, "arr.yml")
+    result = CliRunner().invoke(
+        admin_app, ["metrics", "import", str(tmp_path / "metrics"), "--scope", "server", "--prune"]
+    )
+    assert result.exit_code == 1
+    assert calls == []
+    assert "refusing to prune" in result.stderr and "arr.yml" in result.stderr

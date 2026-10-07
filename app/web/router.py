@@ -12,7 +12,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 import duckdb
 import jinja2
@@ -92,6 +92,7 @@ from app.services.package_overview import (
     resolve_simulate_preview_ctx,
 )
 from app.services.semantic_object_detail import SemanticObjectNotFound, build_semantic_object_detail
+from app.services.stack_resolver import UNDELIVERABLE_STATUSES
 from app.web import vocabulary
 from app.web.catalog_view import table_columns
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
@@ -126,6 +127,7 @@ from src.repositories import (
     users_repo,
 )
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
+from src.store_guardrails import review_marker
 from src.sync_state_key import fetch_sync_state_row_for_registry_row, sync_state_row_for_registry_row
 
 
@@ -260,9 +262,9 @@ templates.env.filters["humanbytes"] = _humanbytes
 # Knowledge-graph names and type labels, said the same way on the collection
 # page's Facts section and a file's graph card (TEAG-237): `client:northwind`
 # reads "Northwind", a `person` type counted twice reads "2 people".
-from app.web.file_graph_view import humanize_key as _graph_key_label  # noqa: E402
-from app.web.file_graph_view import humanize_slug as _graph_name  # noqa: E402
-from app.web.file_graph_view import plural_label as _graph_type_label  # noqa: E402
+from app.web.file_graph_view import humanize_key as _graph_key_label
+from app.web.file_graph_view import humanize_slug as _graph_name
+from app.web.file_graph_view import plural_label as _graph_type_label
 
 templates.env.filters["graph_name"] = _graph_name
 templates.env.filters["graph_type_label"] = _graph_type_label
@@ -292,6 +294,21 @@ def _expiry_date_input(value: object) -> str:
 
 
 templates.env.filters["expiry_date_input"] = _expiry_date_input
+
+
+def _utc_minute(value: "datetime | str | None") -> str:
+    if not value:
+        return ""
+    try:
+        dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    except ValueError:
+        return str(value)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+templates.env.filters["utc_minute"] = _utc_minute
 
 
 def _store_display_name(name: str | None) -> str:
@@ -455,6 +472,26 @@ def _agent_attention_count(user: dict | None) -> int:
         return 0
 
 
+def _notifications_nav_enabled(user: dict | None) -> bool:
+    if not user:
+        return False
+    from src.repositories import use_pg
+
+    return use_pg()
+
+
+def _notifications_unread_count(user: dict | None) -> int:
+    if not _notifications_nav_enabled(user):
+        return 0
+    try:
+        from src.repositories import notifications_inbox_repo
+
+        return int(notifications_inbox_repo().unread_count(user["id"]))
+    except Exception:
+        logger.warning("rail: notification unread count failed", exc_info=True)
+        return 0
+
+
 def _data_apps_nav_enabled() -> bool:
     """Whether the "Apps" primary-nav entry should render. Registered as a
     Jinja global (like `static_url` above) rather than threaded through
@@ -487,6 +524,12 @@ def _artifacts_nav_enabled() -> bool:
         return False
 
 
+def _chat_user_memory_nav_enabled(user: dict | None) -> bool:
+    from app.chat.user_memory import user_memory_page_visible
+
+    return user_memory_page_visible(user, resync=False)
+
+
 def _issue_reporting_available() -> bool:
     """Whether the "Report a problem" rail/user-menu entry and dialog should
     render.
@@ -509,6 +552,12 @@ def _issue_reporting_available() -> bool:
     except Exception:
         pg = False
     return bool(switch_value("issue_reports")) and pg
+
+
+def _artifacts_enabled() -> bool:
+    from app.instance_config import artifacts_config
+
+    return bool(artifacts_config().get("enabled"))
 
 
 def _support_tracker_categorizes() -> bool:
@@ -769,10 +818,12 @@ from app.web.admin_nav import (
     ADMIN_NAV_DOCS,
     ADMIN_NAV_HOME,
     ADMIN_NAV_SECTIONS,
+    attention_counts,
     resolve_active_href,
     resolve_active_section_key,
     resolve_home_active,
     resolve_section_tabs,
+    visible_sections,
 )
 from app.web.browse_destinations import DATA_PACKAGES, MARKETPLACE, MEMORY, Destination, section_owner
 
@@ -783,6 +834,35 @@ templates.env.globals["admin_nav_home"] = ADMIN_NAV_HOME
 templates.env.globals["admin_nav_active_href"] = resolve_active_href
 templates.env.globals["admin_nav_active_section_key"] = resolve_active_section_key
 templates.env.globals["admin_nav_home_active"] = resolve_home_active
+
+
+@jinja2.pass_context
+def _admin_nav_visible_sections(ctx) -> list[dict]:
+    return visible_sections(lambda flag: bool(ctx.get(flag)))
+
+
+templates.env.globals["admin_nav_visible_sections"] = _admin_nav_visible_sections
+
+
+@jinja2.pass_context
+def _admin_nav_attention(ctx) -> dict[str, int]:
+    try:
+        from app.services.admin_dashboard import resolve_waiting_decisions
+
+        resolved = ctx.get("needs_you")
+        if resolved is None:
+            resolved = resolve_waiting_decisions()
+        return attention_counts(
+            (urlsplit(item.signal.href).path, item.count)
+            for item in resolved
+            if item.signal is not None and not item.failed and item.severity == "action"
+        )
+    except Exception:
+        logger.warning("rail: admin attention counts unavailable", exc_info=True)
+        return {}
+
+
+templates.env.globals["admin_nav_attention"] = _admin_nav_attention
 # Tier two — the per-section tab strip (`_admin_tabs.html`). A global for the
 # same reason the rest are: the partial is included from a page's own content
 # block, so it must resolve regardless of which context builder that page uses.
@@ -793,7 +873,7 @@ templates.env.globals["admin_nav_tabs"] = resolve_section_tabs
 # navigation blanked out, so the parity comparison was between two different
 # chromes. Strips the prefix for the nav only — the URL the browser shows is
 # untouched.
-from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX, canonical_chrome_path
+from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX, canonical_chrome_path, is_legacy_mirror_path
 
 templates.env.globals["chrome_path"] = canonical_chrome_path
 
@@ -1842,6 +1922,11 @@ async def how_it_works_page(
     return templates.TemplateResponse(request, "how_it_works.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/connections/{{source_id}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/connections/{source_id}", response_class=HTMLResponse)
 async def connection_detail_page(
     source_id: str,
@@ -1932,6 +2017,11 @@ async def mcp_connect_page(
     return templates.TemplateResponse(request, "mcp_connect.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/me/connections",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/me/connections", response_class=HTMLResponse)
 async def me_connections_page(
     request: Request,
@@ -1946,34 +2036,24 @@ async def me_connections_page(
     vault-backed per-user secrets table — same card, a Connect/Disconnect
     button in place of the paste-field (template branches on
     ``s.auth_kind``)."""
-    from app.services.per_user_connections import connection_statuses
-    from src.repositories import mcp_sources_repo, mcp_user_oauth_tokens_repo
+    from app.services.per_user_connections import connect_banner, connection_statuses
 
     caller_is_admin = is_user_admin(user["id"], conn)
-    # The same assembly /agents/schedules reads to warn about a lapsed
-    # connection before a run hits it — see app/services/per_user_connections.
     sources = connection_statuses(user, is_admin=caller_is_admin)
-    from app.api.mcp_oauth_connect import CONNECT_ERROR_FALLBACK, CONNECT_ERROR_MESSAGES
+    from app.api.source_credentials import apply_source_banner, connection_cards
 
+    source_cards = connection_cards(user)
+    connected_param = request.query_params.get("connected") or ""
     error_code = request.query_params.get("connect_error") or ""
-    connected = request.query_params.get("connected") or ""
-    connected_name = ""
-    if connected:
-        if mcp_user_oauth_tokens_repo().get(connected, user["id"]) is None:
-            connected = ""
-        else:
-            src_row = mcp_sources_repo().get(connected)
-            # Show the human name, not a UUID (UX round on #1130).
-            connected_name = (src_row or {}).get("name") or connected
-    # `retry` names the source a failed connect can be retried against —
-    # rendered as a one-click "Try again" link. Validated against the cards
-    # the caller can actually authorize against, NOT merely the listed ones:
-    # since this page started showing a card for a stored-but-ungranted
-    # source, "listed" stopped implying "connectable", and retrying a
-    # not_granted failure would just fail again.
-    retry = request.query_params.get("retry") or ""
-    if not error_code or retry not in {s["id"] for s in sources if s["can_act"]}:
-        retry = ""
+    banner = connect_banner(
+        user,
+        sources,
+        is_admin=caller_is_admin,
+        connected=connected_param,
+        connect_error=error_code,
+        retry=request.query_params.get("retry") or "",
+    )
+    apply_source_banner(banner, source_cards, connected=connected_param, connect_error=error_code)
     ctx = _build_context(
         request,
         user=user,
@@ -1981,19 +2061,8 @@ async def me_connections_page(
         is_admin=caller_is_admin,
         connect_sources=sources,
         highlight_source=request.query_params.get("source") or "",
-        connected_source=connected,
-        connected_name=connected_name,
-        connect_error=CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else "",
-        # `retry` (the authorize URL) is useless for this one code — the
-        # authorize call would just 303 right back with the same error, since
-        # nothing about retrying changes whether a client is registered. An
-        # admin gets a link to the fix instead; a non-admin already has the
-        # fixed "contact your admin" message and no action of their own to
-        # take, so no link renders for them.
-        connect_error_admin_fix_source=(
-            retry if error_code == "client_registration_missing" and caller_is_admin else ""
-        ),
-        retry_source=retry if error_code != "client_registration_missing" else "",
+        source_cards=source_cards,
+        **banner,
     )
     return templates.TemplateResponse(request, "me_connections.html", ctx)
 
@@ -3516,8 +3585,45 @@ async def agents_page(
         # badge lands here, so this page has to show where the problem is).
         agent_attention_by_agent=attention_by_agent(user["id"]) if get_agent_profiles_enabled() else {},
         daily_spend_limit=_daily_spend_limit(request, user.get("email") or ""),
+        wallet_spending=_wallet_spending(user["id"]),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _wallet_spending(user_id: str) -> dict[str, Any] | None:
+    from app.switches import switch_value
+
+    if not switch_value("wallet"):
+        return None
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+    from src.wallet.limits import day_bounds, month_bounds
+    from src.wallet.units import atomic_to_usd
+
+    try:
+        repo = wallet_repo()
+        allowance = repo.get_allowance(user_id)
+        now = datetime.now(UTC)
+        day_start, day_end = day_bounds(now)
+        month_start, month_end = month_bounds(now)
+        today = repo.usage_for(funding_user_id=user_id, since=day_start, until=day_end)
+        month = repo.usage_for(funding_user_id=user_id, since=month_start, until=month_end)
+    except RequiresPostgresBackend:
+        return {"allowance": None, "available": False}
+    except Exception:
+        logger.warning("agents page: wallet allowance read failed for %s", user_id, exc_info=True)
+        return {"allowance": None, "available": True}
+    if allowance is None:
+        return {"allowance": None, "available": True}
+    return {
+        "available": True,
+        "allowance": {
+            "daily_usd": atomic_to_usd(allowance["daily_atomic"]),
+            "monthly_usd": atomic_to_usd(allowance["monthly_atomic"]),
+            "frozen": bool(allowance["frozen"]),
+            "spent_today_usd": atomic_to_usd(today.settled + today.outstanding),
+            "spent_month_usd": atomic_to_usd(month.settled + month.outstanding),
+        },
+    }
 
 
 def _daily_spend_limit(request: Request, email: str) -> dict[str, Any] | None:
@@ -3585,6 +3691,11 @@ def _connection_statuses_or_none(user: dict) -> list[dict] | None:
         return None
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/agents/schedules",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/agents/schedules", response_class=HTMLResponse)
 async def agents_activity_page(
     request: Request,
@@ -3603,6 +3714,16 @@ async def agents_activity_page(
     already the answer rather than a spinner over a fetch. Run history for one
     schedule loads on demand when a row is opened (`agent_schedules.js`), which
     is the only part that is worth a round trip.
+
+    A React build exists for this page (`web/src/routes/agents/schedules.tsx`)
+    but its `web/spa-routes.json` entry stays `spa: false`, so this Jinja
+    handler is still what answers `/agents/schedules` in production; the
+    `/_legacy` mirror above is the pre-flip parity target every other route in
+    the manifest already carries (`test_spa_role_parity.py` forces every
+    manifest entry to `spa: True` and diffs it against this same handler).
+    Redirect is an explicit 302, matching the SPA shell's own guard
+    (`GUARDS["agent_profiles"]`, `app/web/spa.py`) rather than
+    `RedirectResponse`'s 307 default, so the two twins' status codes agree.
     """
     if not get_agent_profiles_enabled():
         return RedirectResponse("/", status_code=302)
@@ -4855,6 +4976,11 @@ async def semantic_layer_object(
     return templates.TemplateResponse(request, "semantic_layer_object.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/catalog/p/{{slug}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/catalog/p/{slug}", response_class=HTMLResponse)
 async def catalog_package_detail(
     slug: str,
@@ -4962,6 +5088,7 @@ async def catalog_package_detail(
         tables=tables,
         effective_requirement="required" if effective_required else "available",
         in_stack=materialized,
+        deliverable=(pkg.get("status") or "prod") not in UNDELIVERABLE_STATUSES,
         total_size_bytes=total_size,
         total_size_display=_human_size(total_size) if total_size else None,
         badges=badges,
@@ -6400,6 +6527,16 @@ def _chat_return(request: Request) -> dict[str, str] | None:
     return {"href": f"/chat?session={quote(raw)}", "label": "Back to the conversation"}
 
 
+def _wallet_nav_enabled(user: dict | None) -> bool:
+    try:
+        from app.auth.access import wallet_page_visible
+
+        return wallet_page_visible(user)
+    except Exception:
+        logger.warning("wallet nav visibility could not be resolved", exc_info=True)
+        return False
+
+
 def _chrome_ctx(request: Request, user: dict | None) -> dict:
     """Single owner of every chrome-level template-context key (#996).
 
@@ -6500,10 +6637,12 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # each `/artifacts*` page route's own redirect-to-`/` when the
         # switch is off.
         "can_artifacts": _artifacts_nav_enabled(),
+        "can_wallet": _wallet_nav_enabled(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
         # DuckDB-backed instance shows no button rather than one that 501s.
         "can_report_issue": _issue_reporting_available(),
+        "can_user_memory": _chat_user_memory_nav_enabled(user),
         # "My agents" nav entry visibility — instance-level toggle, mirrors
         # can_studio (the hard gate lives on the /agents route + the API
         # routers, this only hides the entry point).
@@ -6517,6 +6656,8 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # (agent profiles off, `agent_runs` unavailable, or the read failing) —
         # a badge that cannot be trusted to be right is worse than none.
         "agent_attention_count": _agent_attention_count(user),
+        "can_notifications": _notifications_nav_enabled(user),
+        "notifications_unread_count": _notifications_unread_count(user),
         # MCP connector surface visibility (#1024), same reason as
         # can_agent_profiles above — set independently here so it survives on
         # every _chrome_ctx page too.
@@ -6581,6 +6722,11 @@ def _state_badge_class(state: str) -> str:
     return _STATE_BADGE_CLASS.get(state, "")
 
 
+@apps_web_router.get(
+    f"{LEGACY_MIRROR_PREFIX}/apps",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @apps_web_router.get("/apps", response_class=HTMLResponse)
 async def data_apps_list_page(
     request: Request,
@@ -6613,7 +6759,7 @@ async def data_apps_list_page(
     # explicit empty state instead (Devin review on this PR). Feature off →
     # same reasoning, page renders its explanatory note. 302, not 308
     # (layout/visibility flips must not be cached).
-    if enabled and get_ui_layout() == "rail":
+    if enabled and get_ui_layout() == "rail" and not is_legacy_mirror_path(request.url.path):
         from app.resource_types import ResourceType
 
         # Same grant-scoped visibility as the Library band (owner or explicit
@@ -6674,6 +6820,11 @@ async def data_apps_list_page(
     )
 
 
+@apps_web_router.get(
+    f"{LEGACY_MIRROR_PREFIX}/apps/detail/{{slug}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @apps_web_router.get("/apps/detail/{slug}", response_class=HTMLResponse)
 async def data_app_detail_page(
     slug: str,
@@ -6756,9 +6907,16 @@ async def me_artifact_watches_page(
     every artifact they watch, and a form for a new channel. A static shell —
     js/artifact_watch.js fetches everything from
     ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``."""
+    if not _artifacts_nav_enabled():
+        return RedirectResponse(url="/", status_code=302)
     return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/me/issues",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/me/issues", response_class=HTMLResponse)
 async def me_issues_page(
     request: Request,
@@ -6775,7 +6933,8 @@ async def me_issues_page(
     "Report a problem" button and dialog are: issue reports are a
     Postgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed
     instance redirects home rather than rendering a page that fetches a
-    501 on load.
+    501 on load. Also answers at ``/_legacy/me/issues`` — same mirror
+    pattern as ``admin_issues_page`` below.
     """
     if not _issue_reporting_available():
         return RedirectResponse("/", status_code=302)
@@ -6877,6 +7036,11 @@ async def admin_issues_page(
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/studio",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/studio", response_class=HTMLResponse)
 async def studio_index(
     request: Request,
@@ -6894,7 +7058,7 @@ async def studio_index(
     through to the dynamic domain matcher.
     """
     if not get_studio_enabled():
-        return RedirectResponse("/")
+        return RedirectResponse("/", status_code=302)
     return templates.TemplateResponse(
         request,
         "admin_studio_index.html",
@@ -8375,6 +8539,11 @@ async def documentation_api(
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/documentation",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/documentation", response_class=HTMLResponse)
 async def documentation_index(
     request: Request,
@@ -8530,8 +8699,10 @@ async def admin_mcp_builder_edit(
     connections, OAuth registration, classification, materialize); what moved
     here is the part the builder created, so it is edited where it was made.
     """
+    from app.api.mcp_policy import refuse_purchased_access_source
     from src.repositories import mcp_sources_repo
 
+    refuse_purchased_access_source(source_id, user_id=user.get("id"), surface="admin_mcp_builder_edit")
     if mcp_sources_repo().get(source_id) is None:
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
     ctx = _build_context(request, user=user)
@@ -9163,6 +9334,11 @@ async def admin_extraction_fleet_page(
     return templates.TemplateResponse(request, "admin_extraction.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/sync",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/sync", response_class=HTMLResponse)
 async def admin_sync_page(
     request: Request,
@@ -10769,6 +10945,11 @@ async def admin_semantic_layer_page(
 # feedback); this one manages WHERE it comes from — `semantic_source` rows of
 # any kind (git/upload/connection) and any registered adapter (native/
 # keboola_metastore/snowflake_semantic/databricks_metric_views).
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/semantic-sources",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/semantic-sources", response_class=HTMLResponse)
 async def admin_semantic_sources_page(
     request: Request,
@@ -10813,6 +10994,11 @@ async def admin_ontology_page(
     return templates.TemplateResponse(request, "ontology_builder.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/database",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/database", response_class=HTMLResponse)
 async def admin_database_page(
     request: Request,
@@ -10981,6 +11167,11 @@ def _shares_owned_by(owner_id: str) -> dict:
     }
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/agents",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/agents", response_class=HTMLResponse)
 def admin_agents_page(
     request: Request,
@@ -11232,6 +11423,11 @@ async def admin_grants_redirect(request: Request, user: dict = Depends(require_a
     return RedirectResponse(url=target, status_code=308)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/marketplaces",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/marketplaces", response_class=HTMLResponse)
 async def admin_marketplaces_page(
     request: Request,
@@ -11503,10 +11699,35 @@ async def admin_mcp_source_detail_page(
     user: dict = Depends(require_admin),
 ):
     """Detail page for a single MCP source — config, introspect, curation."""
-    ctx = _build_context(request, user=user, source_id=source_id)
+    from app.api.mcp_oauth_connect import CONNECT_ERROR_FALLBACK, CONNECT_ERROR_MESSAGES
+
+    error_code = request.query_params.get("connect_error") or ""
+    just_connected = False
+    if request.query_params.get("connected"):
+        from src.repositories import mcp_user_oauth_tokens_repo
+
+        just_connected = mcp_user_oauth_tokens_repo().get(source_id, user["id"]) is not None
+    if error_code == "client_registration_missing":
+        connect_error = "no OAuth client is registered for this source yet — register one below, then reconnect"
+    elif error_code == "public_url_unset":
+        connect_error = "no public URL is configured for this server — set one at /admin/server-config, then reconnect"
+    else:
+        connect_error = CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else ""
+    ctx = _build_context(
+        request,
+        user=user,
+        source_id=source_id,
+        connect_error=connect_error,
+        just_connected=just_connected,
+    )
     return templates.TemplateResponse(request, "admin_mcp_source_detail.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/mcp-tools/{{tool_id}}/grants",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/mcp-tools/{tool_id}/grants", response_class=HTMLResponse)
 async def admin_mcp_tool_grants_page(
     tool_id: str,
@@ -12132,6 +12353,7 @@ async def admin_store_submission_detail_page(
         delete_blocked_reason=delete_blocked_reason,
         sibling_submissions=sibling_submissions,
         guardrails_llm_ready=get_guardrails_enabled() and get_guardrails_llm_provider_ready(),
+        review_state=review_marker.review_state(sub),
     )
     return templates.TemplateResponse(request, "admin_store_submission_detail.html", ctx)
 
@@ -13186,6 +13408,10 @@ async def chat_page(
     from app.switches import switch_value
 
     ctx["chat_stream_block_sealing"] = bool(switch_value("chat_stream_block_sealing"))
+
+    from app.chat.user_memory import composer_state
+
+    ctx["chat_user_memory"] = composer_state(str(user["id"]))
     # The web-journey-metrics client instrumentation (#2951 phase 1): gated by
     # BOTH the kill switch and the app-state backend being Postgres, since
     # the ingest route and its storage are PG-only (A3) — on a DuckDB
@@ -14897,6 +15123,10 @@ def artifacts_handoff(
     if artifact is None or artifact.get("status") == "trashed":
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     if reader_level(user, artifact) is None:
+        from src.artifacts import access_requests as _access_requests
+
+        if _access_requests.request_eligible(artifact, user):
+            return RedirectResponse(url=f"/artifacts-access?share={quote(share, safe='')}", status_code=302)
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
 
     # The view-as ticket cookie is `SameSite=Strict`, so it never rides the
@@ -15202,7 +15432,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     from app.artifacts.access import require_person
     from app.auth.access import is_user_admin
     from app.services.library_sharing import share_group_ids_by_resource, visibility_from_group_ids
-    from src.artifacts.links import enqueue_index, snippet_html
+    from src.artifacts.links import enqueue_index, highlight_terms, snippet_html
     from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL
     from src.repositories import RequiresPostgresBackend
 
@@ -15282,6 +15512,10 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     for row in rows:
         escaped = snippet_html(row.get("search_snippet"))
         row["search_snippet"] = Markup(escaped) if escaped else None
+        if q and q.strip():
+            for field in ("title", "head_summary"):
+                marked = highlight_terms(row.get(field), q)
+                row[f"{field}_html"] = Markup(marked) if marked else None
 
     # The caller's tag cloud (the sidebar "folders"). Decorative next to the
     # list itself: a backend without the table renders the list untagged
@@ -15494,11 +15728,52 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
                     break
 
     design_systems = svc.design_systems.list()
+    from app.api.ui_previews import preview_enabled
+
+    preview_banner = preview_enabled("artifacts-list")
+    preview_url = "/artifacts-preview"
+    if preview_banner:
+        from urllib.parse import urlencode
+
+        carried = {"q": q, "view": "trash"} if status == "trashed" else {"q": q, "status": status, "view": view}
+        if watching and status != "trashed":
+            carried["view"] = "watching"
+        carried.update({"label": tag, "topic": keyword, "owner": owner})
+        qs = urlencode({k: v for k, v in carried.items() if v})
+        preview_url = f"/artifacts-preview?{qs}" if qs else preview_url
+    filters_preview_url = "/artifacts-filters"
+    if preview_banner:
+        carried_owner = None
+        if owner:
+            carried_owner = "You" if owner == str(user["id"]) else owner_label
+            if carried_owner == "Owner filter":
+                carried_owner = None
+        filters_carried = {
+            "view": view if view in ("mine", "shared", "instance") else None,
+            "status": status,
+            "q": q,
+            "tag": tag,
+            "topic": keyword,
+            "owner": carried_owner,
+            "watching": "1" if watching else None,
+            "live": "1" if live else None,
+        }
+        filters_qs = urlencode({k: v for k, v in filters_carried.items() if v})
+        filters_preview_url = f"/artifacts-filters?{filters_qs}" if filters_qs else filters_preview_url
+
+    from src.content_systems.resolve import list_available
+
+    viewer = _content_system_viewer(user)
+    content_systems = list_available(viewer, content_kind="structure", limit=_ALL_CONTENT_SYSTEMS)
+    writing_styles = list_available(viewer, content_kind="style", limit=_ALL_CONTENT_SYSTEMS)
     return templates.TemplateResponse(
         request,
         "artifacts.html",
         {
             **_chrome_ctx(request, user),
+            "preview_banner": preview_banner,
+            "preview_url": preview_url,
+            "filters_preview_url": filters_preview_url,
             "artifacts": artifacts,
             "groups": groups,
             "grouped": grouped,
@@ -15532,6 +15807,8 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             "list_url": _url,
             "design_systems": design_systems,
             "design_systems_count": len(design_systems),
+            "content_systems": content_systems,
+            "writing_styles": writing_styles,
             "default_visibility": cfg.get("default_visibility"),
             "external_access": cfg.get("external_access"),
             "host": cfg.get("host"),
@@ -15539,6 +15816,11 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/artifacts/design-systems",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/artifacts/design-systems", response_class=HTMLResponse)
 async def artifacts_design_systems_page(request: Request, user: dict = Depends(get_current_user)):
     """`/artifacts/design-systems` — the versioned token/component
@@ -15577,6 +15859,153 @@ async def artifacts_design_systems_page(request: Request, user: dict = Depends(g
             "host": cfg.get("host"),
             "is_page_admin": is_user_admin(human_id(user)),
             "missing_examples": missing_examples,
+            "content_systems_count": len(_content_system_cards(user)),
+        },
+    )
+
+
+_ALL_CONTENT_SYSTEMS = 1_000_000
+
+
+def _content_system_viewer(user: dict) -> str:
+    from app.artifacts.access import human_id
+    from src.artifacts.service import ArtifactsService
+
+    return ArtifactsService.content_system_viewer(user) or human_id(user)
+
+
+def _content_system_cards(user: dict) -> list[dict]:
+    from src.content_systems import resolve, starters
+
+    viewer = _content_system_viewer(user)
+    cards = []
+    for summary in resolve.list_available(viewer, limit=_ALL_CONTENT_SYSTEMS):
+        try:
+            found = resolve.resolve(summary["ref"], viewer)
+        except resolve.ContentSystemError:
+            continue
+        payload = found.payload
+        builtin = found.kind == "starter"
+        slug = found.ref.split("/", 1)[1].split("@", 1)[0] if builtin else None
+        example = starters.example_markdown(slug) if slug else None
+        example_title = next(
+            (line[2:].strip() for line in (example or "").splitlines() if line.startswith("# ")), None
+        )
+        is_style = found.content_kind == "style"
+        cards.append(
+            {
+                "ref": found.ref,
+                "link": slug or found.ref,
+                "example_title": example_title,
+                "title": found.title,
+                "builtin": builtin,
+                "content_kind": found.content_kind,
+                "purpose": payload["purpose"],
+                "when_to_use": payload.get("when_to_use"),
+                "when_not_to_use": payload.get("when_not_to_use"),
+                "sections": [] if is_style else payload["sections"],
+                "languages": payload.get("languages", []) if is_style else [],
+                "max_words_in_lists": payload.get("sentence", {}).get("max_words_in_lists") if is_style else None,
+                "max_words_in_paragraphs": (
+                    payload.get("sentence", {}).get("max_words_in_paragraphs") if is_style else None
+                ),
+                "max_sentences": payload.get("paragraph", {}).get("max_sentences") if is_style else None,
+            }
+        )
+    return cards
+
+
+@router.get("/artifacts/content-systems", response_class=HTMLResponse)
+async def artifacts_content_systems_page(request: Request, user: dict = Depends(get_current_user)):
+    from app.instance_config import artifacts_config
+
+    if not artifacts_config().get("enabled"):
+        return RedirectResponse(url="/", status_code=302)
+
+    from app.api.artifacts import _service
+
+    from app.api.content_system_examples import example_link_for, missing_example_slugs
+    from app.artifacts.access import human_id
+    from app.auth.access import is_user_admin
+
+    svc = _service()
+    cards = _content_system_cards(user)
+    for card in cards:
+        card["example_url"] = (
+            example_link_for(card["link"], user) if card["builtin"] and card["content_kind"] != "style" else None
+        )
+    is_admin = is_user_admin(human_id(user))
+    return templates.TemplateResponse(
+        request,
+        "artifacts_content_systems.html",
+        {
+            **_chrome_ctx(request, user),
+            "is_page_admin": is_admin,
+            "missing_examples": missing_example_slugs() if is_admin else [],
+            "content_systems": cards,
+            "document_types": [c for c in cards if c["content_kind"] != "style"],
+            "writing_styles": [c for c in cards if c["content_kind"] == "style"],
+            "content_systems_count": len(cards),
+            "design_systems_count": len(svc.design_systems.list()),
+        },
+    )
+
+
+@router.get("/artifacts/content-systems/{ref:path}", response_class=HTMLResponse)
+async def artifacts_content_system_detail_page(ref: str, request: Request, user: dict = Depends(get_current_user)):
+    from app.instance_config import artifacts_config
+
+    if not artifacts_config().get("enabled"):
+        return RedirectResponse(url="/", status_code=302)
+
+    from app.api.artifacts import _service
+    from src.content_systems import render, resolve, starters
+
+    svc = _service()
+    viewer = _content_system_viewer(user)
+    builtin_slug = None
+    try:
+        if "@" not in ref:
+            latest = next((s for s in starters.latest_versions() if s.slug == ref), None)
+            if latest is None:
+                raise resolve.ContentSystemNotFound(ref)
+            found = resolve.resolve(latest.ref, viewer)
+        else:
+            found = resolve.resolve(ref, viewer)
+    except resolve.ContentSystemError as exc:
+        raise HTTPException(status_code=404, detail="Content system not found") from exc
+    latest_ref = None
+    if found.kind == "starter":
+        builtin_slug = found.ref.split("/", 1)[1].split("@", 1)[0]
+        latest_ref = next((s.ref for s in starters.latest_versions() if s.slug == builtin_slug), None)
+    is_style = found.content_kind == "style"
+    show_example = builtin_slug is not None and latest_ref == found.ref and not is_style
+    from app.api.content_system_examples import example_link_for
+
+    example_url = example_link_for(builtin_slug, user) if show_example else None
+    showcase_url = example_link_for("showcase", user) if is_style and builtin_slug else None
+    showcase = starters.showcase_renditions().get(builtin_slug) if is_style and builtin_slug else None
+    return templates.TemplateResponse(
+        request,
+        "artifacts_content_system_detail.html",
+        {
+            **_chrome_ctx(request, user),
+            "cs": found.payload,
+            "is_style": is_style,
+            "showcase": showcase,
+            "precedence_rules": render.PRECEDENCE_RULES,
+            "ref": found.ref,
+            "title": found.title,
+            "builtin": found.kind == "starter",
+            "publisher": found.header.publisher,
+            "provenance": found.header.provenance,
+            "example": starters.example_markdown(builtin_slug) if show_example else None,
+            "example_url": example_url,
+            "showcase_url": f"{showcase_url}#style={builtin_slug}" if showcase_url else None,
+            "latest_ref": latest_ref if builtin_slug and latest_ref != found.ref else None,
+            "latest_link": builtin_slug,
+            "design_systems_count": len(svc.design_systems.list()),
+            "content_systems_count": len(_content_system_cards(user)),
         },
     )
 
@@ -15660,6 +16089,17 @@ def _reader_menu_items_context(pub: dict, brand: str) -> list[dict]:
             }
         )
     return items
+
+
+def _artifact_list_return(value: str | None) -> str:
+    if (
+        value
+        and (value == "/artifacts-filters" or value.startswith("/artifacts-filters?"))
+        and "\\" not in value
+        and "//" not in value
+    ):
+        return value
+    return "/artifacts"
 
 
 @router.get("/artifacts/{artifact_id}", response_class=HTMLResponse)
@@ -15901,6 +16341,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         "artifact_detail.html",
         {
             **_chrome_ctx(request, user),
+            "list_href": _artifact_list_return(request.query_params.get("return")),
             "pub": decorated,
             "decisions_card": decisions_card,
             "artifact_chat_switch": chat_switch,

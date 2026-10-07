@@ -94,6 +94,7 @@ def render_sandbox_workspace_prompt(
     conn: Optional[Any] = None,
     has_cli: bool = True,
     now: Optional[datetime] = None,
+    data_overview: bool = False,
 ) -> Optional[str]:
     """Render the analyst CLAUDE.md (admin Workspace Prompt override or shipped
     default), RBAC-filtered for this user — the same content ``agnes init``
@@ -145,7 +146,15 @@ def render_sandbox_workspace_prompt(
         # This is a chat sandbox — its filesystem is ephemeral and not the
         # analyst's own machine, so the rendered prompt must use the sandbox
         # wording (e.g. the Charts section's inline-SVG-only rule).
-        return render_claude_md(conn, user=u, server_url=effective_url, is_sandbox=True, has_cli=has_cli, now=now)
+        return render_claude_md(
+            conn,
+            user=u,
+            server_url=effective_url,
+            is_sandbox=True,
+            has_cli=has_cli,
+            data_overview=data_overview,
+            now=now,
+        )
     except Exception:
         logger.exception("render workspace prompt failed for %s", user_email)
         return None

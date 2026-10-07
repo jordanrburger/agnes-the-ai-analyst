@@ -251,6 +251,7 @@ _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
         # the resulting state rather than a bare confirmation. A bodyless
         # 204 cannot report that.
         "/api/library/{kind}/{item_id}/membership",
+        "/api/upload/sessions/{filename}",
     }
 )
 
@@ -331,6 +332,7 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         "/api/admin/initial-workspace",
         # Saved-view upsert — ON CONFLICT updates existing name rather than creating
         "/api/admin/observability/views",
+        "/api/admin/mcp-tools/{tool_id}/grants",
         # Skill contribution — admin web-form page POST that re-renders HTML (200)
         # and upserts the pasted skill into the contributed marketplace; not a
         # JSON resource create. GET on the same path renders the form.

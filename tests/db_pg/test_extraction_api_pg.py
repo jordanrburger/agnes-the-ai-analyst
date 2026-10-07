@@ -20,6 +20,7 @@ def _auth(token: str) -> dict:
 def _pg_client(tmp_path, monkeypatch, pg_engine):
     from tests.db_pg._parity_sweep_util import build_seeded_client
 
+    monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
     return build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
 
 

@@ -52,3 +52,12 @@
 @media (max-width: 640px) {
   .pd-decision-form__grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.pd-draft-sources { font-size: 13px; }
+.pd-draft-sources > summary { cursor: pointer; }
+.pd-thread { margin: 6px 0 8px 12px; padding-left: 10px; border-left: 2px solid var(--ds-border); display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+.pd-thread__quote { margin: 0; padding: 0 0 0 8px; border-left: 2px solid var(--ds-primary); color: var(--ds-text-muted); font-style: italic; }
+.pd-thread__body { white-space: pre-wrap; }
+.pd-decision-form__sourcerow { display: flex; flex-wrap: wrap; align-items: flex-start; column-gap: 8px; }
+.pd-decision-form__sourcerow .pd-decision-form__source { flex: 1 1 0; min-width: 0; }
+.pd-decision-form__sourcerow .pd-thread { flex-basis: 100%; }

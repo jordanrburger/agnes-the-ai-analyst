@@ -33,6 +33,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
+from app.api._display_name import DISPLAY_NAME_MAX_LEN, normalize_display_name
 from app.auth.dependencies import _get_db, get_current_user, require_session_token
 from src.repositories import audit_repo, usage_repo, users_repo
 
@@ -87,7 +88,11 @@ async def get_me(
     rail to learn whether Agents or News exist for this account.
     """
     from app.auth_context import build_auth_context
-    from app.instance_config import get_instance_brand, get_instance_id
+    from app.instance_config import (
+        get_instance_brand,
+        get_instance_brand_short,
+        get_instance_id,
+    )
     from app.services.journey import JOURNEY_STEP_KEYS
     from src.repositories import user_journey_repo
 
@@ -113,7 +118,7 @@ async def get_me(
         "admin_elevated": auth.admin_elevated,
         "credential": auth.credential,
         "features": auth.features,
-        "brand": {"name": get_instance_brand()},
+        "brand": {"name": get_instance_brand(), "short": get_instance_brand_short()},
         "instance": {"id": get_instance_id(), "web_url": _web_url(request)},
         "journey": {
             "started": completed > 0,
@@ -259,11 +264,13 @@ async def post_setup_code(
 # PATCH /api/me/display-name — self-service display name edit (issue #1036)
 # ---------------------------------------------------------------------------
 
-_DISPLAY_NAME_MAX_LEN = 120
-
 
 class DisplayNameRequest(BaseModel):
-    name: str = Field(..., max_length=_DISPLAY_NAME_MAX_LEN, description="New display name (max 120 chars).")
+    name: str = Field(
+        ...,
+        description="New display name (max 120 chars).",
+        json_schema_extra={"maxLength": DISPLAY_NAME_MAX_LEN},
+    )
 
 
 @router.patch("/display-name", status_code=status.HTTP_200_OK)
@@ -283,7 +290,7 @@ async def patch_display_name(
 
     Returns ``{"status": "ok", "name": "<new name>"}`` on success.
     """
-    stripped = body.name.strip()
+    stripped = normalize_display_name(body.name)
     users_repo().update_display_name(user["id"], stripped)
     audit_repo().log(
         user_id=user["id"],
@@ -460,3 +467,82 @@ async def get_external_identity(user: dict = Depends(get_current_user)):
         "linked_at": row["linked_at"],
         "last_login_at": row["last_login_at"],
     }
+
+
+class MyConnectionSource(BaseModel):
+    id: str
+    name: str
+    transport: str | None = None
+    connect_hint: str = ""
+    auth_kind: Literal["oauth", "secret"]
+    has_secret: bool
+    stored: bool
+    has_tools: bool
+    source_has_tools: bool
+    can_act: bool
+    updated_at: str | None = None
+    expires_at: str | None = None
+
+
+class MyConnectBanner(BaseModel):
+    connected_source: str
+    connected_name: str
+    connect_error: str
+    connect_error_admin_fix_source: str
+    retry_source: str
+
+
+class MySourceCredential(BaseModel):
+    connection: str
+    label: str
+    status: str
+    connected: bool
+    stored: bool
+    required: bool
+    display_key: str | None = None
+    updated_at: str | None = None
+
+
+class MyConnectionsResponse(BaseModel):
+    is_admin: bool
+    sources: list[MyConnectionSource]
+    source_credentials: list[MySourceCredential]
+    banner: MyConnectBanner
+
+
+@router.get("/connections", response_model=MyConnectionsResponse)
+async def get_my_connections(
+    connected: str = "",
+    connect_error: str = "",
+    retry: str = "",
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> MyConnectionsResponse:
+    """The caller's per-user MCP sources with their connection state, and the
+    banner a finished OAuth connect redirect carries (``connected``,
+    ``connect_error``, ``retry``). ``connect_error`` is a short code mapped to
+    fixed text; ``connected`` is honoured only when the caller holds an OAuth
+    connection for that source. ``source_credentials`` lists the caller's own
+    data-source accounts (BigQuery) with their connection state."""
+    from app.api.source_credentials import apply_source_banner, connection_cards
+    from app.auth.access import is_user_admin
+    from app.services.per_user_connections import connect_banner, connection_statuses
+
+    caller_is_admin = is_user_admin(user["id"], conn)
+    sources = connection_statuses(user, is_admin=caller_is_admin)
+    source_cards = connection_cards(user)
+    banner = connect_banner(
+        user,
+        sources,
+        is_admin=caller_is_admin,
+        connected=connected,
+        connect_error=connect_error,
+        retry=retry,
+    )
+    apply_source_banner(banner, source_cards, connected=connected, connect_error=connect_error)
+    return MyConnectionsResponse(
+        is_admin=caller_is_admin,
+        sources=[MyConnectionSource.model_validate(s) for s in sources],
+        source_credentials=[MySourceCredential.model_validate(c) for c in source_cards],
+        banner=MyConnectBanner(**banner),
+    )

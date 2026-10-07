@@ -89,11 +89,11 @@
 .obs-views-empty { padding: 12px 8px; color: var(--obs-muted); font-size: 13px; text-align: center; }
 
 /* KPI cards ------------------------------------------------------------ */
-.obs-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+.obs-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); gap: 12px; margin-bottom: 16px; }
 .obs-kpi {
   text-align: left; padding: 14px 16px; border: 1px solid var(--obs-border); border-radius: 8px;
   background: var(--obs-bg); cursor: pointer; transition: border-color 0.15s, background 0.15s;
-  display: flex; flex-direction: column; gap: 4px;
+  display: flex; flex-direction: column; gap: 4px; min-width: 0;
 }
 .obs-kpi:hover { border-color: var(--obs-link); background: var(--obs-soft); }
 .obs-kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--obs-muted); }

@@ -1,0 +1,241 @@
+{
+ "result": {
+  "content": [
+   {
+    "type": "text",
+    "text": "# Search results:\n- **Search query:** google maps\n- **Number of Actors found:** 2\n\n# Actors:\n\n## [Google Maps Scraper](https://apify.com/compass/crawler-google-places) (`compass/crawler-google-places`)\n- **URL:** https://apify.com/compass/crawler-google-places\n- **Description:** Extract data from thousands of Google Maps locations and businesses, including reviews, reviewer details, images, contact info, including full name, email, and job title, opening hours, prices & more. Export data, run via API, schedule and monitor runs, or integrate with other tools.\n- **[Pricing](https://apify.com/compass/crawler-google-places/pricing):** This Actor is paid per event:\n  - **Scraped place**: $0.003 per event\n  - **Add-on: Filter applied**: $0.001 per event\n  - **Add-on: Additional place details scraped**: $0.002 per event\n  - **Add-on: Company contacts enrichment**: $0.002 per event\n  - **Add-on: Business leads enrichment**: $0.005 per event\n  - **Add-on: Email verification**: $0.004 per event\n  - **Add-on: Social media profile enrichment**: $0.008 per event\n  - **Add-on: Review scraped**: $0.0005 per event\n  - **Add-on: Image scraped**: $0.0005 per event\n  - **Single Competitor AI Analysis**: $0.02 per event\n  - **Actor Start**: $0.00005 per event\nPrices shown are for BRONZE tier. Higher tiers may offer lower prices — use fetch-actor-details to see the full pricing table.\nEvent descriptions were omitted because this actor has many pricing events. Use fetch-actor-details for full pricing details.\n- **Stats:** 633,054 total users, 39,299 monthly users, 5158 bookmarks\n- **Rating:** 4.70 out of 5\n- **Developed by:** [compass](https://apify.com/compass) (Apify)\n- **Categories:** Lead Generation, Travel\n- **Input fields:** searchStringsArray?: array, locationQuery?: string, maxCrawledPlacesPerSearch?: integer, language?: string, categoryFilterWords?: array, searchMatching?: string, placeMinimumStars?: string, website?: string, skipClosedPlaces?: boolean, scrapePlaceDetailPage?: boolean, scrapeTableReservationProvider?: boolean, scrapeOrderOnline?: boolean, includeWebResults?: boolean, scrapeDirectories?: boolean, maxQuestions?: integer, scrapeContacts?: boolean, scrapeSocialMediaProfiles?: object, maximumLeadsEnrichmentRecords?: integer, leadsEnrichmentDepartments?: array, verifyLeadsEnrichmentEmails?: boolean ... (+19 more)\n\n## [Google Maps Reviews Scraper](https://apify.com/compass/Google-Maps-Reviews-Scraper) (`compass/Google-Maps-Reviews-Scraper`)\n- **URL:** https://apify.com/compass/Google-Maps-Reviews-Scraper\n- **Description:** Extract all reviews of Google Maps places using place URLs. Get review text, published date, response from owner, review URL, and reviewer's details. Download scraped data, run the scraper via API, schedule and monitor runs or integrate with other tools.\n- **[Pricing](https://apify.com/compass/Google-Maps-Reviews-Scraper/pricing):** This Actor is paid per event:\n  - **Scraped review**: Cost per individual review scraped. ($0.00045 per event)\n  - **Actor Start**: Charged when the Actor starts running. Number of events charged depends on Actor memory (one event per GB, minimum one event). ($0.00005 per event)\nPrices shown are for BRONZE tier. Higher tiers may offer lower prices — use fetch-actor-details to see the full pricing table.\n- **Stats:** 59,897 total users, 7,110 monthly users, 756 bookmarks\n- **Rating:** 4.85 out of 5\n- **Developed by:** [compass](https://apify.com/compass) (Apify)\n- **Categories:** Travel\n- **Input fields:** startUrls?: array, placeIds?: array, maxReviews?: integer, reviewsSort?: string, reviewsStartDate?: string, reviewsFilterString?: string, language?: string, reviewsOrigin?: string, personalData?: boolean\n\nIf you need more detailed information about any of these Actors, including their input\nschemas and usage instructions, use the fetch-actor-details tool with the\nspecific Actor name.\nIMPORTANT: You MUST always do a second search with broader, more generic keywords\n(e.g., just the platform name like \"TikTok\" instead of \"TikTok posts\") to make sure\nyou haven't missed a better Actor."
+   }
+  ],
+  "structuredContent": {
+   "actors": [
+    {
+     "title": "Google Maps Scraper",
+     "url": "https://apify.com/compass/crawler-google-places",
+     "id": "nwua9Gu5YrADL7ZDj",
+     "fullName": "compass/crawler-google-places",
+     "pictureUrl": "https://images.apifyusercontent.com/PsZ95ouLI8j01obb1T6dds6qvsPx8lI4Qy-ZnCKl-PY/rs:fill:76:76/cb:1/aHR0cHM6Ly9hcGlmeS1pbWFnZS11cGxvYWRzLXByb2QuczMudXMtZWFzdC0xLmFtYXpvbmF3cy5jb20vUjZIQ0ZZYVpOcWpRQTlaV3gtYWN0b3Itbnd1YTlHdTVZckFETDdaRGotUmV6UVBwdUMzQy1Hb29nbGVfTWFwc19TZWFyY2gucG5n.webp",
+     "developer": {
+      "username": "compass",
+      "isOfficialApify": true,
+      "url": "https://apify.com/compass"
+     },
+     "description": "Extract data from thousands of Google Maps locations and businesses, including reviews, reviewer details, images, contact info, including full name, email, and job title, opening hours, prices & more. Export data, run via API, schedule and monitor runs, or integrate with other tools.",
+     "categories": [
+      "Lead Generation",
+      "Travel"
+     ],
+     "pricing": {
+      "model": "PAY_PER_EVENT",
+      "events": [
+       {
+        "title": "Scraped place",
+        "priceUsd": 0.003
+       },
+       {
+        "title": "Add-on: Filter applied",
+        "priceUsd": 0.001
+       },
+       {
+        "title": "Add-on: Additional place details scraped",
+        "priceUsd": 0.002
+       },
+       {
+        "title": "Add-on: Company contacts enrichment",
+        "priceUsd": 0.002
+       },
+       {
+        "title": "Add-on: Business leads enrichment",
+        "priceUsd": 0.005
+       },
+       {
+        "title": "Add-on: Email verification",
+        "priceUsd": 0.004
+       },
+       {
+        "title": "Add-on: Social media profile enrichment",
+        "priceUsd": 0.008
+       },
+       {
+        "title": "Add-on: Review scraped",
+        "priceUsd": 0.0005
+       },
+       {
+        "title": "Add-on: Image scraped",
+        "priceUsd": 0.0005
+       },
+       {
+        "title": "Single Competitor AI Analysis",
+        "priceUsd": 0.02
+       },
+       {
+        "title": "Actor Start",
+        "priceUsd": 5e-05
+       }
+      ],
+      "eventDescriptionsOmitted": true,
+      "eventDescriptionsNote": "Event descriptions were omitted because this actor has many pricing events. Use fetch-actor-details for full pricing details.",
+      "pricingNote": "Prices shown are for BRONZE tier. Higher tiers may offer lower prices — use fetch-actor-details to see the full pricing table."
+     },
+     "stats": {
+      "totalUsers": 633054,
+      "monthlyUsers": 39299,
+      "bookmarks": 5158
+     },
+     "rating": {
+      "average": 4.7,
+      "count": 1817
+     },
+     "isDeprecated": false,
+     "inputFields": {
+      "type": "object",
+      "properties": {
+       "searchStringsArray": {
+        "type": "array"
+       },
+       "locationQuery": {
+        "type": "string"
+       },
+       "maxCrawledPlacesPerSearch": {
+        "type": "integer"
+       },
+       "language": {
+        "type": "string"
+       },
+       "categoryFilterWords": {
+        "type": "array"
+       },
+       "searchMatching": {
+        "type": "string"
+       },
+       "placeMinimumStars": {
+        "type": "string"
+       },
+       "website": {
+        "type": "string"
+       },
+       "skipClosedPlaces": {
+        "type": "boolean"
+       },
+       "scrapePlaceDetailPage": {
+        "type": "boolean"
+       },
+       "scrapeTableReservationProvider": {
+        "type": "boolean"
+       },
+       "scrapeOrderOnline": {
+        "type": "boolean"
+       },
+       "includeWebResults": {
+        "type": "boolean"
+       },
+       "scrapeDirectories": {
+        "type": "boolean"
+       },
+       "maxQuestions": {
+        "type": "integer"
+       },
+       "scrapeContacts": {
+        "type": "boolean"
+       },
+       "scrapeSocialMediaProfiles": {
+        "type": "object"
+       },
+       "maximumLeadsEnrichmentRecords": {
+        "type": "integer"
+       },
+       "leadsEnrichmentDepartments": {
+        "type": "array"
+       },
+       "verifyLeadsEnrichmentEmails": {
+        "type": "boolean"
+       }
+      }
+     },
+     "inputFieldsTruncated": true,
+     "inputFieldsTotalCount": 39
+    },
+    {
+     "title": "Google Maps Reviews Scraper",
+     "url": "https://apify.com/compass/Google-Maps-Reviews-Scraper",
+     "id": "Xb8osYTtOjlsgI6k9",
+     "fullName": "compass/Google-Maps-Reviews-Scraper",
+     "pictureUrl": "https://images.apifyusercontent.com/UH3iYjKerv4UxQLJXw8CKXWlmfOI3biiZMLIAdR4ZHs/rs:fill:76:76/cb:1/aHR0cHM6Ly9hcGlmeS1pbWFnZS11cGxvYWRzLXByb2QuczMuYW1hem9uYXdzLmNvbS9YYjhvc1lUdE9qbHNnSTZrOS9mNkwzdm1LaGd6aXVZYXljZi1Hb29nbGVfTWFwc19SZXZpZXdzX1NjcmFwZXIucG5n.webp",
+     "developer": {
+      "username": "compass",
+      "isOfficialApify": true,
+      "url": "https://apify.com/compass"
+     },
+     "description": "Extract all reviews of Google Maps places using place URLs. Get review text, published date, response from owner, review URL, and reviewer's details. Download scraped data, run the scraper via API, schedule and monitor runs or integrate with other tools.",
+     "categories": [
+      "Travel"
+     ],
+     "pricing": {
+      "model": "PAY_PER_EVENT",
+      "events": [
+       {
+        "title": "Scraped review",
+        "description": "Cost per individual review scraped.",
+        "priceUsd": 0.00045
+       },
+       {
+        "title": "Actor Start",
+        "description": "Charged when the Actor starts running. Number of events charged depends on Actor memory (one event per GB, minimum one event).",
+        "priceUsd": 5e-05
+       }
+      ],
+      "pricingNote": "Prices shown are for BRONZE tier. Higher tiers may offer lower prices — use fetch-actor-details to see the full pricing table."
+     },
+     "stats": {
+      "totalUsers": 59897,
+      "monthlyUsers": 7110,
+      "bookmarks": 756
+     },
+     "rating": {
+      "average": 4.85,
+      "count": 197
+     },
+     "isDeprecated": false,
+     "inputFields": {
+      "type": "object",
+      "properties": {
+       "startUrls": {
+        "type": "array"
+       },
+       "placeIds": {
+        "type": "array"
+       },
+       "maxReviews": {
+        "type": "integer"
+       },
+       "reviewsSort": {
+        "type": "string"
+       },
+       "reviewsStartDate": {
+        "type": "string"
+       },
+       "reviewsFilterString": {
+        "type": "string"
+       },
+       "language": {
+        "type": "string"
+       },
+       "reviewsOrigin": {
+        "type": "string"
+       },
+       "personalData": {
+        "type": "boolean"
+       }
+      }
+     }
+    }
+   ],
+   "query": "google maps",
+   "count": 2,
+   "userTier": "BRONZE",
+   "instructions": "If you need more detailed information about any of these Actors, including their input\nschemas and usage instructions, use the fetch-actor-details tool with the\nspecific Actor name.\nIMPORTANT: You MUST always do a second search with broader, more generic keywords\n(e.g., just the platform name like \"TikTok\" instead of \"TikTok posts\") to make sure\nyou haven't missed a better Actor."
+  },
+  "isError": false
+ },
+ "jsonrpc": "2.0",
+ "id": 3
+}

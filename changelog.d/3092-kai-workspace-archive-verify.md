@@ -1,0 +1,2 @@
+### Fixed
+- The embedded chat engine's workspace archive (`GET /api/kai/workspace`) is now read back before it is served. A damaged pack is rebuilt once, and a second failure answers `500 kai_workspace_invalid` instead of bytes the engine rejects with "Workspace payload is not a valid gzipped tar archive". Each served archive logs its size and a short SHA-256, so a future occurrence shows whether the defect was on the server or in transit (#3092).

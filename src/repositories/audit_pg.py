@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from src.audit_context import (
     apply_view_as_attribution,
@@ -104,6 +104,63 @@ _UNIFIED_UNION_SQL = """
 """
 
 
+def insert_audit_row(
+    conn: Connection,
+    *,
+    user_id: Optional[str],
+    action: str,
+    resource: Optional[str],
+    params: Optional[dict],
+    result: Optional[str] = None,
+    duration_ms: Optional[int] = None,
+    params_before: Optional[dict] = None,
+    client_ip: Optional[str] = None,
+    client_kind: Optional[str] = None,
+    correlation_id: Optional[str] = None,
+) -> str:
+    if duration_ms is None:
+        duration_ms = auto_duration_ms()
+    if client_ip is None:
+        client_ip = auto_client_ip()
+    if correlation_id is None:
+        correlation_id = auto_correlation_id()
+    if client_kind is None:
+        client_kind = auto_client_kind()
+    user_id, params = apply_view_as_attribution(user_id, params)
+    entry_id = str(uuid.uuid4())
+    conn.execute(
+        sa.text(
+            """
+            INSERT INTO audit_log
+              (id, timestamp, user_id, action, resource, params,
+               result, duration_ms, params_before, client_ip,
+               client_kind, correlation_id)
+            VALUES
+              (:id, :ts, :user_id, :action, :resource,
+               CAST(:params AS JSONB),
+               :result, :duration_ms,
+               CAST(:params_before AS JSONB),
+               :client_ip, :client_kind, :correlation_id)
+            """
+        ),
+        {
+            "id": entry_id,
+            "ts": datetime.now(timezone.utc),
+            "user_id": user_id,
+            "action": action,
+            "resource": resource,
+            "params": _json_param(params),
+            "result": result,
+            "duration_ms": duration_ms,
+            "params_before": _json_param(params_before),
+            "client_ip": client_ip,
+            "client_kind": client_kind,
+            "correlation_id": correlation_id,
+        },
+    )
+    return entry_id
+
+
 class AuditPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -133,50 +190,19 @@ class AuditPgRepository:
         Mirrors `src/repositories/audit.py::AuditRepository.log` exactly;
         keep both in lockstep.
         """
-        if duration_ms is None:
-            duration_ms = auto_duration_ms()
-        if client_ip is None:
-            client_ip = auto_client_ip()
-        if correlation_id is None:
-            correlation_id = auto_correlation_id()
-        if client_kind is None:
-            client_kind = auto_client_kind()
-        # Read-only view-as: the actor is the VIEWER, never the person whose
-        # surfaces they are looking at. Mirrors audit.py (DuckDB) verbatim —
-        # both call the one shared definition in src/audit_context.py.
-        user_id, params = apply_view_as_attribution(user_id, params)
-        entry_id = str(uuid.uuid4())
-        now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    """
-                    INSERT INTO audit_log
-                      (id, timestamp, user_id, action, resource, params,
-                       result, duration_ms, params_before, client_ip,
-                       client_kind, correlation_id)
-                    VALUES
-                      (:id, :ts, :user_id, :action, :resource,
-                       CAST(:params AS JSONB),
-                       :result, :duration_ms,
-                       CAST(:params_before AS JSONB),
-                       :client_ip, :client_kind, :correlation_id)
-                    """
-                ),
-                {
-                    "id": entry_id,
-                    "ts": now,
-                    "user_id": user_id,
-                    "action": action,
-                    "resource": resource,
-                    "params": _json_param(params),
-                    "result": result,
-                    "duration_ms": duration_ms,
-                    "params_before": _json_param(params_before),
-                    "client_ip": client_ip,
-                    "client_kind": client_kind,
-                    "correlation_id": correlation_id,
-                },
+            entry_id = insert_audit_row(
+                conn,
+                user_id=user_id,
+                action=action,
+                resource=resource,
+                params=params,
+                result=result,
+                duration_ms=duration_ms,
+                params_before=params_before,
+                client_ip=client_ip,
+                client_kind=client_kind,
+                correlation_id=correlation_id,
             )
         mark_audit_written()
         return entry_id

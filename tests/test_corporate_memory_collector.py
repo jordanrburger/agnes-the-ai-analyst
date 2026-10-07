@@ -820,6 +820,9 @@ class TestNotifyOnNewItems:
         _, payload = published[0]
         assert payload["kind"] == "corporate_memory_pending"
         assert payload["new_pending_count"] == 1
+        assert payload["title"] and payload["url"] == "/admin/corporate-memory"
+        assert payload["event_key"].startswith("corporate_memory_pending:")
+        assert published[0][1]["event_key"] == published[1][1]["event_key"]
 
     def test_notify_disabled_publishes_nothing(self, tmp_path, monkeypatch):
         stats, published = self._run(

@@ -83,25 +83,44 @@ The socket service has one field for "something is happening": `phase`,
 `null` or `{kind, tool?}`. `busy` is derived from it (`phase !== null`), and
 the former `processing` flag is a phase kind. The busy row's text is the
 phase label until tokens arrive, then the streamed text; during a `tool`
-phase the label ("Running *tool*…") stays visible as a muted status line
-under the streamed text, so a tool called after prose has streamed is still
-announced — streamed text is never hidden to make room for a label.
+or `tool_input` phase the label ("Running *tool*…") stays visible as a muted status line under the streamed text, so a tool
+called after prose has streamed is still announced — streamed text is never
+hidden to make room for a label.
 
 | kind | label | starts | ends |
 |---|---|---|---|
 | `resolving` | supplied by the page — `/agents`: "Saving configuration…", `/skills`: "Preparing the preview…" | `send()` calls `resolveSlug` | it resolves |
 | `opening` | "Opening a session…" | `POST /api/chat/sessions`, or the ticket POST on a reconnect | response |
-| `starting` | "Starting the agent…" | socket open | the first `ready` frame (sent by the manager once the sandbox has spawned or resumed) |
+| `starting` | "Getting the agent ready…" | socket open | `runner_ready`, an `activity` frame, or the first output (`token`, `tool_call`) — NOT `ready` |
 | `thinking` | "Thinking…" | `user_msg` sent — after `ready` on a fresh session, immediately on a reused one | first `token`, `assistant_message`, `done` or `error` |
+| `tool_input` | "Running *tool*…" | `activity` frame with `kind: "tool_input"` (the model is writing the call's arguments) | `tool_call`, the next token or the next `activity` frame |
 | `tool` | "Running *tool*…" | `tool_call` | `tool_result` or the next token |
 | `processing` | (busy row stays) | `assistant_message` while the page post-processes the reply | the page is done |
 
 - The `resolving` label belongs to the page because only the page knows
   what `resolveSlug` does (`/skills` does not save; a template preview POSTs a
   scratch agent). Protocol phases and their labels live in the service.
-- `ready` ends `starting` and nothing else. The manager broadcasts `ready`
-  again after a mid-turn re-spawn; that must not regress a `tool` phase to
-  `thinking`.
+- `ready` does not end `starting`: it is socket readiness, not a turn
+  phase. On kai-agent the turn's own `activity starting` lands right after it,
+  and letting `ready` move the phase flipped the label to "Thinking…" and back
+  within a few milliseconds. The manager broadcasts `ready` again after a
+  mid-turn re-spawn; that must not regress a `tool` phase to `thinking`
+  either. Its one effect on the phase is on an idle pane: a seat reporting
+  `turn_in_flight` paints the working state.
+- On the docker provider a reconnected warm session sends no `runner_ready`,
+  so the pane may show "Getting the agent ready…" until the turn's first output.
+  Accepted.
+- An `activity` frame sets the phase to its `kind` one to one: `starting`,
+  `thinking` or `tool_input` (with `tool`). The kai-agent provider sends one
+  per phase on every turn, so on that provider `starting` and `thinking` are
+  also set by `activity` frames: `starting` while the engine prepares the turn
+  (the sandbox boot on a cold session), `thinking` once the engine hands the
+  turn to the agent.
+- The providers differ here. The docker provider's runner sends
+  `runner_ready` once it booted and no `activity` frames. The kai-agent provider
+  has no Agnes-side runner, so it sends no `runner_ready`; its `activity` frames
+  are what moves the phase. The `tool_input` label uses the `tool` phase's verb,
+  so the pane and `/chat` say the same thing while a call is being written.
 - After 8 s in one phase the busy row reveals "still working — the first
   start on an instance is the slow one". The reveal is a CSS animation delay
   on the row, which is rebuilt on each phase change, so no timer exists.
@@ -368,7 +387,7 @@ test shows that:
    it updates the row without losing the caret; clearing it shows the empty
    state.
 2. Send `doc`: the user's row appears at once; the busy row walks
-   "Saving configuration…" → "Opening a session…" → "Starting the agent…" →
+   "Saving configuration…" → "Opening a session…" → "Getting the agent ready…" →
    "Thinking…" → streamed markdown; the final reply renders headings, lists,
    a table and code as HTML. (The manager's `ready` is engine-independent,
    so the `starting` → `thinking` step is visible on the stub.)

@@ -41,6 +41,7 @@ import socket as _socket
 import tarfile
 import tempfile
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
@@ -81,6 +82,18 @@ _READ_SPOOL_RAM_BYTES = 8 * 1024 * 1024
 #: When it fills, the reader blocks — kernel socket buffers then throttle the
 #: container's stdout exactly like the pre-thread design did.
 _STREAM_QUEUE_MAX = 1024
+
+#: A ``stream=1`` attach on a container that is not running never ends by
+#: itself: Docker replays the logs, then holds the connection open waiting for
+#: the container's *next* start. The exit watcher polls the container this
+#: often, and once it is stopped waits for the reader to go quiet for
+#: ``_EXIT_DRAIN_IDLE_SECONDS`` so the
+#: replayed output is delivered before the socket is shut down. A reader
+#: blocked on a full queue (a slow consumer) counts as busy, not idle, and the
+#: wait needs no hard cap: a stopped container's replay is finite and a
+#: dropped client sets ``stop``.
+_EXIT_POLL_SECONDS = 5.0
+_EXIT_DRAIN_IDLE_SECONDS = 1.0
 
 
 def _api():
@@ -511,6 +524,13 @@ async def sandbox_stream(
 
     Reader errors end the stream (the response has already started, so there
     is no status code left to change).
+
+    The stream also ends when the container stops. Docker keeps a ``stream=1``
+    attach open on a stopped container, so a sandbox that died before (or
+    while) the gateway attached would otherwise leave the response — and the
+    gateway's ``wait()`` behind it — hanging forever. A watcher thread polls
+    the container and shuts the socket down once it has stopped and the reader
+    has drained what Docker replayed.
     """
     # Token + name checks are pure computation and stay inline; everything
     # that talks to the daemon (client handshake, container lookup, the
@@ -529,14 +549,17 @@ async def sandbox_stream(
         # unblock the reader thread with a shutdown(). Frames are read
         # through the connection's BufferedReader, never the raw socket —
         # see _attach_buffered_reader for why raw reads lose replayed frames.
-        return container.attach_socket(params={"stdout": 1, "stderr": 1, "stream": 1, "logs": 1 if replay else 0})
+        return container, container.attach_socket(
+            params={"stdout": 1, "stderr": 1, "stream": 1, "logs": 1 if replay else 0}
+        )
 
-    sock = await asyncio.to_thread(_open_attach)
+    container, sock = await asyncio.to_thread(_open_attach)
     fp = _attach_buffered_reader(sock)
 
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=_STREAM_QUEUE_MAX)
     stop = threading.Event()
+    last_frame = [time.monotonic()]
 
     def _enqueue(item: str | None) -> bool:
         """Backpressured put from the reader thread, abortable via ``stop``."""
@@ -549,6 +572,8 @@ async def sandbox_stream(
                 if stop.is_set():
                     fut.cancel()
                     return False
+                # Blocked on a full queue = frames pending delivery, i.e. busy.
+                last_frame[0] = time.monotonic()
             except Exception:
                 return False
 
@@ -570,8 +595,10 @@ async def sandbox_stream(
             for stream_id, payload in _demuxed_frames(read):
                 stream_name = "stderr" if stream_id == 2 else "stdout"
                 line = json.dumps({"stream": stream_name, "data": base64.b64encode(payload).decode()}) + "\n"
+                last_frame[0] = time.monotonic()
                 if not _enqueue(line):
                     return
+                last_frame[0] = time.monotonic()
         except Exception:  # noqa: BLE001, S110 — container gone / daemon blip ends the stream
             pass
         finally:
@@ -581,7 +608,31 @@ async def sandbox_stream(
                 if not stop.is_set():
                     _enqueue(None)
 
+    def _container_stopped() -> bool:
+        try:
+            container.reload()
+        except Exception as exc:  # noqa: BLE001 — a daemon blip must not end a live stream
+            return type(exc).__name__ == "NotFound"  # removed = gone for good
+        return _state(container) == "stopped"
+
+    def _watch_exit() -> None:
+        # First check right away: the case this exists for is a container that
+        # is already stopped at attach time.
+        while not stop.is_set():
+            if not _container_stopped():
+                stop.wait(_EXIT_POLL_SECONDS)
+                continue
+            detected = time.monotonic()
+            while not stop.is_set():
+                if time.monotonic() - max(last_frame[0], detected) >= _EXIT_DRAIN_IDLE_SECONDS:
+                    break
+                stop.wait(0.1)
+            if not stop.is_set():
+                _shutdown_attach_socket(sock)
+            return
+
     threading.Thread(target=_read_frames, name=f"chatsbx-attach-{name}", daemon=True).start()
+    threading.Thread(target=_watch_exit, name=f"chatsbx-exitwatch-{name}", daemon=True).start()
 
     async def _frames():
         try:

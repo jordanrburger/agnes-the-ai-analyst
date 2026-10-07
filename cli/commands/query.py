@@ -10,7 +10,16 @@ from typing import Optional
 
 import typer
 
-from cli.query_hints import missing_table, remote_table_hint, row_scope_note
+from cli.lib.query_scope import (
+    LocalDbMissing,
+    LocalTableMiss,
+    classify_local_failure,
+    decide_scope,
+    no_local_data_note,
+    table_miss_note,
+)
+from cli.profile import WorkspaceProfileMismatch
+from cli.query_hints import refuse_profile_mismatch, remote_table_hint, row_scope_note
 
 # Default TTL for auto-snapshots created by the --auto-snapshot fallback
 # (#616). Reused if still fresh, rebuilt once elapsed.
@@ -19,19 +28,8 @@ _AUTO_SNAPSHOT_TTL = "24h"
 _VALID_SCOPES = ("auto", "local", "server")
 
 
-class _LocalDbMissing(Exception):
-    """Raised by `_run_local` when there's no local DuckDB file yet."""
-
-
-class _LocalTableMiss(Exception):
-    """Raised by `_run_local` when the query failed on an unresolvable
-    table name that might be a `query_mode='remote'` or `server_only`
-    table (i.e. DuckDB's "Table with name X does not exist")."""
-
-    def __init__(self, table: str, original: Exception):
-        super().__init__(str(original))
-        self.table = table
-        self.original = original
+_LocalDbMissing = LocalDbMissing
+_LocalTableMiss = LocalTableMiss
 
 
 def query_command(
@@ -179,11 +177,9 @@ def _run_local(sql: str, fmt: str, limit: int):
     from src.audit_helpers import hash_args
 
     local_dir = resolve_data_workspace()
-    if local_dir is None:
+    if decide_scope(sql, local_dir)[0] == "server":
         raise _LocalDbMissing()
     db_path = local_dir / "user" / "duckdb" / "analytics.duckdb"
-    if not db_path.exists():
-        raise _LocalDbMissing()
 
     conn = _open_duckdb(str(db_path), read_only=True)
     t0 = time.perf_counter()
@@ -218,9 +214,9 @@ def _run_local(sql: str, fmt: str, limit: int):
         # verify against the remote registry here (this command is
         # offline-friendly), so callers treat the match as conditional
         # ("might be") — safe even when the name was just a typo.
-        table = missing_table(str(e))
-        if table:
-            raise _LocalTableMiss(table, e) from e
+        miss = classify_local_failure(e)
+        if miss is not None:
+            raise miss from e
         raise
     finally:
         conn.close()
@@ -231,6 +227,8 @@ def _query_local(sql: str, fmt: str, limit: int):
     today's guidance messages on failure, with no server-side fallback."""
     try:
         _run_local(sql, fmt, limit)
+    except WorkspaceProfileMismatch as exc:
+        refuse_profile_mismatch(exc, 'query --remote "<SQL>"')
     except _LocalDbMissing:
         # No local data yet. Lead with `--remote` (runs server-side, no
         # download) — the right path in a constrained sandbox where a full
@@ -261,14 +259,13 @@ def _query_auto(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False):
     local failure fails exactly like `--scope local` — no fallback."""
     try:
         _run_local(sql, fmt, limit)
+    except WorkspaceProfileMismatch as exc:
+        refuse_profile_mismatch(exc, 'query --remote "<SQL>"')
     except _LocalDbMissing:
-        typer.echo("[scope] no local data yet — running server-side", err=True)
+        typer.echo(no_local_data_note(), err=True)
         _query_remote(sql, fmt, limit, auto_snapshot=auto_snapshot)
     except _LocalTableMiss as miss:
-        typer.echo(
-            f"[scope] '{miss.table}' not found locally — running server-side",
-            err=True,
-        )
+        typer.echo(table_miss_note(miss.table), err=True)
         _query_remote(sql, fmt, limit, auto_snapshot=auto_snapshot)
     except Exception as e:
         typer.echo(f"Query error: {e}", err=True)
@@ -322,6 +319,13 @@ def _snapshot_is_fresh(snapshot_id: str) -> bool:
     return exp > datetime.now(timezone.utc)
 
 
+_AUTO_SNAPSHOT_LOCAL_COPY_HINT = (
+    "Results from this source are never stored on your machine, so --auto-snapshot cannot help. "
+    "Rerun without --auto-snapshot and narrow the query (filter, aggregate or select fewer columns) "
+    "to fit the scan cap."
+)
+
+
 def _create_auto_snapshot(*, view_target, snapshot_id, ttl):
     """Materialize the over-cap VIEW's raw data as a local snapshot via
     the `snapshot create --from-query` path (#616).
@@ -352,6 +356,7 @@ def _create_auto_snapshot(*, view_target, snapshot_id, ttl):
         ttl=ttl,
         force=True,
         quiet=True,
+        refusal_hints={"local_copy_forbidden": _AUTO_SNAPSHOT_LOCAL_COPY_HINT},
     )
 
 
@@ -473,10 +478,11 @@ def _query_remote(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False
     if data.get("bytes_scanned") is not None:
         from cli.commands.snapshot import _format_size
 
-        typer.echo(
-            f"BigQuery scanned ~{_format_size(data['bytes_scanned'])} (dry-run estimate)",
-            err=True,
-        )
+        size = _format_size(data["bytes_scanned"])
+        if data.get("bytes_scanned_basis") == "job":
+            typer.echo(f"BigQuery reported {size} scanned", err=True)
+        else:
+            typer.echo(f"BigQuery scanned ~{size} (dry-run estimate)", err=True)
 
 
 def _output(columns: list, rows: list, fmt: str):

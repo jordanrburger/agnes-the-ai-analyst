@@ -127,7 +127,7 @@ agnes admin mcp source add mock-crm \
 agnes admin mcp source list
 ```
 
-(Web UI equivalent: `/admin/mcp-sources` → "Add MCP source".)
+(Web UI equivalent: `/admin/mcp-sources` → "Connect an MCP server".)
 
 **4. Inspect what the upstream offers and what the classifier suggests:**
 

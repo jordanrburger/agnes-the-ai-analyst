@@ -41,6 +41,20 @@
   ];
 
   var mount = null, draft = null, groups = null, groupsErr = false;
+  var backTarget = (function () {
+    var fallback = { href: '/library', label: 'Library' };
+    var ref = document.referrer;
+    if (!ref) return fallback;
+    try {
+      var url = new URL(ref);
+      if (url.origin !== window.location.origin) return fallback;
+      if (url.pathname === window.location.pathname) return fallback;
+      if (url.pathname === '/library') return fallback;
+      return { href: url.pathname + url.search, label: 'Back' };
+    } catch (e) {
+      return fallback;
+    }
+  })();
   var conv = [], convBusy = false, convErr = null, convDraft = '';
   /* STARTERS. This builder used to show the model's follow-up suggestions
      instead — "It needs a bearer token", against a source already half
@@ -137,6 +151,25 @@
   }
 
   /* ── Server calls ──────────────────────────────────────────────────── */
+
+  var CHECK_REASONS = [
+    [/\b401\b|unauthori[sz]ed/i, 'The server rejected the credentials (401 Unauthorized).'],
+    [/\b403\b|forbidden/i, 'The server refused access (403 Forbidden).'],
+    [/\b404\b|not found/i, 'The server has nothing at that address (404 Not Found). Check the URL.'],
+    [/nodename nor servname|name or service not known|getaddrinfo|temporary failure in name resolution/i,
+      'That host name does not resolve. Check the URL for typos.'],
+    [/ConnectError|connection refused|ConnectTimeout|timed out/i,
+      'Could not reach the server. Check the URL and that the server is running.'],
+  ];
+
+  function checkFailure(raw) {
+    if (!raw) return 'Could not reach the server.';
+    var detail = String(raw).replace(/^introspect_failed:\s*/, '');
+    for (var i = 0; i < CHECK_REASONS.length; i++) {
+      if (CHECK_REASONS[i][0].test(detail)) return CHECK_REASONS[i][1] + ' (' + detail + ')';
+    }
+    return detail;
+  }
 
   function readJson(r) {
     return r.json().catch(function () { return {}; }).then(function (j) {
@@ -477,7 +510,7 @@
           draft.name = toIdentifier(String(draft.url).replace(/^https?:\/\//, '').split('/')[0]);
         }
       })
-      .catch(function (e) { checkErr = e.message || 'Could not reach the server.'; })
+      .catch(function (e) { checkErr = checkFailure(e.message); })
       .then(function () { checking = false; render(); });
   }
 
@@ -1273,7 +1306,7 @@
     window.BuilderShell.keepCfgScroll('mcp-steps', function () {
     mount.innerHTML =
       window.BuilderShell.head({
-        backLabel: 'Library',
+        backLabel: backTarget.label,
         title: editing ? (draft.name || 'MCP source') : (draft.name || 'New MCP source'),
         titleHtml: editing
           ? '<h2 id="mcp-title">' + esc(draft.name || 'MCP source') +
@@ -1362,7 +1395,7 @@
         /* Pre-fills, never sends — same as every other builder. */
         convDraft = BuilderShell.prefillComposer(mount, 'create', t.getAttribute('data-ag-chip'));
       }
-      else if (t.hasAttribute('data-ag-back')) { window.location.href = '/library'; }
+      else if (t.hasAttribute('data-ag-back')) { window.location.href = backTarget.href; }
       else if (panel().handle(t)) { /* the apps panel owns its own targets */ }
       else if (t.id === 'mcp-save') { save(); }
       else if (t.id === 'mcp-done') { done(); }

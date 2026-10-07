@@ -496,6 +496,12 @@ class TestAdminOverride:
             "app.api.store.get_guardrails_llm_provider_ready",
             lambda: True,
         )
+        from src.store_guardrails import review_marker
+
+        monkeypatch.setattr(
+            "app.api.store.run_llm_review",
+            lambda submission_id, **kw: review_marker.clear(submission_id, kw.get("review_token")),
+        )
 
         # Build a v2 zip inline (slightly different body so the hash diverges).
         import io as _io
@@ -1164,6 +1170,11 @@ class TestSubmitterNotifications:
         assert payload["submission_id"] == sid
         assert payload["name"] == "notify-me"
         assert payload["note"] == "false positive — internal-only constants"
+        assert payload["title"] == "An admin approved “notify-me”"
+        assert payload["event_key"] == f"store_submission:{sid}:overridden"
+        assert payload["target_type"] == "store_submission" and payload["target_id"] == sid
+        assert payload["url"].startswith("/marketplace/flea/")
+        assert "false positive" not in payload["title"]
 
     def test_delete_notifies_submitter(self, web_client, monkeypatch):
         from src.repositories.store_entities import StoreEntitiesRepository
@@ -1216,6 +1227,9 @@ class TestSubmitterNotifications:
         assert user == user_id
         assert payload["decision"] == "deleted"
         assert payload["name"] == "deleted-thing"
+        assert payload["title"] == "An admin removed “deleted-thing”"
+        assert payload["url"] is None
+        assert payload["event_key"] == f"store_submission:{sid}:deleted"
 
     def test_override_notification_failure_does_not_break_endpoint(self, web_client, monkeypatch):
         """A broken notification channel must never fail the admin action —
@@ -1461,6 +1475,33 @@ class TestAdminDetailPage:
         body = r.text
         assert ids[0] in body
         assert "Back to all submissions" in body
+
+    @pytest.mark.parametrize("provider_ready", [False, True])
+    def test_a_held_review_offers_retry_and_an_in_flight_one_does_not(self, web_client, monkeypatch, provider_ready):
+        from app.coordination import reset_coordination_for_tests
+        from src.store_guardrails import review_marker
+
+        monkeypatch.setenv("AGNES_COORDINATION_BACKEND", "memory")
+        reset_coordination_for_tests()
+        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: provider_ready)
+        u, _ = _create_user(web_client, "held@x.com")
+        _, sub_id = _seed_quarantined_entity(u, "held@x.com", skill_name="heldrow", status="pending_llm")
+        _, admin_cookies = _create_admin(web_client)
+
+        held = web_client.get(f"/admin/store/submissions/{sub_id}", cookies=admin_cookies)
+        assert held.status_code == 200, held.text
+        assert 'data-action="retry"' in held.text
+        assert 'data-action="override"' in held.text
+        assert "Waiting for admin action" in held.text
+
+        assert review_marker.mark_scheduled(sub_id)
+        running = web_client.get(f"/admin/store/submissions/{sub_id}", cookies=admin_cookies)
+        assert running.status_code == 200, running.text
+        assert 'data-action="retry"' not in running.text
+        assert 'data-action="override"' not in running.text
+        assert "Review in progress" in running.text
+        reset_coordination_for_tests()
 
     def test_detail_404_on_missing(self, web_client):
         _, admin_cookies = _create_admin(web_client)
@@ -4316,7 +4357,6 @@ class TestOverrideTooltipPointsAtWhereTheButtonActuallyLives:
 
 
 class TestStoreSubmissionsResponseModelMatchesTodaysPayload:
-
     def test_full_row_validates_against_the_typed_response_model(self, web_client):
         from app.api.admin import StoreSubmissionsListResponse
         from src.repositories.store_entities import StoreEntitiesRepository

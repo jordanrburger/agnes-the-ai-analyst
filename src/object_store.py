@@ -32,6 +32,7 @@ import hashlib
 import logging
 import threading
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -103,11 +104,17 @@ _BOTO3_MISSING_MSG = (
 )
 
 
+class PresignNotSupported(RuntimeError):
+    pass
+
+
 class ObjectStore(Protocol):
     """Seam every object-store backend implements — currently only
     :class:`S3ObjectStore`, but keeping this a ``Protocol`` (rather than an
     ABC every caller imports) means WF-2/WF-3/WF-4 depend on the method
     shapes, not a concrete class."""
+
+    can_presign: bool
 
     def presign_get(self, key: str, ttl_s: int = 900) -> str:
         """Return a short-TTL presigned GET URL for *key*."""
@@ -175,6 +182,8 @@ class ObjectStore(Protocol):
         it in memory. Raises ``KeyError(key)`` when the object is absent."""
         ...
 
+    def last_modified(self, key: str) -> datetime | None: ...
+
 
 def _normalize_key(prefix: str, key: str) -> str:
     """Join *prefix* and *key* with exactly one ``/`` between segments,
@@ -193,6 +202,8 @@ class S3ObjectStore:
     SeaweedFS, or any other managed bucket that speaks the S3 API.
     """
 
+    can_presign = True
+
     def __init__(
         self,
         *,
@@ -202,11 +213,12 @@ class S3ObjectStore:
         region: str | None = None,
         access_key: str | None = None,
         secret_key: str | None = None,
+        timeout_s: float | None = None,
     ) -> None:
         if boto3 is None:
             raise RuntimeError(_BOTO3_MISSING_MSG)
         self.bucket = bucket
-        self.prefix = prefix.strip("/")
+        self.prefix = _normalize_key(prefix, "")
 
         client_kwargs: dict = {}
         if endpoint_url:
@@ -237,6 +249,11 @@ class S3ObjectStore:
         client_kwargs["config"] = (
             existing_config.merge(checksum_config) if existing_config is not None else checksum_config
         )
+
+        if timeout_s is not None:
+            client_kwargs["config"] = client_kwargs["config"].merge(
+                _timeout_config(timeout_s)
+            )
 
         self._client = boto3.client("s3", **client_kwargs)
 
@@ -331,7 +348,7 @@ class S3ObjectStore:
 
     def list_keys(self, prefix: str) -> Iterator[str]:
         full = self._key(prefix)
-        if prefix.endswith("/") and not full.endswith("/"):
+        if (prefix.endswith("/") or not prefix.strip("/")) and full and not full.endswith("/"):
             full += "/"
         paginator = self._client.get_paginator("list_objects_v2")
         for page in paginator.paginate(Bucket=self.bucket, Prefix=full):
@@ -347,9 +364,39 @@ class S3ObjectStore:
                 raise KeyError(key) from exc
             raise
         body = resp["Body"]
-        for chunk in body.iter_chunks(chunk_size):
-            if chunk:
-                yield chunk
+        try:
+            for chunk in body.iter_chunks(chunk_size):
+                if chunk:
+                    yield chunk
+        finally:
+            close = getattr(body, "close", None)
+            if callable(close):
+                with contextlib.suppress(Exception):
+                    close()
+
+    def last_modified(self, key: str) -> datetime | None:
+        try:
+            response = self._client.head_object(Bucket=self.bucket, Key=self._key(key))
+        except Exception as exc:
+            if _is_not_found(exc):
+                return None
+            raise
+        value = response.get("LastModified")
+        if not isinstance(value, datetime):
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
+
+
+def _timeout_config(timeout_s: float) -> Config:
+    from botocore.config import Config as _Config
+
+    return _Config(
+        connect_timeout=timeout_s,
+        read_timeout=timeout_s,
+        retries={"max_attempts": 1},
+    )
 
 
 def _no_flexible_checksums_config() -> Config:

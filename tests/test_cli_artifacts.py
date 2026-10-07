@@ -318,3 +318,59 @@ def test_install_script_still_refuses_an_injected_version(monkeypatch):
     client = TestClient(app, base_url="https://agnes.example.com")
     body = client.get("/cli/install.sh", headers={"host": "agnes.example.com"}).text
     assert "rm -rf /" not in body
+
+
+def _run_install(tmp_path, profile_value):
+    import subprocess
+    import sys
+
+    if sys.platform.startswith("win"):
+        import pytest
+
+        pytest.skip("bash installer test is POSIX-only")
+    script_path = tmp_path / "install.sh"
+    script_path.write_text(_render_install_script())
+    fakebin = tmp_path / "fakebin"
+    _write_fakebin(fakebin)
+    calls = tmp_path / "uv-calls"
+    (fakebin / "uv").write_text(f'#!/usr/bin/env bash\necho "$@" >> "{calls}"\nexit 0\n')
+    (fakebin / "uv").chmod(0o755)
+    cfg_dir = tmp_path / "cfg"
+    env = {k: v for k, v in os.environ.items() if k != "AGNES_PROFILE"}
+    env.update({"PATH": f"{fakebin}:{os.environ['PATH']}", "AGNES_CONFIG_DIR": str(cfg_dir)})
+    if profile_value is not None:
+        env["AGNES_PROFILE"] = profile_value
+    result = subprocess.run(["bash", str(script_path)], env=env, capture_output=True, text=True, check=False)
+    return result, cfg_dir, calls
+
+
+def test_install_script_default_profile_variants(tmp_path):
+    for value in (None, "", "default"):
+        sub = tmp_path / f"v{value!r}".replace("'", "")
+        sub.mkdir()
+        result, cfg_dir, _ = _run_install(sub, value)
+        assert result.returncode == 0, result.stderr
+        assert (cfg_dir / "config.yaml").read_text() == "server: https://agnes.example.com\n"
+        assert not (cfg_dir / "profiles").exists()
+        assert "  3. Verify:      agnes auth whoami\n" in result.stdout
+
+
+def test_install_script_named_profile(tmp_path):
+    result, cfg_dir, calls = _run_install(tmp_path, "acme")
+    assert result.returncode == 0, result.stderr
+    assert (cfg_dir / "profiles" / "acme" / "config.yaml").read_text() == "server: https://agnes.example.com\n"
+    assert not (cfg_dir / "config.yaml").exists()
+    assert "  3. Verify:      agnes --profile acme auth whoami\n" in result.stdout
+    assert calls.exists()
+
+
+def test_install_script_rejects_invalid_profile_before_download(tmp_path):
+    for value in ("Acme", "../x", "a b", "-a", "a" * 33, "acme\nevil", "acme\n"):
+        sub = tmp_path / str(abs(hash(value)))
+        sub.mkdir()
+        result, cfg_dir, calls = _run_install(sub, value)
+        assert result.returncode == 1, (value, result.stdout)
+        assert "is not a valid CLI profile name" in result.stderr
+        assert "nothing was installed" in result.stderr
+        assert not cfg_dir.exists()
+        assert not calls.exists()

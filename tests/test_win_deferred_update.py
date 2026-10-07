@@ -174,7 +174,44 @@ def test_main_parses_args_and_empty_rollback_is_none(monkeypatch):
     monkeypatch.setattr(h, "run", _cap)
     rc = h.main(["1234", "w.whl", "0.72.2", "/cfg", ""])
     assert rc == 0
-    assert seen["args"] == (1234, "w.whl", "0.72.2", "/cfg", None)
+    assert seen["args"] == (1234, "w.whl", "0.72.2", "/cfg", None, "/cfg")
+
+
+def test_main_passes_install_state_dir(monkeypatch):
+    seen = {}
+
+    def _cap(*a):
+        seen["args"] = a
+        return 0
+
+    monkeypatch.setattr(h, "run", _cap)
+    assert h.main(["1234", "w.whl", "0.72.2", "/cfg/profiles/acme", "", "/cfg"]) == 0
+    assert seen["args"] == (1234, "w.whl", "0.72.2", "/cfg/profiles/acme", None, "/cfg")
+
+
+def test_run_writes_shared_state_to_install_state_dir(monkeypatch, tmp_path):
+    sentinel_seen = []
+    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, **k: None)
+
+    def _install(wheel, **k):
+        sentinel_seen.append((tmp_path / "shared" / h._UPDATING_SENTINEL).exists())
+        return (0, "")
+
+    monkeypatch.setattr(h, "_uv_install", _install)
+    monkeypatch.setattr(h, "_installed_version_ok", lambda v: (True, v))
+    wheel = tmp_path / "0.72.2.whl"
+    wheel.write_bytes(b"w")
+    cfg = tmp_path / "profile-cfg"
+    shared = tmp_path / "shared"
+    cfg.mkdir()
+    shared.mkdir()
+    assert h.run(1234, str(wheel), "0.72.2", str(cfg), None, str(shared)) == 0
+    assert sentinel_seen == [True]
+    assert (shared / "last_known_good.json").exists()
+    assert not (cfg / "last_known_good.json").exists()
+    assert (cfg / "upgrade_status.json").exists()
+    assert not (shared / "upgrade_status.json").exists()
+    assert not (shared / h._UPDATING_SENTINEL).exists()
 
 
 def test_main_usage_error_on_missing_args():
@@ -299,3 +336,19 @@ def test_installed_version_ok_exact_match_not_substring(monkeypatch):
     monkeypatch.setattr(h.subprocess, "run",
                         lambda *a, **k: _FakeProc(1, stdout="agnes 0.72.9\n"))
     assert h._installed_version_ok("0.72.9")[0] is False
+
+
+def test_installed_version_ok_accepts_the_wheel_filename_spelling(monkeypatch):
+    monkeypatch.setattr(h.subprocess, "run",
+                        lambda *a, **k: _FakeProc(0, stdout="agnes 1.3.0+2026.09.36912345678\n"))
+    assert h._installed_version_ok("1.3.0+2026.9.36912345678")[0] is True
+    assert h._installed_version_ok("1.3.0+2026.9.36912345679")[0] is False
+    assert h._installed_version_ok("1.3.0")[0] is False
+
+
+def test_installed_version_ok_ignores_trailing_zero_release_parts(monkeypatch):
+    monkeypatch.setattr(h.subprocess, "run",
+                        lambda *a, **k: _FakeProc(0, stdout="agnes 1.3.0.0+2026.9.1\n"))
+    assert h._installed_version_ok("1.3.0+2026.9.1")[0] is True
+    assert h._installed_version_ok("1.3+2026.9.1")[0] is True
+    assert h._installed_version_ok("1.3.1+2026.9.1")[0] is False

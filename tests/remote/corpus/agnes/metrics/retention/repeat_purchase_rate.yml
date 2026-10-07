@@ -1,0 +1,27 @@
+name: repeat_purchase_rate
+display_name: Repeat Purchase Rate
+category: retention
+type: ratio
+unit: ratio
+grain: total
+table: orders
+expression: "COUNT(*) FILTER (WHERE order_count >= 2) / COUNT(*)"
+time_column: created_at
+description: "Share of purchasing customers with two or more non-cancelled orders."
+dimensions:
+  - channel
+filters:
+  - "status <> 'cancelled'"
+synonyms:
+  - repeat_rate
+  - returning_customer_rate
+notes:
+  - "The denominator is customers with at least one non-cancelled order, not all registered customers."
+sql: |
+  SELECT ROUND(COUNT(*) FILTER (WHERE order_count >= 2) / COUNT(*), 4) AS repeat_purchase_rate
+  FROM (
+      SELECT customer_id, COUNT(*) AS order_count
+      FROM orders
+      WHERE status <> 'cancelled'
+      GROUP BY customer_id
+  ) AS per_customer

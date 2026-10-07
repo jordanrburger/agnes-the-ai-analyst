@@ -35,6 +35,26 @@ def snippet_html(snippet: str | None) -> str | None:
     return escaped.replace(SNIPPET_START, "<mark>").replace(SNIPPET_STOP, "</mark>")
 
 
+def highlight_terms(text: str | None, query: str | None) -> str | None:
+    if not text:
+        return None
+    whole = (query or "").strip()
+    terms = {t for t in re.findall(r"[^\s\"'()]+", whole) if t}
+    if whole:
+        terms.add(whole)
+    if not terms:
+        return html_lib.escape(text, quote=False)
+    pattern = re.compile("|".join(re.escape(t) for t in sorted(terms, key=len, reverse=True)), re.IGNORECASE)
+    parts: list[str] = []
+    last = 0
+    for m in pattern.finditer(text):
+        parts.append(html_lib.escape(text[last : m.start()], quote=False))
+        parts.append("<mark>" + html_lib.escape(m.group(0), quote=False) + "</mark>")
+        last = m.end()
+    parts.append(html_lib.escape(text[last:], quote=False))
+    return "".join(parts)
+
+
 def referenced_artifact_ids(repo: Any, *texts: str | None) -> list[str]:
     found: list[str] = []
     seen: set[str] = set()
@@ -89,7 +109,7 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1) -> str:
         number,
         title=artifact.get("title") or "",
         meta=meta,
-        body=(text_of_html(html_text)[:MAX_BODY_CHARS] + " " + decision_text).strip(),
+        body=(decision_text + " " + text_of_html(html_text)[:MAX_BODY_CHARS]).strip(),
     )
     targets = [t for t in referenced_artifact_ids(repo, *authored) if t != artifact_id]
     repo.replace_reference_links(artifact_id, number, targets)

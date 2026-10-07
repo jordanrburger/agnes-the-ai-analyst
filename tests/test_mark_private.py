@@ -64,3 +64,43 @@ def test_mark_private_falls_back_to_cwd_without_workspace_root(tmp_path, monkeyp
     result = runner.invoke(mark_private_app, [])
     assert result.exit_code == 0
     assert is_private(tmp_path, "fresh-1")
+
+
+def test_mark_private_inside_codex_uses_the_thread_id(tmp_path, monkeypatch):
+    _anchor(monkeypatch, tmp_path)
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.setenv("CODEX_THREAD_ID", "01a0fd14-e0ab-7410-9769-940d4585c084")
+
+    result = runner.invoke(mark_private_app, [])
+    assert result.exit_code == 0, result.output
+    assert is_private(tmp_path, "01a0fd14-e0ab-7410-9769-940d4585c084")
+
+
+def test_mark_private_takes_an_explicit_session(tmp_path, monkeypatch):
+    _anchor(monkeypatch, tmp_path)
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
+
+    result = runner.invoke(mark_private_app, ["--session", "abc-123"])
+    assert result.exit_code == 0, result.output
+    assert is_private(tmp_path, "abc-123")
+
+
+def test_mark_private_refuses_something_that_is_not_a_session_id(tmp_path, monkeypatch):
+    _anchor(monkeypatch, tmp_path)
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
+
+    result = runner.invoke(mark_private_app, ["--session", "../../etc/passwd"])
+    assert result.exit_code == 2
+    assert not (tmp_path / ".claude" / "agnes-sessions-private.txt").exists()
+
+
+def test_mark_private_without_any_session_names_every_way_to_give_one(tmp_path, monkeypatch):
+    _anchor(monkeypatch, tmp_path)
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
+
+    result = runner.invoke(mark_private_app, [])
+    assert result.exit_code == 1
+    assert "CLAUDE_CODE_SESSION_ID" in result.output and "--session" in result.output

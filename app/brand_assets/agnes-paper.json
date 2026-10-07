@@ -21,7 +21,7 @@
       "border": "226 232 240",
       "input": "226 232 240",
       "ring": "3 105 161",
-      "destructive": "220 38 38",
+      "destructive": "209 34 34",
       "destructiveForeground": "255 255 255",
       "success": "15 118 110",
       "warning": "161 98 7",
@@ -40,7 +40,7 @@
       "mutedForeground": "185 193 216",
       "secondary": "26 32 56",
       "secondaryForeground": "243 246 255",
-      "accentForeground": "46 168 119",
+      "accentForeground": "56 175 128",
       "border": "40 50 85",
       "input": "40 50 85",
       "ring": "78 192 150",
@@ -82,7 +82,7 @@
         "--ds-border-light": "#edf2f8",
         "--ds-text-primary": "#0f172a",
         "--ds-text-secondary": "#475569",
-        "--ds-text-muted": "#64748b",
+        "--ds-text-muted": "#5c6b80",
         "--ds-text-disabled": "#cbd5e1",
         "--ds-hero-bg": "#1f1e1c",
         "--ds-hero-bg-deep": "#141312",
@@ -108,7 +108,7 @@
         "--ds-accent-success-ink": "#0f766e",
         "--ds-accent-success-line": "#b7e3de",
         "--ds-accent-danger-bg": "#feecec",
-        "--ds-accent-danger-ink": "#dc2626",
+        "--ds-accent-danger-ink": "#d12222",
         "--ds-accent-danger-line": "#fca5a5"
       }
     }

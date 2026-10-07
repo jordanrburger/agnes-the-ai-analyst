@@ -19,6 +19,7 @@ from pathlib import Path
 
 _API = Path("app/api/db_state.py")
 _JS = Path("app/web/static/js/admin/db_state.js")
+_TS = Path("web/src/features/admin-database/transitions.ts")
 
 
 def _api_501_targets() -> set[str]:
@@ -69,3 +70,15 @@ def test_the_confirm_dialog_does_not_claim_reverse_migration_is_impossible():
     src = _JS.read_text()
     assert "there is no path back to DuckDB" not in src
     assert "not implemented yet" in src
+
+
+def _react_disabled_targets() -> set[str]:
+    src = _TS.read_text()
+    body = src[src.index("export function isNotYetSupported(target: string): boolean {") :]
+    body = body[: body.index("\n}")]
+    return set(re.findall(r"'([^']+)'", body))
+
+
+def test_react_page_disables_every_target_the_endpoint_501s():
+    api, ui = _api_501_targets(), _react_disabled_targets()
+    assert ui == api, f"React page disables {sorted(ui)} but the endpoint 501s {sorted(api)}"

@@ -1675,6 +1675,67 @@ class TestDoomedAfterRepeatedFailure:
         assert fourth["skipped_doomed_items"][0]["reason_type"] == "doomed_after_repeated_timeout"
 
 
+class TestDownloadDeadline:
+    BUDGET_S = 0.3
+    STALL_S = 8.0
+    WALL_CLOCK_LIMIT_S = 5.0
+
+    @pytest.fixture(autouse=True)
+    def _tiny_budget(self, monkeypatch):
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: self.BUDGET_S)
+
+    @staticmethod
+    def _two_files(stall_s: float) -> Callable[[httpx.Request], Any]:
+        items = [_file_item("item1", name="a.docx", ctag="c-1"), _file_item("item2", name="b.docx", ctag="c-2")]
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url.endswith("/content"):
+                if "/items/item1/" in url:
+                    await asyncio.sleep(stall_s)
+                return _content_response()
+            return httpx.Response(200, json={"value": items, "@odata.deltaLink": f"{DRIVE_DELTA}?token=END"})
+
+        return handler
+
+    @pytest.mark.parametrize("concurrency", [1, 3])
+    def test_a_stalled_download_fails_the_item_and_the_shard_moves_on(self, crawl_env, monkeypatch, concurrency):
+        _at_concurrency(monkeypatch, concurrency)
+        _install_graph(monkeypatch, self._two_files(self.STALL_S))
+
+        started = time.monotonic()
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert time.monotonic() - started < self.WALL_CLOCK_LIMIT_S
+        assert report["errors"] == 1
+        assert report["new"] == 1
+        state = _state(crawl_env)
+        assert "graph:item2" in state["ctags"]
+        assert "graph:item1" not in state["ctags"]
+        entry = state["failed_items"]["graph:item1"]
+        assert entry["error_class"] == "download_error"
+        assert "time budget" in entry["last_error"]
+        assert [row["reason"] for row in report["errors_detail"]["items"]] == ["download_failed"]
+
+    def test_zero_disables_the_deadline(self, crawl_env, monkeypatch):
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 0)
+        _install_graph(monkeypatch, self._two_files(self.BUDGET_S * 2))
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert report["errors"] == 0
+        assert report["new"] == 2
+
+    def test_the_deadline_scales_with_size_like_the_conversion_budget(self, monkeypatch):
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 60)
+        small = crawler._download_deadline_seconds({"size": 1024})
+        large = crawler._download_deadline_seconds({"size": 40 * 1024 * 1024})
+        assert small >= 60
+        assert large > small
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 0)
+        assert crawler._download_deadline_seconds({"size": 40 * 1024 * 1024}) == 0
+
+
 class TestDoomedClassificationHelper:
     """Direct, no-crawl coverage of `_doomed_classification` — the single
     place `_doomed_skip_reason` (live skip) and `_retry_backlog_snapshot`
@@ -7043,6 +7104,7 @@ class TestConcurrencyOneIsTheOldPath:
         REST of the pipeline, which ``ingest`` below stands in for.
         """
         _at_concurrency(monkeypatch, 1)
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 0)
         threads: List[int] = []
         main = threading.get_ident()
 
@@ -11022,3 +11084,101 @@ class TestCancelShardChildrenIsPerJob:
 
         assert jobs.cancelled == ["j0", "j2"]
         assert counts["jobs_cancelled"] == 2 and counts["jobs_failed"] == 1
+
+
+class TestIngestorDatabaseBound:
+    class _RecordingSources:
+        def __init__(self) -> None:
+            self.seen: list[int] = []
+
+        def resolve(self, collection_id, stable_id):
+            from src import db_pg
+
+            self.seen.append(db_pg._statement_bound_ms.get())
+            return None
+
+    def _ingestor(self) -> tuple[Any, "TestIngestorDatabaseBound._RecordingSources"]:
+        sources = self._RecordingSources()
+        ingestor = crawler._Ingestor.__new__(crawler._Ingestor)
+        ingestor._sources_repo = sources
+        return ingestor, sources
+
+    def test_rename_and_delete_run_under_the_item_bound(self, monkeypatch):
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 7)
+        ingestor, sources = self._ingestor()
+
+        assert ingestor.rename(collection_id="c", stable_id="graph:1", path="p", filename="f.md") is False
+        assert ingestor.delete("c", "graph:1") is False
+
+        assert sources.seen == [7000, 7000]
+
+    def test_ingest_runs_under_the_item_bound(self, monkeypatch):
+        from src import db_pg, file_storage
+
+        seen: list[int] = []
+
+        def _store(*args, **kwargs):
+            seen.append(db_pg._statement_bound_ms.get())
+            raise RuntimeError("stop")
+
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 9)
+        monkeypatch.setattr(file_storage, "store_corpus_bytes", _store)
+        ingestor, _ = self._ingestor()
+
+        with pytest.raises(RuntimeError):
+            ingestor.ingest(
+                collection_id="c", stable_id="graph:1", path="p", filename="f.md", markdown="x", source_sha256="0" * 64
+            )
+
+        assert seen == [9000]
+
+    def test_a_database_wait_past_the_bound_is_retried_every_run_and_never_doomed(self, crawl_env, monkeypatch):
+        import sqlalchemy as sa
+
+        class _Cancelled(Exception):
+            sqlstate = "57014"
+
+        outcome = {"fail": True}
+
+        class _BlockedIngestor(FakeIngestor):
+            def ingest(self, **kwargs):
+                if outcome["fail"]:
+                    raise sa.exc.OperationalError("UPDATE corpus_files", {}, _Cancelled("canceling statement"))
+                return super().ingest(**kwargs)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if str(request.url).endswith("/content"):
+                return _content_response()
+            if "t=1" in str(request.url):
+                return httpx.Response(200, json={"value": [], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
+            return httpx.Response(200, json={"value": [_file_item()], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
+
+        monkeypatch.setattr(crawler, "_Ingestor", _BlockedIngestor)
+        _install_graph(monkeypatch, handler)
+        connection = _connection([_drive_scope()])
+
+        for attempt in (1, 2, 3, 4):
+            report = _run(connection, monkeypatch)
+            assert report["errors"] == 1
+            assert report.get("skipped_doomed", 0) == 0
+            entry = _state(crawl_env)["failed_items"]["graph:item1"]
+            assert entry["error_class"] == "other"
+            assert entry["attempts"] == attempt
+
+        outcome["fail"] = False
+        report = _run(connection, monkeypatch)
+
+        assert report["errors"] == 0
+        assert "graph:item1" in _state(crawl_env)["ctags"]
+        assert "graph:item1" not in (_state(crawl_env).get("failed_items") or {})
+
+    def test_the_bound_ends_with_the_call_and_zero_disables_it(self, monkeypatch):
+        from src import db_pg
+
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 0)
+        ingestor, sources = self._ingestor()
+
+        ingestor.delete("c", "graph:1")
+
+        assert sources.seen == [0]
+        assert db_pg._statement_bound_ms.get() == 0

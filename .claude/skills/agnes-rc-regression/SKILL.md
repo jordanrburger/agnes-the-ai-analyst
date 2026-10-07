@@ -252,6 +252,8 @@ test or listed with the reason it cannot be one.
 | a route answering 5xx or leaking access | nothing to write: `test_route_sweep.py` covers every parameter-free GET; add a route to its exclusion list only with a reason | `remote` |
 | the CLI | `test_cli.py`, with an isolated HOME per test | `remote` |
 | chat turns, streaming, cancel, queueing | `test_chat_turns.py` / `test_chat_stream.py` | `remote`, `llm` |
+| a sad-path hypothesis not yet confirmed against an instance (a race, an orphan, a broken file) | `test_sadpath_*.py`; runs only with `AGNES_RC_SADPATH=1`, see "Sad-path hypotheses" below | `remote`, `sadpath` |
+| a test that leaves state cleanup cannot remove (store imports that create stub users) | the module of its area; runs only with `AGNES_RC_DISPOSABLE=1`, set only for a run against a throwaway instance and never in the shared env file | `remote`, `disposable` |
 | a rendered page (HTML content, a control that must be absent) | `test_findings.py`, asserting on the served HTML | `remote` |
 | accessibility, layout at a viewport, browser compatibility | `tests/remote/ui/` (Playwright + axe) | `remote`, `ui` |
 | anything else deterministic over HTTP | `test_findings.py`, named after the behaviour, the finding id in the assertion message | `remote` |
@@ -274,6 +276,41 @@ test or listed with the reason it cannot be one.
    not error) and, when comparable, against `<baseline-instance>` (its result
    there confirms the regression class). Run it once with no env: it must
    skip.
+
+### Sad-path hypotheses
+
+A sad-path test asserts the intended behaviour for a defect the code
+predicts but no run has reproduced yet. Until a run confirms it, it carries
+`@pytest.mark.sadpath` and stays out of the nightly lane: `_config.py` reads
+`AGNES_RC_SADPATH` into `RemoteConfig.sadpath_enabled`, and `conftest.py`
+skips every `sadpath` test without it. A `disposable` test also needs
+`AGNES_RC_DISPOSABLE=1` (`RemoteConfig.disposable`), on a throwaway instance
+only. No test module reads either variable itself.
+
+1. Confirmation run, alone, against `<rc-instance>`:
+   `AGNES_RC_SADPATH=1 pytest tests/remote -m "remote and sadpath and not disposable" -n0`.
+   Add `AGNES_RC_DISPOSABLE=1` and `-m "remote and sadpath"` only against a
+   throwaway instance.
+2. A test that fails reproduces the hypothesis: file the issue, add the
+   `known_issues.yaml` entry for its node id, and remove its `sadpath`
+   marker in the same change. It then runs nightly as a known issue.
+   `known_issues.yaml` holds confirmed bugs only; an entry for a test that
+   still carries `sadpath` fails `tests/test_rc_sadpath.py`.
+3. A test that passes disproves it: remove its `sadpath` marker, and it
+   becomes an ordinary regression test.
+4. A test that skips (the race window was not entered, the delete won)
+   proves nothing either way: it keeps `sadpath` until a run reaches it.
+
+A race test waits for the observable state the race needs (for example a
+file in `processing`, or an upload and a delete whose requests overlapped)
+and skips when it cannot reach it, never passes without it. Every table a
+sad-path test can leave behind is removed at teardown through
+`_sadpath.track_tables`. A collection-owned table cannot be unregistered
+(`409 collection_owned_table`), and one orphaned under a deleted collection
+has no file left to delete, so it enqueues the `collections-purge` job for
+each collection the test created that still owns a table, waits until those
+rows are gone, and reports a matching row registered under any other
+collection instead of touching it.
 
 ### What stays manual
 
@@ -304,9 +341,14 @@ set -a; . <env-file>; set +a
 AGNES_RC_RUN_ID=<run_id> python -m tests.remote._purge
 ```
 
-It deletes the data packages, collections, PATs, users (hard delete) and
-groups (with their grants) whose name or email starts with `rcqa-<run_id>-`,
-lists the prefix again and exits 1 when anything is left. The lead then
+It lists every kind first and deletes nothing when a listing fails. It then
+deletes the artifacts, agents, design systems, knowledge digests, store
+entities, contributed skills, semantic sources and models, metrics, memory
+items (revoked) and domains, data packages, collections, PATs, users (hard
+delete) and groups (with their grants) whose name, slug, title or owner
+starts with `rcqa-<run_id>-`, or with `rcqa_<run_id>_` for the SQL-safe
+metric and semantic-model names. Issue reports cannot be deleted; the tests
+resolve them. It lists the prefix again and exits 1 when anything is left. The lead then
 restores flags to
 `server-config.before.json`, deletes `$RUN/state.json` and
 `$RUN/state.baseline-instance.json`, and records the result
