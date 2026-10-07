@@ -88,7 +88,9 @@ def env(tmp_path, monkeypatch, shared_app):
 
 
 def _own_session(env, monkeypatch, session_id: str = "s1") -> None:
-    session = SimpleNamespace(user_email="owner@test.com", agent_id=env["agent_id"], sandbox_id=None, private_since=None)
+    session = SimpleNamespace(
+        user_email="owner@test.com", agent_id=env["agent_id"], sandbox_id=None, private_since=None
+    )
     repo = SimpleNamespace(get_session=lambda sid: session if sid == session_id else None)
     env["app"].state.chat_repo = repo
 

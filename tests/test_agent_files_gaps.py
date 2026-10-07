@@ -556,7 +556,7 @@ def test_g5b_direct_caller_falls_back_to_the_requests_own_routable_origin(env):
 
 @pytest.mark.parametrize(
     "base_url",
-    ["http://testserver", "http://localhost:8000", "http://127.0.0.1:8000", "http://[::1]:8000", "http://agnes:8000"],
+    ["http://testserver", "http://localhost:8000", "http://127.0.0.1:8000", "http://agnes:8000"],
 )
 def test_g5b_internal_hosts_never_become_a_link(env, base_url):
     _install_producing_turn(env)
@@ -566,6 +566,36 @@ def test_g5b_internal_hosts_never_become_a_link(env, base_url):
     assert r.status_code == 409
     assert r.json()["detail"]["code"] == "public_url_not_pinned"
     assert "server.public_url" in r.json()["detail"]["hint"]
+
+
+@pytest.mark.parametrize(
+    ("host_header", "expected"),
+    [
+        (b"[::1]:8000", None),
+        (b"[::]:8000", None),
+        (b"[fe80::1]:8000", None),
+        (b"[2001:db8::1]:8000", "http://[2001:db8::1]:8000"),
+    ],
+)
+def test_g5b_ipv6_hosts_are_judged_by_address_not_by_test_client(env, host_header, expected):
+    from starlette.requests import Request
+
+    from app.auth.public_url import shareable_origin
+
+    _unpin(env)
+    request = Request(
+        {
+            "type": "http",
+            "scheme": "http",
+            "method": "GET",
+            "path": "/",
+            "query_string": b"",
+            "root_path": "",
+            "headers": [(b"host", host_header)],
+            "server": ("testserver", 80),
+        }
+    )
+    assert shareable_origin(request) == expected
 
 
 def test_g5b_a_forwarded_host_header_is_never_trusted(env):
