@@ -9,7 +9,7 @@ from dataclasses import dataclass
 _MAX_ENTRIES = 512
 _TTL_SECONDS = 600.0
 _MAX_CONTENT_BYTES = 64 * 1024
-_RESULT_HEADERS = ("anthropic-beta", "anthropic-version")
+_RESULT_HEADERS = ("anthropic-beta", "anthropic-version", "content-type", "content-encoding")
 
 
 @dataclass(frozen=True)

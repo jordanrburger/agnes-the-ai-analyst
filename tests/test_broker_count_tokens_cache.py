@@ -66,6 +66,13 @@ def test_different_body_or_beta_header_misses(broker_app, monkeypatch):
     assert len(calls) == 4
 
 
+def test_a_different_content_type_misses(broker_app, monkeypatch):
+    calls = _install(monkeypatch, [_FakeResp(200, content=OK)])
+    _post(broker_app, headers={"content-type": "application/json"})
+    _post(broker_app, headers={"content-type": "text/plain"})
+    assert len(calls) == 2
+
+
 def test_refused_caller_is_refused_even_when_body_is_cached(broker_app, monkeypatch):
     calls = _install(monkeypatch, [_FakeResp(200, content=OK)])
     assert _post(broker_app).status_code == 200
