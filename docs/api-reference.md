@@ -1315,8 +1315,9 @@ when `allow_writes` is true), and keeps doing so for tools found later — the
 first time a member stores a token or completes an OAuth sign-in, Agnes lists
 the source's tools under that member's credential and registers the new ones.
 Discovery only adds: it never re-enables a disabled tool or changes an existing
-one. A tool whose name is already an Agnes tool's (`get_issue`, for example) is
-registered as `<source name>_<tool name>`. Member Access grants a tool when it arrives (found on a connect,
+one. A tool whose name is already an Agnes tool's (`get_issue`, for example) or
+already exposed by another tool is registered as `<source name>_<tool name>`;
+one with no free name is skipped and logged. Member Access grants a tool when it arrives (found on a connect,
 registered with `POST /api/admin/mcp-tools`, or re-enabled) and a group when it
 joins (here, or with `POST /api/admin/grants` on the `mcp_source`); a per-tool
 grant an admin edits or revokes afterwards stays as edited until the next `PUT`

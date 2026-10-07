@@ -235,6 +235,34 @@ class TestDiscovery:
         assert row["exposed_name"] == "tracker_get_issue"
         assert _grants() == {"get_issue": {sales: False}}
 
+    def test_a_prefixed_name_never_takes_a_name_the_server_also_offers(self, pg, upstream):
+        from src.repositories import tool_registry_repo
+
+        _seed_source(scope="shared")
+        sales = _group("Sales", "analyst1")
+        upstream["state"]["tools"] = [_tool("get_issue", read_only=True), _tool("tracker_get_issue", read_only=True)]
+        pg["client"].put(_url(), json={"group_ids": [sales]}, headers=_h(pg["admin_token"]))
+        repo = tool_registry_repo()
+        assert repo.get(f"{SOURCE_ID}__tracker_get_issue")["exposed_name"] == "tracker_get_issue"
+        assert repo.get(f"{SOURCE_ID}__get_issue") is None
+
+    def test_a_name_another_source_already_exposes_gets_the_prefix(self, pg, upstream):
+        from src.repositories import tool_registry_repo
+
+        _seed_source(source_id="src_other", scope="shared")
+        tool_registry_repo().upsert(
+            tool_id="src_other__search_issues",
+            source_id="src_other",
+            original_name="search_issues",
+            exposed_name="search_issues",
+            mode="passthrough",
+        )
+        _seed_source(scope="shared")
+        sales = _group("Sales", "analyst1")
+        pg["client"].put(_url(), json={"group_ids": [sales]}, headers=_h(pg["admin_token"]))
+        assert tool_registry_repo().get(f"{SOURCE_ID}__search_issues")["exposed_name"] == "tracker_search_issues"
+        assert tool_registry_repo().get(f"{SOURCE_ID}__create_issue")["exposed_name"] == "create_issue"
+
     def test_a_failing_upstream_never_fails_the_connect(self, pg, upstream):
         _seed_source()
         sales = _group("Sales", "analyst1")

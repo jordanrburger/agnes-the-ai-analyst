@@ -226,13 +226,28 @@ def _tool_id(source_id: str, name: str) -> str:
     return f"{source_id}__{name}"
 
 
-def _exposed_name(source_name: str, name: str) -> str | None:
+def _free(name: str, taken: set[str]) -> bool:
     from app.api.mcp.foundation_tools import is_reserved_tool_name
 
-    if not is_reserved_tool_name(name):
-        return name
-    prefixed = f"{source_name}_{name}"
-    return None if is_reserved_tool_name(prefixed) else prefixed
+    return name not in taken and not is_reserved_tool_name(name)
+
+
+def _assign_exposed_names(source_name: str, names: list[str], taken: set[str]) -> dict[str, str]:
+    assigned: dict[str, str] = {}
+    for name in names:
+        if _free(name, taken):
+            assigned[name] = name
+            taken.add(name)
+    for name in names:
+        if name in assigned:
+            continue
+        prefixed = f"{source_name}_{name}"
+        if _free(prefixed, taken):
+            assigned[name] = prefixed
+            taken.add(prefixed)
+        else:
+            logger.warning("mcp member access: no free exposed name for tool %r of source %r; skipped", name, source_name)
+    return assigned
 
 
 def register_discovered_tools(source_id: str, tools: list[dict[str, Any]], *, source_name: str) -> list[str]:
@@ -241,29 +256,29 @@ def register_discovered_tools(source_id: str, tools: list[dict[str, Any]], *, so
 
     repo = tool_registry_repo()
     known = {t["original_name"] for t in repo.list_for_source(source_id)}
-    registered: list[str] = []
+    by_name: dict[str, dict[str, Any]] = {}
     for tool in tools:
         name = (tool.get("name") or "").strip()
-        if not name or name in known:
-            continue
-        exposed = _exposed_name(source_name, name)
-        if exposed is None:
+        if name and name not in known and name not in by_name and repo.get(_tool_id(source_id, name)) is None:
+            by_name[name] = tool
+    taken = {t["exposed_name"] for t in repo.list_by_mode(PASSTHROUGH, enabled_only=False)}
+    exposed = _assign_exposed_names(source_name, list(by_name), taken)
+    registered: list[str] = []
+    for name, tool in by_name.items():
+        if name not in exposed:
             continue
         tool_id = _tool_id(source_id, name)
-        if repo.get(tool_id) is not None:
-            continue
         repo.upsert(
             tool_id=tool_id,
             source_id=source_id,
             original_name=name,
-            exposed_name=exposed,
+            exposed_name=exposed[name],
             mode=PASSTHROUGH,
             input_schema=tool.get("input_schema"),
             description=tool.get("description"),
             mutating=not bool(tool.get("read_only")),
             enabled=True,
         )
-        known.add(name)
         registered.append(tool_id)
     return registered
 
