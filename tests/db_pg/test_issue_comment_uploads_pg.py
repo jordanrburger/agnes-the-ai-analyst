@@ -185,16 +185,21 @@ class TestTheLimits:
     def test_the_user_guide_names_the_same_limit_the_refusal_does(self):
         from pathlib import Path
 
-        from app.api.issues import _MAX_UPLOAD_MB
+        from app.api.issues import _MAX_LINKED_UPLOAD_BYTES, _MAX_UPLOAD_BYTES
+        from app.services.issue_file_links import size_in_mb
 
-        guide = Path(__file__).resolve().parents[2] / "app" / "user_docs" / "troubleshooting.md"
-        assert f"Each file can be up to {_MAX_UPLOAD_MB} MB." in guide.read_text(encoding="utf-8")
+        text = (Path(__file__).resolve().parents[2] / "app" / "user_docs" / "troubleshooting.md").read_text(
+            encoding="utf-8"
+        )
+        assert f"Each file can be up to {size_in_mb(_MAX_LINKED_UPLOAD_BYTES)} MB." in text
+        assert f"A file over {size_in_mb(_MAX_UPLOAD_BYTES)} MB reaches support as a" in text
 
-    def test_a_file_over_the_cap_is_refused_naming_the_limit_and_suggesting_a_link(
+    def test_with_no_https_public_url_a_file_over_the_wire_cap_is_refused_naming_it(
         self, state_backend, seeded_app_both, tmp_path, monkeypatch
     ):
         _pg_only(state_backend)
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.setattr("app.instance_config.get_public_url", lambda: "")
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
         row = _report(c, tok)
         comment = _comment(c, tok, row["id"])
@@ -202,10 +207,45 @@ class TestTheLimits:
 
         r = _upload(c, tok, row["id"], comment["id"], data=b"x" * (_MAX_UPLOAD_BYTES + 1))
         assert r.status_code == 413, r.text
-        assert r.json()["detail"]["error"] == "upload_too_large"
         detail = r.json()["detail"]
+        assert detail["error"] == "upload_too_large"
         assert detail["message"] == "that file is over 3.5 MB, too large to attach here"
-        assert detail["hint"] == "share a link to it in your reply instead"
+        assert "hint" not in detail
+
+    def test_an_http_public_url_does_not_raise_the_cap(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.setattr("app.instance_config.get_public_url", lambda: "http://agnes.example.com")
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _report(c, tok)
+        comment = _comment(c, tok, row["id"])
+        from app.api.issues import _MAX_UPLOAD_BYTES
+
+        r = _upload(c, tok, row["id"], comment["id"], data=b"x" * (_MAX_UPLOAD_BYTES + 1))
+        assert r.status_code == 413, r.text
+
+    def test_with_an_https_public_url_a_file_up_to_50_mb_is_accepted_and_one_byte_more_is_refused(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch
+    ):
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.setattr("app.instance_config.get_public_url", lambda: "https://agnes.example.com")
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _report(c, tok)
+        comment = _comment(c, tok, row["id"], expect=2)
+        from app.api.issues import _MAX_LINKED_UPLOAD_BYTES
+
+        assert _MAX_LINKED_UPLOAD_BYTES == 50_000_000
+        at_cap = _upload(c, tok, row["id"], comment["id"], name="capture.mp4", data=b"x" * _MAX_LINKED_UPLOAD_BYTES)
+        assert at_cap.status_code == 201, at_cap.text
+        assert at_cap.json()["size_bytes"] == _MAX_LINKED_UPLOAD_BYTES
+
+        over = _upload(c, tok, row["id"], comment["id"], name="bigger.mp4", data=b"x" * (_MAX_LINKED_UPLOAD_BYTES + 1))
+        assert over.status_code == 413, over.text
+        detail = over.json()["detail"]
+        assert detail["error"] == "upload_too_large"
+        assert detail["message"] == "that file is over 50 MB, too large to attach here"
+        assert "hint" not in detail
 
     def test_the_sixth_file_on_one_comment_is_refused(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
         _pg_only(state_backend)

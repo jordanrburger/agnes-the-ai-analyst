@@ -1,5 +1,5 @@
 export const MAX_UPLOADS = 5
-export const MAX_UPLOAD_BYTES = 3_500_000
+export const MAX_UPLOAD_BYTES = 50_000_000
 export const UPLOAD_CONTENT_TYPE = 'application/octet-stream'
 const MAX_UPLOAD_MB = String(Number((MAX_UPLOAD_BYTES / 1_000_000).toFixed(1)))
 
@@ -55,12 +55,7 @@ export function validatePick(
   if (file.size > MAX_UPLOAD_BYTES) {
     return {
       ok: false,
-      reason:
-        '"' +
-        file.name +
-        '" is over ' +
-        MAX_UPLOAD_MB +
-        ' MB, too large to attach. Share a link to it in your reply instead.',
+      reason: '"' + file.name + '" is over ' + MAX_UPLOAD_MB + ' MB, too large to attach.',
     }
   }
   return { ok: true }

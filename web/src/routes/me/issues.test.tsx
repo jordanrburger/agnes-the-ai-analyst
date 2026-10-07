@@ -584,16 +584,22 @@ describe('MyIssuesPage attachments', () => {
     expect(postsAndUploads()).toEqual([])
   })
 
+  it('accepts a file at the 50 MB cap, past the old 3.5 MB one', async () => {
+    const panel = await openPanel()
+    const atCap = new File(['x'], 'capture.mp4')
+    Object.defineProperty(atCap, 'size', { value: 50_000_000 })
+    await userEvent.upload(picker(), atCap)
+    expect(await within(panel).findByText('capture.mp4')).toBeTruthy()
+  })
+
   it('refuses empty, oversized and surplus files with a toast', async () => {
     const panel = await openPanel()
     await userEvent.upload(picker(), new File([], 'empty.txt', { type: 'text/plain' }))
     expect(toasts.at(-1)?.msg).toContain('"empty.txt" is empty')
     const big = new File(['x'], 'big.bin')
-    Object.defineProperty(big, 'size', { value: 3_500_001 })
+    Object.defineProperty(big, 'size', { value: 50_000_001 })
     await userEvent.upload(picker(), big)
-    expect(toasts.at(-1)?.msg).toContain(
-      '"big.bin" is over 3.5 MB, too large to attach. Share a link to it in your reply instead.',
-    )
+    expect(toasts.at(-1)?.msg).toBe('"big.bin" is over 50 MB, too large to attach.')
     expect(within(panel).queryByText('empty.txt')).toBeNull()
     expect(within(panel).queryByText('big.bin')).toBeNull()
     await userEvent.upload(

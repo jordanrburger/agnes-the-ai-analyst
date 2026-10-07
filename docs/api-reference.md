@@ -4209,10 +4209,23 @@ a comment that already exists. The body is the raw file and the
 cross-origin HTML form cannot set that type or send a raw binary body, so the
 request is preflighted rather than simple. The file's own type travels as the
 `media_type` query parameter, where it is data rather than a transport
-instruction. Caps: 3,500,000 bytes per file and 5 files per comment, no type
-allowlist on the way in (a log or a zip is the commonest attachment after a
-screenshot), `413 upload_too_large` for anything over, naming the limit and
-suggesting a link to the file in the reply instead.
+instruction. Caps: 50,000,000 bytes per file when the instance has an
+`https` public URL to build download links from, 3,500,000 bytes otherwise,
+and 5 files per comment; no type allowlist on the way in (a log or a zip is
+the commonest attachment after a screenshot). `413 upload_too_large` for
+anything over, naming the limit (`that file is over 50 MB, too large to
+attach here`) with no hint. A file up to 3,500,000 bytes crosses to the
+support tracker as an attachment; a larger one is linked from the outbound
+copy of its comment instead (see the next route and
+[`issue-reporting.md`](issue-reporting.md)).
+`GET /api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}`
+(**no authentication**) downloads such a file through the link the comment
+carried. `expires` is a Unix time 30 days after the send and `signature` an
+HMAC-SHA256 over the report, the upload and the expiry; a bad signature, an
+expired link, a deleted upload and missing bytes all answer the same `404`.
+Always `application/octet-stream` with `Content-Disposition: attachment`,
+`nosniff`, a sandboxing CSP and `Cache-Control: private, no-store`; every
+download writes an `issue.file_link_download` audit row.
 `GET /api/issues/{issue_id}/uploads/{upload_id}` (reporter or admin) streams
 one back with the same allowlist, headers and 404 posture as the inbound
 attachment route above. **A separate route segment from `/attachments/` on
@@ -4224,8 +4237,9 @@ direction's rules.
 only; an admin reading the thread may not) deletes a file that has not left
 this instance: the bytes are unlinked, the row is kept and the thread stops
 listing it. `204` on success; `409 already_sent` once the file may have
-reached the support tracker (it holds an id, or a send was attempted and its
-answer lost), with a hint to ask support to remove it there (which reaches
+reached the support tracker (it holds an id, a send was attempted and its
+answer lost, or its comment went with a download link to it), with a hint to
+ask support to remove it there (which reaches
 this instance as a tombstone, below); `409 upload_in_flight` while the file
 is being sent; `503 delete_failed` when the bytes could not be removed (nothing changed; retry); `404` for anything that is not the caller's own live upload.
 `DELETE` is outside what a cross-origin form can send, which is the same

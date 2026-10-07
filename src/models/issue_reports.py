@@ -114,6 +114,8 @@ ATTACHMENT_ID_RE = re.compile(r"\A[A-Za-z0-9_-]{1,128}\Z")
 #: Arabic-Indic digits would pass here and be refused there.
 TRACKER_ATTACHMENT_ID_RE = re.compile(r"\A[0-9]{1,128}\Z")
 
+WIRE_UPLOAD_MAX_BYTES = 3_500_000
+
 ISSUE_NUMBER_SEQ = Sequence("issue_reports_number_seq")
 
 
@@ -504,6 +506,7 @@ class IssueCommentUpload(Base):
     #: the durable record that the file may be on the tracker, which the
     #: uploader's delete refuses on. Migration ``0142``.
     send_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    link_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         # The send queue (migration 0139, beside its reader

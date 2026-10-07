@@ -21,7 +21,12 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, OUTBOUND_AUTHOR_KINDS_SQL
+from src.models.issue_reports import (
+    ATTACHMENT_ID_RE,
+    ISSUE_STATUS_ACTIVE,
+    OUTBOUND_AUTHOR_KINDS_SQL,
+    WIRE_UPLOAD_MAX_BYTES,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +38,9 @@ logger = logging.getLogger(__name__)
 #: is the durable half: stamped before the request leaves, it survives an
 #: answer that was lost and a process that died, which record neither of the
 #: other two.
-_UPLOAD_MAY_HAVE_CROSSED_SQL = "(external_attachment_id IS NOT NULL OR attempts > 0 OR send_attempted_at IS NOT NULL)"
+_UPLOAD_MAY_HAVE_CROSSED_SQL = (
+    "(external_attachment_id IS NOT NULL OR attempts > 0 OR send_attempted_at IS NOT NULL OR link_sent_at IS NOT NULL)"
+)
 
 _NUMBER_RE = re.compile(r"^#?(\d{1,9})$")
 
@@ -1188,7 +1195,7 @@ class IssueReportsPgRepository:
                     sa.text(
                         """
                         SELECT id, comment_id, issue_id, filename, media_type, size_bytes, stored_path,
-                               external_attachment_id, external_error, attempts, removed_at,
+                               external_attachment_id, external_error, attempts, removed_at, link_sent_at,
                                COALESCE(send_claimed_until > current_timestamp, false) AS sending
                           FROM issue_comment_uploads
                          WHERE issue_id = :issue_id AND id = :upload_id
@@ -1276,6 +1283,7 @@ class IssueReportsPgRepository:
                      WHERE u.external_attachment_id IS NULL
                        AND u.external_error IS NULL
                        AND u.removed_at IS NULL
+                       AND u.size_bytes <= :wire_max_bytes
                        AND u.next_attempt_at <= current_timestamp
                        AND c.{OUTBOUND_AUTHOR_KINDS_SQL}
                        AND c.external_comment_id IS NULL
@@ -1286,7 +1294,7 @@ class IssueReportsPgRepository:
                      LIMIT :limit
                     """
                 ),
-                {"limit": max(1, min(int(limit), 500))},
+                {"limit": max(1, min(int(limit), 500)), "wire_max_bytes": WIRE_UPLOAD_MAX_BYTES},
             ).mappings()
             return [dict(row) for row in rows]
 
@@ -1307,7 +1315,7 @@ class IssueReportsPgRepository:
             rows = conn.execute(
                 sa.text(
                     """
-                    SELECT id, comment_id, issue_id, filename, media_type, external_attachment_id,
+                    SELECT id, comment_id, issue_id, filename, media_type, size_bytes, external_attachment_id,
                            external_error, attempts, (next_attempt_at <= current_timestamp) AS due
                       FROM issue_comment_uploads
                      WHERE comment_id = :id AND removed_at IS NULL
@@ -1579,7 +1587,10 @@ class IssueReportsPgRepository:
         that landed after the comment had already gone), and then only files
         with no id at all are certain to be outside it.
         """
-        where = "comment_id = :id AND external_error IS NULL AND removed_at IS NULL AND (external_attachment_id IS NULL"
+        where = (
+            "comment_id = :id AND external_error IS NULL AND removed_at IS NULL AND link_sent_at IS NULL"
+            " AND (external_attachment_id IS NULL"
+        )
         params: dict[str, Any] = {"id": comment_id, "err": error}
         if named is not None:
             where += " OR NOT (external_attachment_id = ANY(:named))"
@@ -2182,7 +2193,14 @@ class IssueReportsPgRepository:
             return None
         return {**row, "cleared_external_key": cleared, "released_comments": released_comments}
 
-    def mark_comment_external(self, comment_id: str, *, external_comment_id: str, issue_key: str | None = None) -> bool:
+    def mark_comment_external(
+        self,
+        comment_id: str,
+        *,
+        external_comment_id: str,
+        issue_key: str | None = None,
+        linked_upload_ids: Sequence[str] = (),
+    ) -> bool:
         """Record the id the tracker gave a comment Agnes sent.
 
         This is the echo guard: the next inbound snapshot carries that
@@ -2191,8 +2209,24 @@ class IssueReportsPgRepository:
         ``issue_key`` guards the write on the ticket the request went to (see
         :meth:`_ticket_guarded_update`). Returns whether it was recorded.
         """
+        followups: list[tuple[str, dict[str, Any]]] = []
+        if linked_upload_ids:
+            followups.append(
+                (
+                    (
+                        "UPDATE issue_comment_uploads SET link_sent_at = current_timestamp "
+                        "WHERE comment_id = :comment_id AND id = ANY(:ids)"
+                    ),
+                    {"comment_id": comment_id, "ids": list(linked_upload_ids)},
+                )
+            )
         return self._ticket_guarded_update(
-            "issue_comments", comment_id, "external_comment_id = :ext", {"ext": external_comment_id}, issue_key
+            "issue_comments",
+            comment_id,
+            "external_comment_id = :ext",
+            {"ext": external_comment_id},
+            issue_key,
+            followups=followups,
         )
 
     def _ticket_guarded_update(
@@ -2204,6 +2238,7 @@ class IssueReportsPgRepository:
         issue_key: str | None,
         *,
         lock_report: bool = False,
+        followups: Sequence[tuple[str, dict[str, Any]]] = (),
     ) -> bool:
         """An outcome the TRACKER returned, written only if it still applies.
 
@@ -2241,7 +2276,11 @@ class IssueReportsPgRepository:
                     ),
                     {"id": row_id},
                 )
-            return bool(conn.execute(sa.text(f"UPDATE {table} SET {set_clause} WHERE {where}"), bound).rowcount)
+            written = bool(conn.execute(sa.text(f"UPDATE {table} SET {set_clause} WHERE {where}"), bound).rowcount)
+            if written:
+                for statement, statement_params in followups:
+                    conn.execute(sa.text(statement), statement_params)
+            return written
 
     def set_screenshot(self, issue_id: str, relative_path: str) -> None:
         self._update(issue_id, "screenshot_path = :v", {"v": relative_path})

@@ -155,6 +155,61 @@ header line. Clearing the external link (`POST
 /api/admin/issues/{id}/unlink-external`, the External tracker section of the
 admin's report panel) clears the flag with the rest of the link.
 
+**Files over 3.5 MB reach support as a link.** A reply may carry up to five
+files of up to 50 MB each. The link between Agnes and the support tracker is
+capped at 5 MiB per request, so only a file up to 3.5 MB (3,500,000 bytes)
+crosses as an attachment drawn on the ticket. A larger file stays on the
+instance, shows in the reporter's thread like any other, and the copy of the
+comment sent to the tracker (never the stored comment the reporter reads)
+starts with one line per such file:
+
+```
+[capture.mp4 (12.3 MB, link valid until 2026-11-06)](https://<your-host>/api/issue-file-links/...)
+```
+
+The lines come before the reporter's words because the tracker shortens a
+comment that is too long by cutting its tail, so a link can never be the part
+that is cut. A reply that is only such files is sent with the link lines as
+its whole text. Once the comment has gone the file counts as sent, and the
+reporter can no longer delete it (`409 already_sent`, saying a copy support
+saved would not be removed).
+
+The link needs no login and works for 30 days from when the comment is sent.
+Why that was accepted: a file mirrored into the tracker stays there
+indefinitely, and a link that expires after 30 days is less exposure over
+time. The trade is that anyone who holds a copied URL can download the file
+until it expires. The guards that bound it:
+
+- the URL carries an HMAC-SHA256 signature over the report, the upload and the
+  expiry, under a key derived only for these links from the server's signing
+  secret (not a transport secret such as the push secret), compared in
+  constant time before anything is read from the database;
+- a bad signature, an expired link, a deleted upload and a missing file all
+  answer the same `404`, so the route reveals nothing about which ids exist;
+- the file is always a download (`Content-Disposition: attachment`,
+  `application/octet-stream`, `nosniff`, a sandboxing CSP), so an uploaded
+  HTML or SVG never renders in the instance's origin, with
+  `Cache-Control: private, no-store`;
+- no session is read or written, and every download is audit-logged as
+  `issue.file_link_download` with the upload id, never the bytes.
+
+The link is built from the instance's public URL (`server.public_url`, or the
+`PUBLIC_URL` it already honours) and only when that is `https`. Without one
+the reply box still takes up to 50 MB but the API refuses anything over
+3.5 MB with `413 upload_too_large` naming 3.5 MB, rather than sending a
+relative or cleartext link. If the URL disappears between the upload and the
+send, the file is stamped "not in the thread: this instance has no https
+public URL to link it from" and the comment goes without it. Over 50 MB the
+file is refused outright: "that file is over 50 MB, too large to attach
+here", with no alternative offered. Rotating the server's signing secret
+(`JWT_SECRET_KEY`) invalidates every link already sent.
+
+**Disk.** These files live under `{DATA_DIR}/issues/<id>/uploads/` for the
+life of the report, like every upload. What bounds the total today is only
+the per-file cap and the five files per comment, so one comment can hold
+250 MB; there is no per-reporter quota and no retention sweep. Size the data
+disk for it, or watch its usage.
+
 **What identifies a row.** Once the outbound send lands, the support
 tracker's own key (`external_key`) is the identifier shown on the list and in
 the detail drawer; until then — and for every report filed before a tracker
