@@ -133,23 +133,63 @@ class TestChainShape:
         steps = {s["key"]: s for s in resolve_journey()["setup"]["steps"]}
         assert steps["verify"]["done"] is False
 
-    def test_reached_non_admin_excludes_admins_and_counts_granted_members(self, seeded_app):
+    @staticmethod
+    def _granted_group(*, with_table: bool):
         from src.repositories import (
             data_packages_repo,
             resource_grants_repo,
-            user_group_members_repo,
+            table_registry_repo,
             user_groups_repo,
         )
 
-        before = admin_dashboard._area_people()
-        group = user_groups_repo().create(name="journey-analysts")
-        pkg_id = data_packages_repo().create(
-            name="journey-pkg", slug="journey-pkg", description=None, icon=None, color=None, created_by="admin1"
+        suffix = "full" if with_table else "empty"
+        group = user_groups_repo().create(name=f"journey-{suffix}")
+        packages = data_packages_repo()
+        pkg_id = packages.create(
+            name=f"journey-{suffix}",
+            slug=f"journey-{suffix}",
+            description=None,
+            icon=None,
+            color=None,
+            created_by="admin1",
         )
+        if with_table:
+            table_registry_repo().register(id="journey_t", name="journey_t", query_mode="local")
+            packages.add_table(pkg_id, "journey_t", added_by="admin1")
         resource_grants_repo().create(group["id"], "data_package", pkg_id)
-        user_group_members_repo().add_member("analyst1", group["id"], source="admin")
-        after = admin_dashboard._area_people()
-        assert after["reached_non_admin"] == before["reached_non_admin"] + 1
+        return group["id"]
+
+    def test_reached_non_admin_counts_a_person_granted_a_package_with_tables(self, seeded_app):
+        from src.repositories import user_group_members_repo
+
+        before = admin_dashboard._area_people()["reached_non_admin"]
+        group_id = self._granted_group(with_table=True)
+        user_group_members_repo().add_member("analyst1", group_id, source="admin")
+        user_group_members_repo().add_member("admin1", group_id, source="admin")
+        assert admin_dashboard._area_people()["reached_non_admin"] == before + 1
+
+    def test_a_grant_to_an_empty_package_reaches_nobody(self, seeded_app):
+        from src.repositories import user_group_members_repo
+
+        before = admin_dashboard._area_people()["reached_non_admin"]
+        group_id = self._granted_group(with_table=False)
+        user_group_members_repo().add_member("analyst1", group_id, source="admin")
+        assert admin_dashboard._area_people()["reached_non_admin"] == before
+
+    def test_a_system_identity_is_not_a_person_reached(self, seeded_app):
+        from src.repositories import user_group_members_repo, users_repo
+        from src.service_accounts import SYSTEM_IDENTITY_EMAILS
+
+        users = users_repo()
+        email = SYSTEM_IDENTITY_EMAILS[0]
+        existing = users.get_by_email(email)
+        uid = existing["id"] if existing else "journey-system"
+        if not existing:
+            users.create(id=uid, email=email, name="System")
+        before = admin_dashboard._area_people()["reached_non_admin"]
+        group_id = self._granted_group(with_table=True)
+        user_group_members_repo().add_member(uid, group_id, source="admin")
+        assert admin_dashboard._area_people()["reached_non_admin"] == before
 
     def test_every_journey_href_is_a_real_admin_route(self):
         """Same dead-link rule as the signal registry: these URLs are

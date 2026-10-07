@@ -508,28 +508,36 @@ def _area_people() -> dict:
     group that holds a data-package grant can sign in and see nothing.
     """
     from src.repositories import (
+        data_packages_repo,
         user_group_members_repo,
         user_groups_repo,
         users_repo,
     )
+    from src.service_accounts import is_person
 
     groups = user_groups_repo().list_all()
     active_users = [u for u in users_repo().list_all() if u.get("active", True)]
-    granted_group_ids = {g["group_id"] for g in _data_package_grants()}
+    grants = _data_package_grants()
+    granted_group_ids = {g["group_id"] for g in grants}
+    packages_with_tables = {pid for pid, ids in data_packages_repo().list_member_ids_bulk().items() if ids}
+    delivering_group_ids = {g["group_id"] for g in grants if g["resource_id"] in packages_with_tables}
 
     everyone_ids = {g["id"] for g in groups if g.get("is_system") and g.get("name") == "Everyone"}
     admin_ids = {g["id"] for g in groups if g.get("is_system") and g.get("name") == "Admin"}
 
     members = user_group_members_repo()
-    admin_members: set[str] = set()
-    for gid in admin_ids:
-        admin_members.update(m["id"] for m in members.list_members_for_group(gid))
-    if granted_group_ids & everyone_ids:
-        covered = {u["id"] for u in active_users}
-    else:
-        covered = set(admin_members)
-        for gid in granted_group_ids:
-            covered.update(m["id"] for m in members.list_members_for_group(gid))
+
+    def members_of(group_ids: set[str]) -> set[str]:
+        if group_ids & everyone_ids:
+            return {u["id"] for u in active_users}
+        out: set[str] = set()
+        for gid in group_ids:
+            out.update(m["id"] for m in members.list_members_for_group(gid))
+        return out
+
+    admin_members = members_of(admin_ids)
+    covered = admin_members | members_of(granted_group_ids)
+    delivered = members_of(delivering_group_ids) - admin_members
     covered_count = sum(1 for u in active_users if u["id"] in covered)
 
     return {
@@ -537,7 +545,7 @@ def _area_people() -> dict:
         "groups": len(groups),
         "covered": covered_count,
         "uncovered": len(active_users) - covered_count,
-        "reached_non_admin": sum(1 for u in active_users if u["id"] in covered and u["id"] not in admin_members),
+        "reached_non_admin": sum(1 for u in active_users if u["id"] in delivered and is_person(u)),
     }
 
 
