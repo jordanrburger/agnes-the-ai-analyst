@@ -29790,6 +29790,31 @@
             "default": "",
             "title": "Group Prefix",
             "type": "string"
+          },
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups"
+          },
+          "membership_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Membership Mode"
           }
         },
         "required": [
@@ -29797,6 +29822,39 @@
           "client_id"
         ],
         "title": "OktaConfigBody",
+        "type": "object"
+      },
+      "OktaGroupReport": {
+        "properties": {
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "member_count",
+          "error_code",
+          "hint"
+        ],
+        "title": "OktaGroupReport",
         "type": "object"
       },
       "OktaSourceStatus": {
@@ -29824,6 +29882,13 @@
           "group_prefix": {
             "title": "Group Prefix",
             "type": "string"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Groups",
+            "type": "array"
           },
           "it_request": {
             "title": "It Request",
@@ -29868,6 +29933,10 @@
             ],
             "title": "Last Success At"
           },
+          "membership_mode": {
+            "title": "Membership Mode",
+            "type": "string"
+          },
           "not_eligible_users": {
             "title": "Not Eligible Users",
             "type": "integer"
@@ -29904,6 +29973,8 @@
           "domain",
           "client_id",
           "group_prefix",
+          "groups",
+          "membership_mode",
           "key_present",
           "public_jwk",
           "vault_ready",
@@ -30009,6 +30080,11 @@
       },
       "OktaTestResult": {
         "properties": {
+          "discovery_path": {
+            "default": "",
+            "title": "Discovery Path",
+            "type": "string"
+          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
@@ -30016,6 +30092,14 @@
           "error_code": {
             "title": "Error Code",
             "type": "string"
+          },
+          "group_reports": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/OktaGroupReport"
+            },
+            "title": "Group Reports",
+            "type": "array"
           },
           "groups": {
             "items": {
@@ -30026,6 +30110,16 @@
           },
           "hint": {
             "title": "Hint",
+            "type": "string"
+          },
+          "listing_error_code": {
+            "default": "",
+            "title": "Listing Error Code",
+            "type": "string"
+          },
+          "listing_hint": {
+            "default": "",
+            "title": "Listing Hint",
             "type": "string"
           },
           "login": {
@@ -46904,7 +46998,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.4.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -56851,7 +56945,7 @@
     },
     "/api/admin/group-sources/okta/config": {
       "put": {
-        "description": "Save the Okta domain, client ID and group prefix. Changing the domain or client ID turns the source off.",
+        "description": "Save the Okta domain, client ID, group prefix, membership mode and optional fallback group IDs. Changing the domain, client ID, mode or group IDs turns the source off. Mode `group` discovers groups by prefix and reads their members; `user` (the default) reads each user's groups. Omitted `groups` and `membership_mode` stay as they are.",
         "operationId": "put_okta_config_api_admin_group_sources_okta_config_put",
         "parameters": [
           {

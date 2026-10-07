@@ -27,7 +27,7 @@ class FakeOkta:
     domain: str = "acme.okta.com"
     client_id: str = "0oaCLIENT"
     public_jwk: dict | None = None
-    granted_scopes: set[str] = field(default_factory=lambda: {"okta.users.read"})
+    granted_scopes: set[str] = field(default_factory=lambda: {"okta.users.read", "okta.groups.read"})
     has_admin_role: bool = True
     sees_users: bool = True
     dpop_required: bool = True
@@ -39,6 +39,12 @@ class FakeOkta:
     groups: dict[str, list[dict]] = field(default_factory=dict)
     calls: list[str] = field(default_factory=list)
     tokens: dict[str, str | None] = field(default_factory=dict)
+    token_scopes: dict[str, set[str]] = field(default_factory=dict)
+    group_names: dict[str, str] = field(default_factory=dict)
+    group_members: dict[str, list[str]] = field(default_factory=dict)
+    forbidden_groups: set[str] = field(default_factory=set)
+    hide_group_names: bool = False
+    forbid_listing: bool = False
 
     def add_user(self, okta_id: str, login: str, status: str = "ACTIVE") -> None:
         self.users[okta_id] = {"id": okta_id, "status": status, "profile": {"login": login, "email": login}}
@@ -112,6 +118,7 @@ class FakeOkta:
             jkt = checked
         token = uuid.uuid4().hex
         self.tokens[token] = jkt
+        self.token_scopes[token] = requested
         return httpx.Response(
             200,
             json={"access_token": token, "token_type": "DPoP" if jkt else "Bearer", "expires_in": 3600},
@@ -131,9 +138,12 @@ class FakeOkta:
                 return httpx.Response(401, json=checked.json(), headers=dict(checked.headers))
             if scheme != "DPoP" or checked != jkt:
                 return httpx.Response(401, json={"errorCode": "E0000011"})
+        path = request.url.path
+        parts = path.strip("/").split("/")
+        if parts[:3] == ["api", "v1", "groups"]:
+            return self._groups_api(request, token, parts)
         if not self.has_admin_role:
             return httpx.Response(403, json={"errorCode": "E0000006"})
-        path = request.url.path
         if path == "/api/v1/users":
             if not self.sees_users:
                 return httpx.Response(200, json=[])
@@ -151,7 +161,6 @@ class FakeOkta:
                     200, json=[u for u in self.users.values() if u["profile"]["login"].lower() == login.lower()]
                 )
             return httpx.Response(200, json=[u for u in self.users.values() if u["profile"]["login"] == login])
-        parts = path.strip("/").split("/")
         if not self.sees_users:
             return httpx.Response(404, json={"errorCode": "E0000007"})
         if len(parts) == 5 and parts[:3] == ["api", "v1", "users"] and parts[4] == "groups":
@@ -169,3 +178,47 @@ class FakeOkta:
             user = self.users.get(parts[3])
             return httpx.Response(200, json=user) if user else httpx.Response(404, json={"errorCode": "E0000007"})
         return httpx.Response(404, json={"errorCode": "E0000007"})
+
+    def _groups_api(self, request: httpx.Request, token: str, parts: list[str]) -> httpx.Response:
+        forbidden = httpx.Response(403, json={"errorCode": "E0000006"})
+        if "okta.groups.read" not in self.token_scopes.get(token, set()) or len(parts) not in (3, 4, 5):
+            return forbidden
+        if len(parts) == 3:
+            return self._list_groups(request, forbidden)
+        group_id = parts[3]
+        if group_id in self.forbidden_groups:
+            return forbidden
+        if group_id not in self.group_names:
+            return httpx.Response(404, json={"errorCode": "E0000007"})
+        if len(parts) == 4:
+            if self.hide_group_names:
+                return forbidden
+            return httpx.Response(200, json={"id": group_id, "profile": {"name": self.group_names[group_id]}})
+        every = [self.users[uid] for uid in self.group_members.get(group_id, [])]
+        start = int(request.url.params.get("after", "0"))
+        page = every[start : start + self.page_size]
+        headers = {}
+        if start + self.page_size < len(every):
+            next_url = f"https://{self.domain}{request.url.path}?after={start + self.page_size}&limit={self.page_size}"
+            headers["Link"] = f'<{next_url}>; rel="next"'
+        return httpx.Response(200, json=page, headers=headers)
+
+    def _list_groups(self, request: httpx.Request, forbidden: httpx.Response) -> httpx.Response:
+        if self.forbid_listing:
+            return forbidden
+        expression = request.url.params.get("search", "")
+        prefix = expression.removeprefix('profile.name sw "').removesuffix('"') if expression else ""
+        every = [
+            {"id": gid, "type": "OKTA_GROUP", "profile": {"name": name}}
+            for gid, name in self.group_names.items()
+            if name.startswith(prefix)
+        ]
+        start = int(request.url.params.get("after", "0"))
+        page = every[start : start + self.page_size]
+        headers = {}
+        if start + self.page_size < len(every):
+            query = f"after={start + self.page_size}&limit={self.page_size}"
+            if expression:
+                query += "&search=" + httpx.QueryParams({"s": expression}).get("s", "").replace(" ", "%20")
+            headers["Link"] = f'<https://{self.domain}{request.url.path}?{query}>; rel="next"'
+        return httpx.Response(200, json=page, headers=headers)
