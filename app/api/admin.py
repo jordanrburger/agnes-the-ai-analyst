@@ -4134,6 +4134,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        "agent_job_durable_runs": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_job_durable_runs", False),
+            "hint": (
+                "Durable agent runs: every agent run — background, scheduled, triggered, "
+                "artifact-watch and every sync agent API call, including calls that answer "
+                "within their wait — is queued as a job, started by a short worker step and "
+                "completed by the turn itself, instead of a worker slot waiting for the answer. "
+                "A sync call still answers in-line when the turn finishes in time. OFF keeps the "
+                "previous path. Takes effect for runs created after the change; runs already "
+                "started finish on the path they began on."
+            ),
+        },
         "stack_auto_membership": {
             "kind": "bool",
             "default": _flag_default("features", "stack_auto_membership", False),

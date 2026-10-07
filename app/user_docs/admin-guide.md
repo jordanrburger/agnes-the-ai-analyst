@@ -121,8 +121,8 @@ groups, grants and the **Simulate a person** check.
 
 ## 5. Get your people in
 
-If sign-in through your identity provider (Google or Microsoft) is set up,
-an account is created the first time each person signs in. To add someone
+If sign-in through your identity provider (Google, Microsoft or Okta) is set
+up, an account is created the first time each person signs in. To add someone
 yourself, open [People](/admin/users) and choose **+ Invite person**. You
 enter their email, optionally send an invitation link, and pick their
 groups in the same step.
@@ -346,7 +346,9 @@ or unassigned.
   transcript lacks, such as subagent model calls; for Codex the uploaded
   transcript replaces the telemetry rows. When telemetry came through a
   proxy that hides request ids, the transcript's model calls replace the
-  ones telemetry recorded for the same session.
+  ones telemetry recorded for the same session. Opening such a session shows
+  the uploaded transcript, and its token totals include the calls only
+  telemetry recorded; downloading it returns the uploaded file.
 - When the telemetry and the transcript of one session belong to two
   different verified accounts (a shared machine), they stay two rows. A
   transcript whose name is not its session's own, such as a resumed session

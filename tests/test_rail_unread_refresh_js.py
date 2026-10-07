@@ -17,8 +17,9 @@ function el(id) {
     classList: { set: new Set(), toggle(c, on) { on ? this.set.add(c) : this.set.delete(c); }, contains(c) { return this.set.has(c); } },
     setAttribute(k, v) { this.attrs[k] = String(v); },
     getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
-    querySelector() { return this.children.find((c) => c.attrs["data-rail-badge"] === "notifications") || null; },
+    querySelector(sel) { const m = sel.match(/\[([^=]+)="([^"]+)"\]/); return this.children.find((c) => c.attrs[m[1]] === m[2]) || null; },
     appendChild(c) { c.parent = this; this.children.push(c); },
+    insertBefore(c, ref) { if (!ref) return this.appendChild(c); c.parent = this; this.children.splice(this.children.indexOf(ref), 0, c); },
     remove() { this.parent.children = this.parent.children.filter((x) => x !== this); },
   };
   return node;
@@ -37,7 +38,7 @@ function page(opts) {
   const fetched = [];
   const timers = [];
   const win = {
-    fetch: (url) => { fetched.push(url); return Promise.resolve({ ok: true, json: () => Promise.resolve({ count: opts.count }) }); },
+    fetch: (url) => { fetched.push(url); return Promise.resolve({ ok: true, json: () => Promise.resolve({ count: opts.count, needs_you: opts.count, needs_you_new: opts.count, updates_unread: 0 }) }); },
     setInterval: (fn, ms) => { timers.push(ms); win.tick = fn; },
     addEventListener: (name, fn) => { (listeners["win:" + name] = listeners["win:" + name] || []).push(fn); },
   };
@@ -45,7 +46,7 @@ function page(opts) {
 }
 function badge(p) {
   const row = p.nodes["nav-notifications"];
-  const b = row && row.querySelector();
+  const b = row && row.querySelector('[data-rail-badge="notifications"]');
   return b ? b.textContent : null;
 }
 global.window = global;
@@ -92,7 +93,7 @@ def test_a_visible_page_refreshes_the_bell_every_minute_and_on_focus():
     assert result["timers"] == [60000]
     assert result["fetched"] == ["/api/notifications/unread-count", "/api/notifications/unread-count"]
     assert result["afterTick"] == "3"
-    assert result["label"] == "Notifications — 3 unread"
+    assert result["label"] == "Notifications — 3 need you, 3 new"
     assert result["dot"] is True
 
 
@@ -124,9 +125,9 @@ def test_the_badge_shows_nine_plus_and_disappears_at_zero():
     result = _run(
         """
         const p = page({ bell: true, count: 0 });
-        window.AgnesRailUnread.sync(12, p.doc);
+        window.AgnesRailUnread.sync({ needs_you: 12, needs_you_new: 0, updates_unread: 0 }, p.doc);
         const many = badge(p);
-        window.AgnesRailUnread.sync(0, p.doc);
+        window.AgnesRailUnread.sync({ needs_you: 0, needs_you_new: 0, updates_unread: 0 }, p.doc);
         console.log(JSON.stringify({
           many, gone: badge(p),
           label: p.nodes["nav-notifications"].getAttribute("aria-label"),
@@ -136,3 +137,20 @@ def test_the_badge_shows_nine_plus_and_disappears_at_zero():
         """
     )
     assert result == {"many": "9+", "gone": None, "label": "Notifications", "dot": False, "menu": "Menu"}
+
+
+def test_the_number_stays_before_the_dot_and_the_phone_dot_is_quiet_for_updates_only():
+    result = _run(
+        """
+        const p = page({ bell: true, count: 0 });
+        window.AgnesRailUnread.sync({ needs_you: 0, needs_you_new: 0, updates_unread: 2 }, p.doc);
+        const quiet = p.nodes["rail-collapse-toggle"].classList.contains("is-quiet");
+        window.AgnesRailUnread.sync({ needs_you: 1, needs_you_new: 1, updates_unread: 2 }, p.doc);
+        console.log(JSON.stringify({
+          quiet,
+          loud: !p.nodes["rail-collapse-toggle"].classList.contains("is-quiet"),
+          order: p.nodes["nav-notifications"].children.map((c) => c.className),
+        }));
+        """
+    )
+    assert result == {"quiet": True, "loud": True, "order": ["rail-i-attn", "rail-i-dot"]}

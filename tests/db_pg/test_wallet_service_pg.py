@@ -354,6 +354,66 @@ def test_quote_needs_mandate_and_switch(repo, world, account):
     assert merchant.requests == []
 
 
+@pytest.mark.parametrize("max_usd", ["0", "", "0.00"])
+def test_quote_without_a_caller_maximum_returns_the_price(repo, world, account, max_usd):
+    from src.wallet.service import PurchaseQuote
+
+    merchant = FakeMerchant()
+    quote = _purchase(_service(repo, merchant, account), _quote(_request(max_usd=max_usd)))
+    assert isinstance(quote, PurchaseQuote)
+    assert quote.amount_usd == "0.25"
+    assert _count(repo, "wallet_purchases") == 0
+
+
+@pytest.mark.parametrize("max_usd", ["0", "", "-1"])
+def test_paid_call_still_needs_a_positive_maximum(repo, world, account, max_usd):
+    from src.wallet.service import InvalidPurchaseRequest
+
+    merchant = FakeMerchant()
+    with pytest.raises(InvalidPurchaseRequest):
+        _purchase(_service(repo, merchant, account), _request(max_usd=max_usd))
+    assert merchant.requests == []
+
+
+def test_quote_with_a_negative_maximum_is_invalid(repo, world, account):
+    from src.wallet.service import InvalidPurchaseRequest
+
+    with pytest.raises(InvalidPurchaseRequest):
+        _purchase(_service(repo, FakeMerchant(), account), _quote(_request(max_usd="-1")))
+
+
+def test_quote_refuses_over_the_mandate_per_purchase_cap_like_a_purchase(repo, world, account):
+    with repo._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE spending_mandates SET per_purchase_cap_atomic = 100000"))
+    merchant = FakeMerchant()
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _quote(_request()))) == Refusal.over_purchase_cap
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.paid == []
+
+
+def test_quote_refuses_over_the_merchant_published_maximum_like_a_purchase(repo, world, account):
+    merchant = FakeMerchant(
+        manifest={"service": "Data Co", "payment": {"payTo": MERCHANT_PAY_TO, "max_per_call_usd": "0.1"}}
+    )
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _quote(_request()))) == Refusal.over_purchase_cap
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_purchase_cap
+    assert merchant.paid == []
+
+
+def test_quote_refuses_over_the_instance_ceiling_like_a_purchase(repo, world, account, monkeypatch):
+    from src.wallet import service as service_mod
+    from src.wallet.limits import ReservationSettings
+
+    monkeypatch.setattr(service_mod, "_reservation_settings", lambda: ReservationSettings(600, 100_000, 60))
+    merchant = FakeMerchant()
+    service = _service(repo, merchant, account)
+    assert _refusal(lambda: _purchase(service, _quote(_request()))) == Refusal.over_instance_ceiling
+    assert _refusal(lambda: _purchase(service, _request())) == Refusal.over_instance_ceiling
+    assert merchant.paid == []
+
+
 @pytest.mark.parametrize(
     "over",
     [{"method": "G E T"}, {"url": "http://merchant.test/x"}, {"max_usd": "abc"}],
@@ -1171,7 +1231,7 @@ def test_price_over_a_stale_published_max_refetches_and_pays(repo, world, accoun
 def test_quote_over_a_stale_published_max_refetches_the_manifest(repo, world, account, fresh_coordination):
     merchant = FakeMerchant(manifest=_manifest("0.1"))
     service = _service(repo, merchant, account)
-    _purchase(service, _quote(_request()))
+    assert _refusal(lambda: _purchase(service, _quote(_request()))) == Refusal.over_purchase_cap
     assert merchant.manifest_fetches == 1
     merchant.manifest = _manifest("1")
     _age_manifest(repo, 120)

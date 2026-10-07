@@ -19,6 +19,13 @@ class Notification(Base):
             postgresql_where=text("read_at IS NULL AND resolved_at IS NULL"),
         ),
         Index("idx_notifications_event_key", "event_key"),
+        Index(
+            "idx_notifications_target",
+            "kind",
+            "target_type",
+            "target_id",
+            postgresql_where=text("resolved_at IS NULL"),
+        ),
         Index("idx_notifications_created", "created_at"),
     )
 
@@ -34,3 +41,4 @@ class Notification(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution: Mapped[str | None] = mapped_column(Text, nullable=True)
