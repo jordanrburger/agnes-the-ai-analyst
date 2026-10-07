@@ -16,7 +16,7 @@ Place = Literal["default", "extract", "remote", "system", "file", "unknown"]
 _SYSTEM_SCHEMAS = frozenset({"information_schema", "pg_catalog"})
 _SYSTEM_NAME_PREFIXES = ("duckdb_", "sqlite_", "pragma_")
 _FILE_LIKE = re.compile(
-    r"[/\\*?\[]|://|\.(?:csv|tsv|parquet|json|ndjson|jsonl|txt|xlsx|arrow|avro)(?:\.(?:gz|zst))?$",
+    r"[/\\*?\[]|://|\.(?:csv|tsv|parquet|json|ndjson|jsonl|txt|xlsx|arrow|avro|duckdb|db|ddb|sqlite|sqlite3|parq)(?:\.(?:gz|zst))?$",
     re.IGNORECASE,
 )
 REMOTE_ENGINE_TYPES = frozenset({"bigquery", "keboola", "snowflake", "uc_catalog"})
