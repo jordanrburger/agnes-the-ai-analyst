@@ -37,7 +37,9 @@ def _brokered_identity() -> dict:
     try:
         body = api_get_json("/api/me", timeout=BEST_EFFORT_TIMEOUT)
     except CredentialRejected as exc:
-        return {"signed_in": False, "brokered": True, "refusal": exc.message}
+        detail = exc.body.get("detail") if isinstance(exc.body, dict) else None
+        refusal = detail if isinstance(detail, str) and " " in detail else None
+        return {"signed_in": False, "brokered": True, "refusal": refusal}
     except AuthError:
         return {"signed_in": False, "brokered": True}
     except Exception:  # noqa: BLE001

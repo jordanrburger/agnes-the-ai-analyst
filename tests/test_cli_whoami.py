@@ -220,9 +220,20 @@ def test_status_in_a_chat_sandbox_with_an_expired_ticket_suggests_a_new_session(
 def test_status_in_a_chat_sandbox_shows_a_structural_refusal_as_the_server_said_it(monkeypatch):
     from cli.auth_errors import CredentialRejected
 
-    _sandbox_raising(monkeypatch, CredentialRejected("This account is deactivated."))
+    detail = "This account is deactivated."
+    _sandbox_raising(monkeypatch, CredentialRejected(detail, body={"detail": detail}))
     human = runner.invoke(app, ["status"])
     assert "This account is deactivated." in human.output
     assert "start a new session" not in human.output and "agnes auth login" not in human.output
     body = json.loads(runner.invoke(app, ["status", "--json"]).stdout)
     assert body["signed_in"] is False and body["refusal"] == "This account is deactivated."
+
+
+def test_status_in_a_chat_sandbox_treats_a_broker_ticket_code_as_an_expired_session(monkeypatch):
+    from cli.auth_errors import classify_401
+
+    _sandbox_raising(monkeypatch, classify_401({"detail": "invalid_or_expired_ticket"}))
+    human = runner.invoke(app, ["status"])
+    assert "start a new session" in human.output
+    body = json.loads(runner.invoke(app, ["status", "--json"]).stdout)
+    assert body["signed_in"] is False and body["refusal"] is None
