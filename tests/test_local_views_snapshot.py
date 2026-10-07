@@ -125,13 +125,24 @@ def test_non_admin_guard_denies_an_ungranted_view_through_the_snapshot(guard):
             conn.close()
 
 
-@pytest.mark.parametrize("allowed", [["granted_v"], None])
-def test_guard_consumes_the_snapshot_before_the_statement_runs(guard, allowed):
+def test_guard_consumes_the_snapshot_before_a_non_admin_statement_runs(guard):
     conn = get_analytics_db_readonly()
     try:
-        guard(conn, "select * from granted_v", allowed)
+        guard(conn, "select * from granted_v", ["granted_v"])
         with pytest.raises(duckdb.CatalogException):
             conn.execute(f"SELECT * FROM {LOCAL_VIEWS_SNAPSHOT}")
+    finally:
+        conn.close()
+
+
+def test_guard_executes_nothing_for_an_admin(guard):
+    conn = get_analytics_db_readonly()
+    try:
+        scanned = _RefusesCatalogScans(conn)
+        statements: list[str] = []
+        scanned.execute = lambda sql, *a, **k: statements.append(sql)
+        guard(scanned, "select * from granted_v", None)
+        assert statements == []
     finally:
         conn.close()
 

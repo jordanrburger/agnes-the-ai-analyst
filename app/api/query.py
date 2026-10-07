@@ -815,7 +815,6 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed) -> None:
     computes the dry-run set used downstream).
     """
     if allowed is None:  # admin — sees all
-        discard_local_views_snapshot(analytics)
         return
     from src.rbac import table_not_in_stack_message
 
